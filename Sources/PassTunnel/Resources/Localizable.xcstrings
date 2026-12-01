@@ -723,6 +723,16 @@
         }
       }
     },
+    "A route to the server (%@) that an earlier VPN session left behind is still in the routing table. It goes through %@, a router of a network this computer is no longer on, so nothing can reach the server from here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki bir VPN oturumunun bıraktığı sunucu rotası (%1$@) hâlâ yönlendirme tablosunda. Bu rota, bu bilgisayarın artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden gidiyor; bu yüzden buradan sunucuya hiçbir şey ulaşamıyor."
+          }
+        }
+      }
+    },
     "A route to the server (%@) that an earlier VPN session left behind is still in the routing table. It goes through %@, a router of a network this Mac is no longer on, so nothing can reach the server from here." : {
       "localizations" : {
         "tr" : {
@@ -883,12 +893,32 @@
         }
       }
     },
+    "PassTunnel could not remove it%@. Restarting the computer removes it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel bu rotayı kaldıramadı%@. Bilgisayarı yeniden başlatmak rotayı kaldırır."
+          }
+        }
+      }
+    },
     "PassTunnel could not remove it%@. Restarting the Mac removes it." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "PassTunnel bu rotayı kaldıramadı%@. Mac’i yeniden başlatmak rotayı kaldırır."
+          }
+        }
+      }
+    },
+    "PassTunnel removes it before it connects; restarting the computer removes it too." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel bağlanmadan önce bu rotayı kaldırır; bilgisayarı yeniden başlatmak da rotayı kaldırır."
           }
         }
       }
@@ -953,6 +983,16 @@
         }
       }
     },
+    "The connection failed on this computer before anything was sent; the server was not asked." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlantı, hiçbir şey gönderilmeden bu bilgisayarda başarısız oldu; sunucuya hiç sorulmadı."
+          }
+        }
+      }
+    },
     "The connection failed on this Mac before anything was sent; the server was not asked." : {
       "localizations" : {
         "tr" : {
@@ -989,6 +1029,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "TOTP gizli anahtarı şifrelenir. PassTunnel kodu göstermeden, kopyalamadan veya yazmadan önce Touch ID ya da Mac parolanızla onay ister; siz onaylayana kadar kodlar gizli kalır."
+          }
+        }
+      }
+    },
+    "This computer could not reach out to the server %@: %@. Nothing left this computer, so your sign-in was not sent." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu bilgisayar %1$@ sunucusuna ulaşamadı: %2$@. Bu bilgisayardan hiçbir şey çıkmadı, bu yüzden oturum açma bilgileriniz gönderilmedi."
+          }
+        }
+      }
+    },
+    "This computer could not reach out to the server: %@. Nothing left this computer, so your sign-in was not sent." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu bilgisayar sunucuya ulaşamadı: %@. Bu bilgisayardan hiçbir şey çıkmadı, bu yüzden oturum açma bilgileriniz gönderilmedi."
           }
         }
       }

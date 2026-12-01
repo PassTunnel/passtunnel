@@ -154,12 +154,23 @@ public enum PTError: Error, Equatable, LocalizedError {
                 localized: "This VPN tool does not run on this version of macOS (\(reason)). Check for a PassTunnel update.")
         case let .serverUnreachable(server, reason, _):
             if Self.isLocalConnectError(reason) {
-                // The connection failed on this Mac before a packet left (#325): never the server's silence.
+                // The connection failed on this computer before a packet left (#325): never the server's silence.
+                #if os(Linux)
+                if server.isEmpty {
+                    return String(
+                        localized:
+                            "This computer could not reach out to the server: \(reason). Nothing left this computer, so your sign-in was not sent.")
+                }
+                return String(
+                    localized:
+                        "This computer could not reach out to the server \(server): \(reason). Nothing left this computer, so your sign-in was not sent.")
+                #else
                 if server.isEmpty {
                     return String(localized: "This Mac could not reach out to the server: \(reason). Nothing left this Mac, so your sign-in was not sent.")
                 }
                 return String(
                     localized: "This Mac could not reach out to the server \(server): \(reason). Nothing left this Mac, so your sign-in was not sent.")
+                #endif
             }
             if server.isEmpty { return String(localized: "The server could not be reached: \(reason). Your sign-in was not sent.") }
             return String(localized: "The server \(server) could not be reached: \(reason). Your sign-in was not sent.")

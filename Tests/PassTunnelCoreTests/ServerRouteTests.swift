@@ -454,6 +454,46 @@ final class ServerRouteRemovalTests: XCTestCase {
         XCTAssertEqual(system.log, [])
     }
 
+    /// A GlobalProtect gateway the portal chose, or another address behind the name: none of the profile's files names
+    /// it, but a tunnel of the profile came up through it (`ServerLedger`). No name is looked up for it.
+    func testAnAddressATunnelOfTheProfileCameUpThrough() throws {
+        names["vpn.example.com"] = [IPAddress("203.0.113.99")!]
+        XCTAssertEqual(remove(), .failure(.notTheServer("203.0.113.10")))
+        let runRoot = base.appendingPathComponent("run").path
+        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me + 1, profileID: "acme")
+        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me, profileID: "other")
+        XCTAssertEqual(remove(), .failure(.notTheServer("203.0.113.10")), "another user's, another profile's")
+        lookedUp = []
+        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me, profileID: "acme")
+        XCTAssertEqual(try remove().get(), ServerRouteTests.issueRoute)
+        XCTAssertEqual(lookedUp, [], "the ledger is asked before any name")
+        // A profile whose files name no server still has the ledger's.
+        try makeProfile("gp", profileJSON: #"{"type":"globalprotect"}"#)
+        system.table = ServerRouteTests.issueTable
+        XCTAssertEqual(remove(id: "gp"), .failure(.noServer))
+        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me, profileID: "gp")
+        XCTAssertEqual(try remove(id: "gp").get(), ServerRouteTests.issueRoute)
+    }
+
+    /// A running session of another profile whose tunnels came up through that address holds the route.
+    func testAnotherSessionsLedgerCounts() throws {
+        try makeProfile("other", config: "client\nremote other.example.com 1194\n")
+        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: base.appendingPathComponent("run").path, uid: me, profileID: "other")
+        let other = ServerRouteSession(profileID: "other", uid: me, isOpenConnect: false, runDir: "/nonexistent", profileDir: dir("other"))
+        XCTAssertEqual(remove(sessions: [other]), .failure(.usedBySession("other")))
+    }
+
+    /// A point-to-point interface is a tunnel, whatever its name.
+    func testNeverThroughATunnelOfAnyName() {
+        system.table = [ServerRouteTests.route("203.0.113.10/32", via: "10.8.0.1", "corp")]
+        system.pointToPoint = ["corp"]
+        XCTAssertEqual(remove(), .success(nil))
+        system.table.append(ServerRouteTests.route("0.0.0.0/1", "corp"))
+        system.table.append(ServerRouteTests.route("203.0.113.10/32", via: "192.168.1.1"))
+        XCTAssertEqual(remove(), .failure(.fullTunnel("corp")))
+        XCTAssertEqual(system.log, [])
+    }
+
     func testNeverWhileAVPNTakesAllTraffic() {
         system.table.append(ServerRouteTests.route("0.0.0.0/1", "utun6"))
         XCTAssertEqual(remove(), .failure(.fullTunnel("utun6")))

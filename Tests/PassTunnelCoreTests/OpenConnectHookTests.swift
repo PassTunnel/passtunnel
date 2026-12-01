@@ -39,6 +39,9 @@ final class FakeOpenConnectSystem: OpenConnectSystem {
     func interfaceAddresses(_ name: String) -> [IPAddress] { addresses[name] ?? [] }
     func attachedNetworks() -> [OpenConnectPlan.Attached] { attached }
     func routes() -> [KernelRoute]? { routesReadable ? table : nil }
+    /// What `tunnelInterfaces` reports.
+    var pointToPoint: Set<String> = []
+    func tunnelInterfaces() -> Set<String> { pointToPoint }
 
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
         before(command)

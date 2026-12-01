@@ -242,7 +242,11 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
             parts.append(String(localized: "Not retried, to avoid a lockout."))
         case .unreachable, .hostNotFound:
             if isLocal {
+                #if os(Linux)
+                parts.append(String(localized: "The connection failed on this computer before anything was sent; the server was not asked."))
+                #else
                 parts.append(String(localized: "The connection failed on this Mac before anything was sent; the server was not asked."))
+                #endif
             } else if let tries, tries > 1 {
                 parts.append(String(localized: "No answer after \(tries) tries."))
             }

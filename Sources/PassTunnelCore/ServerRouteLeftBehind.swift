@@ -54,16 +54,24 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It
     /// goes through 192.168.1.1, a router of a network this Mac is no longer on, so nothing can reach the server from
     /// here." Then what happens to it.
+    /// On Linux "this computer" in place of "this Mac".
     public var sentence: String {
+        let why = notRemoved.map { $0.isEmpty ? "" : " (\($0))" }
+        #if os(Linux)
+        let what = String(
+            localized:
+                "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this computer is no longer on, so nothing can reach the server from here."
+        )
+        if let why { return what + " " + String(localized: "PassTunnel could not remove it\(why). Restarting the computer removes it.") }
+        return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the computer removes it too.")
+        #else
         let what = String(
             localized:
                 "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this Mac is no longer on, so nothing can reach the server from here."
         )
-        if let notRemoved {
-            let why = notRemoved.isEmpty ? "" : " (\(notRemoved))"
-            return what + " " + String(localized: "PassTunnel could not remove it\(why). Restarting the Mac removes it.")
-        }
+        if let why { return what + " " + String(localized: "PassTunnel could not remove it\(why). Restarting the Mac removes it.") }
         return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the Mac removes it too.")
+        #endif
     }
 }
 

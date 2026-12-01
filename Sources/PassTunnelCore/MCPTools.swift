@@ -19,7 +19,8 @@ enum MCPWording {
     static let instructionsProtected = "A protected profile cannot be connected on Linux yet: connect refuses it with auth_unavailable."
     static let timeout = "How long to wait for the connection."
     static let timeServer = "the NTP server this computer is set up with"
-    static let diagnoseTools = ""
+    static let diagnoseTools =
+        "; also host routes to a VPN server that an earlier session left behind through a router of a network this computer is no longer on (every connection to that server then fails on this computer itself)"
     static let anyConnectPlatform =
         "Cisco AnyConnect needs the distribution's openconnect 9.01 or later, Palo Alto GlobalProtect 9.11 or later: when it is missing or older, connect is refused with config_invalid before the one-time code is used."
     static let instructionsAnyConnect =
@@ -460,7 +461,7 @@ enum Schema {
                 ),
                 "server_route_left_behind": described(
                     serverRouteLeftBehind(profiles: false),
-                    "For unreachable or failed with nothing sent: a host route to the server that an earlier session left behind through a router of a network this Mac is no longer on, which the helper could not remove (not_removed says why), so the connection failed on this Mac before anything was sent (macOS only). Tell the user: restarting the Mac removes it."
+                    "For unreachable or failed with nothing sent: a host route to the server that an earlier session left behind through a router of a network \(MCPWording.theMachine) is no longer on, which the helper could not remove (not_removed says why), so the connection failed on \(MCPWording.theMachine) before anything was sent. Tell the user: a restart removes it."
                 ),
                 "dns_left_behind": described(
                     dnsLeftBehind,
@@ -582,7 +583,7 @@ enum Schema {
     static func serverRouteLeftBehind(profiles: Bool) -> [String: Any] {
         var properties: [String: Any] = [
             "address": described(string, "The server's address, the route's destination."),
-            "gateway": described(string, "The router it goes through, on a network this Mac is not on."),
+            "gateway": described(string, "The router it goes through, on a network \(MCPWording.theMachine) is not on."),
             "interface": string
         ]
         if profiles {
@@ -603,14 +604,14 @@ enum Schema {
             "profiles": array(profileCheck), "clock": clock, "clock_error": string, "network": network,
             "macos_version": string
         ]
+        properties["server_routes_left_behind"] = described(
+            array(serverRouteLeftBehind(profiles: true)),
+            "Host routes to a VPN server that an earlier session left behind through a router (gateway) of a network \(MCPWording.theMachine) is no longer on. Every connection to that server fails on \(MCPWording.theMachine) itself (\"Can't assign requested address\") until the route is gone. PassTunnel's helper removes one to a profile's server before it connects; a restart removes them too."
+        )
         #if os(Linux)
         properties["secret_store"] = secretStore
         #else
         properties["tools"] = array(toolCheck)
-        properties["server_routes_left_behind"] = described(
-            array(serverRouteLeftBehind(profiles: true)),
-            "Host routes to a VPN server that an earlier session left behind through a router (gateway) of a network this Mac is no longer on. Every connection to that server fails on this Mac itself (\"Can't assign requested address\") until the route is gone. PassTunnel's helper removes one to a profile's server before it connects; restarting the Mac removes them too."
-        )
         properties["dns_left_behind"] = described(
             array(dnsLeftBehind),
             "Network services whose DNS still points to a VPN's DNS servers that OpenVPN's DNS script set, with no VPN session running to undo it. While one is in use (in_effect), no name resolves (host_not_found). PassTunnel leaves them as they are, as nothing shows it set them; restarting the Mac sets them back."

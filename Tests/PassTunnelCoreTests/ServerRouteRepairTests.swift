@@ -154,6 +154,42 @@ extension ConnectionManagerTests {
             })
     }
 
+    /// Palo Alto GlobalProtect and Cisco AnyConnect: the gateway a tunnel goes to need not be the profile's host, so the
+    /// helper is asked about the other routes left behind too; it answers from what it saw (`ServerLedger`). Its
+    /// `not_the_server` for those says nothing about this profile and is not recorded.
+    func testAnOpenConnectProfileAsksAboutRoutesItCannotTie() async throws {
+        var p = try store.create(name: "Acme GP", type: .globalprotect)
+        p.host = "portal.example.com"
+        try store.save(p)
+        let (m, lookups) = managerWithLeftRoute()
+        let first = await m.repairServerRoutes(p)
+        XCTAssertEqual(first, [])
+        XCTAssertEqual(lookups(), ["portal.example.com"])
+        XCTAssertEqual(routeRequests.map(\.address), ["203.0.113.10"])
+        XCTAssertEqual(
+            m.activity(p.id).map(\.kind), [.serverRouteRemoved(address: "203.0.113.10", gateway: "192.0.2.1", interface: "en0")])
+
+        helper.removeServerRouteReply = { _ in
+            .failure("203.0.113.10 is not the address of this profile's server.", code: HelperResponse.ErrorCode.notTheServer)
+        }
+        let second = await m.repairServerRoutes(p)
+        XCTAssertEqual(second, [])
+        XCTAssertEqual(routeRequests.count, 2)
+        XCTAssertEqual(m.activity(p.id).count, 1, "nothing recorded for a route that is not the profile's")
+
+        // Another refusal: the helper tied it to the profile (it checks that first), so it is said.
+        helper.removeServerRouteReply = { _ in .failure("The routing table could not be read.") }
+        let third = await m.repairServerRoutes(p)
+        XCTAssertEqual(third, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "The routing table could not be read.")])
+
+        // An OpenVPN profile asks only about routes to its own servers.
+        let openVPN = try makeOpenVPN()
+        let (m2, _) = managerWithLeftRoute([ServerRoute(address: "198.51.100.7", gateway: "192.168.1.1", interface: "en0")])
+        let fourth = await m2.repairServerRoutes(try store.get(openVPN.id))
+        XCTAssertEqual(fourth, [])
+        XCTAssertEqual(routeRequests.count, 3)
+    }
+
     /// `diagnose` lists every route left behind with the profiles whose server has its address.
     func testDiagnoseReportsTheRoutes() async throws {
         let p = try makeOpenVPN()
