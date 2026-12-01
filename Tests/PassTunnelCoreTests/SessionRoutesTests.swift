@@ -64,7 +64,10 @@ final class SessionRoutesTests: XCTestCase {
     /// The start: the snapshot; OpenVPN adds its routes (the office one fails, "File exists") and its hook records them.
     func startSession(env: String = SessionRoutesTests.env) throws {
         try SessionRoutes.writeBefore(SessionRoutes.throughGateways(system.table), runDir: runDir)
-        system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server), KernelRoute(network: IPNetwork("10.8.0.0/24")!, gateway: IPAddress("10.8.0.5"), interface: "utun5")]
+        system.table += [
+            Self.kernel(Self.excluded), Self.kernel(Self.server),
+            KernelRoute(network: IPNetwork("10.8.0.0/24")!, gateway: IPAddress("10.8.0.5"), interface: "utun5")
+        ]
         try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data(env.utf8), mode: 0o600)
     }
 
@@ -115,6 +118,24 @@ final class SessionRoutesTests: XCTestCase {
             system.log, ["/sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0", "/sbin/route -n delete -inet -host 203.0.113.10"])
         XCTAssertTrue(system.table.contains(Self.kernel(Self.office)))
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [])
+    }
+
+    /// The server OpenVPN reached (`trusted_ip`, as root's hook saw it) becomes one of the profile's servers
+    /// (`ServerLedger`): a later try by its last known address (#292), when the name does not resolve, can have a stale
+    /// host route to it removed. Without the record nothing is kept: the client's last known address is no evidence.
+    func testTheServerOpenVPNReachedIsKept() throws {
+        XCTAssertEqual(ServerLedger.addresses(runRoot: runRoot, uid: me, profileID: "acme"), [])
+        try startSession()
+        XCTAssertEqual(SessionRoutes.trustedAddress(runDir: runDir), IPAddress("203.0.113.10"))
+        _ = core.settleSessionRoutes(uid: me, profileID: "acme", runDir: runDir, sessions: [], system: system)
+        XCTAssertEqual(ServerLedger.addresses(runRoot: runRoot, uid: me, profileID: "acme"), [IPAddress("203.0.113.10")!])
+        XCTAssertEqual(ServerLedger.addresses(runRoot: runRoot, uid: me, profileID: "other"), [])
+
+        let otherDir = runRoot + "/\(me)/other"
+        try FileManager.default.createDirectory(atPath: otherDir, withIntermediateDirectories: true)
+        try HelperCore.writeNewFile(otherDir + "/" + SessionRoutes.envName, Data("trusted_ip=127.0.0.1\n".utf8), mode: 0o600)
+        XCTAssertNil(SessionRoutes.trustedAddress(runDir: otherDir), "no address a server can have")
+        XCTAssertNil(SessionRoutes.trustedAddress(runDir: base), "no record")
     }
 
     /// A session that ended normally removed its routes itself: nothing to do.
@@ -198,7 +219,9 @@ final class SessionRoutesTests: XCTestCase {
 
     func testDeadRoutesForDiagnose() {
         system.attached = [OpenConnectPlan.Attached(IPNetwork("172.30.1.0/24")!, interface: "en0")]
-        system.table += [Self.kernel(Self.server), KernelRoute(network: IPNetwork("10.8.0.0/24")!, gateway: IPAddress("10.8.0.5"), interface: "utun5")]
+        system.table += [
+            Self.kernel(Self.server), KernelRoute(network: IPNetwork("10.8.0.0/24")!, gateway: IPAddress("10.8.0.5"), interface: "utun5")
+        ]
         XCTAssertEqual(
             ServerRoutes.dead(on: system),
             [
@@ -206,7 +229,8 @@ final class SessionRoutesTests: XCTestCase {
                 ServerRoute(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
             ])
         XCTAssertEqual(
-            ServerRoutes.removal(ServerRoute(address: "10.20.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16), tools: .linux(ip: "/usr/sbin/ip"))?
+            ServerRoutes.removal(
+                ServerRoute(address: "10.20.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16), tools: .linux(ip: "/usr/sbin/ip"))?
                 .line,
             "/usr/sbin/ip -4 route del 10.20.0.0/16 via 192.168.1.1 dev en0")
     }
