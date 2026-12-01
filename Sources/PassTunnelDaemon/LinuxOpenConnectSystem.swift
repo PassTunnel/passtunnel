@@ -25,9 +25,11 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
         /// MTU and `IFF_UP` (`/sys/class/net/<name>/mtu`, `/flags`).
         public var link: (String) -> (mtu: Int, up: Bool)? = LinuxOpenConnectSystem.sysfsLink
         /// Every address of every interface (`getifaddrs`).
-        public var addresses: () -> [InterfaceAddress] = LinuxOpenConnectSystem.interfaceAddresses
+        public var addresses: () -> [InterfaceAddress] = LinuxNetwork.interfaceAddresses
         /// The routing table's routes (rtnetlink); nil when it cannot be read.
-        public var routes: () -> [KernelRoute]? = LinuxOpenConnectSystem.kernelRoutes
+        public var routes: () -> [KernelRoute]? = LinuxNetwork.kernelRoutes
+        /// The links (rtnetlink), for their kinds (`tunnelInterfaces`).
+        public var links: () -> [Netlink.Link] = LinuxNetwork.links
         /// Runs a program from its path with its arguments, for at most a time; nil when it did not start.
         public var run: (String, [String], TimeInterval) -> ToolRunner.Result? = { path, arguments, timeout in
             ToolRunner.run(path, arguments: arguments, timeout: timeout)
@@ -37,23 +39,7 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
     }
 
     /// An address on an interface, with what `getifaddrs` says of the interface.
-    public struct InterfaceAddress: Equatable {
-        public var name: String
-        public var address: IPAddress
-        public var prefixLength: Int?
-        public var up: Bool
-        public var loopback: Bool
-        public var pointToPoint: Bool
-
-        public init(name: String, address: IPAddress, prefixLength: Int?, up: Bool, loopback: Bool = false, pointToPoint: Bool = false) {
-            self.name = name
-            self.address = address
-            self.prefixLength = prefixLength
-            self.up = up
-            self.loopback = loopback
-            self.pointToPoint = pointToPoint
-        }
-    }
+    public typealias InterfaceAddress = LinuxNetwork.InterfaceAddress
 
     let session: SessionDirectory?
     let dns: DNSApplier
@@ -131,15 +117,12 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
     }
 
     static func attached(_ addresses: [InterfaceAddress]) -> [OpenConnectPlan.Attached] {
-        var out: [OpenConnectPlan.Attached] = []
-        for entry in addresses where entry.up && !entry.loopback && !entry.pointToPoint {
-            guard let length = entry.prefixLength, length > 0, length < entry.address.family.bits,
-                let network = IPNetwork(address: entry.address.masked(length), prefixLength: length)
-            else { continue }
-            let attached = OpenConnectPlan.Attached(network, interface: entry.name)
-            if !out.contains(attached) { out.append(attached) }
-        }
-        return out
+        LinuxNetwork.attached(addresses)
+    }
+
+    /// Point-to-point interfaces and links of a tunnel kind (`LinuxNetwork.tunnels`).
+    public func tunnelInterfaces() -> Set<String> {
+        LinuxNetwork.tunnels(addresses: kernel.addresses(), links: kernel.links())
     }
 
     public func routes() -> [KernelRoute]? { kernel.routes() }
@@ -226,8 +209,8 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
 
     // MARK: The kernel
 
-    /// `IFF_UP`, `IFF_LOOPBACK`, `IFF_POINTOPOINT` (`linux/if.h`).
-    static let up: UInt32 = 0x1, loopback: UInt32 = 0x8, pointToPoint: UInt32 = 0x10
+    /// `IFF_UP` (`linux/if.h`).
+    static let up: UInt32 = 0x1
 
     /// MTU and `IFF_UP` from sysfs (`/sys/class/net/<name>/mtu`, `/sys/class/net/<name>/flags`, hexadecimal).
     static func sysfsLink(_ name: String) -> (mtu: Int, up: Bool)? {
@@ -241,58 +224,6 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
         return (mtu, flags & Self.up != 0)
     }
 
-    /// Every IPv4 and IPv6 address of every interface (`getifaddrs`), with its prefix length and the
-    /// interface's flags.
-    static func interfaceAddresses() -> [InterfaceAddress] {
-        var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0 else { return [] }
-        defer { freeifaddrs(first) }
-        var out: [InterfaceAddress] = []
-        var cursor = first
-        while let entry = cursor?.pointee {
-            defer { cursor = entry.ifa_next }
-            guard let name = entry.ifa_name, let sa = entry.ifa_addr, let address = address(sa) else { continue }
-            let flags = entry.ifa_flags
-            out.append(
-                InterfaceAddress(
-                    name: String(cString: name), address: address,
-                    prefixLength: entry.ifa_netmask.flatMap { Self.address($0)?.maskLength },
-                    up: flags & Self.up != 0, loopback: flags & Self.loopback != 0,
-                    pointToPoint: flags & Self.pointToPoint != 0))
-        }
-        return out
-    }
-
-    /// The address of a `sockaddr_in` or `sockaddr_in6`; nil for another family.
-    static func address(_ sa: UnsafeMutablePointer<sockaddr>) -> IPAddress? {
-        switch Int32(sa.pointee.sa_family) {
-        case AF_INET:
-            return sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { pointer in
-                withUnsafeBytes(of: pointer.pointee.sin_addr) { IPAddress(bytes: Array($0)) }
-            }
-        case AF_INET6:
-            return sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { pointer in
-                withUnsafeBytes(of: pointer.pointee.sin6_addr) { IPAddress(bytes: Array($0)) }
-            }
-        default:
-            return nil
-        }
-    }
-
-    /// The routes of every table (`Netlink.dump`), the main table's as `KernelRoute.linux` gives them; nil when
-    /// the dump fails.
-    static func kernelRoutes() -> [KernelRoute]? {
-        var routes: [Netlink.Route] = []
-        let read = Netlink.dump(Netlink.getRoute) { type, body in
-            if type == Netlink.newRoute, routes.count < maxRoutes, let route = Netlink.Route(body) { routes.append(route) }
-        }
-        guard read else { return nil }
-        return KernelRoute.linux(routes) { index in
-            var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
-            return if_indextoname(UInt32(bitPattern: index), &name) != nil ? String(cString: name) : nil
-        }
-    }
-
     /// At most this many routes are read: a client's tables are far smaller.
-    static let maxRoutes = 100_000
+    static let maxRoutes = LinuxNetwork.maxRoutes
 }

@@ -60,8 +60,8 @@ public struct UserDatabase {
 
 /// Who may do what (docs/LINUX.md, "Daemon security rules"). Anyone who can reach the socket may ask
 /// for `hello`, `status` and `stop`, which only ever see the caller's own sessions (`SessionPolicy`);
-/// starting a session (and `removeServerRoute`, which the daemon refuses anyway) needs root or membership
-/// in the group `passtunnel`.
+/// starting a session, and removing a route to a server left behind (`removeServerRoute`), need root or
+/// membership in the group `passtunnel`.
 public enum Access {
     public static let groupName = "passtunnel"
 

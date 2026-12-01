@@ -35,6 +35,12 @@ final class Supervisor {
         var indexAtStart: UInt32 = 0
         /// The DNS set-up handed to `dnsQueue`, if any.
         var dnsTask: DNSTask?
+        /// The profile directory it was started from: whose servers it goes to (`removeServerRoute`).
+        var profileDir: String?
+        /// openconnect: the server address it connects to (`ServerLedger.address(of:)`), kept for the profile once its
+        /// tunnel is up (`serverRecorded`).
+        var serverAddress: IPAddress?
+        var serverRecorded = false
 
         var key: Key { Key(uid: ownerUID, profileID: profileID) }
     }
@@ -66,6 +72,14 @@ final class Supervisor {
     private var pending: [Key: SessionDirectory] = [:]
     private var logTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
+    /// Where `removeServerRoute` reads the profile, looks up its server and changes the routing table, one request
+    /// at a time, off `queue`.
+    let routeQueue = DispatchQueue(label: "passtunneld.routes")
+    /// The system a route left behind is found and removed on (`LinuxOpenConnectSystem` without a session).
+    private let routeSystem: () -> OpenConnectSystem
+    private let resolve: (String) -> [IPAddress]
+    /// The longest a name of a profile's server is looked up for (`removeServerRoute`).
+    static let lookupTimeout: TimeInterval = 5
 
     private var sessions: [SessionPolicy.Session] {
         jobs.values.map {
@@ -77,9 +91,12 @@ final class Supervisor {
     init(
         core: HelperCore, tools: ToolResolving, dns: DNSApplier, restorer: SessionRestore? = nil,
         interfaces: InterfaceSystem = InterfaceSystem(), reportWait: TimeInterval = 10, stopGrace: TimeInterval = 5,
-        pending: [Key] = [], retryInterval: TimeInterval = 15, openConnectTiming: OpenConnectTiming = OpenConnectTiming()
+        pending: [Key] = [], retryInterval: TimeInterval = 15, openConnectTiming: OpenConnectTiming = OpenConnectTiming(),
+        routeSystem: (() -> OpenConnectSystem)? = nil, resolve: ((String) -> [IPAddress])? = nil
     ) {
         self.core = core
+        self.routeSystem = routeSystem ?? { LinuxOpenConnectSystem(session: nil, dns: dns) }
+        self.resolve = resolve ?? { HostResolver.addresses(of: $0, timeout: Supervisor.lookupTimeout) }
         self.tools = tools
         self.dns = dns
         let runRoot = core.runRoot
@@ -176,7 +193,8 @@ final class Supervisor {
                 // (9.01; GlobalProtect 9.11), the request as the Mac's helper checks it, the root configuration
                 // rendered with `script` the session's `vpn-hook` link (made with the policy), its output masked.
                 reply(
-                    self.start(profileID: s.profileID, uid: uid, tool: .openconnect(for: s.protocol)) { tool, core in
+                    self.start(profileID: s.profileID, uid: uid, tool: .openconnect(for: s.protocol), server: ServerLedger.address(of: s)) {
+                        tool, core in
                         // GlobalProtect before 9.20 reads the gateway's IPv6 routes as excludes: `disable-ipv6`, decided
                         // from the version just checked, never from the request.
                         core.openConnectDisableIPv6 = ToolSpec.openConnectDisablesIPv6(s.protocol, version: tool.version)
@@ -184,9 +202,8 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
-            case .removeServerRoute:
-                // Not built on Linux yet (#325): the client asks only on the Mac (`ServerRouteRepair`).
-                reply(.failure(HelperCore.ServerRouteRefusal.unsupported.description))
+            case .removeServerRoute(let r):
+                self.removeServerRoute(r, uid: uid, reply: reply)
             case .status:
                 reply(
                     .success(
@@ -219,7 +236,7 @@ final class Supervisor {
     /// Checks the session limits and the tool, has `prepare` write the session's files (given the
     /// checked tool and a copy of the core to adjust), then spawns the tool and supervises it.
     private func start(
-        profileID: String, uid: uid_t, tool spec: ToolSpec, output: Output = .log,
+        profileID: String, uid: uid_t, tool spec: ToolSpec, output: Output = .log, server: IPAddress? = nil,
         prepare: (ResolvedTool, inout HelperCore) throws -> HelperCore.LaunchPlan
     ) -> HelperResponse {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -269,6 +286,8 @@ final class Supervisor {
             var job = Job(
                 profileID: plan.profileID, ownerUID: plan.ownerUID, pid: pid, executable: tool.path, tool: plan.tool,
                 sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket, logFD: logCopy)
+            job.profileDir = plan.profileDir.path
+            job.serverAddress = server
             if let fds = pipeFDs, let secrets = plan.maskedSecrets {
                 // The copier takes both descriptors over; the tool's output is lost, never the tool, without a log.
                 let logFD = fcntl(plan.logFD, F_DUPFD_CLOEXEC, 0)
@@ -325,6 +344,51 @@ final class Supervisor {
         else { return reply(.success()) }
         jobs[key]?.waiters.append { reply(.success(pid: job.pid)) }
         terminate(job)
+    }
+
+    // MARK: - A server's route left behind (#325)
+
+    /// Removes a host route to the profile's server that an earlier session left behind, under the same checks as the
+    /// Mac's helper (`HelperCore.removeServerRoute`), on `routeSystem` (rtnetlink to read, the checked `ip` to delete,
+    /// with the gateway and the device named). The sessions it checks are those running when the request came; the
+    /// profile's files are read and its server's name looked up on `routeQueue`.
+    private func removeServerRoute(_ request: ServerRouteRemoval, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let sessions = jobs.values.map {
+            ServerRouteSession(
+                profileID: $0.profileID, uid: $0.ownerUID, isOpenConnect: $0.tool == .openconnect, runDir: $0.sessionDir.path,
+                profileDir: $0.profileDir)
+        }
+        let core = core
+        let system = routeSystem
+        let resolve = resolve
+        routeQueue.async {
+            switch core.removeServerRoute(request, uid: uid, sessions: sessions, system: system(), resolve: resolve) {
+            case .success(let route?):
+                DaemonLog.info("removed \(route.description) for \(request.profileID) of uid \(uid): left behind")
+                var response = HelperResponse.success()
+                response.serverRoute = route
+                reply(response)
+            case .success(nil):
+                reply(.success())
+            case .failure(let refusal):
+                DaemonLog.info(
+                    "not removing a route to \(HelperCore.printable(request.address)) for \(request.profileID) of uid \(uid): \(refusal.description)")
+                reply(.failure(refusal.description, code: refusal.code))
+            }
+        }
+    }
+
+    /// Keeps the server address of `key`'s openconnect session for its profile (`ServerLedger`) the first time its hook
+    /// reports the tunnel up.
+    private func recordServer(_ key: Key, pid: pid_t) {
+        guard let job = jobs[key], job.pid == pid, !job.serverRecorded, let address = job.serverAddress else { return }
+        jobs[key]?.serverRecorded = true
+        do {
+            try ServerLedger.record(address, runRoot: core.runRoot, uid: key.uid, profileID: key.profileID)
+        } catch {
+            DaemonLog.info("not keeping the server of \(key.profileID): \(error)")
+        }
     }
 
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. The child is reaped
@@ -516,6 +580,7 @@ final class Supervisor {
                     reason = "the network set-up failed; stopping"
                 case .up?:
                     since = nil
+                    self.recordServer(key, pid: pid)
                 case .reconnecting?:
                     let first = since ?? now
                     since = first

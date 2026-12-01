@@ -22,6 +22,10 @@ final class Supervisor {
         /// The profile directory it was started from (`SessionState.profileDir`): whose servers it goes to
         /// (`HelperCore.removeServerRoute`).
         var profileDir: String?
+        /// openconnect: the server address it connects to (`ServerLedger.address(of:)`), kept for the profile once its
+        /// tunnel is up (`serverRecorded`).
+        var serverAddress: IPAddress? = nil
+        var serverRecorded = false
         var source: DispatchSourceProcess?
         var waiters: [() -> Void] = []
 
@@ -112,7 +116,8 @@ final class Supervisor {
                 // The config names the staged hook, so the tools are staged while it is prepared. Only
                 // this start stages the hook: a failure there never affects the other tools.
                 reply(
-                    self.start(profileID: s.profileID, uid: uid, typeName: s.protocol.displayName) { stage in
+                    self.start(profileID: s.profileID, uid: uid, typeName: s.protocol.displayName, server: ServerLedger.address(of: s)) {
+                        stage in
                         try self.core.prepareOpenConnect(s, uid: uid) { try self.stager.stageHook(in: try stage()) }
                     })
             case .stop(let id):
@@ -145,7 +150,7 @@ final class Supervisor {
     /// otherwise. `typeName` names the profile's type in messages ("Palo Alto GlobalProtect"), nil for a type whose
     /// sessions leave no network to restore.
     private func start(
-        profileID: String, uid: uid_t, typeName: String? = nil,
+        profileID: String, uid: uid_t, typeName: String? = nil, server: IPAddress? = nil,
         prepare: (_ stage: () throws -> ToolStager.Staged) throws -> HelperCore.LaunchPlan
     ) -> HelperResponse {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -242,7 +247,7 @@ final class Supervisor {
             let job = Job(
                 profileID: plan.profileID, ownerUID: plan.ownerUID, pid: pid, executable: executable,
                 runDir: plan.runDir, isChild: true, sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket,
-                logFD: logCopy >= 0 ? logCopy : nil, profileDir: plan.profileDir.path)
+                logFD: logCopy >= 0 ? logCopy : nil, profileDir: plan.profileDir.path, serverAddress: server)
             track(job)
             if plan.mgmtSocket != nil { restrictSocketWhenReady(job.key, pid: pid, attempt: 0) }
             if plan.tool == .openconnect { superviseOpenConnect(job.key, pid: pid, since: Date()) }
@@ -300,6 +305,7 @@ final class Supervisor {
                     reason = ("its network set-up failed", "the network set-up failed; stopping")
                 case .up?:
                     since = nil
+                    self.recordServer(key, pid: pid)
                 case .reconnecting?:
                     let first = since ?? now
                     since = first
@@ -326,6 +332,18 @@ final class Supervisor {
                 _ = line.withCString { write(fd, $0, strlen($0)) }
             }
             self.terminate(job)
+        }
+    }
+
+    /// Keeps the server address of `key`'s openconnect session for its profile (`ServerLedger`) the first time its hook
+    /// reports the tunnel up.
+    private func recordServer(_ key: Key, pid: pid_t) {
+        guard let job = jobs[key], job.pid == pid, !job.serverRecorded, let address = job.serverAddress else { return }
+        jobs[key]?.serverRecorded = true
+        do {
+            try ServerLedger.record(address, runRoot: core.runRoot, uid: key.uid, profileID: key.profileID)
+        } catch {
+            log.error("not keeping the server of \(key.profileID, privacy: .public): \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -369,7 +387,7 @@ final class Supervisor {
             case .failure(let refusal):
                 log.notice(
                     "not removing a route to \(HelperCore.printable(request.address), privacy: .public) for \(request.profileID, privacy: .public) of uid \(uid): \(refusal.description, privacy: .public)")
-                reply(.failure(refusal.description))
+                reply(.failure(refusal.description, code: refusal.code))
             }
         }
     }
@@ -679,6 +697,7 @@ final class Supervisor {
                 let path = root + "/" + entry
                 if entry == ToolStager.toolsDirName { continue }  // staged tools (`ToolStager`)
                 if entry == OpenConnectLock.fileName { continue }  // openconnect's network lock
+                if entry == ServerLedger.dirName { continue }  // the servers tunnels came up through (`ServerLedger`)
                 if let legacy = Self.readState(path + "/state") {
                     recorded.insert(legacy.pid)
                     if Self.isAlive(legacy) {

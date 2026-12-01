@@ -59,8 +59,6 @@ extension HelperCore {
         case routesUnreadable
         /// The removal failed, or the route is still there afterwards.
         case removalFailed(String)
-        /// This system does not remove such routes (the Linux daemon).
-        case unsupported
 
         public var description: String {
             switch self {
@@ -72,7 +70,15 @@ extension HelperCore {
             case .fullTunnel(let interface): return "A VPN takes all traffic through \(interface); the routing table is left to it."
             case .routesUnreadable: return "The routing table could not be read."
             case .removalFailed(let why): return "The route could not be removed (\(why))."
-            case .unsupported: return "Removing a left-behind route to a server is not supported here."
+            }
+        }
+
+        /// The reply's `error_code`: `not_the_server` when the address could not be tied to the profile's servers
+        /// (`notTheServer`, `noServer`), none otherwise.
+        public var code: String? {
+            switch self {
+            case .notTheServer, .noServer: return HelperResponse.ErrorCode.notTheServer
+            default: return nil
             }
         }
     }
@@ -116,10 +122,13 @@ extension HelperCore {
         return hosts
     }
 
-    /// Whether `address` is the address of one of `hosts`: an IP address among them, or a name among them (a plain DNS
-    /// name, `DomainName`) that `resolve` finds it for now. At most `maxServerHosts` names are looked up.
-    public static func isAddress(_ address: IPAddress, of hosts: [String], resolve: (String) -> [IPAddress]) -> Bool {
-        if hosts.contains(where: { IPAddress($0) == address }) { return true }
+    /// Whether `address` is the address of one of `hosts`: an IP address among them, one of `known` (`ServerLedger`),
+    /// or a name among them (a plain DNS name, `DomainName`) that `resolve` finds it for now; the names are looked up
+    /// last, and at most `maxServerHosts` of them.
+    public static func isAddress(
+        _ address: IPAddress, of hosts: [String], known: [IPAddress] = [], resolve: (String) -> [IPAddress]
+    ) -> Bool {
+        if known.contains(address) || hosts.contains(where: { IPAddress($0) == address }) { return true }
         let names = hosts.filter { IPAddress($0) == nil }.compactMap(DomainName.normalize).prefix(maxServerHosts)
         return names.contains { resolve($0).contains(address) }
     }
@@ -128,13 +137,16 @@ extension HelperCore {
     /// for user `uid`, when all of these hold, in this order:
     /// 1. the address is one a server can have (`serverAddress`) and the profile ID valid;
     /// 2. the profile's own session is not running (`sessions`): its tool owns its route;
-    /// 3. the profile directory is the user's, as a start checks it (`openProfileDir`), and its files name the
-    ///    address as a server's (`serverHosts`, `isAddress`: the address itself, or a name `resolve` finds it for);
+    /// 3. the profile directory is the user's, as a start checks it (`openProfileDir`), and the address is one of the
+    ///    profile's servers': its files name it (`serverHosts`, `isAddress`: the address itself, or a name `resolve`
+    ///    finds it for now), or a tunnel of the profile came up through it since the computer started
+    ///    (`ServerLedger`, which only root writes);
     /// 4. the routing table has such a route to it (else nothing is done: `nil`);
     /// 5. no other running session may hold it: an openconnect session whose record (`OpenConnectRecord`) holds a
     ///    route to the address, or cannot be read; any other session whose profile's servers include the address,
     ///    or whose profile cannot be read;
-    /// 6. no VPN takes all traffic through a tunnel interface (`ServerRoutes.fullTunnel`);
+    /// 6. no VPN takes all traffic through a tunnel interface (`ServerRoutes.fullTunnel`, by name or
+    ///    `OpenConnectSystem.tunnelInterfaces`);
     /// then the route is removed (`ServerRoutes.removal`, at most `timeout`) and the table read again: the route is
     /// returned once it is gone. The route found must still be of `leftBehind`'s shape, so a route through a gateway
     /// on a network the Mac is on, a route through a tunnel, a scoped or a default route is never touched.
@@ -148,17 +160,21 @@ extension HelperCore {
         if sessions.contains(where: { $0.uid == uid && $0.profileID == request.profileID }) { return .failure(.sessionRunning) }
         guard let dir = try? openProfileDir(request.profileDir, profileID: request.profileID, uid: uid) else { return .failure(.noServer) }
         let hosts = serverHosts(in: dir)
-        guard !hosts.isEmpty else { return .failure(.noServer) }
-        guard Self.isAddress(address, of: hosts, resolve: resolve) else { return .failure(.notTheServer(address.description)) }
+        let known = ServerLedger.addresses(runRoot: runRoot, uid: uid, profileID: request.profileID)
+        guard !hosts.isEmpty || !known.isEmpty else { return .failure(.noServer) }
+        guard Self.isAddress(address, of: hosts, known: known, resolve: resolve) else {
+            return .failure(.notTheServer(address.description))
+        }
 
         guard let routes = system.routes() else { return .failure(.routesUnreadable) }
-        let attached = system.attachedNetworks()
-        guard let route = ServerRoutes.leftBehind(to: address, routes: routes, attached: attached) else { return .success(nil) }
+        let tunnels = system.tunnelInterfaces()
+        guard let route = ServerRoutes.leftBehind(to: address, routes: routes, attached: system.attachedNetworks(), tunnels: tunnels)
+        else { return .success(nil) }
 
         for session in sessions where !(session.uid == uid && session.profileID == request.profileID) {
             if mayHold(address, session: session, resolve: resolve) { return .failure(.usedBySession(session.profileID)) }
         }
-        if let tunnel = ServerRoutes.fullTunnel(in: routes) { return .failure(.fullTunnel(tunnel)) }
+        if let tunnel = ServerRoutes.fullTunnel(in: routes, tunnels: tunnels) { return .failure(.fullTunnel(tunnel)) }
 
         guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .failure(.removalFailed("not a route it removes")) }
         let result = system.run(command, timeout: timeout)
@@ -185,7 +201,8 @@ extension HelperCore {
             return true
         }
         let hosts = serverHosts(in: dir)
-        return hosts.isEmpty || Self.isAddress(address, of: hosts, resolve: resolve)
+        let known = ServerLedger.addresses(runRoot: runRoot, uid: session.uid, profileID: session.profileID)
+        return (hosts.isEmpty && known.isEmpty) || Self.isAddress(address, of: hosts, known: known, resolve: resolve)
     }
 }
 

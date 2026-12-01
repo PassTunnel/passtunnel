@@ -2126,16 +2126,22 @@ public final class ConnectionManager: ObservableObject {
     // MARK: a server's route left behind (#325)
 
     /// Before a try: has the helper remove every host route to one of `p`'s servers that an earlier session left behind
-    /// through a router of a network the Mac is no longer on (`ServerRouteLeftBehind`), and records each in the
+    /// through a router of a network the computer is no longer on (`ServerRouteLeftBehind`), and records each in the
     /// activity: removed, or not, with the helper's reason. The routing table is read first (no privileges, nothing
     /// contacted), and the profile's server names are looked up only when there is such a route. Returns those that are
-    /// still there. The helper checks everything again itself (`HelperCore.removeServerRoute`); a helper that does not
-    /// know the request (the Linux daemon) refuses it, which is recorded the same way.
+    /// still there. The helper checks everything again itself (`HelperCore.removeServerRoute`).
+    ///
+    /// Cisco AnyConnect and Palo Alto GlobalProtect: the server a tunnel goes to need not be one the profile names (the
+    /// gateway a portal chose, another address behind the name, the last known address), so the helper is also asked
+    /// about the other routes of that kind (at most `maxUnmatchedRoutes`); it knows which addresses the profile's
+    /// tunnels came up through (`ServerLedger`). For those, an answer that the address is not the profile's server
+    /// (`HelperResponse.ErrorCode.notTheServer`) is no news and is not recorded.
     func repairServerRoutes(_ p: Profile) async -> [ServerRouteLeftBehind] {
         guard p.type != .code, let found = leftBehindRoutes(), !found.isEmpty else { return [] }
         let mine = await ServerHosts.matching(found, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName)
+        let others = p.type.usesOpenConnect ? Array(found.filter { !mine.contains($0) }.prefix(Self.maxUnmatchedRoutes)) : []
         var left: [ServerRouteLeftBehind] = []
-        for route in mine {
+        for route in mine + others {
             let request = HelperRequest.removeServerRoute(
                 ServerRouteRemoval(profileID: p.id, profileDir: store.dir(p.id).path, address: route.address))
             var reason: String
@@ -2147,8 +2153,11 @@ public final class ConnectionManager: ObservableObject {
                     }
                     continue
                 }
+                if !mine.contains(route), response.errorCode == HelperResponse.ErrorCode.notTheServer { continue }
                 reason = response.error ?? ""
             } catch {
+                // Not knowing whether it is the profile's, nothing is said about a route the profile does not name.
+                guard mine.contains(route) else { continue }
                 reason = error.localizedDescription
             }
             reason = ActivityEvent.clean(reason)
@@ -2158,6 +2167,9 @@ public final class ConnectionManager: ObservableObject {
         }
         return left
     }
+
+    /// The most routes left behind that the profile does not name the helper is asked about before one try.
+    static let maxUnmatchedRoutes = 8
 
     /// `HostResolver`, off the actor, for at most 3 seconds.
     nonisolated static func lookUp(_ name: String) async -> [IPAddress] {

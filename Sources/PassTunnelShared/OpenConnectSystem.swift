@@ -19,6 +19,9 @@ public protocol OpenConnectSystem: AnyObject {
     func attachedNetworks() -> [OpenConnectPlan.Attached]
     /// Every IPv4 and IPv6 route of the routing table; nil when it cannot be read.
     func routes() -> [KernelRoute]?
+    /// The interfaces that are tunnels whatever their name: point-to-point links, and on Linux the kernel's tunnel
+    /// devices (`ServerRoutes.leftBehind` never takes a route through one for a route left behind).
+    func tunnelInterfaces() -> Set<String>
     /// Runs one program from its fixed path with its argument list, for at most `timeout` seconds.
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result
     /// Writes a session's dynamic DNS keys (and removes those `settings` leaves out), all at once.
@@ -33,6 +36,7 @@ public protocol OpenConnectSystem: AnyObject {
 
 extension OpenConnectSystem {
     public var tools: OpenConnectCommand.Tools { .macOS }
+    public func tunnelInterfaces() -> Set<String> { [] }
     public var dnsFailure: String? { nil }
 }
 

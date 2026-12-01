@@ -34,13 +34,18 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
 
     public var route: ServerRoute { ServerRoute(address: address, gateway: gateway, interface: interface) }
 
-    /// The Mac's routes of that kind now (`ServerRoutes.leftBehind`, from the routing table and the interfaces, read
-    /// only); nil on Linux and when the routing table cannot be read, empty when there is none.
+    /// This computer's routes of that kind now (`ServerRoutes.leftBehind`, from the routing table, the interfaces and,
+    /// on Linux, the links' kinds, all read only: `MacOpenConnectSystem` on the Mac, `LinuxNetwork` on Linux); nil when
+    /// the routing table cannot be read, empty when there is none.
     public static func current() -> [ServerRoute]? {
         #if os(macOS)
-        let system = MacOpenConnectSystem()
-        guard let routes = system.routes() else { return nil }
-        return ServerRoutes.leftBehind(routes: routes, attached: system.attachedNetworks())
+        return ServerRoutes.leftBehind(on: MacOpenConnectSystem())
+        #elseif os(Linux)
+        guard let routes = LinuxNetwork.kernelRoutes() else { return nil }
+        let addresses = LinuxNetwork.interfaceAddresses()
+        return ServerRoutes.leftBehind(
+            routes: routes, attached: LinuxNetwork.attached(addresses),
+            tunnels: LinuxNetwork.tunnels(addresses: addresses, links: LinuxNetwork.links()))
         #else
         return nil
         #endif

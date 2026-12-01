@@ -351,6 +351,9 @@ public struct HelperResponse: Codable, Equatable {
         /// config.ovpn is not the file the app checked (`OpenVPNStart.configSHA256`). Not retryable:
         /// the user confirms the new settings by connecting again.
         public static let configChanged = "config_changed"
+        /// `removeServerRoute`: the address is none of the profile's servers' (`HelperCore.ServerRouteRefusal.notTheServer`).
+        /// A client that asked about a route it could not tie to the profile itself records nothing for it.
+        public static let notTheServer = "not_the_server"
     }
 
     enum CodingKeys: String, CodingKey {

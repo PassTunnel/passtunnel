@@ -48,15 +48,20 @@ public enum ServerRoutes {
     /// through a gateway address of its own family on an interface that is no tunnel (`isTunnelInterface`), and whose
     /// gateway is on none of the networks attached to that interface now (`attached`, the interfaces that are up).
     /// A route to a server on a network the Mac is on keeps working and is never one of them, nor is a route through
-    /// a link-local IPv6 gateway on an interface that is up (`fe80::/64` is attached there).
-    public static func leftBehind(routes: [KernelRoute], attached: [OpenConnectPlan.Attached]) -> [ServerRoute] {
+    /// a link-local IPv6 gateway on an interface that is up (`fe80::/64` is attached there). `tunnels`: further
+    /// interfaces that are tunnels whatever their name (`OpenConnectSystem.tunnelInterfaces`: point-to-point links,
+    /// and on Linux the kernel's tunnel devices, which OpenVPN may give a name of the config's).
+    public static func leftBehind(
+        routes: [KernelRoute], attached: [OpenConnectPlan.Attached], tunnels: Set<String> = []
+    ) -> [ServerRoute] {
         var out: [ServerRoute] = []
         for route in routes {
             let family = route.network.family
             guard route.network.prefixLength == family.bits, route.holdsDestination, !route.reject,
                 let gateway = route.gateway, gateway.family == family, !gateway.isSpecial, !gateway.isIPv4Embedded,
                 !route.network.address.isSpecial, !route.network.address.isLinkLocal,
-                OpenConnectPlan.Gateway.isInterfaceName(route.interface), !isTunnelInterface(route.interface)
+                OpenConnectPlan.Gateway.isInterfaceName(route.interface), !isTunnelInterface(route.interface),
+                !tunnels.contains(route.interface)
             else { continue }
             let reachable = attached.contains { $0.interface == route.interface && $0.network.contains(gateway) }
             guard !reachable else { continue }
@@ -67,15 +72,24 @@ public enum ServerRoutes {
     }
 
     /// The route of `leftBehind` to `address`; nil when there is none.
-    public static func leftBehind(to address: IPAddress, routes: [KernelRoute], attached: [OpenConnectPlan.Attached]) -> ServerRoute? {
-        leftBehind(routes: routes, attached: attached).first { IPAddress($0.address) == address }
+    public static func leftBehind(
+        to address: IPAddress, routes: [KernelRoute], attached: [OpenConnectPlan.Attached], tunnels: Set<String> = []
+    ) -> ServerRoute? {
+        leftBehind(routes: routes, attached: attached, tunnels: tunnels).first { IPAddress($0.address) == address }
+    }
+
+    /// The routes of `leftBehind` on `system` now; nil when its routing table cannot be read.
+    public static func leftBehind(on system: OpenConnectSystem) -> [ServerRoute]? {
+        guard let routes = system.routes() else { return nil }
+        return leftBehind(routes: routes, attached: system.attachedNetworks(), tunnels: system.tunnelInterfaces())
     }
 
     /// The tunnel interface through which a route that captures all traffic leaves (`default`, `0/1` and `128/1`,
     /// `::/1` and `8000::/1`): a VPN that takes every packet. nil when there is none.
-    public static func fullTunnel(in routes: [KernelRoute]) -> String? {
+    public static func fullTunnel(in routes: [KernelRoute], tunnels: Set<String> = []) -> String? {
         routes.first { route in
-            route.holdsDestination && !route.reject && route.network.prefixLength <= 1 && isTunnelInterface(route.interface)
+            route.holdsDestination && !route.reject && route.network.prefixLength <= 1
+                && (isTunnelInterface(route.interface) || tunnels.contains(route.interface))
         }?.interface
     }
 

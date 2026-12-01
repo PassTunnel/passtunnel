@@ -55,6 +55,11 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         return out
     }
 
+    /// The point-to-point interfaces (`IFF_POINTOPOINT`: utun, ipsec, ppp, …).
+    public func tunnelInterfaces() -> Set<String> {
+        Set(Self.interfaces().filter(\.pointToPoint).map(\.name))
+    }
+
     public func routes() -> [KernelRoute]? {
         guard let v4 = Self.dump(AF_INET), let v6 = Self.dump(AF_INET6) else { return nil }
         return KernelRoute.parseDump(v4) + KernelRoute.parseDump(v6)

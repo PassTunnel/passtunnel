@@ -127,7 +127,7 @@ extension ConnectionManagerTests {
     /// A helper that does not answer the request is recorded the same way; the connect is still tried.
     func testAHelperErrorIsRecordedAndTheTryGoesOn() async throws {
         let p = try makeOpenVPN()
-        helper.removeServerRouteReply = { _ in .failure("Removing a left-behind route to a server is not supported here.") }
+        helper.removeServerRouteReply = { _ in .failure("The routing table could not be read.") }
         let (m, _) = managerWithLeftRoute()
         try await m.connect(p.id)
         XCTAssertTrue(m.state(p.id).isConnected)
@@ -135,7 +135,7 @@ extension ConnectionManagerTests {
             m.activity(p.id).map(\.kind).contains(
                 .serverRouteLeftBehind(
                     address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0",
-                    reason: "Removing a left-behind route to a server is not supported here.")))
+                    reason: "The routing table could not be read.")))
         XCTAssertNil(m.failures[p.id])
     }
 
