@@ -29,13 +29,16 @@ public struct ServerRouteSession: Equatable, Sendable {
     /// The profile directory the session was started from (`SessionState.profileDir`), for the others: whose
     /// servers they go to. nil when it is not known.
     public var profileDir: String?
+    /// OpenVPN's sessions record the routes they put through the original gateway (`SessionRoutes`) in `runDir`.
+    public var isOpenVPN: Bool
 
-    public init(profileID: String, uid: uid_t, isOpenConnect: Bool, runDir: String, profileDir: String?) {
+    public init(profileID: String, uid: uid_t, isOpenConnect: Bool, runDir: String, profileDir: String?, isOpenVPN: Bool = false) {
         self.profileID = profileID
         self.uid = uid
         self.isOpenConnect = isOpenConnect
         self.runDir = runDir
         self.profileDir = profileDir
+        self.isOpenVPN = isOpenVPN
     }
 }
 

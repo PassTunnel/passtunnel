@@ -11,23 +11,44 @@ import Foundation
 /// (`connect()`: `EADDRNOTAVAIL`, "Can't assign requested address"), and it stays until the Mac restarts. This is
 /// such a route as it is reported (`diagnose`, a failure) and removed (`HelperRequest.removeServerRoute`).
 public struct ServerRoute: Codable, Equatable, Hashable, Sendable {
-    /// The server's address, the route's destination ("203.0.113.10").
+    /// The destination's address: the server's for a host route ("203.0.113.10"), the network's otherwise.
     public var address: String
     /// The gateway it goes through, of a network the Mac is not on ("192.168.1.1").
     public var gateway: String
     /// The interface it names ("en0").
     public var interface: String
+    /// The destination's prefix length: 32 or 128 for a host route (a server's), less for a network a session routed
+    /// around its tunnel (`SessionRoutes`). In JSON always (`prefix_length`); a reply without it is a host route.
+    public var prefixLength: Int
 
-    public init(address: String, gateway: String, interface: String) {
+    public init(address: String, gateway: String, interface: String, prefixLength: Int? = nil) {
         self.address = address
         self.gateway = gateway
         self.interface = interface
+        self.prefixLength = prefixLength ?? IPAddress(address)?.family.bits ?? 32
     }
 
+    enum CodingKeys: String, CodingKey { case address, gateway, interface, prefixLength = "prefix_length" }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            address: try c.decode(String.self, forKey: .address), gateway: try c.decode(String.self, forKey: .gateway),
+            interface: try c.decode(String.self, forKey: .interface), prefixLength: try c.decodeIfPresent(Int.self, forKey: .prefixLength))
+    }
+
+    /// Whether the destination is one address (a server's).
+    public var isHost: Bool { prefixLength == (IPAddress(address)?.family.bits ?? 32) }
+
     /// `203.0.113.10/32 via 192.168.1.1 on en0`, for logs.
-    public var description: String {
-        let length = IPAddress(address)?.family.bits ?? 32
-        return "\(address)/\(length) via \(gateway) on \(interface)"
+    public var description: String { "\(address)/\(prefixLength) via \(gateway) on \(interface)" }
+
+    /// The route as `SessionRoutes` keeps it; nil when a part is not one.
+    public var sessionRoute: SessionRoutes.Route? {
+        guard let address = IPAddress(address), let gateway = IPAddress(gateway),
+            let network = IPNetwork(address: address, prefixLength: prefixLength), network.address == address
+        else { return nil }
+        return SessionRoutes.Route(line: Substring("\(network) \(gateway) \(interface)"))
     }
 }
 
@@ -71,6 +92,28 @@ public enum ServerRoutes {
         return out
     }
 
+    /// Every route through a gateway that can no longer work, a host route or a network's (`diagnose`): what
+    /// `leftBehind` takes for a host route, for any prefix but those that capture all traffic (`default`, `0/1`,
+    /// `128/1`). Whose it is says nothing here; removing one needs a record (`SessionRoutes`) or, for a host route, the
+    /// profile's server (`HelperCore.removeServerRoute`).
+    public static func dead(routes: [KernelRoute], attached: [OpenConnectPlan.Attached], tunnels: Set<String> = []) -> [ServerRoute] {
+        SessionRoutes.throughGateways(routes, tunnels: tunnels).filter { route in
+            !route.network.address.isSpecial && !route.network.address.isLinkLocal && !route.gateway.isSpecial
+                && !route.gateway.isIPv4Embedded && !isAttached(route.gateway, on: route.interface, attached)
+        }.map(\.serverRoute)
+    }
+
+    /// Whether `gateway` is on a network attached to `interface` now.
+    public static func isAttached(_ gateway: IPAddress, on interface: String, _ attached: [OpenConnectPlan.Attached]) -> Bool {
+        attached.contains { $0.interface == interface && $0.network.contains(gateway) }
+    }
+
+    /// `dead` on `system` now; nil when its routing table cannot be read.
+    public static func dead(on system: OpenConnectSystem) -> [ServerRoute]? {
+        guard let routes = system.routes() else { return nil }
+        return dead(routes: routes, attached: system.attachedNetworks(), tunnels: system.tunnelInterfaces())
+    }
+
     /// The route of `leftBehind` to `address`; nil when there is none.
     public static func leftBehind(
         to address: IPAddress, routes: [KernelRoute], attached: [OpenConnectPlan.Attached], tunnels: Set<String> = []
@@ -97,9 +140,14 @@ public enum ServerRoutes {
     /// 203.0.113.10/32 via 192.168.1.1 dev eth0` on Linux); nil for a route that is not one of `leftBehind`'s
     /// shape.
     public static func removal(_ route: ServerRoute, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
-        guard let address = IPAddress(route.address), let gateway = IPAddress(route.gateway), gateway.family == address.family,
-            let via = OpenConnectPlan.Gateway(address: gateway, interface: route.interface)
-        else { return nil }
-        return OpenConnectCommand(.deleteRoute(OpenConnectPlan.Route(IPNetwork.host(address), via: .gateway(via))), tools: tools)
+        guard let recorded = route.sessionRoute else { return nil }
+        return removal(recorded, tools: tools)
+    }
+
+    /// The command that removes a route through a gateway (`route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0`;
+    /// `ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev eth0`); nil for a next hop no route can have.
+    public static func removal(_ route: SessionRoutes.Route, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
+        guard let via = OpenConnectPlan.Gateway(address: route.gateway, interface: route.interface) else { return nil }
+        return OpenConnectCommand(.deleteRoute(OpenConnectPlan.Route(route.network, via: .gateway(via))), tools: tools)
     }
 }

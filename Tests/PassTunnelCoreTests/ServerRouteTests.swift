@@ -145,7 +145,7 @@ final class ServerRouteTests: XCTestCase {
         var response = HelperResponse.success()
         response.serverRoute = Self.issueRoute
         let json = String(decoding: try response.jsonData(), as: UTF8.self)
-        XCTAssertTrue(json.contains(#""server_route":{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0"}"#), json)
+        XCTAssertTrue(json.contains(#""server_route":{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}"#), json)
         XCTAssertEqual(try HelperResponse(jsonData: response.jsonData()), response)
         XCTAssertNil(try HelperResponse(jsonData: HelperResponse.success().jsonData()).serverRoute)
     }
