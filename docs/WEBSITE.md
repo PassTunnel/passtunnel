@@ -65,7 +65,7 @@ maintained. The code in `site/` is the source of truth for the exact look.
 | `site/assets/theme.js` | Loaded in `<head>` before the stylesheet paints: applies the saved theme (no flash) |
 | `site/assets/main.js` | Theme button, mobile menu, copy buttons, format picker, live code demo (strings in English and Turkish) |
 | `site/assets/img/` | Generated images (do not edit by hand) |
-| `site/llms.txt` | Plain-text summary for language-model tools: what it is, install, CLI, MCP setup, links (including the FAQ) |
+| `site/llms.txt` | Plain-text summary for language-model tools: what it is, install, CLI, MCP setup, the agent skill, links (including the FAQ) |
 | `site/404.html`, `site/robots.txt`, `site/sitemap.xml` | The usual (the sitemap lists every indexable page with its `lastmod`, and both main pages with their `xhtml:link` language alternates) |
 | `scripts/site-assets.sh` | Regenerates everything in `site/assets/img/` |
 | `scripts/site/og.html` | Source of the social preview image (not published) |
@@ -116,11 +116,12 @@ closes on Escape, on outside click and when a link is chosen).
    passwords, TOTP secrets or user names), English and Turkish. General settings screenshot.
 4. **CLI & MCP.** CLI card (same features, `--json`, stable exit codes, copyable example block:
    `passtunnel connect work`, `passtunnel code work -c`, `passtunnel status --json`). MCP card:
-   `passtunnel mcp` works with Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients
-   to check status, read logs and diagnose; read-only by default, connecting needs
+   `passtunnel mcp` works with Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, VS Code and
+   other MCP clients to check status, read logs and diagnose; read-only by default, connecting needs
    `--allow-connect`, Touch ID-protected profiles still ask on the Mac, never hands out passwords,
    secrets or codes; copyable `claude mcp add passtunnel -- passtunnel mcp`; the Claude Desktop
-   `.mcpb` bundle from the latest release (double-click).
+   `.mcpb` bundle from the latest release (double-click); the agent skill for Claude Code, Codex,
+   Cursor and Gemini CLI (`skills/passtunnel/SKILL.md`), linked to the guide's Agent skill section.
 5. **Security model.** Diagram: PassTunnel.app (Developer ID, notarized, signature-checked
    updates) → XPC → privileged helper (approved once in System Settings, accepts only the signed
    app) → bundled `openvpn` / `openfortivpn` / `openconnect` (signed, sanitized OpenVPN configurations); a text
@@ -139,7 +140,8 @@ closes on Escape, on outside click and when a link is chosen).
    (13 on Apple silicon, 15.4 for Cisco AnyConnect and Palo Alto GlobalProtect, 14 for scanning a QR
    code on screen), which VPN types, how the one-time code is sent (the formats, waiting for a fresh
    code, never twice), does it work without TOTP ("None" or "Ask each time"), where passwords and TOTP
-   secrets are stored, why a privileged helper, the command line, the MCP server, install, uninstall
+   secrets are stored, why a privileged helper, the command line, the MCP server, the agent skill
+   (which clients, its rules, the `npx skills add` install command), install, uninstall
    and where to get help (troubleshooting, `passtunnel diagnose`, issues, the security policy). Most
    answers link to the matching guide section (`class="text-link"`). The VPN types answer names the four types and
    what Cisco AnyConnect does not do (browser/SAML sign-in, host scan, client certificates, RSA SecurID) and
@@ -176,7 +178,9 @@ section. Each section is a `section` with an `id`, so it can be linked directly 
 Short paragraphs, numbered steps (`ol.steps`) and the exact labels the app uses. In order: Install, Approve the
 helper, Add a profile (per VPN type), Add the one-time code, Choose how the code is sent, Connect and
 disconnect (main window, menu bar panel, copying, hiding and typing codes), Protect a profile with Touch ID,
-Stay connected, Share profiles, Command line, Use with AI assistants (MCP), Updates, Troubleshooting and
+Stay connected, Share profiles, Command line, Use with AI assistants (MCP), Agent skill (what it does,
+its rules, the skill folder of each client, and the install commands: `npx skills add`, `curl`, and the
+Gemini CLI and Codex installers), Updates, Troubleshooting and
 Uninstall. It reuses the existing screenshots (first run, profile editor, menu bar panel, General settings)
 with the same `srcset`/`sizes`/`loading="lazy"` rules as the main page; it has no renders of
 its own. Every statement must match `README.md`, `docs/APP.md`, `docs/ARCHITECTURE.md` and `SECURITY.md`; a
@@ -187,7 +191,7 @@ a setting, a default, a limit) updates the guide in the same pull request.**
 
 `site/tr/index.html` is the main page in Turkish, at <https://passtunnel.github.io/tr/>, for people who
 search or ask in Turkish. It is a translation, not a different page: the same sections in the same
-order, the same element ids (so `/tr/#faq` works like `/#faq`), the same images, the same 13 FAQ
+order, the same element ids (so `/tr/#faq` works like `/#faq`), the same images, the same 14 FAQ
 items and the same structured data node types.
 
 - **Same change, both pages.** A change to the text of the English main page (`site/index.html`) is
