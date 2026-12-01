@@ -1273,7 +1273,11 @@ final class DaemonDNSTests: DNSTestCase {
         let pid = try XCTUnwrap(try response(daemon.socketPath, .startOpenVPN(start())).pid)
         let runDir = PT.sessionDir(uid: me, profileID: "acme", runRoot: runRoot)
         XCTAssertTrue(eventually { self.log().contains("fake openvpn") })
-        XCTAssertTrue(log().contains("--auth-user-pass \(runDir)/auth --script-security 2 --dns-updown \(runDir)/dns-hook\n"), log())
+        // And the hook once more after the routes, only to record them (#325, `SessionRoutes`).
+        XCTAssertTrue(
+            log().contains(
+                "--auth-user-pass \(runDir)/auth --script-security 2 --dns-updown \(runDir)/dns-hook --route-up \(runDir)/dns-hook routes\n"),
+            log())
         XCTAssertEqual(try response(daemon.socketPath, .stop(profileID: "acme")).pid, pid)
     }
 
