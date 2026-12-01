@@ -300,9 +300,9 @@ off when it was measured after the rejection or checked on request since; see be
 that OpenVPN's DNS script set, with no VPN session running to undo it, so no name resolves; `{"service":
 "Wi-Fi", "servers": ["10.8.0.1"], "in_effect": true}`, the first entry of `diagnose` that is in effect; a
 leftover on a service not in use is never attached; with `last_known_address` too, it is the likely reason the name
-failed and the address was tried), `server_route_left_behind` (`unreachable` or `failed` with nothing sent, macOS: a
-host route to the server that an earlier session left behind through a router of a network the Mac is no longer on,
-which the helper could not remove before the try, so the connection failed on the Mac before anything was sent;
+failed and the address was tried), `server_route_left_behind` (`unreachable` or `failed` with nothing sent: a
+host route to the server that an earlier session left behind through a router of a network the computer is no longer on,
+which the helper could not remove before the try, so the connection failed on the computer before anything was sent;
 `{"address": "203.0.113.10", "gateway": "192.168.1.1", "interface": "en0", "not_removed": "…"}`, see
 `server_routes_left_behind` of `diagnose`). An `unreachable` whose `reason` is "Can't assign requested address" (Linux:
 "Cannot assign requested address") failed on this computer, not at the server, and its message says so. `reply` and
@@ -467,14 +467,15 @@ configuration cannot be read. `in_effect`: the Mac uses it now (it is the primar
 resolver has those servers), and then, with servers, no name resolves; otherwise it matters only once that service is used
 again. PassTunnel gives back what its own sessions set (the helper checks after every OpenVPN session);
 these are settings nothing shows it set, so it leaves them, and restarting the Mac sets them back.
-`server_routes_left_behind` (macOS only, #325): host routes (`/32`, `/128`) to an address that go through a router
-of a network the Mac is no longer on, each `{"address": "203.0.113.10", "gateway": "192.168.1.1", "interface": "en0",
+`server_routes_left_behind` (#325): host routes (`/32`, `/128`) to an address that go through a router
+of a network the computer is no longer on (never through a tunnel interface), each `{"address": "203.0.113.10", "gateway": "192.168.1.1", "interface": "en0",
 "profiles": ["acme"]}` (`profiles`: the profiles whose server has that address, by the address or what the name
-resolves to now; the names are looked up only when there is such a route); empty when there are none, left out on
-Linux and when the routing table cannot be read. An earlier session's tool that was killed or crashed left it; every
-connection to that address fails on the Mac itself ("Can't assign requested address") until it is gone. PassTunnel
-has the helper remove one to a profile's server before each try of that profile (`server_route_removed` in the
-activity); restarting the Mac removes them too. Per profile: `ok` (nothing found that would stop a
+resolves to now; the names are looked up only when there is such a route); empty when there are none, left out when
+the routing table cannot be read. An earlier session's tool that was killed or crashed left it; every connection to
+that address fails on the computer itself ("Can't assign requested address") until it is gone. PassTunnel has the helper
+(passtunneld on Linux) remove one to a profile's server before each try of that profile (`server_route_removed` in the
+activity; for Cisco AnyConnect and Palo Alto GlobalProtect also one to an address the profile's tunnels came up through,
+such as a gateway the portal chose); a restart removes them too. Per profile: `ok` (nothing found that would stop a
 connect; the server can still refuse it), `server`, `protected`, `password_saved` / `totp_saved`
 (whether, never the value), `asks_for` (fields asked on every connect: `username`, `password`, `otp`),
 `problems` (error objects), `clock`, the profile's last [ClockOffset](#clockoffset) when there is
@@ -557,8 +558,8 @@ One event of the activity log (`profiles/<id>/activity.jsonl`, the last 500 even
 | `disconnected_by_user` | | A connection that was up was ended |
 | `dns_restored` | `service` (the network service, e.g. `Wi-Fi`), `settings` (what of the VPN's was still set: its DNS servers, or its search domains) | After an OpenVPN session ended, the helper gave that service its own DNS back |
 | `dns_left_behind` | `service`, `settings` (the VPN's DNS servers still set) | A VPN's DNS is still set on that service with no session to undo it: the helper could not give it back yet and tries again, or nothing showed that PassTunnel set it and it was left as it is; while the Mac uses that service, no name resolves |
-| `server_route_removed` | `server_address`, `gateway`, `interface` | Before a try: the helper removed a host route to the server that an earlier session left behind through `gateway`, a router of a network the Mac is no longer on (macOS) |
-| `server_route_left_behind` | `server_address`, `gateway`, `interface`, `reason` (the helper's words) | Before a try: such a route is there and was not removed; every connection to the server fails on the Mac until it is gone |
+| `server_route_removed` | `server_address`, `gateway`, `interface` | Before a try: the helper removed a host route to the server that an earlier session left behind through `gateway`, a router of a network the computer is no longer on (macOS and Linux) |
+| `server_route_left_behind` | `server_address`, `gateway`, `interface`, `reason` (the helper's words) | Before a try: such a route is there and was not removed; every connection to the server fails on the computer until it is gone |
 
 `address` is always the tunnel's own address (`connected`); a server's address is `server_address` (or
 `via_server_address`), so the two never share a key. In ConnectionFailure and DiagnoseReport the object

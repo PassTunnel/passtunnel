@@ -208,16 +208,29 @@ rules on every request.
 - `stop` only signals the process the helper started for that profile (SIGTERM, then SIGKILL to
   its process group after 5 seconds).
 - **Removing a route left behind** (protocol 6) deletes one route only: a host route (`/32` or
-  `/128`) to an address the helper itself reads as the profile's server from the profile's own files
-  (a `remote` of the sanitized `config.ovpn`, or the `host` of `profile.json`, by the address or what
-  the name resolves to now), in a profile directory checked as for a start, that holds its
-  destination (not interface-scoped, not made by the kernel), goes through a gateway on an interface
-  that is no tunnel, and whose gateway is on none of the networks attached to that interface: a route
-  that cannot carry any traffic. It refuses while that profile's session runs, while another session
-  may use a route to that address (or the helper cannot tell), and while a VPN takes all traffic
-  through a tunnel interface. It never removes a default route, a route through a tunnel or one
-  through a router of a network the Mac is on. The request names only the profile and the address;
-  the route itself is read from the routing table.
+  `/128`) to an address the helper itself establishes as the profile's server, either from the
+  profile's own files (a `remote` of the sanitized `config.ovpn`, or the `host` of `profile.json`, by
+  the address or what the name resolves to now), in a profile directory checked as for a start, or
+  from its own record of where the profile's Cisco AnyConnect and Palo Alto GlobalProtect tunnels
+  came up (see below). The route must hold its destination (not interface-scoped, not made by the
+  kernel), go through a gateway on an interface that is no tunnel (by name, point-to-point, or on
+  Linux a tunnel device), and its gateway must be on none of the networks attached to that
+  interface: a route that cannot carry any traffic. It refuses while that profile's session runs,
+  while another session may use a route to that address (or the helper cannot tell), and while a VPN
+  takes all traffic through a tunnel interface. It never removes a default route, a route through a
+  tunnel or one through a router of a network the computer is on. The request names only the
+  profile and the address; the route itself is read from the routing table. passtunneld on Linux
+  applies the same rules and deletes with `ip route del`, naming the gateway and the device.
+- **Where openconnect tunnels went.** The helper (and passtunneld) records, for each user and
+  profile, the address an openconnect tunnel came up through, once that session's hook (root)
+  reports the tunnel up: the address openconnect was told to connect to. The record lives in the
+  run directory (`/var/run/passtunnel/servers`, `/run/passtunnel/servers`), root-owned, 0700/0600,
+  written only by the helper and read back only as a regular single-link file root owns, every line
+  an IP address; it is emptied at every system start, when routes left behind go too, and holds at
+  most 16 addresses per profile. No request writes it. An address gets in only through a tunnel that
+  actually came up at it, which a local user could otherwise name in their own profile's files
+  anyway; a hostile portal or gateway gets in only addresses of servers that complete a session,
+  and at most has a dead host route to such a server removed.
 
 ### How OpenVPN is started
 

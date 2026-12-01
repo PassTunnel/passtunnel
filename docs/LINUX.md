@@ -66,9 +66,16 @@ One request per connection, one JSON object per line, at most 64 KiB:
   `HelperCore.decodeRequest`, unchanged, and so are the request types and `PT.helperProtocolVersion`
   (`startOpenConnect` since #187, below, with protocol 5's `protocol`, whose `gp` the daemon runs since #234:
   [Palo Alto GlobalProtect](#palo-alto-globalprotect); the `status` reply's `tunnels` for the caller's own Cisco
-  AnyConnect and GlobalProtect sessions). Protocol 6's `remove_server_route` (#325, a route to a server left behind
-  on another network; ARCHITECTURE.md, "A server's route left behind") is held to a start's access rule and then
-  refused (`ServerRouteRefusal.unsupported`): not built on Linux, and the Linux client never sends it.
+  AnyConnect and GlobalProtect sessions). Protocol 6's `remove_server_route` (#325, a host route to a profile's server
+  left behind through a router of a network this computer is no longer on; ARCHITECTURE.md, "A server's route left
+  behind") is held to a start's access rule and then checked as the Mac's helper checks it (`HelperCore.removeServerRoute`).
+  The routes are read from rtnetlink, the interfaces' networks from `getifaddrs`, tunnel devices of any name from the
+  links' kinds (`LinuxNetwork`), and the route is removed with the checked `ip` as `ip -4 route del <address>/32 via
+  <gateway> dev <interface>`, the next hop named. The client finds such routes the same way before every try, and
+  `diagnose` lists them (`server_routes_left_behind`). The daemon kills a tool that ignores `SIGTERM` for 5 s and stops the
+  tools of an earlier instance when it starts (no adoption), which leaves such a route as on the Mac. It keeps the
+  addresses its openconnect tunnels came up through in `/run/passtunnel/servers` (`ServerLedger`), which it leaves in place
+  when it starts again.
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).
 
 A client has 5 s to send its line and 5 s to take the reply; each connection is served on a thread
