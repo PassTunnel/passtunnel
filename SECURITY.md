@@ -122,8 +122,10 @@ or turn the setting back on.
 
 ## The privileged helper
 
-The helper is deliberately small. It accepts four requests over XPC: start OpenVPN, start
-FortiGate, stop, and status. It enforces the following rules on every request.
+The helper is deliberately small. It accepts these requests over XPC: start OpenVPN, start
+FortiGate, start Cisco AnyConnect or Palo Alto GlobalProtect (openconnect), stop, status, and remove
+a host route to a profile's server that an earlier session left behind. It enforces the following
+rules on every request.
 
 ### Who may talk to it
 
@@ -205,6 +207,17 @@ FortiGate, stop, and status. It enforces the following rules on every request.
   `SSL_CERT_DIR=/var/empty`.
 - `stop` only signals the process the helper started for that profile (SIGTERM, then SIGKILL to
   its process group after 5 seconds).
+- **Removing a route left behind** (protocol 6) deletes one route only: a host route (`/32` or
+  `/128`) to an address the helper itself reads as the profile's server from the profile's own files
+  (a `remote` of the sanitized `config.ovpn`, or the `host` of `profile.json`, by the address or what
+  the name resolves to now), in a profile directory checked as for a start, that holds its
+  destination (not interface-scoped, not made by the kernel), goes through a gateway on an interface
+  that is no tunnel, and whose gateway is on none of the networks attached to that interface: a route
+  that cannot carry any traffic. It refuses while that profile's session runs, while another session
+  may use a route to that address (or the helper cannot tell), and while a VPN takes all traffic
+  through a tunnel interface. It never removes a default route, a route through a tunnel or one
+  through a router of a network the Mac is on. The request names only the profile and the address;
+  the route itself is read from the routing table.
 
 ### How OpenVPN is started
 

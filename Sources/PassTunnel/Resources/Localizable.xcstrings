@@ -533,6 +533,16 @@
         }
       }
     },
+    "(server of %@)" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(%@ profilinin sunucusu)"
+          }
+        }
+      }
+    },
     "(status unavailable)" : {
       "localizations" : {
         "tr" : {
@@ -693,6 +703,36 @@
         }
       }
     },
+    "A route left behind" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geride kalmış bir rota"
+          }
+        }
+      }
+    },
+    "A route to the server (%@) that an earlier session left behind through %@, a router of another network, could not be removed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki bir oturumun başka bir ağın yönlendiricisi olan %2$@ üzerinden bıraktığı sunucu rotası (%1$@) kaldırılamadı"
+          }
+        }
+      }
+    },
+    "A route to the server (%@) that an earlier VPN session left behind is still in the routing table. It goes through %@, a router of a network this Mac is no longer on, so nothing can reach the server from here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki bir VPN oturumunun bıraktığı sunucu rotası (%1$@) hâlâ yönlendirme tablosunda. Bu rota, bu Mac’in artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden gidiyor; bu yüzden buradan sunucuya hiçbir şey ulaşamıyor."
+          }
+        }
+      }
+    },
     "A screenshot or a photo of the QR." : {
       "localizations" : {
         "tr" : {
@@ -843,12 +883,42 @@
         }
       }
     },
+    "PassTunnel could not remove it%@. Restarting the Mac removes it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel bu rotayı kaldıramadı%@. Mac’i yeniden başlatmak rotayı kaldırır."
+          }
+        }
+      }
+    },
+    "PassTunnel removes it before it connects; restarting the Mac removes it too." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel bağlanmadan önce bu rotayı kaldırır; Mac’i yeniden başlatmak da rotayı kaldırır."
+          }
+        }
+      }
+    },
     "Profile “%@” only shows a one-time code. It has no VPN to connect." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@” profili yalnızca tek kullanımlık kod gösterir. Bağlanacak bir VPN’i yok."
+          }
+        }
+      }
+    },
+    "Removed a route to the server (%@) that an earlier session left behind through %@, a router of another network" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki bir oturumun başka bir ağın yönlendiricisi olan %2$@ üzerinden bıraktığı sunucu rotası (%1$@) kaldırıldı"
           }
         }
       }
@@ -883,6 +953,26 @@
         }
       }
     },
+    "The connection failed on this Mac before anything was sent; the server was not asked." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlantı, hiçbir şey gönderilmeden bu Mac’te başarısız oldu; sunucuya hiç sorulmadı."
+          }
+        }
+      }
+    },
+    "The connection failed on this Mac." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlantı bu Mac’te başarısız oldu."
+          }
+        }
+      }
+    },
     "The DNS of %@ still has settings OpenVPN’s DNS script left for a VPN that is not connected, without any DNS server. Restarting the Mac sets it back." : {
       "localizations" : {
         "tr" : {
@@ -899,6 +989,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "TOTP gizli anahtarı şifrelenir. PassTunnel kodu göstermeden, kopyalamadan veya yazmadan önce Touch ID ya da Mac parolanızla onay ister; siz onaylayana kadar kodlar gizli kalır."
+          }
+        }
+      }
+    },
+    "This Mac could not reach out to %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac %@ adresine ulaşamadı"
+          }
+        }
+      }
+    },
+    "This Mac could not reach out to the server" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac sunucuya ulaşamadı"
+          }
+        }
+      }
+    },
+    "This Mac could not reach out to the server %@: %@. Nothing left this Mac, so your sign-in was not sent." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac %1$@ sunucusuna ulaşamadı: %2$@. Bu Mac’ten hiçbir şey çıkmadı, bu yüzden oturum açma bilgileriniz gönderilmedi."
+          }
+        }
+      }
+    },
+    "This Mac could not reach out to the server: %@. Nothing left this Mac, so your sign-in was not sent." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac sunucuya ulaşamadı: %@. Bu Mac’ten hiçbir şey çıkmadı, bu yüzden oturum açma bilgileriniz gönderilmedi."
           }
         }
       }

@@ -57,7 +57,7 @@ parameter), resolved and checked as the tools are (below).
 
 One request per connection, one JSON object per line, at most 64 KiB:
 
-- `{"op":"hello"}` → `{"protocol":5,"build":"<hex SHA-256 of passtunneld>","build_number":N}`. The
+- `{"op":"hello"}` → `{"protocol":6,"build":"<hex SHA-256 of passtunneld>","build_number":N}`. The
   client's `ensureCompatible()` uses it as the `version` and `build` XPC calls are used on the Mac.
   The daemon hashes `/proc/self/exe` once at start. `build_number` (and `helper_build` in every
   reply) is the build number a release build compiles in (`DaemonBuild`, see Distribution);
@@ -66,7 +66,9 @@ One request per connection, one JSON object per line, at most 64 KiB:
   `HelperCore.decodeRequest`, unchanged, and so are the request types and `PT.helperProtocolVersion`
   (`startOpenConnect` since #187, below, with protocol 5's `protocol`, whose `gp` the daemon runs since #234:
   [Palo Alto GlobalProtect](#palo-alto-globalprotect); the `status` reply's `tunnels` for the caller's own Cisco
-  AnyConnect and GlobalProtect sessions).
+  AnyConnect and GlobalProtect sessions). Protocol 6's `remove_server_route` (#325, a route to a server left behind
+  on another network; ARCHITECTURE.md, "A server's route left behind") is held to a start's access rule and then
+  refused (`ServerRouteRefusal.unsupported`): not built on Linux, and the Linux client never sends it.
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).
 
 A client has 5 s to send its line and 5 s to take the reply; each connection is served on a thread

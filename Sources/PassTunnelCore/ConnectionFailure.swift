@@ -78,10 +78,27 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
     /// reason the name failed and the address was tried at all.
     public var dnsLeftBehind: DNSLeftBehind?
 
+    /// unreachable, failed: a host route to the server an earlier session left behind through a router of a network the
+    /// Mac is no longer on, which the helper could not remove before the try (`ServerRouteLeftBehind`, #325): the reason
+    /// nothing reached the server.
+    public var serverRouteLeftBehind: ServerRouteLeftBehind?
+
     /// The JSON keys: every stored property but `detail`.
     enum CodingKeys: String, CodingKey {
         case kind, at, reply, reason, serverCert, gateways, credentialsSent, codeSent, codeSecondsLeft, tries, clock, lastKnownAddress,
-            dnsLeftBehind
+            dnsLeftBehind, serverRouteLeftBehind
+    }
+
+    /// The connect failed on this Mac before anything was sent, not at the server (#325): the tool's reason is a local
+    /// error (`PTError.isLocalConnectError`: "Can't assign requested address"), or, with a route to the server left
+    /// behind (`serverRouteLeftBehind`), any reason a route that leads nowhere gives ("Network is unreachable", "No
+    /// route to host") or none.
+    public var isLocal: Bool {
+        guard kind == .unreachable || kind == .failed else { return false }
+        if let reason, PTError.isLocalConnectError(reason) { return true }
+        guard serverRouteLeftBehind != nil else { return false }
+        guard let reason = reason?.lowercased(), !reason.isEmpty else { return true }
+        return ["network is unreachable", "no route to host", "host is unreachable"].contains { reason.contains($0) }
     }
     /// The credentials reached the server: the TLS session with it came up (OpenVPN "Control Channel",
     /// openfortivpn "Connected to gateway"), or it answered the sign-in.
@@ -224,9 +241,15 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
             if let clock { parts.append(clock.sentence) }
             parts.append(String(localized: "Not retried, to avoid a lockout."))
         case .unreachable, .hostNotFound:
-            if let tries, tries > 1 { parts.append(String(localized: "No answer after \(tries) tries.")) }
+            if isLocal {
+                parts.append(String(localized: "The connection failed on this Mac before anything was sent; the server was not asked."))
+            } else if let tries, tries > 1 {
+                parts.append(String(localized: "No answer after \(tries) tries."))
+            }
+            if let serverRouteLeftBehind { parts.append(serverRouteLeftBehind.sentence) }
             if let dnsLeftBehind { parts.append(dnsLeftBehind.sentence) }
         case .failed:
+            if let serverRouteLeftBehind { parts.append(serverRouteLeftBehind.sentence) }
             if !credentialsSent { parts.append(String(localized: "Your sign-in was not sent.")) }
         case .ssoRequired:
             if !credentialsSent { parts.append(String(localized: "Your sign-in was not sent.")) }

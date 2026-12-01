@@ -184,6 +184,9 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
+            case .removeServerRoute:
+                // Not built on Linux yet (#325): the client asks only on the Mac (`ServerRouteRepair`).
+                reply(.failure(HelperCore.ServerRouteRefusal.unsupported.description))
             case .status:
                 reply(
                     .success(

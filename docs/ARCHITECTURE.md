@@ -728,12 +728,15 @@ public enum HelperRequest: Codable {
                                             // protocol 5: + protocol (anyconnect | gp), profileGatewayServerCert ("Helper protocol 5")
     case stop(profileID: String)
     case status                            // → running profile IDs with pid
+    case removeServerRoute(ServerRouteRemoval) // protocol 6 (#325): profileID, profileDir, address → serverRoute?
+                                           // ("A server's route left behind" below)
 }
 public struct HelperResponse: Codable { ok: Bool; error: String?; errorCode: String?   // "error_code": ErrorCode.configChanged
                                          pid: Int32?; running: [String: Int32]?
                                          mgmtSocket: String?               // startOpenVPN → PT.mgmtSocketPath(uid, id)
                                          mgmtSockets: [String: String]?    // status → id → socket (caller's OpenVPN sessions)
                                          remoteQuery: Bool?                // "remote_query": startOpenVPN ran with --management-query-remote
+                                         serverRoute: ServerRoute?         // "server_route": removeServerRoute removed it
                                          helperBuild: Int? }               // "helper_build", every reply (see below)
 ```
 
@@ -1414,6 +1417,76 @@ tunnel. Hence:
   with …" / "Peer Connection Initiated with …") via the default gateway from `ROUTE_GATEWAY`, and the
   "route add command failed" line after it. A session killed without cleanup (e.g. the helper was
   unregistered while connected) leaves that route behind; it is the route OpenVPN wanted anyway.
+
+## A server's route left behind (#325)
+
+**What happens.** OpenVPN with `redirect-gateway`, openfortivpn and openconnect's hook pin the VPN server to the
+network the Mac is on when they connect: a host route (`/32`, `/128`) to the server's address through the gateway of
+that moment (OpenVPN: `route add -net <server> <gateway> 255.255.255.255`). The tool removes it when it ends normally.
+A tool that does not end normally leaves it: the helper's `SIGKILL` once `stopGrace` (5 s) is over (`Supervisor.terminate`,
+`stopAll`), an interrupted launch (`SessionRecovery`), a crash. Until #325 this was taken as harmless
+(`Supervisor.adoptOrphans`' note, `VPNLog.isLeftoverServerRoute`): the next OpenVPN gets "File exists" for that route
+and uses it. That holds only while the Mac stays on that network. On another network the route still names the old
+gateway (`203.0.113.10/32 192.168.1.1 UGSc en0` while the Mac is on 172.30.1.0/24), the kernel keeps a static route as
+long as its interface exists, and every `connect()` to the server fails on the Mac before a packet leaves
+(`EADDRNOTAVAIL`, "Can't assign requested address"; for UDP OpenVPN's writes fail the same way and its poll times out)
+until the Mac restarts or someone runs `route delete`. Retries never help. openconnect's hook records the route
+(`OpenConnectRecord`), reverts it from the record after any end and moves it to the new gateway on `attempt-reconnect`
+(`OpenConnectPlan.refresh`), so its own sessions do not leave one; but it finds one an OpenVPN or openfortivpn session
+left (journaled `~`, "there already", never removed), and its sign-in (`openconnect --authenticate`, run as the user)
+fails on it first. So it matters for every type.
+
+**What is done.** Before every try (each `performConnect`: a connect, each retry of `UnreachableRetry`, each automatic
+reconnect, from the app, the CLI and MCP alike), right after `connecting` is recorded,
+`ConnectionManager.repairServerRoutes` reads the routing table (`ServerRouteLeftBehind.current`: `MacOpenConnectSystem`'s
+`NET_RT_DUMP` and `getifaddrs`, unprivileged, nothing contacted) for routes of `ServerRoutes.leftBehind`'s shape (Shared,
+pure): a host route that holds its destination (unscoped, not cloned, not source-specific), no reject route, through a
+gateway address of its family (not special, not IPv4-embedded) on an interface whose name is no tunnel's (`utun`,
+`ipsec`, `ppp`, `tun`, `tap`, `gif`, `stf`, `wg`, `tailscale`, `zt` and a unit number), whose gateway is on none of the
+networks attached to that interface now (`attachedNetworks`: the up, non-loopback, non-point-to-point interfaces'
+prefixes; an IPv6 link-local gateway on an interface that is up is always on its `fe80::/64`). Only when there is one
+are the profile's server names looked up (`ServerHosts`: every `remote` of an OpenVPN config, else `host`;
+`HostResolver`, at most 3 s, at most 16 names), and for each such route to one of the profile's addresses the helper
+is asked to remove it: `HelperRequest.removeServerRoute` (protocol 6) with the profile ID, its directory and the
+address. The activity records `server_route_removed` (address, gateway, interface) or `server_route_left_behind` (with
+the helper's reason). No session runs at that moment for the profile (the connect follows a running one instead), so
+there is nothing a session-end or network-change hook would add: after a session ends the route's gateway is still
+attached (nothing to remove), and once the network changes nothing connects to that server before the next try, which
+removes it.
+
+**The helper's checks** (`HelperCore.removeServerRoute`, Shared, tested with a fake `OpenConnectSystem`, a fake
+resolver and temporary profile directories), in this order; the request's address is trusted for nothing but the
+question: (1) the address is an IP address a server can have (`IPAddress`, strict; not special, link-local or
+IPv4-embedded) and the profile ID valid; (2) that profile's session of that user is not running; (3) the profile
+directory passes `openProfileDir` as for a start (the user's, below their profiles root, no links, not group- or
+world-writable), and its own files name the address as a server's (`serverHosts`: each `remote` of `config.ovpn` once
+it passes `OVPNSanitizer`, and `profile.json`'s `host`, read with `ProfileDirectory.readFile`'s rules; the address
+itself or a name that `HostResolver` resolves to it now, at most 5 s per name, on its own thread); (4) the routing
+table holds such a route to it, else the reply is a success without `server_route`; (5) no other running session may
+hold it: an openconnect session whose record has a route to the address in any state but failed or reverted, or whose
+record cannot be read; any other session whose profile (`SessionState.profileDir`, kept on the `Job`) names the
+address, has no server the helper can read, or cannot be opened; (6) no VPN takes all traffic through a tunnel
+interface (`ServerRoutes.fullTunnel`: an unscoped `default`, `0/1`, `128/1`, … through one). Then `route -n delete -inet
+-host <address>` (`OpenConnectCommand`, `/sbin/route` with an argument list, at most 5 s), and the table is read again:
+the reply names the route (`server_route`) only once it is gone. The supervisor snapshots its sessions on its queue
+and does the rest on `routeQueue`, so a slow lookup never holds up a start or stop; a session that starts meanwhile
+adds its own route through the gateway of now, which is never one of these. A refusal is the reply's `error`
+(`ServerRouteRefusal`: names the profile and the address only). An older helper never sees the request: protocol 6
+fails `ensureCompatible` before any try (and is replaced, as for every protocol change). `passtunneld` (Linux) refuses
+it (`ServerRouteRefusal.unsupported`) and the Linux client never asks: Linux has no `ServerRouteLeftBehind.current` yet
+(a gap, not built: neither detection from rtnetlink nor removal in the daemon).
+
+**Telling it honestly.** `VPNLog.noAnswer` takes a UDP write's "Can't assign requested address" as a network reason, and
+`verdict` keeps such a local error as the reason over the poll timeout that follows it. `PTError.isLocalConnectError`
+("assign requested address": macOS `EADDRNOTAVAIL`, Linux "Cannot …") makes `serverUnreachable`'s message "This Mac could
+not reach out to the server …: Nothing left this Mac, so your sign-in was not sent." instead of the server not answering.
+`ConnectionFailure.isLocal` (that reason, or with a route left behind also "Network is unreachable", "No route to host"
+or none) gives Copy details "Result: This Mac could not reach out to the server (…)" and the CLI's details "The connection
+failed on this Mac before anything was sent; the server was not asked." A route the helper did not remove is attached to
+an `unreachable` or `failed` failure with nothing sent (`ConnectionFailure.serverRouteLeftBehind`,
+`server_route_left_behind`, with `not_removed`), and its sentence is on the card, in Copy details and in the CLI. `diagnose`
+lists every such route with the profiles whose server has its address (`server_routes_left_behind`), whether or not a
+profile is about to connect.
 
 ## Last known server address (#292)
 

@@ -36,7 +36,7 @@ public struct FailureDetails: Equatable {
         var lines = ["PassTunnel " + app.version + (app.build.map { " (\($0))" } ?? "")]
         lines.append(String(localized: "Profile: \(profileName)"))
         if !server.isEmpty { lines.append(String(localized: "Server: \(server)")) }
-        var result = Self.result(failure.kind)
+        var result = failure.isLocal ? String(localized: "This Mac could not reach out to the server") : Self.result(failure.kind)
         // With a tried address the reason is that try's, which its own line gives.
         if failure.lastKnownAddress == nil, let words = failure.kind == .authRejected ? failure.reply : failure.reason, !words.isEmpty {
             result += " (\(words))"
@@ -53,6 +53,8 @@ public struct FailureDetails: Equatable {
             if !tried.reason.isEmpty { outcome += " (\(tried.reason))" }
             lines.append(String(localized: "Tried instead: the last known address \(tried.address), confirmed \(confirmed): \(outcome)"))
         }
+        // Why nothing reached the server (#325).
+        if let route = failure.serverRouteLeftBehind { lines.append(route.sentence) }
         // Why the name was not found, after what was tried instead.
         if let dns = failure.dnsLeftBehind { lines.append(dns.sentence) }
         lines.append(

@@ -155,6 +155,12 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
     /// of an OpenVPN started here answers `state`: the manager has the start's reply and is waiting
     /// for the connection.
     var onStateQuery: ((String) -> Void)?
+    /// The reply to `removeServerRoute` (#325); by default the route asked for is removed through 192.0.2.1.
+    var removeServerRouteReply: (ServerRouteRemoval) -> HelperResponse = { r in
+        var response = HelperResponse.success()
+        response.serverRoute = ServerRoute(address: r.address, gateway: "192.0.2.1", interface: "en0")
+        return response
+    }
     /// When set, `status` calls fail with this error (helper unreachable).
     var statusError: Error?
     /// Runs at the start of every `status` call with its number (1 for the first).
@@ -259,6 +265,8 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             let pid = locked { _running[id] }
             simulateExit(id)
             return .success(pid: pid)
+        case .removeServerRoute(let r):
+            return locked { removeServerRouteReply(r) }
         }
     }
 
@@ -439,6 +447,9 @@ final class ConnectionManagerTests: XCTestCase {
         m.serverClock = serverClock
         // Never this Mac's own DNS: a test that wants a VPN's DNS left behind sets it.
         m.leftBehindDNS = { [] }
+        // Nor its routing table, nor a name looked up: a test that wants a route left behind sets them.
+        m.leftBehindRoutes = { [] }
+        m.resolveServerName = { _ in [] }
         return m
     }
 

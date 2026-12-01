@@ -1297,6 +1297,11 @@ final class CLIRunner {
         for dns in report.dnsLeftBehind ?? [] {
             CLITerminal.out(dns.inEffect ? CLITerminal.bold("✗") + " " + dns.sentence : "– " + CLITerminal.dim(dns.sentence))
         }
+        for route in report.serverRoutesLeftBehind ?? [] {
+            let names = (route.profiles ?? []).compactMap { id in report.profiles.first { $0.id == id }?.name }
+            let suffix = names.isEmpty ? "" : " " + CLITerminal.dim(String(localized: "(server of \(names.joined(separator: ", ")))"))
+            CLITerminal.out(CLITerminal.bold("✗") + " " + route.sentence + suffix)
+        }
         if let secrets = report.secretStore {
             CLITerminal.out(String(localized: "Secret store: \(secrets.name)"))
             for skipped in secrets.skipped ?? [] {

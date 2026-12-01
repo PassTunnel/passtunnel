@@ -282,10 +282,27 @@ public final class AutomationService {
             profiles: profiles.map { check($0, globalProtectTool: globalProtectTool) }, secretStore: await Self.secretStoreReport(),
             network: await network(), tools: await tools(appInfo), macosVersion: AppInfo.macOSVersion,
             dnsLeftBehind: manager.leftBehindDNS())
+        report.serverRoutesLeftBehind = await serverRoutesLeftBehind(profiles)
         if checkClock {
             do { report.clock = try await manager.checkClock() } catch { report.clockError = error.localizedDescription }
         }
         return report
+    }
+
+    /// The host routes to servers left behind (`ConnectionManager.leftBehindRoutes`), each with the profiles whose
+    /// server has its address. The profiles' server names are looked up only when there is such a route.
+    func serverRoutesLeftBehind(_ profiles: [Profile]) async -> [ServerRouteLeftBehind]? {
+        guard let found = manager.leftBehindRoutes() else { return nil }
+        var owners: [ServerRoute: [String]] = [:]
+        if !found.isEmpty {
+            for p in profiles where p.type != .code {
+                let hosts = ServerHosts.of(p, store: store)
+                for route in await ServerHosts.matching(found, hosts: hosts, resolve: manager.resolveServerName) {
+                    owners[route, default: []].append(p.id)
+                }
+            }
+        }
+        return found.map { ServerRouteLeftBehind($0, profiles: owners[$0] ?? []) }
     }
 
     /// Linux: the secret store in use. Its availability check may run a tool for a few seconds, so

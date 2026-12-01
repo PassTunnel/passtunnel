@@ -90,13 +90,13 @@ final class DaemonCallTests: XCTestCase {
         let hello = DaemonHello(build: "ab12", buildNumber: 214)
         XCTAssertEqual(
             String(decoding: try hello.jsonData(), as: UTF8.self),
-            #"{"build":"ab12","build_number":214,"protocol":5}"#)
+            #"{"build":"ab12","build_number":214,"protocol":6}"#)
         XCTAssertEqual(
             String(decoding: try DaemonHello(build: "ab12").jsonData(), as: UTF8.self),
-            #"{"build":"ab12","protocol":5}"#, "no number in development builds")
+            #"{"build":"ab12","protocol":6}"#, "no number in development builds")
         XCTAssertEqual(
-            try DaemonHello(jsonData: Data(#"{"protocol":5,"build":"x"}"#.utf8)),
-            DaemonHello(protocolVersion: 5, build: "x"))
+            try DaemonHello(jsonData: Data(#"{"protocol":6,"build":"x"}"#.utf8)),
+            DaemonHello(protocolVersion: 6, build: "x"))
     }
 }
 
@@ -215,6 +215,15 @@ final class AccessTests: XCTestCase {
             XCTAssertEqual(Access.decide(request, uid: 0, users: users(group: false)), .allowed, "root needs no group")
             XCTAssertEqual(Access.decide(request, uid: member, users: users()), .allowed)
         }
+    }
+
+    /// Removing a server's route left behind (#325) is held to the rule of a start; the daemon refuses it anyway.
+    func testRemovingAServerRouteIsForThoseWhoMayStart() {
+        let request = HelperRequest.removeServerRoute(ServerRouteRemoval(profileID: "acme", profileDir: "/d", address: "203.0.113.10"))
+        XCTAssertEqual(Access.decide(request, uid: 0, users: users()), .allowed)
+        XCTAssertEqual(Access.decide(request, uid: member, users: users()), .allowed)
+        XCTAssertNotEqual(Access.decide(request, uid: outsider, users: users()), .allowed)
+        XCTAssertEqual(HelperCore.ServerRouteRefusal.unsupported.description, "Removing a left-behind route to a server is not supported here.")
     }
 
     func testOthersMayNotStart() {

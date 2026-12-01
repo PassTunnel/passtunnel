@@ -515,6 +515,11 @@ public final class ConnectionManager: ObservableObject {
     /// A VPN's DNS left on the Mac's network services (`DNSLeftBehind.current`), read when a server's name is not
     /// found; replaced in tests.
     var leftBehindDNS: () -> [DNSLeftBehind]? = DNSLeftBehind.current
+    /// Host routes to servers that earlier sessions left behind through a router of another network
+    /// (`ServerRouteLeftBehind.current`, the routing table read only), looked at before each try; replaced in tests.
+    var leftBehindRoutes: () -> [ServerRoute]? = ServerRouteLeftBehind.current
+    /// Looks up a server's name for `repairServerRoutes`, only when such a route is there; replaced in tests.
+    var resolveServerName: (String) async -> [IPAddress] = ConnectionManager.lookUp
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
     /// Linux. Replaced in tests, and by the `passtunnel` command's tests.
     public var systemVersion: OperatingSystemVersion? = ConnectionManager.currentMacOS
@@ -1090,6 +1095,9 @@ public final class ConnectionManager: ObservableObject {
             recordDNSNotes(id)
             record(id, connectingEvent(p))
             progress.recorded = true
+            // A route to the server an earlier session left behind on another network fails every try on this Mac (#325).
+            progress.serverRoutesLeft = await repairServerRoutes(p)
+            try checkToken(id, token)
 
             var otp = creds.otp
             var codeTime: Date?
@@ -1917,6 +1925,8 @@ public final class ConnectionManager: ObservableObject {
         var failureDetail: ConnectionFailure.Detail?
         /// The profile as the attempt read it.
         var profile: Profile?
+        /// Routes to the server left behind that the helper did not remove before the try (`repairServerRoutes`).
+        var serverRoutesLeft: [ServerRouteLeftBehind] = []
         /// The address the sign-in reached the profile's host at, kept once the tunnel is up (`LastKnownAddress`).
         var reachedAddress: String?
         /// This try goes to the address the server's name had at the last connection by name, the name not found.
@@ -2071,6 +2081,10 @@ public final class ConnectionManager: ObservableObject {
         failure.detail = progress.failureDetail
         // Only a leftover the Mac uses now explains it (an unused adapter's does not).
         if failure.kind == .hostNotFound { failure.dnsLeftBehind = leftBehindDNS()?.first(where: \.inEffect) }
+        // Nothing reached the server: a route to it left behind that is still there is why (#325).
+        if failure.kind == .unreachable || failure.kind == .failed, !failure.credentialsSent {
+            failure.serverRouteLeftBehind = progress.serverRoutesLeft.first
+        }
         failures[id] = failure
         var gateway: String?
         if case PTError.gatewayCertificateRejected(let host, _, _, _) = error { gateway = host }
@@ -2106,6 +2120,51 @@ public final class ConnectionManager: ObservableObject {
         case .cancelled: break  // `disconnect` records the stop
         case .hostNotFound, .configuration, .setup, .timeout, .toolUnsupported, .hostScanRequired, .ssoRequired, .failed:
             record(id, .failed(kind: failure.kind, reason: failure.reason, credentialsSent: failure.credentialsSent))
+        }
+    }
+
+    // MARK: a server's route left behind (#325)
+
+    /// Before a try: has the helper remove every host route to one of `p`'s servers that an earlier session left behind
+    /// through a router of a network the Mac is no longer on (`ServerRouteLeftBehind`), and records each in the
+    /// activity: removed, or not, with the helper's reason. The routing table is read first (no privileges, nothing
+    /// contacted), and the profile's server names are looked up only when there is such a route. Returns those that are
+    /// still there. The helper checks everything again itself (`HelperCore.removeServerRoute`); a helper that does not
+    /// know the request (the Linux daemon) refuses it, which is recorded the same way.
+    func repairServerRoutes(_ p: Profile) async -> [ServerRouteLeftBehind] {
+        guard p.type != .code, let found = leftBehindRoutes(), !found.isEmpty else { return [] }
+        let mine = await ServerHosts.matching(found, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName)
+        var left: [ServerRouteLeftBehind] = []
+        for route in mine {
+            let request = HelperRequest.removeServerRoute(
+                ServerRouteRemoval(profileID: p.id, profileDir: store.dir(p.id).path, address: route.address))
+            var reason: String
+            do {
+                let response = try await helper.perform(request, timeout: timing.helperTimeout)
+                if response.ok {
+                    if let removed = response.serverRoute {
+                        record(p.id, .serverRouteRemoved(address: removed.address, gateway: removed.gateway, interface: removed.interface))
+                    }
+                    continue
+                }
+                reason = response.error ?? ""
+            } catch {
+                reason = error.localizedDescription
+            }
+            reason = ActivityEvent.clean(reason)
+            record(
+                p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
+            left.append(ServerRouteLeftBehind(route, notRemoved: reason))
+        }
+        return left
+    }
+
+    /// `HostResolver`, off the actor, for at most 3 seconds.
+    nonisolated static func lookUp(_ name: String) async -> [IPAddress] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: HostResolver.addresses(of: name, timeout: 3))
+            }
         }
     }
 

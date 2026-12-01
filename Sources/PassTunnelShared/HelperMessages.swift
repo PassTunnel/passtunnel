@@ -237,9 +237,13 @@ public enum HelperRequest: Codable, Equatable {
     case startOpenConnect(OpenConnectStart)
     case stop(profileID: String)
     case status
+    /// Protocol 6 (#325): remove a host route to the profile's server left behind by an earlier session
+    /// (`HelperCore.removeServerRoute`).
+    case removeServerRoute(ServerRouteRemoval)
 
     enum Kind: String, Codable {
         case startOpenVPN = "start_openvpn", startForti = "start_forti", startOpenConnect = "start_openconnect", stop, status
+        case removeServerRoute = "remove_server_route"
     }
 
     private enum TypeKey: String, CodingKey { case type, protocolVersion = "protocol_version" }
@@ -255,6 +259,7 @@ public enum HelperRequest: Codable, Equatable {
             let s = try decoder.container(keyedBy: StopKeys.self)
             self = .stop(profileID: try s.decode(String.self, forKey: .profileID))
         case .status: self = .status
+        case .removeServerRoute: self = .removeServerRoute(try ServerRouteRemoval(from: decoder))
         }
     }
 
@@ -277,6 +282,9 @@ public enum HelperRequest: Codable, Equatable {
             try s.encode(id, forKey: .profileID)
         case .status:
             try c.encode(Kind.status, forKey: .type)
+        case .removeServerRoute(let r):
+            try c.encode(Kind.removeServerRoute, forKey: .type)
+            try r.encode(to: encoder)
         }
     }
 
@@ -336,6 +344,8 @@ public struct HelperResponse: Codable, Equatable {
     /// `startOpenVPN` with `query_remote` (#298): true when OpenVPN was started with `--management-query-remote`.
     /// A helper that predates the flag leaves it out (and started OpenVPN without it).
     public var remoteQuery: Bool?
+    /// `removeServerRoute` (protocol 6): the route removed; absent when there was none to remove.
+    public var serverRoute: ServerRoute?
 
     public enum ErrorCode {
         /// config.ovpn is not the file the app checked (`OpenVPNStart.configSHA256`). Not retryable:
@@ -345,7 +355,7 @@ public struct HelperResponse: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case ok, error, errorCode = "error_code", pid, running, mgmtSocket = "mgmt_socket", mgmtSockets = "mgmt_sockets"
-        case helperBuild = "helper_build", tunnels, remoteQuery = "remote_query"
+        case helperBuild = "helper_build", tunnels, remoteQuery = "remote_query", serverRoute = "server_route"
     }
 
     public init(

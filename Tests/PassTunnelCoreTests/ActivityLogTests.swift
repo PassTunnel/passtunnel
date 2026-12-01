@@ -43,7 +43,10 @@ final class ActivityLogTests: CoreTestCase {
             .lastKnownAddressFailed(
                 KnownAddressTry(address: "203.0.113.5", confirmedAt: t0, outcome: .certificateRefused, reason: "")),
             .dnsRestored(service: "Wi-Fi", settings: ["10.8.0.1", "10.8.0.2"]), .dnsRestored(service: "Wi-Fi", settings: []),
-            .dnsLeftBehind(service: "Wi-Fi", settings: ["10.8.0.1"])
+            .dnsLeftBehind(service: "Wi-Fi", settings: ["10.8.0.1"]),
+            .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"),
+            .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "still there"),
+            .serverRouteLeftBehind(address: "2001:db8::10", gateway: "fe80::1", interface: "en0", reason: nil)
         ]
     }
 
@@ -227,13 +230,15 @@ final class ActivityLogTests: CoreTestCase {
 
     func testToneByKind() {
         let tones = Dictionary(grouping: everyKind.map { ActivityEvent(at: t0, $0) }, by: \.tone).mapValues { Set($0.map(\.name)) }
-        XCTAssertEqual(tones[.error], ["link_dropped", "unreachable", "rejected", "failed", "last_known_address_failed", "dns_left_behind"])
+        XCTAssertEqual(
+            tones[.error],
+            ["link_dropped", "unreachable", "rejected", "failed", "last_known_address_failed", "dns_left_behind", "server_route_left_behind"])
         XCTAssertEqual(tones[.wait], ["waiting_for_code"])
         XCTAssertEqual(
             tones[.neutral],
             [
                 "connecting", "sending", "trying_last_known_address", "auth_accepted", "connected", "reconnecting", "next_try",
-                "stopped_by_user", "disconnected_by_user", "dns_restored"
+                "stopped_by_user", "disconnected_by_user", "dns_restored", "server_route_removed"
             ])
     }
 

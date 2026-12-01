@@ -1,4 +1,5 @@
 import Foundation
+import PassTunnelKit
 
 /// Reads the per-profile `vpn.log` written by openvpn / openfortivpn. The helper creates a fresh
 /// log for every start, so the whole file describes the current (or last) session.
@@ -313,8 +314,10 @@ public enum VPNLog {
 
     /// With `redirect-gateway`, OpenVPN first adds a host route to the server via the original default
     /// gateway. A session that was killed without cleaning up (e.g. an older helper unregistered while
-    /// connected) leaves that route behind, so the next connect gets "File exists" for it. The route
-    /// that is there already is the one OpenVPN wanted, so this is harmless. Counted as harmless only
+    /// connected) leaves that route behind, so the next connect gets "File exists" for it. While the Mac is
+    /// on the same network the route that is there already is the one OpenVPN wanted, so this is harmless; on
+    /// another network it leads nowhere and the client has the helper remove it before the try (#325,
+    /// `ConnectionManager.repairServerRoutes`). Counted as harmless only
     /// when the destination is the server this session connected to and the gateway is the default
     /// gateway OpenVPN found (when the log names it).
     static func isLeftoverServerRoute(_ route: FailedRoute, servers: Set<String>, defaultGateway: String?) -> Bool {
@@ -497,6 +500,9 @@ public enum VPNLog {
         if let reason = toolLoadFailure(text) { return Verdict(kind: .toolUnsupported, reason: reason) }
         if isAuthFailure(text) { return Verdict(kind: .authRejected, reason: nil) }
         var network: Verdict?
+        // A connect that failed on this computer (`PTError.isLocalConnectError`) is the reason of the tries that
+        // follow it too ("Server poll timeout" after UDP writes that never left, #325).
+        var local: Verdict?
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = withoutTimestamp(raw)
             if let reason = configurationProblem(line) { return Verdict(kind: .configuration, reason: reason) }
@@ -504,8 +510,10 @@ public enum VPNLog {
                 network = Verdict(kind: .hostNotFound, reason: reason)
             } else if let reason = noAnswer(line) {
                 network = Verdict(kind: .unreachable, reason: reason)
+                if PTError.isLocalConnectError(reason) { local = network }
             }
         }
+        if network?.kind == .unreachable, let local { network = local }
         return credentialsSent(text) ? nil : network
     }
 
@@ -606,7 +614,7 @@ public enum VPNLog {
     /// OpenVPN "TCP: connect to [AF_INET]203.0.113.10:443 failed: Connection refused", "TLS Error: TLS key
     /// negotiation failed to occur within 60 seconds (check your network connectivity)", "Server poll
     /// timeout", "read UDPv4 [ECONNREFUSED]: Connection refused (fd=3,code=111)", "write UDPv4: Network is
-    /// unreachable (fd=3,code=51)"; openfortivpn "ERROR:  connect: Operation timed out", "Could not connect
+    /// unreachable (fd=3,code=51)", "write UDPv4 []: Can't assign requested address (fd=5,code=49)"; openfortivpn "ERROR:  connect: Operation timed out", "Could not connect
     /// to gateway" → the reason.
     static func noAnswer(_ line: String) -> String? {
         if line.hasPrefix("TCP: connect to "), let r = line.range(of: " failed: ") { return String(line[r.upperBound...]) }
@@ -620,7 +628,7 @@ public enum VPNLog {
             var reason = line[colon.upperBound...]
             if let paren = reason.range(of: " (", options: .backwards), reason.hasSuffix(")") { reason = reason[..<paren.lowerBound] }
             let lower = reason.lowercased()
-            let network = ["refused", "unreachable", "no route", "timed out", "host is down"]
+            let network = ["refused", "unreachable", "no route", "timed out", "host is down", "assign requested address"]
             return network.contains { lower.contains($0) } ? String(reason) : nil
         }
         if line.hasPrefix("ERROR:"), let r = line.range(of: " connect: ") { return String(line[r.upperBound...]) }

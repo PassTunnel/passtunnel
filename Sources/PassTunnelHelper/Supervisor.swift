@@ -19,6 +19,9 @@ final class Supervisor {
         let mgmtSocket: String?
         /// Our copy of the tool's log descriptor, for `HelperCore.capLog` (nil for adopted tools).
         let logFD: Int32?
+        /// The profile directory it was started from (`SessionState.profileDir`): whose servers it goes to
+        /// (`HelperCore.removeServerRoute`).
+        var profileDir: String?
         var source: DispatchSourceProcess?
         var waiters: [() -> Void] = []
 
@@ -40,6 +43,8 @@ final class Supervisor {
     /// app may have been moved since the helper started (#309).
     private let bundleContents: () throws -> String
     private let log = Logger(subsystem: PT.helperLabel, category: "supervisor")
+    /// Where `removeServerRoute` reads the profile, looks up its server and changes the routing table.
+    private let routeQueue = DispatchQueue(label: "com.furkanprlk.passtunnel.helper.routes")
     private var jobs: [Key: Job] = [:]
     private var logTimer: DispatchSourceTimer?
     private var restoreTimer: DispatchSourceTimer?
@@ -112,6 +117,8 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
+            case .removeServerRoute(let r):
+                self.removeServerRoute(r, uid: uid, reply: reply)
             case .status:
                 reply(
                     .success(
@@ -235,7 +242,7 @@ final class Supervisor {
             let job = Job(
                 profileID: plan.profileID, ownerUID: plan.ownerUID, pid: pid, executable: executable,
                 runDir: plan.runDir, isChild: true, sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket,
-                logFD: logCopy >= 0 ? logCopy : nil)
+                logFD: logCopy >= 0 ? logCopy : nil, profileDir: plan.profileDir.path)
             track(job)
             if plan.mgmtSocket != nil { restrictSocketWhenReady(job.key, pid: pid, attempt: 0) }
             if plan.tool == .openconnect { superviseOpenConnect(job.key, pid: pid, since: Date()) }
@@ -331,6 +338,44 @@ final class Supervisor {
         jobs[key]?.waiters.append { reply(.success(pid: job.pid)) }
         terminate(job)
     }
+
+    // MARK: - A server's route left behind (#325)
+
+    /// Removes a host route to the profile's server that an earlier session left behind (`HelperCore.removeServerRoute`:
+    /// what it checks, in which order). The profile's files are read and its server's name looked up off this queue,
+    /// on `routeQueue`, one request at a time; the sessions it checks are those running when the request came. A
+    /// session started meanwhile adds its own route through the gateway of now, which is never one left behind.
+    private func removeServerRoute(_ request: ServerRouteRemoval, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let sessions = jobs.values.map {
+            ServerRouteSession(
+                profileID: $0.profileID, uid: $0.ownerUID, isOpenConnect: Self.isOpenConnect($0.executable), runDir: $0.runDir,
+                profileDir: $0.profileDir)
+        }
+        let core = core
+        let log = log
+        routeQueue.async {
+            let result = core.removeServerRoute(
+                request, uid: uid, sessions: sessions, system: MacOpenConnectSystem(),
+                resolve: { HostResolver.addresses(of: $0, timeout: Self.lookupTimeout) })
+            switch result {
+            case .success(let route?):
+                log.notice("removed \(route.description, privacy: .public) for \(request.profileID, privacy: .public) of uid \(uid): left behind")
+                var response = HelperResponse.success()
+                response.serverRoute = route
+                reply(response)
+            case .success(nil):
+                reply(.success())
+            case .failure(let refusal):
+                log.notice(
+                    "not removing a route to \(HelperCore.printable(request.address), privacy: .public) for \(request.profileID, privacy: .public) of uid \(uid): \(refusal.description, privacy: .public)")
+                reply(.failure(refusal.description))
+            }
+        }
+    }
+
+    /// The longest a name of a profile's server is looked up for (`removeServerRoute`).
+    static let lookupTimeout: TimeInterval = 5
 
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. An openconnect session is
     /// marked as stopping first: a hook running now applies no further change (`OpenConnectMarks`).
@@ -610,8 +655,10 @@ final class Supervisor {
     /// stale run directories. Tools started by a protocol-2 helper (`<root>/<id>/state`) are stopped:
     /// their management socket is in the profile directory, where this version never looks.
     /// A tool that was killed rather than stopped cleanly (also when launchd stops an unregistered
-    /// helper) may leave the host route to its server via the default gateway behind. Nothing to clean
-    /// up: the next connect's "File exists" for that route is harmless (`VPNLog.setupProblem` ignores it).
+    /// helper) may leave the host route to its server via the default gateway behind. While the Mac stays on
+    /// that network the next connect's "File exists" for that route is harmless (`VPNLog.setupProblem` ignores
+    /// it); once it is on another network the route blocks every connect to the server, and the client has it
+    /// removed before it connects (`removeServerRoute`, #325).
     /// openconnect's hook keeps a record of what it changed: a session that is not adopted is restored from
     /// it first (`restoreNetwork`), and one whose revert fails keeps only its record.
     func adoptOrphans() {
@@ -694,7 +741,8 @@ final class Supervisor {
                     track(
                         Job(
                             profileID: id, ownerUID: uid, pid: state.pid, executable: state.executable,
-                            runDir: dir.path, isChild: false, sessionDir: dir, mgmtSocket: socket, logFD: nil))
+                            runDir: dir.path, isChild: false, sessionDir: dir, mgmtSocket: socket, logFD: nil,
+                            profileDir: state.profileDir))
                     if Self.isOpenConnect(state.executable) {
                         superviseOpenConnect(Key(uid: uid, profileID: id), pid: state.pid, since: Date())
                     }

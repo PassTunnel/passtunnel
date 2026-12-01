@@ -164,7 +164,11 @@ One binary, two modes:
   failure while a VPN's DNS is left behind on the service the Mac uses records `dns_left_behind` before
   `failed` and says so on the failure card (`ConnectionFailure.dnsLeftBehind`); when the server's last known
   address is tried, `dns_left_behind` comes before `trying_last_known_address`, once, whether the try connects
-  or ends in `last_known_address_failed`, and the card says what was tried, then the DNS. The password is never recorded; a code at most as its first three digits (never more than
+  or ends in `last_known_address_failed`, and the card says what was tried, then the DNS. Before each try, a host route to
+  the profile's server that an earlier session left behind through a router of a network the Mac is no longer on is
+  removed by the helper and recorded as `server_route_removed`, or `server_route_left_behind` with the helper's reason
+  when it was not (docs/ARCHITECTURE.md, "A server's route left behind"); a failure with nothing sent then carries it
+  (`ConnectionFailure.serverRouteLeftBehind`) and its card says so. The password is never recorded; a code at most as its first three digits (never more than
   half of it), which only the app may show (`ActivityEvent.sentence(showingCodeDigits:)`); the CLI and
   MCP leave them out (`withoutCodeDigits`). `activity(id)` reads the file, `lastSending(id)` gives "sent
   at 09:41:02" / "Sent with 22 s left", and the `activity` publisher sends each event this process records.

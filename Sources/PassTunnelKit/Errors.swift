@@ -153,6 +153,14 @@ public enum PTError: Error, Equatable, LocalizedError {
             return String(
                 localized: "This VPN tool does not run on this version of macOS (\(reason)). Check for a PassTunnel update.")
         case let .serverUnreachable(server, reason, _):
+            if Self.isLocalConnectError(reason) {
+                // The connection failed on this Mac before a packet left (#325): never the server's silence.
+                if server.isEmpty {
+                    return String(localized: "This Mac could not reach out to the server: \(reason). Nothing left this Mac, so your sign-in was not sent.")
+                }
+                return String(
+                    localized: "This Mac could not reach out to the server \(server): \(reason). Nothing left this Mac, so your sign-in was not sent.")
+            }
             if server.isEmpty { return String(localized: "The server could not be reached: \(reason). Your sign-in was not sent.") }
             return String(localized: "The server \(server) could not be reached: \(reason). Your sign-in was not sent.")
         case let .hostNotFound(server, _):
@@ -233,6 +241,16 @@ public enum PTError: Error, Equatable, LocalizedError {
                 )
             }
         }
+    }
+}
+
+extension PTError {
+    /// Whether a connect failed on this computer before anything was sent, in the tool's words: `EADDRNOTAVAIL`,
+    /// "Can't assign requested address" (macOS) or "Cannot assign requested address" (Linux). The address the socket
+    /// would send from is not this computer's: typically a route to the server left behind through a network it is no
+    /// longer on (#325). Never the server's silence.
+    public static func isLocalConnectError(_ reason: String) -> Bool {
+        reason.lowercased().contains("assign requested address")
     }
 }
 
