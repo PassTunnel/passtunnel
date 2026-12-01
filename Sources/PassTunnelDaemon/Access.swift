@@ -74,7 +74,7 @@ public enum Access {
         switch request {
         case .status, .stop:
             return .allowed
-        case .startOpenVPN, .startForti, .startOpenConnect, .removeServerRoute:
+        case .startOpenVPN, .startForti, .startOpenConnect, .removeServerRoute, .removeSessionRoutes:
             return mayStart(uid: uid, users: users) ? .allowed : .refused(refusal(uid: uid, users: users))
         }
     }

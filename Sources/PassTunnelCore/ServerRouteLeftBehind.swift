@@ -3,47 +3,68 @@ import PassTunnelKit
 import PassTunnelShared
 import PassTunnelVPNConfig
 
-/// A host route to a VPN server that an earlier session left behind through a router of a network the Mac is no
-/// longer on (`ServerRoute`, #325): every connection to that server fails on the Mac itself ("Can't assign requested
-/// address") until it is gone. `ConnectionManager` has the helper remove one to the profile's server before each try
-/// (`repairServerRoutes`); `diagnose` reports every one there is, and a failure the one the helper could not remove.
+/// A route through a router of a network the computer is no longer on (`ServerRoute`, #325): a host route to a VPN
+/// server an earlier session left behind (every connection to that server fails on the computer itself, "Can't assign
+/// requested address", until it is gone), or a route to a network (that network goes nowhere). `ConnectionManager`
+/// has the helper remove those it can tie to the profile before each try (`repairServerRoutes`); `diagnose` reports
+/// every one there is (`routes_left_behind`), with the command that removes it, and a failure the server's route the
+/// helper could not remove.
 public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
-    /// The server's address ("203.0.113.10").
+    /// The destination's address: the server's for a host route ("203.0.113.10"), the network's otherwise.
     public var address: String
-    /// The router it goes through, on a network the Mac is not on ("192.168.1.1").
+    /// The destination's prefix length: 32 or 128 for a host route.
+    public var prefixLength: Int
+    /// The router it goes through, on a network the computer is not on ("192.168.1.1").
     public var gateway: String
     /// The interface it names ("en0").
     public var interface: String
     /// `diagnose`: the profiles whose server has that address now (by the address, or what the name resolves to); empty
-    /// when it is none of theirs.
+    /// when it is none of theirs, and for a network.
     public var profiles: [String]?
     /// A failure: why the helper did not remove it before the try, in its words; nil when it was not asked.
     public var notRemoved: String?
-
-    public init(address: String, gateway: String, interface: String, profiles: [String]? = nil, notRemoved: String? = nil) {
-        self.address = address
-        self.gateway = gateway
-        self.interface = interface
-        self.profiles = profiles
-        self.notRemoved = notRemoved
-    }
+    /// What removes it by hand (`sudo /sbin/route -n delete -inet -host 203.0.113.10`, Linux `sudo ip -4 route del
+    /// 203.0.113.10/32 via 192.168.1.1 dev eth0`).
+    public var command: String
 
     public init(_ route: ServerRoute, profiles: [String]? = nil, notRemoved: String? = nil) {
-        self.init(address: route.address, gateway: route.gateway, interface: route.interface, profiles: profiles, notRemoved: notRemoved)
+        address = route.address
+        prefixLength = route.prefixLength
+        gateway = route.gateway
+        interface = route.interface
+        self.profiles = profiles
+        self.notRemoved = notRemoved
+        command = Self.command(route)
     }
 
-    public var route: ServerRoute { ServerRoute(address: address, gateway: gateway, interface: interface) }
+    public init(address: String, gateway: String, interface: String, profiles: [String]? = nil, notRemoved: String? = nil) {
+        self.init(ServerRoute(address: address, gateway: gateway, interface: interface), profiles: profiles, notRemoved: notRemoved)
+    }
 
-    /// This computer's routes of that kind now (`ServerRoutes.leftBehind`, from the routing table, the interfaces and,
-    /// on Linux, the links' kinds, all read only: `MacOpenConnectSystem` on the Mac, `LinuxNetwork` on Linux); nil when
-    /// the routing table cannot be read, empty when there is none.
+    public var route: ServerRoute { ServerRoute(address: address, gateway: gateway, interface: interface, prefixLength: prefixLength) }
+
+    public var isHost: Bool { route.isHost }
+
+    /// The command that removes `route` by hand, as root (`ServerRoutes.removal`).
+    static func command(_ route: ServerRoute) -> String {
+        #if os(Linux)
+        let tools = OpenConnectCommand.Tools.linux(ip: "ip")
+        #else
+        let tools = OpenConnectCommand.Tools.macOS
+        #endif
+        return ServerRoutes.removal(route, tools: tools).map { "sudo " + $0.line } ?? ""
+    }
+
+    /// This computer's routes of that kind now, host routes and networks (`ServerRoutes.dead`, from the routing table,
+    /// the interfaces and, on Linux, the links' kinds, all read only: `MacOpenConnectSystem` on the Mac, `LinuxNetwork`
+    /// on Linux); nil when the routing table cannot be read, empty when there is none.
     public static func current() -> [ServerRoute]? {
         #if os(macOS)
-        return ServerRoutes.leftBehind(on: MacOpenConnectSystem())
+        return ServerRoutes.dead(on: MacOpenConnectSystem())
         #elseif os(Linux)
         guard let routes = LinuxNetwork.kernelRoutes() else { return nil }
         let addresses = LinuxNetwork.interfaceAddresses()
-        return ServerRoutes.leftBehind(
+        return ServerRoutes.dead(
             routes: routes, attached: LinuxNetwork.attached(addresses),
             tunnels: LinuxNetwork.tunnels(addresses: addresses, links: LinuxNetwork.links()))
         #else
@@ -51,25 +72,46 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         #endif
     }
 
-    /// "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It
-    /// goes through 192.168.1.1, a router of a network this Mac is no longer on, so nothing can reach the server from
-    /// here." Then what happens to it.
-    /// On Linux "this computer" in place of "this Mac".
+    /// A server's route: "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the
+    /// routing table. It goes through 192.168.1.1, a router of a network this Mac is no longer on, so nothing can reach
+    /// the server from here." Then what happens to it, with the command when the helper did not remove it. A network's, or
+    /// a host route `diagnose` found no profile's server for: what it does and the command. On Linux "this computer" in place of "this Mac".
     public var sentence: String {
         let why = notRemoved.map { $0.isEmpty ? "" : " (\($0))" }
+        let network = "\(address)/\(prefixLength)"
         #if os(Linux)
+        // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
+        guard isHost, profiles?.isEmpty != true else {
+            return String(
+                localized:
+                    "A route to \(network) through \(gateway), a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it, and so does this command: \(command)"
+            )
+        }
         let what = String(
             localized:
                 "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this computer is no longer on, so nothing can reach the server from here."
         )
-        if let why { return what + " " + String(localized: "PassTunnel could not remove it\(why). Restarting the computer removes it.") }
+        if let why {
+            return what + " "
+                + String(localized: "PassTunnel could not remove it\(why). Restarting the computer removes it, and so does this command: \(command)")
+        }
         return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the computer removes it too.")
         #else
+        // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
+        guard isHost, profiles?.isEmpty != true else {
+            return String(
+                localized:
+                    "A route to \(network) through \(gateway), a router of a network this Mac is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the Mac removes it, and so does this command in Terminal: \(command)"
+            )
+        }
         let what = String(
             localized:
                 "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this Mac is no longer on, so nothing can reach the server from here."
         )
-        if let why { return what + " " + String(localized: "PassTunnel could not remove it\(why). Restarting the Mac removes it.") }
+        if let why {
+            return what + " "
+                + String(localized: "PassTunnel could not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
+        }
         return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the Mac removes it too.")
         #endif
     }

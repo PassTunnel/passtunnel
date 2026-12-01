@@ -34,8 +34,10 @@ final class ServerRouteTests: XCTestCase {
     /// How the messages name this computer.
     #if os(Linux)
     static let thisMachine = "this computer", theMachine = "the computer", ThisMachine = "This computer"
+    static let thisCommand = "this command", command = "sudo ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev en0"
     #else
     static let thisMachine = "this Mac", theMachine = "the Mac", ThisMachine = "This Mac"
+    static let thisCommand = "this command in Terminal", command = "sudo /sbin/route -n delete -inet -host 203.0.113.10"
     #endif
 
     // MARK: which routes
@@ -256,7 +258,7 @@ final class ServerRouteTests: XCTestCase {
         let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "A VPN takes all traffic through utun6; the routing table is left to it.")
         XCTAssertTrue(
             kept.sentence.hasSuffix(
-                "PassTunnel could not remove it (A VPN takes all traffic through utun6; the routing table is left to it.). Restarting \(Self.theMachine) removes it."
+                "PassTunnel could not remove it (A VPN takes all traffic through utun6; the routing table is left to it.). Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"
             ),
             kept.sentence)
     }
@@ -301,7 +303,8 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(text.contains("Result: This Mac could not reach out to the server (Can't assign requested address)"), text)
         XCTAssertFalse(text.contains("did not answer"), text)
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
-        XCTAssertTrue(text.contains("PassTunnel could not remove it. Restarting \(Self.theMachine) removes it."), text)
+        XCTAssertTrue(
+            text.contains("PassTunnel could not remove it. Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"), text)
     }
 }
 

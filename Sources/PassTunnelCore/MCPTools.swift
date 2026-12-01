@@ -530,7 +530,7 @@ enum Schema {
             "tries": int, "next_at": dateTime, "reply": string, "failure": oneOf(ConnectionFailure.Kind.allCases.map(\.rawValue)),
             "credentials_sent": bool, "server_address": string, "via_server_address": string, "confirmed_at": dateTime,
             "outcome": oneOf(["unreachable", "certificate_refused", "name_not_found"]), "service": string, "settings": array(string),
-            "gateway": string, "interface": string
+            "gateway": string, "interface": string, "network": string
         ], required: ["at", "event"])
 
     static let logReport = result(
@@ -578,20 +578,22 @@ enum Schema {
             )
         ], required: ["service", "servers", "in_effect"])
 
-    /// `ServerRouteLeftBehind`: a host route to a server through a router of a network the Mac is no longer on; with
-    /// `profiles` in `diagnose`, with `not_removed` in a failure.
+    /// `ServerRouteLeftBehind`: a route through a router of a network the computer is no longer on; with `profiles` in
+    /// `diagnose`, with `not_removed` in a failure.
     static func serverRouteLeftBehind(profiles: Bool) -> [String: Any] {
         var properties: [String: Any] = [
-            "address": described(string, "The server's address, the route's destination."),
+            "address": described(string, "The destination: a server's address for a host route, a network's otherwise."),
+            "prefix_length": described(int, "32 or 128 for a host route, less for a network."),
             "gateway": described(string, "The router it goes through, on a network \(MCPWording.theMachine) is not on."),
-            "interface": string
+            "interface": string,
+            "command": described(string, "The command that removes it by hand, as root (the user runs it; never run it for them).")
         ]
         if profiles {
             properties["profiles"] = described(array(string), "The ids of the profiles whose server has that address; empty when none.")
         } else {
             properties["not_removed"] = described(string, "Why PassTunnel's helper did not remove it before the try, in its words.")
         }
-        return result(properties, required: ["address", "gateway", "interface"])
+        return result(properties, required: ["address", "prefix_length", "gateway", "interface", "command"])
     }
 
     /// `ToolCheck`: one VPN tool of the app run with `--version`.
@@ -604,9 +606,9 @@ enum Schema {
             "profiles": array(profileCheck), "clock": clock, "clock_error": string, "network": network,
             "macos_version": string
         ]
-        properties["server_routes_left_behind"] = described(
+        properties["routes_left_behind"] = described(
             array(serverRouteLeftBehind(profiles: true)),
-            "Host routes to a VPN server that an earlier session left behind through a router (gateway) of a network \(MCPWording.theMachine) is no longer on. Every connection to that server fails on \(MCPWording.theMachine) itself (\"Can't assign requested address\") until the route is gone. PassTunnel's helper removes one to a profile's server before it connects; a restart removes them too."
+            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. PassTunnel's helper removes those it can tie to a profile before that profile's next try; a restart removes them all, and command removes one by hand."
         )
         #if os(Linux)
         properties["secret_store"] = secretStore

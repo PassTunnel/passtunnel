@@ -129,6 +129,11 @@ enum PreviousInstance {
                 guard HelperCore.isValidProfileID(id), let session = try? core.openRunDir(profileID: id, uid: uid) else { continue }
                 let key = SessionPolicy.Key(uid: uid, profileID: id)
                 if !restore.restore(session, key: key, context: "left by an earlier instance") { pending.append(key) }
+                // The routes its OpenVPN put around the tunnel: no session runs now, every earlier tool is stopped.
+                if let routes = restore.routes {
+                    let outcome = core.settleSessionRoutes(uid: uid, profileID: id, runDir: session.path, sessions: [], system: routes())
+                    for route in outcome.removed { DaemonLog.info("removed \(route.description), left by \(id) of uid \(uid) (an earlier instance)") }
+                }
             }
         }
         return pending
@@ -274,6 +279,9 @@ struct SessionRestore {
     let openConnect: (SessionDirectory) -> OpenConnectSystem
     /// The daemon's own executable: what a running hook of a session runs (`LinuxVPNHook.killHook`).
     let hookExecutable: String?
+    /// The system the routes an OpenVPN session of an earlier instance left are removed on (`SessionRoutes`); none:
+    /// they are not looked at.
+    var routes: (() -> OpenConnectSystem)? = nil
 
     /// Restores `session`; true when nothing is left recorded. `context` goes into the daemon's log lines.
     func restore(_ session: SessionDirectory, key: SessionPolicy.Key, context: String? = nil) -> Bool {

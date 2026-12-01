@@ -515,6 +515,8 @@ public final class ConnectionManager: ObservableObject {
     /// A VPN's DNS left on the Mac's network services (`DNSLeftBehind.current`), read when a server's name is not
     /// found; replaced in tests.
     var leftBehindDNS: () -> [DNSLeftBehind]? = DNSLeftBehind.current
+    /// See `defaultHelperRunRoot`.
+    let helperRunRoot = ConnectionManager.defaultHelperRunRoot
     /// Host routes to servers that earlier sessions left behind through a router of another network
     /// (`ServerRouteLeftBehind.current`, the routing table read only), looked at before each try; replaced in tests.
     var leftBehindRoutes: () -> [ServerRoute]? = ServerRouteLeftBehind.current
@@ -2125,7 +2127,9 @@ public final class ConnectionManager: ObservableObject {
 
     // MARK: a server's route left behind (#325)
 
-    /// Before a try: has the helper remove every host route to one of `p`'s servers that an earlier session left behind
+    /// Before a try, when the routing table holds a route that leads nowhere (`leftBehindRoutes`, host routes and networks):
+    /// first has the helper remove what it recorded of the profile's own ended sessions (`removeSessionRoutes`), then
+    /// every host route to one of `p`'s servers that an earlier session left behind
     /// through a router of a network the computer is no longer on (`ServerRouteLeftBehind`), and records each in the
     /// activity: removed, or not, with the helper's reason. The routing table is read first (no privileges, nothing
     /// contacted), and the profile's server names are looked up only when there is such a route. Returns those that are
@@ -2137,7 +2141,23 @@ public final class ConnectionManager: ObservableObject {
     /// tunnels came up through (`ServerLedger`). For those, an answer that the address is not the profile's server
     /// (`HelperResponse.ErrorCode.notTheServer`) is no news and is not recorded.
     func repairServerRoutes(_ p: Profile) async -> [ServerRouteLeftBehind] {
-        guard p.type != .code, let found = leftBehindRoutes(), !found.isEmpty else { return [] }
+        guard p.type != .code, let dead = leftBehindRoutes(), !dead.isEmpty else { return [] }
+        // First what the helper recorded of the profile's own ended sessions (`SessionRoutes`): exact, no lookup.
+        var removed: Set<ServerRoute> = []
+        if let response = try? await helper.perform(.removeSessionRoutes(profileID: p.id), timeout: timing.helperTimeout), response.ok {
+            for route in response.removedRoutes ?? [] {
+                removed.insert(route)
+                if route.isHost {
+                    record(p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
+                } else {
+                    record(
+                        p.id,
+                        .networkRouteRemoved(network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
+                }
+            }
+        }
+        let found = dead.filter { $0.isHost && !removed.contains($0) }
+        guard !found.isEmpty else { return [] }
         let mine = await ServerHosts.matching(found, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName)
         let others = p.type.usesOpenConnect ? Array(found.filter { !mine.contains($0) }.prefix(Self.maxUnmatchedRoutes)) : []
         var left: [ServerRouteLeftBehind] = []
@@ -2975,7 +2995,17 @@ public final class ConnectionManager: ObservableObject {
 
     /// Where the helper puts our OpenVPN socket; used when no reply has named it (e.g. helper unreachable).
     private func socketPath(_ id: String) -> String {
-        PT.mgmtSocketPath(uid: geteuid(), profileID: id)
+        PT.mgmtSocketPath(uid: geteuid(), profileID: id, runRoot: helperRunRoot)
+    }
+
+    /// The helper's run root (`PT.helperRunRoot`), where a session's management socket is when the helper's reply
+    /// names none. In debug builds `PASSTUNNEL_TEST_RUN_ROOT` replaces it: the tests set it, so that no test ever
+    /// reaches the socket of a real session of the same profile ID (a release build never reads it).
+    nonisolated static var defaultHelperRunRoot: String {
+        #if DEBUG
+        if let root = ProcessInfo.processInfo.environment["PASSTUNNEL_TEST_RUN_ROOT"], root.hasPrefix("/") { return root }
+        #endif
+        return PT.helperRunRoot
     }
 
     /// File marker so a disconnect made by another process (app ↔ CLI) is not seen as a drop.

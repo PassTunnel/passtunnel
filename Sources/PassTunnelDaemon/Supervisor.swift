@@ -204,6 +204,8 @@ final class Supervisor {
                 self.stop(profileID: id, uid: uid, reply: reply)
             case .removeServerRoute(let r):
                 self.removeServerRoute(r, uid: uid, reply: reply)
+            case .removeSessionRoutes(let id):
+                self.removeSessionRoutes(profileID: id, uid: uid, reply: reply)
             case .status:
                 reply(
                     .success(
@@ -267,6 +269,13 @@ final class Supervisor {
             if masked { pipeFDs = try Sys.makePipe() } else if case .copied = output { pipeFDs = try Sys.makePipe() }
             defer { pipeFDs.map { _ = close($0.write) } }  // the tool has its own copy
             let indexAtStart = pipeFDs == nil ? 0 : interfaces.highestIndex()
+            // The routes through a gateway right before OpenVPN runs (`SessionRoutes`).
+            if plan.tool == .openvpn {
+                let system = routeSystem()
+                if let routes = system.routes() {
+                    try? SessionRoutes.writeBefore(SessionRoutes.throughGateways(routes, tunnels: system.tunnelInterfaces()), runDir: plan.runDir)
+                }
+            }
             let pid = try Sys.spawn(
                 executable: tool.path, arguments: plan.arguments,
                 environment: HelperCore.environment(for: plan.tool),
@@ -354,11 +363,7 @@ final class Supervisor {
     /// profile's files are read and its server's name looked up on `routeQueue`.
     private func removeServerRoute(_ request: ServerRouteRemoval, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
         dispatchPrecondition(condition: .onQueue(queue))
-        let sessions = jobs.values.map {
-            ServerRouteSession(
-                profileID: $0.profileID, uid: $0.ownerUID, isOpenConnect: $0.tool == .openconnect, runDir: $0.sessionDir.path,
-                profileDir: $0.profileDir)
-        }
+        let sessions = routeSessions()
         let core = core
         let system = routeSystem
         let resolve = resolve
@@ -376,6 +381,46 @@ final class Supervisor {
                     "not removing a route to \(HelperCore.printable(request.address)) for \(request.profileID) of uid \(uid): \(refusal.description)")
                 reply(.failure(refusal.description, code: refusal.code))
             }
+        }
+    }
+
+    /// Removes the routes an ended session of the profile left that the daemon kept (`HelperCore.removeSessionRoutes`).
+    private func removeSessionRoutes(profileID: String, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
+        let sessions = routeSessions()
+        let core = core
+        let system = routeSystem
+        routeQueue.async {
+            let outcome = core.removeSessionRoutes(uid: uid, profileID: profileID, sessions: sessions, system: system())
+            for route in outcome.removed { DaemonLog.info("removed \(route.description) for \(profileID) of uid \(uid): left by a session") }
+            var response = HelperResponse.success()
+            if !outcome.removed.isEmpty { response.removedRoutes = outcome.removed.map(\.serverRoute) }
+            reply(response)
+        }
+    }
+
+    /// The sessions running now as the route checks see them, but `key`'s.
+    private func routeSessions(except key: Key? = nil) -> [ServerRouteSession] {
+        jobs.values.filter { $0.key != key }.map {
+            ServerRouteSession(
+                profileID: $0.profileID, uid: $0.ownerUID, isOpenConnect: $0.tool == .openconnect, runDir: $0.sessionDir.path,
+                profileDir: $0.profileDir, isOpenVPN: $0.tool == .openvpn)
+        }
+    }
+
+    /// Once `job`'s tool has ended: the routes its OpenVPN put through the original gateway and left are removed, or
+    /// kept for later (`HelperCore.settleSessionRoutes`); each said in the session's log.
+    private func settleRoutes(_ job: Job) {
+        let outcome = core.settleSessionRoutes(
+            uid: job.ownerUID, profileID: job.profileID, runDir: job.sessionDir.path, sessions: routeSessions(except: job.key),
+            system: routeSystem())
+        for route in outcome.removed {
+            DaemonLog.info("removed \(route.description), left by \(job.profileID) of uid \(job.ownerUID)")
+            note(job, "removed the route \(route.network) via \(route.gateway) on \(route.interface) OpenVPN left")
+        }
+        for (route, reason) in outcome.kept {
+            note(job, "the route \(route.network) via \(route.gateway) on \(route.interface) OpenVPN left stays for now (\(reason))")
         }
     }
 
@@ -422,6 +467,7 @@ final class Supervisor {
                 kill(-job.pid, SIGKILL)
                 endDNSTask(job)
                 restore(job)
+                settleRoutes(job)
                 release(job.key, job.sessionDir)  // one not restored yet is left to the next instance
             }
         }
@@ -465,6 +511,7 @@ final class Supervisor {
         jobs[key] = nil
         endDNSTask(job)
         restore(job)
+        settleRoutes(job)
         close(job.logFD)
         release(key, job.sessionDir)  // config, auth file, socket, state
         DaemonLog.info("\(job.profileID) of uid \(job.ownerUID) exited (pid \(pid), status \(status))")

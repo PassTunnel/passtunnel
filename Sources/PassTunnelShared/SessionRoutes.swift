@@ -165,6 +165,18 @@ public enum SessionRoutes {
         }
     }
 
+    /// The server OpenVPN connected to (`trusted_ip` of `routes.env`, the peer address it hands its hook), when the
+    /// session got as far as its routes; nil otherwise or when the record is not one root wrote.
+    public static func trustedAddress(runDir: String) -> IPAddress? {
+        guard let data = try? HelperCore.readOwnFile(runDir + "/" + envName, maxBytes: maxEnvBytes),
+            SessionRoutes.declared(env: String(decoding: data, as: UTF8.self)) != nil
+        else { return nil }
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.hasPrefix("trusted_ip=") {
+            return try? HelperCore.serverAddress(String(line.dropFirst("trusted_ip=".count)))
+        }
+        return nil
+    }
+
     /// Whether the OpenVPN session in `runDir` declared `route` (`routes.env`), whatever the table holds: what a running
     /// session holds. True when there is no record that can be read (its hook has not run yet, or it was tampered with:
     /// it may hold it).

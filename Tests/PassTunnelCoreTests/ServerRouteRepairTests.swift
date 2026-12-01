@@ -194,22 +194,76 @@ extension ConnectionManagerTests {
     func testDiagnoseReportsTheRoutes() async throws {
         let p = try makeOpenVPN()
         let other = ServerRoute(address: "198.51.100.7", gateway: "192.168.1.1", interface: "en0")
-        let (m, _) = managerWithLeftRoute([Self.leftRoute, other])
+        let network = ServerRoute(address: "10.1.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16)
+        let (m, lookups) = managerWithLeftRoute([Self.leftRoute, other, network])
         let service = AutomationService(
             store: store, manager: m, helperInspector: FixedHelperInspector(),
             appInfo: AppInfo(version: "9.9.9", build: "99", appPath: "/Applications/PassTunnel.app"),
             network: { NetworkStatus(online: true, interface: .wifi) }, tools: { _ in nil })
         let report = await service.diagnose()
         XCTAssertEqual(
-            report.serverRoutesLeftBehind,
-            [ServerRouteLeftBehind(Self.leftRoute, profiles: [p.id]), ServerRouteLeftBehind(other, profiles: [])])
+            report.routesLeftBehind,
+            [
+                ServerRouteLeftBehind(Self.leftRoute, profiles: [p.id]), ServerRouteLeftBehind(other, profiles: []),
+                ServerRouteLeftBehind(network, profiles: [])
+            ])
+        XCTAssertEqual(lookups(), ["vpn.example.com"], "the names once, for the host routes")
         let json = try XCTUnwrap(try AutomationJSON.object(report) as? [String: Any])
-        let routes = try XCTUnwrap(json["server_routes_left_behind"] as? [[String: Any]])
+        let routes = try XCTUnwrap(json["routes_left_behind"] as? [[String: Any]])
         XCTAssertEqual(routes.first?["profiles"] as? [String], [p.id])
         XCTAssertEqual(routes.first?["address"] as? String, "203.0.113.10")
+        XCTAssertEqual(routes.first?["prefix_length"] as? Int, 32)
+        XCTAssertEqual(routes.last?["prefix_length"] as? Int, 16)
+        #if os(Linux)
+        XCTAssertEqual(routes.last?["command"] as? String, "sudo ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev en0")
+        #else
+        XCTAssertEqual(routes.last?["command"] as? String, "sudo /sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0")
+        #endif
+        let sentence = ServerRouteLeftBehind(network, profiles: []).sentence
+        XCTAssertTrue(sentence.hasPrefix("A route to 10.1.0.0/16 through 192.168.1.1, a router of a network"), sentence)
+        XCTAssertTrue(sentence.hasSuffix(": " + (routes.last?["command"] as? String ?? "")), sentence)
+        XCTAssertTrue(
+            ServerRouteLeftBehind(other, profiles: []).sentence.hasPrefix("A route to 198.51.100.7/32 through"), "no profile's server")
 
         m.leftBehindRoutes = { nil }
         let unreadable = await service.diagnose()
-        XCTAssertNil(unreadable.serverRoutesLeftBehind)
+        XCTAssertNil(unreadable.routesLeftBehind)
+    }
+
+    /// What the helper recorded of the profile's own ended sessions goes first, in the activity as what it was; a
+    /// server's route it removed is not asked about again.
+    func testTheProfilesOwnRecordedRoutesGoFirst() async throws {
+        let p = try makeOpenVPN()
+        let network = ServerRoute(address: "10.1.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16)
+        helper.removeSessionRoutesReply = { _ in
+            var response = HelperResponse.success()
+            response.removedRoutes = [network, Self.leftRoute]
+            return response
+        }
+        let (m, lookups) = managerWithLeftRoute([Self.leftRoute, network])
+        let left = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(lookups(), [], "nothing left to tie to the profile")
+        XCTAssertEqual(routeRequests, [])
+        XCTAssertTrue(helper.requests.contains(.removeSessionRoutes(profileID: p.id)))
+        XCTAssertEqual(
+            m.activity(p.id).map(\.kind),
+            [
+                .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
+                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
+            ])
+
+        // Without any route that leads nowhere, nothing is asked.
+        helper.removeSessionRoutesReply = { _ in .success() }
+        let (quiet, _) = managerWithLeftRoute([])
+        let before = helper.requests.count
+        _ = await quiet.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(helper.requests.count, before)
+    }
+
+    /// No manager of the tests ever falls back to the real helper's run directory for a management socket.
+    func testTheTestsNeverReachTheRealRunDirectory() {
+        XCTAssertEqual(makeManager().helperRunRoot, "/nonexistent/passtunnel-test-run")
+        XCTAssertNotEqual(makeManager().helperRunRoot, PT.helperRunRoot)
     }
 }

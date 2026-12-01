@@ -1297,7 +1297,7 @@ final class CLIRunner {
         for dns in report.dnsLeftBehind ?? [] {
             CLITerminal.out(dns.inEffect ? CLITerminal.bold("✗") + " " + dns.sentence : "– " + CLITerminal.dim(dns.sentence))
         }
-        for route in report.serverRoutesLeftBehind ?? [] {
+        for route in report.routesLeftBehind ?? [] {
             let names = (route.profiles ?? []).compactMap { id in report.profiles.first { $0.id == id }?.name }
             let suffix = names.isEmpty ? "" : " " + CLITerminal.dim(String(localized: "(server of \(names.joined(separator: ", ")))"))
             CLITerminal.out(CLITerminal.bold("✗") + " " + route.sentence + suffix)

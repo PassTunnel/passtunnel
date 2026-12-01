@@ -282,17 +282,18 @@ public final class AutomationService {
             profiles: profiles.map { check($0, globalProtectTool: globalProtectTool) }, secretStore: await Self.secretStoreReport(),
             network: await network(), tools: await tools(appInfo), macosVersion: AppInfo.macOSVersion,
             dnsLeftBehind: manager.leftBehindDNS())
-        report.serverRoutesLeftBehind = await serverRoutesLeftBehind(profiles)
+        report.routesLeftBehind = await routesLeftBehind(profiles)
         if checkClock {
             do { report.clock = try await manager.checkClock() } catch { report.clockError = error.localizedDescription }
         }
         return report
     }
 
-    /// The host routes to servers left behind (`ConnectionManager.leftBehindRoutes`), each with the profiles whose
-    /// server has its address. The profiles' server names are looked up only when there is such a route.
-    func serverRoutesLeftBehind(_ profiles: [Profile]) async -> [ServerRouteLeftBehind]? {
-        guard let found = manager.leftBehindRoutes() else { return nil }
+    /// The routes left behind (`ConnectionManager.leftBehindRoutes`), each host route with the profiles whose server has
+    /// its address. The profiles' server names are looked up only when there is such a host route.
+    func routesLeftBehind(_ profiles: [Profile]) async -> [ServerRouteLeftBehind]? {
+        guard let all = manager.leftBehindRoutes() else { return nil }
+        let found = all.filter(\.isHost)
         var owners: [ServerRoute: [String]] = [:]
         if !found.isEmpty {
             for p in profiles where p.type != .code {
@@ -302,7 +303,7 @@ public final class AutomationService {
                 }
             }
         }
-        return found.map { ServerRouteLeftBehind($0, profiles: owners[$0] ?? []) }
+        return all.map { ServerRouteLeftBehind($0, profiles: $0.isHost ? owners[$0] ?? [] : []) }
     }
 
     /// Linux: the secret store in use. Its availability check may run a tool for a few seconds, so

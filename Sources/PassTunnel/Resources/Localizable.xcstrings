@@ -713,6 +713,26 @@
         }
       }
     },
+    "A route to %@ through %@, a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it, and so does this command: %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ hedefine, bu bilgisayarın artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden giden bir rota hâlâ yönlendirme tablosunda; bu yüzden buradan oraya hiçbir şey ulaşmıyor. Bilgisayarı yeniden başlatmak bu rotayı kaldırır, şu komut da kaldırır: %3$@"
+          }
+        }
+      }
+    },
+    "A route to %@ through %@, a router of a network this Mac is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the Mac removes it, and so does this command in Terminal: %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ hedefine, bu Mac’in artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden giden bir rota hâlâ yönlendirme tablosunda; bu yüzden buradan oraya hiçbir şey ulaşmıyor. Mac’i yeniden başlatmak bu rotayı kaldırır, Terminal’de şu komut da kaldırır: %3$@"
+          }
+        }
+      }
+    },
     "A route to the server (%@) that an earlier session left behind through %@, a router of another network, could not be removed" : {
       "localizations" : {
         "tr" : {
@@ -893,22 +913,22 @@
         }
       }
     },
-    "PassTunnel could not remove it%@. Restarting the computer removes it." : {
+    "PassTunnel could not remove it%@. Restarting the computer removes it, and so does this command: %@" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bu rotayı kaldıramadı%@. Bilgisayarı yeniden başlatmak rotayı kaldırır."
+            "value" : "PassTunnel bu rotayı kaldıramadı%1$@. Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %2$@"
           }
         }
       }
     },
-    "PassTunnel could not remove it%@. Restarting the Mac removes it." : {
+    "PassTunnel could not remove it%@. Restarting the Mac removes it, and so does this command in Terminal: %@" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bu rotayı kaldıramadı%@. Mac’i yeniden başlatmak rotayı kaldırır."
+            "value" : "PassTunnel bu rotayı kaldıramadı%1$@. Mac’i yeniden başlatmak rotayı kaldırır, Terminal’de şu komut da kaldırır: %2$@"
           }
         }
       }
@@ -939,6 +959,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@” profili yalnızca tek kullanımlık kod gösterir. Bağlanacak bir VPN’i yok."
+          }
+        }
+      }
+    },
+    "Removed a route to %@ that an earlier session left through %@, a router of another network" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki bir oturumun başka bir ağın yönlendiricisi olan %2$@ üzerinden bıraktığı %1$@ rotası kaldırıldı"
           }
         }
       }

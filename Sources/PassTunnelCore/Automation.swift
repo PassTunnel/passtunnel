@@ -474,11 +474,12 @@ public struct DiagnoseReport: Codable, Equatable {
     /// The Mac: a VPN's DNS that OpenVPN's DNS script left on a network service with no session to undo it
     /// (`DNSLeftBehind`), empty when there is none; nil on Linux and when it cannot be read.
     public var dnsLeftBehind: [DNSLeftBehind]?
-    /// The Mac: host routes to a server that an earlier session left behind through a router of a network the Mac is
-    /// no longer on (`ServerRouteLeftBehind`, with the profiles whose server has that address), empty when there is
-    /// none; nil on Linux and when the routing table cannot be read. Every connection to such a server fails on the Mac
-    /// itself until the route is gone; PassTunnel has the helper remove one before it connects to that server.
-    public var serverRoutesLeftBehind: [ServerRouteLeftBehind]?
+    /// Routes through a router of a network the computer is no longer on (`ServerRouteLeftBehind`: host routes, with the
+    /// profiles whose server has that address, and routes to networks; each with the command that removes it), empty
+    /// when there is none; nil when the routing table cannot be read. A host route to a server makes every connection to
+    /// it fail on the computer itself; a network's sends that network nowhere. PassTunnel has the helper remove those it
+    /// can tie to a profile (#325) before that profile's next try.
+    public var routesLeftBehind: [ServerRouteLeftBehind]?
 }
 
 public struct ProfileCheck: Codable, Equatable {

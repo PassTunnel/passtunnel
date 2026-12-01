@@ -649,8 +649,12 @@ final class HelperCoreTests: XCTestCase {
         defer { close(plan.logFD) }
         XCTAssertEqual(plan.dnsUpdownPath, plan.runDir + "/dns-updown", "the copy the helper checks")
         XCTAssertEqual(
-            Array(plan.arguments.suffix(4)), ["--script-security", "2", "--dns-updown", plan.runDir + "/dns-hook"],
-            "OpenVPN runs the wrapper")
+            Array(plan.arguments.suffix(6)),
+            ["--script-security", "2", "--dns-updown", plan.runDir + "/dns-hook", "--route-up", plan.runDir + "/route-hook"],
+            "OpenVPN runs the wrapper, and the hook that records its routes (#325)")
+        XCTAssertEqual(try String(contentsOfFile: plan.runDir + "/route-hook", encoding: .utf8), SessionRoutes.macHookText)
+        let routeHook = try FileManager.default.attributesOfItem(atPath: plan.runDir + "/route-hook")
+        XCTAssertEqual((routeHook[.posixPermissions] as? NSNumber)?.intValue, 0o700)
         XCTAssertEqual(try String(contentsOfFile: plan.runDir + "/dns-updown", encoding: .utf8), "#!/bin/sh\nexit 0\n")
         XCTAssertEqual(try String(contentsOfFile: plan.runDir + "/dns-hook", encoding: .utf8), HelperCore.dnsHookText)
         let attrs = try FileManager.default.attributesOfItem(atPath: plan.runDir + "/dns-hook")
@@ -686,7 +690,7 @@ final class HelperCoreTests: XCTestCase {
         })
         let plan = try helper.prepareOpenVPN(openVPNStart(), uid: me)
         close(plan.logFD)
-        XCTAssertEqual(Array(plan.arguments.suffix(2)), ["--dns-updown", plan.runDir + "/dns-hook"])
+        XCTAssertEqual(Array(plan.arguments.suffix(4)), ["--dns-updown", plan.runDir + "/dns-hook", "--route-up", plan.runDir + "/route-hook"])
         helper.removeRunDir(profileID: "acme", uid: me)
 
         // The app is moved: the old path is gone.
@@ -697,7 +701,9 @@ final class HelperCoreTests: XCTestCase {
         defer { close(moved.logFD) }
         XCTAssertEqual(asked, 2, "asked once per start")
         XCTAssertEqual(moved.dnsUpdownPath, moved.runDir + "/dns-updown")
-        XCTAssertEqual(Array(moved.arguments.suffix(4)), ["--script-security", "2", "--dns-updown", moved.runDir + "/dns-hook"])
+        XCTAssertEqual(
+            Array(moved.arguments.suffix(6)),
+            ["--script-security", "2", "--dns-updown", moved.runDir + "/dns-hook", "--route-up", moved.runDir + "/route-hook"])
         XCTAssertEqual(try String(contentsOfFile: moved.runDir + "/dns-updown", encoding: .utf8), "#!/bin/sh\nexit 0\n")
     }
 

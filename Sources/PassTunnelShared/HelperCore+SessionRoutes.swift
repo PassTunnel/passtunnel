@@ -60,6 +60,11 @@ extension HelperCore {
         uid: uid_t, profileID: String, runDir: String, sessions: [ServerRouteSession], system: OpenConnectSystem, timeout: TimeInterval = 5
     ) -> SessionRoutesOutcome {
         var outcome = SessionRoutesOutcome()
+        // The server OpenVPN reached, as its hook saw it: one of the profile's servers from now on (`ServerLedger`),
+        // also when a later try goes to it by its last known address.
+        if let server = SessionRoutes.trustedAddress(runDir: runDir) {
+            try? ServerLedger.record(server, runRoot: runRoot, uid: uid, profileID: profileID)
+        }
         guard let now = system.routes() else { return outcome }
         let tunnels = system.tunnelInterfaces()
         guard let added = SessionRoutes.added(runDir: runDir, now: now, tunnels: tunnels), !added.isEmpty else { return outcome }

@@ -161,6 +161,8 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
         response.serverRoute = ServerRoute(address: r.address, gateway: "192.0.2.1", interface: "en0")
         return response
     }
+    /// The reply to `removeSessionRoutes` (#325); by default nothing was removed.
+    var removeSessionRoutesReply: (String) -> HelperResponse = { _ in .success() }
     /// When set, `status` calls fail with this error (helper unreachable).
     var statusError: Error?
     /// Runs at the start of every `status` call with its number (1 for the first).
@@ -267,6 +269,8 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             return .success(pid: pid)
         case .removeServerRoute(let r):
             return locked { removeServerRouteReply(r) }
+        case .removeSessionRoutes(let id):
+            return locked { removeSessionRoutesReply(id) }
         }
     }
 

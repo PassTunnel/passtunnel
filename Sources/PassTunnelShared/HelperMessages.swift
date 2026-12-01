@@ -240,10 +240,13 @@ public enum HelperRequest: Codable, Equatable {
     /// Protocol 6 (#325): remove a host route to the profile's server left behind by an earlier session
     /// (`HelperCore.removeServerRoute`).
     case removeServerRoute(ServerRouteRemoval)
+    /// Protocol 6 (#325): remove the routes an ended session of the profile left that the helper recorded and that lead
+    /// nowhere now (`HelperCore.removeSessionRoutes`).
+    case removeSessionRoutes(profileID: String)
 
     enum Kind: String, Codable {
         case startOpenVPN = "start_openvpn", startForti = "start_forti", startOpenConnect = "start_openconnect", stop, status
-        case removeServerRoute = "remove_server_route"
+        case removeServerRoute = "remove_server_route", removeSessionRoutes = "remove_session_routes"
     }
 
     private enum TypeKey: String, CodingKey { case type, protocolVersion = "protocol_version" }
@@ -260,6 +263,9 @@ public enum HelperRequest: Codable, Equatable {
             self = .stop(profileID: try s.decode(String.self, forKey: .profileID))
         case .status: self = .status
         case .removeServerRoute: self = .removeServerRoute(try ServerRouteRemoval(from: decoder))
+        case .removeSessionRoutes:
+            let s = try decoder.container(keyedBy: StopKeys.self)
+            self = .removeSessionRoutes(profileID: try s.decode(String.self, forKey: .profileID))
         }
     }
 
@@ -285,6 +291,10 @@ public enum HelperRequest: Codable, Equatable {
         case .removeServerRoute(let r):
             try c.encode(Kind.removeServerRoute, forKey: .type)
             try r.encode(to: encoder)
+        case .removeSessionRoutes(let id):
+            try c.encode(Kind.removeSessionRoutes, forKey: .type)
+            var s = encoder.container(keyedBy: StopKeys.self)
+            try s.encode(id, forKey: .profileID)
         }
     }
 
@@ -346,6 +356,8 @@ public struct HelperResponse: Codable, Equatable {
     public var remoteQuery: Bool?
     /// `removeServerRoute` (protocol 6): the route removed; absent when there was none to remove.
     public var serverRoute: ServerRoute?
+    /// `removeSessionRoutes` (protocol 6): the routes removed; absent when none was.
+    public var removedRoutes: [ServerRoute]?
 
     public enum ErrorCode {
         /// config.ovpn is not the file the app checked (`OpenVPNStart.configSHA256`). Not retryable:
@@ -359,6 +371,7 @@ public struct HelperResponse: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case ok, error, errorCode = "error_code", pid, running, mgmtSocket = "mgmt_socket", mgmtSockets = "mgmt_sockets"
         case helperBuild = "helper_build", tunnels, remoteQuery = "remote_query", serverRoute = "server_route"
+        case removedRoutes = "removed_routes"
     }
 
     public init(

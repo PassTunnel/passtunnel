@@ -110,11 +110,16 @@ public final class Daemon {
         dns.lockTimeout = options.dnsLockTimeout
         let applier = dns
         let makeSystem = options.openConnectSystem ?? { session, dns in LinuxOpenConnectSystem(session: session, dns: dns) }
+        let routeSystem: () -> OpenConnectSystem = { [routeSystem = options.routeSystem] in
+            routeSystem?(applier) ?? LinuxOpenConnectSystem(session: nil, dns: applier)
+        }
         let restorer = SessionRestore(
-            runRoot: options.runRoot, dns: dns, openConnect: { makeSystem($0, applier) }, hookExecutable: hook)
+            runRoot: options.runRoot, dns: dns, openConnect: { makeSystem($0, applier) }, hookExecutable: hook, routes: routeSystem)
         // The network lock stays: a hook of an earlier instance's openconnect may still hold it.
         let previous = PreviousInstance.cleanUp(
-            runRoot: options.runRoot, keep: [PT.daemonSocketName, Self.lockName, OpenConnectLock.fileName, ServerLedger.dirName],
+            runRoot: options.runRoot, keep: [
+                PT.daemonSocketName, Self.lockName, OpenConnectLock.fileName, ServerLedger.dirName, SessionRoutes.ledgerDirName
+            ],
             grace: options.stopGrace, restore: restorer)
         var core = HelperCore(
             runRoot: options.runRoot, dnsUpdownSource: nil,
@@ -125,7 +130,7 @@ public final class Daemon {
             core: core, tools: options.tools, dns: dns, restorer: restorer, interfaces: options.interfaces,
             reportWait: options.reportWait, stopGrace: options.stopGrace,
             pending: previous.pending, retryInterval: options.dnsRetryInterval, openConnectTiming: options.openConnectTiming,
-            routeSystem: { [routeSystem = options.routeSystem] in routeSystem?(applier) ?? LinuxOpenConnectSystem(session: nil, dns: applier) },
+            routeSystem: routeSystem,
             resolve: options.resolve ?? { HostResolver.addresses(of: $0, timeout: Supervisor.lookupTimeout) })
     }
 

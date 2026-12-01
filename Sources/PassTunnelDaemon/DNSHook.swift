@@ -131,14 +131,27 @@ public enum DNSHook {
         }
     }
 
-    /// Runs the hook; returns its exit status.
-    public static func main(environment: [String: String]) -> Int32 {
-        run(environment: environment, options: Options())
+    /// Runs the hook; returns its exit status. `arguments`: the process's, of which only a last `routes`
+    /// (`HelperCore.routeRecordArgument`) counts.
+    public static func main(environment: [String: String], arguments: [String] = CommandLine.arguments) -> Int32 {
+        run(environment: environment, options: Options(), recordOnly: arguments.last == HelperCore.routeRecordArgument)
     }
 
     enum Phase { case up, down }
 
-    static func run(environment: [String: String], options: Options) -> Int32 {
+    /// `recordOnly`: OpenVPN 2.7's `--route-up` run (`routes`), which only records the routes OpenVPN added
+    /// (`SessionRoutes`); 2.6's `--route-up` records them too, then sets up DNS.
+    static func run(environment: [String: String], options: Options, recordOnly: Bool = false) -> Int32 {
+        if recordOnly || environment["script_type"] == "route-up" {
+            do {
+                guard options.effectiveUID() == 0 else { throw DNSFailure.notRoot }
+                let session = try Self.session(options)
+                try SessionRoutes.writeEnv(environment, runDir: session.path)
+            } catch {
+                options.output("not recording the routes: " + String(describing: error))
+            }
+            if recordOnly { return 0 }
+        }
         let phase: Phase
         switch environment["script_type"] ?? "" {
         case "dns-up", "route-up", "up": phase = .up

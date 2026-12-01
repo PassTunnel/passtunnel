@@ -12,6 +12,8 @@ import Glibc
 /// the Keychain under that service.
 func useTestSecrets(service: String) {
     setenv("PASSTUNNEL_KEYCHAIN_SERVICE", service, 1)
+    // Never a real session's management socket (`ConnectionManager.defaultHelperRunRoot`).
+    setenv("PASSTUNNEL_TEST_RUN_ROOT", "/nonexistent/passtunnel-test-run", 1)
     #if !canImport(Security)
     setenv("PASSTUNNEL_SECRET_STORE", MemorySecretStore.name, 1)
     #endif

@@ -63,6 +63,9 @@ public struct ActivityEvent: Equatable, Sendable {
         case serverRouteRemoved(address: String, gateway: String, interface: String)
         /// Before a try: such a route is there and could not be removed; `reason` in the helper's words.
         case serverRouteLeftBehind(address: String, gateway: String, interface: String, reason: String?)
+        /// Before a try: a route to `network` ("10.1.0.0/16") through `gateway` that an ended session of the profile put
+        /// around its tunnel and left, which the helper had recorded, was removed: it led nowhere now.
+        case networkRouteRemoved(network: String, gateway: String, interface: String)
     }
 
     /// Why a connect waits for the next TOTP window.
@@ -124,6 +127,7 @@ public struct ActivityEvent: Equatable, Sendable {
         case .dnsLeftBehind: return "dns_left_behind"
         case .serverRouteRemoved: return "server_route_removed"
         case .serverRouteLeftBehind: return "server_route_left_behind"
+        case .networkRouteRemoved: return "network_route_removed"
         }
     }
 
@@ -132,7 +136,7 @@ public struct ActivityEvent: Equatable, Sendable {
         "connecting", "waiting_for_code", "sending", "trying_last_known_address", "auth_accepted", "connected",
         "link_dropped", "reconnecting", "unreachable", "next_try", "rejected", "failed", "last_known_address_failed",
         "stopped_by_user", "disconnected_by_user", "dns_restored", "dns_left_behind", "server_route_removed",
-        "server_route_left_behind"
+        "server_route_left_behind", "network_route_removed"
     ]
 
     /// At most the first three digits of `code`, never more than half of it, so a short typed code is not
@@ -156,7 +160,7 @@ public struct ActivityEvent: Equatable, Sendable {
         case .linkDropped, .unreachable, .rejected, .failed, .lastKnownAddressFailed, .dnsLeftBehind, .serverRouteLeftBehind:
             return .error
         case .connecting, .sending, .tryingLastKnownAddress, .authAccepted, .connected, .reconnecting, .nextTry, .stoppedByUser,
-            .dnsRestored, .serverRouteRemoved,
+            .dnsRestored, .serverRouteRemoved, .networkRouteRemoved,
             .disconnectedByUser:
             return .neutral
         }
@@ -338,6 +342,8 @@ public struct ActivityEvent: Equatable, Sendable {
         case let .serverRouteRemoved(address, gateway, _):
             return String(
                 localized: "Removed a route to the server (\(address)) that an earlier session left behind through \(gateway), a router of another network")
+        case let .networkRouteRemoved(network, gateway, _):
+            return String(localized: "Removed a route to \(network) that an earlier session left through \(gateway), a router of another network")
         case let .serverRouteLeftBehind(address, gateway, _, reason):
             let text = String(
                 localized:
@@ -403,7 +409,7 @@ extension ActivityEvent: Codable {
             password, code, secondsLeft = "seconds_left", format, address, willReconnect = "will_reconnect",
             attempt, of, tries, nextAt = "next_at", reply, failure, credentialsSent = "credentials_sent",
             serverAddress = "server_address", viaServerAddress = "via_server_address", confirmedAt = "confirmed_at",
-            outcome, service, settings, gateway, interface
+            outcome, service, settings, gateway, interface, network
     }
 
     public init(from decoder: Decoder) throws {
@@ -463,6 +469,10 @@ extension ActivityEvent: Codable {
         case "server_route_removed":
             kind = .serverRouteRemoved(
                 address: try c.decode(String.self, forKey: .serverAddress), gateway: try c.decode(String.self, forKey: .gateway),
+                interface: try c.decode(String.self, forKey: .interface))
+        case "network_route_removed":
+            kind = .networkRouteRemoved(
+                network: try c.decode(String.self, forKey: .network), gateway: try c.decode(String.self, forKey: .gateway),
                 interface: try c.decode(String.self, forKey: .interface))
         case "server_route_left_behind":
             kind = .serverRouteLeftBehind(
@@ -526,6 +536,10 @@ extension ActivityEvent: Codable {
             try c.encode(settings, forKey: .settings)
         case let .serverRouteRemoved(address, gateway, interface):
             try c.encode(address, forKey: .serverAddress)
+            try c.encode(gateway, forKey: .gateway)
+            try c.encode(interface, forKey: .interface)
+        case let .networkRouteRemoved(network, gateway, interface):
+            try c.encode(network, forKey: .network)
             try c.encode(gateway, forKey: .gateway)
             try c.encode(interface, forKey: .interface)
         case let .serverRouteLeftBehind(address, gateway, interface, reason):
