@@ -29,7 +29,8 @@ fuzzers=(
 )
 
 echo "==> swift build (-sanitize=fuzzer,address)"
-swift build -c debug -Xswiftc -sanitize=fuzzer,address
+# swift-retry.sh: a dependency that could not be downloaded for a moment is fetched again.
+../scripts/swift-retry.sh swift build -c debug -Xswiftc -sanitize=fuzzer,address
 bin="$(swift build -c debug --show-bin-path)"
 
 status=0
