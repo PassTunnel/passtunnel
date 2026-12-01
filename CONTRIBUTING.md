@@ -197,8 +197,16 @@ an MCP session. Then, as root in the container, they start `passtunneld` and tal
 The Linux builds in CI (`swift build`, `swift test`, `scripts/build-linux.sh` and the Dockerfile) go
 through `scripts/swift-retry.sh`: the toolchain's build system sometimes crashes while it plans a
 build (exit 139, "Program crashed" with a `swift-build` frame), and the script then runs the command
-once more. A compile error, a failing test or a second crash fails as usual; if a Linux check fails
-with that crash twice, report it with the log.
+once more. It also runs a command up to twice more, after a pause, when the command failed and a line
+of its output starts with SwiftPM's own download error (`error: failed downloading …`, `error: Failed
+to clone repository …` or `error: Couldn't fetch updates …`). The macOS `swift build` in CI goes
+through the same script, with both rules, and `scripts/build-app.sh` and `scripts/release.sh` run
+`swift package resolve` through it before they build. A compile error, a failing test, a second crash
+or a third failed download fails as usual; if a Linux check fails with that crash twice, report it with
+the log. The CI steps install Ubuntu's packages with `scripts/apt-install.sh`, which tries `apt-get
+update` and `apt-get install` again, with a pause, when either fails, and leaves packages that are
+already installed alone. Each run again leaves a GitHub Actions warning annotation;
+`scripts/test-swift-retry.sh` and `scripts/test-apt-install.sh` test both scripts.
 To do the same locally with Docker, from the repository root:
 
 ```sh

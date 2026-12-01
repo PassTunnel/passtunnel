@@ -599,10 +599,14 @@ Not part of a release yet: Linux is released from phase 3 of [docs/LINUX.md](LIN
 container, once per architecture), with the commit count as its build number, as `build-app.sh`
 gives the app; the CI jobs `Linux release` build it for every pull request with the development
 version `0.0.0-dev` and keep it as a workflow artifact. See [docs/LINUX.md](LINUX.md#distribution).
-Its `swift build` calls run through `scripts/swift-retry.sh`, which runs a build once more when the
-toolchain's build system crashed while planning it (exit 139, "Program crashed" with a `swift-build`
-frame in the report) and never otherwise. Such a crash happens before anything is compiled and
-produces no output, so the tarball is the same as without it.
+Its two product builds (`--product passtunnel` and `--product passtunneld`; not the
+`--show-bin-path` call after them) run through `scripts/swift-retry.sh`, which runs a build once more
+when the toolchain's build system crashed while planning it (exit 139, "Program crashed" with a
+`swift-build` frame in the report), up to twice more when SwiftPM could not download a dependency (a
+line of its output starting with SwiftPM's own `error: failed downloading …`, `error: Failed to clone
+repository …` or `error: Couldn't fetch updates …`), and never otherwise. Both happen before anything is compiled and produce no output, so the tarball is the
+same as without them. `release.sh` and `build-app.sh` resolve the dependencies through the same
+script before they build (`swift package resolve`, which changes nothing that is built).
 
 ## Verifying a release
 
