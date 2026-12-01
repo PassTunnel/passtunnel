@@ -100,7 +100,7 @@ extension ConnectionManagerTests {
         let (m, _) = managerWithLeftRoute(timing: timing)
         do { try await m.connect(p.id); XCTFail("connected") } catch {
             let text = error.localizedDescription
-            XCTAssertTrue(text.hasPrefix("This Mac could not reach out to the server vpn.example.com:1194"), text)
+            XCTAssertTrue(text.hasPrefix("\(ServerRouteTests.ThisMachine) could not reach out to the server vpn.example.com:1194"), text)
         }
         let failure = try XCTUnwrap(m.failures[p.id])
         XCTAssertEqual(failure.kind, .unreachable)

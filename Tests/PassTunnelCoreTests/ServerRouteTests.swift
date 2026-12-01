@@ -31,6 +31,12 @@ final class ServerRouteTests: XCTestCase {
     ]
     static let issueAttached = [attached("172.30.1.0/24"), attached("fe80::/64")]
     static let issueRoute = ServerRoute(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
+    /// How the messages name this computer.
+    #if os(Linux)
+    static let thisMachine = "this computer", theMachine = "the computer", ThisMachine = "This computer"
+    #else
+    static let thisMachine = "this Mac", theMachine = "the Mac", ThisMachine = "This Mac"
+    #endif
 
     // MARK: which routes
 
@@ -91,7 +97,9 @@ final class ServerRouteTests: XCTestCase {
             [ServerRoute(address: "2001:db8:5::10", gateway: "2001:db8:1::1", interface: "en0")])
         XCTAssertEqual(
             ServerRoutes.leftBehind(routes: routes, attached: Self.issueAttached + [Self.attached("2001:db8:1::/64")]), [])
-        XCTAssertEqual(ServerRoute(address: "2001:db8:5::10", gateway: "2001:db8:1::1", interface: "en0").description, "2001:db8:5::10/128 via 2001:db8:1::1 on en0")
+        XCTAssertEqual(
+            ServerRoute(address: "2001:db8:5::10", gateway: "2001:db8:1::1", interface: "en0").description,
+            "2001:db8:5::10/128 via 2001:db8:1::1 on en0")
     }
 
     func testAFullTunnelThroughATunnelInterface() {
@@ -213,18 +221,19 @@ final class ServerRouteTests: XCTestCase {
     func testTheMessageDoesNotBlameTheServer() {
         let local = PTError.serverUnreachable(server: "203.0.113.10:443", reason: "Can't assign requested address", log: "")
         let text = local.localizedDescription
-        XCTAssertTrue(text.hasPrefix("This Mac could not reach out to the server 203.0.113.10:443"), text)
+        XCTAssertTrue(text.hasPrefix("\(Self.ThisMachine) could not reach out to the server 203.0.113.10:443"), text)
         XCTAssertFalse(text.contains("could not be reached"), text)
         XCTAssertTrue(text.contains("your sign-in was not sent"), text)
         let remote = PTError.serverUnreachable(server: "203.0.113.10:443", reason: "Connection refused", log: "")
-        XCTAssertEqual(remote.localizedDescription, "The server 203.0.113.10:443 could not be reached: Connection refused. Your sign-in was not sent.")
+        XCTAssertEqual(
+            remote.localizedDescription, "The server 203.0.113.10:443 could not be reached: Connection refused. Your sign-in was not sent.")
     }
 
     func testAFailureIsLocal() {
         let at = Date(timeIntervalSince1970: 0)
         var f = ConnectionFailure(kind: .unreachable, at: at, reason: "Can't assign requested address")
         XCTAssertTrue(f.isLocal)
-        XCTAssertEqual(f.details, "The connection failed on this Mac before anything was sent; the server was not asked.")
+        XCTAssertEqual(f.details, "The connection failed on \(Self.thisMachine) before anything was sent; the server was not asked.")
         f.reason = "Network is unreachable"
         XCTAssertFalse(f.isLocal, "without a route left behind, the network may be the server's")
         f.serverRouteLeftBehind = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "The routing table could not be read.")
@@ -242,12 +251,13 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(
             removable.sentence,
             "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It goes through "
-                + "192.168.1.1, a router of a network this Mac is no longer on, so nothing can reach the server from here. PassTunnel "
-                + "removes it before it connects; restarting the Mac removes it too.")
+                + "192.168.1.1, a router of a network \(Self.thisMachine) is no longer on, so nothing can reach the server from here. PassTunnel "
+                + "removes it before it connects; restarting \(Self.theMachine) removes it too.")
         let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "A VPN takes all traffic through utun6; the routing table is left to it.")
         XCTAssertTrue(
             kept.sentence.hasSuffix(
-                "PassTunnel could not remove it (A VPN takes all traffic through utun6; the routing table is left to it.). Restarting the Mac removes it."),
+                "PassTunnel could not remove it (A VPN takes all traffic through utun6; the routing table is left to it.). Restarting \(Self.theMachine) removes it."
+            ),
             kept.sentence)
     }
 
@@ -255,7 +265,8 @@ final class ServerRouteTests: XCTestCase {
         let at = Date(timeIntervalSince1970: 1_790_000_000)
         let removed = ActivityEvent(at: at, .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"))
         let left = ActivityEvent(
-            at: at, .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "The routing table could not be read."))
+            at: at,
+            .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "The routing table could not be read."))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -267,7 +278,8 @@ final class ServerRouteTests: XCTestCase {
         }
         XCTAssertEqual(
             String(decoding: try encoder.encode(removed), as: UTF8.self),
-            #"{"at":"2026-09-21T14:13:20Z","event":"server_route_removed","gateway":"192.168.1.1","interface":"en0","server_address":"203.0.113.10"}"#)
+            #"{"at":"2026-09-21T14:13:20Z","event":"server_route_removed","gateway":"192.168.1.1","interface":"en0","server_address":"203.0.113.10"}"#
+        )
         XCTAssertEqual(removed.tone, .neutral)
         XCTAssertEqual(left.tone, .error)
         XCTAssertEqual(
@@ -289,7 +301,7 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(text.contains("Result: This Mac could not reach out to the server (Can't assign requested address)"), text)
         XCTAssertFalse(text.contains("did not answer"), text)
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
-        XCTAssertTrue(text.contains("PassTunnel could not remove it. Restarting the Mac removes it."), text)
+        XCTAssertTrue(text.contains("PassTunnel could not remove it. Restarting \(Self.theMachine) removes it."), text)
     }
 }
 
