@@ -72,7 +72,11 @@ One request per connection, one JSON object per line, at most 64 KiB:
   The routes are read from rtnetlink, the interfaces' networks from `getifaddrs`, tunnel devices of any name from the
   links' kinds (`LinuxNetwork`), and the route is removed with the checked `ip` as `ip -4 route del <address>/32 via
   <gateway> dev <interface>`, the next hop named. The client finds such routes the same way before every try, and
-  `diagnose` lists them (`server_routes_left_behind`). The daemon kills a tool that ignores `SIGTERM` for 5 s and stops the
+  `diagnose` lists them, and routes to networks through such a router too (`routes_left_behind`). OpenVPN's routes
+  through the original gateway are recorded by the hook (on 2.6 in its `--route-up` run, on 2.7 in one more `--route-up`
+  run with the argument `routes`, which only records) and removed when the session ends, or kept in
+  `/run/passtunnel/routes` and removed before the profile's next try once they lead nowhere (`SessionRoutes`;
+  `remove_session_routes`); a daemon that starts again does that for the sessions of the instance before it. The daemon kills a tool that ignores `SIGTERM` for 5 s and stops the
   tools of an earlier instance when it starts (no adoption), which leaves such a route as on the Mac. It keeps the
   addresses its openconnect tunnels came up through in `/run/passtunnel/servers` (`ServerLedger`), which it leaves in place
   when it starts again.

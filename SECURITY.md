@@ -221,9 +221,10 @@ rules on every request.
   tunnel or one through a router of a network the computer is on. The request names only the
   profile and the address; the route itself is read from the routing table. passtunneld on Linux
   applies the same rules and deletes with `ip route del`, naming the gateway and the device.
-- **Where openconnect tunnels went.** The helper (and passtunneld) records, for each user and
-  profile, the address an openconnect tunnel came up through, once that session's hook (root)
-  reports the tunnel up: the address openconnect was told to connect to. The record lives in the
+- **Where VPN sessions went.** The helper (and passtunneld) records, for each user and profile, the
+  address an openconnect tunnel came up through, once that session's hook (root) reports the tunnel
+  up (the address openconnect was told to connect to), and the server an OpenVPN session reached,
+  as OpenVPN hands it to its route hook (root). The record lives in the
   run directory (`/var/run/passtunnel/servers`, `/run/passtunnel/servers`), root-owned, 0700/0600,
   written only by the helper and read back only as a regular single-link file root owns, every line
   an IP address; it is emptied at every system start, when routes left behind go too, and holds at
@@ -231,6 +232,19 @@ rules on every request.
   actually came up at it, which a local user could otherwise name in their own profile's files
   anyway; a hostile portal or gateway gets in only addresses of servers that complete a session,
   and at most has a dead host route to such a server removed.
+
+- **Routes a session put around its tunnel.** Right before it starts OpenVPN the helper records the
+  routes through a gateway the table holds; OpenVPN's `--route-up` hook, run as root, records the
+  routes OpenVPN declared through the original gateway (`route … net_gateway`, the server's host route).
+  Both files are in the root-owned session directory. A route counts as the session's only when OpenVPN
+  declared it, the table holds exactly it, and it was not there before the start: a route you set by
+  hand (for an office network, say) never is. When the session ends those routes are removed (they are
+  the session's, whether or not they still work); one a running session may use, or one that could not
+  be removed, is kept in a root-only ledger (`/var/run/passtunnel/routes`, emptied at every system
+  start) and removed before the profile's next try only once it leads nowhere. No request names a
+  route: `remove_session_routes` names the profile, and the helper removes only routes of that user's
+  and profile's ledger that match the table exactly. A route nothing ties to a profile is only reported
+  (`diagnose`, with the command that removes it).
 
 ### How OpenVPN is started
 

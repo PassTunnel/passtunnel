@@ -103,7 +103,7 @@ go-ahead, `passtunnel helper install`; if the helper is missing from the app, re
 disconnect the other VPN. `host_not_found` / `server_unreachable` → check the network and the
 server name; but a reason of "Can't assign requested address" or a `server_route_left_behind` means the
 connection failed on this Mac (a route an earlier session left behind, which `diagnose` lists under
-`server_routes_left_behind`): PassTunnel removes it before the next try, and restarting the Mac
+`routes_left_behind`, with the command that removes one): PassTunnel removes it before the next try, and restarting the Mac
 removes it too. `config_invalid` → read its message (Cisco AnyConnect and Palo Alto GlobalProtect
 need macOS 15.4 or later). Pass on any `notices` of a connected profile, such as `hip_report_not_sent`
 for Palo Alto GlobalProtect.
