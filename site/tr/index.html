@@ -257,6 +257,14 @@
         },
         {
           "@type": "Question",
+          "name": "Claude Code, Codex ve diğer yapay zekâ asistanları için bir VPN becerisi (skill) var mı?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Evet. PassTunnel deposunda Claude Code, Codex, Cursor ve Gemini CLI için bir ajan becerisi (agent skill) var. Bu tek SKILL.md dosyası, asistana Mac’teki OpenVPN, FortiGate, Cisco AnyConnect ve Palo Alto GlobalProtect bağlantılarının durumunu MCP sunucusu ve passtunnel komutuyla nasıl denetleyeceğini, VPN’e nasıl bağlanıp bağlantıyı nasıl keseceğini ve sorunları nasıl gidereceğini anlatır. Asistan parola veya TOTP gizli anahtarı istemez. Tek kullanımlık kodu yalnızca siz istediğinizde gösterir. VPN’e bağlanmak veya bağlantıyı kesmek için de sizin isteğinizi bekler. Beceriyi npx skills add PassTunnel/passtunnel --skill passtunnel -g komutuyla yükleyebilirsiniz; Node.js olmadan nasıl yükleyeceğiniz ve beceriyi her istemci için hangi klasöre yükleyeceğiniz İngilizce kullanım kılavuzunda belirtiliyor."
+          }
+        },
+        {
+          "@type": "Question",
           "name": "PassTunnel nasıl kurulur?",
           "acceptedAnswer": {
             "@type": "Answer",
@@ -605,7 +613,7 @@
         <div>
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-plug"/></svg></div>
           <h3>Yapay zekâ asistanlarıyla çalışır (MCP)</h3>
-          <p><code>passtunnel mcp</code> bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Cursor, VS Code ve diğer MCP istemcileri VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir.</p>
+          <p><code>passtunnel mcp</code> bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, VS Code ve diğer MCP istemcileri VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir.</p>
         </div>
         <div class="code-line">
           <div class="scroller" tabindex="0" role="region" aria-label="Claude Code için MCP kurulum komutu" data-scroller>
@@ -621,7 +629,7 @@
           <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Touch ID korumalı profiller yine de Mac’te onay ister.</span></li>
           <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Parolaları, gizli anahtarları ya da kodları hiçbir zaman vermez.</span></li>
         </ul>
-        <p class="card-foot">Claude Desktop mı kullanıyorsunuz? <code>.mcpb</code> paketini <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">son sürümden</a> indirip çift tıklayın.</p>
+        <p class="card-foot">Claude Desktop mı kullanıyorsunuz? <code>.mcpb</code> paketini <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">son sürümden</a> indirip çift tıklayın. Claude Code, Codex, Cursor veya Gemini CLI kullanıyorsanız <a class="text-link" href="/guide/#skill" hreflang="en">PassTunnel ajan becerisini</a> de yükleyebilirsiniz.</p>
       </article>
     </div>
   </div>
@@ -787,6 +795,10 @@
       <details class="faq-item">
         <summary><span>PassTunnel’ın MCP sunucusu var mı?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
         <p class="faq-body">Evet. <code>passtunnel mcp</code>, Mac’in VPN bağlantıları için yerleşik bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Cursor ve VS Code gibi yapay zekâ asistanları VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir. Varsayılan olarak salt okunurdur: bağlanmak ve bağlantıyı kesmek için <code>--allow-connect</code> gerekir, Touch ID korumalı profiller yine de Mac’te onay ister ve parolaları, TOTP gizli anahtarlarını ya da tek kullanımlık kodları hiçbir zaman vermez. Claude Code için <code>claude mcp add passtunnel -- passtunnel mcp</code> komutunu çalıştırın; Claude Desktop için <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">son sürümdeki</a> <code>.mcpb</code> paketine çift tıklayın. Diğer istemcileri İngilizce <a class="text-link" href="/guide/#mcp" hreflang="en">kullanım kılavuzu</a> anlatıyor.</p>
+      </details>
+      <details class="faq-item">
+        <summary><span>Claude Code, Codex ve diğer yapay zekâ asistanları için bir VPN becerisi (skill) var mı?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
+        <p class="faq-body">Evet. PassTunnel deposunda Claude Code, Codex, Cursor ve Gemini CLI için bir ajan becerisi (agent skill) var. Bu tek <code>SKILL.md</code> dosyası, asistana Mac’teki OpenVPN, FortiGate, Cisco AnyConnect ve Palo Alto GlobalProtect bağlantılarının durumunu MCP sunucusu ve <code>passtunnel</code> komutuyla nasıl denetleyeceğini, VPN’e nasıl bağlanıp bağlantıyı nasıl keseceğini ve sorunları nasıl gidereceğini anlatır. Asistan parola veya TOTP gizli anahtarı istemez. Tek kullanımlık kodu yalnızca siz istediğinizde gösterir. VPN’e bağlanmak veya bağlantıyı kesmek için de sizin isteğinizi bekler. Beceriyi <code>npx skills add PassTunnel/passtunnel --skill passtunnel -g</code> komutuyla yükleyebilirsiniz; Node.js olmadan nasıl yükleyeceğiniz ve beceriyi her istemci için hangi klasöre yükleyeceğiniz İngilizce <a class="text-link" href="/guide/#skill" hreflang="en">kullanım kılavuzunda</a> belirtiliyor.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel nasıl kurulur?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
