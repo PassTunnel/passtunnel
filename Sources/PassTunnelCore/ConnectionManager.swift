@@ -529,6 +529,10 @@ public final class ConnectionManager: ObservableObject {
     var removesRoutes = ConnectionManager.removesRoutesHere
     /// Appends activity events, the route events of `repairServerRoutes` off the caller (`record(_:_:background:)`).
     let activityWriter = ActivityWriter()
+
+    /// Gives the route events still being written (`ActivityWriter`) at most `seconds`: for a process about to exit.
+    @discardableResult
+    public nonisolated func flushActivity(within seconds: TimeInterval) -> Bool { activityWriter.flush(within: seconds) }
     /// A monotonic clock in seconds for the budget of `repairServerRoutes`; replaced in tests.
     var routeRepairClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
@@ -1688,7 +1692,9 @@ public final class ConnectionManager: ObservableObject {
 
     /// Publishes a warning when the log shows a failed set-up step (see `VPNLog.setupProblem`).
     private func noteSetupProblems(_ p: Profile) {
-        guard p.type == .openvpn, let problem = VPNLog.setupProblem(VPNLog.readHead(store.logURL(p.id), maxBytes: 256 * 1024)) else {
+        guard p.type == .openvpn,
+            let problem = VPNLog.setupProblem(VPNLog.readHead(store.logURL(p.id), maxBytes: 256 * 1024), routeUpOnlyRecords: routeUpOnlyRecords)
+        else {
             warnings[p.id] = nil
             return
         }
@@ -2121,8 +2127,8 @@ public final class ConnectionManager: ObservableObject {
         // for a local reason, only the host route to the one numeric address whose connection failed with it (OpenVPN's
         // log names it; by its name or the last known address alike, whatever DNS said), and only as the table holds it
         // now (`routesNow`): still known to lead nowhere, no other route to that address (`ambiguous`; a route no command
-        // can name is told all the same), and, when the reading before the try had a route to that address (whoever's it
-        // seemed), the same route as then (its full identity).
+        // can name is told all the same), and the same route (its full identity) as the reading before the try had to that
+        // address, whoever's it seemed: a route first seen at the failure is never its cause (`diagnose` shows it).
         if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent,
             failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress).flatMap(IPAddress.init),
             let now = routesNow?.first(where: { $0.isHost && IPAddress($0.address) == failed && !$0.ambiguous })
@@ -2130,7 +2136,7 @@ public final class ConnectionManager: ObservableObject {
             let seen = progress.serverRoutesSeen.first { IPAddress($0.address) == failed }
             let left = progress.serverRoutesLeft.first { IPAddress($0.address) == failed }
             let before = seen?.identity ?? left.map { $0.fullRoute?.identity ?? $0.route.identity }
-            if before.map({ $0 == now.identity }) ?? true {
+            if let before, before == now.identity {
                 failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left?.notRemoved)
             }
         }
@@ -2288,7 +2294,12 @@ public final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// Whether the helper removes routes here (#325): the Mac's does; on Linux PassTunnel records and reports them.
+    /// Whether an OpenVPN launch's `--route-up` only records routes (#325), known from where the session runs, never from
+    /// its log: on the Mac every launch's DNS hook is `--dns-updown` and `--route-up`, when there is one, is the route
+    /// hook; on Linux OpenVPN 2.6's `--route-up` is the DNS hook (`VPNLog.setupProblem`). Replaced in tests.
+    var routeUpOnlyRecords = ConnectionManager.removesRoutesHere
+
+    /// Whether the helper removes routes here (#325): the Mac's does; on Linux PassTunnel only reports them.
     #if os(Linux)
     static let removesRoutesHere = false
     #else
@@ -2502,7 +2513,9 @@ public final class ConnectionManager: ObservableObject {
     /// the way): stop it (when ours) and fail instead of reporting it connected. On Linux the same for a
     /// FortiGate session whose DNS passtunneld could not set (it ends the session itself as well).
     private func checkSetup(_ p: Profile, log: String, owned: Bool) async throws {
-        guard p.type == .openvpn || Self.daemonSetsFortiDNS, let problem = VPNLog.setupProblem(log), problem.allTraffic else {
+        guard p.type == .openvpn || Self.daemonSetsFortiDNS, let problem = VPNLog.setupProblem(log, routeUpOnlyRecords: routeUpOnlyRecords),
+            problem.allTraffic
+        else {
             return
         }
         if owned { await stopQuietly(p.id) }
@@ -3051,9 +3064,9 @@ public final class ConnectionManager: ObservableObject {
         record(id, kind, background: false)
     }
 
-    /// `background` (#325's route events): appended off the caller (`ActivityWriter`), so a contended activity lock never
-    /// holds a connect up; every later event of the profile follows it there until it is written, so the order stays.
-    /// An ordinary event with none waiting is appended right away, as always.
+    /// `background` (#325's route events, best effort): appended off the caller (`ActivityWriter`), so a contended
+    /// activity lock never holds a connect up for them. Every other event is appended right away, before this returns,
+    /// as always, and never waits behind them.
     func record(_ id: String, _ kind: ActivityEvent.Kind, background: Bool) {
         let event = ActivityEvent(at: clock.now(), kind)
         activityWriter.append(event, to: store.activityURL(id), background: background)

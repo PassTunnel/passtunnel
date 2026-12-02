@@ -16,7 +16,7 @@ if LinuxVPNHook.isInvocation(CommandLine.arguments) {
 // link): that mode only sets up or reverts one session's DNS and exits, before anything of the daemon.
 if DNSHook.isInvocation(CommandLine.arguments) {
     umask(0o077)
-    exit(DNSHook.main(environment: ProcessInfo.processInfo.environment, arguments: CommandLine.arguments))
+    exit(DNSHook.main(environment: ProcessInfo.processInfo.environment))
 }
 
 // Before any other thread exists, so that every thread inherits it: the stop signals are taken

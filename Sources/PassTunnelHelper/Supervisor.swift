@@ -203,11 +203,6 @@ final class Supervisor {
         defer { close(plan.logFD) }
         dns.carry(into: plan.runDir, key: key)
         for note in dnsNotes { Self.writeNote(note, to: plan.logFD) }
-        // Before the tool writes anything: its `--route-up` only records routes (#325), never a set-up step.
-        if HelperCore.routeUpOnlyRecords(plan.arguments) {
-            let line = "PassTunnel helper: " + HelperCore.routeUpNote + "\n"
-            _ = line.withCString { write(plan.logFD, $0, strlen($0)) }
-        }
         if plan.tool == .openvpn, plan.dnsUpdownPath != nil {
             if let logName = plan.logName {
                 try? HelperCore.writeDNSOwner(runDir: plan.runDir, HelperCore.DNSOwner(profileDir: plan.profileDir.path, logName: logName))

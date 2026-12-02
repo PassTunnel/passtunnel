@@ -664,22 +664,22 @@ public struct ActivityLog {
     }
 }
 
-/// Appends a profile's activity events (`ConnectionManager.record`). An event marked `background` (#325's route events,
-/// which come before a try) is appended on a queue of its own, so a contended activity lock (another process writing)
-/// never holds the connect up; any later event of that profile follows it there until it is written, so the file keeps
-/// the order. With nothing waiting an event is appended right away, as always. `read` adds what is still waiting.
+/// Appends a profile's activity events (`ConnectionManager.record`). Every ordinary event is appended right away, before
+/// `record` returns, exactly as before #325, and never waits behind anything of this writer's. Only an event marked
+/// `background` (#325's route events: a route removed, left behind, not recorded; best effort) is appended on a queue of
+/// its own, so a contended activity lock never holds a connect up for them; `read` shows them at once, in time order.
+/// A process that exits (the CLI) gives them a bounded moment first (`flush(within:)`).
 final class ActivityWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.furkanprlk.passtunnel.activity-writer")
     private let lock = NSLock()
     private var waiting: [URL: [ActivityEvent]] = [:]
 
     func append(_ event: ActivityEvent, to url: URL, background: Bool) {
-        lock.lock()
-        guard background || !(waiting[url]?.isEmpty ?? true) else {
-            lock.unlock()
+        guard background else {
             try? ActivityLog(url: url).append(event)
             return
         }
+        lock.lock()
         waiting[url, default: []].append(event)
         lock.unlock()
         queue.async { [self] in
@@ -694,18 +694,28 @@ final class ActivityWriter: @unchecked Sendable {
     /// Runs `work` on the writer's queue, after what waits there now.
     func later(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
 
-    /// The events of `url` as `ActivityLog.read` gives them, with those still waiting to be written after them. What is
-    /// waiting is taken first, so an event written meanwhile is in the file and is not counted twice.
+    /// The events of `url` as `ActivityLog.read` gives them, with the route events still waiting to be written among
+    /// them by their time (stable). What is waiting is taken first, so an event written meanwhile is in the file and is
+    /// not counted twice.
     func read(_ url: URL) -> [ActivityEvent] {
         lock.lock()
         let pending = waiting[url] ?? []
         lock.unlock()
         let written = ActivityLog(url: url).read()
-        let tail = written.suffix(pending.count)
-        let extra = pending.filter { !tail.contains($0) }
-        return Array((written + extra).suffix(ActivityLog.maxEvents))
+        let extra = pending.filter { !written.contains($0) }
+        guard !extra.isEmpty else { return written }
+        let merged = (written + extra).enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)
+        return Array(merged.suffix(ActivityLog.maxEvents))
     }
 
     /// Waits until everything waiting now is written (tests).
     func flush() { queue.sync {} }
+
+    /// Waits at most `seconds` for what is waiting now to be written; true when it was.
+    @discardableResult
+    func flush(within seconds: TimeInterval) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        return done.wait(timeout: .now() + seconds) == .success
+    }
 }

@@ -416,18 +416,6 @@ public enum SessionRoutes {
         return declared(env: text)
     }
 
-    /// The text of `routes.env` the Linux hook writes: the route variables of `environment` that have a value, one
-    /// `name=value` per line, sorted; values are checked when they are read.
-    public static func envText(_ environment: [String: String]) -> String {
-        environment.filter { isRouteVariable($0.key) && !$0.value.contains("\n") && !$0.value.isEmpty && $0.value.utf8.count <= 64 }
-            .sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)\n" }.joined()
-    }
-
-    /// Writes `routes.env` into a session directory (the Linux hook, as root).
-    public static func writeEnv(_ environment: [String: String], runDir: String) throws {
-        try replace(runDir + "/" + envName, directory: runDir, name: envName, with: envText(environment))
-    }
-
     /// The Mac's `route-hook` (`--route-up`, 0700): writes the route variables OpenVPN set (none it left unset or
     /// empty) into `routes.env` next to it, then exits 0 (a failure to write only loses the record).
     public static let macHookText = """
@@ -597,12 +585,24 @@ public enum SessionRoutes {
     /// In a user's ledger directory: routes were added that no ledger had room for, since a client last heard of it.
     static let notRecordedName = ".not-recorded"
 
-    /// The name a profile's record has: its ID in lower case, so that IDs that differ only in case (one file on a
-    /// case-insensitive volume) never have two.
-    public static func recordKey(_ profileID: String) -> String { profileID.lowercased() }
+    /// The name a profile's record has: its ID as it is, in the run root next to its run directory, so that two IDs
+    /// share a record exactly when the volume makes them share a run directory (one that folds case); `sameRecord` tells.
+    public static func recordKey(_ profileID: String) -> String { profileID }
 
     public static func ledgerPath(runRoot: String, uid: uid_t, profileID: String) -> String {
         runRoot + "/" + ledgerDirName + "/\(uid)/" + recordKey(profileID)
+    }
+
+    /// Whether `a` and `b` name one record: the same ID, or two whose record files are one file (the same device and
+    /// inode: a volume that folds case).
+    public static func sameRecord(_ a: String, _ b: String, runRoot: String, uid: uid_t) -> Bool {
+        if a == b { return true }
+        var sa = stat()
+        var sb = stat()
+        guard lstat(ledgerPath(runRoot: runRoot, uid: uid, profileID: a), &sa) == 0,
+            lstat(ledgerPath(runRoot: runRoot, uid: uid, profileID: b), &sb) == 0
+        else { return false }
+        return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino
     }
 
     static func ledgerDirectory(runRoot: String, uid: uid_t) -> String { runRoot + "/" + ledgerDirName + "/\(uid)" }
@@ -613,10 +613,10 @@ public enum SessionRoutes {
         return readRoutes(ledgerPath(runRoot: runRoot, uid: uid, profileID: profileID), maxBytes: maxBeforeBytes) ?? []
     }
 
-    /// The profiles the user has a record for, by their keys (`recordKey`), sorted.
+    /// The profiles the user has a record for, by their record files' names, sorted.
     public static func ledgerProfiles(runRoot: String, uid: uid_t) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: ledgerDirectory(runRoot: runRoot, uid: uid))) ?? [])
-            .filter { HelperCore.isValidProfileID($0) && $0 == recordKey($0) }.sorted()
+            .filter { HelperCore.isValidProfileID($0) }.sorted()
     }
 
     /// Adds `routes` to the profile's ledger as far as there is room; returns those there was none for (and notes that

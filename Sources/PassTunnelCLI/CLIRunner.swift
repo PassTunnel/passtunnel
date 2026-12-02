@@ -73,6 +73,8 @@ final class CLIRunner {
 
     func run(_ command: CLICommand) async -> Int32 {
         defer { if Self.changesProfiles(command) { announceChanges() } }
+        // Route events (#325) are written in the background: a moment for them before the command exits.
+        defer { managerStorage?.flushActivity(within: Self.activityFlushTime) }
         json = Self.wantsJSON(command)
         do {
             return try await execute(command)
@@ -80,6 +82,9 @@ final class CLIRunner {
             return fail(error)
         }
     }
+
+    /// The longest a command waits at its end for route events still being written (`ActivityWriter`).
+    static let activityFlushTime: TimeInterval = 0.5
 
     /// Reports `error` (JSON on stdout with `--json`, else on stderr) and returns its exit code.
     func fail(_ error: Error) -> Int32 {

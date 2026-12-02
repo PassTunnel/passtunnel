@@ -387,6 +387,38 @@ final class OpenConnectLinuxTests: XCTestCase {
         XCTAssertFalse(LinuxNetwork.rulesArePlain([rule]))
     }
 
+    /// The Linux command gate (#325's report): a forwarding attribute this reader does not model (`RTA_VIA` here, in a
+    /// route and in a next hop) makes the route opaque, in any table; addresses of the wrong size in any table make the
+    /// reading none; a dump ends only with a successful `NLMSG_DONE` (an acknowledgement, `NLMSG_ERROR` 0, is none).
+    func testTheGateCoversWhatItDoesNotModel() throws {
+        let header: [UInt8] = [2, 24, 0, 0, 100, 3, 0, 1, 0, 0, 0, 0]  // table 100
+        // RTA_VIA (18): family AF_INET6, then an address.
+        let via = attribute(18, le16(10) + [UInt8](repeating: 0, count: 15) + [1])
+        let viaRoute = try XCTUnwrap(Netlink.Route(ArraySlice(header + attribute(1, [10, 9, 8, 0]) + attribute(4, le32(2)) + via)))
+        XCTAssertTrue(viaRoute.unmodeled)
+        XCTAssertTrue(LinuxNetwork.isIrregular(viaRoute))
+        var main = viaRoute
+        main.table = Netlink.mainTable
+        XCTAssertEqual(KernelRoute.linuxDetailed([main]) { _ in "eth0" }.first?.opaque, true)
+        XCTAssertEqual(KernelRoute.linux([main]) { _ in "eth0" }.first?.opaque, false, "openconnect's view is as it was")
+        let inner = attribute(18, le16(10) + [UInt8](repeating: 0, count: 16))
+        let hop = le16(UInt16(8 + inner.count)) + [0, 0] + le32(2) + inner
+        XCTAssertEqual(Netlink.Route(ArraySlice(header + attribute(1, [10, 9, 8, 0]) + attribute(9, hop)))?.unmodeled, true)
+        let plain = try XCTUnwrap(route([10, 9, 8, 0], 24, table: 100, oif: 2, gateway: [192, 168, 1, 1]))
+        XCTAssertFalse(plain.unmodeled)
+        XCTAssertFalse(LinuxNetwork.isIrregular(plain))
+        // A wrong-sized gateway in another table than the main one.
+        let bad = try XCTUnwrap(route([10, 9, 8, 0], 24, table: 100, oif: 2, gateway: [192, 168, 1]))
+        XCTAssertTrue(KernelRoute.hasBadAddresses(bad))
+        XCTAssertFalse(KernelRoute.isMalformed(bad), "the main table's check alone would miss it")
+        XCTAssertFalse(KernelRoute.hasBadAddresses(plain))
+        // NLMSG_ERROR with status 0 (an acknowledgement) carries no NLMSG_DONE status; NLMSG_DONE 0 does.
+        let ack = le32(20) + le16(2) + le16(0) + le32(1) + le32(0) + le32(0)
+        XCTAssertNil(Netlink.doneStatus(ack))
+        let done = le32(20) + le16(3) + le16(2) + le32(1) + le32(0) + le32(0)
+        XCTAssertEqual(Netlink.doneStatus(done), 0)
+    }
+
     func testRoutesFromRtnetlink() throws {
         let names: [Int32: String] = [1: "lo", 2: "eth0", 3: "wlan0", 30: "tun0"]
         let fe80: [UInt8] = [0xFE, 0x80] + [UInt8](repeating: 0, count: 13) + [1]

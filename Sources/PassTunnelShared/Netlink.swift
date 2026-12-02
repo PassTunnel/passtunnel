@@ -80,6 +80,9 @@ public enum Netlink {
         public var malformed = false
         /// The route came with `RTA_MULTIPATH`, however many next hops it held.
         public var hasMultipath = false
+        /// The route, or one of its next hops, came with a forwarding attribute this reader does not model (`RTA_IIF`,
+        /// `RTA_VIA`, `RTA_NEWDST`, `RTA_ENCAP_TYPE`, `RTA_ENCAP`): where it leads cannot be read here.
+        public var unmodeled = false
 
         /// Output interfaces (RTA_OIF, or each next hop of RTA_MULTIPATH).
         public var interfaces: [Int32] { nextHops.map(\.interface) }
@@ -341,6 +344,8 @@ extension Netlink.Route {
             case 15:  // RTA_TABLE
                 if let t = Netlink.u32(value) { table = t }
                 if value.count != 4 { malformed = true }
+            case 3, 18, 19, 21, 22:  // RTA_IIF, RTA_VIA, RTA_NEWDST, RTA_ENCAP_TYPE, RTA_ENCAP
+                unmodeled = true
             case 9:  // RTA_MULTIPATH
                 hasMultipath = true
                 // struct rtnexthop: length, flags, hops, ifindex, then the hop's own attributes.
@@ -354,8 +359,9 @@ extension Netlink.Route {
                     var hop = NextHop(interface: Int32(bitPattern: Netlink.u32(value, offset + 4)))
                     hop.flags = value[offset + 2]
                     if !Netlink.attributesAreWhole(value[..<(offset + length)], from: offset + 8) { malformed = true }
-                    for (inner, data) in Netlink.attributes(value[..<(offset + length)], from: offset + 8) where inner == 5 {
-                        hop.gateway = Array(data)
+                    for (inner, data) in Netlink.attributes(value[..<(offset + length)], from: offset + 8) {
+                        if inner == 5 { hop.gateway = Array(data) }  // RTA_GATEWAY
+                        if [18, 19, 21, 22].contains(inner) { unmodeled = true }
                     }
                     multipath.append(hop)
                     offset += Netlink.align(length)
@@ -512,7 +518,8 @@ extension Netlink {
             count += messages.count
             guard count <= maxMessages + 1 else { return false }  // + NLMSG_DONE
             for message in messages { each(message.type, message.body) }
-            if finished { return true }
+            // Over only with a successful NLMSG_DONE (an acknowledgement, NLMSG_ERROR 0, is no end of a dump).
+            if finished { return doneStatus(chunk) == 0 }
         }
     }
 
@@ -567,6 +574,14 @@ extension KernelRoute {
         return route.nextHops.contains { !$0.gateway.isEmpty && $0.gateway.count != size }
     }
 
+    /// A route of any table whose addresses are not of its family's size (destination, source, a next hop's gateway): a
+    /// strict reading with one is none (`LinuxNetwork.kernelRoutesAndGate`, before the main table is picked out).
+    public static func hasBadAddresses(_ route: Netlink.Route) -> Bool {
+        let size = route.family == Netlink.inet ? 4 : 16
+        return (!route.destination.isEmpty && route.destination.count != size) || (!route.source.isEmpty && route.source.count != size)
+            || route.nextHops.contains { !$0.gateway.isEmpty && $0.gateway.count != size }
+    }
+
     public static func linux(_ routes: [Netlink.Route], name: (Int32) -> String?) -> [KernelRoute] {
         var out: [(priority: UInt32, route: KernelRoute)] = []
         for route in routes where route.table == Netlink.mainTable {
@@ -614,7 +629,7 @@ extension KernelRoute {
                     network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
                     sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty || route.tos != 0)
                 entry.multipath = route.hasMultipath || hops.count > 1
-                entry.opaque = route.nexthopID != nil
+                entry.opaque = route.nexthopID != nil || route.unmodeled
                 entry.onLink = route.flags & 4 != 0 || hop.flags & 4 != 0
                 entry.metric = route.priority
                 out.append((route.priority, entry))

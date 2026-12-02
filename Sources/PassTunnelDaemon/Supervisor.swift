@@ -66,8 +66,6 @@ final class Supervisor {
     private var pending: [Key: SessionDirectory] = [:]
     private var logTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
-    /// The system the table is snapshotted from before an OpenVPN start (`SessionRoutes`; read only: Linux removes no route).
-    private let routeSystem: () -> OpenConnectSystem
 
     private var sessions: [SessionPolicy.Session] {
         jobs.values.map {
@@ -79,11 +77,9 @@ final class Supervisor {
     init(
         core: HelperCore, tools: ToolResolving, dns: DNSApplier, restorer: SessionRestore? = nil,
         interfaces: InterfaceSystem = InterfaceSystem(), reportWait: TimeInterval = 10, stopGrace: TimeInterval = 5,
-        pending: [Key] = [], retryInterval: TimeInterval = 15, openConnectTiming: OpenConnectTiming = OpenConnectTiming(),
-        routeSystem: (() -> OpenConnectSystem)? = nil
+        pending: [Key] = [], retryInterval: TimeInterval = 15, openConnectTiming: OpenConnectTiming = OpenConnectTiming()
     ) {
         self.core = core
-        self.routeSystem = routeSystem ?? { LinuxOpenConnectSystem(session: nil, dns: dns) }
         self.tools = tools
         self.dns = dns
         let runRoot = core.runRoot
@@ -160,7 +156,7 @@ final class Supervisor {
             switch request {
             case .startOpenVPN(let s):
                 reply(
-                    self.start(profileID: s.profileID, uid: uid, tool: .openvpn, observesRoutes: true) { tool, core in
+                    self.start(profileID: s.profileID, uid: uid, tool: .openvpn) { tool, core in
                         // The DNS hook as `--dns-updown` where OpenVPN knows it (2.7), else as `--route-up` and `--down`.
                         core.openVPNHasDNSUpdown = tool.version >= ToolVersion(2, 7, 0)
                         return try core.prepareOpenVPN(s, uid: uid)
@@ -188,8 +184,9 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
-            case .removeSessionRoutes(let id, _, let acknowledged):
-                self.reportSessionRoutes(profileID: id, uid: uid, acknowledged: acknowledged, reply: reply)
+            case .removeSessionRoutes:
+                // macOS only (#325): passtunneld records and removes no route, and the Linux client never asks.
+                reply(.failure("Removing the routes a session left is not supported on this computer."))
             case .status:
                 reply(
                     .success(
@@ -220,11 +217,9 @@ final class Supervisor {
     }
 
     /// Checks the session limits and the tool, has `prepare` write the session's files (given the
-    /// checked tool and a copy of the core to adjust), then spawns the tool and supervises it. `observesRoutes`
-    /// (OpenVPN): the table is snapshotted right before the spawn, for the hook's capture of the routes it adds
-    /// (`SessionRoutes`).
+    /// checked tool and a copy of the core to adjust), then spawns the tool and supervises it.
     private func start(
-        profileID: String, uid: uid_t, tool spec: ToolSpec, output: Output = .log, observesRoutes: Bool = false,
+        profileID: String, uid: uid_t, tool spec: ToolSpec, output: Output = .log,
         prepare: (ResolvedTool, inout HelperCore) throws -> HelperCore.LaunchPlan
     ) -> HelperResponse {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -255,13 +250,6 @@ final class Supervisor {
             if masked { pipeFDs = try Sys.makePipe() } else if case .copied = output { pipeFDs = try Sys.makePipe() }
             defer { pipeFDs.map { _ = close($0.write) } }  // the tool has its own copy
             let indexAtStart = pipeFDs == nil ? 0 : interfaces.highestIndex()
-            // The routes through a gateway right before the tool runs (`SessionRoutes`); best effort and bounded.
-            if observesRoutes { snapshotRoutes(runDir: plan.runDir) }
-            // Before the tool writes anything: its `--route-up` only records routes (2.7), never a set-up step.
-            if HelperCore.routeUpOnlyRecords(plan.arguments) {
-                let line = OutputCopier.notePrefix + HelperCore.routeUpNote + "\n"
-                _ = line.withCString { write(plan.logFD, $0, strlen($0)) }
-            }
             let pid = try Sys.spawn(
                 executable: tool.path, arguments: plan.arguments,
                 environment: HelperCore.environment(for: plan.tool),
@@ -337,35 +325,6 @@ final class Supervisor {
         else { return reply(.success()) }
         jobs[key]?.waiters.append { reply(.success(pid: job.pid)) }
         terminate(job)
-    }
-
-    // MARK: - Routes a session left (#325)
-
-    /// The snapshot before an OpenVPN spawn (`SessionRoutes.snapshot`): at most `SessionRoutes.maxBeforeRoutes` entries,
-    /// all of it (the reading, with its own deadline, the file, its publication) within
-    /// `SessionRouteObserver.maxSnapshotTime`, else never published. Never throws: without it the session runs as it
-    /// would, and records nothing. The capture and the record are the hook's (`DNSHook.recordRoutes`); nothing of the
-    /// records is touched on this queue.
-    private func snapshotRoutes(runDir: String) {
-        let system = routeSystem()
-        SessionRoutes.snapshot(
-            within: SessionRouteObserver.maxSnapshotTime, runDir: runDir,
-            read: { [system] in system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) })
-    }
-
-    /// `remove_session_routes` on Linux: nothing is removed here (#325: PassTunnel records and reports on Linux); the
-    /// caller's recorded routes are answered as kept (`notSupportedHere`), read on the record queue
-    /// (`SessionRoutes.recordQueue`), never this one. The client does not ask on Linux; this answers an older or another
-    /// client.
-    private func reportSessionRoutes(profileID: String, uid: uid_t, acknowledged: String?, reply: @escaping (HelperResponse) -> Void) {
-        guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
-        let core = self.core
-        SessionRoutes.recordQueue.async {
-            if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
-            reply(
-                HelperCore.repairResponse(
-                    core.reportRecordedRoutes(uid: uid), notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid)))
-        }
     }
 
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. The child is reaped

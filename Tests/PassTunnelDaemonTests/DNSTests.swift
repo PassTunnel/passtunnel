@@ -1061,9 +1061,6 @@ final class DNSHookTests: DNSTestCase {
         let parent = self.parent
         options.parent = { parent }
         options.isRecordedTool = { $0.pid == parent }
-        // Never the live routing table (#325): the hook's capture gets nothing to read here.
-        options.routes = { nil }
-        options.states = { nil }
         output = []
         options.output = { [unowned self] in self.output.append($0) }
         return options
@@ -1276,25 +1273,7 @@ final class DaemonDNSTests: DNSTestCase {
         let pid = try XCTUnwrap(try response(daemon.socketPath, .startOpenVPN(start())).pid)
         let runDir = PT.sessionDir(uid: me, profileID: "acme", runRoot: runRoot)
         XCTAssertTrue(eventually { self.log().contains("fake openvpn") })
-        // And the hook once more after the routes, only to record them (#325, `SessionRoutes`).
-        XCTAssertTrue(
-            log().contains(
-                "--auth-user-pass \(runDir)/auth --script-security 2 --dns-updown \(runDir)/dns-hook --route-up \(runDir)/dns-hook routes\n"),
-            log())
-        // Its first line, before the tool wrote anything: this launch's `--route-up` only records (#325), so OpenVPN's
-        // warning that it could not run it is no failed set-up; 2.6's launch has no such line.
-        XCTAssertTrue(log().hasPrefix("passtunneld: " + HelperCore.routeUpNote + "\n"), log())
-        XCTAssertTrue(VPNLog.routeUpOnlyRecords(log()))
-        XCTAssertEqual(try response(daemon.socketPath, .stop(profileID: "acme")).pid, pid)
-    }
-
-    /// OpenVPN 2.6's launch says nothing of `--route-up`: it is the DNS hook, whose failure to run stays a failed set-up.
-    func testOpenVPN26LaunchHasNoRecordOnlyLine() throws {
-        let daemon = try makeDNSDaemon()
-        let pid = try XCTUnwrap(try response(daemon.socketPath, .startOpenVPN(start())).pid)
-        XCTAssertTrue(eventually { self.log().contains("fake openvpn") })
-        XCTAssertFalse(log().contains(HelperCore.routeUpNote), log())
-        XCTAssertFalse(VPNLog.routeUpOnlyRecords(log()))
+        XCTAssertTrue(log().contains("--auth-user-pass \(runDir)/auth --script-security 2 --dns-updown \(runDir)/dns-hook\n"), log())
         XCTAssertEqual(try response(daemon.socketPath, .stop(profileID: "acme")).pid, pid)
     }
 

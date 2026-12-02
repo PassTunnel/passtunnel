@@ -452,19 +452,23 @@ final class SessionRoutesTests: XCTestCase {
     }
 
     /// Profile IDs that differ only in case share one record (one file on a case-insensitive volume).
-    func testCaseAliasesShareOneRecord() throws {
+    /// Two IDs share a record exactly when the volume makes them share a file (and a run directory): on one that folds
+    /// case (the Mac's default) `ACME` and `acme` do, and either running keeps it as running; on a case-sensitive one
+    /// they are two records. Start admission is not touched (dev's `SessionPolicy`).
+    func testCaseAliasesShareARecordOnlyWhereTheVolumeDoes() throws {
         SessionRoutes.record([Self.excluded], runRoot: runRoot, uid: me, profileID: "ACME")
-        XCTAssertEqual(ledger, [Self.excluded])
-        XCTAssertEqual(SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: me), ["acme"])
-        // Where run directories fold case (the Mac) the two spellings are one session; where they do not (Linux), two,
-        // as before #325. Either spelling running keeps the shared record as running.
+        let folds = FileManager.default.fileExists(atPath: SessionRoutes.ledgerPath(runRoot: runRoot, uid: me, profileID: "acme"))
+        XCTAssertEqual(SessionRoutes.sameRecord("ACME", "acme", runRoot: runRoot, uid: me), folds)
+        XCTAssertEqual(ledger, folds ? [Self.excluded] : [])
+        let kept = core.repairRecordedRoutes(
+            uid: me, first: "ACME", running: ["acme"], system: system, deadline: SessionRoutes.bootClock() + 4)
+        if folds {
+            XCTAssertEqual(kept.kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
+        } else {
+            XCTAssertNotEqual(kept.kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
+        }
         let running: [SessionPolicy.Session] = [.init(profileID: "acme", ownerUID: me, pid: 7)]
-        XCTAssertThrowsError(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: running, foldsCase: true))
-        XCTAssertNoThrow(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: running, foldsCase: false))
-        XCTAssertThrowsError(try SessionPolicy.checkStart(profileID: "acme", uid: me, sessions: running, foldsCase: false))
-        XCTAssertEqual(
-            core.repairRecordedRoutes(uid: me, first: "ACME", running: ["acme"], system: system, deadline: SessionRoutes.bootClock() + 4)
-                .kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
+        XCTAssertNoThrow(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: running), "admission as on dev")
     }
 
     /// A snapshot or a capture not written whole (no `end` line) is none; `routes.added` as a link is no capture; only

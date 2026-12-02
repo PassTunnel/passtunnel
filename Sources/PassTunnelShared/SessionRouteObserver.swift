@@ -243,7 +243,9 @@ public final class SessionRouteObserver: @unchecked Sendable {
             let outcome = core.repairRecordedRoutes(
                 uid: uid, first: profileID, running: lifecycle.sync(execute: running), system: environment.system(), deadline: deadline,
                 clock: environment.clock, serialize: { body in lifecycle.sync(execute: body) },
-                isRunning: { profile in running().contains { SessionRoutes.recordKey($0) == profile } })
+                isRunning: { [core] profile in
+                    running().contains { SessionRoutes.sameRecord($0, profile, runRoot: core.runRoot, uid: uid) }
+                })
             for (profile, route) in outcome.removed {
                 environment.notice("removed \(route), added by \(profile) of uid \(uid): it led nowhere")
             }

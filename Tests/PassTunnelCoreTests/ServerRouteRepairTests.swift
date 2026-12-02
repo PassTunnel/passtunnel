@@ -273,40 +273,54 @@ extension ConnectionManagerTests {
         XCTAssertEqual(left, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "PassTunnel’s helper did not answer in time")])
     }
 
-    /// Another process holding the profile's activity lock while the helper answers: the route events wait for it off
-    /// the connect, which goes on and connects; every event is in the activity at once, and in the file in order once the
-    /// lock is free.
-    func testAContendedActivityLockHoldsNothingUp() async throws {
+    /// Another process holding the profile's activity lock while the helper answers (and for a moment after): the route
+    /// events wait for it off the connect; every ordinary event, `connected` included, is written before `connect`
+    /// returns, as before #325, and never waits behind them; the route event is shown at once and written when it can be.
+    func testAContendedActivityLockKeepsOrdinaryEventsDurable() async throws {
         let p = try makeOpenVPN()
         let (m, _, table) = managerWithLeftRoute()
         let lockPath = store.dir(p.id).appendingPathComponent(ActivityLog.lockName).path
-        let held = Box<Int32>()
         helper.removeSessionRoutesReply = { _ in
             let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
             flock(fd, LOCK_EX)
-            held.value = fd
+            // Another process lets go of it a moment later.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+                flock(fd, LOCK_UN)
+                close(fd)
+            }
             table.routes = []
             var response = HelperResponse.success()
             response.removedRoutes = [Self.leftRoute]
             return response
         }
-        let start = Date()
         try await m.connect(p.id)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
         XCTAssertTrue(m.state(p.id).isConnected)
+        let written = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
+        XCTAssertTrue(written.contains { if case .connected = $0 { return true } else { return false } }, "durable when connect returns")
         let removed = ActivityEvent.Kind.serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
         XCTAssertTrue(m.activity(p.id).map(\.kind).contains(removed), "told at once")
-        XCTAssertFalse(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).contains(removed), "the file waits for the lock")
-        let fd = try XCTUnwrap(held.value)
+        XCTAssertTrue(m.flushActivity(within: 2))
+        XCTAssertTrue(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).contains(removed), "written once the lock was free")
+    }
+
+    /// A CLI command gives the route events still being written a bounded moment before it exits.
+    func testTheCLIFlushesRouteEventsBoundedly() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, _) = managerWithLeftRoute()
+        let lockPath = store.dir(p.id).appendingPathComponent(ActivityLog.lockName).path
+        let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        flock(fd, LOCK_EX)
+        m.record(p.id, .routesNotRecorded, background: true)
+        let start = Date()
+        XCTAssertFalse(m.flushActivity(within: CLIFlush.time), "the lock is held: it gives up")
+        XCTAssertLessThan(Date().timeIntervalSince(start), CLIFlush.time + 0.5)
         flock(fd, LOCK_UN)
         close(fd)
-        m.activityWriter.flush()
-        let written = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
-        let r = try XCTUnwrap(written.firstIndex(of: removed))
-        let connected = try XCTUnwrap(written.firstIndex { if case .connected = $0 { return true } else { return false } })
-        XCTAssertLessThan(r, connected, "the order stays")
-        XCTAssertEqual(m.activity(p.id).map(\.kind), written, "nothing counted twice")
+        XCTAssertTrue(m.flushActivity(within: 2))
+        XCTAssertEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).last, .routesNotRecorded)
     }
+
+    enum CLIFlush { static let time: TimeInterval = 0.5 }
 
     /// DNS gives nothing (the remembered address tried), and the route to the server is replaced after the reading before
     /// the try: the failure does not name the replacement, which is not the route that was there.
@@ -360,6 +374,23 @@ extension ConnectionManagerTests {
 
     /// A route no command can name (Linux: rules besides the kernel's defaults, a multipath route elsewhere) still
     /// explains the failure, without a command; one with another route to that address does not.
+    /// A route that appears only after the reading before the try (another program put it there meanwhile) is never named
+    /// as the failure's cause, also when the connection to its very address failed on this computer; `diagnose` lists it.
+    func testARouteFirstSeenAtTheFailureIsNotItsCause() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        helper.startLog = Self.localLog
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        let (m, _, table) = managerWithLeftRoute([], timing: timing)
+        helper.onStart = { _ in table.routes = [Self.leftRoute] }
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        XCTAssertNil(m.failures[p.id]?.serverRouteLeftBehind)
+        XCTAssertTrue(m.failures[p.id]?.isLocal == true)
+        let shown = await m.leftBehindRoutes(1)
+        XCTAssertEqual(shown, [Self.leftRoute], "diagnose's reading shows it")
+    }
+
     func testARouteWithoutACommandStillExplainsTheFailure() async throws {
         let p = try makeOpenVPN()
         helper.openVPNStateLine = nil

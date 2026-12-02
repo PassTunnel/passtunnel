@@ -377,9 +377,8 @@ public struct HelperCore {
             #if os(Linux)
             let dnsPath = try linkDNSHook(in: runDir)
             let hookPath = dnsPath
-            // The hook records the routes too (`SessionRoutes`): on 2.6 as `--route-up` already, on 2.7 as one more
-            // `--route-up` with the argument `routes`, which only records.
-            let routeUp = openVPNHasDNSUpdown ? hookPath.map { $0 + " " + Self.routeRecordArgument } : nil
+            // Linux records no route (#325 is macOS only): OpenVPN's arguments are as they were.
+            let routeUp: String? = nil
             #else
             let dnsPath = try stageDNSScript(in: runDir)
             let hookPath = try dnsPath.map { _ in try writeDNSHook(in: runDir) }
@@ -487,20 +486,6 @@ public struct HelperCore {
         if let routeUp, dnsUpdown != nil { args += ["--route-up", routeUp] }
         return args
     }
-
-    /// The argument of the Linux hook's `--route-up` run that only records the routes (`DNSHook`).
-    public static let routeRecordArgument = "routes"
-
-    /// Whether a launch's `--route-up` only records routes (#325): it has one next to `--dns-updown`, which then sets up
-    /// DNS (the Mac, and Linux with OpenVPN 2.7). Then OpenVPN's warning that it could not run `--route-up` is no failed
-    /// set-up; with OpenVPN 2.6 on Linux `--route-up` is the DNS hook, and it is one, as before.
-    public static func routeUpOnlyRecords(_ arguments: [String]) -> Bool {
-        arguments.contains("--route-up") && arguments.contains("--dns-updown")
-    }
-
-    /// What the helper (`PassTunnel helper: `) or passtunneld (`passtunneld: `) writes as the first line of a session's
-    /// log, before the tool runs, when `routeUpOnlyRecords` (`VPNLog.routeUpOnlyRecords` reads it there only).
-    public static let routeUpNote = "--route-up only records this session's routes; --dns-updown sets up DNS"
 
     /// Writes the Mac's route hook (`SessionRoutes.macHookText`, 0700) into `runDir` and returns its path.
     func writeRouteHook(in runDir: String) throws -> String {

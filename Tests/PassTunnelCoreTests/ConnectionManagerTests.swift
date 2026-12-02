@@ -1442,33 +1442,38 @@ final class ConnectionManagerTests: XCTestCase {
         }
     }
 
-    /// A launch whose `--route-up` only records routes (#325): OpenVPN's warning that it could not run it ends nothing,
-    /// the tunnel is connected; with OpenVPN 2.6's `--route-up` (the DNS hook) the same warning still fails the set-up.
+    /// A launch whose `--route-up` only records routes (#325: the Mac's, `routeUpOnlyRecords`): OpenVPN's warning that it
+    /// could not run it ends nothing, the tunnel is connected, also after a log longer than any part of it the checks read
+    /// (the launch's mode is not read from the log); where `--route-up` is the DNS hook (Linux with OpenVPN 2.6) the same
+    /// warning still fails the set-up.
     func testARecordOnlyRouteUpThatCouldNotRunEndsNothing() async throws {
-        let body = """
-            2026-01-01 10:00:00 OpenVPN 2.7.1 x86_64-pc-linux-gnu [SSL (OpenSSL)] [LZO] [LZ4] [EPOLL] [PKCS11] [MH/PKTINFO] [AEAD] [DCO]
-            2026-01-01 10:00:01 TUN/TAP device tun0 opened
-            2026-01-01 10:00:01 net_addr_v4_add: 10.8.0.6/24 dev tun0
-            2026-01-01 10:00:01 WARNING: Failed running command (--route-up): could not execute external program
-            2026-01-01 10:00:01 Initialization Sequence Completed
+        let verbose = (0..<3500).map { "2026-01-01 10:00:00 TLS: read \($0) of a long handshake, padded out to be long enough\n" }
+        let body =
+            "2026-01-01 10:00:00 OpenVPN 2.7.1 x86_64-apple-darwin [SSL (OpenSSL)] [LZO] [LZ4] [PKCS11] [MH/RECVDA] [AEAD]\n"
+            + verbose.joined() + """
+                2026-01-01 10:00:01 TUN/TAP device utun5 opened
+                2026-01-01 10:00:01 WARNING: Failed running command (--route-up): could not execute external program
+                2026-01-01 10:00:01 Initialization Sequence Completed
 
-            """
-        helper.startLog = "passtunneld: " + HelperCore.routeUpNote + "\n" + body
+                """
+        XCTAssertGreaterThan(body.utf8.count, 256 * 1024)
+        helper.startLog = body
         let p = try makeOpenVPN()
         let m = makeManager()
+        m.routeUpOnlyRecords = true
         try await m.connect(p.id)
         XCTAssertTrue(m.state(p.id).isConnected)
         XCTAssertEqual(helper.stops.filter { $0 == p.id }, [])
         try await m.disconnect(p.id)
-        helper.startLog = body
+        let linux = makeManager()
+        linux.routeUpOnlyRecords = false
         let p26 = try makeOpenVPN("OpenVPN 2.6")
         do {
-            try await m.connect(p26.id)
+            try await linux.connect(p26.id)
             XCTFail("reported connected")
         } catch {
-            XCTAssertEqual(
-                error as? PTError,
-                .setupFailed(reason: "WARNING: Failed running command (--route-up): could not execute external program", log: VPNLog.tail(body)))
+            guard case .setupFailed(let reason, _)? = error as? PTError else { return XCTFail("\(error)") }
+            XCTAssertEqual(reason, "WARNING: Failed running command (--route-up): could not execute external program")
         }
     }
 

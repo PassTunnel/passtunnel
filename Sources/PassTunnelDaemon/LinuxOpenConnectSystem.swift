@@ -28,12 +28,6 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
         public var addresses: () -> [InterfaceAddress] = LinuxOpenConnectSystem.interfaceAddresses
         /// The routing table's routes (rtnetlink); nil when it cannot be read.
         public var routes: () -> [KernelRoute]? = LinuxOpenConnectSystem.kernelRoutes
-        /// #325's reading of the table (`LinuxNetwork.kernelRoutes`: whole or not at all, at most so many messages, within
-        /// `SessionRouteObserver.maxSnapshotTime`), for the snapshot before an OpenVPN start only; openconnect's hook keeps
-        /// `routes`.
-        public var sessionRoutes: (Int) -> [KernelRoute]? = {
-            LinuxNetwork.kernelRoutes(deadline: SessionRoutes.bootClock() + SessionRouteObserver.maxSnapshotTime, limit: $0)
-        }
         /// Runs a program from its path with its arguments, for at most a time; nil when it did not start.
         public var run: (String, [String], TimeInterval) -> ToolRunner.Result? = { path, arguments, timeout in
             ToolRunner.run(path, arguments: arguments, timeout: timeout)
@@ -149,7 +143,6 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
     }
 
     public func routes() -> [KernelRoute]? { kernel.routes() }
-    public func sessionRoutes(limit: Int) -> [KernelRoute]? { kernel.sessionRoutes(limit) }
 
     // MARK: Programs
 

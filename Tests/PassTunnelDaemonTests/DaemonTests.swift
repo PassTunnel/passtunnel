@@ -676,29 +676,13 @@ final class PreviousInstanceTests: DaemonTestCase {
         XCTAssertEqual(PreviousInstance.entries(runRoot), [])
     }
 
-    /// A start right after a daemon's start is not disturbed by anything of the earlier instance's recovery: no later
-    /// clean-up reaches the new session's directory, DNS or management socket (#325's recovery equals dev's).
-    func testAStartRightAfterARestartIsNotDisturbed() throws {
-        try record("acme", pid: 999999, executable: "/bin/sleep", identity: "")
-        let daemon = try makeDaemon { options in options.dnsRetryInterval = 0.2 }
-        let started = try response(daemon.socketPath, .startOpenVPN(start()))
-        XCTAssertTrue(started.ok, started.error ?? "")
-        let state = runRoot + "/\(me)/acme/state"
-        XCTAssertTrue(exists(state))
-        usleep(800_000)  // several retry rounds
-        XCTAssertTrue(exists(state), "the new session's directory stays")
-        XCTAssertEqual(try response(daemon.socketPath, .status).running?.keys.sorted(), ["acme"])
-        XCTAssertTrue(try response(daemon.socketPath, .stop(profileID: "acme")).ok)
-    }
-
-    /// The records survive a daemon's start, whatever else of the run root goes.
-    func testTheRecordsSurviveTheDaemonsStart() throws {
-        let route = SessionRoutes.Route(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("198.51.100.1")!, interface: "eth0")
-        try SessionRoutes.setLedger([route], runRoot: runRoot, uid: me, profileID: "acme")
-        try FileManager.default.createDirectory(atPath: runRoot + "/\(me)/acme", withIntermediateDirectories: true)
-        _ = try makeDaemon()
-        XCTAssertFalse(exists(runRoot + "/\(me)"))
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [route])
+    /// `remove_session_routes` (protocol 6, #325) is macOS only: passtunneld answers it as refused and does nothing.
+    func testRemovingSessionRoutesIsRefused() throws {
+        let daemon = try makeDaemon()
+        let reply = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
+        XCTAssertFalse(reply.ok)
+        XCTAssertNil(reply.keptRoutes)
+        XCTAssertNil(reply.removedRoutes)
     }
 
     func testDaemonCleansUpWhenItStarts() throws {

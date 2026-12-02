@@ -50,14 +50,6 @@ final class FakeLinuxSystem: OpenConnectSystem, @unchecked Sendable {
         return .init(status: 0)
     }
 
-    /// What `interfaceStates` reports (nil: it could not be read).
-    private var _states: [String: InterfaceState]?
-    var states: [String: InterfaceState]? {
-        get { lock.lock(); defer { lock.unlock() }; return _states }
-        set { lock.lock(); _states = newValue; lock.unlock() }
-    }
-    func interfaceStates() -> [String: InterfaceState]? { states }
-
     func setDNS(_ settings: OpenConnectDNSSettings) -> Bool { append("dns set " + settings.service); return true }
     func hasDNS(_ settings: OpenConnectDNSSettings) -> Bool { true }
     func removeDNS(service: String) -> Bool { append("dns remove " + service); return true }

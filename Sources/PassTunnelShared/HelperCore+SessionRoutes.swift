@@ -103,8 +103,8 @@ extension HelperCore {
     /// inside `serialize`): each route is removed exactly (`removeExactly`) only when it is known to lead nowhere; one
     /// the table no longer holds as recorded is dropped; the rest stay. Once `deadline` (on `clock`) is over no more work
     /// is started and no further record read (`unread`). A record that cannot be rewritten keeps its old content
-    /// (`recordFailed`). Profile IDs are compared as the records keep them (`SessionRoutes.recordKey`), so a profile runs
-    /// when either spelling of its ID does.
+    /// (`recordFailed`). A profile runs when an ID that shares its record runs (`SessionRoutes.sameRecord`: on a volume
+    /// that folds case, either spelling).
     public func repairRecordedRoutes(
         uid: uid_t, first profileID: String? = nil, running: Set<String> = [], system: OpenConnectSystem, deadline: TimeInterval,
         clock: @escaping () -> TimeInterval = SessionRoutes.bootClock, serialize: (() -> Removal) -> Removal = { $0() },
@@ -112,8 +112,9 @@ extension HelperCore {
     ) -> RepairOutcome {
         var outcome = RepairOutcome()
         var profiles = SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: uid)
-        if let profileID, let i = profiles.firstIndex(of: SessionRoutes.recordKey(profileID)) { profiles.insert(profiles.remove(at: i), at: 0) }
-        let skipped = Set(running.map(SessionRoutes.recordKey))
+        let root = runRoot
+        func same(_ a: String, _ b: String) -> Bool { SessionRoutes.sameRecord(a, b, runRoot: root, uid: uid) }
+        if let profileID, let i = profiles.firstIndex(where: { same($0, profileID) }) { profiles.insert(profiles.remove(at: i), at: 0) }
         for profile in profiles {
             // Out of time: no further record is read; those left are neither looked at nor reported.
             guard deadline - clock() > 0.2 else {
@@ -121,7 +122,7 @@ extension HelperCore {
                 break
             }
             let ledger = SessionRoutes.ledger(runRoot: runRoot, uid: uid, profileID: profile)
-            if skipped.contains(profile) {
+            if running.contains(where: { same($0, profile) }) {
                 outcome.kept += ledger.map { (profile, $0, KeptRoute.Reason.sessionRunning, nil) }
                 continue
             }

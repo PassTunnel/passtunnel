@@ -66,11 +66,11 @@ public enum LinuxNetwork {
         return set(Netlink.inet) == defaultRules[Netlink.inet] && (v6.isEmpty || v6 == defaultRules[Netlink.inet6])
     }
 
-    /// A route no command can be sure of beside it (`kernelRoutesAndGate`): several next hops, a nexthop object, a TOS or
-    /// a source selector.
+    /// A route no command can be sure of beside it (`kernelRoutesAndGate`): several next hops, a nexthop object, a
+    /// forwarding attribute this reader does not model (`RTA_VIA`, …), a TOS or a source selector.
     public static func isIrregular(_ route: Netlink.Route) -> Bool {
-        route.hasMultipath || route.nextHops.count > 1 || route.nexthopID != nil || route.tos != 0 || route.sourceLength > 0
-            || !route.source.isEmpty
+        route.hasMultipath || route.nextHops.count > 1 || route.nexthopID != nil || route.unmodeled || route.tos != 0
+            || route.sourceLength > 0 || !route.source.isEmpty
     }
 
     /// The interfaces that are tunnels whatever their name: the point-to-point ones among `addresses`, and the links
@@ -174,7 +174,8 @@ public enum LinuxNetwork {
                 routes.append(route)
             }
         }
-        guard read, !malformed, !routes.contains(where: KernelRoute.isMalformed) else { return nil }
+        guard read, !malformed, !routes.contains(where: KernelRoute.isMalformed), !routes.contains(where: KernelRoute.hasBadAddresses)
+        else { return nil }
         let detailed = KernelRoute.linuxDetailed(routes) { index in
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             return if_indextoname(UInt32(bitPattern: index), &name) != nil ? String(cString: name) : nil
