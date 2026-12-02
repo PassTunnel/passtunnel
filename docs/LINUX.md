@@ -67,24 +67,20 @@ One request per connection, one JSON object per line, at most 64 KiB:
   (`startOpenConnect` since #187, below, with protocol 5's `protocol`, whose `gp` the daemon runs since #234:
   [Palo Alto GlobalProtect](#palo-alto-globalprotect); the `status` reply's `tunnels` for the caller's own Cisco
   AnyConnect and GlobalProtect sessions). Protocol 6's `remove_session_routes` (#325; ARCHITECTURE.md, "A server's
-  route left behind") is held to a start's access rule. The daemon records only routes one OpenVPN launch of its own
-  added: right after OpenVPN's `--route-up` the hook (on 2.6 in its `--route-up` run, on 2.7 in one more run with the
-  argument `routes`, which only records; its parent checked to be the session's tool) writes the route variables and
-  captures, once, the declared routes through a default gateway of the snapshot taken right before the spawn, absent
-  from it and present now (the daemon does it within 5 s when the hook could not read the table); that capture alone is
-  ever recorded, at the session's end or after a restart too. A tool of an earlier instance that is not positively
-  gone (no pidfd, not told apart, not signalled, or still there after `SIGKILL`) keeps its session directory as it is,
-  its profile protected from the repair and its start refused, until the daemon sees it gone. The records are kept in `/run/passtunnel/routes`; nothing
-  is removed when a session ends or while a session of that profile runs. Before a try of any of the user's profiles a
-  recorded route is removed only while it is known to lead nowhere (its link up and running and addressed elsewhere, a
-  working default route through another gateway), only when the routing rules are exactly the kernel's defaults (read
-  from rtnetlink; any other rule, or rules that cannot be read, and nothing is removed), only without a competing route
-  to that destination, and only as exactly that entry: `ip -4 route del <network>/<length> via <gateway> dev <interface>
-  metric <metric>` with the checked `ip`, the table read right before and after. Every rtnetlink read fails as a whole
-  when the kernel marks the dump interrupted, a datagram is cut short, the reader's cap is reached or the deadline
-  passes. A route no record covers (an older version's, another program's, openfortivpn's) is never removed: the
-  failure that follows and `diagnose` name it with the command that removes exactly it, or none when more than one
-  route leads there (`routes_left_behind`).
+  route left behind") is held to a start's access rule. On Linux PassTunnel records and reports the routes an OpenVPN
+  session leaves around its tunnel, and removes none (automatic removal is macOS only for now): the daemon snapshots the
+  table right before it spawns OpenVPN, the hook (on 2.6 in its `--route-up` run, on 2.7 in one more run with the
+  argument `routes`; its parent checked to be the session's tool) captures once the declared routes through a default
+  gateway of that snapshot, absent from it and present now, and the daemon imports that capture into
+  `/run/passtunnel/routes` when the session ends or a daemon starts again; the request is answered with every recorded
+  route kept (`not_supported_here`), and the client does not send it on Linux. `diagnose` and a failure that follows
+  report a route that leads nowhere, with `ip -4 route del <network>/<length> via <gateway> dev <interface> metric
+  <metric>` only when that command names exactly one route: not when the route or one of its destination is multipath,
+  has a TOS or source selector or uses a nexthop object without its interface and gateway, when the table holds any such
+  route, or when the routing rules are not the kernel's defaults; then the route is to be checked by hand. A rtnetlink
+  read fails as a whole when the kernel marks the dump interrupted, a datagram is cut short, an attribute or next hop is
+  broken, the dump ends with an error, or the reader's cap is reached. A daemon that starts again recovers an earlier
+  instance's sessions as before.
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).
 
 A client has 5 s to send its line and 5 s to take the reply; each connection is served on a thread

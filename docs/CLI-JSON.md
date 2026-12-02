@@ -307,9 +307,9 @@ the failure, holds that route alone: a host route to it through a router of a ne
 longer on, which the helper did not remove before the try; `{"address": "203.0.113.10", "prefix_length": 32,
 "gateway": "192.168.1.1", "interface": "en0", "not_removed": "no record shows that a PassTunnel session added it, so
 PassTunnel leaves it to you", "command": "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255
-192.168.1.1"}`; `not_removed`: what the helper said of it (it may still work, routing rules are in use, removing it
-failed, a session of its profile is running), that it has no record of it, that it did not say (its reply left routes
-out), or that it did not answer in time; `command`: what
+192.168.1.1"}`; `not_removed`: what the helper said of it (it may still work, removing it failed, a session of its
+profile is running), that it has no record of it, that it did not say (its reply left routes out), that it did not
+answer in time, or on Linux that PassTunnel does not remove routes on this computer; `command`: what
 removes exactly it by hand, left out when no command names exactly one route; see `routes_left_behind` of
 `diagnose`). An `unreachable` whose `reason` is "Can't assign requested address" (Linux:
 "Cannot assign requested address") failed on this computer, not at the server, and its message says so. `reply` and
@@ -486,17 +486,21 @@ a route whose state cannot be read is not listed), host routes and networks alik
 "prefix_length": 32, "gateway": "192.168.1.1", "interface": "en0", "command": "sudo /sbin/route -n delete -inet -net
 203.0.113.10 -netmask 255.255.255.255 192.168.1.1", "profiles": ["acme"]}` (`command`: what removes exactly that entry by
 hand, every selector named: on the Mac its own key, a network entry by its mask and only a host entry by `-host`, and
-the gateway; on Linux `sudo ip -4 route del … via … dev … metric …`; left out when the table holds more than one route
-to that destination, since no command would name one;
+the gateway; on Linux `sudo ip -4 route del … via … dev … metric …`; left out when no command would name exactly one
+route: the table holds more than one route to that destination, or on Linux a route of it is multipath, has a TOS or
+source selector or uses a nexthop object, the table holds a nexthop-object route, or the routing rules are not the
+kernel's defaults, and then the sentence says to check it by hand;
 `profiles`: for a host route, the profiles whose server has that address, by the address or what the name resolves to
 now, the names looked up only when there is such a route; empty for a network); empty when there are none, left out
 when the routing table cannot be read. An earlier session's tool that was killed or crashed usually left it: a host
 route to a server makes every connection to it fail on the computer itself ("Can't assign requested address"), a route
-to a network sends that network nowhere. PassTunnel's helper (passtunneld on Linux) removes only routes it captured as added by an OpenVPN launch of its own
-(absent right before it started the tool, present right after its route-up hook), only while they are known to lead
-nowhere (the computer is demonstrably on another network) and no session of that profile runs, before a try of any of
-the user's profiles (`network_route_removed`, `server_route_removed` in the activity); nothing is removed when a
-session ends. `diagnose` cannot tell whose a route is: its sentence says so and gives the command.
+to a network sends that network nowhere. Automatic removal is macOS only for now: the Mac's helper removes only routes
+it captured as added by an OpenVPN launch of its own (absent right before it started the tool, present right after its
+route-up hook), only while they are known to lead nowhere (the computer is demonstrably on another network) and no
+session of that profile runs, before a try of any of the user's profiles (`network_route_removed`,
+`server_route_removed` in the activity); nothing is removed when a session ends. On Linux PassTunnel records and
+reports these routes and removes none. `diagnose` cannot tell whose a route is: its sentence says what PassTunnel does
+with such a route and gives the command when there is one.
 Cisco AnyConnect and Palo Alto GlobalProtect sessions revert their own routes. A restart removes them all. A route no
 record covers (a static route you set, another product's, one an older PassTunnel or openfortivpn left) is only
 reported, with the command. Per profile: `ok` (nothing found that would stop a
