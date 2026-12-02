@@ -231,6 +231,103 @@ extension ConnectionManagerTests {
         XCTAssertEqual(routeRequests.count, cases.count, "one request each time")
     }
 
+    /// A disconnect from another process (here a second manager, as `passtunnel disconnect` or the MCP server) while the
+    /// try waits for the routes: its stop finds nothing running yet and succeeds, and this try then starts nothing, as a
+    /// stop during a connect does.
+    func testAStopElsewhereDuringTheWaitStartsNothing() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, _) = managerWithLeftRoute()
+        let other = makeManager()
+        var readings = 0
+        m.leftBehindRoutes = { _ in
+            readings += 1
+            if readings == 2 { _ = try? await other.disconnect(p.id) }
+            return [Self.leftRoute]
+        }
+        do {
+            try await m.connect(p.id)
+            XCTFail("connected")
+        } catch {
+            XCTAssertEqual(error as? PTError, .connectCancelled)
+        }
+        XCTAssertFalse(helper.requests.contains { if case .startOpenVPN = $0 { return true } else { return false } }, "no start request")
+        XCTAssertEqual(m.state(p.id), .disconnected)
+        // The next connect of this process is not held back by that stop.
+        m.leftBehindRoutes = { _ in [] }
+        try await m.connect(p.id)
+        XCTAssertTrue(m.state(p.id).isConnected)
+    }
+
+    /// A helper that answers late: the try waits no longer than its budget, whatever the helper client does, and says the
+    /// helper did not answer in time.
+    func testALateReplyHoldsNothingUp() async throws {
+        var p = try makeForti()
+        p.host = "203.0.113.10"  // an address: nothing to look up once the budget is spent
+        try store.save(p)
+        let (m, _, _) = managerWithLeftRoute()
+        _ = m.state(p.id)
+        helper.removeSessionRoutesDelay = 10
+        let start = Date()
+        let left = await m.repairServerRoutes(p)
+        XCTAssertLessThan(Date().timeIntervalSince(start), ConnectionManager.routeRepairBudget + 1)
+        XCTAssertEqual(left, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "PassTunnel’s helper did not answer in time")])
+    }
+
+    /// Another process holding the profile's activity lock while the helper answers: the route events wait for it off
+    /// the connect, which goes on and connects; every event is in the activity at once, and in the file in order once the
+    /// lock is free.
+    func testAContendedActivityLockHoldsNothingUp() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, table) = managerWithLeftRoute()
+        let lockPath = store.dir(p.id).appendingPathComponent(ActivityLog.lockName).path
+        let held = Box<Int32>()
+        helper.removeSessionRoutesReply = { _ in
+            let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            flock(fd, LOCK_EX)
+            held.value = fd
+            table.routes = []
+            var response = HelperResponse.success()
+            response.removedRoutes = [Self.leftRoute]
+            return response
+        }
+        let start = Date()
+        try await m.connect(p.id)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertTrue(m.state(p.id).isConnected)
+        let removed = ActivityEvent.Kind.serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
+        XCTAssertTrue(m.activity(p.id).map(\.kind).contains(removed), "told at once")
+        XCTAssertFalse(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).contains(removed), "the file waits for the lock")
+        let fd = try XCTUnwrap(held.value)
+        flock(fd, LOCK_UN)
+        close(fd)
+        m.activityWriter.flush()
+        let written = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
+        let r = try XCTUnwrap(written.firstIndex(of: removed))
+        let connected = try XCTUnwrap(written.firstIndex { if case .connected = $0 { return true } else { return false } })
+        XCTAssertLessThan(r, connected, "the order stays")
+        XCTAssertEqual(m.activity(p.id).map(\.kind), written, "nothing counted twice")
+    }
+
+    /// DNS gives nothing (the remembered address tried), and the route to the server is replaced after the reading before
+    /// the try: the failure does not name the replacement, which is not the route that was there.
+    func testAReplacementIsNotTheRouteThatWasThere() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        helper.startLog = Self.localLog
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        let (m, _, table) = managerWithLeftRoute(timing: timing)
+        m.resolveServerName = { _, _ in [] }
+        helper.onStart = { _ in
+            var replaced = Self.leftRoute
+            replaced.hostEntry = true
+            table.routes = [replaced]
+        }
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        XCTAssertNil(m.failures[p.id]?.serverRouteLeftBehind)
+        XCTAssertTrue(m.failures[p.id]?.isLocal == true)
+    }
+
     /// The profile's last known address is one of its servers, whatever DNS says now: a route to it is reported.
     func testTheLastKnownAddressCounts() async throws {
         let p = try makeOpenVPN()
@@ -383,7 +480,8 @@ extension ConnectionManagerTests {
                 .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
                 .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
             ])
-        // The note's token is beside the profile, never in the activity's JSON.
+        // The note's token is beside the profile (written off the try), never in the activity's JSON.
+        m.activityWriter.flush()
         XCTAssertEqual(RoutesNotRecordedNote.read(p.id, store: store), "a1")
         XCTAssertFalse(String(decoding: try ActivityLog.encoder().encode(XCTUnwrap(m.activity(p.id).last)), as: UTF8.self).contains("a1"))
         // Said once in the activity, also by another process (a new manager reads the same note): the next requests
@@ -392,9 +490,11 @@ extension ConnectionManagerTests {
         table.routes = [network]
         let (other, _, otherTable) = managerWithLeftRoute([network])
         _ = await other.repairServerRoutes(try store.get(p.id))
+        other.activityWriter.flush()
         reply(removing: [], notRecorded: "b2")
         otherTable.routes = [network]
         _ = await other.repairServerRoutes(try store.get(p.id))
+        other.activityWriter.flush()
         let acknowledgements = helper.requests.compactMap {
             if case .removeSessionRoutes(_, _, let ack) = $0 { return ack ?? "-" } else { return nil }
         }

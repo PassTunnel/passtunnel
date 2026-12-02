@@ -663,3 +663,49 @@ public struct ActivityLog {
         return try body()
     }
 }
+
+/// Appends a profile's activity events (`ConnectionManager.record`). An event marked `background` (#325's route events,
+/// which come before a try) is appended on a queue of its own, so a contended activity lock (another process writing)
+/// never holds the connect up; any later event of that profile follows it there until it is written, so the file keeps
+/// the order. With nothing waiting an event is appended right away, as always. `read` adds what is still waiting.
+final class ActivityWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.furkanprlk.passtunnel.activity-writer")
+    private let lock = NSLock()
+    private var waiting: [URL: [ActivityEvent]] = [:]
+
+    func append(_ event: ActivityEvent, to url: URL, background: Bool) {
+        lock.lock()
+        guard background || !(waiting[url]?.isEmpty ?? true) else {
+            lock.unlock()
+            try? ActivityLog(url: url).append(event)
+            return
+        }
+        waiting[url, default: []].append(event)
+        lock.unlock()
+        queue.async { [self] in
+            try? ActivityLog(url: url).append(event)
+            lock.lock()
+            if let i = waiting[url]?.firstIndex(of: event) { waiting[url]?.remove(at: i) }
+            if waiting[url]?.isEmpty == true { waiting[url] = nil }
+            lock.unlock()
+        }
+    }
+
+    /// Runs `work` on the writer's queue, after what waits there now.
+    func later(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
+
+    /// The events of `url` as `ActivityLog.read` gives them, with those still waiting to be written after them. What is
+    /// waiting is taken first, so an event written meanwhile is in the file and is not counted twice.
+    func read(_ url: URL) -> [ActivityEvent] {
+        lock.lock()
+        let pending = waiting[url] ?? []
+        lock.unlock()
+        let written = ActivityLog(url: url).read()
+        let tail = written.suffix(pending.count)
+        let extra = pending.filter { !tail.contains($0) }
+        return Array((written + extra).suffix(ActivityLog.maxEvents))
+    }
+
+    /// Waits until everything waiting now is written (tests).
+    func flush() { queue.sync {} }
+}

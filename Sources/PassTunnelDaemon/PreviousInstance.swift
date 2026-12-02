@@ -129,13 +129,6 @@ enum PreviousInstance {
                 guard HelperCore.isValidProfileID(id), let session = try? core.openRunDir(profileID: id, uid: uid) else { continue }
                 let key = SessionPolicy.Key(uid: uid, profileID: id)
                 if !restore.restore(session, key: key, context: "left by an earlier instance") { pending.append(key) }
-                // What its launch's route capture fixed (#325) goes into the user's record before the directory goes;
-                // nothing is captured or removed here.
-                if restore.importsRoutes,
-                    case .recorded(let added, _) = SessionRoutes.importCaptured(runDir: session.path, uid: uid, profileID: id, runRoot: runRoot)
-                {
-                    for route in added { DaemonLog.info("recorded \(route.description), added by \(id) of uid \(uid) (an earlier instance)") }
-                }
             }
         }
         return pending
@@ -281,8 +274,6 @@ struct SessionRestore {
     let openConnect: (SessionDirectory) -> OpenConnectSystem
     /// The daemon's own executable: what a running hook of a session runs (`LinuxVPNHook.killHook`).
     let hookExecutable: String?
-    /// Whether the fixed route capture of an earlier instance's session goes into the user's record (`SessionRoutes`).
-    var importsRoutes = false
 
     /// Restores `session`; true when nothing is left recorded. `context` goes into the daemon's log lines.
     func restore(_ session: SessionDirectory, key: SessionPolicy.Key, context: String? = nil) -> Bool {

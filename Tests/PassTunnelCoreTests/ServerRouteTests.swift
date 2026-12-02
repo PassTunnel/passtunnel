@@ -106,7 +106,12 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(dead(rejectDefault, Self.issueStates), [], "a reject default is no working network")
         let v6Default = [Self.route("::/0", via: "2001:db8:1::1"), Self.issueTable[1], Self.issueTable[2]]
         XCTAssertEqual(dead(v6Default, ["en0": Self.state(["172.30.1.5/24", "2001:db8:1::5/64"])]), [], "an IPv6 default only")
-        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/24", "2001:db8:1::5/128"])]), [], "a full-length address too")
+        // A full-length address of the gateway's family: its prefixes say nothing of the gateway. One of the other family
+        // (the dual-stack #325 case: en0 with an IPv6 /128 beside its IPv4 /24) changes nothing for an IPv4 route.
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/24", "172.30.9.9/32"])]), [], "a full-length address too")
+        XCTAssertEqual(
+            dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/24", "2001:db8:1::5/128", "fe80::1/64"])]).map(\.place),
+            ["203.0.113.10/32 192.168.1.1 en0"], "an IPv6 /128 keeps no IPv4 route")
         let v6Table = [
             Self.route("::/0", via: "2001:db8:1::1"), Self.route("2001:db8:1::/64"), Self.route("2001:db8:5::11/128", via: "2001:db8:9::1")
         ]

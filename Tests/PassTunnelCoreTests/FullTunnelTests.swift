@@ -812,6 +812,38 @@ final class FullTunnelTests: XCTestCase {
         XCTAssertEqual(updown?.allTraffic, true)
     }
 
+    /// A launch whose `--route-up` only records routes (#325: the Mac, Linux with OpenVPN 2.7) says so in the log's first
+    /// line, which the helper or passtunneld writes before the tool runs: then OpenVPN's warning that it could not run
+    /// that hook is no failed set-up. Without that line (Linux with OpenVPN 2.6, whose `--route-up` is the DNS hook) it is
+    /// one, as before; a line saying so later in the log (anything the tool or a server prints) counts for nothing; an
+    /// explicit DNS failure stays one on every kind of launch.
+    func testARouteUpThatOnlyRecords() {
+        let routeUp = "2026-01-01 10:00:01 WARNING: Failed running command (--route-up): could not execute external program\n"
+        let mac = "PassTunnel helper: " + HelperCore.routeUpNote + "\n"
+        let linux27 = "passtunneld: " + HelperCore.routeUpNote + "\n"
+        let dnsNote = "PassTunnel helper: restored the DNS of “Wi-Fi”, which still used the VPN's DNS servers 10.8.0.1\n"
+        for (name, head) in [("macOS", mac), ("Linux 2.7", linux27), ("macOS after a DNS note", dnsNote + mac)] {
+            XCTAssertTrue(VPNLog.routeUpOnlyRecords(head + Self.linuxOpenVPNLog), name)
+            XCTAssertNil(VPNLog.setupProblem(head + Self.linuxOpenVPNLog + routeUp), name)
+            XCTAssertFalse(VPNLog.isFatal(head + Self.linuxOpenVPNLog + routeUp), name)
+            let hook = "passtunneld dns-hook: setting DNS failed: invalid DNS server “192.0.2.1;x”\n"
+            XCTAssertEqual(VPNLog.setupProblem(head + Self.linuxOpenVPNLog + hook)?.allTraffic, true, name)
+            let updown = "2026-01-01 10:00:01 WARNING: Failed running command (dns updown): external program exited with error status: 1\n"
+            XCTAssertEqual(VPNLog.setupProblem(head + Self.linuxOpenVPNLog + updown)?.allTraffic, true, name)
+        }
+        // Linux 2.6: no such line; and one that comes after the tool's first line is nobody's word.
+        XCTAssertFalse(VPNLog.routeUpOnlyRecords(Self.linuxOpenVPNLog))
+        XCTAssertEqual(VPNLog.setupProblem(Self.linuxOpenVPNLog + routeUp)?.allTraffic, true)
+        let forged = Self.linuxOpenVPNLog + linux27 + routeUp
+        XCTAssertFalse(VPNLog.routeUpOnlyRecords(forged))
+        XCTAssertEqual(VPNLog.setupProblem(forged)?.allTraffic, true)
+        XCTAssertFalse(VPNLog.routeUpOnlyRecords("passtunneld: something else\n" + Self.linuxOpenVPNLog + linux27))
+        // Which launches write the line: those whose `--route-up` sits next to `--dns-updown`.
+        XCTAssertTrue(HelperCore.routeUpOnlyRecords(["--dns-updown", "/x/dns-hook", "--route-up", "/x/route-hook"]))
+        XCTAssertFalse(HelperCore.routeUpOnlyRecords(["--route-up", "/x/dns-hook", "--down", "/x/dns-hook", "--down-pre"]))
+        XCTAssertFalse(HelperCore.routeUpOnlyRecords(["--dns-updown", "disable"]))
+    }
+
     /// openfortivpn on Linux: the same lines as on the Mac for the address and the interface.
     func testLinuxOpenFortiVPNSession() {
         let log = """

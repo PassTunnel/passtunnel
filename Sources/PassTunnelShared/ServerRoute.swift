@@ -142,7 +142,8 @@ public enum ServerRoutes {
     /// from the kernel's own report (`states` and `table` read just now):
     /// - its interface is there, up and running (`IFF_UP`, `IFF_RUNNING`), no tunnel (by the kernel's report or by name)
     ///   and no point-to-point link, and holds an address of the route's family that is not link-local, with a prefix
-    ///   shorter than full length, and none of full length (then its prefixes would say nothing of its gateways), and no
+    ///   shorter than full length, and none of that family of full length (then its prefixes would say nothing of its
+    ///   gateways; one of the other family changes nothing), and no
     ///   address of that family whose prefix could not be read (`InterfaceState.incomplete`);
     /// - the entry is not one of several next hops nor declared on-link, and its gateway is no link-local address;
     /// - no prefix of the interface holds the gateway, nor any route of the table to the interface itself (on-link);
@@ -158,7 +159,7 @@ public enum ServerRoutes {
         // An address of the family whose prefix could not be read: the gateway may be on it.
         guard !state.incomplete.contains(family),
             state.networks.contains(where: { $0.family == family && !$0.address.isLinkLocal && $0.prefixLength < family.bits }),
-            !state.networks.contains(where: { $0.prefixLength == $0.family.bits }),
+            !state.networks.contains(where: { $0.family == family && $0.prefixLength == family.bits }),
             !state.networks.contains(where: { $0.contains(route.gateway) })
         else { return false }
         // A route to the interface itself that covers the gateway, a device-only `default dev eth0` (any scope) or

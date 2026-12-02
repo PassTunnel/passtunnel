@@ -113,9 +113,24 @@ extension DNSHookTests {
         var options = options(in: session.path)
         options.routes = { [gateway, added] }
         XCTAssertEqual(DNSHook.main(environment: Self.routeEnv, arguments: Self.recordOnly, options: options), 0)
-        XCTAssertEqual(
-            SessionRoutes.imported(runDir: session.path),
-            .captured([SessionRoutes.Route(network: added.network, gateway: added.gateway!, interface: "eth0")]))
+        let captured = [SessionRoutes.Route(network: added.network, gateway: added.gateway!, interface: "eth0")]
+        XCTAssertEqual(SessionRoutes.imported(runDir: session.path), .captured(captured))
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), captured, "recorded by the hook")
+    }
+
+    /// The window counts from when OpenVPN ran the hook (on 2.6 before DNS was set up, its lock waited for included): a
+    /// capture more than `captureWindow` after that is empty.
+    func testTheWindowCountsFromTheHooksStart() throws {
+        let session = try hookSession()
+        let gateway = KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
+        let added = KernelRoute(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
+        XCTAssertTrue(SessionRoutes.writeBefore([gateway], runDir: session.path))
+        var options = options(in: session.path)
+        options.routes = { [gateway, added] }
+        DNSHook.recordRoutes(
+            environment: Self.routeEnv, options: options, entered: SessionRoutes.bootClock() - SessionRoutes.captureWindow - 1)
+        XCTAssertEqual(SessionRoutes.imported(runDir: session.path), .captured([]))
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [])
     }
 
     /// The hook fails closed: a table it cannot read captures nothing (and nothing captures later), and a hook that is
@@ -168,9 +183,9 @@ extension OpenConnectDaemonTests {
     }
 
     /// An OpenVPN session that is stopped (OpenVPN would remove its routes; this one is a script that does not, as a
-    /// killed one): the daemon snapshots the table before the start, the hook's capture (done here as the hook does it)
-    /// is recorded at the end, and nothing is ever removed on Linux: a request answers every recorded route as kept,
-    /// also once the computer is on another network.
+    /// killed one): the daemon snapshots the table before the start, the hook's capture and record (done here as the
+    /// hook does them) are all there is (the daemon touches no record when the session ends), and nothing is ever removed
+    /// on Linux: a request answers every recorded route as kept, also once the computer is on another network.
     func testAStoppedSessionsRoutesAreRecordedNotRemoved() throws {
         system.table.append(Self.office)
         let daemon = try makeRoutesDaemon()
@@ -184,12 +199,13 @@ extension OpenConnectDaemonTests {
         try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
         let table = system.table
         let recorded = [Self.route(Self.excluded), Self.route(Self.serverRoute)]
-        XCTAssertEqual(
-            SessionRoutes.capture(runDir: runDir, envSeen: SessionRoutes.bootClock(), routes: { table }, states: { nil }), .captured(recorded))
+        let captured = SessionRoutes.capture(runDir: runDir, envSeen: SessionRoutes.bootClock(), routes: { table }, states: { nil })
+        XCTAssertEqual(captured, .captured(recorded))
+        XCTAssertEqual(SessionRoutes.record(captured, uid: me, profileID: "acme", runRoot: runRoot), .recorded(recorded, notRecorded: []))
 
         XCTAssertTrue(try response(daemon.socketPath, .stop(profileID: "acme")).ok)
         XCTAssertTrue(eventually { (try? self.response(daemon.socketPath, .status).running) == [:] })
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), recorded, "imported at the end")
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), recorded, "as the hook recorded them")
         moveElsewhere()
         let reply = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
         XCTAssertTrue(reply.ok, reply.error ?? "")
@@ -230,8 +246,8 @@ extension OpenConnectDaemonTests {
         XCTAssertFalse(try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3)).ok)
     }
 
-    /// The records outlive a restart of the daemon, and the capture a session of the earlier instance left is recorded
-    /// then, as it was captured: a route that appeared later is not the session's.
+    /// The records outlive a restart of the daemon, which touches none of them while it starts (a session's capture is
+    /// recorded by its hook when it is made, never at a restart).
     func testTheRouteLedgerOutlivesARestart() throws {
         let route = Self.route(Self.excluded)
         try SessionRoutes.setLedger([route], runRoot: runRoot, uid: me, profileID: "acme")
@@ -245,7 +261,7 @@ extension OpenConnectDaemonTests {
         system.table += [Self.excluded]  // appears after the capture
         _ = try makeRoutesDaemon()
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [route])
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.route(Self.serverRoute)])
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [], "nothing imported at a restart")
     }
 
 }

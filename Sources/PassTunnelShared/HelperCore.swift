@@ -491,6 +491,17 @@ public struct HelperCore {
     /// The argument of the Linux hook's `--route-up` run that only records the routes (`DNSHook`).
     public static let routeRecordArgument = "routes"
 
+    /// Whether a launch's `--route-up` only records routes (#325): it has one next to `--dns-updown`, which then sets up
+    /// DNS (the Mac, and Linux with OpenVPN 2.7). Then OpenVPN's warning that it could not run `--route-up` is no failed
+    /// set-up; with OpenVPN 2.6 on Linux `--route-up` is the DNS hook, and it is one, as before.
+    public static func routeUpOnlyRecords(_ arguments: [String]) -> Bool {
+        arguments.contains("--route-up") && arguments.contains("--dns-updown")
+    }
+
+    /// What the helper (`PassTunnel helper: `) or passtunneld (`passtunneld: `) writes as the first line of a session's
+    /// log, before the tool runs, when `routeUpOnlyRecords` (`VPNLog.routeUpOnlyRecords` reads it there only).
+    public static let routeUpNote = "--route-up only records this session's routes; --dns-updown sets up DNS"
+
     /// Writes the Mac's route hook (`SessionRoutes.macHookText`, 0700) into `runDir` and returns its path.
     func writeRouteHook(in runDir: String) throws -> String {
         let path = runDir + "/" + SessionRoutes.hookName

@@ -31,17 +31,22 @@ final class CLIRunner {
     /// Tells a running app that profiles changed; nothing in tests.
     private let announceChanges: () -> Void
 
-    /// `manager`, `macOS` and `announceChanges` are for tests: a manager over a fake helper, a macOS other than
-    /// the one running, no signal to the user's running app.
+    /// `manager`, `macOS`, `helperInspector` and `announceChanges` are for tests: a manager over a fake helper, a macOS
+    /// other than the one running, a helper report that asks no installed helper, no signal to the user's running app.
     init(
         options: CLIOptions = CLIOptions(), macOS: OperatingSystemVersion? = ConnectionManager.currentMacOS,
-        manager: ConnectionManager? = nil, announceChanges: @escaping () -> Void = ProfileChangeSignal.post
+        manager: ConnectionManager? = nil, helperInspector: HelperInspecting? = nil,
+        announceChanges: @escaping () -> Void = ProfileChangeSignal.post
     ) {
         self.options = options
         self.macOS = macOS
         self.managerStorage = manager
+        self.helperInspector = helperInspector
         self.announceChanges = announceChanges
     }
+
+    /// See `init`; nil: the installed helper's own report (`SystemHelperInspector`).
+    private let helperInspector: HelperInspecting?
 
     /// Why a profile of `type` cannot be connected on this system (`ConnectionManager.connectRefusal`).
     private func refusal(_ type: VPNType) -> PTError? { ConnectionManager.connectRefusal(type, macOS: macOS) }
@@ -61,7 +66,7 @@ final class CLIRunner {
 
     var automation: AutomationService {
         if let automationStorage { return automationStorage }
-        let a = AutomationService(store: store, manager: manager)
+        let a = AutomationService(store: store, manager: manager, helperInspector: helperInspector ?? SystemHelperInspector())
         automationStorage = a
         return a
     }

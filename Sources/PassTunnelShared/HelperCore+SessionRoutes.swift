@@ -36,7 +36,7 @@ extension HelperCore {
     }
 
     /// How one exact removal ended.
-    enum Removal: Equatable {
+    public enum Removal: Equatable {
         case removed
         /// The table no longer holds that route (with that identity): nothing to remove, the record goes.
         case gone
@@ -46,51 +46,69 @@ extension HelperCore {
     /// The time a removal keeps for reading the table again after its command.
     static let verificationReserve: TimeInterval = 0.5
 
-    /// The Mac: removes exactly `route` before `deadline` (on `clock`, monotonic: `SessionRoutes.bootClock`). First
-    /// reading: the table, then the interfaces; the route must be there exactly (else the record has no route any more:
-    /// `gone`), without a competitor (`ServerRoutes.competitors`; else `ambiguous`), and known dead
-    /// (`ServerRoutes.isDead`; else `notDead`). Final preflight, the table read last: the interfaces again, then the
-    /// table again; the entry, its competitors and the dead result must all be what the first reading found, else the
-    /// route is kept. The command (`ServerRoutes.removal`) starts only with time left for it and for reading the table
-    /// again afterwards (`verificationReserve`), and the route counts as removed only once that reading holds no entry of
-    /// that identity.
+    /// The Mac: removes exactly `route` before `deadline` (on `clock`, monotonic: `SessionRoutes.bootClock`). Every
+    /// reading is bounded by the time left (`SessionRoutes.within`; one not over in time is none), nothing is started
+    /// once the time is up, and the command's own limit is that deadline. First reading: the table, then the interfaces;
+    /// the route must be there exactly (else the record has no route any more: `gone`), without a competitor
+    /// (`ServerRoutes.competitors`; else `ambiguous`), and known dead (`ServerRoutes.isDead`; else `notDead`). Then, inside
+    /// `serialize` (the helper: on the queue its sessions start and stop on, so no start or stop is in between) and only
+    /// while `isRunning` says no session of the profile runs or starts (else `sessionRunning`): the final preflight, the
+    /// table read last (the interfaces again, then the table again; the entry, its competitors and the dead result must
+    /// all be what the first reading found, else the route is kept), the command (`ServerRoutes.removal`, started only
+    /// with time left for it and for reading the table again afterwards, `verificationReserve`), and that reading: the
+    /// route counts as removed only once it holds no entry of that identity.
     static func removeExactly(
-        _ route: SessionRoutes.Route, system: OpenConnectSystem, deadline: TimeInterval, clock: @escaping () -> TimeInterval
+        _ route: SessionRoutes.Route, system: OpenConnectSystem, deadline: TimeInterval, clock: @escaping () -> TimeInterval,
+        serialize: (() -> Removal) -> Removal = { $0() }, isRunning: @escaping () -> Bool = { false }
     ) -> Removal {
         let floor: TimeInterval = 0.2
         func left() -> TimeInterval { deadline - clock() }
+        func readTable() -> [KernelRoute]? {
+            guard left() > floor else { return nil }
+            return SessionRoutes.within(left()) { system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) }
+        }
+        func readStates() -> [String: InterfaceState]? {
+            guard left() > floor else { return nil }
+            return SessionRoutes.within(left()) { system.interfaceStates() }
+        }
         guard left() > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-        let read = { system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) }
-        guard let first = read() else { return .kept(KeptRoute.Reason.unreadable) }
+        guard let first = readTable() else { return .kept(left() > floor ? KeptRoute.Reason.unreadable : KeptRoute.Reason.outOfTime) }
         let competitors = ServerRoutes.competitors(of: route.network, in: first)
         guard let entry = competitors.first(where: route.matches) else { return .gone }
         guard competitors.count == 1 else { return .kept(KeptRoute.Reason.ambiguous) }
-        guard ServerRoutes.isDead(route, entry: entry, table: first, states: system.interfaceStates()) else {
-            return .kept(KeptRoute.Reason.notDead)
+        guard ServerRoutes.isDead(route, entry: entry, table: first, states: readStates()) else {
+            return .kept(left() > floor ? KeptRoute.Reason.notDead : KeptRoute.Reason.outOfTime)
         }
-        // The final preflight: the interfaces, then the table, which is the last thing read before the command.
-        let states = system.interfaceStates()
-        guard let last = read() else { return .kept(KeptRoute.Reason.unreadable) }
-        let now = ServerRoutes.competitors(of: route.network, in: last)
-        guard now == competitors, ServerRoutes.isDead(route, entry: entry, table: last, states: states) else {
-            return .kept(KeptRoute.Reason.notDead)
+        return serialize {
+            guard left() > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+            guard !isRunning() else { return .kept(KeptRoute.Reason.sessionRunning) }
+            // The final preflight: the interfaces, then the table, which is the last thing read before the command.
+            let states = readStates()
+            guard let last = readTable() else { return .kept(KeptRoute.Reason.unreadable) }
+            let now = ServerRoutes.competitors(of: route.network, in: last)
+            guard now == competitors, ServerRoutes.isDead(route, entry: entry, table: last, states: states) else {
+                return .kept(KeptRoute.Reason.notDead)
+            }
+            guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
+            guard left() - verificationReserve > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+            let result = system.run(command, until: min(clock() + 3, deadline - verificationReserve), clock: clock)
+            guard let after = readTable() else { return .kept(KeptRoute.Reason.unreadable) }
+            guard after.contains(where: route.matches) else { return .removed }
+            return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
         }
-        guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
-        guard left() - verificationReserve > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-        let result = system.run(command, until: min(clock() + 3, deadline - verificationReserve), clock: clock)
-        guard let after = read() else { return .kept(KeptRoute.Reason.unreadable) }
-        guard after.contains(where: route.matches) else { return .removed }
-        return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
     }
 
     /// The Mac: goes through every record of `uid` (`profileID`'s first) but those of `running` profiles (a session of
-    /// theirs runs or starts: their routes are all kept, `sessionRunning`): each route is removed exactly
-    /// (`removeExactly`) only when it is known to lead nowhere; one the table no longer holds as recorded is dropped; the
-    /// rest stay. Once `deadline` (on `clock`) is over no more work is started and no further record read (`unread`). A record that cannot be rewritten keeps
-    /// its old content (`recordFailed`). Profile IDs are compared as the records keep them (`SessionRoutes.recordKey`).
+    /// theirs runs or starts: their routes are all kept, `sessionRunning`; `isRunning` asks again right before a delete,
+    /// inside `serialize`): each route is removed exactly (`removeExactly`) only when it is known to lead nowhere; one
+    /// the table no longer holds as recorded is dropped; the rest stay. Once `deadline` (on `clock`) is over no more work
+    /// is started and no further record read (`unread`). A record that cannot be rewritten keeps its old content
+    /// (`recordFailed`). Profile IDs are compared as the records keep them (`SessionRoutes.recordKey`), so a profile runs
+    /// when either spelling of its ID does.
     public func repairRecordedRoutes(
         uid: uid_t, first profileID: String? = nil, running: Set<String> = [], system: OpenConnectSystem, deadline: TimeInterval,
-        clock: @escaping () -> TimeInterval = SessionRoutes.bootClock
+        clock: @escaping () -> TimeInterval = SessionRoutes.bootClock, serialize: (() -> Removal) -> Removal = { $0() },
+        isRunning: @escaping (String) -> Bool = { _ in false }
     ) -> RepairOutcome {
         var outcome = RepairOutcome()
         var profiles = SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: uid)
@@ -112,7 +130,9 @@ extension HelperCore {
                 // Out of time: no more work is started; what is left stays as it is.
                 let result =
                     deadline - clock() > 0.2
-                    ? Self.removeExactly(route, system: system, deadline: deadline, clock: clock) : .kept(KeptRoute.Reason.outOfTime)
+                    ? Self.removeExactly(
+                        route, system: system, deadline: deadline, clock: clock, serialize: serialize, isRunning: { isRunning(profile) })
+                    : .kept(KeptRoute.Reason.outOfTime)
                 switch result {
                 case .removed: outcome.removed.append((profile, route))
                 case .gone: break

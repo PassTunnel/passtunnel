@@ -285,6 +285,14 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         if !exited {
             kill(-pid, SIGKILL)
             kill(pid, SIGKILL)
+            // #325's removal (`remaining`) does not wait past its deadline: the child is reaped off the caller.
+            if remaining != nil {
+                DispatchQueue.global(qos: .utility).async {
+                    var raw: Int32 = 0
+                    while waitpid(pid, &raw, 0) == -1, errno == EINTR {}
+                }
+                return .init(status: nil, output: "stopped at its time limit")
+            }
             var raw: Int32 = 0
             while waitpid(pid, &raw, 0) == -1, errno == EINTR {}
             return .init(status: nil, output: "stopped at its time limit")

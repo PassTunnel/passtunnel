@@ -1,5 +1,6 @@
 import Foundation
 import PassTunnelKit
+import PassTunnelShared
 
 /// Reads the per-profile `vpn.log` written by openvpn / openfortivpn. The helper creates a fresh
 /// log for every start, so the whole file describes the current (or last) session.
@@ -99,6 +100,18 @@ public enum VPNLog {
         "2000::", "3000::", "fc00::"
     ]
 
+    /// Whether the helper or passtunneld said, in the lines it wrote before the tool ran (the log's leading `PassTunnel
+    /// helper: ` and `passtunneld: ` lines, which nothing the tool or a server prints can come before), that this
+    /// launch's `--route-up` only records routes (`HelperCore.routeUpNote`).
+    public static func routeUpOnlyRecords(_ text: String) -> Bool {
+        let prefixes = ["PassTunnel helper: ", "passtunneld: "]
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard let prefix = prefixes.first(where: { line.hasPrefix($0) }) else { return false }
+            if line.dropFirst(prefix.count) == Substring(HelperCore.routeUpNote) { return true }
+        }
+        return false
+    }
+
     /// The first DNS-hook failure or all-traffic route failure, else the first other route failure.
     /// Not counted (`File exists` that means the route is already there the way OpenVPN wants it):
     /// - a route this session already added successfully: OpenVPN adds the server's host route up to
@@ -110,6 +123,8 @@ public enum VPNLog {
     /// (`LinuxRoute.failure`), so a route followed by anything else was added. On Linux the reason is
     /// the route's line with the error.
     public static func setupProblem(_ text: String) -> SetupProblem? {
+        // A `--route-up` that only records routes (#325; the launch's own first line says so) is no set-up step.
+        let routeUpIsDNS = !routeUpOnlyRecords(text)
         let servers = remoteAddresses(text)
         let gateway = defaultGateway(text)
         var routeProblem: SetupProblem?
@@ -125,7 +140,7 @@ public enum VPNLog {
                 || (lower.contains("dns updown") && (lower.contains("failed") || lower.contains("error status")))
                 // OpenVPN 2.6 on Linux runs the daemon's hook as --route-up (and --down); the hook's own
                 // "setting DNS failed" line comes first, unless it could not say anything.
-                || lower.contains("failed running command (--route-up)")
+                || (routeUpIsDNS && lower.contains("failed running command (--route-up)"))
                 || lower.contains("failed running command (--up/--down)")
             {
                 return SetupProblem(reason: line, allTraffic: true)

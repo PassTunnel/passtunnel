@@ -70,24 +70,24 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// This computer's routes of that kind now, host routes and networks (`ServerRoutes.dead`, from the routing table,
     /// the interfaces and, on Linux, the links' kinds, all read only: `MacOpenConnectSystem` on the Mac, `LinuxNetwork`
     /// on Linux, within `timeout` seconds); nil when the routing table cannot be read whole, empty when there is none.
-    public static func current(timeout: TimeInterval) -> [ServerRoute]? {
+    public static func current(timeout: TimeInterval) async -> [ServerRoute]? {
+        // Off the caller, which waits at most `timeout`: a reading that takes longer is none (it ends on its own).
+        await within(timeout) { read(timeout: timeout) }
+    }
+
+    /// The reading itself, on the calling thread.
+    static func read(timeout: TimeInterval) -> [ServerRoute]? {
         #if os(macOS)
-        // Off the caller, which waits at most `timeout`: a reading that takes longer is none.
-        let result = Box<[ServerRoute]?>()
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
-            result.value = ServerRoutes.dead(on: MacOpenConnectSystem())
-            done.signal()
-        }
-        guard timeout > 0, done.wait(timeout: .now() + timeout) == .success else { return nil }
-        return result.value ?? nil
+        return ServerRoutes.dead(on: MacOpenConnectSystem())
         #elseif os(Linux)
         let deadline = SessionRoutes.bootClock() + timeout
-        guard let routes = LinuxNetwork.kernelRoutes(deadline: deadline) else { return nil }
-        let found = ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates(deadline: deadline))
-        // Routing rules besides the defaults (or rules that cannot be read): which table a packet takes cannot be told,
-        // so no command names exactly the route; it is reported all the same.
-        guard !found.isEmpty, LinuxNetwork.readRules(deadline: deadline).map(LinuxNetwork.rulesArePlain) != true else { return found }
+        guard let reading = LinuxNetwork.kernelRoutesAndGate(deadline: deadline) else { return nil }
+        let found = ServerRoutes.dead(routes: reading.routes, states: LinuxNetwork.interfaceStates(deadline: deadline))
+        // Routing rules besides the defaults (or rules that cannot be read), or a route outside the main table that is no
+        // plain route: no command names exactly the route; it is reported all the same.
+        guard !found.isEmpty,
+            reading.irregularElsewhere || LinuxNetwork.readRules(deadline: deadline).map(LinuxNetwork.rulesArePlain) != true
+        else { return found }
         return found.map { route in
             var route = route
             route.noCommand = true
@@ -96,6 +96,17 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         #else
         return nil
         #endif
+    }
+
+    /// Runs `work` on another thread and returns its result, or nil once `seconds` pass first (the work then ends on its
+    /// own and its result is dropped).
+    static func within<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @Sendable () -> T?) async -> T? {
+        guard seconds > 0 else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let once = OnceContinuation(continuation)
+            DispatchQueue.global(qos: .userInitiated).async { once.resume(work()) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume(nil) }
+        }
     }
 
     /// A server's route: "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the
@@ -210,6 +221,26 @@ enum ServerHosts {
         }
         return routes.filter { IPAddress($0.address).map(addresses.contains) ?? false }
     }
+}
+
+/// A continuation resumed by whichever of several racers comes first; the others are ignored.
+final class OnceContinuation<T, E: Error>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, E>?
+
+    init(_ continuation: CheckedContinuation<T, E>) { self.continuation = continuation }
+
+    func resume(_ result: Result<T, E>) {
+        lock.lock()
+        let taken = continuation
+        continuation = nil
+        lock.unlock()
+        taken?.resume(with: result)
+    }
+}
+
+extension OnceContinuation where E == Never {
+    func resume(_ value: T) { resume(.success(value)) }
 }
 
 /// A value one thread hands another, behind a lock.

@@ -159,6 +159,8 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
     var removeSessionRoutesReply: (String) -> HelperResponse = { _ in .success() }
     /// When set, `removeSessionRoutes` throws it instead of replying.
     var removeSessionRoutesError: Error?
+    /// How long `removeSessionRoutes` takes to reply, whatever its timeout.
+    var removeSessionRoutesDelay: TimeInterval = 0
     /// When set, `status` calls fail with this error (helper unreachable).
     var statusError: Error?
     /// Runs at the start of every `status` call with its number (1 for the first).
@@ -264,6 +266,8 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             simulateExit(id)
             return .success(pid: pid)
         case .removeSessionRoutes(let id, _, _):
+            let delay = locked { removeSessionRoutesDelay }
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             if let error = locked({ removeSessionRoutesError }) { throw error }
             return locked { removeSessionRoutesReply(id) }
         }
@@ -449,6 +453,8 @@ final class ConnectionManagerTests: XCTestCase {
         // Nor its routing table, nor a name looked up: a test that wants a route left behind sets them.
         m.leftBehindRoutes = { _ in [] }
         m.resolveServerName = { _, _ in [] }
+        // Never a real session's management socket, in a release build of the tests too.
+        m.helperRunRoot = testRunRoot
         return m
     }
 
@@ -1433,6 +1439,36 @@ final class ConnectionManagerTests: XCTestCase {
             }
             XCTAssertEqual(helper.stops.filter { $0 == p.id }, [p.id], name)
             XCTAssertEqual(m.state(p.id), .disconnected, name)
+        }
+    }
+
+    /// A launch whose `--route-up` only records routes (#325): OpenVPN's warning that it could not run it ends nothing,
+    /// the tunnel is connected; with OpenVPN 2.6's `--route-up` (the DNS hook) the same warning still fails the set-up.
+    func testARecordOnlyRouteUpThatCouldNotRunEndsNothing() async throws {
+        let body = """
+            2026-01-01 10:00:00 OpenVPN 2.7.1 x86_64-pc-linux-gnu [SSL (OpenSSL)] [LZO] [LZ4] [EPOLL] [PKCS11] [MH/PKTINFO] [AEAD] [DCO]
+            2026-01-01 10:00:01 TUN/TAP device tun0 opened
+            2026-01-01 10:00:01 net_addr_v4_add: 10.8.0.6/24 dev tun0
+            2026-01-01 10:00:01 WARNING: Failed running command (--route-up): could not execute external program
+            2026-01-01 10:00:01 Initialization Sequence Completed
+
+            """
+        helper.startLog = "passtunneld: " + HelperCore.routeUpNote + "\n" + body
+        let p = try makeOpenVPN()
+        let m = makeManager()
+        try await m.connect(p.id)
+        XCTAssertTrue(m.state(p.id).isConnected)
+        XCTAssertEqual(helper.stops.filter { $0 == p.id }, [])
+        try await m.disconnect(p.id)
+        helper.startLog = body
+        let p26 = try makeOpenVPN("OpenVPN 2.6")
+        do {
+            try await m.connect(p26.id)
+            XCTFail("reported connected")
+        } catch {
+            XCTAssertEqual(
+                error as? PTError,
+                .setupFailed(reason: "WARNING: Failed running command (--route-up): could not execute external program", log: VPNLog.tail(body)))
         }
     }
 

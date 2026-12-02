@@ -73,7 +73,7 @@ final class Supervisor {
             report: { dnsLog.notice("\($0, privacy: .public)") })
         let routeLog = Logger(subsystem: PT.helperLabel, category: "routes")
         routes = SessionRouteObserver(
-            runRoot: core.runRoot, queue: queue, environment: .mac(queue: queue) { routeLog.notice("\($0, privacy: .public)") })
+            runRoot: core.runRoot, lifecycleQueue: queue, environment: .mac { routeLog.notice("\($0, privacy: .public)") })
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + Self.logCheckInterval, repeating: Self.logCheckInterval)
         timer.setEventHandler { [weak self] in self?.capLogs() }
@@ -120,11 +120,12 @@ final class Supervisor {
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
             case .removeSessionRoutes(let id, let timeout, let acknowledged):
-                // A profile whose session runs or starts is left alone, whatever its routes look like now.
-                let running = Set(self.jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
-                reply(
-                    self.routes.repair(
-                        uid: uid, profileID: id, running: running, received: received, timeout: timeout, acknowledged: acknowledged))
+                // Off this queue but for each delete's last step; a profile whose session runs or starts (asked on this
+                // queue) is left alone, whatever its routes look like.
+                self.routes.repair(
+                    uid: uid, profileID: id, received: received, timeout: timeout, acknowledged: acknowledged,
+                    running: { [weak self] in Set(self?.jobs.values.filter { $0.ownerUID == uid }.map(\.profileID) ?? []) },
+                    reply: reply)
             case .status:
                 reply(
                     .success(
@@ -202,6 +203,11 @@ final class Supervisor {
         defer { close(plan.logFD) }
         dns.carry(into: plan.runDir, key: key)
         for note in dnsNotes { Self.writeNote(note, to: plan.logFD) }
+        // Before the tool writes anything: its `--route-up` only records routes (#325), never a set-up step.
+        if HelperCore.routeUpOnlyRecords(plan.arguments) {
+            let line = "PassTunnel helper: " + HelperCore.routeUpNote + "\n"
+            _ = line.withCString { write(plan.logFD, $0, strlen($0)) }
+        }
         if plan.tool == .openvpn, plan.dnsUpdownPath != nil {
             if let logName = plan.logName {
                 try? HelperCore.writeDNSOwner(runDir: plan.runDir, HelperCore.DNSOwner(profileDir: plan.profileDir.path, logName: logName))
@@ -401,7 +407,7 @@ final class Supervisor {
                 let live = liveRunDirs(except: job.key)
                 let settled = dns.settle(job.key, runDir: job.runDir, live: live, sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
                 let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-                routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid, outputFD: job.logFD)
+                routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid)
                 OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
             }
         }
@@ -447,7 +453,7 @@ final class Supervisor {
         let settled = dns.settle(
             job.key, runDir: job.runDir, live: liveRunDirs(), sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
         let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-        routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid, outputFD: job.logFD)
+        routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid)
         if let fd = job.logFD { close(fd) }
         // The configuration, auth file and socket go; while the DNS is not back, its records stay.
         OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)

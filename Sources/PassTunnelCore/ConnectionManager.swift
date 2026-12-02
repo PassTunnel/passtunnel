@@ -515,18 +515,20 @@ public final class ConnectionManager: ObservableObject {
     /// A VPN's DNS left on the Mac's network services (`DNSLeftBehind.current`), read when a server's name is not
     /// found; replaced in tests.
     var leftBehindDNS: () -> [DNSLeftBehind]? = DNSLeftBehind.current
-    /// See `defaultHelperRunRoot`.
-    let helperRunRoot = ConnectionManager.defaultHelperRunRoot
+    /// See `defaultHelperRunRoot`; tests set their own, in every build configuration.
+    var helperRunRoot = ConnectionManager.defaultHelperRunRoot
     /// Routes known to lead nowhere, host routes and networks (`ServerRouteLeftBehind.current`, the routing table read
     /// only), looked at before each try; replaced in tests.
-    /// The reads take at most the given seconds.
-    var leftBehindRoutes: (TimeInterval) -> [ServerRoute]? = { ServerRouteLeftBehind.current(timeout: $0) }
+    /// The reads take at most the given seconds, off the caller (nil once they are over).
+    var leftBehindRoutes: (TimeInterval) async -> [ServerRoute]? = { await ServerRouteLeftBehind.current(timeout: $0) }
     /// Looks up a server's name for `repairServerRoutes` and `diagnose`, for at most the given seconds, only when such a
     /// route is there; replaced in tests.
     var resolveServerName: (String, TimeInterval) async -> [IPAddress] = ConnectionManager.lookUp
     /// Whether `repairServerRoutes` asks the helper to remove routes (`removesRoutesHere`); replaced in tests, which check
     /// the Mac's way on Linux too.
     var removesRoutes = ConnectionManager.removesRoutesHere
+    /// Appends activity events, the route events of `repairServerRoutes` off the caller (`record(_:_:background:)`).
+    let activityWriter = ActivityWriter()
     /// A monotonic clock in seconds for the budget of `repairServerRoutes`; replaced in tests.
     var routeRepairClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
@@ -1105,9 +1107,14 @@ public final class ConnectionManager: ObservableObject {
             record(id, connectingEvent(p))
             progress.recorded = true
             // A route to the server an earlier session left behind on another network fails every try on this Mac (#325).
-            progress.serverRoutesLeft = await repairServerRoutes(
+            let repaired = await repairServerRoutesAndReading(
                 p, knownAddress: LastKnownAddress.read(p, destination: destination, store: store)?.address)
+            progress.serverRoutesLeft = repaired.left
+            progress.serverRoutesSeen = repaired.seen
             try checkToken(id, token)
+            // Stopped in another process during that wait (`passtunnel disconnect`, the MCP server: its user-stopped
+            // marker; its stop found nothing running yet): nothing is started.
+            if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
 
             var otp = creds.otp
             var codeTime: Date?
@@ -1128,6 +1135,8 @@ public final class ConnectionManager: ObservableObject {
                         otp = TOTP.code(secret: secret, params: p.totp, at: now)
                     }
                     try checkToken(id, token)
+                    // Stopped in another process meanwhile: no sign-in and no start request (#325's wait made the window wider).
+                    if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
                     setState(id, .connecting(Phase.starting))
 
                     let composed = OTPComposer.compose(
@@ -1172,8 +1181,9 @@ public final class ConnectionManager: ObservableObject {
                     }
                 }
                 guard let request = started else { throw PTError.connectCancelled }
-                // A sign-in at the last known address that another process stopped just after it ended: no tunnel.
-                if progress.lastKnownAddress != nil, hasUserStoppedMarker(id) { throw PTError.connectCancelled }
+                // Stopped in another process just before the start (also a sign-in that another process stopped just
+                // after it ended): no tunnel.
+                if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
                 response = try await helper.perform(request, timeout: timing.helperTimeout)
                 guard response.ok else {
                     // config.ovpn changed after the secrets were checked against it: not sent anywhere.
@@ -1279,8 +1289,11 @@ public final class ConnectionManager: ObservableObject {
                     error = Self.explainingOpenVPN(thrown, triedAt: known, server: serverAddress(of: progress.profile), log: log)
                 }
             }
+            // The table as it is at the failure, read only when OpenVPN's log names an address whose connection failed on
+            // this computer (#325), off the caller and for at most 1 s.
+            let routesNow = await routesAtFailure(id, progress)
             let cancelled = actionToken[id] != token
-            if !(error is NothingToFollow) { noteFailure(id, cancelled ? PTError.connectCancelled : error, progress) }
+            if !(error is NothingToFollow) { noteFailure(id, cancelled ? PTError.connectCancelled : error, progress, routesNow: routesNow) }
             if cancelled { throw PTError.connectCancelled }
             setState(id, .disconnected)
             if (error as? PTError) == .connectCancelled || (error as? PTError) == .userConfirmationCancelled
@@ -1937,6 +1950,9 @@ public final class ConnectionManager: ObservableObject {
         var profile: Profile?
         /// Routes to the server left behind that the helper did not remove before the try (`repairServerRoutes`).
         var serverRoutesLeft: [ServerRouteLeftBehind] = []
+        /// Every host route known to lead nowhere in the last reading before the try, whoever's it is (DNS or not):
+        /// a failure names a route to the address it failed on only when it is still the same one.
+        var serverRoutesSeen: [ServerRoute] = []
         /// The address the sign-in reached the profile's host at, kept once the tunnel is up (`LastKnownAddress`).
         var reachedAddress: String?
         /// This try goes to the address the server's name had at the last connection by name, the name not found.
@@ -2077,7 +2093,17 @@ public final class ConnectionManager: ObservableObject {
     /// started, and gives the code's period back when the code never reached the server, so the next
     /// connect need not wait for a fresh code (only if no other process recorded a code since). Not after
     /// a cancel: the tool may still be on its way to the server while the stop is under way.
-    private func noteFailure(_ id: String, _ error: Error, _ progress: AttemptProgress) {
+    /// The routes known to lead nowhere now, for `noteFailure`: only when the try ran OpenVPN and its log names one address
+    /// whose connection failed on this computer; else nil, and nothing is read.
+    private func routesAtFailure(_ id: String, _ progress: AttemptProgress) async -> [ServerRoute]? {
+        let anyConnect = progress.anyConnect || (try? store.get(id))?.type.usesOpenConnect == true
+        guard progress.toolRan, !anyConnect, VPNLog.locallyFailedAddress(VPNLog.read(store.logURL(id))) != nil else {
+            return nil
+        }
+        return await leftBehindRoutes(1)
+    }
+
+    private func noteFailure(_ id: String, _ error: Error, _ progress: AttemptProgress, routesNow: [ServerRoute]? = nil) {
         // A Cisco AnyConnect log is openconnect's: its errors (`VPNLog.openConnectSignInError`, `waitUntilConnected`)
         // already carry what it says, which the markers of the other tools would misread.
         let anyConnect = progress.anyConnect || (try? store.get(id))?.type.usesOpenConnect == true
@@ -2094,14 +2120,17 @@ public final class ConnectionManager: ObservableObject {
         // Nothing left this computer for the server: a route to it left behind that is still there is why (#325). Only
         // for a local reason, only the host route to the one numeric address whose connection failed with it (OpenVPN's
         // log names it; by its name or the last known address alike, whatever DNS said), and only as the table holds it
-        // now: still known to lead nowhere, no other route to that address (`ambiguous`; a route no command can name is
-        // told all the same), and, when the reading before the try had it, the same route as then.
+        // now (`routesNow`): still known to lead nowhere, no other route to that address (`ambiguous`; a route no command
+        // can name is told all the same), and, when the reading before the try had a route to that address (whoever's it
+        // seemed), the same route as then (its full identity).
         if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent,
             failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress).flatMap(IPAddress.init),
-            let now = leftBehindRoutes(1)?.first(where: { $0.isHost && IPAddress($0.address) == failed && !$0.ambiguous })
+            let now = routesNow?.first(where: { $0.isHost && IPAddress($0.address) == failed && !$0.ambiguous })
         {
+            let seen = progress.serverRoutesSeen.first { IPAddress($0.address) == failed }
             let left = progress.serverRoutesLeft.first { IPAddress($0.address) == failed }
-            if left.map({ ($0.fullRoute?.identity ?? $0.route.identity) == now.identity }) ?? true {
+            let before = seen?.identity ?? left.map { $0.fullRoute?.identity ?? $0.route.identity }
+            if before.map({ $0 == now.identity }) ?? true {
                 failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left?.notRemoved)
             }
         }
@@ -2162,9 +2191,18 @@ public final class ConnectionManager: ObservableObject {
     /// `knownAddress`: the profile's last known address (`LastKnownAddress`), which OpenVPN may try when the name does not
     /// resolve: a route to it is the profile's as well, whatever DNS says now.
     func repairServerRoutes(_ p: Profile, knownAddress: String? = nil) async -> [ServerRouteLeftBehind] {
+        await repairServerRoutesAndReading(p, knownAddress: knownAddress).left
+    }
+
+    /// `repairServerRoutes`, with `seen`: every host route known to lead nowhere in the last reading (whoever's it is).
+    /// Every step is awaited off the caller under the one budget: the table's readings (`leftBehindRoutes`), the request
+    /// (`withinBudget`, whatever the helper client does with its own timeout), the lookups. What the activity says of
+    /// the routes, and the helper's note kept beside the profile, are written off the connect path
+    /// (`record(_:_:background:)`), in order.
+    func repairServerRoutesAndReading(_ p: Profile, knownAddress: String? = nil) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
         let start = routeRepairClock()
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
-        guard p.type != .code, let dead = leftBehindRoutes(remaining()), !dead.isEmpty else { return [] }
+        guard p.type != .code, remaining() > 0, let dead = await leftBehindRoutes(remaining()), !dead.isEmpty else { return ([], []) }
         var kept: [String: String] = [:]
         var removed: Set<String> = []
         var answer = HelperAnswer.notAsked
@@ -2178,7 +2216,8 @@ public final class ConnectionManager: ObservableObject {
             let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: noted)
             let response: HelperResponse?
             do {
-                response = try await helper.perform(request, timeout: time)
+                let helper = self.helper
+                response = try await Self.withinBudget(time) { try await helper.perform(request, timeout: time) }
             } catch HelperClientError.timeout {
                 response = nil
                 answer = .timedOut
@@ -2193,37 +2232,59 @@ public final class ConnectionManager: ObservableObject {
                 for route in response.removedRoutes ?? [] {
                     removed.insert(route.identity)
                     if route.isHost {
-                        record(p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
+                        record(
+                            p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface),
+                            background: true)
                     } else {
                         record(
                             p.id,
                             .networkRouteRemoved(
-                                network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
+                                network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface),
+                            background: true)
                     }
                 }
                 for entry in response.keptRoutes ?? [] { kept[entry.route.identity] = entry.reason }
                 if let token = response.routesNotRecorded, token != noted {
-                    record(p.id, .routesNotRecorded)
-                    RoutesNotRecordedNote.write(token, for: p.id, store: store)
+                    record(p.id, .routesNotRecorded, background: true)
+                    let (store, id) = (self.store, p.id)
+                    activityWriter.later { RoutesNotRecordedNote.write(token, for: id, store: store) }
                 }
             }
         }
         // What is there now, whatever the helper did or said; with no time left the first reading, less what the
         // helper said it removed.
-        let now =
-            remaining() >= Self.routeRepairFloor
-            ? (leftBehindRoutes(remaining()) ?? dead) : dead.filter { !removed.contains($0.identity) }
+        let first = dead.filter { !removed.contains($0.identity) }
+        let now = remaining() >= Self.routeRepairFloor ? (await leftBehindRoutes(remaining()) ?? first) : first
         let hosts = now.filter(\.isHost)
-        guard !hosts.isEmpty else { return [] }
+        guard !hosts.isEmpty else { return ([], []) }
         let servers = ServerHosts.of(p, store: store) + (knownAddress.flatMap(IPAddress.init).map { [$0.description] } ?? [])
         let mine = await ServerHosts.matching(hosts, hosts: servers, resolve: resolveServerName, remaining: remaining)
-        return mine.map { route in
+        let left = mine.map { route in
             let reason =
                 removesRoutes
                 ? Self.notRemovedReason(answer, kept: kept[route.identity], omitted: omitted)
                 : Self.notRemovedReason(.answered, kept: KeptRoute.Reason.notSupportedHere)
-            record(p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
+            record(
+                p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason),
+                background: true)
             return ServerRouteLeftBehind(route, notRemoved: reason)
+        }
+        return (left, hosts)
+    }
+
+    /// Runs `work` and returns what it gives, or throws `HelperClientError.timeout` once `seconds` pass first; the caller
+    /// is never held up longer, whatever `work` does (it goes on, unawaited, and its result is dropped).
+    nonisolated static func withinBudget<T: Sendable>(
+        _ seconds: TimeInterval, _ work: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            let once = OnceContinuation(continuation)
+            Task.detached {
+                do { once.resume(.success(try await work())) } catch { once.resume(.failure(error)) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + max(0, seconds)) {
+                once.resume(.failure(HelperClientError.timeout(seconds)))
+            }
         }
     }
 
@@ -2975,7 +3036,7 @@ public final class ConnectionManager: ObservableObject {
 
     /// The profile's activity, oldest first, as every process recorded it (`ActivityLog`).
     public func activity(_ id: String) -> [ActivityEvent] {
-        ActivityLog(url: store.activityURL(id)).read()
+        activityWriter.read(store.activityURL(id))
     }
 
     /// The last `sending` in the activity: when the credentials went to the VPN tool, and the code's seconds
@@ -2987,8 +3048,15 @@ public final class ConnectionManager: ObservableObject {
     /// Appends to the profile's `activity.jsonl` (best effort: a log that cannot be written never fails a
     /// connection) and publishes it on `activity`.
     func record(_ id: String, _ kind: ActivityEvent.Kind) {
+        record(id, kind, background: false)
+    }
+
+    /// `background` (#325's route events): appended off the caller (`ActivityWriter`), so a contended activity lock never
+    /// holds a connect up; every later event of the profile follows it there until it is written, so the order stays.
+    /// An ordinary event with none waiting is appended right away, as always.
+    func record(_ id: String, _ kind: ActivityEvent.Kind, background: Bool) {
         let event = ActivityEvent(at: clock.now(), kind)
-        try? ActivityLog(url: store.activityURL(id)).append(event)
+        activityWriter.append(event, to: store.activityURL(id), background: background)
         activity.send(ActivityRecord(profileID: id, event: event))
     }
 

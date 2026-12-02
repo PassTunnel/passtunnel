@@ -66,6 +66,13 @@ public enum LinuxNetwork {
         return set(Netlink.inet) == defaultRules[Netlink.inet] && (v6.isEmpty || v6 == defaultRules[Netlink.inet6])
     }
 
+    /// A route no command can be sure of beside it (`kernelRoutesAndGate`): several next hops, a nexthop object, a TOS or
+    /// a source selector.
+    public static func isIrregular(_ route: Netlink.Route) -> Bool {
+        route.hasMultipath || route.nextHops.count > 1 || route.nexthopID != nil || route.tos != 0 || route.sourceLength > 0
+            || !route.source.isEmpty
+    }
+
     /// The interfaces that are tunnels whatever their name: the point-to-point ones among `addresses`, and the links
     /// of a tunnel or encapsulating kind (`Netlink.encapsulatingKinds`).
     public static func tunnels(addresses: [InterfaceAddress], links: [Netlink.Link]) -> Set<String> {
@@ -148,6 +155,15 @@ public enum LinuxNetwork {
     /// reading is none), or a message or a main-table route in it cannot be read (`Netlink.Route.malformed`,
     /// `KernelRoute.isMalformed`). openconnect's hook keeps its own reader (`LinuxOpenConnectSystem`).
     public static func kernelRoutes(deadline: TimeInterval = SessionRoutes.bootClock() + 2, limit: Int = maxRoutes) -> [KernelRoute]? {
+        kernelRoutesAndGate(deadline: deadline, limit: limit)?.routes
+    }
+
+    /// `kernelRoutes`, with `irregularElsewhere`: whether a route of another table than the main one came with several
+    /// next hops (`RTA_MULTIPATH`), a nexthop object (`RTA_NH_ID`), a TOS or a source selector (the main table's own say
+    /// so in their entries): the whole dump's gate for a printed command, taken before the main table is picked out.
+    public static func kernelRoutesAndGate(
+        deadline: TimeInterval = SessionRoutes.bootClock() + 2, limit: Int = maxRoutes
+    ) -> (routes: [KernelRoute], irregularElsewhere: Bool)? {
         var routes: [Netlink.Route] = []
         var malformed = false
         let read = Netlink.strictDump(Netlink.getRoute, deadline: deadline, maxMessages: limit) { type, body in
@@ -159,10 +175,11 @@ public enum LinuxNetwork {
             }
         }
         guard read, !malformed, !routes.contains(where: KernelRoute.isMalformed) else { return nil }
-        return KernelRoute.linuxDetailed(routes) { index in
+        let detailed = KernelRoute.linuxDetailed(routes) { index in
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             return if_indextoname(UInt32(bitPattern: index), &name) != nil ? String(cString: name) : nil
         }
+        return (detailed, routes.contains { $0.table != Netlink.mainTable && Self.isIrregular($0) })
     }
 
     /// The routing rules of both families (rtnetlink, `Netlink.strictDump`); nil when the dump fails, or a rule

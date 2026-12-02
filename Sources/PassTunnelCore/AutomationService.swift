@@ -292,7 +292,7 @@ public final class AutomationService {
     /// The routes left behind (`ConnectionManager.leftBehindRoutes`), each host route with the profiles whose server has
     /// its address. The profiles' server names are looked up only when there is such a host route.
     func routesLeftBehind(_ profiles: [Profile]) async -> [ServerRouteLeftBehind]? {
-        guard let all = manager.leftBehindRoutes(3) else { return nil }
+        guard let all = await manager.leftBehindRoutes(3) else { return nil }
         let found = all.filter(\.isHost)
         var owners: [ServerRoute: [String]] = [:]
         if !found.isEmpty {

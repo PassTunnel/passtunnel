@@ -338,7 +338,9 @@ extension Netlink.Route {
             case 6:  // RTA_PRIORITY
                 priority = Netlink.u32(value) ?? 0
                 if value.count != 4 { malformed = true }
-            case 15: if let t = Netlink.u32(value) { table = t }  // RTA_TABLE
+            case 15:  // RTA_TABLE
+                if let t = Netlink.u32(value) { table = t }
+                if value.count != 4 { malformed = true }
             case 9:  // RTA_MULTIPATH
                 hasMultipath = true
                 // struct rtnexthop: length, flags, hops, ifindex, then the hop's own attributes.

@@ -257,6 +257,11 @@ final class Supervisor {
             let indexAtStart = pipeFDs == nil ? 0 : interfaces.highestIndex()
             // The routes through a gateway right before the tool runs (`SessionRoutes`); best effort and bounded.
             if observesRoutes { snapshotRoutes(runDir: plan.runDir) }
+            // Before the tool writes anything: its `--route-up` only records routes (2.7), never a set-up step.
+            if HelperCore.routeUpOnlyRecords(plan.arguments) {
+                let line = OutputCopier.notePrefix + HelperCore.routeUpNote + "\n"
+                _ = line.withCString { write(plan.logFD, $0, strlen($0)) }
+            }
             let pid = try Sys.spawn(
                 executable: tool.path, arguments: plan.arguments,
                 environment: HelperCore.environment(for: plan.tool),
@@ -336,37 +341,31 @@ final class Supervisor {
 
     // MARK: - Routes a session left (#325)
 
-    /// The snapshot before an OpenVPN spawn (`SessionRoutes.writeBefore`): at most `SessionRoutes.maxBeforeRoutes`
-    /// entries, read within `SessionRouteObserver.maxSnapshotTime` (the reading's own deadline, and the whole step
-    /// measured), else none. Never throws: without it the session runs as it would, and records nothing.
+    /// The snapshot before an OpenVPN spawn (`SessionRoutes.snapshot`): at most `SessionRoutes.maxBeforeRoutes` entries,
+    /// all of it (the reading, with its own deadline, the file, its publication) within
+    /// `SessionRouteObserver.maxSnapshotTime`, else never published. Never throws: without it the session runs as it
+    /// would, and records nothing. The capture and the record are the hook's (`DNSHook.recordRoutes`); nothing of the
+    /// records is touched on this queue.
     private func snapshotRoutes(runDir: String) {
-        let start = SessionRoutes.bootClock()
-        let table = routeSystem().sessionRoutes(limit: SessionRoutes.maxBeforeRoutes)
-        guard SessionRoutes.bootClock() - start <= SessionRouteObserver.maxSnapshotTime else { return }
-        SessionRoutes.writeBefore(table, runDir: runDir)
+        let system = routeSystem()
+        SessionRoutes.snapshot(
+            within: SessionRouteObserver.maxSnapshotTime, runDir: runDir,
+            read: { [system] in system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) })
     }
 
-    /// At a session's end: the launch's capture, which the hook made (`SessionRoutes.capture`), goes into the user's
-    /// record (`SessionRoutes.importCaptured`); nothing is captured or removed here.
-    private func importRoutes(_ job: Job) {
-        let observation = SessionRoutes.importCaptured(
-            runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, launch: job.pid)
-        guard case .recorded(let routes, let refused) = observation else { return }
-        for route in routes { DaemonLog.info("recorded \(route.description), added by \(job.profileID) of uid \(job.ownerUID)") }
-        if !refused.isEmpty {
-            DaemonLog.info("\(refused.count) routes of \(job.profileID) of uid \(job.ownerUID) not recorded: the records are full")
-            note(job, "\(refused.count) routes this session added are not recorded (the records are full)")
-        }
-    }
-
-    /// `remove_session_routes` on Linux: nothing is removed here (#325: PassTunnel records and reports on Linux); every
-    /// route of the caller's records is answered as kept (`notSupportedHere`). The client does not ask on Linux; this
-    /// answers an older or another client.
+    /// `remove_session_routes` on Linux: nothing is removed here (#325: PassTunnel records and reports on Linux); the
+    /// caller's recorded routes are answered as kept (`notSupportedHere`), read on the record queue
+    /// (`SessionRoutes.recordQueue`), never this one. The client does not ask on Linux; this answers an older or another
+    /// client.
     private func reportSessionRoutes(profileID: String, uid: uid_t, acknowledged: String?, reply: @escaping (HelperResponse) -> Void) {
-        dispatchPrecondition(condition: .onQueue(queue))
         guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
-        if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
-        reply(HelperCore.repairResponse(core.reportRecordedRoutes(uid: uid), notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid)))
+        let core = self.core
+        SessionRoutes.recordQueue.async {
+            if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
+            reply(
+                HelperCore.repairResponse(
+                    core.reportRecordedRoutes(uid: uid), notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid)))
+        }
     }
 
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. The child is reaped
@@ -400,7 +399,6 @@ final class Supervisor {
                 kill(-job.pid, SIGKILL)
                 endDNSTask(job)
                 restore(job)
-                importRoutes(job)  // only ever records
                 release(job.key, job.sessionDir)  // one not restored yet is left to the next instance
             }
         }
@@ -444,7 +442,6 @@ final class Supervisor {
         jobs[key] = nil
         endDNSTask(job)
         restore(job)
-        importRoutes(job)
         close(job.logFD)
         release(key, job.sessionDir)  // config, auth file, socket, state
         DaemonLog.info("\(job.profileID) of uid \(job.ownerUID) exited (pid \(pid), status \(status))")

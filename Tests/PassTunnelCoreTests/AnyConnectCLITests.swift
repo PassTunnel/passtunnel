@@ -35,7 +35,9 @@ final class AnyConnectCLITests: CoreTestCase {
             authenticator: FakeAuthenticator()
         ).withoutTheMachinesRoutes()
         manager.systemVersion = macOS
-        return CLIRunner(options: options, macOS: macOS, manager: manager, announceChanges: { [unowned self] in changesAnnounced += 1 })
+        return CLIRunner(
+            options: options, macOS: macOS, manager: manager,
+            helperInspector: FixedHelperInspector(), announceChanges: { [unowned self] in changesAnnounced += 1 })
     }
 
     struct Output {

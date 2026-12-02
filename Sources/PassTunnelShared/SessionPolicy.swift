@@ -58,13 +58,25 @@ public enum SessionPolicy {
         sessions.filter { $0.ownerUID == uid }
     }
 
+    /// Whether the run root's volume folds case, so that IDs differing only in case name one run directory: the Mac's
+    /// `/var/run` (APFS, case-insensitive by default); not Linux's `/run` (tmpfs).
+    #if os(macOS)
+    public static let runDirectoriesFoldCase = true
+    #else
+    public static let runDirectoriesFoldCase = false
+    #endif
+
+    /// `foldsCase`: IDs that differ only in case name one run directory (`runDirectoriesFoldCase`), so only one of
+    /// them runs at a time; where they do not, they are as distinct as any two IDs, as before #325.
     public static func checkStart(
         profileID: String, uid: uid_t, sessions: [Session],
-        limit: Int = maxSessionsPerUser
+        limit: Int = maxSessionsPerUser, foldsCase: Bool = runDirectoriesFoldCase
     ) throws {
         let own = mine(uid, sessions)
-        // IDs that differ only in case name one run directory on a case-insensitive volume: one session at a time.
-        if let s = own.first(where: { $0.profileID.lowercased() == profileID.lowercased() }) {
+        if let s = own.first(where: { $0.profileID == profileID }) {
+            throw Denial.alreadyRunning(profileID, pid: s.pid)
+        }
+        if foldsCase, let s = own.first(where: { $0.profileID.lowercased() == profileID.lowercased() }) {
             throw Denial.alreadyRunning(s.profileID, pid: s.pid)
         }
         if own.count >= limit { throw Denial.tooManySessions(limit: limit) }

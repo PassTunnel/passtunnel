@@ -36,7 +36,9 @@ final class GlobalProtectCLITests: CoreTestCase {
             authenticator: FakeAuthenticator()
         ).withoutTheMachinesRoutes()
         manager.systemVersion = macOS
-        return CLIRunner(options: CLIOptions(), macOS: macOS, manager: manager, announceChanges: { [unowned self] in changesAnnounced += 1 })
+        return CLIRunner(
+            options: CLIOptions(), macOS: macOS, manager: manager,
+            helperInspector: FixedHelperInspector(), announceChanges: { [unowned self] in changesAnnounced += 1 })
     }
 
     struct Output {

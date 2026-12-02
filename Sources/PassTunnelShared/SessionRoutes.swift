@@ -161,8 +161,11 @@ public enum SessionRoutes {
     /// could ever deal with (`candidates`, tunnels included: absent before means absent from everything). Nothing at all,
     /// and false, when the table could not be read whole, holds more than `maxBeforeRoutes` entries (counted before any
     /// filtering) or has no default gateway: no snapshot, no record.
+    /// `gate`: asked right before the snapshot is published; false keeps it unpublished (`snapshot`'s time was up).
     @discardableResult
-    public static func writeBefore(_ table: [KernelRoute]?, runDir: String, launch: pid_t? = nil) -> Bool {
+    public static func writeBefore(
+        _ table: [KernelRoute]?, runDir: String, launch: pid_t? = nil, gate: PublishGate? = nil
+    ) -> Bool {
         guard let table, table.count <= maxBeforeRoutes else { return false }
         let gateways = defaultGateways(table)
         let routes = candidates(table)
@@ -173,7 +176,7 @@ public enum SessionRoutes {
         let text = lines.joined()
         do {
             try HelperCore.checkLines(text, count: lines.count, file: beforeName)
-            return try publish(text, directory: runDir, name: beforeName)
+            return try publish(text, directory: runDir, name: beforeName, gate: gate)
         } catch {
             return false
         }
@@ -183,10 +186,12 @@ public enum SessionRoutes {
     static let endLine = "end"
 
     /// Publishes `text` as `directory/name` only once it is written whole: into a temporary name of this writer's own
-    /// (`.<name>.<pid>.<random>.new`, a new file, never followed), synced, then linked to its name, which fails when the
-    /// name exists (written once), and the temporary name removed. Two writers (the Linux hook and the daemon, two
-    /// threads) never share a temporary file. False when the name existed already: the caller reads the winner back.
-    static func publish(_ text: String, directory: String, name: String) throws -> Bool {
+    /// (`.<name>.<pid>.<random>.new`, a new file, never followed), then linked to its name, which fails when the name
+    /// exists (written once), and the temporary name removed. Not synced: the run directory, like the routes, does not
+    /// outlive a restart, and a stalled disk must not hold a session's start or end up; the link is what makes it whole.
+    /// Two writers (two threads, two processes) never share a temporary file. False when the name existed already (the
+    /// caller reads the winner back) or `gate` refused.
+    static func publish(_ text: String, directory: String, name: String, gate: PublishGate? = nil) throws -> Bool {
         let temporary = directory + "/." + name + ".\(getpid()).\(String(UInt64.random(in: 0...UInt64.max), radix: 16)).new"
         defer { unlink(temporary) }
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -204,18 +209,113 @@ public enum SessionRoutes {
             written += n
         }
         _ = fchmod(fd, 0o600)
-        guard fsync(fd) == 0 else {
-            let failure = errno
-            close(fd)
-            throw HelperCore.Failure.system("sync \(temporary)", failure)
-        }
         close(fd)
+        if let gate, !gate.begin() { return false }
         if link(temporary, directory + "/" + name) != 0 {
             if errno == EEXIST { return false }
             throw HelperCore.Failure.system("publish \(name)", errno)
         }
         return true
     }
+
+    /// Decides once whether a snapshot still gets published (`snapshot`): the writer's `begin` before its link, or the
+    /// waiter's `close` when its time is up, whichever comes first.
+    public final class PublishGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var state = 0  // 0 open, 1 publishing, 2 closed
+
+        public init() {}
+
+        /// The writer: true when it may publish (and then the gate can no longer be closed).
+        func begin() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard state == 0 else { return false }
+            state = 1
+            return true
+        }
+
+        /// The waiter: true when nothing will be published any more; false when the writer is already publishing.
+        func close() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard state == 0 else { return state == 2 }
+            state = 2
+            return true
+        }
+    }
+
+    /// The snapshot before a launch (`writeBefore` of `read()`), all of it (reading the table, writing the file,
+    /// publishing it) on another thread and waited for at most `seconds`: when the time is up first, the caller goes on
+    /// at once and the snapshot is never published (unless its publication had begun; what it holds was read before
+    /// then either way, so before the tool runs). True when it was published within that time.
+    @discardableResult
+    public static func snapshot(
+        within seconds: TimeInterval, runDir: String, launch: pid_t? = nil, read: @escaping @Sendable () -> [KernelRoute]?
+    ) -> Bool {
+        let gate = PublishGate()
+        let done = DispatchSemaphore(value: 0)
+        let published = Flag()
+        DispatchQueue.global(qos: .userInitiated).async {
+            if writeBefore(read(), runDir: runDir, launch: launch, gate: gate) { published.set() }
+            done.signal()
+        }
+        if done.wait(timeout: .now() + seconds) == .success { return published.value }
+        if gate.close() { return false }
+        // Its link had begun: one system call, waited for as long again at most.
+        _ = done.wait(timeout: .now() + seconds)
+        return published.value
+    }
+
+    /// A flag one thread sets and another reads.
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value = false
+        var value: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return _value
+        }
+        func set() {
+            lock.lock()
+            _value = true
+            lock.unlock()
+        }
+    }
+
+    /// Runs `work` on another thread and returns its result, or nil once `seconds` pass first (the work ends on its own;
+    /// its result is dropped). For the readings of a repair, each bounded by the time left.
+    public static func within<T>(_ seconds: TimeInterval, _ work: @escaping () -> T?) -> T? {
+        guard seconds > 0 else { return nil }
+        let done = DispatchSemaphore(value: 0)
+        let box = ResultBox<T>()
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.set(work())
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + seconds) == .success else { return nil }
+        return box.value
+    }
+
+    final class ResultBox<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value: T?
+        var value: T? {
+            lock.lock()
+            defer { lock.unlock() }
+            return _value
+        }
+        func set(_ value: T?) {
+            lock.lock()
+            _value = value
+            lock.unlock()
+        }
+    }
+
+    /// The one queue a process's record keeping runs on (capture, record, import, the repair's readings and record
+    /// writes; the Mac helper's): never a session's start or stop queue, and serial, so the records are written one at a
+    /// time.
+    public static let recordQueue = DispatchQueue(label: "com.furkanprlk.passtunnel.session-routes")
 
     /// The lines of a file `publish` wrote, without its `end`; nil when the file is missing, not one root wrote, or
     /// does not end with `end`.
@@ -457,7 +557,8 @@ public enum SessionRoutes {
         return record(imported(runDir: runDir) ?? .notYet, uid: uid, profileID: profileID, runRoot: runRoot)
     }
 
-    static func record(_ capture: Capture, uid: uid_t, profileID: String, runRoot: String) -> Observation {
+    /// What `capture` gave, into the user's record for `profileID` (as `observe` does).
+    public static func record(_ capture: Capture, uid: uid_t, profileID: String, runRoot: String) -> Observation {
         switch capture {
         case .notYet: return .notYet
         case .impossible: return .impossible
@@ -591,10 +692,11 @@ public enum SessionRoutes {
         unlink(ledgerDirectory(runRoot: runRoot, uid: uid) + "/" + notRecordedName)
     }
 
-    /// Writes `text` to `path` through `.<name>.new` in `directory` (a name no profile ID can have), renamed over it.
+    /// Writes `text` to `path` through `.<name>.<pid>.<random>.new` in `directory` (a name no profile ID can have),
+    /// renamed over it; not synced (see `publish`).
     static func replace(_ path: String, directory: String, name: String, with text: String) throws {
-        let temporary = directory + "/." + name + ".new"
-        if unlink(temporary) != 0, errno != ENOENT { throw HelperCore.Failure.system("remove \(temporary)", errno) }
+        // A temporary name of this writer's own: the Linux hooks of two sessions (two processes) may write at once.
+        let temporary = directory + "/." + name + ".\(getpid()).\(String(UInt64.random(in: 0...UInt64.max), radix: 16)).new"
         do {
             try HelperCore.writeNewFile(temporary, Data(text.utf8), mode: 0o600)
             guard rename(temporary, path) == 0 else { throw HelperCore.Failure.system("rename \(temporary)", errno) }

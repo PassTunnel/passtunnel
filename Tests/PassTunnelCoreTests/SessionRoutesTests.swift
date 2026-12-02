@@ -456,7 +456,15 @@ final class SessionRoutesTests: XCTestCase {
         SessionRoutes.record([Self.excluded], runRoot: runRoot, uid: me, profileID: "ACME")
         XCTAssertEqual(ledger, [Self.excluded])
         XCTAssertEqual(SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: me), ["acme"])
-        XCTAssertThrowsError(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: [.init(profileID: "acme", ownerUID: me, pid: 7)]))
+        // Where run directories fold case (the Mac) the two spellings are one session; where they do not (Linux), two,
+        // as before #325. Either spelling running keeps the shared record as running.
+        let running: [SessionPolicy.Session] = [.init(profileID: "acme", ownerUID: me, pid: 7)]
+        XCTAssertThrowsError(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: running, foldsCase: true))
+        XCTAssertNoThrow(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: running, foldsCase: false))
+        XCTAssertThrowsError(try SessionPolicy.checkStart(profileID: "acme", uid: me, sessions: running, foldsCase: false))
+        XCTAssertEqual(
+            core.repairRecordedRoutes(uid: me, first: "ACME", running: ["acme"], system: system, deadline: SessionRoutes.bootClock() + 4)
+                .kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
     }
 
     /// A snapshot or a capture not written whole (no `end` line) is none; `routes.added` as a link is no capture; only

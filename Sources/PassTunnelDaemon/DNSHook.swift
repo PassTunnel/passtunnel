@@ -150,12 +150,14 @@ public enum DNSHook {
     /// exits 0: it never reaches the DNS code. Every other run is the DNS hook's, unchanged (`run`); 2.6's one
     /// `--route-up` run records the routes after it, whatever DNS did, and the recording never changes its status.
     static func main(environment: [String: String], arguments: [String], options: Options) -> Int32 {
+        // When OpenVPN ran the hook: the capture's window counts from here, also on 2.6, where DNS comes first.
+        let entered = SessionRoutes.bootClock()
         if isRecordOnly(arguments) {
-            recordRoutes(environment: environment, options: options)
+            recordRoutes(environment: environment, options: options, entered: entered)
             return 0
         }
         let status = run(environment: environment, options: options)
-        if environment["script_type"] == "route-up" { recordRoutes(environment: environment, options: options) }
+        if environment["script_type"] == "route-up" { recordRoutes(environment: environment, options: options, entered: entered) }
         return status
     }
 
@@ -164,18 +166,34 @@ public enum DNSHook {
         arguments.count >= 2 && arguments[1] == HelperCore.routeRecordArgument
     }
 
-    /// Records the routes OpenVPN declared (`SessionRoutes.writeEnv`) and captures what this launch added, right now
-    /// (`SessionRoutes.capture`, each reading within `captureReadTime`), for the session the hook runs in. Best effort:
-    /// a failure is one line in the session's log, nothing else.
-    static func recordRoutes(environment: [String: String], options: Options) {
+    /// Records the routes OpenVPN declared (`SessionRoutes.writeEnv`), captures what this launch added, right now
+    /// (`SessionRoutes.capture`, each reading within `captureReadTime`, within `SessionRoutes.captureWindow` of `entered`,
+    /// when OpenVPN ran the hook), and puts the capture into the user's record (`SessionRoutes.record`), for the session
+    /// the hook runs in: the record is made here, so the daemon never touches the records when a session ends or it
+    /// starts again. Best effort: a failure is one line in the session's log, nothing else.
+    static func recordRoutes(environment: [String: String], options: Options, entered: TimeInterval = SessionRoutes.bootClock()) {
         do {
             guard options.effectiveUID() == 0 else { throw DNSFailure.notRoot }
             let session = try Self.session(options)
             try SessionRoutes.writeEnv(environment, runDir: session.path)
-            _ = SessionRoutes.capture(runDir: session.path, envSeen: SessionRoutes.bootClock(), routes: options.routes, states: options.states)
+            let captured = SessionRoutes.capture(runDir: session.path, envSeen: entered, routes: options.routes, states: options.states)
+            guard let key = Self.sessionKey(options) else { return }
+            if case .recorded(_, let refused) = SessionRoutes.record(captured, uid: key.uid, profileID: key.profileID, runRoot: options.runRoot),
+                !refused.isEmpty
+            {
+                options.output("\(refused.count) routes this session added are not recorded (the records are full)")
+            }
         } catch {
             options.output("not recording the routes: " + String(describing: error))
         }
+    }
+
+    /// The uid and profile ID of the session directory the hook runs in (`session` checks it is one).
+    static func sessionKey(_ options: Options) -> (uid: uid_t, profileID: String)? {
+        guard let cwd = options.workingDirectory(), cwd.hasPrefix(options.runRoot + "/") else { return nil }
+        let parts = cwd.dropFirst(options.runRoot.count + 1).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, let uid = uid_t(parts[0]), HelperCore.isValidProfileID(parts[1]) else { return nil }
+        return (uid, parts[1])
     }
 
     enum Phase { case up, down }

@@ -111,9 +111,8 @@ public final class Daemon {
         let routeSystem: () -> OpenConnectSystem = { [routeSystem = options.routeSystem] in
             routeSystem?(applier) ?? LinuxOpenConnectSystem(session: nil, dns: applier)
         }
-        var restorer = SessionRestore(
+        let restorer = SessionRestore(
             runRoot: options.runRoot, dns: dns, openConnect: { makeSystem($0, applier) }, hookExecutable: hook)
-        restorer.importsRoutes = true
         // The network lock stays: a hook of an earlier instance's openconnect may still hold it.
         let previous = PreviousInstance.cleanUp(
             runRoot: options.runRoot,
