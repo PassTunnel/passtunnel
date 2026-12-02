@@ -70,6 +70,9 @@ public struct ActivityEvent: Equatable, Sendable {
         /// Before a try: routes sessions added went unrecorded, as the helper's records were full; they are never removed
         /// automatically. (The helper's note it answers is kept beside the profile, `RoutesNotRecordedNote`, never here.)
         case routesNotRecorded
+        /// Before a try: `count` more route events than a preflight records (`ConnectionManager.maxRouteEvents`) were left
+        /// out of the activity.
+        case routeEventsOmitted(count: Int)
     }
 
     /// Why a connect waits for the next TOTP window.
@@ -133,6 +136,7 @@ public struct ActivityEvent: Equatable, Sendable {
         case .serverRouteLeftBehind: return "server_route_left_behind"
         case .networkRouteRemoved: return "network_route_removed"
         case .routesNotRecorded: return "routes_not_recorded"
+        case .routeEventsOmitted: return "route_events_omitted"
         }
     }
 
@@ -141,7 +145,7 @@ public struct ActivityEvent: Equatable, Sendable {
         "connecting", "waiting_for_code", "sending", "trying_last_known_address", "auth_accepted", "connected",
         "link_dropped", "reconnecting", "unreachable", "next_try", "rejected", "failed", "last_known_address_failed",
         "stopped_by_user", "disconnected_by_user", "dns_restored", "dns_left_behind", "server_route_removed",
-        "server_route_left_behind", "network_route_removed", "routes_not_recorded"
+        "server_route_left_behind", "network_route_removed", "routes_not_recorded", "route_events_omitted"
     ]
 
     /// At most the first three digits of `code`, never more than half of it, so a short typed code is not
@@ -165,7 +169,7 @@ public struct ActivityEvent: Equatable, Sendable {
         case .linkDropped, .unreachable, .rejected, .failed, .lastKnownAddressFailed, .dnsLeftBehind, .serverRouteLeftBehind, .routesNotRecorded:
             return .error
         case .connecting, .sending, .tryingLastKnownAddress, .authAccepted, .connected, .reconnecting, .nextTry, .stoppedByUser,
-            .dnsRestored, .serverRouteRemoved, .networkRouteRemoved,
+            .dnsRestored, .serverRouteRemoved, .networkRouteRemoved, .routeEventsOmitted,
             .disconnectedByUser:
             return .neutral
         }
@@ -354,6 +358,8 @@ public struct ActivityEvent: Equatable, Sendable {
         case .routesNotRecorded:
             return String(
                 localized: "Routes a VPN session added were not recorded, as PassTunnel’s records were full; PassTunnel does not remove them for you")
+        case let .routeEventsOmitted(count):
+            return String(localized: "\(count) more routes found before the try are not listed")
         case let .serverRouteLeftBehind(address, gateway, _, reason):
             let text = String(
                 localized:
@@ -419,7 +425,7 @@ extension ActivityEvent: Codable {
             password, code, secondsLeft = "seconds_left", format, address, willReconnect = "will_reconnect",
             attempt, of, tries, nextAt = "next_at", reply, failure, credentialsSent = "credentials_sent",
             serverAddress = "server_address", viaServerAddress = "via_server_address", confirmedAt = "confirmed_at",
-            outcome, service, settings, gateway, interface, network
+            outcome, service, settings, gateway, interface, network, count
     }
 
     public init(from decoder: Decoder) throws {
@@ -472,6 +478,7 @@ extension ActivityEvent: Codable {
                     reason: try c.decodeIfPresent(String.self, forKey: .reason) ?? ""))
         case "stopped_by_user": kind = .stoppedByUser
         case "routes_not_recorded": kind = .routesNotRecorded
+        case "route_events_omitted": kind = .routeEventsOmitted(count: try c.decode(Int.self, forKey: .count))
         case "disconnected_by_user": kind = .disconnectedByUser
         case "dns_restored":
             kind = .dnsRestored(service: try c.decode(String.self, forKey: .service), settings: try c.decode([String].self, forKey: .settings))
@@ -558,6 +565,8 @@ extension ActivityEvent: Codable {
             try c.encode(gateway, forKey: .gateway)
             try c.encode(interface, forKey: .interface)
             try c.encodeIfPresent(reason, forKey: .reason)
+        case let .routeEventsOmitted(count):
+            try c.encode(count, forKey: .count)
         case .authAccepted, .stoppedByUser, .disconnectedByUser, .routesNotRecorded:
             break
         }
@@ -614,45 +623,6 @@ public struct ActivityLog {
         }
     }
 
-    /// #325's route events, best effort: `append` only when the activity's lock can be had at once or within a few short
-    /// tries (`attempts` of `interval` seconds), and without syncing; false, and nothing written, otherwise. An ordinary
-    /// event never waits behind one of these.
-    @discardableResult
-    func appendIfFree(_ event: ActivityEvent, attempts: Int = 5, interval: TimeInterval = 0.02) -> Bool {
-        let dir = url.deletingLastPathComponent()
-        guard FileManager.default.fileExists(atPath: dir.path), let line = try? Self.encoder().encode(event) else { return false }
-        let path = dir.appendingPathComponent(Self.lockName).path
-        let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        var locked = false
-        for attempt in 0..<max(1, attempts) {
-            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                locked = true
-                break
-            }
-            if attempt + 1 < attempts { usleep(useconds_t(interval * 1_000_000)) }
-        }
-        guard locked else { return false }
-        defer { flock(fd, LOCK_UN) }
-        var lines = Self.lines(readTail())
-        lines.append(line)
-        var data = Data()
-        for kept in lines.suffix(Self.maxEvents) {
-            data.append(kept)
-            data.append(0x0A)
-        }
-        let temporary = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            return false
-        }
-        guard rename(temporary.path, url.path) == 0 else {
-            unlink(temporary.path)
-            return false
-        }
-        return true
-    }
-
     /// The events, oldest first (at most `maxEvents`); lines that do not decode are skipped.
     public func read() -> [ActivityEvent] {
         let decoder = Self.decoder()
@@ -700,63 +670,5 @@ public struct ActivityLog {
         }
         defer { flock(fd, LOCK_UN) }
         return try body()
-    }
-}
-
-/// Appends a profile's activity events (`ConnectionManager.record`). Every ordinary event is appended right away, before
-/// `record` returns, exactly as before #325, and never waits behind anything of this writer's. Only an event marked
-/// `background` (#325's route events: a route removed, left behind, not recorded; best effort) is appended on a queue of
-/// its own, only when the activity's lock is free at once or within about 0.1 s, unsynced (`ActivityLog.appendIfFree`),
-/// and dropped otherwise, so it never holds the lock long or makes an ordinary append wait; `read` shows it while it waits.
-/// A process that exits (the CLI) gives them a bounded moment first (`flush(within:)`).
-final class ActivityWriter: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.furkanprlk.passtunnel.activity-writer")
-    private let lock = NSLock()
-    private var waiting: [URL: [ActivityEvent]] = [:]
-
-    func append(_ event: ActivityEvent, to url: URL, background: Bool) {
-        guard background else {
-            try? ActivityLog(url: url).append(event)
-            return
-        }
-        lock.lock()
-        waiting[url, default: []].append(event)
-        lock.unlock()
-        queue.async { [self] in
-            // Best effort: never held up by, or holding up, the activity's lock; dropped when it stays taken.
-            ActivityLog(url: url).appendIfFree(event)
-            lock.lock()
-            if let i = waiting[url]?.firstIndex(of: event) { waiting[url]?.remove(at: i) }
-            if waiting[url]?.isEmpty == true { waiting[url] = nil }
-            lock.unlock()
-        }
-    }
-
-    /// Runs `work` on the writer's queue, after what waits there now.
-    func later(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
-
-    /// The events of `url` as `ActivityLog.read` gives them, with the route events still waiting to be written among
-    /// them by their time (stable). What is waiting is taken first, so an event written meanwhile is in the file and is
-    /// not counted twice.
-    func read(_ url: URL) -> [ActivityEvent] {
-        lock.lock()
-        let pending = waiting[url] ?? []
-        lock.unlock()
-        let written = ActivityLog(url: url).read()
-        let extra = pending.filter { !written.contains($0) }
-        guard !extra.isEmpty else { return written }
-        let merged = (written + extra).enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)
-        return Array(merged.suffix(ActivityLog.maxEvents))
-    }
-
-    /// Waits until everything waiting now is written (tests).
-    func flush() { queue.sync {} }
-
-    /// Waits at most `seconds` for what is waiting now to be written; true when it was.
-    @discardableResult
-    func flush(within seconds: TimeInterval) -> Bool {
-        let done = DispatchSemaphore(value: 0)
-        queue.async { done.signal() }
-        return done.wait(timeout: .now() + seconds) == .success
     }
 }

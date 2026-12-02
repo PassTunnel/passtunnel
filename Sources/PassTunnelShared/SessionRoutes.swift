@@ -16,7 +16,7 @@ import Foundation
 /// - `routes.added` (session directory): the one capture (`capture`), right after the hook ran (the Linux hook itself,
 ///   else the helper or daemon within `captureWindow` of `routes.env`): the routes declared, through a default gateway of
 ///   the snapshot, absent from it and present then. Written once, possibly empty, and never reconsidered.
-/// - the user's records (`<run root>/routes/<uid>/<profile key>`): what the captures held, kept until the route is gone
+/// - the user's records (`<run root>/.routes/<uid>/<profile ID>`, `ledgerPath`): what the captures held, kept until the route is gone
 ///   from the table, removed, or the system restarts.
 public enum SessionRoutes {
     public static let beforeName = "routes.before"
@@ -419,7 +419,6 @@ public enum SessionRoutes {
         return false
     }
 
-    /// `declared` of the session directory's `routes.env`; nil when there is none or it is not one root wrote.
     /// The launch identifier the hook wrote into `routes.env` (`passtunnel_launch=<hex>`); nil without one.
     static func envLaunchID(_ text: String) -> String? {
         for line in text.split(separator: "\n") where line.hasPrefix(envLaunchName + "=") {
@@ -459,7 +458,7 @@ public enum SessionRoutes {
     public enum Capture: Equatable, Sendable {
         /// The launch's routes, fixed (`routes.added`); possibly none.
         case captured([Route])
-        /// Not yet: the hook has not run, or the table could not be read (within `captureWindow`).
+        /// Not yet: the hook has not run, or the table could not be read and `captureWindow` is still open.
         case notYet
         /// Nothing can be said: no complete `routes.before`, another launch's, or a capture that cannot be read.
         case impossible
@@ -516,8 +515,10 @@ public enum SessionRoutes {
         }
         var added: [Route] = []
         if let declared = envText.flatMap({ declared(env: $0) }), inTime() {
-            guard let table = routes() else { return .notYet }
-            added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
+            // A table that could not be read: another look while the window is open; past it the capture is empty.
+            let table = routes()
+            if table == nil, inTime() { return .notYet }
+            added = candidates(table ?? [], tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
                 declared.contains { $0.network == route.network && $0.gateway == route.gateway }
                     && before.gateways.contains(Gateway(address: route.gateway, interface: route.interface))
                     && !before.routes.contains(where: route.samePlace)
@@ -643,7 +644,7 @@ public enum SessionRoutes {
 
     // MARK: the ledgers
 
-    /// `<run root>/routes/<uid>/<profile ID>`: one route per line, root only (directories 0700, files 0600), replaced
+    /// `<run root>/.routes/<uid>/<profile ID>`: one route per line, root only (directories 0700, files 0600), replaced
     /// atomically through a temporary name no profile ID can have (it starts with a dot), at most `maxLedgerRoutes` per
     /// profile and `maxLedgerProfiles` profiles per user. A full ledger takes no new route (`record`), and nothing in one
     /// is evicted for room: an entry goes only when its route is gone or removed. Emptied at every system start with the

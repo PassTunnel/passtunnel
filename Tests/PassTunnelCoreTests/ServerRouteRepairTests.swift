@@ -186,6 +186,29 @@ extension ConnectionManagerTests {
         XCTAssertNil(m.failures[p.id]?.serverRouteLeftBehind, "not a local error")
     }
 
+    /// The connect's own time runs out on a UDP packet that could not leave this computer: the failure gives that reason
+    /// and is local; its kind is the timeout's as before, and without such a line the reason is the time.
+    func testATimeoutOverALocalErrorIsLocal() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        let m = makeManager(timing: timing)
+        let attempt = "2026-11-30 09:41:00 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n"
+        helper.startLog = attempt + "2026-11-30 09:41:00 write UDPv4 []: Can't assign requested address (fd=5,code=49)\n"
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        let failure = try XCTUnwrap(m.failures[p.id])
+        XCTAssertEqual(failure.kind, .unreachable)
+        XCTAssertEqual(failure.reason, "Can't assign requested address")
+        XCTAssertTrue(failure.isLocal)
+
+        helper.startLog = attempt
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        XCTAssertEqual(m.failures[p.id]?.kind, .unreachable)
+        XCTAssertEqual(m.failures[p.id]?.reason, "no answer within 2 seconds")
+        XCTAssertEqual(m.failures[p.id]?.isLocal, false)
+    }
+
     /// What the helper says of a route it kept is what the activity and the failure say; no answer is said as such.
     func testTheHelpersDispositionIsTold() async throws {
         let p = try makeOpenVPN()
@@ -291,57 +314,63 @@ extension ConnectionManagerTests {
             "nothing said past the budget")
     }
 
-    /// Another process holding the profile's activity lock while the helper answers (and for a moment after): the route
-    /// event, best effort, does not wait for it (it is dropped); every ordinary event, `connected` included, is written
-    /// before `connect` returns, as before #325, and never waits behind a route event.
-    func testAContendedActivityLockKeepsOrdinaryEventsDurable() async throws {
+    /// The route events are ordinary activity events, written once the preflight has returned: in the order found, after
+    /// `connecting` and before `sending`, with nothing else between them.
+    func testRouteEventsComeInOrderBeforeTheTry() async throws {
         let p = try makeOpenVPN()
-        let (m, _, table) = managerWithLeftRoute()
-        let lockPath = store.dir(p.id).appendingPathComponent(ActivityLog.lockName).path
-        helper.removeSessionRoutesReply = { _ in
-            let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-            flock(fd, LOCK_EX)
-            // Another process lets go of it a moment later.
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
-                flock(fd, LOCK_UN)
-                close(fd)
-            }
-            table.routes = []
-            var response = HelperResponse.success()
-            response.removedRoutes = [Self.leftRoute]
-            return response
-        }
+        let network = ServerRoute(address: "10.1.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16)
+        let (m, _, table) = managerWithLeftRoute([network, Self.leftRoute])
+        reply(removing: [network, Self.leftRoute], from: table, notRecorded: "c3")
         try await m.connect(p.id)
-        XCTAssertTrue(m.state(p.id).isConnected)
-        let written = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
-        XCTAssertTrue(written.contains { if case .connected = $0 { return true } else { return false } }, "durable when connect returns")
-        XCTAssertTrue(m.flushActivity(within: 2), "the route event gave up within its few tries")
-        let removed = ActivityEvent.Kind.serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
-        XCTAssertFalse(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).contains(removed), "dropped: the lock was taken")
-        // With the lock free, a route event is written.
-        m.record(p.id, .routesNotRecorded, background: true)
-        XCTAssertTrue(m.flushActivity(within: 2))
-        XCTAssertEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).last, .routesNotRecorded)
+        let kinds = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
+        let connecting = try XCTUnwrap(kinds.firstIndex { if case .connecting = $0 { return true } else { return false } })
+        let sending = try XCTUnwrap(kinds.firstIndex { if case .sending = $0 { return true } else { return false } })
+        XCTAssertEqual(
+            Array(kinds[(connecting + 1)..<sending]),
+            [
+                .routesNotRecorded, .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
+                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
+            ])
+        XCTAssertEqual(RoutesNotRecordedNote.read(p.id, store: store), "c3", "kept once its event is in the activity")
     }
 
-    /// A CLI command gives the route events still being written a bounded moment before it exits; a route event that
-    /// finds the lock taken gives up within a few short tries rather than wait.
-    func testTheCLIFlushesRouteEventsBoundedly() async throws {
+    /// A preflight records at most `maxRouteEvents`; one more event counts the rest. The note that routes went unrecorded
+    /// is never the one left out.
+    func testRouteEventsAreCapped() async throws {
         let p = try makeOpenVPN()
-        let (m, _, _) = managerWithLeftRoute()
-        let lockPath = store.dir(p.id).appendingPathComponent(ActivityLog.lockName).path
-        let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        flock(fd, LOCK_EX)
-        m.record(p.id, .routesNotRecorded, background: true)
-        let start = Date()
-        XCTAssertTrue(m.flushActivity(within: CLIFlush.time), "done within the bound: given up, not waiting for the lock")
-        XCTAssertLessThan(Date().timeIntervalSince(start), CLIFlush.time)
-        flock(fd, LOCK_UN)
-        close(fd)
-        XCTAssertNotEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).last, .routesNotRecorded)
+        let networks = (1...10).map { ServerRoute(address: "10.\($0).0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16) }
+        let (m, _, table) = managerWithLeftRoute(networks + [Self.leftRoute])
+        reply(removing: networks + [Self.leftRoute], from: table, notRecorded: "d4")
+        _ = await m.repairServerRoutes(try store.get(p.id))
+        let kinds = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
+        XCTAssertEqual(kinds.count, ConnectionManager.maxRouteEvents + 1, "\(kinds)")
+        XCTAssertEqual(kinds.first, .routesNotRecorded)
+        XCTAssertEqual(
+            Array(kinds[1..<ConnectionManager.maxRouteEvents]),
+            networks.prefix(ConnectionManager.maxRouteEvents - 1).map {
+                .networkRouteRemoved(network: "\($0.address)/16", gateway: "192.168.1.1", interface: "en0")
+            })
+        // 12 found (the note, 10 networks, the server route), 8 recorded.
+        XCTAssertEqual(kinds.last, .routeEventsOmitted(count: 4))
     }
 
-    enum CLIFlush { static let time: TimeInterval = 0.5 }
+    /// The note's token is kept only once its event is in the activity: an activity that cannot be written leaves the
+    /// note unacknowledged, so the next request says it again.
+    func testTheNoteIsNotKeptWhenItsEventIsNotWritten() async throws {
+        let p = try makeOpenVPN()
+        let network = ServerRoute(address: "10.1.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16)
+        let (m, _, table) = managerWithLeftRoute([network])
+        try FileManager.default.createDirectory(at: store.activityURL(p.id), withIntermediateDirectories: true)
+        reply(removing: [], notRecorded: "e5")
+        _ = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertNil(RoutesNotRecordedNote.read(p.id, store: store))
+        table.routes = [network]
+        _ = await m.repairServerRoutes(try store.get(p.id))
+        let acknowledgements = helper.requests.compactMap {
+            if case .removeSessionRoutes(_, _, let ack) = $0 { return ack ?? "-" } else { return nil }
+        }
+        XCTAssertEqual(acknowledgements, ["-", "-"])
+    }
 
     /// DNS gives nothing (the remembered address tried), and the route to the server is replaced after the reading before
     /// the try: the failure does not name the replacement, which is not the route that was there.
@@ -529,11 +558,10 @@ extension ConnectionManagerTests {
         XCTAssertEqual(
             m.activity(p.id).map(\.kind),
             [
-                .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
-                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
+                .routesNotRecorded, .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
+                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
             ])
-        // The note's token is beside the profile (written off the try), never in the activity's JSON.
-        m.activityWriter.flush()
+        // The note's token is beside the profile, never in the activity's JSON.
         XCTAssertEqual(RoutesNotRecordedNote.read(p.id, store: store), "a1")
         XCTAssertFalse(String(decoding: try ActivityLog.encoder().encode(XCTUnwrap(m.activity(p.id).last)), as: UTF8.self).contains("a1"))
         // Said once in the activity, also by another process (a new manager reads the same note): the next requests
@@ -542,11 +570,9 @@ extension ConnectionManagerTests {
         table.routes = [network]
         let (other, _, otherTable) = managerWithLeftRoute([network])
         _ = await other.repairServerRoutes(try store.get(p.id))
-        other.activityWriter.flush()
         reply(removing: [], notRecorded: "b2")
         otherTable.routes = [network]
         _ = await other.repairServerRoutes(try store.get(p.id))
-        other.activityWriter.flush()
         let acknowledgements = helper.requests.compactMap {
             if case .removeSessionRoutes(_, _, let ack) = $0 { return ack ?? "-" } else { return nil }
         }

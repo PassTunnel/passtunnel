@@ -47,7 +47,8 @@ final class ActivityLogTests: CoreTestCase {
             .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"),
             .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "still there"),
             .serverRouteLeftBehind(address: "2001:db8::10", gateway: "fe80::1", interface: "en0", reason: nil),
-            .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
+            .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded,
+            .routeEventsOmitted(count: 3)
         ]
     }
 
@@ -242,7 +243,8 @@ final class ActivityLogTests: CoreTestCase {
             tones[.neutral],
             [
                 "connecting", "sending", "trying_last_known_address", "auth_accepted", "connected", "reconnecting", "next_try",
-                "stopped_by_user", "disconnected_by_user", "dns_restored", "server_route_removed", "network_route_removed"
+                "stopped_by_user", "disconnected_by_user", "dns_restored", "server_route_removed", "network_route_removed",
+                "route_events_omitted"
             ])
     }
 

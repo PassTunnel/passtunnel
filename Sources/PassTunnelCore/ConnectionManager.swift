@@ -527,12 +527,6 @@ public final class ConnectionManager: ObservableObject {
     /// Whether `repairServerRoutes` asks the helper to remove routes (`removesRoutesHere`); replaced in tests, which check
     /// the Mac's way on Linux too.
     var removesRoutes = ConnectionManager.removesRoutesHere
-    /// Appends activity events, the route events of `repairServerRoutes` off the caller (`record(_:_:background:)`).
-    let activityWriter = ActivityWriter()
-
-    /// Gives the route events still being written (`ActivityWriter`) at most `seconds`: for a process about to exit.
-    @discardableResult
-    public nonisolated func flushActivity(within seconds: TimeInterval) -> Bool { activityWriter.flush(within: seconds) }
     /// A monotonic clock in seconds for the budget of `repairServerRoutes`; replaced in tests.
     var routeRepairClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
@@ -2215,11 +2209,29 @@ public final class ConnectionManager: ObservableObject {
         let start = routeRepairClock()
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
         guard p.type != .code, remaining() > 0 else { return ([], []) }
+        let found = RouteFindings()
         let result = await Self.raceBudget(remaining()) { @MainActor in
-            await self.repairWithin(p, knownAddress: knownAddress, destination: destination, remaining: remaining)
+            await self.repairWithin(p, knownAddress: knownAddress, destination: destination, remaining: remaining, found: found)
         }
-        postRouteNotices()
+        // Once the preflight has returned, what it found goes into the activity, in order, as every event does; anything
+        // found later (the budget was over) is dropped.
+        found.closed = true
+        recordRouteEvents(p.id, found.events, notRecordedToken: found.notRecordedToken)
         return result ?? ([], [])
+    }
+
+    /// The route events a preflight found, recorded once it has returned (`recordRouteEvents`).
+    final class RouteFindings {
+        var events: [ActivityEvent.Kind] = []
+        var notRecordedToken: String?
+        /// Set once they are recorded: nothing more is taken.
+        var closed = false
+
+        func add(_ kind: ActivityEvent.Kind) {
+            guard !closed else { return }
+            // The note that routes went unrecorded first, so that no cap leaves it out.
+            if kind == .routesNotRecorded { events.insert(kind, at: 0) } else { events.append(kind) }
+        }
     }
 
     /// Runs `work` (on the main actor) and returns what it gives, or nil once `seconds` pass first: the caller is never
@@ -2240,7 +2252,8 @@ public final class ConnectionManager: ObservableObject {
     }
 
     private func repairWithin(
-        _ p: Profile, knownAddress: String?, destination: ProfileDestination?, remaining: @escaping () -> TimeInterval
+        _ p: Profile, knownAddress: String?, destination: ProfileDestination?, remaining: @escaping () -> TimeInterval,
+        found: RouteFindings
     ) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
         guard let dead = await leftBehindRoutes(remaining()), !dead.isEmpty, remaining() > 0 else { return ([], []) }
         let files = Unchecked((store, p, destination))
@@ -2281,22 +2294,17 @@ public final class ConnectionManager: ObservableObject {
                 for route in response.removedRoutes ?? [] {
                     removed.insert(route.identity)
                     if route.isHost {
-                        record(
-                            p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface),
-                            background: true)
+                        found.add(.serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
                     } else {
-                        record(
-                            p.id,
+                        found.add(
                             .networkRouteRemoved(
-                                network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface),
-                            background: true)
+                                network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
                     }
                 }
                 for entry in response.keptRoutes ?? [] { kept[entry.route.identity] = entry.reason }
-                if let token = response.routesNotRecorded, token != noted {
-                    record(p.id, .routesNotRecorded, background: true)
-                    let (store, id) = (self.store, p.id)
-                    activityWriter.later { RoutesNotRecordedNote.write(token, for: id, store: store) }
+                if let token = response.routesNotRecorded, token != noted, !found.closed {
+                    found.add(.routesNotRecorded)
+                    found.notRecordedToken = token
                 }
             }
         }
@@ -2314,9 +2322,7 @@ public final class ConnectionManager: ObservableObject {
                 removesRoutes
                 ? Self.notRemovedReason(answer, kept: kept[route.identity], omitted: omitted)
                 : Self.notRemovedReason(.answered, kept: KeptRoute.Reason.notSupportedHere)
-            record(
-                p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason),
-                background: true)
+            found.add(.serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
             return ServerRouteLeftBehind(route, notRemoved: reason)
         }
         return (left, hosts)
@@ -2409,8 +2415,9 @@ public final class ConnectionManager: ObservableObject {
         default: break
         }
         guard let timeout, verdict == nil, !VPNLog.credentialsSent(log), VPNLog.attempted(log) else { return nil }
+        // A packet that could not leave this computer is told as such (#325), also when the time ran out on it.
         return .serverUnreachable(
-            server: serverAddress(p), reason: String(localized: "no answer within \(Int(timeout)) seconds"),
+            server: serverAddress(p), reason: VPNLog.localReason(log) ?? String(localized: "no answer within \(Int(timeout)) seconds"),
             log: tail)
     }
 
@@ -3095,7 +3102,7 @@ public final class ConnectionManager: ObservableObject {
 
     /// The profile's activity, oldest first, as every process recorded it (`ActivityLog`).
     public func activity(_ id: String) -> [ActivityEvent] {
-        activityWriter.read(store.activityURL(id))
+        ActivityLog(url: store.activityURL(id)).read()
     }
 
     /// The last `sending` in the activity: when the credentials went to the VPN tool, and the code's seconds
@@ -3107,28 +3114,29 @@ public final class ConnectionManager: ObservableObject {
     /// Appends to the profile's `activity.jsonl` (best effort: a log that cannot be written never fails a
     /// connection) and publishes it on `activity`.
     func record(_ id: String, _ kind: ActivityEvent.Kind) {
-        record(id, kind, background: false)
-    }
-
-    /// `background` (#325's route events, best effort): appended off the caller (`ActivityWriter`), so a contended
-    /// activity lock never holds a connect up for them. Every other event is appended right away, before this returns,
-    /// as always, and never waits behind them.
-    func record(_ id: String, _ kind: ActivityEvent.Kind, background: Bool) {
         let event = ActivityEvent(at: clock.now(), kind)
-        activityWriter.append(event, to: store.activityURL(id), background: background)
-        // A route event is told to the views together with the others, once the preflight is over (`postRouteNotices`).
-        if background { routeNotices.append(ActivityRecord(profileID: id, event: event)) } else { postRouteNotices() }
-        if !background { activity.send(ActivityRecord(profileID: id, event: event)) }
+        try? ActivityLog(url: store.activityURL(id)).append(event)
+        activity.send(ActivityRecord(profileID: id, event: event))
     }
 
-    /// Route events waiting to be told to the views (`record(_:_:background:)`).
-    private var routeNotices: [ActivityRecord] = []
+    /// The most route events one preflight records (`repairServerRoutes`); more are counted in one `routeEventsOmitted`.
+    static let maxRouteEvents = 8
 
-    /// Tells the views the route events of the preflight, all at once, after it.
-    func postRouteNotices() {
-        let notices = routeNotices
-        routeNotices = []
-        for notice in notices { activity.send(notice) }
+    /// What a preflight found (`repairServerRoutes`), recorded once it has returned, in order, as every other event is
+    /// (`record`): at most `maxRouteEvents`, the note that routes went unrecorded first, then one event counting the rest.
+    /// The note's token (`RoutesNotRecordedNote`) is kept only once its event is in the activity, so a note the user was
+    /// never shown is never acknowledged.
+    func recordRouteEvents(_ id: String, _ events: [ActivityEvent.Kind], notRecordedToken: String?) {
+        let shown = events.prefix(Self.maxRouteEvents)
+        for kind in shown {
+            let event = ActivityEvent(at: clock.now(), kind)
+            let appended = (try? ActivityLog(url: store.activityURL(id)).append(event)) != nil
+            activity.send(ActivityRecord(profileID: id, event: event))
+            if kind == .routesNotRecorded, appended, let notRecordedToken {
+                RoutesNotRecordedNote.write(notRecordedToken, for: id, store: store)
+            }
+        }
+        if events.count > shown.count { record(id, .routeEventsOmitted(count: events.count - shown.count)) }
     }
 
     /// Where `p` connects: OpenVPN's first `remote` with its port and transport, FortiGate's host and port.

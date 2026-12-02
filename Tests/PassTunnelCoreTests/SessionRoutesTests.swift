@@ -306,6 +306,31 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(SessionRoutes.readBefore(runDir: other)?.launch, 4242)
     }
 
+    /// A table that cannot be read asks for another look only while the window is open; a read that fails, or returns,
+    /// after it has closed publishes the empty capture on that call.
+    func testAFailedReadPastTheWindowIsEmpty() throws {
+        for (n, (start, after)) in [(100.0, 100.0), (100.0, 100 + SessionRoutes.captureWindow + 1)].enumerated() {
+            let dir = runRoot + "/\(me)/r\(n)"
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            XCTAssertTrue(SessionRoutes.writeBefore(Self.homeTable, runDir: dir))
+            try HelperCore.writeNewFile(dir + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
+            var clock = start
+            let result = SessionRoutes.capture(
+                runDir: dir, envSeen: 100,
+                routes: {
+                    clock = after  // the read takes this long, and fails
+                    return nil
+                }, states: { nil }, clock: { clock })
+            if after == start {
+                XCTAssertEqual(result, .notYet, "the window is still open")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/" + SessionRoutes.addedName))
+            } else {
+                XCTAssertEqual(result, .captured([]), "past the window")
+                XCTAssertEqual(try String(contentsOfFile: dir + "/" + SessionRoutes.addedName, encoding: .utf8), "end\n")
+            }
+        }
+    }
+
     /// A tool killed right after its hook ran: the record comes from the files at its end, also when the routes are
     /// still there only then; a normal exit (OpenVPN removed them) records nothing.
     func testTheObservationAtTheEnd() throws {

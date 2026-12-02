@@ -530,7 +530,7 @@ enum Schema {
             "tries": int, "next_at": dateTime, "reply": string, "failure": oneOf(ConnectionFailure.Kind.allCases.map(\.rawValue)),
             "credentials_sent": bool, "server_address": string, "via_server_address": string, "confirmed_at": dateTime,
             "outcome": oneOf(["unreachable", "certificate_refused", "name_not_found"]), "service": string, "settings": array(string),
-            "gateway": string, "interface": string, "network": string
+            "gateway": string, "interface": string, "network": string, "count": int
         ], required: ["at", "event"])
 
     static let logReport = result(

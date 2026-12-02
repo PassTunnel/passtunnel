@@ -397,6 +397,16 @@
         }
       }
     },
+    "%lld more routes found before the try are not listed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denemeden önce bulunan %lld rota daha listelenmiyor"
+          }
+        }
+      }
+    },
     "%lld of %lld missing" : {
       "localizations" : {
         "tr" : {
