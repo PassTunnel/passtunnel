@@ -22,7 +22,7 @@ RUN scripts/swift-retry.sh swift build -c release --static-swift-stdlib --produc
 # digest of its multi-arch index. It follows the build image's release and is changed by hand together
 # with it: Dependabot only updates the digest (.github/dependabot.yml). The Swift runtime is linked
 # into the binary.
-FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 RUN groupadd --gid 10001 mcp \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin mcp
 COPY --from=build /out/passtunnel /usr/local/bin/passtunnel
