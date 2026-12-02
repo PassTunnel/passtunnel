@@ -488,8 +488,9 @@ a route whose state cannot be read is not listed), host routes and networks alik
 hand, every selector named: on the Mac its own key, a network entry by its mask and only a host entry by `-host`, and
 the gateway; on Linux `sudo ip -4 route del … via … dev …` (`-6` for IPv6) and `metric …` when the route has one; left
 out when no command would name exactly one route: the table holds more than one route to that destination, or on Linux
-anywhere in the table a route has several next hops, a TOS or source selector or a nexthop object, or the routing rules
-are not the kernel's defaults or cannot be read whole, and then the sentence says to check it by hand;
+a route of any table has several next hops, a TOS or source selector, a nexthop object or a forwarding attribute
+PassTunnel does not read (such as `RTA_VIA`), or the routing rules are not the kernel's defaults or cannot be read whole,
+and then the sentence says to check it by hand;
 `profiles`: for a host route, the profiles whose server has that address, by the address or what the name resolves to
 now, the names looked up only when there is such a route; empty for a network); empty when there are none, left out
 when the routing table cannot be read. An earlier session's tool that was killed or crashed usually left it: a host
@@ -498,8 +499,8 @@ to a network sends that network nowhere. Automatic removal is macOS only for now
 it captured as added by an OpenVPN launch of its own (absent right before it started the tool, present right after its
 route-up hook), only while they are known to lead nowhere (the computer is demonstrably on another network) and no
 session of that profile runs, before a try of any of the user's profiles (`network_route_removed`,
-`server_route_removed` in the activity); nothing is removed when a session ends. On Linux PassTunnel records and
-reports these routes and removes none. `diagnose` cannot tell whose a route is: its sentence says what PassTunnel does
+`server_route_removed` in the activity); nothing is removed when a session ends. On Linux PassTunnel only detects and
+reports these routes: it records none and removes none. `diagnose` cannot tell whose a route is: its sentence says what PassTunnel does
 with such a route and gives the command when there is one.
 Cisco AnyConnect and Palo Alto GlobalProtect sessions revert their own routes. A restart removes them all. A route no
 record covers (a static route you set, another product's, one an older PassTunnel or openfortivpn left) is only
