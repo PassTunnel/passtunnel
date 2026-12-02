@@ -128,7 +128,7 @@ public final class Daemon {
             core: core, tools: options.tools, dns: dns, restorer: restorer, interfaces: options.interfaces,
             reportWait: options.reportWait, stopGrace: options.stopGrace,
             pending: previous.pending, retryInterval: options.dnsRetryInterval, openConnectTiming: options.openConnectTiming,
-            routeSystem: routeSystem)
+            routeSystem: routeSystem, unconfirmed: previous.unconfirmed)
     }
 
     deinit {

@@ -51,6 +51,9 @@ enum PreviousInstance {
         var signalled: [pid_t] = []
         /// The sessions whose DNS or network is not restored yet, left in place for the daemon to try again.
         var pending: [SessionPolicy.Key] = []
+        /// The sessions whose tool is not positively gone (it could not be told apart, not be signalled, or did not
+        /// end): left in place, untouched, and protected as running (#325) until the daemon sees it gone.
+        var unconfirmed: [SessionPolicy.Key: State] = [:]
     }
 
     /// Stops the recorded tools that still run, restores what every session recorded (with `restore`: an
@@ -63,6 +66,7 @@ enum PreviousInstance {
         pidfds: Pidfds = Pidfds()
     ) -> Outcome {
         var running: [State] = []
+        var outcome = Outcome()
         for entry in entries(runRoot) where !keep.contains(entry) {
             let path = runRoot + "/" + entry
             guard let uid = uid_t(entry), String(uid) == entry, isRealDirectory(path) else { continue }
@@ -77,12 +81,12 @@ enum PreviousInstance {
                     DaemonLog.info(
                         "pid \(state.pid) of uid \(state.uid) runs \(state.executable), recorded by an earlier "
                             + "instance without its start time: not stopped, as it may be another process")
+                    outcome.unconfirmed[SessionPolicy.Key(uid: uid, profileID: id)] = state
                 case .gone:
                     continue
                 }
             }
         }
-        var outcome = Outcome()
         var signalled: [State] = []
         for state in running {
             DaemonLog.info("stopping pid \(state.pid) of uid \(state.uid), left running by an earlier instance")
@@ -94,9 +98,19 @@ enum PreviousInstance {
             DaemonLog.info("pid \(state.pid) ignored SIGTERM, killing it")
             deliver(SIGKILL, to: state, pidfds: pidfds)
         }
+        let killDeadline = Date().addingTimeInterval(1)
+        while running.contains(where: { identify($0) != .gone }), Date() < killDeadline { usleep(50_000) }
+        // Not positively gone (no pidfd, not signalled, still there): its session stays as it is.
+        for state in running where identify(state) != .gone {
+            let key = runRoot + "/\(state.uid)"
+            for id in entries(key) where readState(key + "/" + id + "/" + Supervisor.stateFileName) == state {
+                DaemonLog.info("pid \(state.pid) of uid \(state.uid) may still run: its session \(id) is left as it is")
+                outcome.unconfirmed[SessionPolicy.Key(uid: state.uid, profileID: id)] = state
+            }
+        }
         outcome.signalled = signalled.map(\.pid)
         if let restore {
-            outcome.pending = restoreSessions(runRoot: runRoot, keep: keep, restore: restore)
+            outcome.pending = restoreSessions(runRoot: runRoot, keep: keep, restore: restore, skip: Set(outcome.unconfirmed.keys))
             if let message = restore.dns.recover() { DaemonLog.info(message) }
         }
         let pending = Set(outcome.pending)
@@ -107,6 +121,7 @@ enum PreviousInstance {
                 continue
             }
             for id in entries(path) {
+                if outcome.unconfirmed[SessionPolicy.Key(uid: uid, profileID: id)] != nil { continue }
                 if pending.contains(SessionPolicy.Key(uid: uid, profileID: id)) {
                     keepOnlyRecords(in: path + "/" + id)
                 } else {
@@ -120,7 +135,9 @@ enum PreviousInstance {
 
     /// What each session directory records, restored (its tool, stopped by now, did not). Returns the
     /// sessions with something still recorded: not restored yet.
-    static func restoreSessions(runRoot: String, keep: Set<String>, restore: SessionRestore) -> [SessionPolicy.Key] {
+    static func restoreSessions(
+        runRoot: String, keep: Set<String>, restore: SessionRestore, skip: Set<SessionPolicy.Key> = []
+    ) -> [SessionPolicy.Key] {
         let core = HelperCore(runRoot: runRoot)
         var pending: [SessionPolicy.Key] = []
         for entry in entries(runRoot) where !keep.contains(entry) {
@@ -128,11 +145,11 @@ enum PreviousInstance {
             for id in entries(runRoot + "/" + entry) {
                 guard HelperCore.isValidProfileID(id), let session = try? core.openRunDir(profileID: id, uid: uid) else { continue }
                 let key = SessionPolicy.Key(uid: uid, profileID: id)
+                if skip.contains(key) { continue }  // its tool may still run
                 if !restore.restore(session, key: key, context: "left by an earlier instance") { pending.append(key) }
-                // What its session added and was not recorded yet (a tool killed right after its hook ran). Only ever
-                // records: whether its tool still runs does not matter.
-                if let routes = restore.routes,
-                    case .recorded(let added, _) = SessionRoutes.observe(runDir: session.path, uid: uid, profileID: id, runRoot: runRoot, system: routes())
+                // What its launch's capture fixed and was not recorded yet. Only ever records, never captures.
+                if restore.routes != nil,
+                    case .recorded(let added, _) = SessionRoutes.importCaptured(runDir: session.path, uid: uid, profileID: id, runRoot: runRoot)
                 {
                     for route in added { DaemonLog.info("recorded \(route.description), added by \(id) of uid \(uid) (an earlier instance)") }
                 }

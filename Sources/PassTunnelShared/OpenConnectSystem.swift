@@ -19,6 +19,9 @@ public protocol OpenConnectSystem: AnyObject {
     func attachedNetworks() -> [OpenConnectPlan.Attached]
     /// Every IPv4 and IPv6 route of the routing table; nil when it cannot be read.
     func routes() -> [KernelRoute]?
+    /// `routes`, nil also when the kernel's dump holds more than `limit` entries, counted before any filtering (#325:
+    /// a snapshot of part of a table is none).
+    func routes(limit: Int) -> [KernelRoute]?
     /// The interfaces that are tunnels whatever their name: point-to-point links, and on Linux the kernel's tunnel
     /// devices (never a route left behind goes through one).
     func tunnelInterfaces() -> Set<String>
@@ -53,6 +56,7 @@ extension OpenConnectSystem {
         return nil
     }
     public func limitReads(until deadline: Date?) {}
+    public func routes(limit: Int) -> [KernelRoute]? { routes().flatMap { $0.count <= limit ? $0 : nil } }
     public var dnsFailure: String? { nil }
 }
 
@@ -106,6 +110,9 @@ public struct KernelRoute: Equatable, Sendable {
     /// prefix (`route add -net … -netmask 255.255.255.255`, which OpenVPN's server route is); a delete names the one it
     /// means. Always false on Linux.
     public var hostEntry: Bool = false
+    /// The Mac: added by hand or by a program (`RTF_STATIC`), not made by the kernel; a scoped static route is a route of
+    /// its own, not a cache entry. Linux: false.
+    public var isStatic: Bool = false
 
     public init(
         network: IPNetwork, gateway: IPAddress? = nil, interface: String, reject: Bool = false, scoped: Bool = false, cloned: Bool = false,

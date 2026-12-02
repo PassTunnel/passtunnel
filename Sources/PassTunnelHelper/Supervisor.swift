@@ -347,27 +347,34 @@ final class Supervisor {
     static let routeObservationInterval: TimeInterval = 0.5
     static let routeObservationAttempts = 240
 
-    /// Looks for the routes `key`'s OpenVPN session added through the original gateway once its route-up hook ran
-    /// (`SessionRoutes.observe`), every `routeObservationInterval` until they are recorded, for at most
-    /// `routeObservationAttempts` tries; once more when it ends (`recordRoutes`).
-    private func observeRoutes(_ key: Key, pid: pid_t, attempt: Int) {
+    /// Captures the routes `key`'s OpenVPN launch added through the original gateway once its route-up hook ran
+    /// (`SessionRoutes.observe`: within `captureWindow` of the moment `routes.env` was first seen, `envSeen`), looking
+    /// every `routeObservationInterval`, at most `routeObservationAttempts` times.
+    private func observeRoutes(_ key: Key, pid: pid_t, attempt: Int, envSeen: TimeInterval? = nil) {
         guard attempt < Self.routeObservationAttempts else { return }
         queue.asyncAfter(deadline: .now() + Self.routeObservationInterval) { [weak self] in
             guard let self, let job = self.jobs[key], job.pid == pid else { return }
-            if !self.recordRoutes(key, runDir: job.runDir, launch: pid, outputFD: job.logFD) {
-                self.observeRoutes(key, pid: pid, attempt: attempt + 1)
-            }
+            guard SessionRoutes.readBefore(runDir: job.runDir) != nil else { return }  // no snapshot: nothing ever
+            let seen = envSeen ?? (SessionRoutes.hasEnv(runDir: job.runDir) ? SessionRoutes.bootClock() : nil)
+            guard let seen else { return self.observeRoutes(key, pid: pid, attempt: attempt + 1) }
+            let observation = SessionRoutes.observe(
+                runDir: job.runDir, uid: key.uid, profileID: key.profileID, runRoot: self.core.runRoot, system: MacOpenConnectSystem(),
+                launch: pid, envSeen: seen)
+            if !self.report(observation, key: key, outputFD: job.logFD) { self.observeRoutes(key, pid: pid, attempt: attempt + 1, envSeen: seen) }
         }
     }
 
-    /// Records what the launch `launch` in `runDir` added (`SessionRoutes.observe`: captured once, within seconds of its
-    /// hook; then only that capture): while it runs, and once more when its tool has ended, so that a capture made then
-    /// is recorded too. Nothing is removed here: a route that may still carry traffic stays, also when its session ends.
-    /// False while there is nothing to tell yet.
+    /// At a session's end, an adoption or a restart: only what the launch's capture fixed goes into the record
+    /// (`SessionRoutes.importCaptured`); nothing is captured or removed here.
+    private func importRoutes(_ key: Key, runDir: String, launch: pid_t?, outputFD: Int32?) {
+        report(
+            SessionRoutes.importCaptured(runDir: runDir, uid: key.uid, profileID: key.profileID, runRoot: core.runRoot, launch: launch),
+            key: key, outputFD: outputFD)
+    }
+
+    /// Says what was recorded; false while there is nothing to tell yet.
     @discardableResult
-    private func recordRoutes(_ key: Key, runDir: String, launch: pid_t?, outputFD: Int32?) -> Bool {
-        let observation = SessionRoutes.observe(
-            runDir: runDir, uid: key.uid, profileID: key.profileID, runRoot: core.runRoot, system: MacOpenConnectSystem(), launch: launch)
+    private func report(_ observation: SessionRoutes.Observation, key: Key, outputFD: Int32?) -> Bool {
         guard case .recorded(let routes, let refused) = observation else { return observation == .impossible }
         for route in routes {
             log.notice("recorded \(route.description, privacy: .public), added by \(key.profileID, privacy: .public) of uid \(key.uid)")
@@ -386,13 +393,13 @@ final class Supervisor {
     /// request's arrival (at most `HelperRequest.maxRouteRepairTimeout`: never longer than its client waits). A request
     /// whose time is up is answered without doing anything.
     private func removeSessionRoutes(
-        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: Bool, reply: @escaping (HelperResponse) -> Void
+        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: String?, reply: @escaping (HelperResponse) -> Void
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
         let deadline = received.addingTimeInterval(min(timeout, HelperRequest.maxRouteRepairTimeout))
         guard deadline.timeIntervalSinceNow > 0.2 else { return reply(.failure("The request waited too long.")) }
-        if acknowledged { SessionRoutes.acknowledgeNotRecorded(runRoot: core.runRoot, uid: uid) }
+        if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
         // A profile whose session runs or starts is left alone, whatever its routes look like now.
         let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
         let outcome = core.repairRecordedRoutes(
@@ -408,7 +415,7 @@ final class Supervisor {
     /// (`SessionRoutes.writeBefore`); nothing when the table cannot be read whole (then no route is ever taken for the
     /// session's).
     static func snapshotRoutes(runDir: String, launch: pid_t) {
-        SessionRoutes.writeBefore(MacOpenConnectSystem().routes(), runDir: runDir, launch: launch)
+        SessionRoutes.writeBefore(MacOpenConnectSystem().routes(limit: SessionRoutes.maxBeforeRoutes), runDir: runDir, launch: launch)
     }
 
     /// One line of a session's log (none without one). Not "PassTunnel: ", which `VPNLog.isFatal` reads as a failed start.
@@ -463,7 +470,7 @@ final class Supervisor {
                 let live = liveRunDirs(except: job.key)
                 let settled = dns.settle(job.key, runDir: job.runDir, live: live, sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
                 let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-                recordRoutes(job.key, runDir: job.runDir, launch: job.pid, outputFD: job.logFD)
+                importRoutes(job.key, runDir: job.runDir, launch: job.pid, outputFD: job.logFD)
                 OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
             }
         }
@@ -509,7 +516,7 @@ final class Supervisor {
         let settled = dns.settle(
             job.key, runDir: job.runDir, live: liveRunDirs(), sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
         let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-        recordRoutes(job.key, runDir: job.runDir, launch: job.pid, outputFD: job.logFD)
+        importRoutes(job.key, runDir: job.runDir, launch: job.pid, outputFD: job.logFD)
         if let fd = job.logFD { close(fd) }
         // The configuration, auth file and socket go; while the DNS is not back, its records stay.
         OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
@@ -764,7 +771,7 @@ final class Supervisor {
                         if let decision, decision != .adopt, let dir = try? core.openRunDir(profileID: id, uid: uid) {
                             restoreDNS(runDir: dir.path, profileID: id, uid: uid, outputFD: nil)
                             // What its session added and had not been recorded yet (a tool killed right after its hook ran).
-                            recordRoutes(Key(uid: uid, profileID: id), runDir: dir.path, launch: state?.pid, outputFD: nil)
+                            importRoutes(Key(uid: uid, profileID: id), runDir: dir.path, launch: state?.pid, outputFD: nil)
                         }
                         // openconnect's network, also of a session a previous helper could not restore.
                         if HelperCore.isValidProfileID(id), Self.isRealDirectory(path + "/" + id),
@@ -791,7 +798,8 @@ final class Supervisor {
                         Job(
                             profileID: id, ownerUID: uid, pid: state.pid, executable: state.executable,
                             runDir: dir.path, isChild: false, sessionDir: dir, mgmtSocket: socket, logFD: nil))
-                    // Its routes, if they were not recorded yet (`recordRoutes` does nothing without a snapshot).
+                    // Its capture, if it is not made yet (within its window only); else what it fixed.
+                    importRoutes(Key(uid: uid, profileID: id), runDir: dir.path, launch: state.pid, outputFD: nil)
                     observeRoutes(Key(uid: uid, profileID: id), pid: state.pid, attempt: 0)
                     if Self.isOpenConnect(state.executable) {
                         superviseOpenConnect(Key(uid: uid, profileID: id), pid: state.pid, since: Date())

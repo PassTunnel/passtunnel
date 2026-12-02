@@ -21,7 +21,7 @@ extension HelperCore {
 
     /// The reply to `removeSessionRoutes`: what `outcome` removed and kept, at most `maxReplyRoutes` of each (the
     /// rest counted), and the records' note (`SessionRoutes.notRecorded`).
-    public static func repairResponse(_ outcome: RepairOutcome, notRecorded: Bool) -> HelperResponse {
+    public static func repairResponse(_ outcome: RepairOutcome, notRecorded: String?) -> HelperResponse {
         var response = HelperResponse.success()
         let removed = outcome.removed.map(\.route.serverRoute)
         let kept = outcome.kept.map { KeptRoute(route: $0.route.serverRoute, reason: $0.reason) }
@@ -29,7 +29,7 @@ extension HelperCore {
         if !kept.isEmpty { response.keptRoutes = Array(kept.prefix(maxReplyRoutes)) }
         let omitted = max(0, removed.count - maxReplyRoutes) + max(0, kept.count - maxReplyRoutes)
         if omitted > 0 { response.routesOmitted = omitted }
-        if notRecorded { response.routesNotRecorded = true }
+        response.routesNotRecorded = notRecorded
         return response
     }
 
@@ -41,13 +41,17 @@ extension HelperCore {
         case kept(String, detail: String? = nil)
     }
 
-    /// Removes exactly `route` before `deadline`: reads the table right before (no longer than the deadline); if no
-    /// entry of that destination is `route` (gateway, interface, kind of entry, metric), the record has no route any more
-    /// (`gone`: another route took its place, or it went); with any competitor of that destination
-    /// (`ServerRoutes.competitors`: a reject, source- or TOS-specific route counts) it is ambiguous and kept; asks
-    /// `allowed` about the entry and that table (nil: go on), which reads what it needs anew; checks the deadline again
-    /// right before the command (`ServerRoutes.removal`, at most the time left); and reads the table again: removed only
-    /// once no entry of that identity is left.
+    /// The time a removal keeps for reading the table again after its command.
+    static let verificationReserve: TimeInterval = 0.5
+
+    /// Removes exactly `route` before `deadline`, every kernel read within it: reads the table; if no entry of that
+    /// destination is `route` (gateway, interface, kind of entry, metric), the record has no route any more (`gone`:
+    /// another route took its place, or it went); with any competitor of that destination (`ServerRoutes.competitors`)
+    /// it is ambiguous and kept; asks `allowed` about the entry and that table (nil: go on), which reads what it needs
+    /// anew; then, as the last step before the command, reads the table once more and asks the same of it: the same
+    /// single entry, no competitor, `allowed` again (any disagreement keeps the route); starts the command
+    /// (`ServerRoutes.removal`) only with time left for it and for reading the table again afterwards
+    /// (`verificationReserve`); and removed only once that reading holds no entry of that identity.
     static func removeExactly(
         _ route: SessionRoutes.Route, system: OpenConnectSystem, deadline: Date, allowed: (KernelRoute, [KernelRoute]) -> String?
     ) -> Removal {
@@ -55,16 +59,20 @@ extension HelperCore {
         guard deadline.timeIntervalSinceNow > floor else { return .kept(KeptRoute.Reason.outOfTime) }
         system.limitReads(until: deadline)
         defer { system.limitReads(until: nil) }
-        guard let table = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
-        let same = ServerRoutes.competitors(of: route.network, in: table)
-        guard let entry = same.first(where: route.matches) else { return .gone }
-        guard same.count == 1 else { return .kept(KeptRoute.Reason.ambiguous) }
-        if let reason = allowed(entry, table) { return .kept(reason) }
+        func check() -> Removal? {
+            guard let table = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
+            let same = ServerRoutes.competitors(of: route.network, in: table)
+            guard let entry = same.first(where: route.matches) else { return .gone }
+            guard same.count == 1 else { return .kept(KeptRoute.Reason.ambiguous) }
+            return allowed(entry, table).map { .kept($0) }
+        }
+        if let result = check() { return result }
+        // The final preflight: what the first reading allowed must still hold now.
+        if let result = check() { return result == .gone ? .kept(KeptRoute.Reason.notDead) : result }
         guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
-        guard deadline.timeIntervalSinceNow > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-        let result = system.run(command, timeout: min(3, deadline.timeIntervalSinceNow))
-        // The check afterwards gets a moment of its own: whatever it finds, the delete has happened or not.
-        system.limitReads(until: max(deadline, Date().addingTimeInterval(0.5)))
+        let left = deadline.timeIntervalSinceNow - verificationReserve
+        guard left > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+        let result = system.run(command, timeout: min(3, left))
         guard let after = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
         guard after.contains(where: route.matches) else { return .removed }
         return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
@@ -87,6 +95,11 @@ extension HelperCore {
             let ledger = SessionRoutes.ledger(runRoot: runRoot, uid: uid, profileID: profile)
             if skipped.contains(profile) {
                 outcome.kept += ledger.map { (profile, $0, KeptRoute.Reason.sessionRunning, nil) }
+                continue
+            }
+            // Out of time: no more work is started; what is left stays as it is.
+            if deadline.timeIntervalSinceNow <= 0.2 {
+                outcome.kept += ledger.map { (profile, $0, KeptRoute.Reason.outOfTime, nil) }
                 continue
             }
             var keep: [SessionRoutes.Route] = []

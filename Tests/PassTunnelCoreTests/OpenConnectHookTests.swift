@@ -38,7 +38,14 @@ final class FakeOpenConnectSystem: OpenConnectSystem {
     }
     func interfaceAddresses(_ name: String) -> [IPAddress] { addresses[name] ?? [] }
     func attachedNetworks() -> [OpenConnectPlan.Attached] { attached }
-    func routes() -> [KernelRoute]? { routesReadable ? table : nil }
+    /// Runs before every reading of the table (it may change it).
+    var readHook: () -> Void = {}
+    /// Runs after every command.
+    var after: () -> Void = {}
+    func routes() -> [KernelRoute]? {
+        readHook()
+        return routesReadable ? table : nil
+    }
     /// What `tunnelInterfaces` reports.
     var pointToPoint: Set<String> = []
     func tunnelInterfaces() -> Set<String> { pointToPoint }
@@ -51,6 +58,7 @@ final class FakeOpenConnectSystem: OpenConnectSystem {
 
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
         before(command)
+        defer { after() }
         log.append(command.line)
         timeouts.append(timeout)
         if let result = failing(command) { return result }
@@ -1508,14 +1516,22 @@ final class OpenConnectHookTests: XCTestCase {
         XCTAssertEqual(
             routes,
             [
-                KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "lo0"),
+                {  // `RTF_STATIC`
+                    var route = KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "lo0")
+                    route.isStatic = true
+                    return route
+                }(),
                 {  // a host entry (`RTF_HOST`), another key than a network entry of /32
                     var clone = KernelRoute(network: IPNetwork("192.0.2.10/32")!, gateway: IPAddress("198.51.100.1"), interface: "lo0", cloned: true)
                     clone.hostEntry = true
                     return clone
                 }(),
                 KernelRoute(network: IPNetwork("192.168.1.0/24")!, interface: "lo0"),
-                KernelRoute(network: IPNetwork("::/1")!, gateway: IPAddress("::1"), interface: "lo0", reject: true),
+                {
+                    var route = KernelRoute(network: IPNetwork("::/1")!, gateway: IPAddress("::1"), interface: "lo0", reject: true)
+                    route.isStatic = true
+                    return route
+                }(),
                 KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "lo0", scoped: true)
             ])
         // A truncated or malformed buffer is no reading at all (#325), and it does not trap.

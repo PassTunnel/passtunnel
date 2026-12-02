@@ -240,8 +240,9 @@ public enum HelperRequest: Codable, Equatable {
     /// Protocol 6 (#325): before a try of the profile, remove the routes of the caller's records (the profile's first,
     /// then the user's other profiles') that lead nowhere now (`HelperCore.repairRecordedRoutes`), within `timeout`
     /// seconds of its arrival (`timeout_ms`; at most `maxRouteRepairTimeout`).
-    /// `acknowledged`: the client recorded an earlier reply's `routesNotRecorded`, which then goes.
-    case removeSessionRoutes(profileID: String, timeout: TimeInterval, acknowledged: Bool = false)
+    /// `acknowledged`: the token of an earlier reply's `routesNotRecorded` the client recorded, which then goes (a
+    /// newer note stays).
+    case removeSessionRoutes(profileID: String, timeout: TimeInterval, acknowledged: String? = nil)
 
     /// The longest a `removeSessionRoutes` may take on the helper's side, whatever its `timeout` says.
     public static let maxRouteRepairTimeout: TimeInterval = 4
@@ -271,7 +272,7 @@ public enum HelperRequest: Codable, Equatable {
             self = .removeSessionRoutes(
                 profileID: try s.decode(String.self, forKey: .profileID),
                 timeout: min(Self.maxRouteRepairTimeout, Double(max(0, milliseconds)) / 1000),
-                acknowledged: try s.decodeIfPresent(Bool.self, forKey: .acknowledged) ?? false)
+                acknowledged: try s.decodeIfPresent(String.self, forKey: .acknowledged))
         }
     }
 
@@ -299,7 +300,7 @@ public enum HelperRequest: Codable, Equatable {
             var s = encoder.container(keyedBy: RouteKeys.self)
             try s.encode(id, forKey: .profileID)
             try s.encode(Int((max(0, timeout) * 1000).rounded(.down)), forKey: .timeoutMs)
-            if acknowledged { try s.encode(true, forKey: .acknowledged) }
+            try s.encodeIfPresent(acknowledged, forKey: .acknowledged)
         }
     }
 
@@ -364,8 +365,8 @@ public struct HelperResponse: Codable, Equatable {
     /// `removeSessionRoutes`: the routes of the records that are still there, each with why; absent when none is.
     public var keptRoutes: [KeptRoute]?
     /// `removeSessionRoutes`: routes a session added went unrecorded, as the records were full (`SessionRoutes.record`):
-    /// those are never removed automatically. Said in every reply until a request acknowledges it.
-    public var routesNotRecorded: Bool?
+    /// those are never removed automatically. The note's token, in every reply until a request acknowledges it.
+    public var routesNotRecorded: String?
     /// `removeSessionRoutes`: how many routes the reply leaves out of `removedRoutes` and `keptRoutes`, beyond
     /// `HelperCore.maxReplyRoutes` each.
     public var routesOmitted: Int?

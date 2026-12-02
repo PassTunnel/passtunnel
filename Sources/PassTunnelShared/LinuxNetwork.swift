@@ -141,16 +141,20 @@ public enum LinuxNetwork {
     }
 
     /// The routes of every table (`Netlink.dump`), the main table's as `KernelRoute.linux` gives them; nil when
-    /// the dump fails or holds more than `maxRoutes` messages (an incomplete reading is none).
-    public static func kernelRoutes(deadline: Date? = nil) -> [KernelRoute]? {
+    /// the dump fails, holds more than `limit` route messages (counted before any filtering: an incomplete reading is
+    /// none), or a message or a main-table route in it cannot be read (`KernelRoute.isMalformed`).
+    public static func kernelRoutes(deadline: Date? = nil, limit: Int = maxRoutes) -> [KernelRoute]? {
         var routes: [Netlink.Route] = []
         var count = 0
+        var malformed = false
         let read = Netlink.dump(Netlink.getRoute, deadline: deadline) { type, body in
             guard type == Netlink.newRoute else { return }
             count += 1
-            if count <= maxRoutes, let route = Netlink.Route(body) { routes.append(route) }
+            guard count <= limit else { return }
+            if body.count < 12 { malformed = true }
+            if let route = Netlink.Route(body) { routes.append(route) }
         }
-        guard read, count <= maxRoutes else { return nil }
+        guard read, count <= limit, !malformed, !routes.contains(where: KernelRoute.isMalformed) else { return nil }
         return KernelRoute.linux(routes) { index in
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             return if_indextoname(UInt32(bitPattern: index), &name) != nil ? String(cString: name) : nil

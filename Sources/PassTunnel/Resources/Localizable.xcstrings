@@ -1023,6 +1023,16 @@
         }
       }
     },
+    "PassTunnel’s helper did not say what it did with it" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel yardımcısı bu rotayla ne yaptığını söylemedi"
+          }
+        }
+      }
+    },
     "PassTunnel’s record has it, but whether it leads nowhere could not be established" : {
       "localizations" : {
         "tr" : {

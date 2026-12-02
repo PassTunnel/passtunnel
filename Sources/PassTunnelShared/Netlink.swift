@@ -162,6 +162,20 @@ public enum Netlink {
         public var isTunnel: Bool { kind.map(Netlink.tunnelKinds.contains) ?? false }
     }
 
+    /// The status of an `NLMSG_DONE` message in `buf` (0: the dump completed); nil without one.
+    public static func doneStatus(_ buf: [UInt8]) -> Int32? {
+        var offset = 0
+        while offset + headerSize <= buf.count {
+            let length = Int(u32(buf, offset))
+            guard length >= headerSize, offset + length <= buf.count else { return nil }
+            if u16(buf, offset + 4) == done {
+                return length >= headerSize + 4 ? Int32(bitPattern: u32(buf, offset + headerSize)) : 0
+            }
+            offset += align(length)
+        }
+        return nil
+    }
+
     /// `NLM_F_DUMP_INTR`: the kernel's tables changed during the dump, which is then incomplete.
     public static let dumpInterrupted: UInt16 = 0x10
 
@@ -369,16 +383,20 @@ extension Netlink {
 
     /// Sends one dump request (`type`, every family) to the kernel on a new socket and hands each
     /// message of the reply to `each`, until the dump ends. False when the socket fails, the kernel
-    /// answers with an error, a datagram is not whole messages or is marked interrupted (`isWhole`), or the kernel
-    /// says nothing for 2 s or past `deadline`. Needs no privileges.
+    /// answers with an error or ends with a failed `NLMSG_DONE` (`doneStatus`), a datagram was cut short
+    /// (`MSG_TRUNC`), is not whole messages or is marked interrupted (`isWhole`), or the kernel says nothing for 2 s
+    /// or past `deadline` (each wait is the time left). Needs no privileges.
     public static func dump(_ type: UInt16, deadline: Date? = nil, each: (UInt16, ArraySlice<UInt8>) -> Void) -> Bool {
-        let wait = min(2, deadline.map { $0.timeIntervalSinceNow } ?? 2)
-        guard wait > 0.01 else { return false }
+        func setWait(_ fd: Int32) -> Bool {
+            let wait = min(2, deadline.map { $0.timeIntervalSinceNow } ?? 2)
+            guard wait > 0.01 else { return false }
+            var timeout = timeval(tv_sec: Int(wait), tv_usec: Int((wait - wait.rounded(.down)) * 1_000_000))
+            return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0
+        }
         let fd = socket(afNetlink, Int32(SOCK_RAW.rawValue) | Int32(SOCK_CLOEXEC.rawValue), routeProtocol)
         guard fd >= 0 else { return false }
         defer { _ = Glibc.close(fd) }
-        var timeout = timeval(tv_sec: Int(wait), tv_usec: Int((wait - wait.rounded(.down)) * 1_000_000))
-        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        guard setWait(fd) else { return false }
         // nlmsghdr (length, type, flags, sequence, port 0: the kernel), then a zeroed rtmsg / fib_rule_hdr
         // (12 bytes) or ifinfomsg (16): AF_UNSPEC, every family. Unaddressed, it goes to the kernel.
         let sequence: UInt32 = 1
@@ -393,11 +411,14 @@ extension Netlink {
         guard Glibc.send(fd, request, request.count, 0) == request.count else { return false }
         var buffer = [UInt8](repeating: 0, count: 64 << 10)
         while true {
-            let n = recv(fd, &buffer, buffer.count, 0)
+            guard setWait(fd) else { return false }
+            // MSG_TRUNC: the datagram's real length, also when it was longer than the buffer.
+            let n = recv(fd, &buffer, buffer.count, Int32(MSG_TRUNC))
             if n < 0, errno == EINTR { continue }
-            guard n > 0 else { return false }
+            guard n > 0, n <= buffer.count else { return false }
             let chunk = Array(buffer[0..<n])
             if let failure = firstError(chunk), failure != 0 { return false }
+            if let status = doneStatus(chunk), status != 0 { return false }
             guard isWhole(chunk) else { return false }
             if let deadline, deadline.timeIntervalSinceNow <= 0 { return false }
             let (messages, finished) = Netlink.messages(chunk)
@@ -431,6 +452,18 @@ extension KernelRoute {
     /// never a default gateway, a route in the way, nor one the hook made. Linux has no scoped or cloned routes in
     /// the main table (cached ones are left out of the dump), and a route whose destination has host bits set is
     /// left out, as the Mac's reader does.
+    /// A main-table route `linux` would have to leave out: a destination or a next hop's gateway of the wrong size, or
+    /// a destination with host bits set. A reading with one is no reading of the table.
+    public static func isMalformed(_ route: Netlink.Route) -> Bool {
+        guard route.table == Netlink.mainTable else { return false }
+        let size = route.family == Netlink.inet ? 4 : 16
+        guard route.destination.isEmpty || route.destination.count == size,
+            let destination = IPAddress(bytes: route.destination.isEmpty ? [UInt8](repeating: 0, count: size) : route.destination),
+            let network = IPNetwork(address: destination, prefixLength: route.prefixLength), network.address == destination
+        else { return true }
+        return route.nextHops.contains { !$0.gateway.isEmpty && $0.gateway.count != size }
+    }
+
     public static func linux(_ routes: [Netlink.Route], name: (Int32) -> String?) -> [KernelRoute] {
         var out: [(priority: UInt32, route: KernelRoute)] = []
         for route in routes where route.table == Netlink.mainTable {

@@ -27,6 +27,16 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// 255.255.255.255 192.168.1.1`, Linux `sudo ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev eth0 metric 100`);
     /// nil when no command names exactly that route (the table holds more than one to that destination).
     public var command: String?
+    /// The route as it was read, with its kind of entry and metric (never in JSON): what a failure matches the table
+    /// with again.
+    public private(set) var fullRoute: ServerRoute?
+
+    enum CodingKeys: String, CodingKey { case address, prefixLength, gateway, interface, profiles, notRemoved, command }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.address == b.address && a.prefixLength == b.prefixLength && a.gateway == b.gateway && a.interface == b.interface
+            && a.profiles == b.profiles && a.notRemoved == b.notRemoved && a.command == b.command
+    }
 
     public init(_ route: ServerRoute, profiles: [String]? = nil, notRemoved: String? = nil) {
         address = route.address
@@ -35,6 +45,7 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         interface = route.interface
         self.profiles = profiles
         self.notRemoved = notRemoved
+        fullRoute = route
         command = Self.command(route)
     }
 
@@ -61,7 +72,15 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// on Linux, within `timeout` seconds); nil when the routing table cannot be read whole, empty when there is none.
     public static func current(timeout: TimeInterval) -> [ServerRoute]? {
         #if os(macOS)
-        return ServerRoutes.dead(on: MacOpenConnectSystem())
+        // Off the caller, which waits at most `timeout`: a reading that takes longer is none.
+        let result = Box<[ServerRoute]?>()
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            result.value = ServerRoutes.dead(on: MacOpenConnectSystem())
+            done.signal()
+        }
+        guard timeout > 0, done.wait(timeout: .now() + timeout) == .success else { return nil }
+        return result.value ?? nil
         #elseif os(Linux)
         let deadline = Date().addingTimeInterval(timeout)
         guard let routes = LinuxNetwork.kernelRoutes(deadline: deadline) else { return nil }
@@ -196,5 +215,15 @@ enum ServerHosts {
             addresses.formUnion(await resolve(name, min(maxLookup, left)))
         }
         return routes.filter { IPAddress($0.address).map(addresses.contains) ?? false }
+    }
+}
+
+/// A value one thread hands another, behind a lock.
+final class Box<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Value?
+    var value: Value? {
+        get { lock.lock(); defer { lock.unlock() }; return _value }
+        set { lock.lock(); _value = newValue; lock.unlock() }
     }
 }

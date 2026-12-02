@@ -68,8 +68,8 @@ public struct ActivityEvent: Equatable, Sendable {
         /// around its tunnel and left, which the helper had recorded, was removed: it led nowhere now.
         case networkRouteRemoved(network: String, gateway: String, interface: String)
         /// Before a try: routes sessions added went unrecorded, as the helper's records were full; they are never removed
-        /// automatically.
-        case routesNotRecorded
+        /// automatically. `token`: the helper's note, which the next request acknowledges.
+        case routesNotRecorded(token: String?)
     }
 
     /// Why a connect waits for the next TOTP window.
@@ -417,7 +417,7 @@ extension ActivityEvent: Codable {
             password, code, secondsLeft = "seconds_left", format, address, willReconnect = "will_reconnect",
             attempt, of, tries, nextAt = "next_at", reply, failure, credentialsSent = "credentials_sent",
             serverAddress = "server_address", viaServerAddress = "via_server_address", confirmedAt = "confirmed_at",
-            outcome, service, settings, gateway, interface, network
+            outcome, service, settings, gateway, interface, network, token
     }
 
     public init(from decoder: Decoder) throws {
@@ -469,7 +469,7 @@ extension ActivityEvent: Codable {
                     outcome: try c.decode(KnownAddressTry.Outcome.self, forKey: .outcome),
                     reason: try c.decodeIfPresent(String.self, forKey: .reason) ?? ""))
         case "stopped_by_user": kind = .stoppedByUser
-        case "routes_not_recorded": kind = .routesNotRecorded
+        case "routes_not_recorded": kind = .routesNotRecorded(token: try c.decodeIfPresent(String.self, forKey: .token))
         case "disconnected_by_user": kind = .disconnectedByUser
         case "dns_restored":
             kind = .dnsRestored(service: try c.decode(String.self, forKey: .service), settings: try c.decode([String].self, forKey: .settings))
@@ -556,8 +556,10 @@ extension ActivityEvent: Codable {
             try c.encode(gateway, forKey: .gateway)
             try c.encode(interface, forKey: .interface)
             try c.encodeIfPresent(reason, forKey: .reason)
-        case .authAccepted, .stoppedByUser, .disconnectedByUser, .routesNotRecorded:
+        case .authAccepted, .stoppedByUser, .disconnectedByUser:
             break
+        case let .routesNotRecorded(token):
+            try c.encodeIfPresent(token, forKey: .token)
         }
     }
 }

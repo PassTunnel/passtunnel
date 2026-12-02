@@ -11,7 +11,8 @@ import XCTest
 extension DNSHookTests {
     static let routeEnv = [
         "dev": "tun0", "script_type": "route-up", "route_net_gateway": "198.51.100.1", "route_network_1": "10.1.0.0",
-        "route_netmask_1": "255.255.0.0", "route_gateway_1": "198.51.100.1", "trusted_ip": "203.0.113.10", "route_redirect_gateway_ipv4": "1", "PATH": "/x"
+        "route_netmask_1": "255.255.0.0", "route_gateway_1": "198.51.100.1", "trusted_ip": "203.0.113.10", "route_redirect_gateway_ipv4": "1",
+        "PATH": "/x"
     ]
 
     /// OpenVPN 2.7's `--route-up "<hook> routes"`: only the record, no DNS.
@@ -48,8 +49,26 @@ extension DNSHookTests {
         options.routes = { [gateway, added] }
         XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: options, recordOnly: true), 0)
         XCTAssertEqual(
-            SessionRoutes.capture(runDir: session.path, routes: { nil }, states: { nil }),
+            SessionRoutes.imported(runDir: session.path),
             .captured([SessionRoutes.Route(network: added.network, gateway: added.gateway!, interface: "eth0")]))
+    }
+
+    /// The hook fails closed: a table it cannot read captures nothing (the daemon does it within the window), and a
+    /// hook that is not the session's tool's writes nothing at all.
+    func testTheHookFailsClosed() throws {
+        let session = try hookSession()
+        let gateway = KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
+        XCTAssertTrue(SessionRoutes.writeBefore([gateway], runDir: session.path))
+        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: options(in: session.path), recordOnly: true), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.addedName), "no reading, no capture")
+        unlink(session.path + "/" + SessionRoutes.envName)
+        var stranger = options(in: session.path)
+        stranger.parent = { 1 }
+        stranger.routes = { [gateway] }
+        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: stranger, recordOnly: true), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.addedName))
     }
 
     func testTheHooksArgument() {
@@ -95,7 +114,7 @@ extension OpenConnectDaemonTests {
         XCTAssertTrue(started.ok, started.error ?? "")
         XCTAssertEqual(
             try String(contentsOfFile: runDir + "/" + SessionRoutes.beforeName, encoding: .utf8),
-            "gateway 198.51.100.1 eth0\n10.20.0.0/16 198.51.100.1 eth0\n", "the snapshot: the default gateway, then the routes through one")
+            "gateway 198.51.100.1 eth0\n10.20.0.0/16 198.51.100.1 eth0\nend\n", "the snapshot: the default gateway, then the routes through one")
         system.table += [Self.excluded, Self.serverRoute]
         try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
         let recorded = [Self.route(Self.excluded), Self.route(Self.serverRoute)]
@@ -169,12 +188,32 @@ extension OpenConnectDaemonTests {
         XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: session.path))
         try HelperCore.writeNewFile(session.path + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
         system.table += [Self.serverRoute]
-        let fixed = SessionRoutes.capture(runDir: session.path, routes: { self.system.table }, states: { nil })
+        let fixed = SessionRoutes.capture(
+            runDir: session.path, envSeen: SessionRoutes.bootClock(), routes: { self.system.table }, states: { nil })
         XCTAssertEqual(fixed, .captured([Self.route(Self.serverRoute)]))
         system.table += [Self.excluded]  // appears after the capture
         _ = try makeRoutesDaemon()
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [route])
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.route(Self.serverRoute)])
+    }
+
+    /// Over the socket: a request touches only the caller's own records; the note that routes went unrecorded is in
+    /// every reply, with its token, until a request acknowledges that token.
+    func testTheRequestOverTheSocket() throws {
+        let daemon = try makeRoutesDaemon()
+        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "acme")
+        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me + 1, profileID: "acme")
+        system.table.append(Self.excluded)
+        moveElsewhere()
+        SessionRoutes.markNotRecorded(runRoot: runRoot, uid: me)
+        let token = try XCTUnwrap(SessionRoutes.notRecorded(runRoot: runRoot, uid: me))
+        let first = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
+        XCTAssertEqual(first.removedRoutes?.count, 1)
+        XCTAssertEqual(first.routesNotRecorded, token)
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me + 1, profileID: "acme"), [Self.route(Self.excluded)], "another user's")
+        XCTAssertEqual(try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3)).routesNotRecorded, token)
+        let acknowledged = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3, acknowledged: token))
+        XCTAssertNil(acknowledged.routesNotRecorded)
     }
 
     /// A profile whose session runs is left alone by a request of another profile's.

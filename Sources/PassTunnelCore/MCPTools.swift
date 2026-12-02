@@ -461,7 +461,7 @@ enum Schema {
                 ),
                 "server_route_left_behind": described(
                     serverRouteLeftBehind(profiles: false),
-                    "For unreachable or failed with nothing sent, or host_not_found whose last known address was tried, when the connection to that very address failed on \(MCPWording.theMachine) itself (\"Can't assign requested address\"): a host route to it through a router of a network \(MCPWording.theMachine) is no longer on, which the helper did not remove (not_removed says why). Tell the user: command, when present, removes it, and so does a restart."
+                    "OpenVPN profiles only. For unreachable or failed with nothing sent, or host_not_found whose last known address was tried, when the connection to that very address failed on \(MCPWording.theMachine) itself (\"Can't assign requested address\"): a host route to it through a router of a network \(MCPWording.theMachine) is no longer on, which the helper did not remove (not_removed says why). Tell the user: command, when present, removes it, and so does a restart."
                 ),
                 "dns_left_behind": described(
                     dnsLeftBehind,

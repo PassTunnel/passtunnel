@@ -193,9 +193,12 @@ final class SecretStoreTests: CoreTestCase {
 
         let noDaemon = UnixSocketHelperClient(socketPath: "/nonexistent/passtunnel/daemon.sock", expectedBuild: nil)
         let manager = ConnectionManager(store: store, helper: noDaemon, routes: { [] }).withoutTheMachinesRoutes()
-        let automation = AutomationService(store: store, manager: manager)
+        // No installed daemon is asked and no table of this computer read: a fixed helper and network.
+        let automation = AutomationService(
+            store: store, manager: manager, helperInspector: FixedHelperInspector(),
+            network: { NetworkStatus(online: true, interface: .ethernet) }, tools: { _ in nil })
         let report = await automation.diagnose()
-        XCTAssertNotNil(report.network?.online, "the routes and links were read")
+        XCTAssertEqual(report.network?.online, true)
         XCTAssertEqual(report.secretStore?.name, "file")
         XCTAssertEqual(report.secretStore?.available, false)
         XCTAssertEqual(report.secretStore?.chosenBy, "environment")

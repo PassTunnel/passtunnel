@@ -63,6 +63,9 @@ public struct ServerRoute: Codable, Equatable, Hashable, Sendable {
     /// The destination, gateway and interface: the same route whatever else a report or reply carries.
     public var place: String { "\(address)/\(prefixLength) \(gateway) \(interface)" }
 
+    /// The route's full identity: `place`, its kind of entry and its metric, as a delete names it.
+    public var identity: String { place + (hostEntry ? " host" : "") + (metric.map { " metric=\($0)" } ?? "") }
+
     /// The route as `SessionRoutes` keeps it; nil when a part is not one, or it is no route the records take.
     public var sessionRoute: SessionRoutes.Route? {
         guard let address = IPAddress(address), let gateway = IPAddress(gateway),
@@ -149,8 +152,10 @@ public enum ServerRoutes {
             !state.networks.contains(where: { $0.prefixLength == $0.family.bits }),
             !state.networks.contains(where: { $0.contains(route.gateway) })
         else { return false }
+        // A route to the interface itself that covers the gateway, a device-only `default dev eth0` (any scope) or
+        // the Mac's link default included: every gateway it covers is reachable there.
         let onLink = table.contains { other in
-            other.gateway == nil && !other.reject && other.interface == route.interface && other.network.prefixLength > 0
+            other.gateway == nil && !other.reject && other.interface == route.interface && other.network.family == family
                 && other.network.contains(route.gateway)
         }
         if onLink { return false }
@@ -168,9 +173,10 @@ public enum ServerRoutes {
     }
 
     /// The entries of `table` a route to `network` has to be told apart from: every one of that destination but the
-    /// Mac's clones and scoped cache entries (a reject, a source- or TOS-specific route counts).
+    /// Mac's clones and scoped cache entries (a reject, a source- or TOS-specific route, a static route scoped to an
+    /// interface counts).
     public static func competitors(of network: IPNetwork, in table: [KernelRoute]) -> [KernelRoute] {
-        table.filter { $0.network == network && !$0.cloned && !$0.scoped }
+        table.filter { $0.network == network && !$0.cloned && !($0.scoped && !$0.isStatic) }
     }
 
     /// Every route of `routes` known to lead nowhere (`isDead`) among those the records take (`SessionRoutes.candidates`),

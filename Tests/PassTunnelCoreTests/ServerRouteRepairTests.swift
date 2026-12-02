@@ -48,13 +48,16 @@ extension ConnectionManagerTests {
     }
 
     /// The helper removes `routes` (from `table`) and keeps `kept`.
-    func reply(removing routes: [ServerRoute], from table: Table? = nil, kept: [KeptRoute] = [], notRecorded: Bool = false) {
+    func reply(
+        removing routes: [ServerRoute], from table: Table? = nil, kept: [KeptRoute] = [], notRecorded: String? = nil, omitted: Int? = nil
+    ) {
         helper.removeSessionRoutesReply = { _ in
             table?.routes.removeAll { routes.contains($0) }
             var response = HelperResponse.success()
             if !routes.isEmpty { response.removedRoutes = routes }
             if !kept.isEmpty { response.keptRoutes = kept }
-            if notRecorded { response.routesNotRecorded = true }
+            response.routesNotRecorded = notRecorded
+            response.routesOmitted = omitted
             return response
         }
     }
@@ -200,6 +203,48 @@ extension ConnectionManagerTests {
                     address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "PassTunnel’s helper did not answer in time")))
     }
 
+    /// A reply that leaves routes out says nothing of those: a route it does not name is "not said", not "no record".
+    /// Without time to read the table again, what the helper said it removed is not reported as left.
+    func testOmittedAndRemovedRoutesAreToldAsSuch() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, table) = managerWithLeftRoute()
+        reply(removing: [], omitted: 3)
+        let left = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(left, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "PassTunnel’s helper did not say what it did with it")])
+        var now: TimeInterval = 0
+        m.routeRepairClock = { now }
+        helper.removeSessionRoutesReply = { _ in
+            now += ConnectionManager.routeRepairBudget  // the helper took the whole budget
+            var response = HelperResponse.success()
+            response.removedRoutes = [Self.leftRoute]
+            return response
+        }
+        table.routes = [Self.leftRoute]
+        let afterRemoval = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(afterRemoval, [], "removed, so not left")
+    }
+
+    /// A failure names a route only as the table holds it then, by its full identity: a replacement with another metric
+    /// or kind of entry is not the route the helper spoke of.
+    func testTheFailureMatchesTheFullIdentity() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        helper.startLog = Self.localLog
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        let (m, _, table) = managerWithLeftRoute(timing: timing)
+        // Replaced after the repair read it (while the names are looked up), before the failure.
+        m.resolveServerName = { _, _ in
+            var replaced = Self.leftRoute
+            replaced.hostEntry = true
+            table.routes = [replaced]
+            return [IPAddress("203.0.113.10")!]
+        }
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        XCTAssertNil(m.failures[p.id]?.serverRouteLeftBehind)
+        XCTAssertTrue(m.failures[p.id]?.isLocal == true)
+    }
+
     /// A helper that does not answer: the route to the server is still reported, and the connect is still tried.
     func testAHelperErrorIsRecordedAndTheTryGoesOn() async throws {
         let p = try makeOpenVPN()
@@ -232,7 +277,7 @@ extension ConnectionManagerTests {
         let p = try makeOpenVPN()
         let network = ServerRoute(address: "10.1.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16)
         let (m, lookups, table) = managerWithLeftRoute([Self.leftRoute, network])
-        reply(removing: [network, Self.leftRoute], from: table, notRecorded: true)
+        reply(removing: [network, Self.leftRoute], from: table, notRecorded: "a1")
         let left = await m.repairServerRoutes(try store.get(p.id))
         XCTAssertEqual(left, [])
         XCTAssertEqual(lookups(), [], "nothing left to tie to the profile")
@@ -241,16 +286,22 @@ extension ConnectionManagerTests {
             m.activity(p.id).map(\.kind),
             [
                 .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
-                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
+                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded(token: "a1")
             ])
-        // Said once in the activity; the next request acknowledges it (the helper's note then goes), and only that one.
-        reply(removing: [])
+        // Said once in the activity, also by another process (a new manager reads the same activity): the next
+        // requests acknowledge that note; a newer one is said again.
+        reply(removing: [], notRecorded: "a1")
         table.routes = [network]
-        _ = await m.repairServerRoutes(try store.get(p.id))
-        _ = await m.repairServerRoutes(try store.get(p.id))
-        let acknowledgements = helper.requests.compactMap { if case .removeSessionRoutes(_, _, let ack) = $0 { return ack } else { return nil } }
-        XCTAssertEqual(acknowledgements, [false, true, false])
-        XCTAssertEqual(m.activity(p.id).filter { $0.kind == .routesNotRecorded }.count, 1)
+        let (other, _, otherTable) = managerWithLeftRoute([network])
+        _ = await other.repairServerRoutes(try store.get(p.id))
+        reply(removing: [], notRecorded: "b2")
+        otherTable.routes = [network]
+        _ = await other.repairServerRoutes(try store.get(p.id))
+        let acknowledgements = helper.requests.compactMap { if case .removeSessionRoutes(_, _, let ack) = $0 { return ack ?? "-" } else { return nil } }
+        XCTAssertEqual(acknowledgements, ["-", "a1", "a1"])
+        XCTAssertEqual(
+            m.activity(p.id).filter { if case .routesNotRecorded = $0.kind { return true } else { return false } }.map(\.kind),
+            [.routesNotRecorded(token: "a1"), .routesNotRecorded(token: "b2")])
     }
 
     /// One budget from before the table is read: the helper gets what is left, and each lookup at most what is left then;

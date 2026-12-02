@@ -29,7 +29,7 @@ public enum SessionRoutes {
     public static let hookName = "route-hook"
     /// A table with more routes through a gateway than this is not snapshotted at all: an incomplete snapshot would make
     /// a route that was there look new.
-    static let maxBeforeRoutes = 4096
+    public static let maxBeforeRoutes = 4096
     static let maxBeforeBytes = 1 << 20
     static let maxEnvBytes = 256 << 10
     /// OpenVPN's route list is capped at 100 by default; more are not read.
@@ -166,23 +166,70 @@ public enum SessionRoutes {
         guard !gateways.isEmpty else { return false }
         let lines =
             (launch.map { ["launch \($0)\n"] } ?? []) + gateways.map { "gateway \($0.address) \($0.interface)\n" }
-            + routes.map { $0.route.description + "\n" }
+            + routes.map { $0.route.description + "\n" } + [endLine + "\n"]
         let text = lines.joined()
         do {
             try HelperCore.checkLines(text, count: lines.count, file: beforeName)
-            try HelperCore.writeNewFile(runDir + "/" + beforeName, Data(text.utf8), mode: 0o600)
-            return true
+            return try publish(text, directory: runDir, name: beforeName)
         } catch {
             return false
         }
     }
 
+    /// The last line of `routes.before` and `routes.added`: a file without it was not written whole.
+    static let endLine = "end"
+
+    /// Publishes `text` as `directory/name` only once it is written whole: into `.<name>.new` (a new file, never
+    /// followed), synced, then linked to its name, which fails when the name exists (written once), and the temporary
+    /// name removed. False when the name existed already.
+    static func publish(_ text: String, directory: String, name: String) throws -> Bool {
+        let temporary = directory + "/." + name + ".new"
+        if unlink(temporary) != 0, errno != ENOENT { throw HelperCore.Failure.system("remove \(temporary)", errno) }
+        defer { unlink(temporary) }
+        let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw HelperCore.Failure.system("create \(temporary)", errno) }
+        var written = 0
+        let bytes = Array(text.utf8)
+        while written < bytes.count {
+            let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + written, bytes.count - written) }
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else {
+                let failure = errno
+                close(fd)
+                throw HelperCore.Failure.system("write \(temporary)", failure)
+            }
+            written += n
+        }
+        _ = fchmod(fd, 0o600)
+        guard fsync(fd) == 0 else {
+            let failure = errno
+            close(fd)
+            throw HelperCore.Failure.system("sync \(temporary)", failure)
+        }
+        close(fd)
+        if link(temporary, directory + "/" + name) != 0 {
+            if errno == EEXIST { return false }
+            throw HelperCore.Failure.system("publish \(name)", errno)
+        }
+        return true
+    }
+
+    /// The lines of a file `publish` wrote, without its `end`; nil when the file is missing, not one root wrote, or
+    /// does not end with `end`.
+    static func publishedLines(_ path: String) -> [Substring]? {
+        guard let text = readOwnText(path, maxBytes: maxBeforeBytes) else { return nil }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard text.hasSuffix("\n"), lines.last == Substring(endLine) else { return nil }
+        lines.removeLast()
+        return lines
+    }
+
     /// `routes.before` of a session directory; nil when there is none, it is not one root wrote, or any line of it is
     /// not one `writeBefore` writes.
     public static func readBefore(runDir: String) -> Snapshot? {
-        guard let text = readOwnText(runDir + "/" + beforeName, maxBytes: maxBeforeBytes) else { return nil }
+        guard let lines = publishedLines(runDir + "/" + beforeName) else { return nil }
         var snapshot = Snapshot(gateways: [], routes: [])
-        for (n, line) in text.split(separator: "\n", omittingEmptySubsequences: true).enumerated() {
+        for (n, line) in lines.enumerated() {
             if n == 0, line.hasPrefix("launch ") {
                 guard let pid = pid_t(line.dropFirst(7)), pid > 0, String(pid) == line.dropFirst(7) else { return nil }
                 snapshot.launch = pid
@@ -242,13 +289,17 @@ public enum SessionRoutes {
             else { continue }
             out.append((destination, gateway))
         }
-        let redirects = values["route_redirect_gateway_ipv4"].map { !$0.isEmpty && $0 != "0" } ?? false
+        // OpenVPN 2.6 and 2.7 set `redirect_gateway` (0 or 1, from `route_did_redirect_default_gateway`) in `do_route`
+        // right before route-up; 2.7 also `route_redirect_gateway_ipv4` (1, or 2 with block-local) when it reads
+        // `redirect-gateway`. Neither tells `local` (no server route) apart: that stays the documented window.
+        let redirects =
+            values["redirect_gateway"] == "1" || (values["route_redirect_gateway_ipv4"].map { $0 == "1" || $0 == "2" } ?? false)
         if redirects, let server = address("trusted_ip"), !server.isSpecial { out.append((IPNetwork.host(server), net)) }
         return out
     }
 
     static func isRouteVariable(_ name: String) -> Bool {
-        if name == "route_net_gateway" || name == "trusted_ip" || name == "route_redirect_gateway_ipv4" { return true }
+        if ["route_net_gateway", "trusted_ip", "route_redirect_gateway_ipv4", "redirect_gateway"].contains(name) { return true }
         for prefix in ["route_network_", "route_netmask_", "route_gateway_"] where name.hasPrefix(prefix) {
             let number = name.dropFirst(prefix.count)
             return !number.isEmpty && number.count <= 4 && number.allSatisfy { $0.isASCII && $0.isNumber } && number.first != "0"
@@ -285,7 +336,7 @@ public enum SessionRoutes {
         # Only the launch's own OpenVPN: an earlier one of the profile writes nothing here.
         read -r launch < "$dir/\(beforeName)" 2>/dev/null || exit 0
         [ "$launch" = "launch $PPID" ] || exit 0
-        for name in route_net_gateway route_redirect_gateway_ipv4 trusted_ip ${!route_network_@} ${!route_netmask_@} ${!route_gateway_@}; do
+        for name in route_net_gateway redirect_gateway route_redirect_gateway_ipv4 trusted_ip ${!route_network_@} ${!route_netmask_@} ${!route_gateway_@}; do
             if [ -n "${!name}" ]; then printf '%s=%s\\n' "$name" "${!name}"; fi
         done > "$dir/.\(envName).new" && /bin/mv -f "$dir/.\(envName).new" "$dir/\(envName)"
         exit 0
@@ -303,41 +354,69 @@ public enum SessionRoutes {
         case impossible
     }
 
-    /// The routes the launch in `runDir` added through its original gateway, captured once (see the type): what
-    /// `routes.added` holds when it is there; else, once `routes.env` is there, the routes OpenVPN declared, through a
-    /// default gateway of the snapshot, to whose destination the snapshot had no route through that gateway and
-    /// interface, and that the table (`routes`, with `states` for the tunnels) holds now, written to `routes.added`;
-    /// none (written as such) when `routes.env` is older than `captureWindow` or not one the hook could write. `launch`:
-    /// the tool's pid, which a snapshot that names one must name. Only ever writes evidence: nothing is removed here.
+    /// A boot-relative clock in seconds that does not move with the wall clock (`CLOCK_BOOTTIME` on Linux,
+    /// `CLOCK_MONOTONIC_RAW`-like uptime on the Mac).
+    public static func bootClock() -> TimeInterval {
+        var t = timespec()
+        #if os(Linux)
+        clock_gettime(CLOCK_BOOTTIME, &t)
+        #else
+        clock_gettime(CLOCK_MONOTONIC, &t)
+        #endif
+        return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
+    }
+
+    /// The capture step, the only one that ever creates `routes.added` (see the type): once `routes.env` is there, the
+    /// routes OpenVPN declared, through a default gateway of the snapshot, to whose destination the snapshot had no route
+    /// through that gateway and interface, and that the table (`routes`, with `states` for the tunnels) holds, written
+    /// to `routes.added` (`publish`: whole, once). The table must be read within `captureWindow` of the moment
+    /// `routes.env` was first seen (`envSeen`, on `clock`, boot-relative) and, by the file's own time, of the hook
+    /// (a negative age, a clock that moved back, counts as too late): else the capture is empty. What `routes.added`
+    /// holds when it is there already. `launch`: the tool's pid, which a snapshot that names one must name. Only ever
+    /// writes evidence: nothing is removed here.
     public static func capture(
-        runDir: String, launch: pid_t? = nil, routes: () -> [KernelRoute]?, states: () -> [String: InterfaceState]?, now: Date = Date()
+        runDir: String, launch: pid_t? = nil, envSeen: TimeInterval, routes: () -> [KernelRoute]?,
+        states: () -> [String: InterfaceState]?, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
     ) -> Capture {
         guard let before = readBefore(runDir: runDir) else { return .impossible }
         if let recorded = before.launch, let launch, recorded != launch { return .impossible }
-        let addedPath = runDir + "/" + addedName
-        if HelperCore.isRegularFile(addedPath) || isLink(addedPath) {
-            return readRoutes(addedPath, maxBytes: maxBeforeBytes).map(Capture.captured) ?? .impossible
-        }
-        let envPath = runDir + "/" + envName
+        if let captured = imported(runDir: runDir) { return captured }
         var st = stat()
-        guard lstat(envPath, &st) == 0 else { return .notYet }
+        guard lstat(runDir + "/" + envName, &st) == 0 else { return .notYet }
         var added: [Route] = []
-        if now.timeIntervalSince1970 - Double(st.st_mtime_seconds) <= captureWindow, let declared = declared(runDir: runDir) {
-            guard let table = routes() else { return .notYet }
-            added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
-                declared.contains { $0.network == route.network && $0.gateway == route.gateway }
-                    && before.gateways.contains(Gateway(address: route.gateway, interface: route.interface))
-                    && !before.routes.contains(where: route.samePlace)
+        if let declared = declared(runDir: runDir) {
+            let table = routes()
+            let seenAge = clock() - envSeen
+            let fileAge = now().timeIntervalSince1970 - Double(st.st_mtime_seconds)
+            // The file's time is in whole seconds: up to one more.
+            let inTime = (0...captureWindow).contains(seenAge) && (0...(captureWindow + 1)).contains(fileAge)
+            if inTime {
+                guard let table else { return .notYet }
+                added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
+                    declared.contains { $0.network == route.network && $0.gateway == route.gateway }
+                        && before.gateways.contains(Gateway(address: route.gateway, interface: route.interface))
+                        && !before.routes.contains(where: route.samePlace)
+                }
             }
         }
-        let text = added.map { $0.description + "\n" }.joined()
-        do {
-            try HelperCore.writeNewFile(addedPath, Data(text.utf8), mode: 0o600)
-        } catch {
-            // Captured meanwhile by the other side (the Linux hook, or the daemon): that one counts.
-            return readRoutes(addedPath, maxBytes: maxBeforeBytes).map(Capture.captured) ?? .impossible
-        }
+        let text = added.map { $0.description + "\n" }.joined() + endLine + "\n"
+        // Captured meanwhile by the other side (the Linux hook, or the daemon): that one counts.
+        guard (try? publish(text, directory: runDir, name: addedName)) == true else { return imported(runDir: runDir) ?? .impossible }
         return .captured(added)
+    }
+
+    /// The import step: what an earlier capture fixed in `routes.added`, never a new capture; nil when there is none
+    /// (also a file that is not one root wrote whole: then `.impossible`).
+    public static func imported(runDir: String) -> Capture? {
+        let path = runDir + "/" + addedName
+        guard isLink(path) else { return nil }
+        guard let lines = publishedLines(path) else { return .impossible }
+        var out: [Route] = []
+        for line in lines {
+            guard let route = Route(line: line) else { return .impossible }
+            out.append(route)
+        }
+        return .captured(out)
     }
 
     static func isLink(_ path: String) -> Bool {
@@ -353,12 +432,27 @@ public enum SessionRoutes {
         case impossible
     }
 
-    /// `capture` with `system`'s table, then the captured routes into the user's record for `profileID` (again when
-    /// called again: a record holds each route once).
+    /// While the launch runs: `capture` with `system`'s table, then the captured routes into the user's record for
+    /// `profileID` (again when called again: a record holds each route once).
     public static func observe(
-        runDir: String, uid: uid_t, profileID: String, runRoot: String, system: OpenConnectSystem, launch: pid_t? = nil, now: Date = Date()
+        runDir: String, uid: uid_t, profileID: String, runRoot: String, system: OpenConnectSystem, launch: pid_t? = nil,
+        envSeen: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
     ) -> Observation {
-        switch capture(runDir: runDir, launch: launch, routes: system.routes, states: system.interfaceStates, now: now) {
+        let captured = capture(
+            runDir: runDir, launch: launch, envSeen: envSeen, routes: system.routes, states: system.interfaceStates, clock: clock, now: now)
+        return record(captured, uid: uid, profileID: profileID, runRoot: runRoot)
+    }
+
+    /// At the session's end, an adoption or a restart: only what a capture fixed (`imported`) goes into the record;
+    /// without one, nothing.
+    public static func importCaptured(runDir: String, uid: uid_t, profileID: String, runRoot: String, launch: pid_t? = nil) -> Observation {
+        guard let before = readBefore(runDir: runDir) else { return .impossible }
+        if let recorded = before.launch, let launch, recorded != launch { return .impossible }
+        return record(imported(runDir: runDir) ?? .notYet, uid: uid, profileID: profileID, runRoot: runRoot)
+    }
+
+    static func record(_ capture: Capture, uid: uid_t, profileID: String, runRoot: String) -> Observation {
+        switch capture {
         case .notYet: return .notYet
         case .impossible: return .impossible
         case .captured(let added):
@@ -367,6 +461,9 @@ public enum SessionRoutes {
             return .recorded(added.filter { !refused.contains($0) }, notRecorded: refused)
         }
     }
+
+    /// Whether `routes.env` is there: when it was first seen starts the capture's window.
+    public static func hasEnv(runDir: String) -> Bool { isLink(runDir + "/" + envName) }
 
     // MARK: the ledgers
 
@@ -454,19 +551,25 @@ public enum SessionRoutes {
         try HelperCore.ensureRootOwnedDir(ledgerDirectory(runRoot: runRoot, uid: uid), mode: 0o700)
     }
 
+    /// Notes, with a new token each time, that routes went unrecorded: a client's acknowledgement of an older token
+    /// never clears a newer note.
     static func markNotRecorded(runRoot: String, uid: uid_t) {
         guard (try? ensureLedgerDirectory(runRoot: runRoot, uid: uid)) != nil else { return }
-        let path = ledgerDirectory(runRoot: runRoot, uid: uid) + "/" + notRecordedName
-        if !HelperCore.isRegularFile(path) { try? HelperCore.writeNewFile(path, Data(), mode: 0o600) }
+        let directory = ledgerDirectory(runRoot: runRoot, uid: uid)
+        let token = String(UInt64.random(in: 1...UInt64.max), radix: 16)
+        try? replace(directory + "/" + notRecordedName, directory: directory, name: notRecordedName, with: token + "\n")
     }
 
-    /// Whether routes went unrecorded for the user since a client last acknowledged it (`acknowledgeNotRecorded`).
-    public static func notRecorded(runRoot: String, uid: uid_t) -> Bool {
-        HelperCore.isRegularFile(ledgerDirectory(runRoot: runRoot, uid: uid) + "/" + notRecordedName)
+    /// The token of the note that routes went unrecorded for the user, until a client acknowledges it; nil without one.
+    public static func notRecorded(runRoot: String, uid: uid_t) -> String? {
+        guard let text = readOwnText(ledgerDirectory(runRoot: runRoot, uid: uid) + "/" + notRecordedName, maxBytes: 64) else { return nil }
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty || !token.allSatisfy(\.isHexDigit) ? nil : token
     }
 
-    /// A client recorded the note in its activity: it goes.
-    public static func acknowledgeNotRecorded(runRoot: String, uid: uid_t) {
+    /// A client recorded the note with `token` in its activity: the note goes, unless a newer one replaced it.
+    public static func acknowledgeNotRecorded(_ token: String, runRoot: String, uid: uid_t) {
+        guard notRecorded(runRoot: runRoot, uid: uid) == token else { return }
         unlink(ledgerDirectory(runRoot: runRoot, uid: uid) + "/" + notRecordedName)
     }
 

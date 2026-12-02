@@ -47,7 +47,7 @@ final class ActivityLogTests: CoreTestCase {
             .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"),
             .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "still there"),
             .serverRouteLeftBehind(address: "2001:db8::10", gateway: "fe80::1", interface: "en0", reason: nil),
-            .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
+            .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded(token: "a1")
         ]
     }
 

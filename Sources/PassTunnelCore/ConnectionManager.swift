@@ -521,8 +521,6 @@ public final class ConnectionManager: ObservableObject {
     /// only), looked at before each try; replaced in tests.
     /// The reads take at most the given seconds.
     var leftBehindRoutes: (TimeInterval) -> [ServerRoute]? = { ServerRouteLeftBehind.current(timeout: $0) }
-    /// An earlier reply said routes went unrecorded and the activity says so: the next request acknowledges it.
-    private var routesNotRecordedNoted = false
     /// Looks up a server's name for `repairServerRoutes` and `diagnose`, for at most the given seconds, only when such a
     /// route is there; replaced in tests.
     var resolveServerName: (String, TimeInterval) async -> [IPAddress] = ConnectionManager.lookUp
@@ -2096,8 +2094,8 @@ public final class ConnectionManager: ObservableObject {
             failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress),
             let left = progress.serverRoutesLeft.first(where: { $0.address == failed })
         {
-            let place = left.route.place
-            if let now = leftBehindRoutes(1)?.first(where: { $0.place == place }), !now.ambiguous {
+            let identity = left.fullRoute?.identity ?? left.route.identity
+            if let now = leftBehindRoutes(1)?.first(where: { $0.identity == identity }), !now.ambiguous {
                 failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left.notRemoved)
             }
         }
@@ -2160,15 +2158,21 @@ public final class ConnectionManager: ObservableObject {
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
         guard p.type != .code, let dead = leftBehindRoutes(remaining()), !dead.isEmpty else { return [] }
         var kept: [String: String] = [:]
+        var removed: Set<String> = []
         var answered = false
+        var omitted = false
         let time = remaining()
         if time >= Self.routeRepairFloor {
-            let acknowledged = routesNotRecordedNoted
-            let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: acknowledged)
+            // The note's token the activity holds already (also from another process): acknowledged, said once.
+            let noted = activity(p.id).reversed().lazy.compactMap { event -> String? in
+                if case .routesNotRecorded(let token) = event.kind { return token } else { return nil }
+            }.first
+            let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: noted)
             if let response = try? await helper.perform(request, timeout: time), response.ok {
                 answered = true
-                if acknowledged { routesNotRecordedNoted = false }
+                omitted = (response.routesOmitted ?? 0) > 0
                 for route in response.removedRoutes ?? [] {
+                    removed.insert(route.identity)
                     if route.isHost {
                         record(p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
                     } else {
@@ -2177,20 +2181,20 @@ public final class ConnectionManager: ObservableObject {
                             .networkRouteRemoved(network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
                     }
                 }
-                for entry in response.keptRoutes ?? [] { kept[entry.route.place] = entry.reason }
-                if response.routesNotRecorded == true, !routesNotRecordedNoted {
-                    record(p.id, .routesNotRecorded)
-                    routesNotRecordedNoted = true
-                }
+                for entry in response.keptRoutes ?? [] { kept[entry.route.identity] = entry.reason }
+                if let token = response.routesNotRecorded, token != noted { record(p.id, .routesNotRecorded(token: token)) }
             }
         }
-        // What is there now, whatever the helper did or said; the first reading only when there is no time left.
-        let now = remaining() >= Self.routeRepairFloor ? (leftBehindRoutes(remaining()) ?? dead) : dead
+        // What is there now, whatever the helper did or said; with no time left the first reading, less what the
+        // helper said it removed.
+        let now =
+            remaining() >= Self.routeRepairFloor
+            ? (leftBehindRoutes(remaining()) ?? dead) : dead.filter { !removed.contains($0.identity) }
         let hosts = now.filter(\.isHost)
         guard !hosts.isEmpty else { return [] }
         let mine = await ServerHosts.matching(hosts, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName, remaining: remaining)
         return mine.map { route in
-            let reason = Self.notRemovedReason(answered: answered, kept: kept[route.place])
+            let reason = Self.notRemovedReason(answered: answered, kept: kept[route.identity], omitted: omitted)
             record(p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
             return ServerRouteLeftBehind(route, notRemoved: reason)
         }
@@ -2198,9 +2202,11 @@ public final class ConnectionManager: ObservableObject {
 
     /// Why the helper did not remove a route, in the user's language: what it said of it (`KeptRoute.Reason`), that it
     /// has no record of it, or that it did not answer in time.
-    static func notRemovedReason(answered: Bool, kept: String?) -> String {
+    /// `omitted`: the reply left routes out, so one it does not name may be one of them.
+    static func notRemovedReason(answered: Bool, kept: String?, omitted: Bool = false) -> String {
         guard answered else { return String(localized: "PassTunnel’s helper did not answer in time") }
         switch kept {
+        case nil where omitted: return String(localized: "PassTunnel’s helper did not say what it did with it")
         case nil: return String(localized: "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you")
         case KeptRoute.Reason.notDead?: return String(localized: "PassTunnel’s record has it, but whether it leads nowhere could not be established")
         case KeptRoute.Reason.ambiguous?: return String(localized: "more than one route leads there, so PassTunnel leaves them to you")

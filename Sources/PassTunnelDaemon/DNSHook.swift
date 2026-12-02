@@ -153,7 +153,8 @@ public enum DNSHook {
                 try SessionRoutes.writeEnv(environment, runDir: session.path)
                 // The one capture of what this launch added, right now (`SessionRoutes.capture`); the daemon does it
                 // within seconds when this cannot read the table.
-                _ = SessionRoutes.capture(runDir: session.path, routes: options.routes, states: options.states)
+                _ = SessionRoutes.capture(
+                    runDir: session.path, envSeen: SessionRoutes.bootClock(), routes: options.routes, states: options.states)
             } catch {
                 options.output("not recording the routes: " + String(describing: error))
             }

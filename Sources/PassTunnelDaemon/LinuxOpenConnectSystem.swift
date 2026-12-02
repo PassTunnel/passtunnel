@@ -27,7 +27,7 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
         /// Every address of every interface (`getifaddrs`).
         public var addresses: () -> [InterfaceAddress] = LinuxNetwork.interfaceAddresses
         /// The routing table's routes (rtnetlink), read before a deadline; nil when it cannot be read whole.
-        public var routes: (Date?) -> [KernelRoute]? = { LinuxNetwork.kernelRoutes(deadline: $0) }
+        public var routes: (Date?, Int) -> [KernelRoute]? = { LinuxNetwork.kernelRoutes(deadline: $0, limit: $1) }
         /// The links (rtnetlink), for their kinds (`tunnelInterfaces`).
         public var links: () -> [Netlink.Link] = LinuxNetwork.links
         /// Every interface (`LinuxNetwork.interfaceStates`); nil when it could not be read.
@@ -135,7 +135,8 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
     private var readDeadline: Date?
     public func limitReads(until deadline: Date?) { readDeadline = deadline }
 
-    public func routes() -> [KernelRoute]? { kernel.routes(readDeadline) }
+    public func routes() -> [KernelRoute]? { kernel.routes(readDeadline, LinuxNetwork.maxRoutes) }
+    public func routes(limit: Int) -> [KernelRoute]? { kernel.routes(readDeadline, limit) }
 
     // MARK: Programs
 

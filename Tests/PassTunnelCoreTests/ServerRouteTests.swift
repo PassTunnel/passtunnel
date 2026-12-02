@@ -95,6 +95,30 @@ final class ServerRouteTests: XCTestCase {
             "a default gateway on no network of its interface")
     }
 
+    /// The edges of the positive evidence: a device-only (on-link) default makes every gateway on the interface
+    /// reachable; a reject route is neither on-link nor a default; an IPv6 default says nothing of IPv4; a full-length
+    /// address beside a shorter one; and a dead IPv6 route is told as such.
+    func testTheDeadChecksEdges() {
+        XCTAssertEqual(dead(Self.issueTable + [Self.route("0.0.0.0/0", "en0")], Self.issueStates), [], "default dev en0 scope link")
+        XCTAssertEqual(dead(Self.issueTable + [Self.route("192.168.0.0/16", "en0", reject: true)], Self.issueStates), [Self.issueRoute])
+        let rejectDefault = [Self.route("0.0.0.0/0", "en0", reject: true), Self.issueTable[1], Self.issueTable[2]]
+        XCTAssertEqual(dead(rejectDefault, Self.issueStates), [], "a reject default is no working network")
+        let v6Default = [Self.route("::/0", via: "2001:db8:1::1"), Self.issueTable[1], Self.issueTable[2]]
+        XCTAssertEqual(dead(v6Default, ["en0": Self.state(["172.30.1.5/24", "2001:db8:1::5/64"])]), [], "an IPv6 default only")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/24", "2001:db8:1::5/128"])]), [], "a full-length address too")
+        let v6Table = [
+            Self.route("::/0", via: "2001:db8:1::1"), Self.route("2001:db8:1::/64"), Self.route("2001:db8:5::11/128", via: "2001:db8:9::1")
+        ]
+        XCTAssertEqual(
+            dead(v6Table, ["en0": Self.state(["2001:db8:1::5/64"])]).map(\.place), ["2001:db8:5::11/128 2001:db8:9::1 en0"], "IPv6, dead")
+        // A static route scoped to the interface is a competitor; a scoped cache entry is not.
+        var staticScoped = Self.route("203.0.113.10/32", via: "172.30.1.1", scoped: true)
+        staticScoped.isStatic = true
+        XCTAssertEqual(dead(Self.issueTable + [staticScoped], Self.issueStates).first?.ambiguous, true)
+        XCTAssertEqual(
+            dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "172.30.1.1", scoped: true)], Self.issueStates).first?.ambiguous, false)
+    }
+
     /// The one rule for every route the records, the removals and `diagnose` deal with.
     func testTheEligibleRoutes() {
         func eligible(_ network: String, _ gateway: String, _ interface: String = "en0") -> Bool {
@@ -304,12 +328,15 @@ final class ServerRouteTests: XCTestCase {
         var response = HelperResponse.success()
         response.removedRoutes = [Self.issueRoute]
         response.keptRoutes = [KeptRoute(route: Self.issueRoute, reason: KeptRoute.Reason.notDead)]
-        response.routesNotRecorded = true
+        response.routesNotRecorded = "a1"
         let json = String(decoding: try response.jsonData(), as: UTF8.self)
         XCTAssertTrue(
             json.contains(#""removed_routes":[{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}]"#), json)
         XCTAssertTrue(json.contains(#""reason":"not_dead""#), json)
-        XCTAssertTrue(json.contains(#""routes_not_recorded":true"#), json)
+        XCTAssertTrue(json.contains(#""routes_not_recorded":"a1""#), json)
+        let acknowledging = HelperRequest.removeSessionRoutes(profileID: "acme", timeout: 1, acknowledged: "a1")
+        XCTAssertTrue(String(decoding: try acknowledging.jsonData(), as: UTF8.self).contains(#""acknowledged":"a1""#))
+        XCTAssertEqual(try HelperCore.decodeRequest(acknowledging.jsonData()), acknowledging)
         XCTAssertEqual(try HelperResponse(jsonData: response.jsonData()), response)
     }
 
@@ -450,7 +477,7 @@ final class ServerRouteTests: XCTestCase {
         let left = ActivityEvent(
             at: at,
             .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "the routing table could not be read"))
-        let full = ActivityEvent(at: at, .routesNotRecorded)
+        let full = ActivityEvent(at: at, .routesNotRecorded(token: "a1"))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -474,7 +501,7 @@ final class ServerRouteTests: XCTestCase {
             "A route to the server (203.0.113.10) that an earlier session left behind through 192.168.1.1, a router of another network, "
                 + "was not removed (the routing table could not be read)")
         XCTAssertEqual(full.tone, .error)
-        XCTAssertEqual(String(decoding: try encoder.encode(full), as: UTF8.self), #"{"at":"2026-09-21T14:13:20Z","event":"routes_not_recorded"}"#)
+        XCTAssertEqual(String(decoding: try encoder.encode(full), as: UTF8.self), #"{"at":"2026-09-21T14:13:20Z","event":"routes_not_recorded","token":"a1"}"#)
     }
 
     func testCopyDetailsSayTheMacCouldNotReachOut() {

@@ -87,6 +87,14 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         return out
     }
 
+    public func routes(limit: Int) -> [KernelRoute]? {
+        guard let v4 = Self.dump(AF_INET), let v6 = Self.dump(AF_INET6),
+            KernelRoute.recordCount(v4) + KernelRoute.recordCount(v6) <= limit,
+            let r4 = KernelRoute.parseDump(v4), let r6 = KernelRoute.parseDump(v6)
+        else { return nil }
+        return r4 + r6
+    }
+
     public func routes() -> [KernelRoute]? {
         guard let v4 = Self.dump(AF_INET).flatMap(KernelRoute.parseDump), let v6 = Self.dump(AF_INET6).flatMap(KernelRoute.parseDump) else {
             return nil
@@ -292,6 +300,19 @@ extension KernelRoute {
     /// (padded to 4 bytes). Records of another family, without a destination or with a mask that is not
     /// contiguous are left out; an IPv6 link-local address loses the scope the kernel embeds in it. nil when the
     /// buffer does not end on a record's end (a truncated or malformed dump is no reading at all).
+    static func recordCount(_ buf: [UInt8]) -> Int {
+        let headerSize = MemoryLayout<rt_msghdr>.size
+        var count = 0
+        var offset = 0
+        while offset + headerSize <= buf.count {
+            let length = Int(buf.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self) }.rtm_msglen)
+            guard length >= headerSize else { return Int.max }
+            count += 1
+            offset += length
+        }
+        return count
+    }
+
     static func parseDump(_ buf: [UInt8]) -> [KernelRoute]? {
         let headerSize = MemoryLayout<rt_msghdr>.size
         var out: [KernelRoute] = []
@@ -332,6 +353,7 @@ extension KernelRoute {
                 network: network, gateway: gateway, interface: interface, reject: flags & (RTF_REJECT | RTF_BLACKHOLE) != 0,
                 scoped: flags & RTF_IFSCOPE != 0, cloned: flags & (RTF_WASCLONED | RTF_LLINFO) != 0)
             route.hostEntry = flags & RTF_HOST != 0
+            route.isStatic = flags & RTF_STATIC != 0
             out.append(route)
         }
         guard offset == buf.count else { return nil }

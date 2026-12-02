@@ -64,6 +64,11 @@ final class Supervisor {
     /// Ended sessions not restored yet (an openconnect network or DNS whose revert failed kept its record):
     /// their directories stay, with the records only, and are tried again every `retryInterval`.
     private var pending: [Key: SessionDirectory] = [:]
+    /// Sessions of an earlier instance whose tool is not positively gone (`PreviousInstance.Outcome.unconfirmed`):
+    /// protected as running for the routes' repair, their directories left, until it is seen gone (`retryRestores`).
+    private var unconfirmed: [Key: PreviousInstance.State] = [:]
+    /// Whether a recorded process is gone for sure; replaced in tests.
+    private let isGone: (PreviousInstance.State) -> Bool
     private var logTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
     /// The system the routes sessions left are observed and removed on (`LinuxOpenConnectSystem` without a session).
@@ -80,9 +85,12 @@ final class Supervisor {
         core: HelperCore, tools: ToolResolving, dns: DNSApplier, restorer: SessionRestore? = nil,
         interfaces: InterfaceSystem = InterfaceSystem(), reportWait: TimeInterval = 10, stopGrace: TimeInterval = 5,
         pending: [Key] = [], retryInterval: TimeInterval = 15, openConnectTiming: OpenConnectTiming = OpenConnectTiming(),
-        routeSystem: (() -> OpenConnectSystem)? = nil
+        routeSystem: (() -> OpenConnectSystem)? = nil, unconfirmed: [Key: PreviousInstance.State] = [:],
+        isGone: @escaping (PreviousInstance.State) -> Bool = { PreviousInstance.identify($0) == .gone }
     ) {
         self.core = core
+        self.unconfirmed = unconfirmed
+        self.isGone = isGone
         self.routeSystem = routeSystem ?? { LinuxOpenConnectSystem(session: nil, dns: dns) }
         self.tools = tools
         self.dns = dns
@@ -142,6 +150,19 @@ final class Supervisor {
     /// Every ended session not restored yet, and what the file backend's state says is left to do
     /// (`DNSApplier.recover`).
     private func retryRestores() {
+        for (key, state) in unconfirmed where isGone(state) {
+            unconfirmed[key] = nil
+            DaemonLog.info("pid \(state.pid) of \(key.profileID) of uid \(key.uid) is gone; its session is cleaned up")
+            if let session = try? core.openRunDir(profileID: key.profileID, uid: key.uid) {
+                if restorer.restore(session, key: key, context: "left by an earlier instance") {
+                    core.removeRunDir(profileID: key.profileID, uid: key.uid)
+                } else {
+                    pending[key] = session
+                }
+            } else {
+                HelperCore.removeEntry(PT.sessionDir(uid: key.uid, profileID: key.profileID, runRoot: core.runRoot))
+            }
+        }
         for key in pending.keys where jobs[key] == nil { retryRestore(key) }
         if let message = dns.recover() { DaemonLog.info(message) }
     }
@@ -234,6 +255,11 @@ final class Supervisor {
         } catch {
             return .failure(String(describing: error))
         }
+        // A tool an earlier instance left may still run in that directory.
+        if let state = unconfirmed[Key(uid: uid, profileID: profileID)], !isGone(state) {
+            DaemonLog.info("start of \(profileID) for uid \(uid) refused: pid \(state.pid) of an earlier instance may still run it")
+            return .failure("The last \(profileID) session of an earlier passtunneld may still run. Try again shortly.")
+        }
         // A new session would replace the directory that still holds the last one's records.
         guard retryRestore(Key(uid: uid, profileID: profileID)) else {
             DaemonLog.info("start of \(profileID) for uid \(uid) refused: the last session is not restored yet")
@@ -257,7 +283,7 @@ final class Supervisor {
             defer { pipeFDs.map { _ = close($0.write) } }  // the tool has its own copy
             let indexAtStart = pipeFDs == nil ? 0 : interfaces.highestIndex()
             // The routes through a gateway right before the tool runs (`SessionRoutes`).
-            if observesRoutes { SessionRoutes.writeBefore(routeSystem().routes(), runDir: plan.runDir) }
+            if observesRoutes { SessionRoutes.writeBefore(routeSystem().routes(limit: SessionRoutes.maxBeforeRoutes), runDir: plan.runDir) }
             let pid = try Sys.spawn(
                 executable: tool.path, arguments: plan.arguments,
                 environment: HelperCore.environment(for: plan.tool),
@@ -341,23 +367,34 @@ final class Supervisor {
     static let routeObservationInterval: TimeInterval = 0.5
     static let routeObservationAttempts = 240
 
-    /// Looks for the routes `key`'s OpenVPN session added through the original gateway once its route-up hook ran
-    /// (`SessionRoutes.observe`), until they are recorded (as the Mac's helper does); once more when it ends.
-    private func observeRoutes(_ key: Key, pid: pid_t, attempt: Int) {
+    /// Captures the routes `key`'s OpenVPN launch added once its route-up hook ran, when the hook could not
+    /// (`SessionRoutes.observe`, within `captureWindow` of the moment `routes.env` was first seen), as the Mac's helper does.
+    private func observeRoutes(_ key: Key, pid: pid_t, attempt: Int, envSeen: TimeInterval? = nil) {
         guard attempt < Self.routeObservationAttempts else { return }
         queue.asyncAfter(deadline: .now() + Self.routeObservationInterval) { [weak self] in
             guard let self, let job = self.jobs[key], job.pid == pid else { return }
-            if !self.recordRoutes(job) { self.observeRoutes(key, pid: pid, attempt: attempt + 1) }
+            let runDir = job.sessionDir.path
+            guard SessionRoutes.readBefore(runDir: runDir) != nil else { return }
+            let seen = envSeen ?? (SessionRoutes.hasEnv(runDir: runDir) ? SessionRoutes.bootClock() : nil)
+            guard let seen else { return self.observeRoutes(key, pid: pid, attempt: attempt + 1) }
+            let observation = SessionRoutes.observe(
+                runDir: runDir, uid: job.ownerUID, profileID: job.profileID, runRoot: self.core.runRoot, system: self.routeSystem(),
+                launch: pid, envSeen: seen)
+            if !self.report(observation, job: job) { self.observeRoutes(key, pid: pid, attempt: attempt + 1, envSeen: seen) }
         }
     }
 
-    /// Records what `job`'s session added (`SessionRoutes.observe`), while it runs and once more when its tool has
-    /// ended. Nothing is removed here. False while there is nothing to tell yet.
+    /// At a session's end: only what the launch's capture fixed goes into the record (`SessionRoutes.importCaptured`).
+    private func importRoutes(_ job: Job) {
+        report(
+            SessionRoutes.importCaptured(
+                runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, launch: job.pid),
+            job: job)
+    }
+
+    /// Says what was recorded; false while there is nothing to tell yet.
     @discardableResult
-    private func recordRoutes(_ job: Job) -> Bool {
-        let observation = SessionRoutes.observe(
-            runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, system: routeSystem(),
-            launch: job.pid)
+    private func report(_ observation: SessionRoutes.Observation, job: Job) -> Bool {
         guard case .recorded(let routes, let refused) = observation else { return observation == .impossible }
         for route in routes { DaemonLog.info("recorded \(route.description), added by \(job.profileID) of uid \(job.ownerUID)") }
         if !refused.isEmpty {
@@ -371,15 +408,15 @@ final class Supervisor {
     /// (`HelperCore.repairRecordedRoutes`), on this queue, all within `timeout` of the request's arrival (at most
     /// `HelperRequest.maxRouteRepairTimeout`); a request whose time is up is answered without doing anything.
     private func removeSessionRoutes(
-        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: Bool, reply: @escaping (HelperResponse) -> Void
+        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: String?, reply: @escaping (HelperResponse) -> Void
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
         let deadline = received.addingTimeInterval(min(timeout, HelperRequest.maxRouteRepairTimeout))
         guard deadline.timeIntervalSinceNow > 0.2 else { return reply(.failure("The request waited too long.")) }
-        if acknowledged { SessionRoutes.acknowledgeNotRecorded(runRoot: core.runRoot, uid: uid) }
+        if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
         // A profile whose session runs or starts is left alone, whatever its routes look like now.
-        let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
+        let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID) + unconfirmed.keys.filter { $0.uid == uid }.map(\.profileID))
         let outcome = core.repairRecordedRoutes(uid: uid, first: profileID, running: running, system: routeSystem(), deadline: deadline)
         for (profile, route) in outcome.removed { DaemonLog.info("removed \(route.description), added by \(profile) of uid \(uid): it led nowhere") }
         if outcome.recordFailed { DaemonLog.info("a route record of uid \(uid) could not be rewritten; the old one stays") }
@@ -418,7 +455,7 @@ final class Supervisor {
                 kill(-job.pid, SIGKILL)
                 endDNSTask(job)
                 restore(job)
-                recordRoutes(job)  // only ever records
+                importRoutes(job)  // only ever records
                 release(job.key, job.sessionDir)  // one not restored yet is left to the next instance
             }
         }
@@ -462,7 +499,7 @@ final class Supervisor {
         jobs[key] = nil
         endDNSTask(job)
         restore(job)
-        recordRoutes(job)
+        importRoutes(job)
         close(job.logFD)
         release(key, job.sessionDir)  // config, auth file, socket, state
         DaemonLog.info("\(job.profileID) of uid \(job.ownerUID) exited (pid \(pid), status \(status))")
