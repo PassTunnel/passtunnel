@@ -2218,6 +2218,7 @@ public final class ConnectionManager: ObservableObject {
         let result = await Self.raceBudget(remaining()) { @MainActor in
             await self.repairWithin(p, knownAddress: knownAddress, destination: destination, remaining: remaining)
         }
+        postRouteNotices()
         return result ?? ([], [])
     }
 
@@ -2402,7 +2403,9 @@ public final class ConnectionManager: ObservableObject {
         let verdict = VPNLog.verdict(log)
         switch verdict?.kind {
         case .hostNotFound?: return .hostNotFound(server: serverAddress(p), log: tail)
-        case .unreachable?: return .serverUnreachable(server: serverAddress(p), reason: verdict?.reason ?? "", log: tail)
+        case .unreachable?:
+            // A connection that failed on this computer is told as such (#325); the kind, and so a retry, is `verdict`'s.
+            return .serverUnreachable(server: serverAddress(p), reason: VPNLog.localReason(log) ?? verdict?.reason ?? "", log: tail)
         default: break
         }
         guard let timeout, verdict == nil, !VPNLog.credentialsSent(log), VPNLog.attempted(log) else { return nil }
@@ -3113,7 +3116,19 @@ public final class ConnectionManager: ObservableObject {
     func record(_ id: String, _ kind: ActivityEvent.Kind, background: Bool) {
         let event = ActivityEvent(at: clock.now(), kind)
         activityWriter.append(event, to: store.activityURL(id), background: background)
-        activity.send(ActivityRecord(profileID: id, event: event))
+        // A route event is told to the views together with the others, once the preflight is over (`postRouteNotices`).
+        if background { routeNotices.append(ActivityRecord(profileID: id, event: event)) } else { postRouteNotices() }
+        if !background { activity.send(ActivityRecord(profileID: id, event: event)) }
+    }
+
+    /// Route events waiting to be told to the views (`record(_:_:background:)`).
+    private var routeNotices: [ActivityRecord] = []
+
+    /// Tells the views the route events of the preflight, all at once, after it.
+    func postRouteNotices() {
+        let notices = routeNotices
+        routeNotices = []
+        for notice in notices { activity.send(notice) }
     }
 
     /// Where `p` connects: OpenVPN's first `remote` with its port and transport, FortiGate's host and port.

@@ -219,11 +219,19 @@ public enum ServerRoutes {
         Set((states ?? [:]).filter { $0.value.tunnel || $0.value.pointToPoint }.keys)
     }
 
-    /// The command that removes exactly `route`, every selector the platform's command takes. On the Mac the key of the
-    /// entry and its gateway (a link-local IPv6 one with its interface): a network entry `route -n delete -inet -net
-    /// 203.0.113.10 -netmask 255.255.255.255 192.168.1.1` (`-inet6 -net … -prefixlen 128` for IPv6), a host entry `route
-    /// -n delete -inet -host 203.0.113.10 192.168.1.1`. On Linux `ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev eth0
-    /// metric 100` (the metric when the route has one). nil for a route the records do not take.
+    /// The command that removes `route`. On the Mac the key of the entry and its gateway (a link-local IPv6 one with its
+    /// interface): a network entry `route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1`
+    /// (`-inet6 -net … -prefixlen 128` for IPv6), a host entry `route -n delete -inet -host 203.0.113.10 192.168.1.1`
+    /// (the `-net … -netmask` form was confirmed by hand on a Mac to remove OpenVPN's static full-mask entry). On Linux
+    /// `ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev eth0 metric 100` (the metric when the route has one). nil for a
+    /// route the records do not take.
+    ///
+    /// Safety never rests on this command: on the Mac `route delete` picks the entry by destination and mask (and host or
+    /// network) only, and the gateway it names does not restrict it, so it would remove a working route to that
+    /// destination through another router just as well. What makes a delete safe is the reading right before it
+    /// (`HelperCore.removeExactly`): exactly one entry of that destination, the recorded one with its gateway and
+    /// interface, no competitor, known dead, no session of the profile running or starting, the table read last; and
+    /// for a printed command, no competitor (`ambiguous`) and the sentence telling the user to disconnect first.
     public static func removal(_ route: SessionRoutes.Route, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
         guard isEligible(network: route.network, gateway: route.gateway, interface: route.interface),
             let via = OpenConnectPlan.Gateway(address: route.gateway, interface: route.interface)

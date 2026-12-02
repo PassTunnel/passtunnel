@@ -116,9 +116,12 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         Self.runTool(command.executable, command.arguments, timeout: timeout)
     }
 
+    /// What `run(_:until:clock:)` says when the deadline was over before anything was spawned.
+    public static let noTimeLeft = OpenConnectCommand.noTimeLeft
+
     public func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result {
         // The deadline is checked again right before anything is spawned.
-        guard deadline - clock() > 0 else { return .init(status: nil, output: "no time left") }
+        guard deadline - clock() > 0 else { return .init(status: nil, output: Self.noTimeLeft) }
         return Self.runTool(command.executable, command.arguments, timeout: deadline - clock()) { deadline - clock() }
     }
 
@@ -239,10 +242,12 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         let pid: pid_t
         do {
             pid = try Spawner.spawn(
-                executable: executable, arguments: arguments, environment: toolEnvironment, workingDirectory: "/", outputFD: writeFD)
+                executable: executable, arguments: arguments, environment: toolEnvironment, workingDirectory: "/", outputFD: writeFD,
+                stillInTime: remaining.map { left in { left() > 0 } })
         } catch {
             close(readFD)
             close(writeFD)
+            if (error as? Spawner.Failure)?.code == ETIMEDOUT, remaining != nil { return .init(status: nil, output: Self.noTimeLeft) }
             return .init(status: nil, output: VPNHook.oneLine(String(describing: error)))
         }
         close(writeFD)

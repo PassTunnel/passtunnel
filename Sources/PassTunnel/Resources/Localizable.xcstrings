@@ -883,6 +883,16 @@
         }
       }
     },
+    "If a VPN to it is connected or connecting, disconnect it first: the command removes the route to that destination whichever router it names." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ona bağlı ya da bağlanmakta olan bir VPN varsa önce bağlantısını kesin: komut, hangi yönlendiriciyi adlandırırsa adlandırsın o hedefe giden rotayı kaldırır."
+          }
+        }
+      }
+    },
     "Missing --type openvpn|forti|anyconnect|globalprotect|code." : {
       "localizations" : {
         "tr" : {

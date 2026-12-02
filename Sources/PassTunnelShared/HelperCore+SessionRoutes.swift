@@ -98,6 +98,8 @@ extension HelperCore {
             guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
             guard end - clock() - verificationReserve > floor else { return .kept(KeptRoute.Reason.outOfTime) }
             let result = system.run(command, until: end - verificationReserve, clock: clock)
+            // Nothing was spawned: the deadline was over right before it.
+            if result.status == nil, result.output == OpenConnectCommand.noTimeLeft { return .kept(KeptRoute.Reason.outOfTime) }
             guard let after = readTable(until: end) else { return .kept(KeptRoute.Reason.unreadable) }
             guard after.contains(where: route.matches) else { return .removed }
             return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
@@ -158,18 +160,6 @@ extension HelperCore {
                 } catch {
                     outcome.recordFailed = true
                 }
-            }
-        }
-        return outcome
-    }
-
-    /// Linux: every route of `uid`'s records, kept with `notSupportedHere` (PassTunnel records and reports there, and
-    /// removes nothing).
-    public func reportRecordedRoutes(uid: uid_t) -> RepairOutcome {
-        var outcome = RepairOutcome()
-        for profile in SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: uid) {
-            outcome.kept += SessionRoutes.ledger(runRoot: runRoot, uid: uid, profileID: profile).map {
-                (profile, $0, KeptRoute.Reason.notSupportedHere, nil)
             }
         }
         return outcome

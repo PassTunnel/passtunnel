@@ -80,9 +80,18 @@ public enum Netlink {
         public var malformed = false
         /// The route came with `RTA_MULTIPATH`, however many next hops it held.
         public var hasMultipath = false
-        /// The route, or one of its next hops, came with a forwarding attribute this reader does not model (`RTA_IIF`,
-        /// `RTA_VIA`, `RTA_NEWDST`, `RTA_ENCAP_TYPE`, `RTA_ENCAP`): where it leads cannot be read here.
+        /// The route, or one of its next hops, came with an attribute outside `plainAttributes` (or a hop's outside
+        /// `RTA_GATEWAY`): `RTA_IIF`, `RTA_VIA`, `RTA_NEWDST`, `RTA_ENCAP`, `RTA_MARK`, … what it does to where traffic
+        /// goes is not read here (#325's command gate, `LinuxNetwork.isIrregular`).
         public var unmodeled = false
+
+        /// The attributes a plain unicast route of a dump has, none of which changes which entry `ip route del <dst> via
+        /// <gateway> dev <device> [metric <m>]` selects once no other entry of that destination exists (#325's gate
+        /// makes sure of that): `RTA_DST`, `RTA_OIF`, `RTA_GATEWAY`, `RTA_PRIORITY`, `RTA_TABLE` (each part of the
+        /// command or of the table it reads), `RTA_PREFSRC` (a source address hint the delete does not match when it
+        /// names no `src`), and what the kernel adds to every IPv6 route, `RTA_CACHEINFO`, `RTA_PREF`, `RTA_EXPIRES`.
+        /// `RTA_MULTIPATH` and `RTA_NH_ID` are read and flagged on their own (`hasMultipath`, `nexthopID`).
+        public static let plainAttributes: Set<UInt16> = [1, 4, 5, 6, 15, 7, 12, 20, 23]
 
         /// Output interfaces (RTA_OIF, or each next hop of RTA_MULTIPATH).
         public var interfaces: [Int32] { nextHops.map(\.interface) }
@@ -205,6 +214,20 @@ public enum Netlink {
             guard length >= headerSize, offset + length <= buf.count else { return nil }
             if u16(buf, offset + 4) == done {
                 return length >= headerSize + 4 ? Int32(bitPattern: u32(buf, offset + headerSize)) : 0
+            }
+            offset += align(length)
+        }
+        return nil
+    }
+
+    /// `doneStatus`, only of an `NLMSG_DONE` whose payload holds its status (#325's reading); nil otherwise.
+    public static func completeDoneStatus(_ buf: [UInt8]) -> Int32? {
+        var offset = 0
+        while offset + headerSize <= buf.count {
+            let length = Int(u32(buf, offset))
+            guard length >= headerSize, offset + length <= buf.count else { return nil }
+            if u16(buf, offset + 4) == done {
+                return length >= headerSize + 4 ? Int32(bitPattern: u32(buf, offset + headerSize)) : nil
             }
             offset += align(length)
         }
@@ -344,8 +367,6 @@ extension Netlink.Route {
             case 15:  // RTA_TABLE
                 if let t = Netlink.u32(value) { table = t }
                 if value.count != 4 { malformed = true }
-            case 3, 18, 19, 21, 22:  // RTA_IIF, RTA_VIA, RTA_NEWDST, RTA_ENCAP_TYPE, RTA_ENCAP
-                unmodeled = true
             case 9:  // RTA_MULTIPATH
                 hasMultipath = true
                 // struct rtnexthop: length, flags, hops, ifindex, then the hop's own attributes.
@@ -360,8 +381,7 @@ extension Netlink.Route {
                     hop.flags = value[offset + 2]
                     if !Netlink.attributesAreWhole(value[..<(offset + length)], from: offset + 8) { malformed = true }
                     for (inner, data) in Netlink.attributes(value[..<(offset + length)], from: offset + 8) {
-                        if inner == 5 { hop.gateway = Array(data) }  // RTA_GATEWAY
-                        if [18, 19, 21, 22].contains(inner) { unmodeled = true }
+                        if inner == 5 { hop.gateway = Array(data) } else { unmodeled = true }  // RTA_GATEWAY only
                     }
                     multipath.append(hop)
                     offset += Netlink.align(length)
@@ -369,6 +389,8 @@ extension Netlink.Route {
                 if offset < value.endIndex { malformed = true }
             default: break
             }
+            // Anything else is no plain route's (`plainAttributes`; RTA_SRC, RTA_MULTIPATH, RTA_NH_ID are flagged on their own).
+            if !Self.plainAttributes.contains(attribute), ![2, 9, 30].contains(attribute) { unmodeled = true }
         }
         if let oif { nextHops.append(NextHop(interface: oif, gateway: gateway)) }
         nextHops += multipath
@@ -518,8 +540,9 @@ extension Netlink {
             count += messages.count
             guard count <= maxMessages + 1 else { return false }  // + NLMSG_DONE
             for message in messages { each(message.type, message.body) }
-            // Over only with a successful NLMSG_DONE (an acknowledgement, NLMSG_ERROR 0, is no end of a dump).
-            if finished { return doneStatus(chunk) == 0 }
+            // Over only with a whole, successful NLMSG_DONE (an acknowledgement, NLMSG_ERROR 0, or a DONE without its
+            // status is no end of a dump).
+            if finished { return completeDoneStatus(chunk) == 0 }
         }
     }
 

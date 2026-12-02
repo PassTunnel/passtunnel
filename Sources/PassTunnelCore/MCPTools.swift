@@ -588,7 +588,7 @@ enum Schema {
             "interface": string,
             "command": described(
                 string,
-                "The command that removes exactly it by hand, as root (the user runs it; never run it for them); absent when no command can name exactly that route (another route to that destination, or on Linux a routing table or rules no command can be sure of): then it is to be checked by hand."
+                "The command that removes it by hand, as root (the user runs it; never run it for them). On macOS it removes the route to that destination whichever router it names, so tell the user to disconnect a VPN to it first if one is connected or connecting. Absent when no command can name exactly that route (another route to that destination, or on Linux a routing table or rules no command can be sure of): then it is to be checked by hand."
             )
         ]
         if profiles {

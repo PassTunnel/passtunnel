@@ -122,36 +122,103 @@ final class SessionRoutesTests: XCTestCase {
     /// parent). OpenVPN appends nothing to `--route-up`'s command (`do_route`, init.c); the wrapper reads none of its
     /// arguments either, so `--up`-like positional arguments change nothing.
     func testTheMacHookLeavesOutUnsetVariables() throws {
-        let hook = runDir + "/" + SessionRoutes.hookName
+        let hook = base + "/" + SessionRoutes.hookName
         try HelperCore.writeNewFile(hook, Data(SessionRoutes.macHookText.utf8), mode: 0o700)
-        func runHook() throws -> Int32 {
+        let environment = [
+            "route_net_gateway": "192.168.1.1", "trusted_ip": "", "route_network_1": "10.1.0.0", "route_netmask_1": "255.255.0.0",
+            "route_gateway_1": "192.168.1.1", "route_redirect_gateway_ipv4": "1", "dns_server_1_address_1": "192.0.2.53",
+            "script_type": "route-up", "dev": "utun5", "ifconfig_local": "10.8.0.6", "route_vpn_gateway": "10.8.0.5",
+            "route_network_x": "10.9.0.0", "route_netmask_01": "255.0.0.0", "PATH": "/usr/bin:/bin"
+        ]
+        // As OpenVPN runs it: in the session directory, its working directory; `delayed` waits before it starts.
+        func runHook(in directory: String, delayed: Bool = false, meanwhile: () throws -> Void = {}) throws -> Int32 {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [hook, "tun0", "1500", "1500", "10.8.0.2", "", "init"]
-            process.environment = [
-                "route_net_gateway": "192.168.1.1", "trusted_ip": "", "route_network_1": "10.1.0.0", "route_netmask_1": "255.255.0.0",
-                "route_gateway_1": "192.168.1.1", "route_redirect_gateway_ipv4": "1", "dns_server_1_address_1": "192.0.2.53",
-                "script_type": "route-up", "dev": "utun5", "ifconfig_local": "10.8.0.6", "route_vpn_gateway": "10.8.0.5",
-                "route_network_x": "10.9.0.0", "route_netmask_01": "255.0.0.0", "PATH": "/usr/bin:/bin"
-            ]
+            let positional = ["tun0", "1500", "1500", "10.8.0.2", "", "init"]
+            process.arguments = delayed ? ["-c", "sleep 0.5; exec /bin/bash \"$0\" \"$@\"", hook] + positional : [hook] + positional
+            process.currentDirectoryURL = URL(fileURLWithPath: directory)
+            process.environment = environment
             try process.run()
+            try meanwhile()
             process.waitUntilExit()
             return process.terminationStatus
         }
-        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid() + 1))
-        XCTAssertEqual(try runHook(), 0)
+        let id = SessionRoutes.newLaunchID()
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid() + 1, launchID: id))
+        XCTAssertEqual(try runHook(in: runDir), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: runDir + "/" + SessionRoutes.envName), "another launch's process")
         unlink(runDir + "/" + SessionRoutes.beforeName)
-        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid()))
-        XCTAssertEqual(try runHook(), 0)
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid(), launchID: id))
+        XCTAssertEqual(try runHook(in: runDir), 0)
         let text = try String(contentsOfFile: runDir + "/" + SessionRoutes.envName, encoding: .utf8)
         XCTAssertEqual(
             Set(text.split(separator: "\n").map(String.init)),
             [
-                "route_net_gateway=192.168.1.1", "route_network_1=10.1.0.0", "route_netmask_1=255.255.0.0", "route_gateway_1=192.168.1.1",
-                "route_redirect_gateway_ipv4=1", "route_network_x=10.9.0.0", "route_netmask_01=255.0.0.0"
-            ], "no other variable; names the reader ignores (`isRouteVariable`) are written as they are")
+                "passtunnel_launch=" + id, "route_net_gateway=192.168.1.1", "route_network_1=10.1.0.0", "route_netmask_1=255.255.0.0",
+                "route_gateway_1=192.168.1.1", "route_redirect_gateway_ipv4=1", "route_network_x=10.9.0.0", "route_netmask_01=255.0.0.0"
+            ], "the launch's identifier, and no other variable; names the reader ignores (`isRouteVariable`) are written as they are")
         XCTAssertEqual(try XCTUnwrap(SessionRoutes.declared(env: text)).map(\.network), [IPNetwork("10.1.0.0/16")!])
+        XCTAssertEqual(SessionRoutes.envLaunchID(text), id)
+
+        // The directory's path replaced while the hook starts (a later launch's directory made there): the hook writes
+        // only into its own, the one it was started in.
+        unlink(runDir + "/" + SessionRoutes.envName)
+        let moved = base + "/moved"
+        let status = try runHook(in: runDir, delayed: true) {
+            XCTAssertEqual(rename(runDir, moved), 0)
+            try FileManager.default.createDirectory(atPath: runDir, withIntermediateDirectories: true)
+            XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid(), launchID: SessionRoutes.newLaunchID()))
+        }
+        XCTAssertEqual(status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runDir + "/" + SessionRoutes.envName), "nothing into the new directory")
+        XCTAssertEqual(SessionRoutes.envLaunchID(try String(contentsOfFile: moved + "/" + SessionRoutes.envName, encoding: .utf8)), id)
+    }
+
+    /// Readings that end past the window (the table read starting in time and stalling) capture nothing: both clocks are
+    /// checked again before the capture is published. A `routes.env` that carries another launch's identifier is none.
+    func testLateReadingsAndAnotherLaunchsEnvironmentCaptureNothing() throws {
+        try startSession()
+        var now: TimeInterval = 100
+        let table = system.table
+        let late = SessionRoutes.capture(
+            runDir: runDir, envSeen: 100,
+            routes: {
+                now += SessionRoutes.captureWindow + 1  // the reading took that long
+                return table
+            }, states: { nil }, clock: { now })
+        XCTAssertEqual(late, .captured([]))
+        let other = runRoot + "/\(me)/other"
+        try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
+        let id = SessionRoutes.newLaunchID()
+        XCTAssertTrue(SessionRoutes.writeBefore(Self.homeTable, runDir: other, launch: 4242, launchID: id))
+        try HelperCore.writeNewFile(other + "/" + SessionRoutes.envName, Data(("passtunnel_launch=0abc\n" + Self.env).utf8), mode: 0o600)
+        let dir = try XCTUnwrap(EvidenceDirectory(path: other))
+        let mixed = SessionRoutes.capture(
+            in: dir, launch: 4242, launchID: id, envSeen: SessionRoutes.bootClock(), routes: { table }, states: { nil })
+        XCTAssertEqual(mixed, .impossible)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other + "/" + SessionRoutes.addedName))
+    }
+
+    #if os(macOS)
+    /// The deadline is checked again right before the delete is spawned: past it, nothing runs.
+    func testNothingIsSpawnedPastTheDeadline() {
+        let marker = base + "/spawned"
+        let result = MacOpenConnectSystem.runTool("/usr/bin/touch", [marker], timeout: 5) { -1 }
+        XCTAssertNil(result.status)
+        XCTAssertEqual(result.output, OpenConnectCommand.noTimeLeft)
+        XCTAssertThrowsError(
+            try Spawner.spawn(
+                executable: "/usr/bin/touch", arguments: [marker], environment: [], workingDirectory: "/", outputFD: 2,
+                stillInTime: { false }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
+    }
+    #endif
+
+    /// The records' directory has a name no profile ID can have, so a profile called `routes` is an ordinary one.
+    func testTheRecordsDirectoryIsNoProfileName() {
+        XCTAssertFalse(HelperCore.isValidProfileID(SessionRoutes.ledgerDirName))
+        XCTAssertTrue(HelperCore.isValidProfileID("routes"))
+        XCTAssertTrue(SessionRoutes.ledgerPath(runRoot: runRoot, uid: me, profileID: "routes").hasPrefix(runRoot + "/.routes/"))
     }
 
     // MARK: the snapshot
@@ -367,17 +434,6 @@ final class SessionRoutesTests: XCTestCase {
             XCTAssertTrue(outcome.recordFailed)
             XCTAssertEqual(ledger, [Self.excluded, Self.server], "the old record stays; its routes are gone and drop out later")
         }
-    }
-
-    /// Linux: the records are only reported, every route kept for one reason; nothing is read or removed.
-    func testLinuxReportsOnly() throws {
-        try SessionRoutes.setLedger([Self.excluded], runRoot: runRoot, uid: me, profileID: "acme")
-        try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "beta")
-        let outcome = core.reportRecordedRoutes(uid: me)
-        XCTAssertEqual(outcome.removed.count, 0)
-        XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.notSupportedHere, KeptRoute.Reason.notSupportedHere])
-        XCTAssertEqual(system.log, [])
-        XCTAssertEqual(ledger, [Self.excluded])
     }
 
     /// The final preflight reads the table last: a route to the old gateway's network that comes back while the

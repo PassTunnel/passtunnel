@@ -61,6 +61,7 @@ extension ConnectionManager {
     func withoutTheMachinesRoutes() -> ConnectionManager {
         leftBehindRoutes = { _ in [] }
         resolveServerName = { _, _ in [] }
+        tunnelRoutes = { _ in [] }
         helperRunRoot = testRunRoot
         return self
     }

@@ -257,7 +257,8 @@ public final class AutomationService {
     public func activity(_ id: String, lines: Int, timeZone: TimeZone = .current) throws -> LogReport {
         _ = try store.get(id)
         let count = min(max(lines, 1), Self.maxLogLines)
-        let all = ActivityLog(url: store.activityURL(id)).read()
+        // What the manager holds too: route events still being written (`ActivityWriter`) are there already.
+        let all = manager.activity(id)
         let redactor = LogRedactor(secrets: SecretKind.allCases.compactMap { Secrets.get(id, $0) })
         let events = all.suffix(count).map { $0.withoutCodeDigits().redacted(redactor) }
         return LogReport(

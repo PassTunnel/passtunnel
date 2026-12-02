@@ -453,6 +453,7 @@ final class ConnectionManagerTests: XCTestCase {
         // Nor its routing table, nor a name looked up: a test that wants a route left behind sets them.
         m.leftBehindRoutes = { _ in [] }
         m.resolveServerName = { _, _ in [] }
+        m.tunnelRoutes = { _ in [] }
         // Never a real session's management socket, in a release build of the tests too.
         m.helperRunRoot = testRunRoot
         return m

@@ -375,8 +375,9 @@ public enum SessionRoutes {
     }
 
     /// What OpenVPN declared through its original gateway, from `routes.env` (`name=value` lines): each network with its
-    /// gateway, and the server's host route (`trusted_ip`) only when `route_redirect_gateway_ipv4` says OpenVPN redirects
-    /// the default gateway (any value but `0`): only then does it add that route. Only the names above count, each once;
+    /// gateway, and the server's host route (`trusted_ip`) only when OpenVPN says it redirects the default gateway
+    /// (`redirect_gateway=1`, or `route_redirect_gateway_ipv4` 1 or 2; any other value says nothing): only then does it
+    /// add that route. Only the names above count, each once;
     /// a value that is not an IPv4 address voids only the entry it is part of (an empty `trusted_ip` over IPv6 transport
     /// voids nothing else). nil when the text has a line without `=`.
     public static func declared(env text: String) -> [(network: IPNetwork, gateway: IPAddress)]? {
@@ -419,10 +420,16 @@ public enum SessionRoutes {
     }
 
     /// `declared` of the session directory's `routes.env`; nil when there is none or it is not one root wrote.
-    static func declared(_ dir: EvidenceDirectory) -> [(network: IPNetwork, gateway: IPAddress)]? {
-        guard let text = dir.text(envName, maxBytes: maxEnvBytes) else { return nil }
-        return declared(env: text)
+    /// The launch identifier the hook wrote into `routes.env` (`passtunnel_launch=<hex>`); nil without one.
+    static func envLaunchID(_ text: String) -> String? {
+        for line in text.split(separator: "\n") where line.hasPrefix(envLaunchName + "=") {
+            let id = String(line.dropFirst(envLaunchName.count + 1))
+            return isLaunchID(id) ? id : nil
+        }
+        return nil
     }
+
+    static let envLaunchName = "passtunnel_launch"
 
     /// The Mac's `route-hook` (`--route-up`, 0700): writes the route variables OpenVPN set (none it left unset or
     /// empty) into `routes.env` next to it, then exits 0 (a failure to write only loses the record).
@@ -431,13 +438,18 @@ public enum SessionRoutes {
         # Written by the PassTunnel helper. Records the routes OpenVPN added through the original gateway, so that
         # the helper can remove those a killed session leaves behind once they lead nowhere.
         umask 077
-        dir=${0%/*}
+        # Everything relative to the working directory OpenVPN was started in, the launch's session directory: never
+        # its path, which a later launch's directory may take.
         # Only the launch's own OpenVPN: an earlier one of the profile writes nothing here.
-        read -r launch < "$dir/\(beforeName)" 2>/dev/null || exit 0
+        { read -r launch; read -r id; } < \(beforeName) 2>/dev/null || exit 0
         [ "$launch" = "launch $PPID" ] || exit 0
-        for name in route_net_gateway redirect_gateway route_redirect_gateway_ipv4 trusted_ip ${!route_network_@} ${!route_netmask_@} ${!route_gateway_@}; do
-            if [ -n "${!name}" ]; then printf '%s=%s\\n' "$name" "${!name}"; fi
-        done > "$dir/.\(envName).new" && /bin/mv -f "$dir/.\(envName).new" "$dir/\(envName)"
+        case "$id" in "id "*) ;; *) exit 0 ;; esac
+        {
+            printf '\(envLaunchName)=%s\\n' "${id#id }"
+            for name in route_net_gateway redirect_gateway route_redirect_gateway_ipv4 trusted_ip ${!route_network_@} ${!route_netmask_@} ${!route_gateway_@}; do
+                if [ -n "${!name}" ]; then printf '%s=%s\\n' "$name" "${!name}"; fi
+            done
+        } > .\(envName).new && /bin/mv -f .\(envName).new \(envName)
         exit 0
 
         """
@@ -494,20 +506,24 @@ public enum SessionRoutes {
         if let launchID, before.launchID != launchID { return .impossible }
         if let captured = imported(dir, launchID: before.launchID) { return captured }
         guard let st = dir.status(envName) else { return .notYet }
+        let envText = dir.text(envName, maxBytes: maxEnvBytes)
+        // The hook writes the launch identifier it read from `routes.before` (`macHookText`): another launch's is none.
+        if let id = before.launchID, let envText, envLaunchID(envText) != id { return .impossible }
+        // The file's own time, to the nanosecond: neither age may pass the window, also when the readings are over.
+        func inTime() -> Bool {
+            (0...captureWindow).contains(clock() - envSeen)
+                && (0...captureWindow).contains(now().timeIntervalSince1970 - st.st_mtime_precise)
+        }
         var added: [Route] = []
-        if let declared = declared(dir) {
-            let seenAge = clock() - envSeen
-            // The file's own time, to the nanosecond: neither age may pass the window.
-            let fileAge = now().timeIntervalSince1970 - st.st_mtime_precise
-            let inTime = (0...captureWindow).contains(seenAge) && (0...captureWindow).contains(fileAge)
-            if inTime {
-                guard let table = routes() else { return .notYet }
-                added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
-                    declared.contains { $0.network == route.network && $0.gateway == route.gateway }
-                        && before.gateways.contains(Gateway(address: route.gateway, interface: route.interface))
-                        && !before.routes.contains(where: route.samePlace)
-                }
+        if let declared = envText.flatMap({ declared(env: $0) }), inTime() {
+            guard let table = routes() else { return .notYet }
+            added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
+                declared.contains { $0.network == route.network && $0.gateway == route.gateway }
+                    && before.gateways.contains(Gateway(address: route.gateway, interface: route.interface))
+                    && !before.routes.contains(where: route.samePlace)
             }
+            // Readings that ended past the window say nothing of what OpenVPN added: the capture is empty.
+            if !inTime() { added = [] }
         }
         let text = (before.launchID.map { "id \($0)\n" } ?? "") + added.map { $0.description + "\n" }.joined() + endLine + "\n"
         _ = try? dir.publish(text, as: addedName)
@@ -579,33 +595,21 @@ public enum SessionRoutes {
         return record(captured, uid: uid, profileID: profileID, runRoot: runRoot)
     }
 
-    /// At the session's end, an adoption or a restart: only what a capture fixed (`imported`) goes into the record;
-    /// without one, nothing.
-    public static func importCaptured(runDir: String, uid: uid_t, profileID: String, runRoot: String, launch: pid_t? = nil) -> Observation {
+    /// Only what a capture fixed (`imported`, carrying its snapshot's launch identifier) goes into the record; without
+    /// one, nothing. The same checks the helper's import of an adopted tool makes from its opened files
+    /// (`SessionRouteObserver.adopted`); kept for tests.
+    static func importCaptured(runDir: String, uid: uid_t, profileID: String, runRoot: String, launch: pid_t? = nil) -> Observation {
         guard let dir = EvidenceDirectory(path: runDir) else { return .impossible }
         return importCaptured(dir, uid: uid, profileID: profileID, runRoot: runRoot, launch: launch)
     }
 
-    public static func importCaptured(
+    static func importCaptured(
         _ dir: EvidenceDirectory, uid: uid_t, profileID: String, runRoot: String, launch: pid_t? = nil, launchID: String? = nil
     ) -> Observation {
         guard let before = readBefore(dir) else { return .impossible }
         if let recorded = before.launch, let launch, recorded != launch { return .impossible }
         if let launchID, before.launchID != launchID { return .impossible }
         return record(imported(dir, launchID: before.launchID) ?? .notYet, uid: uid, profileID: profileID, runRoot: runRoot)
-    }
-
-    /// The fixed capture of a launch, read now from files opened before anything can remove them, for an import later
-    /// (`importCaptured(_:uid:profileID:runRoot:)`): nil when there is no complete snapshot or no capture.
-    public struct Fixed: Sendable {
-        public var snapshot: Snapshot
-        public var capture: Capture
-    }
-
-    public static func fixed(_ dir: EvidenceDirectory, launch: pid_t?) -> Fixed? {
-        guard let before = readBefore(dir), let captured = imported(dir, launchID: before.launchID) else { return nil }
-        if let recorded = before.launch, let launch, recorded != launch { return Fixed(snapshot: before, capture: .impossible) }
-        return Fixed(snapshot: before, capture: captured)
     }
 
     /// What `capture` gave, into the user's record for `profileID` (as `observe` does).
@@ -619,9 +623,6 @@ public enum SessionRoutes {
             return .recorded(added.filter { !refused.contains($0) }, notRecorded: refused)
         }
     }
-
-    /// Whether `routes.env` is there: when it was first seen starts the capture's window.
-    public static func hasEnv(runDir: String) -> Bool { EvidenceDirectory(path: runDir)?.exists(envName) ?? false }
 
     /// The moment on `clock` that `routes.env` counts as written, seen at `observed` (on `clock`; a change event's
     /// handler, which may run late): the earlier of that and the file's own time taken onto `clock` (`now` minus its
@@ -647,7 +648,8 @@ public enum SessionRoutes {
     /// profile and `maxLedgerProfiles` profiles per user. A full ledger takes no new route (`record`), and nothing in one
     /// is evicted for room: an entry goes only when its route is gone or removed. Emptied at every system start with the
     /// run root, as the routes are; it outlives a restart of the helper or daemon.
-    public static let ledgerDirName = "routes"
+    /// A name no profile ID can have (it starts with a dot), so the run root's profile directories never meet it.
+    public static let ledgerDirName = ".routes"
     static let maxLedgerRoutes = 256
     static let maxLedgerProfiles = 64
     /// In a user's ledger directory: routes were added that no ledger had room for, since a client last heard of it.

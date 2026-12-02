@@ -151,7 +151,7 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
             return String(
                 localized:
                     "A route to \(network) through \(gateway), a router of a network this Mac is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the Mac removes it, and so does this command in Terminal: \(command)"
-            )
+            ) + " " + Self.disconnectFirst
         }
         let what = String(
             localized:
@@ -162,6 +162,7 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
             return what + " "
                 + String(
                     localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
+                + " " + Self.disconnectFirst
         }
         // `diagnose`: whose it is cannot be told here, only what PassTunnel does with such a route.
         guard let command else {
@@ -175,14 +176,25 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
             + String(
                 localized:
                     "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the Mac removes it, and so does this command in Terminal: \(command)"
-            )
+            ) + " " + Self.disconnectFirst
         #endif
     }
+
+    #if os(macOS)
+    /// After a printed command (the Mac): `route delete` picks the entry by its destination and mask only; the router it
+    /// names does not restrict it, so it would remove a working route to that destination as well.
+    static var disconnectFirst: String {
+        String(
+            localized:
+                "If a VPN to it is connected or connecting, disconnect it first: the command removes the route to that destination whichever router it names."
+        )
+    }
+    #endif
 }
 
-/// The servers of a profile as `ConnectionManager` and `diagnose` look for routes to them: the hosts the helper reads
-/// from the profile's files too (`HelperCore.serverHosts`): every `remote` of an OpenVPN profile's config, the `host`
-/// of the others (FortiGate, Cisco AnyConnect, Palo Alto GlobalProtect's portal).
+/// The servers of a profile as `ConnectionManager` and `diagnose` look for routes to them, for reports only: every
+/// `remote` of an OpenVPN profile's config (`OVPNSanitizer.remoteHosts`), the `host` of the others (FortiGate, Cisco
+/// AnyConnect, Palo Alto GlobalProtect's portal).
 enum ServerHosts {
     static func of(_ p: Profile, store: ProfileStore) -> [String] {
         var hosts: [String] = []

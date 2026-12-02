@@ -292,8 +292,8 @@ extension ConnectionManagerTests {
     }
 
     /// Another process holding the profile's activity lock while the helper answers (and for a moment after): the route
-    /// events wait for it off the connect; every ordinary event, `connected` included, is written before `connect`
-    /// returns, as before #325, and never waits behind them; the route event is shown at once and written when it can be.
+    /// event, best effort, does not wait for it (it is dropped); every ordinary event, `connected` included, is written
+    /// before `connect` returns, as before #325, and never waits behind a route event.
     func testAContendedActivityLockKeepsOrdinaryEventsDurable() async throws {
         let p = try makeOpenVPN()
         let (m, _, table) = managerWithLeftRoute()
@@ -315,13 +315,17 @@ extension ConnectionManagerTests {
         XCTAssertTrue(m.state(p.id).isConnected)
         let written = ActivityLog(url: store.activityURL(p.id)).read().map(\.kind)
         XCTAssertTrue(written.contains { if case .connected = $0 { return true } else { return false } }, "durable when connect returns")
+        XCTAssertTrue(m.flushActivity(within: 2), "the route event gave up within its few tries")
         let removed = ActivityEvent.Kind.serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
-        XCTAssertTrue(m.activity(p.id).map(\.kind).contains(removed), "told at once")
+        XCTAssertFalse(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).contains(removed), "dropped: the lock was taken")
+        // With the lock free, a route event is written.
+        m.record(p.id, .routesNotRecorded, background: true)
         XCTAssertTrue(m.flushActivity(within: 2))
-        XCTAssertTrue(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).contains(removed), "written once the lock was free")
+        XCTAssertEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).last, .routesNotRecorded)
     }
 
-    /// A CLI command gives the route events still being written a bounded moment before it exits.
+    /// A CLI command gives the route events still being written a bounded moment before it exits; a route event that
+    /// finds the lock taken gives up within a few short tries rather than wait.
     func testTheCLIFlushesRouteEventsBoundedly() async throws {
         let p = try makeOpenVPN()
         let (m, _, _) = managerWithLeftRoute()
@@ -330,12 +334,11 @@ extension ConnectionManagerTests {
         flock(fd, LOCK_EX)
         m.record(p.id, .routesNotRecorded, background: true)
         let start = Date()
-        XCTAssertFalse(m.flushActivity(within: CLIFlush.time), "the lock is held: it gives up")
-        XCTAssertLessThan(Date().timeIntervalSince(start), CLIFlush.time + 0.5)
+        XCTAssertTrue(m.flushActivity(within: CLIFlush.time), "done within the bound: given up, not waiting for the lock")
+        XCTAssertLessThan(Date().timeIntervalSince(start), CLIFlush.time)
         flock(fd, LOCK_UN)
         close(fd)
-        XCTAssertTrue(m.flushActivity(within: 2))
-        XCTAssertEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).last, .routesNotRecorded)
+        XCTAssertNotEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind).last, .routesNotRecorded)
     }
 
     enum CLIFlush { static let time: TimeInterval = 0.5 }
@@ -646,7 +649,11 @@ extension ConnectionManagerTests {
         #endif
         let sentence = ServerRouteLeftBehind(network, profiles: []).sentence
         XCTAssertTrue(sentence.hasPrefix("A route to 10.1.0.0/16 through 192.168.1.1, a router of a network"), sentence)
-        XCTAssertTrue(sentence.hasSuffix(": " + (routes.last?["command"] as? String ?? "")), sentence)
+        XCTAssertTrue(sentence.contains(": " + (routes.last?["command"] as? String ?? "")), sentence)
+        #if os(macOS)
+        // The Mac's `route delete` does not choose by the router it names: disconnect first, the sentence says.
+        XCTAssertTrue(sentence.hasSuffix(ServerRouteLeftBehind.disconnectFirst), sentence)
+        #endif
         XCTAssertTrue(
             ServerRouteLeftBehind(other, profiles: []).sentence.hasPrefix("A route to 198.51.100.7/32 through"), "no profile's server")
 

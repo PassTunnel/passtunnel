@@ -614,6 +614,45 @@ public struct ActivityLog {
         }
     }
 
+    /// #325's route events, best effort: `append` only when the activity's lock can be had at once or within a few short
+    /// tries (`attempts` of `interval` seconds), and without syncing; false, and nothing written, otherwise. An ordinary
+    /// event never waits behind one of these.
+    @discardableResult
+    func appendIfFree(_ event: ActivityEvent, attempts: Int = 5, interval: TimeInterval = 0.02) -> Bool {
+        let dir = url.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: dir.path), let line = try? Self.encoder().encode(event) else { return false }
+        let path = dir.appendingPathComponent(Self.lockName).path
+        let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var locked = false
+        for attempt in 0..<max(1, attempts) {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                locked = true
+                break
+            }
+            if attempt + 1 < attempts { usleep(useconds_t(interval * 1_000_000)) }
+        }
+        guard locked else { return false }
+        defer { flock(fd, LOCK_UN) }
+        var lines = Self.lines(readTail())
+        lines.append(line)
+        var data = Data()
+        for kept in lines.suffix(Self.maxEvents) {
+            data.append(kept)
+            data.append(0x0A)
+        }
+        let temporary = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            return false
+        }
+        guard rename(temporary.path, url.path) == 0 else {
+            unlink(temporary.path)
+            return false
+        }
+        return true
+    }
+
     /// The events, oldest first (at most `maxEvents`); lines that do not decode are skipped.
     public func read() -> [ActivityEvent] {
         let decoder = Self.decoder()
@@ -667,7 +706,8 @@ public struct ActivityLog {
 /// Appends a profile's activity events (`ConnectionManager.record`). Every ordinary event is appended right away, before
 /// `record` returns, exactly as before #325, and never waits behind anything of this writer's. Only an event marked
 /// `background` (#325's route events: a route removed, left behind, not recorded; best effort) is appended on a queue of
-/// its own, so a contended activity lock never holds a connect up for them; `read` shows them at once, in time order.
+/// its own, only when the activity's lock is free at once or within about 0.1 s, unsynced (`ActivityLog.appendIfFree`),
+/// and dropped otherwise, so it never holds the lock long or makes an ordinary append wait; `read` shows it while it waits.
 /// A process that exits (the CLI) gives them a bounded moment first (`flush(within:)`).
 final class ActivityWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.furkanprlk.passtunnel.activity-writer")
@@ -683,7 +723,8 @@ final class ActivityWriter: @unchecked Sendable {
         waiting[url, default: []].append(event)
         lock.unlock()
         queue.async { [self] in
-            try? ActivityLog(url: url).append(event)
+            // Best effort: never held up by, or holding up, the activity's lock; dropped when it stays taken.
+            ActivityLog(url: url).appendIfFree(event)
             lock.lock()
             if let i = waiting[url]?.firstIndex(of: event) { waiting[url]?.remove(at: i) }
             if waiting[url]?.isEmpty == true { waiting[url] = nil }

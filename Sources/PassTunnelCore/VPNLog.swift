@@ -539,32 +539,53 @@ public enum VPNLog {
         if let reason = toolLoadFailure(text) { return Verdict(kind: .toolUnsupported, reason: reason) }
         if isAuthFailure(text) { return Verdict(kind: .authRejected, reason: nil) }
         var network: Verdict?
-        // A connect that failed on this computer (`PTError.isLocalConnectError`) stays the reason of its own try only:
-        // over that try's poll timeout ("Server poll timeout" after UDP writes that never left, #325), never over a
-        // later try's failure at another address.
-        var local: (verdict: Verdict, attempt: Int)?
-        var attempt = 0
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = withoutTimestamp(raw)
             if let reason = configurationProblem(line) { return Verdict(kind: .configuration, reason: reason) }
-            if isNewAttempt(line) { attempt += 1 }
             if let reason = unresolvedHost(line) {
                 network = Verdict(kind: .hostNotFound, reason: reason)
-                local = nil
             } else if let reason = noAnswer(line) {
-                let verdict = Verdict(kind: .unreachable, reason: reason)
-                if PTError.isLocalConnectError(reason) {
-                    local = (verdict, attempt)
-                    network = verdict
-                } else if let kept = local, kept.attempt == attempt, isTimeout(reason) {
-                    network = kept.verdict
-                } else {
-                    local = nil
-                    network = verdict
-                }
+                network = Verdict(kind: .unreachable, reason: reason)
             }
         }
         return credentialsSent(text) ? nil : network
+    }
+
+    /// The reason to tell when the connection failed on this computer (`PTError.isLocalConnectError`, #325), for the
+    /// failure's text only: `verdict`, which decides whether a try is retried, is untouched by it. A local error
+    /// ("TCP: connect to … failed: Can't assign requested address", a UDP write or read that could not leave) is the
+    /// reason of its own try only, also over that try's poll timeout, never over a later try's failure at another
+    /// address or a name not found. nil when the log's last word is no such error, or the sign-in went out.
+    public static func localReason(_ text: String) -> String? {
+        guard toolLoadFailure(text) == nil, !isAuthFailure(text), !credentialsSent(text) else { return nil }
+        var local: (reason: String, attempt: Int)?
+        var attempt = 0
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = withoutTimestamp(raw)
+            if configurationProblem(line) != nil { return nil }
+            if isNewAttempt(line) { attempt += 1 }
+            if unresolvedHost(line) != nil {
+                local = nil
+            } else if let reason = noAnswer(line) ?? localSocketError(line) {
+                if PTError.isLocalConnectError(reason) {
+                    local = (reason, attempt)
+                } else if let kept = local, kept.attempt == attempt, isTimeout(reason) {
+                    continue
+                } else {
+                    local = nil
+                }
+            }
+        }
+        return local?.reason
+    }
+
+    /// OpenVPN's "write UDPv4 []: Can't assign requested address (fd=5,code=49)" (or a read) → that reason: a UDP
+    /// packet that could not leave this computer (`localReason`; not one of `noAnswer`'s, which decide retries).
+    static func localSocketError(_ line: String) -> String? {
+        guard line.hasPrefix("write UDP") || line.hasPrefix("read UDP"), let colon = line.range(of: ": ") else { return nil }
+        var reason = line[colon.upperBound...]
+        if let paren = reason.range(of: " (", options: .backwards), reason.hasSuffix(")") { reason = reason[..<paren.lowerBound] }
+        return PTError.isLocalConnectError(String(reason)) ? String(reason) : nil
     }
 
     /// A line that starts a new try at a server: OpenVPN's "UDPv4 link remote:", "Attempting to establish TCP
@@ -676,7 +697,7 @@ public enum VPNLog {
     /// OpenVPN "TCP: connect to [AF_INET]203.0.113.10:443 failed: Connection refused", "TLS Error: TLS key
     /// negotiation failed to occur within 60 seconds (check your network connectivity)", "Server poll
     /// timeout", "read UDPv4 [ECONNREFUSED]: Connection refused (fd=3,code=111)", "write UDPv4: Network is
-    /// unreachable (fd=3,code=51)", "write UDPv4 []: Can't assign requested address (fd=5,code=49)"; openfortivpn "ERROR:  connect: Operation timed out", "Could not connect
+    /// unreachable (fd=3,code=51)"; openfortivpn "ERROR:  connect: Operation timed out", "Could not connect
     /// to gateway" → the reason.
     static func noAnswer(_ line: String) -> String? {
         if line.hasPrefix("TCP: connect to "), let r = line.range(of: " failed: ") { return String(line[r.upperBound...]) }
@@ -690,7 +711,7 @@ public enum VPNLog {
             var reason = line[colon.upperBound...]
             if let paren = reason.range(of: " (", options: .backwards), reason.hasSuffix(")") { reason = reason[..<paren.lowerBound] }
             let lower = reason.lowercased()
-            let network = ["refused", "unreachable", "no route", "timed out", "host is down", "assign requested address"]
+            let network = ["refused", "unreachable", "no route", "timed out", "host is down"]
             return network.contains { lower.contains($0) } ? String(reason) : nil
         }
         if line.hasPrefix("ERROR:"), let r = line.range(of: " connect: ") { return String(line[r.upperBound...]) }

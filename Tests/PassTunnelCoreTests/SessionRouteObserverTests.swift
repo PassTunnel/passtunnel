@@ -87,7 +87,9 @@ final class SessionRouteObserverTests: XCTestCase {
     /// What OpenVPN does once it runs: adds its routes, then its hook publishes `routes.env` (written, then renamed in).
     func openVPNAddsItsRoutes() throws {
         system.table += [SessionRoutesTests.kernel(SessionRoutesTests.excluded), SessionRoutesTests.kernel(SessionRoutesTests.server)]
-        try HelperCore.writeNewFile(runDir + "/.routes.env.new", Data(SessionRoutesTests.env.utf8), mode: 0o600)
+        // As the hook writes it: the launch identifier of the snapshot it found, then the route variables.
+        let id = SessionRoutes.readBefore(runDir: runDir)?.launchID.map { "passtunnel_launch=\($0)\n" } ?? ""
+        try HelperCore.writeNewFile(runDir + "/.routes.env.new", Data((id + SessionRoutesTests.env).utf8), mode: 0o600)
         XCTAssertEqual(rename(runDir + "/.routes.env.new", runDir + "/" + SessionRoutes.envName), 0)
     }
 
@@ -266,6 +268,41 @@ final class SessionRouteObserverTests: XCTestCase {
         XCTAssertNil(EvidenceDirectory(path: open))
         XCTAssertEqual(symlink(runDir, base + "/link"), 0)
         XCTAssertNil(EvidenceDirectory(path: base + "/link"))
+    }
+
+    /// The session ends while its capture is still under way on the record queue: the session log's copy stays open for
+    /// the note the capture writes (the records are full), and closes only after it, so no other file that reuses the
+    /// number can get the line.
+    func testTheLogCopyOutlivesACaptureUnderWay() throws {
+        let full = (0..<256).map { SessionRoutesTests.route("10.30.\($0 / 200).\($0 % 200 + 1)/32", "192.168.1.1") }
+        try SessionRoutes.setLedger(full, runRoot: runRoot, uid: me, profileID: "acme")
+        launch()
+        try openVPNAddsItsRoutes()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        system.readHook = {
+            entered.signal()
+            release.wait()
+        }
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&fds), 0)
+        lifecycle.sync { observer.started(session, pid: pid, outputFD: fds[1]) }
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success, "the capture is reading the table")
+        close(fds[1])  // the helper's own copy goes with the job
+        lifecycle.sync { observer.ended(session, pid: pid) }
+        release.signal()
+        drain()
+        system.readHook = {}
+        var text = ""
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(fds[0], &buffer, buffer.count)
+            if n <= 0 { break }
+            text += String(decoding: buffer[0..<n], as: UTF8.self)
+        }
+        close(fds[0])
+        XCTAssertTrue(text.contains("are not recorded (the records are full)"), text)
+        XCTAssertTrue(text.hasSuffix("\n"), "written whole, then the copy closed (the read saw its end)")
     }
 
     func repair(received: TimeInterval? = nil, running: @escaping () -> Set<String> = { [] }) -> HelperResponse {

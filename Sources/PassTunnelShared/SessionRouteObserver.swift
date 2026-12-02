@@ -80,8 +80,9 @@ public final class SessionRouteObserver: @unchecked Sendable {
         var clockOffset: TimeInterval
         /// When `routes.env` counts as written (`SessionRoutes.envWritten`), once seen.
         var envSeen: TimeInterval?
-        /// The observer's own copy of the session log's descriptor, closed with the watch.
-        var outputFD: Int32?
+        /// The observer's own copy of the session log's descriptor: closed only once nothing holds it any more, so a note
+        /// written on the record queue never goes through a number that was closed and reused meanwhile.
+        var outputFD: OwnedDescriptor?
     }
 
     private let lock = NSLock()
@@ -139,13 +140,11 @@ public final class SessionRouteObserver: @unchecked Sendable {
     /// The tool was resumed and its job is tracked: its log for what the records say (the observer's own copy), and one
     /// more look, on the record queue.
     public func started(_ session: Session, pid: pid_t, outputFD: Int32?) {
-        let copy = outputFD.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }.flatMap { $0 >= 0 ? $0 : nil }
-        let kept = locked { () -> Bool in
-            guard watched[session]?.pid == pid else { return false }
-            watched[session]?.outputFD = copy
-            return true
+        let copy = outputFD.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }.flatMap { $0 >= 0 ? OwnedDescriptor($0) : nil }
+        // A copy not kept closes with its last reference, here.
+        locked {
+            if watched[session]?.pid == pid { watched[session]?.outputFD = copy }
         }
-        if !kept, let copy { close(copy) }
         queue.async { [weak self] in self?.changed(session, pid: pid) }
     }
 
@@ -186,7 +185,7 @@ public final class SessionRouteObserver: @unchecked Sendable {
 
     /// A tool adopted from an earlier helper, or one that ended while no helper ran: import only, never a capture. Its
     /// snapshot and capture are opened now, through its directory opened and checked now, before anything can clean the
-    /// directory up; they are read and the capture recorded on the record queue (`SessionRoutes.fixed`): only a capture
+    /// directory up; they are read and the capture recorded on the record queue (`SessionRoutes.parseCapture`): only a capture
     /// that carries its snapshot's launch identifier, of `pid`'s launch.
     public func adopted(_ session: Session, runDir: String, pid: pid_t?) {
         guard let dir = EvidenceDirectory(path: runDir) else { return }
@@ -221,19 +220,19 @@ public final class SessionRouteObserver: @unchecked Sendable {
             return watched.removeValue(forKey: session)
         }
         job?.watch?.cancel()
-        if let fd = job?.outputFD { close(fd) }
+        // The log's copy closes with its last reference: a change handler still running keeps it open until it is done.
     }
 
     /// Says what was recorded; false while there is nothing to tell yet.
     @discardableResult
-    private func report(_ observation: SessionRoutes.Observation, session: Session, outputFD: Int32?) -> Bool {
+    private func report(_ observation: SessionRoutes.Observation, session: Session, outputFD: OwnedDescriptor?) -> Bool {
         guard case .recorded(let routes, let refused) = observation else { return observation == .impossible }
         for route in routes { environment.notice("recorded \(route), added by \(session.profileID) of uid \(session.uid)") }
         if !refused.isEmpty {
             environment.notice("\(refused.count) routes of \(session.profileID) of uid \(session.uid) not recorded: the records are full")
             Self.writeLine(
                 "PassTunnel helper: \(refused.count) routes this session added are not recorded (the records are full), so they are never removed automatically",
-                to: outputFD)
+                to: outputFD?.fd)
         }
         return true
     }
@@ -293,3 +292,12 @@ extension SessionRouteObserver.Environment {
     }
 }
 #endif
+
+/// A file descriptor closed when its last reference goes (`SessionRouteObserver.Watched.outputFD`).
+public final class OwnedDescriptor: @unchecked Sendable {
+    public let fd: Int32
+
+    public init(_ fd: Int32) { self.fd = fd }
+
+    deinit { close(fd) }
+}

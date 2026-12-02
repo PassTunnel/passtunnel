@@ -44,13 +44,18 @@ public protocol OpenConnectSystem: AnyObject {
     var dnsFailure: String? { get }
 }
 
+extension OpenConnectCommand {
+    /// The output of a command `run(_:until:clock:)` never spawned: its deadline was over (#325).
+    public static let noTimeLeft = "no time left"
+}
+
 extension OpenConnectSystem {
     public var tools: OpenConnectCommand.Tools { .macOS }
     public func tunnelInterfaces() -> Set<String> { [] }
     public func interfaceStates() -> [String: InterfaceState]? { nil }
     public func sessionRoutes(limit: Int) -> [KernelRoute]? { routes().flatMap { $0.count <= limit ? $0 : nil } }
     public func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result {
-        guard deadline - clock() > 0 else { return .init(status: nil, output: "no time left") }
+        guard deadline - clock() > 0 else { return .init(status: nil, output: OpenConnectCommand.noTimeLeft) }
         return run(command, timeout: deadline - clock())
     }
     public var dnsFailure: String? { nil }

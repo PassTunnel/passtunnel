@@ -461,9 +461,12 @@ final class ServerRouteTests: XCTestCase {
         2026-11-30 09:41:10 Server poll timeout, restarting
         """
 
+    /// The reason told (`localReason`) is the local error; the verdict, which decides retries, is as it always was.
     func testTheLogSaysTheErrorIsLocal() {
         XCTAssertEqual(VPNLog.verdict(Self.tcpLog), VPNLog.Verdict(kind: .unreachable, reason: "Can't assign requested address"))
-        XCTAssertEqual(VPNLog.verdict(Self.udpLog), VPNLog.Verdict(kind: .unreachable, reason: "Can't assign requested address"))
+        XCTAssertEqual(VPNLog.localReason(Self.tcpLog), "Can't assign requested address")
+        XCTAssertEqual(VPNLog.verdict(Self.udpLog), VPNLog.Verdict(kind: .unreachable, reason: "Server poll timeout"))
+        XCTAssertEqual(VPNLog.localReason(Self.udpLog), "Can't assign requested address")
         XCTAssertEqual(
             VPNLog.verdict("2026-11-30 09:41:10 Server poll timeout, restarting"), VPNLog.Verdict(kind: .unreachable, reason: "Server poll timeout"))
         XCTAssertTrue(PTError.isLocalConnectError("Can't assign requested address"))
@@ -480,9 +483,25 @@ final class ServerRouteTests: XCTestCase {
             2026-11-30 09:41:05 TCP: connect to [AF_INET]203.0.113.11:443 failed: Connection refused
             """
         XCTAssertEqual(VPNLog.verdict(log), VPNLog.Verdict(kind: .unreachable, reason: "Connection refused"))
+        XCTAssertNil(VPNLog.localReason(log))
         let laterTry =
             Self.udpLog + "\n2026-11-30 09:41:20 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n2026-11-30 09:41:30 Server poll timeout, restarting\n"
         XCTAssertEqual(VPNLog.verdict(laterTry), VPNLog.Verdict(kind: .unreachable, reason: "Server poll timeout"), "another try's timeout")
+        XCTAssertNil(VPNLog.localReason(laterTry), "another try's timeout")
+    }
+
+    /// A UDP write that could not leave, and no poll timeout after it (OpenVPN ended first): the verdict, and so the
+    /// retry decision, is what it always was (none: a failure, not retried); only the reason told says it was local.
+    func testALocalErrorChangesNoRetryDecision() {
+        let log =
+            "2026-11-30 09:41:00 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n"
+            + "2026-11-30 09:41:00 write UDPv4 []: Can't assign requested address (fd=5,code=49)\n"
+        XCTAssertNil(VPNLog.verdict(log), "as before #325")
+        XCTAssertEqual(VPNLog.localReason(log), "Can't assign requested address")
+        let failure = ConnectionFailure.of(PTError.connectFailed(VPNLog.tail(log)), log: log, handed: nil, at: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(failure.kind, .failed, "not unreachable: no retry")
+        XCTAssertEqual(failure.reason, "Can't assign requested address")
+        XCTAssertTrue(failure.isLocal)
     }
 
     /// Only the address whose connection failed on this computer is the one a route left behind is matched with.
@@ -577,13 +596,16 @@ final class ServerRouteTests: XCTestCase {
             "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It goes through "
                 + "192.168.1.1, a router of a network \(Self.thisMachine) is no longer on, so nothing can reach the server from here. PassTunnel "
                 + "removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting "
-                + "\(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)")
-        let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "routing rules are in use, so PassTunnel leaves it to you")
+                + "\(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command) "
+                + "If a VPN to it is connected or connecting, disconnect it first: the command removes the route to that destination "
+                + "whichever router it names.")
+        let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "the routing table could not be read")
         XCTAssertTrue(
-            kept.sentence.hasSuffix(
-                "PassTunnel did not remove it (routing rules are in use, so PassTunnel leaves it to you). Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"
+            kept.sentence.contains(
+                "PassTunnel did not remove it (the routing table could not be read). Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"
             ),
             kept.sentence)
+        XCTAssertTrue(kept.sentence.hasSuffix(ServerRouteLeftBehind.disconnectFirst), kept.sentence)
         var ambiguous = Self.issueRoute
         ambiguous.ambiguous = true
         XCTAssertTrue(

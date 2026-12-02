@@ -417,6 +417,22 @@ final class OpenConnectLinuxTests: XCTestCase {
         XCTAssertNil(Netlink.doneStatus(ack))
         let done = le32(20) + le16(3) + le16(2) + le32(1) + le32(0) + le32(0)
         XCTAssertEqual(Netlink.doneStatus(done), 0)
+        XCTAssertEqual(Netlink.completeDoneStatus(done), 0)
+        let short = le32(16) + le16(3) + le16(2) + le32(1) + le32(0)
+        XCTAssertEqual(Netlink.doneStatus(short), 0, "dev's reader takes it")
+        XCTAssertNil(Netlink.completeDoneStatus(short), "#325's does not")
+        // Only the attributes of a plain unicast route keep a dump plain; any other (here RTA_MARK) does not.
+        let mainHeader: [UInt8] = [2, 24, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        let plainBody =
+            mainHeader + attribute(15, le32(254)) + attribute(1, [10, 9, 8, 0]) + attribute(7, [192, 168, 1, 5])
+            + attribute(5, [192, 168, 1, 1]) + attribute(4, le32(2)) + attribute(6, le32(100))
+        XCTAssertEqual(Netlink.Route(ArraySlice(plainBody))?.unmodeled, false)
+        XCTAssertEqual(Netlink.Route(ArraySlice(plainBody + attribute(16, le32(7))))?.unmodeled, true, "RTA_MARK")
+        let v6Header: [UInt8] = [10, 64, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        let v6 =
+            v6Header + attribute(1, [0x20, 0x01, 0x0d, 0xb8] + [UInt8](repeating: 0, count: 12)) + attribute(4, le32(2))
+            + attribute(12, [UInt8](repeating: 0, count: 16)) + attribute(20, [0])
+        XCTAssertEqual(Netlink.Route(ArraySlice(v6))?.unmodeled, false, "the kernel's IPv6 metadata")
     }
 
     func testRoutesFromRtnetlink() throws {
