@@ -215,7 +215,8 @@ final class FullTunnelTests: XCTestCase {
         XCTAssertEqual(messages.map(\.type), [16, 16])
         XCTAssertEqual(
             messages.compactMap { Netlink.Link($0.body) },
-            [Netlink.Link(index: 1, name: "lo", flags: 4163), Netlink.Link(index: 4, name: "tun0", kind: "tun", flags: 4163)])
+            [Netlink.Link(index: 1, name: "lo"), Netlink.Link(index: 4, name: "tun0", kind: "tun")])
+        XCTAssertEqual(messages.compactMap { Netlink.Link($0.body)?.flags }, [4163, 4163], "#325 reads the flags too")
         XCTAssertFalse(Netlink.messages(Array(buf.prefix(30))).finished, "more to come")
         XCTAssertEqual(Netlink.messages(Array(buf.prefix(30))).messages.count, 0, "truncated message")
         XCTAssertEqual(Netlink.messages([]).messages.count, 0)

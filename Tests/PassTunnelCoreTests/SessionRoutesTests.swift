@@ -117,19 +117,22 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(SessionRoutes.declared(env: plain + "route_redirect_gateway_ipv4=7\n")?.count, 0, "no value OpenVPN writes")
     }
 
-    /// The Mac's wrapper, run by bash with the variables OpenVPN would set: an unset or empty one is left out.
-    /// The Mac's wrapper, run by bash with the variables OpenVPN would set: an unset or empty one is left out, and it
-    /// writes only for the launch's own process (`launch <pid>` of the snapshot is its parent).
+    /// The Mac's wrapper, run by bash with the variables OpenVPN would set (and others it sets besides): an unset or
+    /// empty one is left out, and it writes only for the launch's own process (`launch <pid>` of the snapshot is its
+    /// parent). OpenVPN appends nothing to `--route-up`'s command (`do_route`, init.c); the wrapper reads none of its
+    /// arguments either, so `--up`-like positional arguments change nothing.
     func testTheMacHookLeavesOutUnsetVariables() throws {
         let hook = runDir + "/" + SessionRoutes.hookName
         try HelperCore.writeNewFile(hook, Data(SessionRoutes.macHookText.utf8), mode: 0o700)
         func runHook() throws -> Int32 {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [hook]
+            process.arguments = [hook, "tun0", "1500", "1500", "10.8.0.2", "", "init"]
             process.environment = [
                 "route_net_gateway": "192.168.1.1", "trusted_ip": "", "route_network_1": "10.1.0.0", "route_netmask_1": "255.255.0.0",
-                "route_gateway_1": "192.168.1.1", "route_redirect_gateway_ipv4": "1", "dns_server_1_address_1": "192.0.2.53"
+                "route_gateway_1": "192.168.1.1", "route_redirect_gateway_ipv4": "1", "dns_server_1_address_1": "192.0.2.53",
+                "script_type": "route-up", "dev": "utun5", "ifconfig_local": "10.8.0.6", "route_vpn_gateway": "10.8.0.5",
+                "route_network_x": "10.9.0.0", "route_netmask_01": "255.0.0.0", "PATH": "/usr/bin:/bin"
             ]
             try process.run()
             process.waitUntilExit()
@@ -146,8 +149,8 @@ final class SessionRoutesTests: XCTestCase {
             Set(text.split(separator: "\n").map(String.init)),
             [
                 "route_net_gateway=192.168.1.1", "route_network_1=10.1.0.0", "route_netmask_1=255.255.0.0", "route_gateway_1=192.168.1.1",
-                "route_redirect_gateway_ipv4=1"
-            ])
+                "route_redirect_gateway_ipv4=1", "route_network_x=10.9.0.0", "route_netmask_01=255.0.0.0"
+            ], "no other variable; names the reader ignores (`isRouteVariable`) are written as they are")
         XCTAssertEqual(try XCTUnwrap(SessionRoutes.declared(env: text)).map(\.network), [IPNetwork("10.1.0.0/16")!])
     }
 
@@ -209,14 +212,17 @@ final class SessionRoutesTests: XCTestCase {
         // The table read more than `captureWindow` after `routes.env` was first seen, on the boot clock.
         var clock: TimeInterval = 100
         let late = SessionRoutes.observe(
-            runDir: runDir, uid: me, profileID: "acme", runRoot: runRoot, system: system, envSeen: 100, clock: {
+            runDir: runDir, uid: me, profileID: "acme", runRoot: runRoot, system: system, envSeen: 100,
+            clock: {
                 clock += SessionRoutes.captureWindow + 1
                 return clock
             })
         XCTAssertEqual(late, .recorded([], notRecorded: []))
         XCTAssertEqual(ledger, [])
         // A negative age (a clock that moved back) is too late as well; so is a file older than the window.
-        for (seen, now) in [(200.0, { Date() }), (100.0, { Date().addingTimeInterval(SessionRoutes.captureWindow + 5) }), (100.0, { Date().addingTimeInterval(-10) })] {
+        for (seen, now) in [
+            (200.0, { Date() }), (100.0, { Date().addingTimeInterval(SessionRoutes.captureWindow + 5) }), (100.0, { Date().addingTimeInterval(-10) })
+        ] {
             let dir = runRoot + "/\(me)/w\(Int(seen))\(UUID().uuidString.prefix(4))"
             try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             XCTAssertTrue(SessionRoutes.writeBefore(Self.homeTable, runDir: dir))
@@ -396,8 +402,11 @@ final class SessionRoutesTests: XCTestCase {
         system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server)]
         moveElsewhere()
         let outcome = repair(in: -1)
-        XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.outOfTime, KeptRoute.Reason.outOfTime])
+        XCTAssertEqual(outcome.kept.map(\.reason), [], "no record is read once the time is up")
+        XCTAssertTrue(outcome.unread)
+        XCTAssertEqual(HelperCore.repairResponse(outcome, notRecorded: nil).routesOmitted, 1, "the reply says it left routes out")
         XCTAssertEqual(system.log, [])
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [Self.excluded, Self.server], "the record stays")
     }
 
     /// A profile whose session runs or starts is left alone, whatever its routes look like; the others are repaired.
@@ -474,7 +483,9 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(observe(), .impossible, "a link is no capture, and none is made over it")
         unlink(runDir + "/" + SessionRoutes.addedName)
         XCTAssertEqual(observe(), .recorded([Self.excluded, Self.server], notRecorded: []))
-        XCTAssertEqual(SessionRoutes.importCaptured(runDir: runDir, uid: me, profileID: "acme", runRoot: runRoot), .recorded([Self.excluded, Self.server], notRecorded: []))
+        XCTAssertEqual(
+            SessionRoutes.importCaptured(runDir: runDir, uid: me, profileID: "acme", runRoot: runRoot),
+            .recorded([Self.excluded, Self.server], notRecorded: []))
     }
 
     /// One entry recorded by two profiles, the second one's session running: the first one's record does not make it

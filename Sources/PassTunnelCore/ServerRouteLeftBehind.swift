@@ -25,7 +25,7 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     public var notRemoved: String?
     /// What removes exactly it by hand, every selector named (`sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask
     /// 255.255.255.255 192.168.1.1`, Linux `sudo ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev eth0 metric 100`);
-    /// nil when no command names exactly that route (the table holds more than one to that destination).
+    /// nil when no command names exactly that route (`ServerRoute.ambiguous`, `noCommand`).
     public var command: String?
     /// The route as it was read, with its kind of entry and metric (never in JSON): what a failure matches the table
     /// with again.
@@ -82,15 +82,15 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         guard timeout > 0, done.wait(timeout: .now() + timeout) == .success else { return nil }
         return result.value ?? nil
         #elseif os(Linux)
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = SessionRoutes.bootClock() + timeout
         guard let routes = LinuxNetwork.kernelRoutes(deadline: deadline) else { return nil }
         let found = ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates(deadline: deadline))
         // Routing rules besides the defaults (or rules that cannot be read): which table a packet takes cannot be told,
-        // so no command names exactly the route.
+        // so no command names exactly the route; it is reported all the same.
         guard !found.isEmpty, LinuxNetwork.readRules(deadline: deadline).map(LinuxNetwork.rulesArePlain) != true else { return found }
         return found.map { route in
             var route = route
-            route.ambiguous = true
+            route.noCommand = true
             return route
         }
         #else
@@ -149,7 +149,8 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         if let why {
             guard let command else { return what + " " + String(localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it.") }
             return what + " "
-                + String(localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
+                + String(
+                    localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
         }
         // `diagnose`: whose it is cannot be told here, only what PassTunnel does with such a route.
         guard let command else {
@@ -218,5 +219,31 @@ final class Box<Value>: @unchecked Sendable {
     var value: Value? {
         get { lock.lock(); defer { lock.unlock() }; return _value }
         set { lock.lock(); _value = newValue; lock.unlock() }
+    }
+}
+
+/// The helper's note that routes went unrecorded (`HelperResponse.routesNotRecorded`, #325) as the client last recorded
+/// it for a profile: a token, kept beside the profile (0600, the user's own), never in the activity or any JSON, so that
+/// every process of the user (the app, the CLI) acknowledges it to the helper and records it in the activity once.
+enum RoutesNotRecordedNote {
+    static let fileName = "routes-not-recorded"
+    static let maxSize = 64
+
+    static func url(_ id: String, store: ProfileStore) -> URL { store.dir(id).appendingPathComponent(fileName) }
+
+    /// The token last recorded for profile `id`; nil when there is none, or the file is not the user's own or no token.
+    static func read(_ id: String, store: ProfileStore) -> String? {
+        guard let data = ProfileNetwork.readOwned(url(id, store: store)), data.count <= maxSize else { return nil }
+        let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return !token.isEmpty && token.allSatisfy(\.isHexDigit) ? token : nil
+    }
+
+    /// Keeps `token` as recorded for profile `id` (atomically, 0600); nothing when the profile has no directory or the
+    /// token is no token. A failure only means it is recorded once more.
+    static func write(_ token: String, for id: String, store: ProfileStore) {
+        guard !token.isEmpty, token.count <= maxSize, token.allSatisfy(\.isHexDigit),
+            FileManager.default.fileExists(atPath: store.dir(id).path)
+        else { return }
+        try? FileIO.writeAtomically(Data((token + "\n").utf8), to: url(id, store: store), mode: 0o600)
     }
 }

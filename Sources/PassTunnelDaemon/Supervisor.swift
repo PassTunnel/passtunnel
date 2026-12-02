@@ -255,8 +255,8 @@ final class Supervisor {
             if masked { pipeFDs = try Sys.makePipe() } else if case .copied = output { pipeFDs = try Sys.makePipe() }
             defer { pipeFDs.map { _ = close($0.write) } }  // the tool has its own copy
             let indexAtStart = pipeFDs == nil ? 0 : interfaces.highestIndex()
-            // The routes through a gateway right before the tool runs (`SessionRoutes`).
-            if observesRoutes { SessionRoutes.writeBefore(routeSystem().routes(limit: SessionRoutes.maxBeforeRoutes), runDir: plan.runDir) }
+            // The routes through a gateway right before the tool runs (`SessionRoutes`); best effort and bounded.
+            if observesRoutes { snapshotRoutes(runDir: plan.runDir) }
             let pid = try Sys.spawn(
                 executable: tool.path, arguments: plan.arguments,
                 environment: HelperCore.environment(for: plan.tool),
@@ -335,6 +335,16 @@ final class Supervisor {
     }
 
     // MARK: - Routes a session left (#325)
+
+    /// The snapshot before an OpenVPN spawn (`SessionRoutes.writeBefore`): at most `SessionRoutes.maxBeforeRoutes`
+    /// entries, read within `SessionRouteObserver.maxSnapshotTime` (the reading's own deadline, and the whole step
+    /// measured), else none. Never throws: without it the session runs as it would, and records nothing.
+    private func snapshotRoutes(runDir: String) {
+        let start = SessionRoutes.bootClock()
+        let table = routeSystem().sessionRoutes(limit: SessionRoutes.maxBeforeRoutes)
+        guard SessionRoutes.bootClock() - start <= SessionRouteObserver.maxSnapshotTime else { return }
+        SessionRoutes.writeBefore(table, runDir: runDir)
+    }
 
     /// At a session's end: the launch's capture, which the hook made (`SessionRoutes.capture`), goes into the user's
     /// record (`SessionRoutes.importCaptured`); nothing is captured or removed here.

@@ -21,8 +21,14 @@ public struct ServerRoute: Codable, Equatable, Hashable, Sendable {
     public var hostEntry = false
     /// Linux: the route's metric (`metric`), which a delete names.
     public var metric: UInt32?
-    /// The table holds more than one route to that destination: no command names exactly this one. Never in JSON.
+    /// The table holds more than one route to that destination, or this one is not a plain route (several next hops, a
+    /// source or TOS selector, a nexthop object): no command names exactly this one, and no failure is put down to it.
+    /// Never in JSON.
     public var ambiguous = false
+    /// Linux: something of the whole table or the rules keeps any command from naming exactly one route (a multipath,
+    /// TOS-, source-specific or nexthop-object route anywhere, rules besides the kernel's defaults or rules that cannot be
+    /// read): the route is reported, and a failure put down to it, without a command. Never in JSON.
+    public var noCommand = false
 
     public init(address: String, gateway: String, interface: String, prefixLength: Int? = nil) {
         self.address = address
@@ -136,7 +142,8 @@ public enum ServerRoutes {
     /// from the kernel's own report (`states` and `table` read just now):
     /// - its interface is there, up and running (`IFF_UP`, `IFF_RUNNING`), no tunnel (by the kernel's report or by name)
     ///   and no point-to-point link, and holds an address of the route's family that is not link-local, with a prefix
-    ///   shorter than full length, and none of full length (then its prefixes would say nothing of its gateways);
+    ///   shorter than full length, and none of full length (then its prefixes would say nothing of its gateways), and no
+    ///   address of that family whose prefix could not be read (`InterfaceState.incomplete`);
     /// - the entry is not one of several next hops nor declared on-link, and its gateway is no link-local address;
     /// - no prefix of the interface holds the gateway, nor any route of the table to the interface itself (on-link);
     /// - the computer is on another working network: a default route of the family through another gateway, on an
@@ -148,7 +155,9 @@ public enum ServerRoutes {
         guard let states, let state = states[route.interface], isWorking(state, name: route.interface) else { return false }
         guard !entry.multipath, !entry.onLink, !route.gateway.isLinkLocal else { return false }
         let family = route.gateway.family
-        guard state.networks.contains(where: { $0.family == family && !$0.address.isLinkLocal && $0.prefixLength < family.bits }),
+        // An address of the family whose prefix could not be read: the gateway may be on it.
+        guard !state.incomplete.contains(family),
+            state.networks.contains(where: { $0.family == family && !$0.address.isLinkLocal && $0.prefixLength < family.bits }),
             !state.networks.contains(where: { $0.prefixLength == $0.family.bits }),
             !state.networks.contains(where: { $0.contains(route.gateway) })
         else { return false }
@@ -161,7 +170,8 @@ public enum ServerRoutes {
         if onLink { return false }
         return table.contains { other in
             guard other.network.prefixLength == 0, other.network.family == family, other.holdsDestination, !other.reject, !other.multipath,
-                let gateway = other.gateway, gateway != route.gateway, let next = states[other.interface], isWorking(next, name: other.interface)
+                let gateway = other.gateway, gateway != route.gateway, let next = states[other.interface], isWorking(next, name: other.interface),
+                !next.incomplete.contains(family)
             else { return false }
             return next.networks.contains { $0.prefixLength < family.bits && $0.contains(gateway) }
         }
@@ -184,12 +194,14 @@ public enum ServerRoutes {
     /// (`competitors`) is `ambiguous`: no command names exactly it.
     public static func dead(routes: [KernelRoute], states: [String: InterfaceState]?) -> [ServerRoute] {
         var out: [ServerRoute] = []
-        for (route, entry) in SessionRoutes.candidates(routes, tunnels: tunnels(states)) where isDead(route, entry: entry, table: routes, states: states) {
+        let candidates = SessionRoutes.candidates(routes, tunnels: tunnels(states))
+        for (route, entry) in candidates where isDead(route, entry: entry, table: routes, states: states) {
             var report = route.serverRoute
-            // No command names exactly one route when anything of that destination competes or cannot be read as it is
-            // (multipath, a source or TOS selector, a nexthop object), or anything of the table is opaque.
+            // Anything else of that destination competes, or the route cannot be read as it is: no command, no failure put
+            // down to it. Anything of the table that is no plain route: no command (Linux; the Mac has none such).
             let same = competitors(of: route.network, in: routes)
-            report.ambiguous = same.count > 1 || same.contains { $0.multipath || $0.sourceSpecific || $0.opaque } || routes.contains(where: \.opaque)
+            report.ambiguous = same.count > 1 || same.contains { $0.multipath || $0.sourceSpecific || $0.opaque }
+            report.noCommand = routes.contains { $0.multipath || $0.sourceSpecific || $0.opaque }
             out.append(report)
         }
         return out
@@ -197,7 +209,7 @@ public enum ServerRoutes {
 
     /// `dead` on `system` now; nil when its routing table cannot be read.
     public static func dead(on system: OpenConnectSystem) -> [ServerRoute]? {
-        guard let routes = system.routes() else { return nil }
+        guard let routes = system.sessionRoutes(limit: SessionRoutes.maxTableRoutes) else { return nil }
         return dead(routes: routes, states: system.interfaceStates())
     }
 
@@ -244,9 +256,9 @@ public enum ServerRoutes {
         return [family, "-net", network.address.description, "-prefixlen", String(network.prefixLength)]
     }
 
-    /// `removal` of a reported route; nil also when it is `ambiguous`.
+    /// `removal` of a reported route; nil also when it is `ambiguous` or `noCommand`.
     public static func removal(_ route: ServerRoute, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
-        guard !route.ambiguous else { return nil }
+        guard !route.ambiguous, !route.noCommand else { return nil }
         return route.sessionRoute.flatMap { removal($0, tools: tools) }
     }
 }

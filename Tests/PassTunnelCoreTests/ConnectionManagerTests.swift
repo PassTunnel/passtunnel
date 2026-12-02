@@ -157,6 +157,8 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
     var onStateQuery: ((String) -> Void)?
     /// The reply to `removeSessionRoutes` (#325); by default nothing was removed.
     var removeSessionRoutesReply: (String) -> HelperResponse = { _ in .success() }
+    /// When set, `removeSessionRoutes` throws it instead of replying.
+    var removeSessionRoutesError: Error?
     /// When set, `status` calls fail with this error (helper unreachable).
     var statusError: Error?
     /// Runs at the start of every `status` call with its number (1 for the first).
@@ -262,6 +264,7 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             simulateExit(id)
             return .success(pid: pid)
         case .removeSessionRoutes(let id, _, _):
+            if let error = locked({ removeSessionRoutesError }) { throw error }
             return locked { removeSessionRoutesReply(id) }
         }
     }
@@ -848,7 +851,8 @@ final class ConnectionManagerTests: XCTestCase {
         clock = FakeClock(t0.addingTimeInterval(7))  // 3 s left
         let m = ConnectionManager(
             store: store, helper: helper, clock: clock, routes: { [] },
-            authenticator: authenticator).withoutTheMachinesRoutes()
+            authenticator: authenticator
+        ).withoutTheMachinesRoutes()
         try await m.connect(p.id)
         XCTAssertEqual(clock.sleeps, [])
 
@@ -858,7 +862,8 @@ final class ConnectionManagerTests: XCTestCase {
         clock = FakeClock(t0.addingTimeInterval(37))  // next window, 3 s left
         let next = ConnectionManager(
             store: store, helper: helper, clock: clock, routes: { [] },
-            authenticator: authenticator).withoutTheMachinesRoutes()
+            authenticator: authenticator
+        ).withoutTheMachinesRoutes()
         try await next.connect(p.id)
         XCTAssertEqual(clock.sleeps.count, 1)
         XCTAssertEqual(clock.sleeps[0], 3.25, accuracy: 0.01)

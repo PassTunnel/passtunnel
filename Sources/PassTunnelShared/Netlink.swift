@@ -48,6 +48,10 @@ public enum Netlink {
                 self.interface = interface
                 self.gateway = gateway
             }
+
+            /// As before #325: the fields #325 added (`flags`) are no part of what makes two next hops equal, so every
+            /// earlier comparison is as it was.
+            public static func == (a: Self, b: Self) -> Bool { a.interface == b.interface && a.gateway == b.gateway }
         }
 
         public var family: UInt8
@@ -71,8 +75,11 @@ public enum Netlink {
         /// `RTA_NH_ID`: the route uses a nexthop object (`ip nexthop`), whose interface and gateway are not in the route
         /// unless the kernel adds them.
         public var nexthopID: UInt32?
-        /// An attribute or a next hop of the payload was not whole: the route cannot be read as it is.
+        /// An attribute or a next hop of the payload was not whole, or a fixed-size one had another size: the route
+        /// cannot be read as it is (#325's readings fail on one; every other reader takes the route as before).
         public var malformed = false
+        /// The route came with `RTA_MULTIPATH`, however many next hops it held.
+        public var hasMultipath = false
 
         /// Output interfaces (RTA_OIF, or each next hop of RTA_MULTIPATH).
         public var interfaces: [Int32] { nextHops.map(\.interface) }
@@ -100,6 +107,14 @@ public enum Netlink {
             self.sourceLength = sourceLength
             self.source = source
         }
+
+        /// As before #325: the fields #325 added (`flags`, `tos`, `nexthopID`, `malformed`, `hasMultipath`) are no part of
+        /// what makes two routes equal, so every earlier comparison is as it was.
+        public static func == (a: Self, b: Self) -> Bool {
+            a.family == b.family && a.destination == b.destination && a.prefixLength == b.prefixLength && a.table == b.table
+                && a.type == b.type && a.nextHops == b.nextHops && a.priority == b.priority && a.sourceLength == b.sourceLength
+                && a.source == b.source
+        }
     }
 
     public struct Rule: Equatable {
@@ -121,6 +136,8 @@ public enum Netlink {
         public var suppressPrefixLength: Int?
         /// `FRA_SUPPRESS_IFGROUP`: the rule ignores routes through an interface group.
         public var suppressInterfaceGroup = false
+        /// An attribute was not whole, or a 32-bit one had another size (#325's reading of the rules fails on one).
+        public var malformed = false
         public var selectors: [Selector] = []
 
         public init(
@@ -134,6 +151,13 @@ public enum Netlink {
             self.invert = invert
             self.suppressPrefixLength = suppressPrefixLength
             self.selectors = selectors
+        }
+
+        /// As before #325: the fields #325 added (`suppressInterfaceGroup`, `malformed`) are no part of what makes two rules
+        /// equal.
+        public static func == (a: Self, b: Self) -> Bool {
+            a.family == b.family && a.priority == b.priority && a.table == b.table && a.action == b.action && a.invert == b.invert
+                && a.suppressPrefixLength == b.suppressPrefixLength && a.selectors == b.selectors
         }
 
         /// A packet of a local program, with no mark, to any destination, matches the rule.
@@ -165,6 +189,9 @@ public enum Netlink {
         }
 
         public var isTunnel: Bool { kind.map(Netlink.tunnelKinds.contains) ?? false }
+
+        /// As before #325: `flags`, which #325 added, is no part of what makes two links equal.
+        public static func == (a: Self, b: Self) -> Bool { a.index == b.index && a.name == b.name && a.kind == b.kind }
     }
 
     /// The status of an `NLMSG_DONE` message in `buf` (0: the dump completed); nil without one.
@@ -302,14 +329,18 @@ extension Netlink.Route {
             switch attribute {
             case 1: destination = Array(value)  // RTA_DST
             case 2: source = Array(value)  // RTA_SRC
-            case 4:  // RTA_OIF
-                if let i = Netlink.u32(value), value.count == 4 { oif = Int32(bitPattern: i) } else { malformed = true }
+            case 4:  // RTA_OIF; read as it always was, a wrong size only marks the route
+                if let i = Netlink.u32(value) { oif = Int32(bitPattern: i) }
+                if value.count != 4 { malformed = true }
             case 30:  // RTA_NH_ID
                 if let i = Netlink.u32(value), value.count == 4 { nexthopID = i } else { malformed = true }
             case 5: gateway = Array(value)  // RTA_GATEWAY
-            case 6: priority = Netlink.u32(value) ?? 0  // RTA_PRIORITY
+            case 6:  // RTA_PRIORITY
+                priority = Netlink.u32(value) ?? 0
+                if value.count != 4 { malformed = true }
             case 15: if let t = Netlink.u32(value) { table = t }  // RTA_TABLE
             case 9:  // RTA_MULTIPATH
+                hasMultipath = true
                 // struct rtnexthop: length, flags, hops, ifindex, then the hop's own attributes.
                 var offset = value.startIndex
                 while offset + 8 <= value.endIndex {
@@ -353,7 +384,11 @@ extension Netlink.Rule {
         if body[s + 3] != 0 { selectors.append(.tos) }
         var mark: UInt32?
         var mask: UInt32?
+        malformed = !Netlink.attributesAreWhole(body, from: s + 12)
         for (attribute, value) in Netlink.attributes(body, from: s + 12) {
+            // The 32-bit attributes read below (FRA_PRIORITY, FRA_FWMARK, FRA_SUPPRESS_IFGROUP, FRA_SUPPRESS_PREFIXLEN,
+            // FRA_TABLE, FRA_FWMASK) of another size.
+            if [6, 10, 13, 14, 15, 16].contains(attribute), value.count != 4 { malformed = true }
             switch attribute {
             case 1, 2, 4, 18, 21: break  // FRA_DST, FRA_SRC (lengths above), FRA_GOTO, FRA_PAD, FRA_PROTOCOL
             case 3: selectors.append(.inputInterface(Netlink.string(value)))  // FRA_IIFNAME
@@ -409,20 +444,13 @@ extension Netlink {
 
     /// Sends one dump request (`type`, every family) to the kernel on a new socket and hands each
     /// message of the reply to `each`, until the dump ends. False when the socket fails, the kernel
-    /// answers with an error or ends with a failed `NLMSG_DONE` (`doneStatus`), a datagram was cut short
-    /// (`MSG_TRUNC`), is not whole messages or is marked interrupted (`isWhole`), or the kernel says nothing for 2 s
-    /// or past `deadline` (each wait is the time left). Needs no privileges.
-    public static func dump(_ type: UInt16, deadline: Date? = nil, each: (UInt16, ArraySlice<UInt8>) -> Void) -> Bool {
-        func setWait(_ fd: Int32) -> Bool {
-            let wait = min(2, deadline.map { $0.timeIntervalSinceNow } ?? 2)
-            guard wait > 0.01 else { return false }
-            var timeout = timeval(tv_sec: Int(wait), tv_usec: Int((wait - wait.rounded(.down)) * 1_000_000))
-            return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0
-        }
+    /// answers with an error or says nothing for 2 s. Needs no privileges.
+    public static func dump(_ type: UInt16, each: (UInt16, ArraySlice<UInt8>) -> Void) -> Bool {
         let fd = socket(afNetlink, Int32(SOCK_RAW.rawValue) | Int32(SOCK_CLOEXEC.rawValue), routeProtocol)
         guard fd >= 0 else { return false }
         defer { _ = Glibc.close(fd) }
-        guard setWait(fd) else { return false }
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         // nlmsghdr (length, type, flags, sequence, port 0: the kernel), then a zeroed rtmsg / fib_rule_hdr
         // (12 bytes) or ifinfomsg (16): AF_UNSPEC, every family. Unaddressed, it goes to the kernel.
         let sequence: UInt32 = 1
@@ -437,6 +465,38 @@ extension Netlink {
         guard Glibc.send(fd, request, request.count, 0) == request.count else { return false }
         var buffer = [UInt8](repeating: 0, count: 64 << 10)
         while true {
+            let n = recv(fd, &buffer, buffer.count, 0)
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { return false }
+            let chunk = Array(buffer[0..<n])
+            if let failure = firstError(chunk), failure != 0 { return false }
+            let (messages, finished) = Netlink.messages(chunk)
+            for message in messages { each(message.type, message.body) }
+            if finished { return true }
+        }
+    }
+
+    /// #325's reading (`LinuxNetwork.kernelRoutes`, `readRules`, `readLinks`), never openconnect's or the client's
+    /// other readers, which keep `dump`: as `dump`, and also false when the dump ends with a failed `NLMSG_DONE`
+    /// (`doneStatus`), a datagram was cut short (`MSG_TRUNC`), is not whole messages or is marked interrupted
+    /// (`isWhole`), it holds more than `maxMessages` messages, or `deadline` (on `SessionRoutes.bootClock`) passes:
+    /// each wait is the time left, at most 2 s.
+    public static func strictDump(
+        _ type: UInt16, deadline: TimeInterval, maxMessages: Int, each: (UInt16, ArraySlice<UInt8>) -> Void
+    ) -> Bool {
+        func setWait(_ fd: Int32) -> Bool {
+            let wait = min(2, deadline - SessionRoutes.bootClock())
+            guard wait > 0.01 else { return false }
+            var timeout = timeval(tv_sec: Int(wait), tv_usec: Int((wait - wait.rounded(.down)) * 1_000_000))
+            return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0
+        }
+        let fd = socket(afNetlink, Int32(SOCK_RAW.rawValue) | Int32(SOCK_CLOEXEC.rawValue), routeProtocol)
+        guard fd >= 0 else { return false }
+        defer { _ = Glibc.close(fd) }
+        guard setWait(fd), sendRequest(type, on: fd) else { return false }
+        var buffer = [UInt8](repeating: 0, count: 64 << 10)
+        var count = 0
+        while true {
             guard setWait(fd) else { return false }
             // MSG_TRUNC: the datagram's real length, also when it was longer than the buffer.
             let n = recv(fd, &buffer, buffer.count, Int32(MSG_TRUNC))
@@ -445,12 +505,27 @@ extension Netlink {
             let chunk = Array(buffer[0..<n])
             if let failure = firstError(chunk), failure != 0 { return false }
             if let status = doneStatus(chunk), status != 0 { return false }
-            guard isWhole(chunk) else { return false }
-            if let deadline, deadline.timeIntervalSinceNow <= 0 { return false }
+            guard isWhole(chunk), deadline - SessionRoutes.bootClock() > 0 else { return false }
             let (messages, finished) = Netlink.messages(chunk)
+            count += messages.count
+            guard count <= maxMessages + 1 else { return false }  // + NLMSG_DONE
             for message in messages { each(message.type, message.body) }
             if finished { return true }
         }
+    }
+
+    /// Sends the dump request as `dump` does.
+    static func sendRequest(_ type: UInt16, on fd: Int32) -> Bool {
+        let sequence: UInt32 = 1
+        var request = [UInt8](repeating: 0, count: headerSize + (type == getLink ? 16 : 12))
+        func put(_ value: UInt32, at offset: Int, bytes: Int) {
+            for i in 0..<bytes { request[offset + i] = UInt8(truncatingIfNeeded: value >> (8 * i)) }
+        }
+        put(UInt32(request.count), at: 0, bytes: 4)
+        put(UInt32(type), at: 4, bytes: 2)
+        put(UInt32(Netlink.request | dumpFlags), at: 6, bytes: 2)
+        put(sequence, at: 8, bytes: 4)
+        return Glibc.send(fd, request, request.count, 0) == request.count
     }
 
     /// The error code of an NLMSG_ERROR message in `buf` (0 is an acknowledgement).
@@ -503,11 +578,41 @@ extension KernelRoute {
             for hop in hops {
                 let gateway = hop.gateway.count == size ? IPAddress(bytes: hop.gateway) : nil
                 let interface = hop.interface > 0 ? name(hop.interface) ?? "" : ""
+                out.append(
+                    (
+                        route.priority,
+                        KernelRoute(
+                            network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
+                            sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty)
+                    ))
+            }
+        }
+        // A stable sort: `sorted` is not guaranteed to keep the order of equals.
+        return out.enumerated().sorted { ($0.element.priority, $0.offset) < ($1.element.priority, $1.offset) }.map(\.element.route)
+    }
+
+    /// #325's view of the same routes (`LinuxNetwork.kernelRoutes`; openconnect keeps `linux`): as `linux`, and each
+    /// entry also with its metric, whether it is on-link, whether its route came with `RTA_MULTIPATH` (however many hops
+    /// it held) or uses a nexthop object (`RTA_NH_ID`, `opaque`), and a route for one type of service counted as
+    /// source-specific.
+    public static func linuxDetailed(_ routes: [Netlink.Route], name: (Int32) -> String?) -> [KernelRoute] {
+        var out: [(priority: UInt32, route: KernelRoute)] = []
+        for route in routes where route.table == Netlink.mainTable {
+            let size = route.family == Netlink.inet ? 4 : 16
+            guard route.destination.isEmpty || route.destination.count == size,
+                let destination = IPAddress(bytes: route.destination.isEmpty ? [UInt8](repeating: 0, count: size) : route.destination),
+                let network = IPNetwork(address: destination, prefixLength: route.prefixLength), network.address == destination
+            else { continue }
+            let reject = Netlink.Route.rejectTypes.contains(route.type)
+            let hops = route.nextHops.isEmpty ? [Netlink.Route.NextHop(interface: 0)] : route.nextHops
+            for hop in hops {
+                let gateway = hop.gateway.count == size ? IPAddress(bytes: hop.gateway) : nil
+                let interface = hop.interface > 0 ? name(hop.interface) ?? "" : ""
                 var entry = KernelRoute(
                     network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
                     sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty || route.tos != 0)
-                entry.multipath = hops.count > 1
-                entry.opaque = route.nexthopID != nil && route.nextHops.isEmpty
+                entry.multipath = route.hasMultipath || hops.count > 1
+                entry.opaque = route.nexthopID != nil
                 entry.onLink = route.flags & 4 != 0 || hop.flags & 4 != 0
                 entry.metric = route.priority
                 out.append((route.priority, entry))

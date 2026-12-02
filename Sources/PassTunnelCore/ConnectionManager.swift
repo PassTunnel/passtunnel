@@ -1105,7 +1105,8 @@ public final class ConnectionManager: ObservableObject {
             record(id, connectingEvent(p))
             progress.recorded = true
             // A route to the server an earlier session left behind on another network fails every try on this Mac (#325).
-            progress.serverRoutesLeft = await repairServerRoutes(p)
+            progress.serverRoutesLeft = await repairServerRoutes(
+                p, knownAddress: LastKnownAddress.read(p, destination: destination, store: store)?.address)
             try checkToken(id, token)
 
             var otp = creds.otp
@@ -2091,15 +2092,17 @@ public final class ConnectionManager: ObservableObject {
         // Only a leftover the Mac uses now explains it (an unused adapter's does not).
         if failure.kind == .hostNotFound { failure.dnsLeftBehind = leftBehindDNS()?.first(where: \.inEffect) }
         // Nothing left this computer for the server: a route to it left behind that is still there is why (#325). Only
-        // for a local reason, only the route to the one address whose connection failed with it (OpenVPN's log names
-        // it), and only as the table holds it now: the same route, still known to lead nowhere, the only one there.
+        // for a local reason, only the host route to the one numeric address whose connection failed with it (OpenVPN's
+        // log names it; by its name or the last known address alike, whatever DNS said), and only as the table holds it
+        // now: still known to lead nowhere, no other route to that address (`ambiguous`; a route no command can name is
+        // told all the same), and, when the reading before the try had it, the same route as then.
         if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent,
-            failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress),
-            let left = progress.serverRoutesLeft.first(where: { $0.address == failed })
+            failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress).flatMap(IPAddress.init),
+            let now = leftBehindRoutes(1)?.first(where: { $0.isHost && IPAddress($0.address) == failed && !$0.ambiguous })
         {
-            let identity = left.fullRoute?.identity ?? left.route.identity
-            if let now = leftBehindRoutes(1)?.first(where: { $0.identity == identity }), !now.ambiguous {
-                failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left.notRemoved)
+            let left = progress.serverRoutesLeft.first { IPAddress($0.address) == failed }
+            if left.map({ ($0.fullRoute?.identity ?? $0.route.identity) == now.identity }) ?? true {
+                failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left?.notRemoved)
             }
         }
         failures[id] = failure
@@ -2156,25 +2159,36 @@ public final class ConnectionManager: ObservableObject {
     /// activity with what the helper said of it (`KeptRoute`), or that it has no record of it, or that it did not answer
     /// in time, and returned, with the command that removes it, for the failure that may follow. Everything within
     /// `routeRepairBudget` of a monotonic clock started before the table is read.
-    func repairServerRoutes(_ p: Profile) async -> [ServerRouteLeftBehind] {
+    /// `knownAddress`: the profile's last known address (`LastKnownAddress`), which OpenVPN may try when the name does not
+    /// resolve: a route to it is the profile's as well, whatever DNS says now.
+    func repairServerRoutes(_ p: Profile, knownAddress: String? = nil) async -> [ServerRouteLeftBehind] {
         let start = routeRepairClock()
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
         guard p.type != .code, let dead = leftBehindRoutes(remaining()), !dead.isEmpty else { return [] }
         var kept: [String: String] = [:]
         var removed: Set<String> = []
-        var answered = false
+        var answer = HelperAnswer.notAsked
         var omitted = false
         // Linux: PassTunnel records and reports routes there, and removes none: nothing is asked.
         if removesRoutes, remaining() >= Self.routeRepairFloor {
-            // The note's token the activity holds already (also from another process): acknowledged, said once.
-            let noted = activity(p.id).reversed().lazy.compactMap { event -> String? in
-                if case .routesNotRecorded(let token) = event.kind { return token } else { return nil }
-            }.first
+            // The note's token already recorded for the profile (also by another process): acknowledged, said once.
+            let noted = RoutesNotRecordedNote.read(p.id, store: store)
             // The time left, taken right before the request goes.
             let time = remaining()
             let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: noted)
-            if let response = try? await helper.perform(request, timeout: time), response.ok {
-                answered = true
+            let response: HelperResponse?
+            do {
+                response = try await helper.perform(request, timeout: time)
+            } catch HelperClientError.timeout {
+                response = nil
+                answer = .timedOut
+            } catch {
+                response = nil
+                answer = .unavailable
+            }
+            if let response, !response.ok { answer = .refused }
+            if let response, response.ok {
+                answer = .answered
                 omitted = (response.routesOmitted ?? 0) > 0
                 for route in response.removedRoutes ?? [] {
                     removed.insert(route.identity)
@@ -2183,11 +2197,15 @@ public final class ConnectionManager: ObservableObject {
                     } else {
                         record(
                             p.id,
-                            .networkRouteRemoved(network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
+                            .networkRouteRemoved(
+                                network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
                     }
                 }
                 for entry in response.keptRoutes ?? [] { kept[entry.route.identity] = entry.reason }
-                if let token = response.routesNotRecorded, token != noted { record(p.id, .routesNotRecorded(token: token)) }
+                if let token = response.routesNotRecorded, token != noted {
+                    record(p.id, .routesNotRecorded)
+                    RoutesNotRecordedNote.write(token, for: p.id, store: store)
+                }
             }
         }
         // What is there now, whatever the helper did or said; with no time left the first reading, less what the
@@ -2197,12 +2215,13 @@ public final class ConnectionManager: ObservableObject {
             ? (leftBehindRoutes(remaining()) ?? dead) : dead.filter { !removed.contains($0.identity) }
         let hosts = now.filter(\.isHost)
         guard !hosts.isEmpty else { return [] }
-        let mine = await ServerHosts.matching(hosts, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName, remaining: remaining)
+        let servers = ServerHosts.of(p, store: store) + (knownAddress.flatMap(IPAddress.init).map { [$0.description] } ?? [])
+        let mine = await ServerHosts.matching(hosts, hosts: servers, resolve: resolveServerName, remaining: remaining)
         return mine.map { route in
             let reason =
                 removesRoutes
-                ? Self.notRemovedReason(answered: answered, kept: kept[route.identity], omitted: omitted)
-                : Self.notRemovedReason(answered: true, kept: KeptRoute.Reason.notSupportedHere)
+                ? Self.notRemovedReason(answer, kept: kept[route.identity], omitted: omitted)
+                : Self.notRemovedReason(.answered, kept: KeptRoute.Reason.notSupportedHere)
             record(p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
             return ServerRouteLeftBehind(route, notRemoved: reason)
         }
@@ -2215,11 +2234,29 @@ public final class ConnectionManager: ObservableObject {
     static let removesRoutesHere = true
     #endif
 
+    /// What became of the request to the helper (`repairServerRoutes`).
+    enum HelperAnswer: Equatable {
+        case answered
+        /// No time was left to ask.
+        case notAsked
+        /// It did not answer within the time left (`HelperClientError.timeout`).
+        case timedOut
+        /// It could not be asked: not installed or not running, another version, or no reply that could be read.
+        case unavailable
+        /// It answered and did not do it (`ok: false`, such as a request that waited too long).
+        case refused
+    }
+
     /// Why the helper did not remove a route, in the user's language: what it said of it (`KeptRoute.Reason`), that it
-    /// has no record of it, or that it did not answer in time.
+    /// has no record of it, or why it gave no answer (`HelperAnswer`).
     /// `omitted`: the reply left routes out, so one it does not name may be one of them.
-    static func notRemovedReason(answered: Bool, kept: String?, omitted: Bool = false) -> String {
-        guard answered else { return String(localized: "PassTunnel’s helper did not answer in time") }
+    static func notRemovedReason(_ answer: HelperAnswer, kept: String?, omitted: Bool = false) -> String {
+        switch answer {
+        case .answered: break
+        case .notAsked, .timedOut: return String(localized: "PassTunnel’s helper did not answer in time")
+        case .unavailable: return String(localized: "PassTunnel’s helper could not be asked")
+        case .refused: return String(localized: "PassTunnel’s helper turned the request down")
+        }
         switch kept {
         case nil where omitted: return String(localized: "PassTunnel’s helper did not say what it did with it")
         case nil: return String(localized: "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you")

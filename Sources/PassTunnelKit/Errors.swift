@@ -163,13 +163,16 @@ public enum PTError: Error, Equatable, LocalizedError {
                 }
                 return String(
                     localized:
-                        "This computer could not reach out to the server \(server): \(reason). Nothing left this computer, so your sign-in was not sent.")
+                        "This computer could not reach out to the server \(server): \(reason). Nothing left this computer, so your sign-in was not sent."
+                )
                 #else
                 if server.isEmpty {
-                    return String(localized: "This Mac could not reach out to the server: \(reason). Nothing left this Mac, so your sign-in was not sent.")
+                    return String(
+                        localized: "This Mac could not reach out to the server: \(reason). Nothing left this Mac, so your sign-in was not sent.")
                 }
                 return String(
-                    localized: "This Mac could not reach out to the server \(server): \(reason). Nothing left this Mac, so your sign-in was not sent.")
+                    localized: "This Mac could not reach out to the server \(server): \(reason). Nothing left this Mac, so your sign-in was not sent."
+                )
                 #endif
             }
             if server.isEmpty { return String(localized: "The server could not be reached: \(reason). Your sign-in was not sent.") }

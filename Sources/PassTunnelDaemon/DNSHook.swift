@@ -126,40 +126,61 @@ public enum DNSHook {
         /// boot, start time and executable); replaced in tests.
         var isRecordedTool: (PreviousInstance.State) -> Bool = PreviousInstance.isAlive
         /// The routing table and the interfaces the routes are captured from right after OpenVPN added them
-        /// (`SessionRoutes.capture`); replaced in tests.
-        var routes: () -> [KernelRoute]? = { LinuxNetwork.kernelRoutes(deadline: Date().addingTimeInterval(2)) }
-        var states: () -> [String: InterfaceState]? = { LinuxNetwork.interfaceStates(deadline: Date().addingTimeInterval(2)) }
+        /// (`SessionRoutes.capture`), each read within `captureReadTime`; replaced in tests.
+        var routes: () -> [KernelRoute]? = { LinuxNetwork.kernelRoutes(deadline: SessionRoutes.bootClock() + DNSHook.captureReadTime) }
+        var states: () -> [String: InterfaceState]? = {
+            LinuxNetwork.interfaceStates(deadline: SessionRoutes.bootClock() + DNSHook.captureReadTime)
+        }
         var output: (String) -> Void = { line in
             let text = DNSHook.logPrefix + DaemonLog.oneLine(line) + "\n"
             _ = text.withCString { write(1, $0, strlen($0)) }
         }
     }
 
-    /// Runs the hook; returns its exit status. `arguments`: the process's, of which only a last `routes`
-    /// (`HelperCore.routeRecordArgument`) counts.
+    /// The longest each of the capture's readings (the table, the interfaces) may take.
+    static let captureReadTime: TimeInterval = 0.5
+
+    /// Runs the hook; returns its exit status. `arguments`: the process's (`CommandLine.arguments`).
     public static func main(environment: [String: String], arguments: [String] = CommandLine.arguments) -> Int32 {
-        run(environment: environment, options: Options(), recordOnly: arguments.last == HelperCore.routeRecordArgument)
+        main(environment: environment, arguments: arguments, options: Options())
+    }
+
+    /// OpenVPN 2.7's second `--route-up` (`<hook> routes`, `HelperCore.routeRecordArgument` as the first argument after
+    /// the program's path, whatever OpenVPN may append) only records the routes OpenVPN added (`recordRoutes`) and
+    /// exits 0: it never reaches the DNS code. Every other run is the DNS hook's, unchanged (`run`); 2.6's one
+    /// `--route-up` run records the routes after it, whatever DNS did, and the recording never changes its status.
+    static func main(environment: [String: String], arguments: [String], options: Options) -> Int32 {
+        if isRecordOnly(arguments) {
+            recordRoutes(environment: environment, options: options)
+            return 0
+        }
+        let status = run(environment: environment, options: options)
+        if environment["script_type"] == "route-up" { recordRoutes(environment: environment, options: options) }
+        return status
+    }
+
+    /// Whether the run is the record-only `--route-up`: `routes` right after the program's path.
+    static func isRecordOnly(_ arguments: [String]) -> Bool {
+        arguments.count >= 2 && arguments[1] == HelperCore.routeRecordArgument
+    }
+
+    /// Records the routes OpenVPN declared (`SessionRoutes.writeEnv`) and captures what this launch added, right now
+    /// (`SessionRoutes.capture`, each reading within `captureReadTime`), for the session the hook runs in. Best effort:
+    /// a failure is one line in the session's log, nothing else.
+    static func recordRoutes(environment: [String: String], options: Options) {
+        do {
+            guard options.effectiveUID() == 0 else { throw DNSFailure.notRoot }
+            let session = try Self.session(options)
+            try SessionRoutes.writeEnv(environment, runDir: session.path)
+            _ = SessionRoutes.capture(runDir: session.path, envSeen: SessionRoutes.bootClock(), routes: options.routes, states: options.states)
+        } catch {
+            options.output("not recording the routes: " + String(describing: error))
+        }
     }
 
     enum Phase { case up, down }
 
-    /// `recordOnly`: OpenVPN 2.7's `--route-up` run (`routes`), which only records the routes OpenVPN added
-    /// (`SessionRoutes`); 2.6's `--route-up` records them too, then sets up DNS.
-    static func run(environment: [String: String], options: Options, recordOnly: Bool = false) -> Int32 {
-        if recordOnly || environment["script_type"] == "route-up" {
-            do {
-                guard options.effectiveUID() == 0 else { throw DNSFailure.notRoot }
-                let session = try Self.session(options)
-                try SessionRoutes.writeEnv(environment, runDir: session.path)
-                // The one capture of what this launch added, right now (`SessionRoutes.capture`); the daemon does it
-                // within seconds when this cannot read the table.
-                _ = SessionRoutes.capture(
-                    runDir: session.path, envSeen: SessionRoutes.bootClock(), routes: options.routes, states: options.states)
-            } catch {
-                options.output("not recording the routes: " + String(describing: error))
-            }
-            if recordOnly { return 0 }
-        }
+    static func run(environment: [String: String], options: Options) -> Int32 {
         let phase: Phase
         switch environment["script_type"] ?? "" {
         case "dns-up", "route-up", "up": phase = .up

@@ -81,7 +81,8 @@ final class ServerRouteTests: XCTestCase {
         // Wi-Fi off, reassociating, or waiting for DHCP: a link that is down, not running, or without an address of the
         // family (a link-local one does not count) may be back on the old network a moment later.
         XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state([], up: false)]), [], "down")
-        XCTAssertEqual(dead(Self.issueTable, ["en0": InterfaceState(up: true, running: false, networks: [IPNetwork("172.30.1.0/24")!])]), [], "not running")
+        XCTAssertEqual(
+            dead(Self.issueTable, ["en0": InterfaceState(up: true, running: false, networks: [IPNetwork("172.30.1.0/24")!])]), [], "not running")
         XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state([])]), [], "no address")
         XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["169.254.7.1/16", "fe80::5/64"])]), [], "link-local only")
         // No sign of another working network: no default route, one through the old gateway, or one into a tunnel.
@@ -98,7 +99,7 @@ final class ServerRouteTests: XCTestCase {
     /// The edges of the positive evidence: a device-only (on-link) default makes every gateway on the interface
     /// reachable; a reject route is neither on-link nor a default; an IPv6 default says nothing of IPv4; a full-length
     /// address beside a shorter one; and a dead IPv6 route is told as such.
-    func testTheDeadChecksEdges() {
+    func testTheDeadChecksEdges() throws {
         XCTAssertEqual(dead(Self.issueTable + [Self.route("0.0.0.0/0", "en0")], Self.issueStates), [], "default dev en0 scope link")
         XCTAssertEqual(dead(Self.issueTable + [Self.route("192.168.0.0/16", "en0", reject: true)], Self.issueStates), [Self.issueRoute])
         let rejectDefault = [Self.route("0.0.0.0/0", "en0", reject: true), Self.issueTable[1], Self.issueTable[2]]
@@ -117,10 +118,21 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(
             dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "192.168.1.1", scoped: true, cloned: true)], Self.issueStates).first?
                 .ambiguous, false)
-        // Anything opaque in the table (a nexthop object), or a multipath sibling: no command.
-        var opaque = Self.route("10.9.0.0/16", "")
-        opaque.opaque = true
-        XCTAssertEqual(dead(Self.issueTable + [opaque], Self.issueStates).first?.ambiguous, true)
+        // Anything of the whole table that is no plain route (a nexthop object, several next hops, a TOS selector): no
+        // command, but the route is no competitor's, so a failure may still be put down to it.
+        for mark in [\KernelRoute.opaque, \KernelRoute.multipath, \KernelRoute.sourceSpecific] {
+            var other = Self.route("10.9.0.0/16", "")
+            other[keyPath: mark] = true
+            let found = try XCTUnwrap(dead(Self.issueTable + [other], Self.issueStates).first)
+            XCTAssertFalse(found.ambiguous)
+            XCTAssertTrue(found.noCommand)
+            XCTAssertNil(ServerRoutes.removal(found, tools: .linux(ip: "/usr/sbin/ip")))
+            XCTAssertNil(ServerRouteLeftBehind(found).command)
+        }
+        // An address of the interface whose netmask could not be read: never dead.
+        var incomplete = Self.issueStates
+        incomplete["en0"]?.incomplete = [.ipv4]
+        XCTAssertEqual(dead(Self.issueTable, incomplete), [])
     }
 
     /// The one rule for every route the records, the removals and `diagnose` deal with.
@@ -266,23 +278,93 @@ final class ServerRouteTests: XCTestCase {
         var qualified = Self.route("203.0.113.10/32", via: "192.168.1.1")
         qualified.sourceSpecific = true
         XCTAssertEqual(dead(Self.issueTable + [qualified], Self.issueStates).first?.ambiguous, true)
-        XCTAssertEqual(dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "192.168.1.1", cloned: true)], Self.issueStates).first?.ambiguous, false)
+        XCTAssertEqual(
+            dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "192.168.1.1", cloned: true)], Self.issueStates).first?.ambiguous, false)
     }
 
     #if os(macOS)
     /// A `NET_RT_DUMP` record as the kernel writes it: `rt_msghdr`, then the destination, gateway and (without
     /// `RTF_HOST`) mask as `sockaddr_in`.
-    static func dumpRecord(_ destination: [UInt8], gateway: [UInt8], mask: [UInt8]?, flags: Int32, index: UInt16 = 1) -> [UInt8] {
+    static func dumpRecord(
+        _ destination: [UInt8], gateway: [UInt8], mask: [UInt8]?, flags: Int32, index: UInt16 = 1, addresses advertised: Int32? = nil,
+        addresses raw: [UInt8]? = nil, version: Int32 = RTM_VERSION
+    ) -> [UInt8] {
         func sin(_ address: [UInt8]) -> [UInt8] { [16, UInt8(AF_INET), 0, 0] + address + [UInt8](repeating: 0, count: 8) }
-        let addresses = sin(destination) + sin(gateway) + (mask.map(sin) ?? [])
+        let addresses = raw ?? (sin(destination) + sin(gateway) + (mask.map(sin) ?? []))
         var header = rt_msghdr()
-        header.rtm_version = UInt8(RTM_VERSION)
+        header.rtm_version = UInt8(version)
         header.rtm_type = UInt8(RTM_GET)
         header.rtm_index = index
         header.rtm_flags = flags
-        header.rtm_addrs = RTA_DST | RTA_GATEWAY | (mask == nil ? 0 : RTA_NETMASK)
+        header.rtm_addrs = advertised ?? (RTA_DST | RTA_GATEWAY | (mask == nil ? 0 : RTA_NETMASK))
         header.rtm_msglen = UInt16(MemoryLayout<rt_msghdr>.size + addresses.count)
         return withUnsafeBytes(of: header) { Array($0) } + addresses
+    }
+
+    /// Opt-in (`PASSTUNNEL_LIVE_TABLE_TESTS=1`, read only): this Mac's own table reads strictly, with the routes
+    /// openconnect's reader sees.
+    func testTheLiveTableReadsStrictly() throws {
+        guard ProcessInfo.processInfo.environment["PASSTUNNEL_LIVE_TABLE_TESTS"] == "1" else { throw XCTSkip("reads this Mac's table: opt-in") }
+        let system = MacOpenConnectSystem()
+        let strict = try XCTUnwrap(system.sessionRoutes(limit: SessionRoutes.maxTableRoutes), "the strict reading failed on a real table")
+        let legacy = try XCTUnwrap(system.routes())
+        XCTAssertEqual(Set(strict.map(\.network)), Set(legacy.map(\.network)))
+    }
+
+    func strict(_ buffer: [UInt8], limit: Int = 100) -> [KernelRoute]? {
+        KernelRoute.parseDumpStrictly(buffer, family: AF_INET, limit: limit)?.routes
+    }
+
+    /// #325's parse of the Mac's dump (`KernelRoute.parseDumpStrictly`) fails as a whole on any record it cannot read
+    /// exactly: a socket address advertised and missing or cut short, a destination, netmask or gateway it cannot
+    /// decode, another family, a mask that is no mask, host bits, another version, a buffer that ends inside a record,
+    /// more records than the limit. openconnect's parse (`parseDump`) is as it was.
+    func testTheStrictParseOfTheMacsDump() throws {
+        let server: [UInt8] = [203, 0, 113, 0], router: [UInt8] = [192, 168, 1, 1]
+        let flags = RTF_UP | RTF_GATEWAY | RTF_STATIC
+        let good = Self.dumpRecord(server, gateway: router, mask: [255, 255, 255, 0], flags: flags)
+        XCTAssertEqual(strict(good)?.map(\.network), [IPNetwork("203.0.113.0/24")!])
+        XCTAssertEqual(strict(good + good)?.count, 2)
+        XCTAssertEqual(strict([]), [])
+        func sin(_ address: [UInt8], family: Int32 = AF_INET) -> [UInt8] { [16, UInt8(family), 0, 0] + address + [UInt8](repeating: 0, count: 8) }
+        let bad: [(String, [UInt8])] = [
+            (
+                "the netmask advertised, not there",
+                Self.dumpRecord(server, gateway: router, mask: nil, flags: flags, addresses: RTA_DST | RTA_GATEWAY | RTA_NETMASK)
+            ),
+            (
+                "the netmask cut short",
+                Self.dumpRecord(
+                    server, gateway: router, mask: nil, flags: flags, addresses: RTA_DST | RTA_GATEWAY | RTA_NETMASK,
+                    addresses: sin(server) + sin(router) + [16, UInt8(AF_INET), 0, 0])
+            ),
+            ("no mask", Self.dumpRecord(server, gateway: router, mask: [255, 0, 255, 0], flags: flags)),
+            ("host bits", Self.dumpRecord([203, 0, 113, 7], gateway: router, mask: [255, 255, 255, 0], flags: flags)),
+            (
+                "the gateway of another family",
+                Self.dumpRecord(
+                    server, gateway: router, mask: nil, flags: flags, addresses: RTA_DST | RTA_GATEWAY,
+                    addresses: sin(server) + [20, UInt8(AF_LINK), 1, 0] + [UInt8](repeating: 0, count: 16))
+            ),
+            ("the gateway missing", Self.dumpRecord(server, gateway: router, mask: nil, flags: flags, addresses: RTA_DST, addresses: sin(server))),
+            (
+                "the destination of another family",
+                Self.dumpRecord(
+                    server, gateway: router, mask: nil, flags: flags, addresses: RTA_DST | RTA_GATEWAY,
+                    addresses: sin(server, family: AF_INET6) + sin(router))
+            ),
+            ("no destination", Self.dumpRecord(server, gateway: router, mask: nil, flags: flags, addresses: RTA_GATEWAY, addresses: sin(router))),
+            ("another version", Self.dumpRecord(server, gateway: router, mask: [255, 255, 255, 0], flags: flags, version: RTM_VERSION + 1)),
+            ("cut short", Array(good.dropLast(3))),
+            ("a header cut short", good + [1, 2, 3])
+        ]
+        for (what, buffer) in bad {
+            XCTAssertNil(strict(buffer), what)
+            XCTAssertNil(strict(good + buffer), what)
+            _ = KernelRoute.parseDump(good + buffer)  // and openconnect's parse does not trap
+        }
+        XCTAssertNil(strict(good + good, limit: 1), "more records than the limit")
+        XCTAssertEqual(KernelRoute.parseDump(good + Array(good.dropLast(3))).count, 1, "openconnect's parse keeps what it read, as before")
     }
 
     /// The two full-width forms the Mac's table holds for one server, as `netstat -rn` and `route -n get` show them:
@@ -297,7 +379,7 @@ final class ServerRouteTests: XCTestCase {
         let clone = Self.dumpRecord(
             server, gateway: router, mask: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | RTF_DONE | RTF_WASCLONED | RTF_IFSCOPE | ifRef)
         let host = Self.dumpRecord(server, gateway: router, mask: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | RTF_STATIC)
-        let parsed = try XCTUnwrap(KernelRoute.parseDump(network + clone))
+        let parsed = try XCTUnwrap(strict(network + clone))
         XCTAssertEqual(parsed.count, 2)
         XCTAssertEqual(parsed.map(\.network), [IPNetwork("203.0.113.10/32")!, IPNetwork("203.0.113.10/32")!])
         XCTAssertEqual(parsed.map(\.hostEntry), [false, true])
@@ -307,7 +389,7 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(
             try XCTUnwrap(ServerRoutes.removal(candidates[0].route, tools: .macOS)).line,
             "/sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1")
-        let hostEntry = try XCTUnwrap(SessionRoutes.candidates(XCTUnwrap(KernelRoute.parseDump(host))).first)
+        let hostEntry = try XCTUnwrap(SessionRoutes.candidates(XCTUnwrap(strict(host))).first)
         XCTAssertTrue(hostEntry.route.hostEntry)
         XCTAssertEqual(
             try XCTUnwrap(ServerRoutes.removal(hostEntry.route, tools: .macOS)).line, "/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1")
@@ -393,7 +475,8 @@ final class ServerRouteTests: XCTestCase {
             2026-11-30 09:41:05 TCP: connect to [AF_INET]203.0.113.11:443 failed: Connection refused
             """
         XCTAssertEqual(VPNLog.verdict(log), VPNLog.Verdict(kind: .unreachable, reason: "Connection refused"))
-        let laterTry = Self.udpLog + "\n2026-11-30 09:41:20 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n2026-11-30 09:41:30 Server poll timeout, restarting\n"
+        let laterTry =
+            Self.udpLog + "\n2026-11-30 09:41:20 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n2026-11-30 09:41:30 Server poll timeout, restarting\n"
         XCTAssertEqual(VPNLog.verdict(laterTry), VPNLog.Verdict(kind: .unreachable, reason: "Server poll timeout"), "another try's timeout")
     }
 
@@ -474,7 +557,8 @@ final class ServerRouteTests: XCTestCase {
             + "192.168.1.1, a router of a network this computer is no longer on, so nothing can reach the server from here. "
         XCTAssertEqual(
             ServerRouteLeftBehind(Self.issueRoute).sentence,
-            what + "PassTunnel does not remove routes on this computer. Restarting the computer removes it, and so does this command: " + Self.command)
+            what + "PassTunnel does not remove routes on this computer. Restarting the computer removes it, and so does this command: " + Self.command
+        )
         var ambiguousRoute = Self.issueRoute
         ambiguousRoute.ambiguous = true
         XCTAssertEqual(
@@ -509,7 +593,7 @@ final class ServerRouteTests: XCTestCase {
         let left = ActivityEvent(
             at: at,
             .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "the routing table could not be read"))
-        let full = ActivityEvent(at: at, .routesNotRecorded(token: "a1"))
+        let full = ActivityEvent(at: at, .routesNotRecorded)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -533,7 +617,13 @@ final class ServerRouteTests: XCTestCase {
             "A route to the server (203.0.113.10) that an earlier session left behind through 192.168.1.1, a router of another network, "
                 + "was not removed (the routing table could not be read)")
         XCTAssertEqual(full.tone, .error)
-        XCTAssertEqual(String(decoding: try encoder.encode(full), as: UTF8.self), #"{"at":"2026-09-21T14:13:20Z","event":"routes_not_recorded","token":"a1"}"#)
+        XCTAssertEqual(
+            String(decoding: try encoder.encode(full), as: UTF8.self), #"{"at":"2026-09-21T14:13:20Z","event":"routes_not_recorded"}"#,
+            "the helper's token is never in the activity's JSON")
+        // An activity line an earlier build wrote with the token still reads.
+        XCTAssertEqual(
+            try decoder.decode(ActivityEvent.self, from: Data(#"{"at":"2026-09-21T14:13:20Z","event":"routes_not_recorded","token":"a1"}"#.utf8)),
+            full)
     }
 
     func testCopyDetailsSayTheMacCouldNotReachOut() {
@@ -548,7 +638,8 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
         #if os(Linux)
         XCTAssertTrue(
-            text.contains("PassTunnel does not remove routes on this computer. Restarting the computer removes it, and so does this command: \(Self.command)"),
+            text.contains(
+                "PassTunnel does not remove routes on this computer. Restarting the computer removes it, and so does this command: \(Self.command)"),
             text)
         #else
         XCTAssertTrue(

@@ -19,9 +19,11 @@ public protocol OpenConnectSystem: AnyObject {
     func attachedNetworks() -> [OpenConnectPlan.Attached]
     /// Every IPv4 and IPv6 route of the routing table; nil when it cannot be read.
     func routes() -> [KernelRoute]?
-    /// `routes`, nil also when the kernel's dump holds more than `limit` entries, counted before any filtering (#325:
-    /// a snapshot of part of a table is none).
-    func routes(limit: Int) -> [KernelRoute]?
+    /// #325's reading of the table, for a session's routes only (openconnect's hook keeps `routes`, as it was): the
+    /// same routes with what #325 tells apart (`KernelRoute.hostEntry`, `metric`, `multipath`, `opaque`), nil when the
+    /// table cannot be read whole and checked or holds more than `limit` entries, counted before any filtering (a
+    /// snapshot of part of a table is none).
+    func sessionRoutes(limit: Int) -> [KernelRoute]?
     /// The interfaces that are tunnels whatever their name: point-to-point links, and on Linux the kernel's tunnel
     /// devices (never a route left behind goes through one).
     func tunnelInterfaces() -> Set<String>
@@ -30,6 +32,8 @@ public protocol OpenConnectSystem: AnyObject {
     func interfaceStates() -> [String: InterfaceState]?
     /// Runs one program from its fixed path with its argument list, for at most `timeout` seconds.
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result
+    /// #325's removal: `run` until `deadline` on `clock` (monotonic), a clock step making it no longer nor shorter.
+    func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result
     /// Writes a session's dynamic DNS keys (and removes those `settings` leaves out), all at once.
     func setDNS(_ settings: OpenConnectDNSSettings) -> Bool
     /// Whether the system has a session's dynamic DNS keys as `settings` writes them.
@@ -44,7 +48,10 @@ extension OpenConnectSystem {
     public var tools: OpenConnectCommand.Tools { .macOS }
     public func tunnelInterfaces() -> Set<String> { [] }
     public func interfaceStates() -> [String: InterfaceState]? { nil }
-    public func routes(limit: Int) -> [KernelRoute]? { routes().flatMap { $0.count <= limit ? $0 : nil } }
+    public func sessionRoutes(limit: Int) -> [KernelRoute]? { routes().flatMap { $0.count <= limit ? $0 : nil } }
+    public func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result {
+        run(command, timeout: deadline - clock())
+    }
     public var dnsFailure: String? { nil }
 }
 
@@ -60,6 +67,9 @@ public struct InterfaceState: Equatable, Sendable {
     public var tunnel: Bool
     /// Its addresses, each with its prefix length (a full-length one included).
     public var networks: [IPNetwork]
+    /// The families of which an address had a netmask that could not be read (or an address that could not): what its
+    /// prefixes hold is then unknown, so no route on it is ever known dead (#325).
+    public var incomplete: Set<IPAddress.Family> = []
 
     public init(up: Bool, running: Bool? = nil, pointToPoint: Bool = false, tunnel: Bool = false, networks: [IPNetwork] = []) {
         self.up = up
@@ -85,10 +95,13 @@ public struct KernelRoute: Equatable, Sendable {
     /// Made by the kernel for a destination in use or a neighbour (`RTF_WASCLONED`, `RTF_LLINFO`): an added
     /// route replaces it, so it never stands in the way.
     public var cloned: Bool
-    /// Linux: a source-specific route (`from <prefix>`) or one for a TOS only: only for some traffic, another entry
-    /// than a route of the same destination for all traffic.
+    /// Linux: a source-specific route (`from <prefix>`): only for traffic from that prefix, another entry than
+    /// a route of the same destination for all traffic. In #325's view (`KernelRoute.linuxDetailed`) a route for one TOS
+    /// only as well.
     public var sourceSpecific: Bool
-    /// Linux: one of several next hops of a route (`RTA_MULTIPATH`): the route is more than this entry.
+    /// Linux, #325's view only: one of several next hops of a route, or a route that came with `RTA_MULTIPATH` (however
+    /// many hops it held). The fields below are #325's view only as well; openconnect's (`KernelRoute.linux`,
+    /// `parseDump`) leaves them at their defaults, so its comparisons are as they were.
     public var multipath: Bool = false
     /// Linux: the next hop is declared on-link (`RTNH_F_ONLINK`), whatever the interface's prefixes say.
     public var onLink: Bool = false
@@ -98,8 +111,8 @@ public struct KernelRoute: Equatable, Sendable {
     /// prefix (`route add -net … -netmask 255.255.255.255`, which OpenVPN's server route is); a delete names the one it
     /// means. Always false on Linux.
     public var hostEntry: Bool = false
-    /// Linux: the route uses a nexthop object without its interface and gateway in the route (`RTA_NH_ID` alone): where
-    /// it leads cannot be read here, so nothing about the routes beside it can be told for sure.
+    /// Linux: the route uses a nexthop object (`RTA_NH_ID`), with or without its interface and gateway expanded into the
+    /// route: what the object holds is not read here, so no command can name exactly a route beside it.
     public var opaque: Bool = false
 
     public init(

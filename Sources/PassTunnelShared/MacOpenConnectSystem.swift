@@ -76,34 +76,48 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
             state.up = state.up || flags & IFF_UP != 0
             state.running = state.running || flags & IFF_RUNNING != 0
             state.pointToPoint = state.pointToPoint || flags & IFF_POINTOPOINT != 0
-            if let sa = entry.ifa_addr, let address = Self.address(sa),
-                let length = entry.ifa_netmask.flatMap({ Self.mask(of: $0, family: address.family) })?.maskLength,
-                let network = IPNetwork(address: address.masked(length), prefixLength: length)
-            {
-                state.networks.append(network)
+            if let sa = entry.ifa_addr, let address = Self.address(sa) {
+                // An address whose netmask is missing or no contiguous mask: what that family's prefixes hold is unknown.
+                if let length = entry.ifa_netmask.flatMap({ Self.mask(of: $0, family: address.family) })?.maskLength,
+                    let network = IPNetwork(address: address.masked(length), prefixLength: length)
+                {
+                    state.networks.append(network)
+                } else {
+                    state.incomplete.insert(address.family)
+                }
+            } else if let sa = entry.ifa_addr, [AF_INET, AF_INET6].contains(Int32(sa.pointee.sa_family)) {
+                // An IPv4 or IPv6 entry whose address cannot be read.
+                state.incomplete.insert(Int32(sa.pointee.sa_family) == AF_INET ? .ipv4 : .ipv6)
             }
             out[name] = state
         }
         return out
     }
 
-    public func routes(limit: Int) -> [KernelRoute]? {
-        guard let v4 = Self.dump(AF_INET), let v6 = Self.dump(AF_INET6),
-            KernelRoute.recordCount(v4) + KernelRoute.recordCount(v6) <= limit,
-            let r4 = KernelRoute.parseDump(v4), let r6 = KernelRoute.parseDump(v6)
+    /// #325's reading (`OpenConnectSystem.sessionRoutes`): each family's dump at most `KernelRoute.maxRecordBytes` per
+    /// route of `limit` (else not read at all), parsed strictly (`KernelRoute.parseDumpStrictly`), at most `limit`
+    /// records in all.
+    public func sessionRoutes(limit: Int) -> [KernelRoute]? {
+        let maxBytes = limit.multipliedReportingOverflow(by: KernelRoute.maxRecordBytes)
+        guard !maxBytes.overflow, let v4 = Self.dump(AF_INET, maxBytes: maxBytes.partialValue),
+            let r4 = KernelRoute.parseDumpStrictly(v4, family: AF_INET, limit: limit),
+            let v6 = Self.dump(AF_INET6, maxBytes: maxBytes.partialValue),
+            let r6 = KernelRoute.parseDumpStrictly(v6, family: AF_INET6, limit: limit - r4.records)
         else { return nil }
-        return r4 + r6
+        return r4.routes + r6.routes
     }
 
     public func routes() -> [KernelRoute]? {
-        guard let v4 = Self.dump(AF_INET).flatMap(KernelRoute.parseDump), let v6 = Self.dump(AF_INET6).flatMap(KernelRoute.parseDump) else {
-            return nil
-        }
-        return v4 + v6
+        guard let v4 = Self.dump(AF_INET), let v6 = Self.dump(AF_INET6) else { return nil }
+        return KernelRoute.parseDump(v4) + KernelRoute.parseDump(v6)
     }
 
     public func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
         Self.runTool(command.executable, command.arguments, timeout: timeout)
+    }
+
+    public func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result {
+        Self.runTool(command.executable, command.arguments, timeout: deadline - clock()) { deadline - clock() }
     }
 
     public func setDNS(_ settings: OpenConnectDNSSettings) -> Bool {
@@ -144,6 +158,20 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
             length += length / 4 + 4096  // the table may grow between the two calls
             var buffer = [UInt8](repeating: 0, count: length)
             if sysctl(&mib, 6, &buffer, &length, nil, 0) == 0 { return Array(buffer.prefix(length)) }
+            guard errno == ENOMEM else { return nil }
+        }
+        return nil
+    }
+
+    /// #325: `dump`, nil also when the kernel says the table takes more than `maxBytes` (then it is not read at all).
+    static func dump(_ family: Int32, maxBytes: Int) -> [UInt8]? {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, family, NET_RT_DUMP, 0]
+        for _ in 0..<3 {
+            var length = 0
+            guard sysctl(&mib, 6, nil, &length, nil, 0) == 0, length <= maxBytes else { return nil }
+            length += length / 4 + 4096  // the table may grow between the two calls
+            var buffer = [UInt8](repeating: 0, count: length)
+            if sysctl(&mib, 6, &buffer, &length, nil, 0) == 0 { return length <= maxBytes ? Array(buffer.prefix(length)) : nil }
             guard errno == ENOMEM else { return nil }
         }
         return nil
@@ -195,8 +223,11 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
     // MARK: Tools
 
     /// Runs `executable` with `arguments` (`Spawner.spawn`: its own process group, no inherited descriptor, stdin
-    /// `/dev/null`, its output into a pipe) for at most `timeout`, then kills it.
-    static func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval) -> OpenConnectCommand.Result {
+    /// `/dev/null`, its output into a pipe) for at most `timeout`, then kills it. `remaining` (#325's removal): the time
+    /// left by a monotonic deadline, which then replaces `timeout`'s wall-clock one.
+    static func runTool(
+        _ executable: String, _ arguments: [String], timeout: TimeInterval, remaining: (() -> TimeInterval)? = nil
+    ) -> OpenConnectCommand.Result {
         var fds: [Int32] = [-1, -1]
         guard pipe(&fds) == 0 else { return .init(status: nil, output: "no pipe") }
         let (readFD, writeFD) = (fds[0], fds[1])
@@ -222,7 +253,7 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         var status: Int32?
         var exited = false
         while !(exited && !reading) {
-            let left = deadline.timeIntervalSinceNow
+            let left = remaining?() ?? deadline.timeIntervalSinceNow
             if left <= 0 { break }
             if reading {
                 var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
@@ -298,29 +329,15 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
 extension KernelRoute {
     /// The routes of a `NET_RT_DUMP` buffer: `rt_msghdr` records, each followed by its socket addresses
     /// (padded to 4 bytes). Records of another family, without a destination or with a mask that is not
-    /// contiguous are left out; an IPv6 link-local address loses the scope the kernel embeds in it. nil when the
-    /// buffer does not end on a record's end (a truncated or malformed dump is no reading at all).
-    static func recordCount(_ buf: [UInt8]) -> Int {
-        let headerSize = MemoryLayout<rt_msghdr>.size
-        var count = 0
-        var offset = 0
-        while offset + headerSize <= buf.count {
-            let length = Int(buf.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self) }.rtm_msglen)
-            guard length >= headerSize else { return Int.max }
-            count += 1
-            offset += length
-        }
-        return count
-    }
-
-    static func parseDump(_ buf: [UInt8]) -> [KernelRoute]? {
+    /// contiguous are left out; an IPv6 link-local address loses the scope the kernel embeds in it.
+    static func parseDump(_ buf: [UInt8]) -> [KernelRoute] {
         let headerSize = MemoryLayout<rt_msghdr>.size
         var out: [KernelRoute] = []
         var offset = 0
         while offset + headerSize <= buf.count {
             let header = buf.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self) }
             let length = Int(header.rtm_msglen)
-            guard length >= headerSize, offset + length <= buf.count else { return nil }
+            guard length >= headerSize, offset + length <= buf.count else { break }
             defer { offset += length }
             guard header.rtm_version == RTM_VERSION else { continue }
             var p = offset + headerSize
@@ -349,14 +366,76 @@ extension KernelRoute {
             }
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             let interface = if_indextoname(UInt32(header.rtm_index), &name) != nil ? String(cString: name) : ""
+            out.append(
+                KernelRoute(
+                    network: network, gateway: gateway, interface: interface, reject: flags & (RTF_REJECT | RTF_BLACKHOLE) != 0,
+                    scoped: flags & RTF_IFSCOPE != 0, cloned: flags & (RTF_WASCLONED | RTF_LLINFO) != 0))
+        }
+        return out
+    }
+
+    /// The most bytes one record of a dump is taken to need when the dump's size is bounded (`sessionRoutes`).
+    static let maxRecordBytes = 512
+
+    /// #325's parse of a `NET_RT_DUMP` buffer of `family` (`AF_INET`, `AF_INET6`); openconnect keeps `parseDump`. Every
+    /// record must be whole and of this version; every socket address it advertises (`rtm_addrs`) must be within it; its
+    /// destination must be an address of `family`, its netmask (when advertised and no host entry) a contiguous mask
+    /// of that family, the destination without host bits, and its gateway (with `RTF_GATEWAY`) an address of that family;
+    /// the buffer must end on a record's end and hold at most `limit` records. Anything else: nil, no reading at all. Each
+    /// route also says whether it is a host entry (`RTF_HOST`).
+    static func parseDumpStrictly(_ buf: [UInt8], family wanted: Int32, limit: Int) -> (routes: [KernelRoute], records: Int)? {
+        let headerSize = MemoryLayout<rt_msghdr>.size
+        var out: [KernelRoute] = []
+        var records = 0
+        var offset = 0
+        while offset < buf.count {
+            guard offset + headerSize <= buf.count else { return nil }
+            let header = buf.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self) }
+            let length = Int(header.rtm_msglen)
+            guard length >= headerSize, length <= buf.count - offset, header.rtm_version == RTM_VERSION else { return nil }
+            records += 1
+            guard records <= limit else { return nil }
+            let end = offset + length
+            var p = offset + headerSize
+            var addresses: [Int: ArraySlice<UInt8>] = [:]
+            for i in 0..<Int(RTAX_MAX) where header.rtm_addrs & (1 << i) != 0 {
+                guard p < end else { return nil }
+                let saLength = Int(buf[p])
+                let step = saLength > 0 ? 1 + ((saLength - 1) | 3) : 4
+                guard saLength <= end - p else { return nil }
+                addresses[i] = buf[p..<(p + max(saLength, 1))]
+                p += min(step, end - p)
+            }
+            offset = end
+            let flags = header.rtm_flags
+            guard let dst = addresses[Int(RTAX_DST)], dst.count >= 2, Int32(dst[dst.startIndex + 1]) == wanted,
+                let destination = address(dst, family: sa_family_t(wanted))
+            else { return nil }
+            let family = destination.family
+            var prefix = family.bits
+            if flags & RTF_HOST == 0, let maskBytes = addresses[Int(RTAX_NETMASK)] {
+                guard let length = mask(maskBytes, family: family)?.maskLength else { return nil }
+                prefix = length
+            } else if flags & RTF_HOST == 0, destination.isUnspecified {
+                prefix = 0
+            }
+            guard let network = IPNetwork(address: destination, prefixLength: prefix), network.address == destination else { return nil }
+            var gateway: IPAddress?
+            if flags & RTF_GATEWAY != 0 {
+                guard let g = addresses[Int(RTAX_GATEWAY)], g.count >= 2, Int32(g[g.startIndex + 1]) == wanted,
+                    let address = address(g, family: sa_family_t(wanted))
+                else { return nil }
+                gateway = address
+            }
+            var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
+            let interface = if_indextoname(UInt32(header.rtm_index), &name) != nil ? String(cString: name) : ""
             var route = KernelRoute(
                 network: network, gateway: gateway, interface: interface, reject: flags & (RTF_REJECT | RTF_BLACKHOLE) != 0,
                 scoped: flags & RTF_IFSCOPE != 0, cloned: flags & (RTF_WASCLONED | RTF_LLINFO) != 0)
             route.hostEntry = flags & RTF_HOST != 0
             out.append(route)
         }
-        guard offset == buf.count else { return nil }
-        return out
+        return (out, records)
     }
 
     /// The address in a `sockaddr_in` or `sockaddr_in6` (bytes from its start); nil for another family or a

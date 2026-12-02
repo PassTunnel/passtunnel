@@ -1003,6 +1003,16 @@
         }
       }
     },
+    "PassTunnel’s helper could not be asked" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel yardımcısına sorulamadı"
+          }
+        }
+      }
+    },
     "PassTunnel’s helper did not answer in time" : {
       "localizations" : {
         "tr" : {
@@ -1019,6 +1029,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PassTunnel yardımcısı bu rotayla ne yaptığını söylemedi"
+          }
+        }
+      }
+    },
+    "PassTunnel’s helper turned the request down" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel yardımcısı isteği geri çevirdi"
           }
         }
       }

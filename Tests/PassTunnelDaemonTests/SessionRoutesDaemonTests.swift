@@ -15,10 +15,14 @@ extension DNSHookTests {
         "PATH": "/x"
     ]
 
+    /// How OpenVPN 2.7 runs `--route-up "<hook> routes"`: the command split into its words, nothing appended (`do_route`
+    /// in init.c, 2.6.14 and 2.7.9).
+    static let recordOnly = ["/run/passtunnel/0/acme/dns-hook", "routes"]
+
     /// OpenVPN 2.7's `--route-up "<hook> routes"`: only the record, no DNS.
     func testTheHookRecordsTheRoutesOnly() throws {
         let session = try hookSession()
-        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: options(in: session.path), recordOnly: true), 0)
+        XCTAssertEqual(DNSHook.main(environment: Self.routeEnv, arguments: Self.recordOnly, options: options(in: session.path)), 0)
         XCTAssertEqual(
             try String(contentsOfFile: session.path + "/" + SessionRoutes.envName, encoding: .utf8),
             "route_gateway_1=198.51.100.1\nroute_net_gateway=198.51.100.1\nroute_netmask_1=255.255.0.0\nroute_network_1=10.1.0.0\n"
@@ -28,15 +32,76 @@ extension DNSHookTests {
         unlink(session.path + "/" + SessionRoutes.envName)
         var stranger = options(in: session.path)
         stranger.parent = { 1 }
-        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: stranger, recordOnly: true), 0)
+        XCTAssertEqual(DNSHook.main(environment: Self.routeEnv, arguments: Self.recordOnly, options: stranger), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
     }
 
-    /// OpenVPN 2.6's `--route-up`: the record, then DNS as before.
-    func testTheRouteUpOf26RecordsThem() throws {
+    /// The record-only run never reaches the DNS code, by the first argument after the program's path: also with DNS
+    /// variables in its environment and with OpenVPN's positional arguments appended (which 2.7 does not append to
+    /// `--route-up`, but an `--up`-like run would), and under any `script_type`.
+    func testTheRecordOnlyRunNeverSetsDNS() throws {
         let session = try hookSession()
-        _ = run(Self.routeEnv, in: session.path)
+        var environment = Self.routeEnv
+        environment["foreign_option_1"] = "dhcp-option DNS 192.0.2.53"
+        environment["dns_server_1_address_1"] = "192.0.2.53"
+        for arguments in [Self.recordOnly, Self.recordOnly + ["tun0", "1500", "0", "10.8.0.2", "", "init"]] {
+            for type in ["route-up", "dns-up", "up"] {
+                environment["script_type"] = type
+                unlink(session.path + "/" + SessionRoutes.envName)
+                XCTAssertEqual(DNSHook.main(environment: environment, arguments: arguments, options: options(in: session.path)), 0)
+                XCTAssertEqual(resolvConfText, Self.original, "\(arguments) \(type)")
+                XCTAssertEqual(output, [], "nothing said about DNS")
+                XCTAssertTrue(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
+            }
+        }
+        // `routes` anywhere else is no record-only run: the DNS hook's, as before.
+        XCTAssertFalse(DNSHook.isRecordOnly(["/run/passtunnel/0/acme/dns-hook", "tun0", "routes"]))
+        XCTAssertFalse(DNSHook.isRecordOnly(["/run/passtunnel/0/acme/dns-hook"]))
+    }
+
+    /// OpenVPN 2.6's one `--route-up` (no argument after the path): DNS exactly as `run` (dev's hook) sets it, once, and
+    /// the routes recorded after it; a recording that fails changes nothing of that.
+    func testTheRouteUpOf26SetsDNSOnceThenRecords() throws {
+        let session = try hookSession()
+        var environment = Self.routeEnv
+        environment["foreign_option_1"] = "dhcp-option DNS 192.0.2.53"
+        environment["foreign_option_2"] = "dhcp-option DOMAIN corp.example.com"
+        let arguments = ["/run/passtunnel/0/acme/dns-hook"]
+        // The DNS hook alone (`run`, unchanged from before #325).
+        XCTAssertEqual(DNSHook.run(environment: environment, options: options(in: session.path)), 0)
+        let alone = (output, resolvConfText)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName), "run records nothing")
+        XCTAssertEqual(run(["dev": "tun0", "script_type": "down"], in: session.path), 0)
+        XCTAssertEqual(resolvConfText, Self.original)
+        // The hook as OpenVPN 2.6 runs it: the same, then the record.
+        var lines: [String] = []
+        var recorded: [Bool] = []
+        var options = options(in: session.path)
+        options.output = { [unowned self] line in
+            lines.append(line)
+            recorded.append(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
+            self.output.append(line)
+        }
+        XCTAssertEqual(DNSHook.main(environment: environment, arguments: arguments, options: options), 0)
+        XCTAssertEqual(lines, alone.0)
+        XCTAssertEqual(recorded, [false], "DNS is set up before anything is recorded")
+        XCTAssertEqual(resolvConfText, alone.1)
+        XCTAssertEqual(resolvConfText.components(separatedBy: "# PassTunnel tun0 begin").count, 2, "DNS set up once")
         XCTAssertTrue(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
+        XCTAssertEqual(run(["dev": "tun0", "script_type": "down"], in: session.path), 0)
+        // A recording that fails (its file cannot be replaced): DNS and the status as before.
+        unlink(session.path + "/" + SessionRoutes.envName)
+        XCTAssertEqual(mkdir(session.path + "/" + SessionRoutes.envName, 0o700), 0)
+        XCTAssertEqual(DNSHook.main(environment: environment, arguments: arguments, options: options(in: session.path)), 0)
+        XCTAssertEqual(output.first, alone.0.first)
+        XCTAssertTrue(output.last?.hasPrefix("not recording the routes: ") == true, "\(output)")
+        XCTAssertEqual(resolvConfText, alone.1)
+        // A DNS failure keeps its status: the record comes after it and changes nothing.
+        XCTAssertEqual(run(["dev": "tun0", "script_type": "down"], in: session.path), 0)
+        var failing = environment
+        failing["dev"] = "not a device name!"
+        XCTAssertEqual(DNSHook.run(environment: failing, options: options(in: session.path)), 1)
+        XCTAssertEqual(DNSHook.main(environment: failing, arguments: arguments, options: options(in: session.path)), 1)
     }
 
     /// The Linux hook captures right away, from its own reading of the table (`SessionRoutes.capture`).
@@ -47,26 +112,26 @@ extension DNSHookTests {
         XCTAssertTrue(SessionRoutes.writeBefore([gateway], runDir: session.path))
         var options = options(in: session.path)
         options.routes = { [gateway, added] }
-        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: options, recordOnly: true), 0)
+        XCTAssertEqual(DNSHook.main(environment: Self.routeEnv, arguments: Self.recordOnly, options: options), 0)
         XCTAssertEqual(
             SessionRoutes.imported(runDir: session.path),
             .captured([SessionRoutes.Route(network: added.network, gateway: added.gateway!, interface: "eth0")]))
     }
 
-    /// The hook fails closed: a table it cannot read captures nothing (the daemon does it within the window), and a
-    /// hook that is not the session's tool's writes nothing at all.
+    /// The hook fails closed: a table it cannot read captures nothing (and nothing captures later), and a hook that is
+    /// not the session's tool's writes nothing at all.
     func testTheHookFailsClosed() throws {
         let session = try hookSession()
         let gateway = KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
         XCTAssertTrue(SessionRoutes.writeBefore([gateway], runDir: session.path))
-        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: options(in: session.path), recordOnly: true), 0)
+        XCTAssertEqual(DNSHook.main(environment: Self.routeEnv, arguments: Self.recordOnly, options: options(in: session.path)), 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.addedName), "no reading, no capture")
         unlink(session.path + "/" + SessionRoutes.envName)
         var stranger = options(in: session.path)
         stranger.parent = { 1 }
         stranger.routes = { [gateway] }
-        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: stranger, recordOnly: true), 0)
+        XCTAssertEqual(DNSHook.main(environment: Self.routeEnv, arguments: Self.recordOnly, options: stranger), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.addedName))
     }
@@ -119,7 +184,8 @@ extension OpenConnectDaemonTests {
         try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
         let table = system.table
         let recorded = [Self.route(Self.excluded), Self.route(Self.serverRoute)]
-        XCTAssertEqual(SessionRoutes.capture(runDir: runDir, envSeen: SessionRoutes.bootClock(), routes: { table }, states: { nil }), .captured(recorded))
+        XCTAssertEqual(
+            SessionRoutes.capture(runDir: runDir, envSeen: SessionRoutes.bootClock(), routes: { table }, states: { nil }), .captured(recorded))
 
         XCTAssertTrue(try response(daemon.socketPath, .stop(profileID: "acme")).ok)
         XCTAssertTrue(eventually { (try? self.response(daemon.socketPath, .status).running) == [:] })
@@ -181,6 +247,5 @@ extension OpenConnectDaemonTests {
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [route])
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.route(Self.serverRoute)])
     }
-
 
 }

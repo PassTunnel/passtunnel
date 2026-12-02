@@ -27,10 +27,13 @@ public enum SessionRoutes {
     public static let captureWindow: TimeInterval = 5
     /// The route hook's name in the session directory (the Mac's wrapper; Linux's link to passtunneld is `dns-hook`).
     public static let hookName = "route-hook"
-    /// A table with more routes through a gateway than this is not snapshotted at all: an incomplete snapshot would make
-    /// a route that was there look new.
+    /// A table with more entries than this is not snapshotted at all: an incomplete snapshot would make a route that was
+    /// there look new. Root's other readings (the capture, the repair) take no more either, so each stays short on the
+    /// queue sessions start and stop on; a launch with a larger table has no snapshot, so nothing to read for.
     public static let maxBeforeRoutes = 4096
     static let maxBeforeBytes = 1 << 20
+    /// The most routes the client's reading of the whole table for a report takes (`OpenConnectSystem.sessionRoutes`).
+    public static let maxTableRoutes = 100_000
     static let maxEnvBytes = 256 << 10
     /// OpenVPN's route list is capped at 100 by default; more are not read.
     static let maxRoutes = 1024
@@ -389,9 +392,9 @@ public enum SessionRoutes {
         if let declared = declared(runDir: runDir) {
             let table = routes()
             let seenAge = clock() - envSeen
-            let fileAge = now().timeIntervalSince1970 - Double(st.st_mtime_seconds)
-            // The file's time is in whole seconds: up to one more.
-            let inTime = (0...captureWindow).contains(seenAge) && (0...(captureWindow + 1)).contains(fileAge)
+            // The file's own time, to the nanosecond: neither age may pass the window.
+            let fileAge = now().timeIntervalSince1970 - st.st_mtime_precise
+            let inTime = (0...captureWindow).contains(seenAge) && (0...captureWindow).contains(fileAge)
             if inTime {
                 guard let table else { return .notYet }
                 added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
@@ -441,7 +444,8 @@ public enum SessionRoutes {
         envSeen: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
     ) -> Observation {
         let captured = capture(
-            runDir: runDir, launch: launch, envSeen: envSeen, routes: system.routes, states: system.interfaceStates, clock: clock, now: now)
+            runDir: runDir, launch: launch, envSeen: envSeen, routes: { system.sessionRoutes(limit: maxBeforeRoutes) },
+            states: system.interfaceStates, clock: clock, now: now)
         return record(captured, uid: uid, profileID: profileID, runRoot: runRoot)
     }
 
@@ -466,6 +470,18 @@ public enum SessionRoutes {
 
     /// Whether `routes.env` is there: when it was first seen starts the capture's window.
     public static func hasEnv(runDir: String) -> Bool { isLink(runDir + "/" + envName) }
+
+    /// The moment on `clock` that `routes.env` counts as written, seen at `observed` (on `clock`; a change event's
+    /// handler, which may run late): the earlier of that and the file's own time taken onto `clock` (`now` minus its
+    /// age), so that a late look never widens the capture's window. nil when the file is not there.
+    public static func envWritten(
+        runDir: String, observed: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
+    ) -> TimeInterval? {
+        var st = stat()
+        guard lstat(runDir + "/" + envName, &st) == 0 else { return nil }
+        let age = now().timeIntervalSince1970 - st.st_mtime_precise
+        return min(observed, clock() - max(0, age))
+    }
 
     // MARK: the ledgers
 
@@ -590,12 +606,12 @@ public enum SessionRoutes {
 }
 
 extension stat {
-    /// The last change of the file's data, in whole seconds, on the Mac and on Linux.
-    var st_mtime_seconds: Int64 {
+    /// The last change of the file's data, with its nanoseconds, on the Mac and on Linux.
+    var st_mtime_precise: Double {
         #if os(Linux)
-        return Int64(st_mtim.tv_sec)
+        return Double(st_mtim.tv_sec) + Double(st_mtim.tv_nsec) / 1e9
         #else
-        return Int64(st_mtimespec.tv_sec)
+        return Double(st_mtimespec.tv_sec) + Double(st_mtimespec.tv_nsec) / 1e9
         #endif
     }
 }

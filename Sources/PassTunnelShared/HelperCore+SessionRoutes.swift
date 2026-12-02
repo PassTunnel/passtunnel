@@ -11,6 +11,8 @@ extension HelperCore {
         public var kept: [(profileID: String, route: SessionRoutes.Route, reason: String, detail: String?)] = []
         /// A ledger could not be brought up to date: its old content stays, for a later try.
         public var recordFailed = false
+        /// The time was up before every record was read: the reply counts that as routes left out (`routesOmitted`).
+        public var unread = false
 
         public init() {}
     }
@@ -27,7 +29,7 @@ extension HelperCore {
         let kept = outcome.kept.map { KeptRoute(route: $0.route.serverRoute, reason: $0.reason) }
         if !removed.isEmpty { response.removedRoutes = Array(removed.prefix(maxReplyRoutes)) }
         if !kept.isEmpty { response.keptRoutes = Array(kept.prefix(maxReplyRoutes)) }
-        let omitted = max(0, removed.count - maxReplyRoutes) + max(0, kept.count - maxReplyRoutes)
+        let omitted = max(0, removed.count - maxReplyRoutes) + max(0, kept.count - maxReplyRoutes) + (outcome.unread ? 1 : 0)
         if omitted > 0 { response.routesOmitted = omitted }
         response.routesNotRecorded = notRecorded
         return response
@@ -53,12 +55,13 @@ extension HelperCore {
     /// again afterwards (`verificationReserve`), and the route counts as removed only once that reading holds no entry of
     /// that identity.
     static func removeExactly(
-        _ route: SessionRoutes.Route, system: OpenConnectSystem, deadline: TimeInterval, clock: () -> TimeInterval
+        _ route: SessionRoutes.Route, system: OpenConnectSystem, deadline: TimeInterval, clock: @escaping () -> TimeInterval
     ) -> Removal {
         let floor: TimeInterval = 0.2
         func left() -> TimeInterval { deadline - clock() }
         guard left() > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-        guard let first = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
+        let read = { system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) }
+        guard let first = read() else { return .kept(KeptRoute.Reason.unreadable) }
         let competitors = ServerRoutes.competitors(of: route.network, in: first)
         guard let entry = competitors.first(where: route.matches) else { return .gone }
         guard competitors.count == 1 else { return .kept(KeptRoute.Reason.ambiguous) }
@@ -67,15 +70,15 @@ extension HelperCore {
         }
         // The final preflight: the interfaces, then the table, which is the last thing read before the command.
         let states = system.interfaceStates()
-        guard let last = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
+        guard let last = read() else { return .kept(KeptRoute.Reason.unreadable) }
         let now = ServerRoutes.competitors(of: route.network, in: last)
         guard now == competitors, ServerRoutes.isDead(route, entry: entry, table: last, states: states) else {
             return .kept(KeptRoute.Reason.notDead)
         }
         guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
         guard left() - verificationReserve > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-        let result = system.run(command, timeout: min(3, left() - verificationReserve))
-        guard let after = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
+        let result = system.run(command, until: min(clock() + 3, deadline - verificationReserve), clock: clock)
+        guard let after = read() else { return .kept(KeptRoute.Reason.unreadable) }
         guard after.contains(where: route.matches) else { return .removed }
         return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
     }
@@ -83,17 +86,22 @@ extension HelperCore {
     /// The Mac: goes through every record of `uid` (`profileID`'s first) but those of `running` profiles (a session of
     /// theirs runs or starts: their routes are all kept, `sessionRunning`): each route is removed exactly
     /// (`removeExactly`) only when it is known to lead nowhere; one the table no longer holds as recorded is dropped; the
-    /// rest stay. Once `deadline` (on `clock`) is over no more work is started. A record that cannot be rewritten keeps
+    /// rest stay. Once `deadline` (on `clock`) is over no more work is started and no further record read (`unread`). A record that cannot be rewritten keeps
     /// its old content (`recordFailed`). Profile IDs are compared as the records keep them (`SessionRoutes.recordKey`).
     public func repairRecordedRoutes(
         uid: uid_t, first profileID: String? = nil, running: Set<String> = [], system: OpenConnectSystem, deadline: TimeInterval,
-        clock: () -> TimeInterval = SessionRoutes.bootClock
+        clock: @escaping () -> TimeInterval = SessionRoutes.bootClock
     ) -> RepairOutcome {
         var outcome = RepairOutcome()
         var profiles = SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: uid)
         if let profileID, let i = profiles.firstIndex(of: SessionRoutes.recordKey(profileID)) { profiles.insert(profiles.remove(at: i), at: 0) }
         let skipped = Set(running.map(SessionRoutes.recordKey))
         for profile in profiles {
+            // Out of time: no further record is read; those left are neither looked at nor reported.
+            guard deadline - clock() > 0.2 else {
+                outcome.unread = true
+                break
+            }
             let ledger = SessionRoutes.ledger(runRoot: runRoot, uid: uid, profileID: profile)
             if skipped.contains(profile) {
                 outcome.kept += ledger.map { (profile, $0, KeptRoute.Reason.sessionRunning, nil) }
@@ -102,7 +110,9 @@ extension HelperCore {
             var keep: [SessionRoutes.Route] = []
             for route in ledger {
                 // Out of time: no more work is started; what is left stays as it is.
-                let result = deadline - clock() > 0.2 ? Self.removeExactly(route, system: system, deadline: deadline, clock: clock) : .kept(KeptRoute.Reason.outOfTime)
+                let result =
+                    deadline - clock() > 0.2
+                    ? Self.removeExactly(route, system: system, deadline: deadline, clock: clock) : .kept(KeptRoute.Reason.outOfTime)
                 switch result {
                 case .removed: outcome.removed.append((profile, route))
                 case .gone: break

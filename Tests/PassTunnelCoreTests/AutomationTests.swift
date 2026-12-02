@@ -252,7 +252,8 @@ final class MCPServerTests: XCTestCase {
         let manager = ConnectionManager(
             store: store, helper: helper, clock: clock ?? self.clock,
             healthProbe: { _ in (false, 0) }, preferences: { Preferences() },
-            routes: { [] }, authenticator: authenticator ?? self.authenticator).withoutTheMachinesRoutes()
+            routes: { [] }, authenticator: authenticator ?? self.authenticator
+        ).withoutTheMachinesRoutes()
         manager.serverClock = serverClock
         manager.systemVersion = macOS
         let automation = AutomationService(
@@ -1687,7 +1688,8 @@ final class MCPServerTests: XCTestCase {
     func testVaultExpiryForgetsConfirmationsOnLockAndSleep() async throws {
         let manager = ConnectionManager(
             store: store, helper: helper, clock: clock, preferences: { Preferences() },
-            authenticator: authenticator).withoutTheMachinesRoutes()
+            authenticator: authenticator
+        ).withoutTheMachinesRoutes()
         let plain = try makeOpenVPN()
         var p = plain
         p.requireAuth = .connect

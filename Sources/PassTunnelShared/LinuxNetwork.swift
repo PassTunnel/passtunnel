@@ -43,8 +43,6 @@ public enum LinuxNetwork {
         return out
     }
 
-    /// The interfaces that are tunnels whatever their name: the point-to-point ones among `addresses`, and the links
-    /// of a tunnel or encapsulating kind (`Netlink.encapsulatingKinds`).
     /// The kernel's default rules, as priority and table: IPv4 `0 local`, `32766 main`, `32767 default`; IPv6
     /// `0 local`, `32766 main`.
     static let defaultRules: [UInt8: [[UInt32]]] = [
@@ -58,7 +56,7 @@ public enum LinuxNetwork {
     public static func rulesArePlain(_ rules: [Netlink.Rule]) -> Bool {
         let plain = rules.allSatisfy { rule in
             rule.action == Netlink.toTable && rule.selectors.isEmpty && !rule.invert && rule.suppressPrefixLength == nil
-                && !rule.suppressInterfaceGroup
+                && !rule.suppressInterfaceGroup && !rule.malformed
         }
         guard plain else { return false }
         func set(_ family: UInt8) -> [[UInt32]] {
@@ -68,6 +66,8 @@ public enum LinuxNetwork {
         return set(Netlink.inet) == defaultRules[Netlink.inet] && (v6.isEmpty || v6 == defaultRules[Netlink.inet6])
     }
 
+    /// The interfaces that are tunnels whatever their name: the point-to-point ones among `addresses`, and the links
+    /// of a tunnel or encapsulating kind (`Netlink.encapsulatingKinds`).
     public static func tunnels(addresses: [InterfaceAddress], links: [Netlink.Link]) -> Set<String> {
         Set(addresses.filter(\.pointToPoint).map(\.name)).union(links.filter(isEncapsulating).map(\.name))
     }
@@ -88,6 +88,8 @@ public enum LinuxNetwork {
             state.pointToPoint = state.pointToPoint || entry.pointToPoint
             if let length = entry.prefixLength, let network = IPNetwork(address: entry.address.masked(length), prefixLength: length) {
                 state.networks.append(network)
+            } else {
+                state.incomplete.insert(entry.address.family)
             }
             out[entry.name] = state
         }
@@ -140,59 +142,59 @@ public enum LinuxNetwork {
         }
     }
 
-    /// The routes of every table (`Netlink.dump`), the main table's as `KernelRoute.linux` gives them; nil when
-    /// the dump fails, holds more than `limit` route messages (counted before any filtering: an incomplete reading is
-    /// none), or a message or a main-table route in it cannot be read (`KernelRoute.isMalformed`).
-    public static func kernelRoutes(deadline: Date? = nil, limit: Int = maxRoutes) -> [KernelRoute]? {
+    /// #325's reading of the routes of every table (`Netlink.strictDump`), the main table's as
+    /// `KernelRoute.linuxDetailed` gives them; nil when the dump fails or is not over by `deadline` (on
+    /// `SessionRoutes.bootClock`), holds more than `limit` messages (counted before any filtering: an incomplete
+    /// reading is none), or a message or a main-table route in it cannot be read (`Netlink.Route.malformed`,
+    /// `KernelRoute.isMalformed`). openconnect's hook keeps its own reader (`LinuxOpenConnectSystem`).
+    public static func kernelRoutes(deadline: TimeInterval = SessionRoutes.bootClock() + 2, limit: Int = maxRoutes) -> [KernelRoute]? {
         var routes: [Netlink.Route] = []
-        var count = 0
         var malformed = false
-        let read = Netlink.dump(Netlink.getRoute, deadline: deadline) { type, body in
+        let read = Netlink.strictDump(Netlink.getRoute, deadline: deadline, maxMessages: limit) { type, body in
             guard type == Netlink.newRoute else { return }
-            count += 1
-            guard count <= limit else { return }
             if body.count < 12 { malformed = true }
             if let route = Netlink.Route(body) {
                 if route.malformed { malformed = true }
                 routes.append(route)
             }
         }
-        guard read, count <= limit, !malformed, !routes.contains(where: KernelRoute.isMalformed) else { return nil }
-        return KernelRoute.linux(routes) { index in
+        guard read, !malformed, !routes.contains(where: KernelRoute.isMalformed) else { return nil }
+        return KernelRoute.linuxDetailed(routes) { index in
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             return if_indextoname(UInt32(bitPattern: index), &name) != nil ? String(cString: name) : nil
         }
     }
 
-    /// The routing rules of both families (rtnetlink); nil when the dump fails.
-    public static func readRules(deadline: Date? = nil) -> [Netlink.Rule]? {
+    /// The routing rules of both families (rtnetlink, `Netlink.strictDump`); nil when the dump fails, or a rule
+    /// message in it cannot be read whole (`Netlink.Rule.malformed`, a payload too short).
+    public static func readRules(deadline: TimeInterval = SessionRoutes.bootClock() + 2) -> [Netlink.Rule]? {
         var rules: [Netlink.Rule] = []
-        var count = 0
-        let read = Netlink.dump(Netlink.getRule, deadline: deadline) { type, body in
+        var malformed = false
+        let read = Netlink.strictDump(Netlink.getRule, deadline: deadline, maxMessages: maxRoutes) { type, body in
             guard type == Netlink.newRule else { return }
-            count += 1
-            if count <= maxRoutes, let rule = Netlink.Rule(body) { rules.append(rule) }
+            guard body.count >= 12 else { return malformed = true }
+            if let rule = Netlink.Rule(body) {
+                if rule.malformed { malformed = true }
+                rules.append(rule)
+            }
         }
-        return read && count <= maxRoutes ? rules : nil
+        return read && !malformed ? rules : nil
     }
 
     /// The links (rtnetlink), for their kinds; empty when they cannot be read.
     public static func links() -> [Netlink.Link] { readLinks() ?? [] }
 
     /// `links`; nil when the dump fails.
-    public static func readLinks(deadline: Date? = nil) -> [Netlink.Link]? {
+    public static func readLinks(deadline: TimeInterval = SessionRoutes.bootClock() + 2) -> [Netlink.Link]? {
         var links: [Netlink.Link] = []
-        var count = 0
-        let read = Netlink.dump(Netlink.getLink, deadline: deadline) { type, body in
-            guard type == Netlink.newLink else { return }
-            count += 1
-            if count <= maxRoutes, let link = Netlink.Link(body) { links.append(link) }
+        let read = Netlink.strictDump(Netlink.getLink, deadline: deadline, maxMessages: maxRoutes) { type, body in
+            if type == Netlink.newLink, let link = Netlink.Link(body) { links.append(link) }
         }
-        return read && count <= maxRoutes ? links : nil
+        return read ? links : nil
     }
 
     /// `interfaceStates` of this computer now.
-    public static func interfaceStates(deadline: Date? = nil) -> [String: InterfaceState]? {
+    public static func interfaceStates(deadline: TimeInterval = SessionRoutes.bootClock() + 2) -> [String: InterfaceState]? {
         interfaceStates(addresses: readInterfaceAddresses(), links: readLinks(deadline: deadline))
     }
 

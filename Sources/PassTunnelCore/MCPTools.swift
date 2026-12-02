@@ -586,7 +586,10 @@ enum Schema {
             "prefix_length": described(int, "32 or 128 for a host route, less for a network."),
             "gateway": described(string, "The router it goes through, on a network \(MCPWording.theMachine) is not on."),
             "interface": string,
-            "command": described(string, "The command that removes exactly it by hand, as root (the user runs it; never run it for them); absent when the routing table holds more than one route to that destination.")
+            "command": described(
+                string,
+                "The command that removes exactly it by hand, as root (the user runs it; never run it for them); absent when no command can name exactly that route (another route to that destination, or on Linux a routing table or rules no command can be sure of): then it is to be checked by hand."
+            )
         ]
         if profiles {
             properties["profiles"] = described(array(string), "The ids of the profiles whose server has that address; empty when none.")

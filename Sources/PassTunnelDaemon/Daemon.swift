@@ -116,7 +116,8 @@ public final class Daemon {
         restorer.importsRoutes = true
         // The network lock stays: a hook of an earlier instance's openconnect may still hold it.
         let previous = PreviousInstance.cleanUp(
-            runRoot: options.runRoot, keep: [
+            runRoot: options.runRoot,
+            keep: [
                 PT.daemonSocketName, Self.lockName, OpenConnectLock.fileName, SessionRoutes.ledgerDirName
             ],
             grace: options.stopGrace, restore: restorer)

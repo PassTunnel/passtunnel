@@ -153,7 +153,8 @@ extension ConnectionManagerTests {
         XCTAssertEqual(route["command"] as? String, ServerRouteTests.command)
 
         let text = try XCTUnwrap(m.failureDetails(p.id)).text(timeZone: TimeZone(identifier: "UTC")!)
-        XCTAssertTrue(text.contains("Result: \(ServerRouteTests.ThisMachine) could not reach out to the server (Can't assign requested address)"), text)
+        XCTAssertTrue(
+            text.contains("Result: \(ServerRouteTests.ThisMachine) could not reach out to the server (Can't assign requested address)"), text)
 
         let kinds = m.activity(p.id).map(\.kind)
         XCTAssertTrue(
@@ -201,11 +202,86 @@ extension ConnectionManagerTests {
         }
         helper.removeSessionRoutesReply = { _ in .failure("The request waited too long.") }
         let unanswered = await m.repairServerRoutes(try store.get(p.id))
-        XCTAssertEqual(unanswered, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "PassTunnel’s helper did not answer in time")])
+        XCTAssertEqual(unanswered, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: Self.turnedDown)])
         XCTAssertTrue(
             m.activity(p.id).map(\.kind).contains(
-                .serverRouteLeftBehind(
-                    address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "PassTunnel’s helper did not answer in time")))
+                .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: Self.turnedDown)))
+    }
+
+    static let turnedDown = "PassTunnel’s helper turned the request down"
+
+    /// Why the helper gave no answer is told apart: the time ran out, it could not be asked (not installed, another
+    /// version, a reply that could not be read), or it answered and turned the request down.
+    func testTheHelpersSilenceIsToldApart() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, _) = managerWithLeftRoute()
+        helper.removeSessionRoutesReply = { _ in .failure("The request waited too long.") }
+        let cases: [(Error?, String)] = [
+            (HelperClientError.timeout(1), "PassTunnel’s helper did not answer in time"),
+            (HelperClientError.versionMismatch(helper: 5, app: 6), "PassTunnel’s helper could not be asked"),
+            (HelperClientError.notInstalled, "PassTunnel’s helper could not be asked"),
+            (HelperClientError.badResponse, "PassTunnel’s helper could not be asked"),
+            (nil, Self.turnedDown)
+        ]
+        for (error, text) in cases {
+            helper.removeSessionRoutesError = error
+            let left = await m.repairServerRoutes(try store.get(p.id))
+            XCTAssertEqual(left, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: text)], "\(String(describing: error))")
+        }
+        XCTAssertEqual(routeRequests.count, cases.count, "one request each time")
+    }
+
+    /// The profile's last known address is one of its servers, whatever DNS says now: a route to it is reported.
+    func testTheLastKnownAddressCounts() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, _) = managerWithLeftRoute()
+        m.resolveServerName = { _, _ in [] }  // no name resolves here
+        let byName = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(byName, [])
+        let known = await m.repairServerRoutes(try store.get(p.id), knownAddress: "203.0.113.10")
+        XCTAssertEqual(known, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: Self.noRecord)])
+        let notAnAddress = await m.repairServerRoutes(try store.get(p.id), knownAddress: "vpn.example.com")
+        XCTAssertEqual(notAnAddress, [])
+    }
+
+    /// The numeric address the tool failed on decides, not what DNS said before the try: with no name resolving (the
+    /// remembered address tried), the route to that very address explains the failure, from the table as it is then.
+    func testTheFailedAddressIsMatchedWithoutDNS() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        helper.startLog = Self.localLog
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        let (m, _, _) = managerWithLeftRoute(timing: timing)
+        m.resolveServerName = { _, _ in [] }
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        let failure = try XCTUnwrap(m.failures[p.id])
+        XCTAssertTrue(failure.isLocal)
+        XCTAssertEqual(failure.serverRouteLeftBehind, ServerRouteLeftBehind(Self.leftRoute))
+        XCTAssertNotNil(failure.serverRouteLeftBehind?.command)
+    }
+
+    /// A route no command can name (Linux: rules besides the kernel's defaults, a multipath route elsewhere) still
+    /// explains the failure, without a command; one with another route to that address does not.
+    func testARouteWithoutACommandStillExplainsTheFailure() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        helper.startLog = Self.localLog
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        var noCommand = Self.leftRoute
+        noCommand.noCommand = true
+        let (m, _, table) = managerWithLeftRoute([noCommand], timing: timing)
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        let named = try XCTUnwrap(m.failures[p.id]?.serverRouteLeftBehind)
+        XCTAssertEqual(named.route, Self.leftRoute)
+        XCTAssertNil(named.command)
+        var competing = Self.leftRoute
+        competing.ambiguous = true
+        table.routes = [competing]
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        XCTAssertNil(m.failures[p.id]?.serverRouteLeftBehind, "another route leads there too")
+        XCTAssertTrue(m.failures[p.id]?.isLocal == true)
     }
 
     /// A reply that leaves routes out says nothing of those: a route it does not name is "not said", not "no record".
@@ -269,8 +345,12 @@ extension ConnectionManagerTests {
         XCTAssertTrue(m.state(p.id).isConnected)
         XCTAssertTrue(
             m.activity(p.id).map(\.kind).contains(
-                .serverRouteLeftBehind(
-                    address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "PassTunnel’s helper did not answer in time")))
+                .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: Self.turnedDown)))
+        // A helper that throws: the same, the try goes on.
+        helper.removeSessionRoutesError = HelperClientError.timeout(1)
+        try await m.disconnect(p.id)
+        try await m.connect(p.id)
+        XCTAssertTrue(m.state(p.id).isConnected)
         XCTAssertNil(m.failures[p.id])
     }
 
@@ -301,10 +381,13 @@ extension ConnectionManagerTests {
             m.activity(p.id).map(\.kind),
             [
                 .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
-                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded(token: "a1")
+                .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
             ])
-        // Said once in the activity, also by another process (a new manager reads the same activity): the next
-        // requests acknowledge that note; a newer one is said again.
+        // The note's token is beside the profile, never in the activity's JSON.
+        XCTAssertEqual(RoutesNotRecordedNote.read(p.id, store: store), "a1")
+        XCTAssertFalse(String(decoding: try ActivityLog.encoder().encode(XCTUnwrap(m.activity(p.id).last)), as: UTF8.self).contains("a1"))
+        // Said once in the activity, also by another process (a new manager reads the same note): the next requests
+        // acknowledge that note; a newer one is said again.
         reply(removing: [], notRecorded: "a1")
         table.routes = [network]
         let (other, _, otherTable) = managerWithLeftRoute([network])
@@ -312,11 +395,14 @@ extension ConnectionManagerTests {
         reply(removing: [], notRecorded: "b2")
         otherTable.routes = [network]
         _ = await other.repairServerRoutes(try store.get(p.id))
-        let acknowledgements = helper.requests.compactMap { if case .removeSessionRoutes(_, _, let ack) = $0 { return ack ?? "-" } else { return nil } }
+        let acknowledgements = helper.requests.compactMap {
+            if case .removeSessionRoutes(_, _, let ack) = $0 { return ack ?? "-" } else { return nil }
+        }
         XCTAssertEqual(acknowledgements, ["-", "a1", "a1"])
         XCTAssertEqual(
             m.activity(p.id).filter { if case .routesNotRecorded = $0.kind { return true } else { return false } }.map(\.kind),
-            [.routesNotRecorded(token: "a1"), .routesNotRecorded(token: "b2")])
+            [.routesNotRecorded, .routesNotRecorded])
+        XCTAssertEqual(RoutesNotRecordedNote.read(p.id, store: store), "b2")
     }
 
     /// One budget from before the table is read: the helper gets what is left, and each lookup at most what is left then;
@@ -367,7 +453,11 @@ extension ConnectionManagerTests {
         XCTAssertEqual(helper.requests.count, before)
         let many = (0..<40).map { "host\($0).example.com" }
         let all = LookupLog()
-        _ = await ServerHosts.matching([Self.leftRoute], hosts: many, resolve: { name, _ in all.append(name); return [] })
+        _ = await ServerHosts.matching(
+            [Self.leftRoute], hosts: many,
+            resolve: { name, _ in
+                all.append(name); return []
+            })
         XCTAssertEqual(all.names.count, ServerHosts.maxServerHosts)
     }
 
@@ -409,6 +499,15 @@ extension ConnectionManagerTests {
         m.leftBehindRoutes = { _ in nil }
         let unreadable = await service.diagnose()
         XCTAssertNil(unreadable.routesLeftBehind)
+        // A route no command can name (Linux's table-wide gate): reported, without a command.
+        var noCommand = Self.leftRoute
+        noCommand.noCommand = true
+        m.leftBehindRoutes = { _ in [noCommand] }
+        let gatedReport = await service.diagnose()
+        let gated = try XCTUnwrap(try AutomationJSON.object(gatedReport) as? [String: Any])
+        let gatedRoutes = try XCTUnwrap(gated["routes_left_behind"] as? [[String: Any]])
+        XCTAssertEqual(gatedRoutes.map { $0["address"] as? String }, ["203.0.113.10"])
+        XCTAssertNil(gatedRoutes.first?["command"])
     }
 
     /// No manager of the tests ever falls back to the real helper's run directory for a management socket.

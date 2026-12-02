@@ -383,7 +383,8 @@ public struct HelperCore {
             #else
             let dnsPath = try stageDNSScript(in: runDir)
             let hookPath = try dnsPath.map { _ in try writeDNSHook(in: runDir) }
-            let routeUp = try dnsPath.map { _ in try writeRouteHook(in: runDir) }
+            // Best effort: without the route hook the session runs as it would, and records nothing.
+            let routeUp = dnsPath.flatMap { _ in try? writeRouteHook(in: runDir) }
             #endif
             let args = Self.openVPNArguments(
                 configPath: configPath, mgmtSocket: socketPath, clientUser: clientUser,

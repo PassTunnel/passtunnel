@@ -477,8 +477,9 @@ public struct DiagnoseReport: Codable, Equatable {
     /// Routes through a router of a network the computer is no longer on (`ServerRouteLeftBehind`: host routes, with the
     /// profiles whose server has that address, and routes to networks; each with the command that removes it), empty
     /// when there is none; nil when the routing table cannot be read. A host route to a server makes every connection to
-    /// it fail on the computer itself; a network's sends that network nowhere. PassTunnel has the helper remove those it
-    /// can tie to a profile (#325) before that profile's next try.
+    /// it fail on the computer itself; a network's sends that network nowhere. On macOS the helper removes, before a try of
+    /// any of the user's profiles, those its own records hold (routes it saw a PassTunnel session add) while they lead
+    /// nowhere; any other is only reported. On Linux PassTunnel removes none (#325).
     public var routesLeftBehind: [ServerRouteLeftBehind]?
 }
 

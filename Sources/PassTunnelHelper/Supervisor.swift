@@ -20,10 +20,6 @@ final class Supervisor {
         /// Our copy of the tool's log descriptor, for `HelperCore.capLog` (nil for adopted tools).
         let logFD: Int32?
         var source: DispatchSourceProcess?
-        /// OpenVPN: the session directory's change events, until its routes are captured (`watchRoutes`).
-        var routeWatch: DirectoryWatch?
-        /// When the change event showed `routes.env`, on `SessionRoutes.bootClock`.
-        var envSeen: TimeInterval?
         var waiters: [() -> Void] = []
 
         var key: Key { Key(uid: ownerUID, profileID: profileID) }
@@ -52,6 +48,8 @@ final class Supervisor {
     private var pendingRestores: Set<Key> = []
     /// OpenVPN sessions' DNS once their tool has ended (`OpenVPNDNSKeeper`): settled, retried, carried over a start.
     private let dns: OpenVPNDNSKeeper
+    /// The routes OpenVPN sessions add through the original gateway (#325): snapshot, watch, capture, import, repair.
+    private var routes: SessionRouteObserver!
     /// The longest an event (a session's end, a start, a retry) waits on this queue for OpenVPN's script lock, once
     /// for all the sessions it checks (`OpenVPNDNSKeeper.LockRound`). The script holds it for one run of a few
     /// hundred milliseconds; when it stays taken, the checks wait for the next event (`lockBusy`), never a start.
@@ -73,6 +71,9 @@ final class Supervisor {
             lock: { ScriptLock.acquire(wait: Self.scriptLockWait) },
             appendToLog: { key, owner, line in core.appendToLog(line, owner: owner, profileID: key.profileID, uid: key.uid) },
             report: { dnsLog.notice("\($0, privacy: .public)") })
+        let routeLog = Logger(subsystem: PT.helperLabel, category: "routes")
+        routes = SessionRouteObserver(
+            runRoot: core.runRoot, queue: queue, environment: .mac(queue: queue) { routeLog.notice("\($0, privacy: .public)") })
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + Self.logCheckInterval, repeating: Self.logCheckInterval)
         timer.setEventHandler { [weak self] in self?.capLogs() }
@@ -119,7 +120,11 @@ final class Supervisor {
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
             case .removeSessionRoutes(let id, let timeout, let acknowledged):
-                self.removeSessionRoutes(profileID: id, uid: uid, received: received, timeout: timeout, acknowledged: acknowledged, reply: reply)
+                // A profile whose session runs or starts is left alone, whatever its routes look like now.
+                let running = Set(self.jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
+                reply(
+                    self.routes.repair(
+                        uid: uid, profileID: id, running: running, received: received, timeout: timeout, acknowledged: acknowledged))
             case .status:
                 reply(
                     .success(
@@ -219,6 +224,8 @@ final class Supervisor {
             defer { if let output { close(output.write) } }
             // `state` is written before the tool runs, so openconnect's hook always finds it (`VPNHook.session`).
             let pid: pid_t
+            let session = SessionRouteObserver.Session(uid: uid, profileID: profileID)
+            var launched: pid_t?
             do {
                 pid = try Spawner.spawnVerified(
                     executable: executable, arguments: plan.arguments,
@@ -227,10 +234,15 @@ final class Supervisor {
                     verifier: verifier,
                     beforeResume: { pid in
                         try self.writeState(plan: plan, pid: pid, executable: executable, launching: true)
-                        // The table right before the checked tool runs: what its session adds is told from it (`SessionRoutes`).
-                        if observesRoutes { Self.snapshotRoutes(runDir: plan.runDir, launch: pid) }
+                        // The table right before the checked tool runs, and the watch for its route-up hook armed before
+                        // it runs (`SessionRouteObserver`); best effort: nothing of it can fail or hold up the start.
+                        if observesRoutes {
+                            launched = pid
+                            self.routes.launching(session, runDir: plan.runDir, pid: pid)
+                        }
                     })
             } catch {
+                if let launched { routes.abandoned(session, pid: launched) }
                 if let output { close(output.read) }
                 throw error
             }
@@ -250,7 +262,7 @@ final class Supervisor {
                 runDir: plan.runDir, isChild: true, sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket,
                 logFD: logCopy >= 0 ? logCopy : nil)
             track(job)
-            if observesRoutes { watchRoutes(job.key, pid: pid) }
+            if observesRoutes { routes.started(session, pid: pid, outputFD: job.logFD) }
             if plan.mgmtSocket != nil { restrictSocketWhenReady(job.key, pid: pid, attempt: 0) }
             if plan.tool == .openconnect { superviseOpenConnect(job.key, pid: pid, since: Date()) }
             log.info("started \(plan.tool.rawValue, privacy: .public) for \(profileID, privacy: .public), uid \(uid), pid \(pid)")
@@ -346,97 +358,7 @@ final class Supervisor {
         terminate(job)
     }
 
-    // MARK: - Routes a session left (#325)
-
-    /// Watches `key`'s session directory for the route-up hook's `routes.env` (a change event, on this queue) as long as
-    /// the job runs, however late the hook comes, and captures the routes the launch added once it is there
-    /// (`SessionRoutes.observe`), within `captureWindow` of the event: when the table cannot be read, again every 0.5 s
-    /// within that window. The watch ends with the capture, or with the job.
-    private func watchRoutes(_ key: Key, pid: pid_t) {
-        guard let job = jobs[key], job.pid == pid else { return }
-        jobs[key]?.routeWatch = DirectoryWatch(path: job.runDir, queue: queue) { [weak self] in self?.routesChanged(key, pid: pid) }
-    }
-
-    private func routesChanged(_ key: Key, pid: pid_t) {
-        guard let job = jobs[key], job.pid == pid, job.routeWatch != nil else { return }
-        guard SessionRoutes.readBefore(runDir: job.runDir) != nil else { return stopWatchingRoutes(key) }  // no snapshot: nothing ever
-        guard SessionRoutes.hasEnv(runDir: job.runDir) else { return }
-        let seen = job.envSeen ?? SessionRoutes.bootClock()
-        jobs[key]?.envSeen = seen
-        let observation = SessionRoutes.observe(
-            runDir: job.runDir, uid: key.uid, profileID: key.profileID, runRoot: core.runRoot, system: MacOpenConnectSystem(), launch: pid,
-            envSeen: seen)
-        if report(observation, key: key, outputFD: job.logFD) { return stopWatchingRoutes(key) }
-        // The table could not be read: again shortly, while the window lasts (then the capture is empty).
-        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.routesChanged(key, pid: pid) }
-    }
-
-    private func stopWatchingRoutes(_ key: Key) {
-        jobs[key]?.routeWatch?.cancel()
-        jobs[key]?.routeWatch = nil
-    }
-
-    /// At a session's end, an adoption or a restart: only what the launch's capture fixed goes into the record
-    /// (`SessionRoutes.importCaptured`); nothing is captured or removed here.
-    private func importRoutes(_ key: Key, runDir: String, launch: pid_t?, outputFD: Int32?) {
-        report(
-            SessionRoutes.importCaptured(runDir: runDir, uid: key.uid, profileID: key.profileID, runRoot: core.runRoot, launch: launch),
-            key: key, outputFD: outputFD)
-    }
-
-    /// Says what was recorded; false while there is nothing to tell yet.
-    @discardableResult
-    private func report(_ observation: SessionRoutes.Observation, key: Key, outputFD: Int32?) -> Bool {
-        guard case .recorded(let routes, let refused) = observation else { return observation == .impossible }
-        for route in routes {
-            log.notice("recorded \(route.description, privacy: .public), added by \(key.profileID, privacy: .public) of uid \(key.uid)")
-        }
-        if !refused.isEmpty {
-            log.error("\(refused.count) routes of \(key.profileID, privacy: .public) of uid \(key.uid) not recorded: the records are full")
-            Self.writeLine(
-                "PassTunnel helper: \(refused.count) routes this session added are not recorded (the records are full), so they are never removed automatically",
-                to: outputFD)
-        }
-        return true
-    }
-
-    /// Before a try of `profileID`: removes the routes of `uid`'s records that lead nowhere now
-    /// (`HelperCore.repairRecordedRoutes`), on this queue, as session starts and ends are, all within `timeout` of the
-    /// request's arrival (at most `HelperRequest.maxRouteRepairTimeout`: never longer than its client waits). A request
-    /// whose time is up is answered without doing anything.
-    private func removeSessionRoutes(
-        profileID: String, uid: uid_t, received: TimeInterval, timeout: TimeInterval, acknowledged: String?,
-        reply: @escaping (HelperResponse) -> Void
-    ) {
-        dispatchPrecondition(condition: .onQueue(queue))
-        guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
-        let deadline = received + min(timeout, HelperRequest.maxRouteRepairTimeout)
-        guard deadline - SessionRoutes.bootClock() > 0.2 else { return reply(.failure("The request waited too long.")) }
-        if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
-        // A profile whose session runs or starts is left alone, whatever its routes look like now.
-        let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
-        let outcome = core.repairRecordedRoutes(
-            uid: uid, first: profileID, running: running, system: MacOpenConnectSystem(), deadline: deadline)
-        for (profile, route) in outcome.removed {
-            log.notice("removed \(route.description, privacy: .public), added by \(profile, privacy: .public) of uid \(uid): it led nowhere")
-        }
-        if outcome.recordFailed { log.error("a route record of uid \(uid) could not be rewritten; the old one stays") }
-        reply(HelperCore.repairResponse(outcome, notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid)))
-    }
-
-    /// Writes the default gateways and the routes through a gateway the table holds now into a session directory
-    /// (`SessionRoutes.writeBefore`); nothing when the table cannot be read whole (then no route is ever taken for the
-    /// session's).
-    static func snapshotRoutes(runDir: String, launch: pid_t) {
-        SessionRoutes.writeBefore(MacOpenConnectSystem().routes(limit: SessionRoutes.maxBeforeRoutes), runDir: runDir, launch: launch)
-    }
-
-    /// One line of a session's log (none without one). Not "PassTunnel: ", which `VPNLog.isFatal` reads as a failed start.
-    private static func writeLine(_ line: String, to fd: Int32?) {
-        guard let fd else { return }
-        let text = line + "\n"
-        _ = text.withCString { write(fd, $0, strlen($0)) }
-    }
+    private func routeSession(_ key: Key) -> SessionRouteObserver.Session { .init(uid: key.uid, profileID: key.profileID) }
 
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. An openconnect session is
     /// marked as stopping first: a hook running now applies no further change (`OpenConnectMarks`).
@@ -465,9 +387,7 @@ final class Supervisor {
         }
         _ = group.wait(timeout: .now() + Self.stopGrace + 1.5)
         queue.sync {
-            var gone: [Job] = []
             for job in jobs.values {
-                job.routeWatch?.cancel()
                 kill(-job.pid, SIGKILL)
                 kill(job.pid, SIGKILL)
                 // Nothing is restored while the tool or its group (a dns-down of its script) may still run: then
@@ -476,15 +396,12 @@ final class Supervisor {
                     log.error("pid \(job.pid) of \(job.profileID, privacy: .public) is not gone; leaving its clean-up to the next helper")
                     continue
                 }
-                gone.append(job)
-            }
-            for job in gone {
                 restoreDNS(runDir: job.runDir, profileID: job.profileID, uid: job.ownerUID, outputFD: job.logFD)
                 // Left for the next helper when it fails (`adoptOrphans`).
                 let live = liveRunDirs(except: job.key)
                 let settled = dns.settle(job.key, runDir: job.runDir, live: live, sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
                 let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-                importRoutes(job.key, runDir: job.runDir, launch: job.pid, outputFD: job.logFD)
+                routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid, outputFD: job.logFD)
                 OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
             }
         }
@@ -523,7 +440,6 @@ final class Supervisor {
 
     private func finish(_ job: Job, status: Int32) {
         job.source?.cancel()
-        job.routeWatch?.cancel()
         jobs[job.key] = nil
         kill(-job.pid, SIGTERM)  // leftovers in the group (pppd)
         restoreDNS(runDir: job.runDir, profileID: job.profileID, uid: job.ownerUID, outputFD: job.logFD)
@@ -531,7 +447,7 @@ final class Supervisor {
         let settled = dns.settle(
             job.key, runDir: job.runDir, live: liveRunDirs(), sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
         let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-        importRoutes(job.key, runDir: job.runDir, launch: job.pid, outputFD: job.logFD)
+        routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid, outputFD: job.logFD)
         if let fd = job.logFD { close(fd) }
         // The configuration, auth file and socket go; while the DNS is not back, its records stay.
         OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
@@ -785,8 +701,8 @@ final class Supervisor {
                         // A tool that ended while no helper ran: undo what its DNS hook left first.
                         if let decision, decision != .adopt, let dir = try? core.openRunDir(profileID: id, uid: uid) {
                             restoreDNS(runDir: dir.path, profileID: id, uid: uid, outputFD: nil)
-                            // What its session added and had not been recorded yet (a tool killed right after its hook ran).
-                            importRoutes(Key(uid: uid, profileID: id), runDir: dir.path, launch: state?.pid, outputFD: nil)
+                            // What its session's capture fixed and had not been recorded yet (a tool killed right after it).
+                            routes.adopted(.init(uid: uid, profileID: id), runDir: dir.path, pid: state?.pid)
                         }
                         // openconnect's network, also of a session a previous helper could not restore.
                         if HelperCore.isValidProfileID(id), Self.isRealDirectory(path + "/" + id),
@@ -814,7 +730,7 @@ final class Supervisor {
                             profileID: id, ownerUID: uid, pid: state.pid, executable: state.executable,
                             runDir: dir.path, isChild: false, sessionDir: dir, mgmtSocket: socket, logFD: nil))
                     // Adoption is import-only: what the launch's capture fixed; no capture is started here.
-                    importRoutes(Key(uid: uid, profileID: id), runDir: dir.path, launch: state.pid, outputFD: nil)
+                    routes.adopted(.init(uid: uid, profileID: id), runDir: dir.path, pid: state.pid)
                     if Self.isOpenConnect(state.executable) {
                         superviseOpenConnect(Key(uid: uid, profileID: id), pid: state.pid, since: Date())
                     }

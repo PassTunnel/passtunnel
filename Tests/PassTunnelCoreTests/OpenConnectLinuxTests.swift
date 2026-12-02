@@ -339,7 +339,52 @@ final class OpenConnectLinuxTests: XCTestCase {
         let parsed = try XCTUnwrap(Netlink.Route(ArraySlice(object)))
         XCTAssertEqual(parsed.nexthopID, 7)
         XCTAssertFalse(parsed.malformed)
-        XCTAssertEqual(KernelRoute.linux([parsed]) { _ in nil }.first?.opaque, true)
+        XCTAssertEqual(KernelRoute.linuxDetailed([parsed]) { _ in nil }.first?.opaque, true)
+        XCTAssertEqual(KernelRoute.linux([parsed]) { _ in nil }.first?.opaque, false, "openconnect's view is as it was")
+    }
+
+    /// #325's view of the same dump (`KernelRoute.linuxDetailed`): each entry with its metric, and marked when its route
+    /// came with RTA_MULTIPATH, even with one hop, or with a nexthop object, even with hops; a TOS route counts as
+    /// source-specific. openconnect's view (`linux`) is unchanged by any of it.
+    func testTheDetailedViewForSessionRoutes() throws {
+        let names: [Int32: String] = [2: "eth0", 3: "wlan0"]
+        let two = try XCTUnwrap(route([203, 0, 113, 0], 24, hops: [(2, [192, 168, 1, 1]), (3, [198, 51, 100, 1])]))
+        let one = try XCTUnwrap(route([198, 18, 0, 0], 15, hops: [(2, [192, 168, 1, 1])]))
+        XCTAssertTrue(one.hasMultipath)
+        let plain = try XCTUnwrap(route([], 0, oif: 2, gateway: [192, 168, 1, 1], priority: 100))
+        XCTAssertFalse(plain.hasMultipath)
+        // TOS 0x10 on 10.9.0.0/16.
+        var tos = try XCTUnwrap(route([10, 9, 0, 0], 16, oif: 2, gateway: [192, 168, 1, 1]))
+        tos.tos = 0x10
+        // A nexthop object the kernel also expanded into the route (RTA_NH_ID with RTA_OIF and RTA_GATEWAY).
+        var object = try XCTUnwrap(route([10, 8, 0, 0], 16, oif: 2, gateway: [192, 168, 1, 1]))
+        object.nexthopID = 7
+        let detailed = KernelRoute.linuxDetailed([two, one, plain, tos, object]) { names[$0] }
+        XCTAssertEqual(detailed.map(\.multipath), [true, true, true, false, false, false])
+        XCTAssertEqual(detailed.map(\.metric), [0, 0, 0, 0, 0, 100])
+        XCTAssertEqual(detailed.map(\.sourceSpecific), [false, false, false, true, false, false])
+        XCTAssertEqual(detailed.map(\.opaque), [false, false, false, false, true, false])
+        let legacy = KernelRoute.linux([two, one, plain, tos, object]) { names[$0] }
+        XCTAssertEqual(legacy.map(\.sourceSpecific), [false, false, false, false, false, false], "a TOS route stays as it was for openconnect")
+        XCTAssertFalse(legacy.contains { $0.multipath || $0.opaque || $0.metric != nil })
+    }
+
+    /// A fixed-size attribute of another size marks the route malformed (#325's reading then fails) and is read as it
+    /// always was otherwise; a rule's broken attribute marks the rule.
+    func testWrongSizedAttributes() throws {
+        let header: [UInt8] = [2, 16, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        let short = try XCTUnwrap(Netlink.Route(ArraySlice(header + attribute(1, [10, 1, 0, 0]) + attribute(6, [100, 0]))))
+        XCTAssertTrue(short.malformed)
+        XCTAssertEqual(short.priority, 0)
+        let long = try XCTUnwrap(Netlink.Route(ArraySlice(header + attribute(1, [10, 1, 0, 0]) + attribute(4, le32(2) + [0, 0, 0, 0]))))
+        XCTAssertTrue(long.malformed)
+        XCTAssertEqual(long.interfaces, [2], "RTA_OIF is read as before")
+        let ruleHeader: [UInt8] = [2, 0, 0, 0, 254, 0, 0, 1, 0, 0, 0, 0]
+        XCTAssertEqual(Netlink.Rule(ArraySlice(ruleHeader + attribute(6, le32(32766))))?.malformed, false)
+        XCTAssertEqual(Netlink.Rule(ArraySlice(ruleHeader + attribute(6, [1, 2])))?.malformed, true)
+        XCTAssertEqual(Netlink.Rule(ArraySlice(ruleHeader + le16(40) + le16(6) + le32(1)))?.malformed, true)
+        let rule = try XCTUnwrap(Netlink.Rule(ArraySlice(ruleHeader + attribute(6, [1, 2]))))
+        XCTAssertFalse(LinuxNetwork.rulesArePlain([rule]))
     }
 
     func testRoutesFromRtnetlink() throws {
@@ -364,20 +409,15 @@ final class OpenConnectLinuxTests: XCTestCase {
         XCTAssertEqual(
             routes,
             [
-                // Metric 0 first, in the kernel's order; then 100, 600, 1024. Each with its metric; the next hops of
-                // one multipath route marked as such.
-                with(KernelRoute(network: IPNetwork("10.0.0.0/8")!, interface: "tun0"), metric: 0),
-                with(KernelRoute(network: IPNetwork("0.0.0.0/1")!, interface: "", reject: true), metric: 0),
-                with(KernelRoute(network: IPNetwork("8000::/1")!, interface: "lo", reject: true), metric: 0),
-                with(
-                    KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"), metric: 0,
-                    multipath: true),
-                with(
-                    KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"), metric: 0,
-                    multipath: true),
-                with(KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"), metric: 100),
-                with(KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"), metric: 600),
-                with(KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "wlan0"), metric: 1024)
+                // Metric 0 first, in the kernel's order; then 100, 600, 1024.
+                KernelRoute(network: IPNetwork("10.0.0.0/8")!, interface: "tun0"),
+                KernelRoute(network: IPNetwork("0.0.0.0/1")!, interface: "", reject: true),
+                KernelRoute(network: IPNetwork("8000::/1")!, interface: "lo", reject: true),
+                KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"),
+                KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"),
+                KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"),
+                KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"),
+                KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "wlan0")
             ])
         // The default gateway is the preferred one (the lower metric), as the kernel uses it.
         let underlay = OpenConnectPlan.Underlay(routes: routes, attached: [], tunnel: "tun0")
