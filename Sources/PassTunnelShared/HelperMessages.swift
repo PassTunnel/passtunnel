@@ -226,7 +226,7 @@ public struct OpenConnectStart: Codable, Equatable, CustomStringConvertible, Cus
 }
 
 /// Request sent to the helper. Encoded as a flat JSON object with a `type` discriminator and the
-/// sender's protocol version, e.g. `{"profile_id":"acme","protocol_version":5,"type":"stop"}`.
+/// sender's protocol version, e.g. `{"profile_id":"acme","protocol_version":6,"type":"stop"}`.
 /// Use `jsonData()` / `init(jsonData:)` so both sides agree on the encoder settings; the helper
 /// decodes through `HelperCore.decodeRequest`, which also enforces size and version.
 public enum HelperRequest: Codable, Equatable {
