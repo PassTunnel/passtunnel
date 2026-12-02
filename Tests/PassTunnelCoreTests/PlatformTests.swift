@@ -192,7 +192,7 @@ final class SecretStoreTests: CoreTestCase {
         XCTAssertNil(Preferences.load().secretStoreUsed, "nothing was saved, nothing recorded")
 
         let noDaemon = UnixSocketHelperClient(socketPath: "/nonexistent/passtunnel/daemon.sock", expectedBuild: nil)
-        let manager = ConnectionManager(store: store, helper: noDaemon, routes: { [] })
+        let manager = ConnectionManager(store: store, helper: noDaemon, routes: { [] }).withoutTheMachinesRoutes()
         let automation = AutomationService(store: store, manager: manager)
         let report = await automation.diagnose()
         XCTAssertNotNil(report.network?.online, "the routes and links were read")

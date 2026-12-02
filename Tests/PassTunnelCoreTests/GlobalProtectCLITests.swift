@@ -33,7 +33,7 @@ final class GlobalProtectCLITests: CoreTestCase {
         let manager = ConnectionManager(
             store: store, helper: helper, clock: FakeClock(Date(timeIntervalSince1970: 1_700_000_000)),
             healthProbe: { _ in (false, 0) }, preferences: { Preferences() }, routes: { [] },
-            authenticator: FakeAuthenticator())
+            authenticator: FakeAuthenticator()).withoutTheMachinesRoutes()
         manager.systemVersion = macOS
         return CLIRunner(options: CLIOptions(), macOS: macOS, manager: manager, announceChanges: { [unowned self] in changesAnnounced += 1 })
     }

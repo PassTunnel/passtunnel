@@ -84,7 +84,7 @@ final class OcservSignInTests: XCTestCase {
     func makeManager(caFile: String? = nil) -> ConnectionManager {
         let m = ConnectionManager(
             store: store, helper: helper, clock: SystemClock(), healthProbe: { _ in (true, 1) }, preferences: { Preferences() },
-            routes: { [] }, timing: .init(), authenticator: FakeAuthenticator())
+            routes: { [] }, timing: .init(), authenticator: FakeAuthenticator()).withoutTheMachinesRoutes()
         m.serverClock = FakeServerClock()
         m.openConnectPath = nil
         let tool = server.tool
