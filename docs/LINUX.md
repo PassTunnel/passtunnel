@@ -63,7 +63,7 @@ One request per connection, one JSON object per line, at most 64 KiB:
   reply) is the build number a release build compiles in (`DaemonBuild`, see Distribution);
   development builds have none and leave both out.
 - `{"op":"perform","request":<HelperRequest>}` → `<HelperResponse>`. Request decoding is
-  `HelperCore.decodeRequest`, unchanged, and so are the request types and `PT.helperProtocolVersion`
+  `HelperCore.decodeRequest`, the Mac's, and so are the request types and `PT.helperProtocolVersion`, now 6
   (`startOpenConnect` since #187, below, with protocol 5's `protocol`, whose `gp` the daemon runs since #234:
   [Palo Alto GlobalProtect](#palo-alto-globalprotect); the `status` reply's `tunnels` for the caller's own Cisco
   AnyConnect and GlobalProtect sessions). Protocol 6's `remove_session_routes` (#325; ARCHITECTURE.md, "A server's
@@ -74,11 +74,13 @@ One request per connection, one JSON object per line, at most 64 KiB:
   <network>/<length> via <gateway> dev <interface> metric <metric>` (`-6` for IPv6, `metric …` only when the route has
   one) only when that command names exactly one route. The gate, taken over the whole dump before the main table is
   picked out: no command when another route of its destination competes; when any route of any table came with several
-  next hops (`RTA_MULTIPATH`, also with one), a nexthop object (`RTA_NH_ID`), a forwarding attribute the reader does not
-  model (`RTA_IIF`, `RTA_VIA`, `RTA_NEWDST`, `RTA_ENCAP_TYPE`, `RTA_ENCAP`, also in a next hop), a TOS or a source
-  selector; or when the routing rules are not exactly the kernel's defaults or cannot be read whole. Then the route is to
+  next hops (`RTA_MULTIPATH`, also with one), a nexthop object (`RTA_NH_ID`), a TOS or a source selector, or any
+  attribute a plain unicast route does not have (allowed: `RTA_DST`, `RTA_OIF`, `RTA_GATEWAY`, `RTA_PRIORITY`,
+  `RTA_TABLE`, `RTA_PREFSRC` and the IPv6 metadata `RTA_CACHEINFO`, `RTA_PREF`, `RTA_EXPIRES`; a next hop only with
+  `RTA_GATEWAY`); or when the routing rules are not exactly the kernel's defaults or cannot be read whole. Then the route is to
   be checked by hand (a failure still names it). This reading (`LinuxNetwork.kernelRoutesAndGate`) is none at all when
-  the kernel marks the dump interrupted, a datagram is cut short, the dump ends without a successful `NLMSG_DONE`, an
+  the kernel marks the dump interrupted, a datagram is cut short, the dump ends without a whole, zero-status
+  `NLMSG_DONE`, an
   attribute or next hop is broken, a fixed-size attribute (`RTA_OIF`, `RTA_PRIORITY`, `RTA_TABLE`, `RTA_NH_ID`, a rule's
   32-bit ones) has another size, an address of any table has the wrong size, or the reader's cap or deadline is reached.
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).

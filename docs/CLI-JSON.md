@@ -485,11 +485,12 @@ these are settings nothing shows it set, so it leaves them, and restarting the M
 a route whose state cannot be read is not listed), host routes and networks alike, each `{"address": "203.0.113.10",
 "prefix_length": 32, "gateway": "192.168.1.1", "interface": "en0", "command": "sudo /sbin/route -n delete -inet -net
 203.0.113.10 -netmask 255.255.255.255 192.168.1.1", "profiles": ["acme"]}` (`command`: what removes exactly that entry by
-hand, every selector named: on the Mac its own key, a network entry by its mask and only a host entry by `-host`, and
-the gateway; on Linux `sudo ip -4 route del … via … dev …` (`-6` for IPv6) and `metric …` when the route has one; left
+hand: on the Mac its own key, a network entry by its mask and only a host entry by `-host`, and the gateway, which the
+Mac's `route delete` does not choose by (it removes the route to that destination whichever router it names: disconnect a
+VPN to it first, the sentence says); on Linux `sudo ip -4 route del … via … dev …` (`-6` for IPv6) and `metric …` when the route has one; left
 out when no command would name exactly one route: the table holds more than one route to that destination, or on Linux
-a route of any table has several next hops, a TOS or source selector, a nexthop object or a forwarding attribute
-PassTunnel does not read (such as `RTA_VIA`), or the routing rules are not the kernel's defaults or cannot be read whole,
+a route of any table has several next hops, a TOS or source selector, a nexthop object or any attribute a plain unicast
+route does not have (such as `RTA_VIA` or `RTA_MARK`), or the routing rules are not the kernel's defaults or cannot be read whole,
 and then the sentence says to check it by hand;
 `profiles`: for a host route, the profiles whose server has that address, by the address or what the name resolves to
 now, the names looked up only when there is such a route; empty for a network); empty when there are none, left out

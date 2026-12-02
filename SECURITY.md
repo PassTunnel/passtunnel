@@ -244,7 +244,7 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   carries its snapshot's identifier, from files it opened before anything could clean them up,
   and never makes one, so a route that appears later is never the launch's. A route you set by
   hand before the session (for an office network, say) is never recorded. Records live in a
-  root-only directory (`/var/run/passtunnel/routes`; root-owned, 0700/0600, emptied at every
+  root-only directory (`/var/run/passtunnel/.routes`; root-owned, 0700/0600, emptied at every
   system start), one per user and profile ID, two IDs sharing one only where the volume makes
   them one file (`ACME` and `acme` on one that ignores case), at most 256 routes per profile and
   64 profiles per user; a full record takes no new route, evicts nothing, and says so until the
@@ -265,19 +265,25 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   the delete the interfaces and then the table are read once more, the table last, and the delete
   happens only when that reading agrees with the first. Anything that cannot be read, or a link
   that is down or still getting its address, counts as "may still work". The delete names the
-  entry's own key (by mask or as a host entry) and the gateway, and the table is read again after
-  it. A route that was replaced is not the recorded one: it is left alone and the record goes.
-  The work runs serialized with starting and stopping sessions; a request whose time is up does
-  nothing. A record that cannot be rewritten keeps its old content.
+  entry's own key (by mask or as a host entry) and the gateway, but on the Mac the gateway does
+  not restrict it: `route delete` removes the entry of that destination and mask whatever router
+  it names (seen on a real Mac). Every protection is therefore the reading right before it, never
+  the command; the table is read again after it. A route that was replaced (a live one through
+  the current router) is not the recorded one: it is left alone and the record goes. Only a
+  route to that destination that appears in the milliseconds between that last reading and the
+  delete would be removed with it. The last step runs serialized with starting and stopping
+  sessions, for at most a second, and nothing is spawned once the request's time is up. A
+  record that cannot be rewritten keeps its old content.
 - **What is never removed.** On Linux, any route. On the Mac, a route no record covers (one an
   older PassTunnel or another program left, an openfortivpn route), and any route that may still
   work. Such a route is only reported, by the failure that follows (OpenVPN only: when the table,
   read again then, still holds that very route, which the reading before the try had too, alone
   and dead, and the connection to that very address failed on your computer) and by `diagnose`,
-  with the command that removes exactly it, or no command when no command would name exactly one
-  route (on Linux also when routing rules other than the defaults, or a multipath, TOS,
-  nexthop-object or otherwise unread forwarding route in any table, make that unclear: then check
-  it by hand). One window
+  with the command that removes it, or no command when no command would name exactly one route
+  (another route to that destination; on Linux also routing rules other than the defaults, or a
+  route in any table with anything but a plain route's attributes: then check it by hand). On the
+  Mac that command removes the route to that destination whichever router it names, so its text
+  tells you to disconnect a VPN to it first when one is connected or connecting. One window
   remains: another program that adds exactly a route OpenVPN declares in the seconds between the
   snapshot and OpenVPN's own add would have that route taken for the session's, since OpenVPN does
   not tell root whether its add succeeded; on the Mac it would still be removed only once it leads
