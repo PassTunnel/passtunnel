@@ -19,7 +19,8 @@ enum MCPWording {
     static let instructionsProtected = "A protected profile cannot be connected on Linux yet: connect refuses it with auth_unavailable."
     static let timeout = "How long to wait for the connection."
     static let timeServer = "the NTP server this computer is set up with"
-    static let diagnoseTools = ""
+    static let diagnoseTools =
+        "; also host routes to a VPN server that an earlier session left behind through a router of a network this computer is no longer on (every connection to that server then fails on this computer itself)"
     static let anyConnectPlatform =
         "Cisco AnyConnect needs the distribution's openconnect 9.01 or later, Palo Alto GlobalProtect 9.11 or later: when it is missing or older, connect is refused with config_invalid before the one-time code is used."
     static let instructionsAnyConnect =
@@ -35,7 +36,7 @@ enum MCPWording {
     static let timeout = "How long to wait for the connection (after the Touch ID confirmation)."
     static let timeServer = "Apple's time server (time.apple.com)"
     static let diagnoseTools =
-        "; also whether each VPN tool bundled with the app starts on this macOS version (run with --version; nothing is contacted), and whether a VPN's DNS servers are still set on a network service with no VPN session to undo them (no name resolves then)"
+        "; also whether each VPN tool bundled with the app starts on this macOS version (run with --version; nothing is contacted), whether a VPN's DNS servers are still set on a network service with no VPN session to undo them (no name resolves then), and host routes to a VPN server that an earlier session left behind through a router of a network this Mac is no longer on (every connection to that server then fails on this Mac itself)"
     static let anyConnectPlatform =
         "Cisco AnyConnect and Palo Alto GlobalProtect need macOS 15.4 or later: on an older macOS they are refused with config_invalid before anything is asked or sent, and list_profiles shows that as connect_refusal."
     static let instructionsAnyConnect =
@@ -433,7 +434,7 @@ enum Schema {
             [
                 "kind": described(
                     oneOf(ConnectionFailure.Kind.allCases.map(\.rawValue)),
-                    "auth_rejected: the server refused the sign-in (never retried). host_not_found: the server's name could not be resolved (with last_known_address when its last known address was tried as well and failed too; with credentials_sent when a name the sign-in was sent on to, such as a gateway's, could not be found: not retried). unreachable: the server could not be reached (connection refused or timed out, no route, no TLS answer in time); the sign-in was not sent. configuration: the configuration, a key or the server's certificate was refused, or something the profile needs is missing. setup: setting up the tunnel's network, such as its routes or DNS, failed. timeout: the tunnel did not come up in time. cancelled: stopped before it finished. tool_unsupported: the VPN tool does not run on this macOS version. host_scan_required: a Cisco AnyConnect server requires a host scan, which PassTunnel never runs. sso_required: a Palo Alto GlobalProtect portal or gateway signs in with single sign-on, which PassTunnel does not support. failed: anything else."
+                    "auth_rejected: the server refused the sign-in (never retried). host_not_found: the server's name could not be resolved (with last_known_address when its last known address was tried as well and failed too; with credentials_sent when a name the sign-in was sent on to, such as a gateway's, could not be found: not retried). unreachable: the server could not be reached (connection refused or timed out, no route, no TLS answer in time); the sign-in was not sent. When reason is \"Can't assign requested address\" (or server_route_left_behind is there), the connection failed on this computer before anything was sent, not at the server. configuration: the configuration, a key or the server's certificate was refused, or something the profile needs is missing. setup: setting up the tunnel's network, such as its routes or DNS, failed. timeout: the tunnel did not come up in time. cancelled: stopped before it finished. tool_unsupported: the VPN tool does not run on this macOS version. host_scan_required: a Cisco AnyConnect server requires a host scan, which PassTunnel never runs. sso_required: a Palo Alto GlobalProtect portal or gateway signs in with single sign-on, which PassTunnel does not support. failed: anything else."
                 ),
                 "at": ["type": "string", "format": "date-time"],
                 "reply": described(string, "The server's reply, with credentials redacted."),
@@ -457,6 +458,10 @@ enum Schema {
                             "outcome": oneOf(["unreachable", "certificate_refused", "name_not_found"]), "reason": string
                         ], required: ["address", "confirmed_at", "outcome", "reason"]),
                     "For host_not_found: the server's name could not be resolved, so the address that name had at the last connection by it (confirmed_at) was tried too, with nothing sent there, and failed: it could not be reached (unreachable), a server there failed the certificate check (certificate_refused; the address was then forgotten), or a server name was still needed there and not found (name_not_found). Both the DNS and that address are involved; the sign-in was not sent."
+                ),
+                "server_route_left_behind": described(
+                    serverRouteLeftBehind(profiles: false),
+                    "OpenVPN profiles only. For unreachable or failed with nothing sent, or host_not_found whose last known address was tried, when the connection to that very address failed on \(MCPWording.theMachine) itself (\"Can't assign requested address\"): a host route to it through a router of a network \(MCPWording.theMachine) is no longer on, which the helper did not remove (not_removed says why). Tell the user: command, when present, removes it, and so does a restart."
                 ),
                 "dns_left_behind": described(
                     dnsLeftBehind,
@@ -524,7 +529,8 @@ enum Schema {
             "seconds_left": int, "format": string, "address": string, "will_reconnect": bool, "attempt": int, "of": int,
             "tries": int, "next_at": dateTime, "reply": string, "failure": oneOf(ConnectionFailure.Kind.allCases.map(\.rawValue)),
             "credentials_sent": bool, "server_address": string, "via_server_address": string, "confirmed_at": dateTime,
-            "outcome": oneOf(["unreachable", "certificate_refused", "name_not_found"]), "service": string, "settings": array(string)
+            "outcome": oneOf(["unreachable", "certificate_refused", "name_not_found"]), "service": string, "settings": array(string),
+            "gateway": string, "interface": string, "network": string, "count": int
         ], required: ["at", "event"])
 
     static let logReport = result(
@@ -572,6 +578,27 @@ enum Schema {
             )
         ], required: ["service", "servers", "in_effect"])
 
+    /// `ServerRouteLeftBehind`: a route through a router of a network the computer is no longer on; with `profiles` in
+    /// `diagnose`, with `not_removed` in a failure.
+    static func serverRouteLeftBehind(profiles: Bool) -> [String: Any] {
+        var properties: [String: Any] = [
+            "address": described(string, "The destination: a server's address for a host route, a network's otherwise."),
+            "prefix_length": described(int, "32 or 128 for a host route, less for a network."),
+            "gateway": described(string, "The router it goes through, on a network \(MCPWording.theMachine) is not on."),
+            "interface": string,
+            "command": described(
+                string,
+                "The command that removes it by hand, as root (the user runs it; never run it for them). On macOS it removes the route to that destination whichever router it names, so tell the user to disconnect a VPN to it first if one is connected or connecting. Absent when no command can name exactly that route (another route to that destination, or on Linux a routing table or rules no command can be sure of): then it is to be checked by hand."
+            )
+        ]
+        if profiles {
+            properties["profiles"] = described(array(string), "The ids of the profiles whose server has that address; empty when none.")
+        } else {
+            properties["not_removed"] = described(string, "Why PassTunnel's helper did not remove it before the try.")
+        }
+        return result(properties, required: ["address", "prefix_length", "gateway", "interface"])
+    }
+
     /// `ToolCheck`: one VPN tool of the app run with `--version`.
     static let toolCheck = result(
         ["name": string, "ok": bool, "version": string, "problem": string, "note": string], required: ["name", "ok"])
@@ -582,6 +609,10 @@ enum Schema {
             "profiles": array(profileCheck), "clock": clock, "clock_error": string, "network": network,
             "macos_version": string
         ]
+        properties["routes_left_behind"] = described(
+            array(serverRouteLeftBehind(profiles: true)),
+            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. On macOS PassTunnel's helper removes only those it saw a PassTunnel session add, before the next connect; on Linux PassTunnel removes none. A restart removes them all, and command, when present, removes exactly one by hand; without command the route is to be checked by hand."
+        )
         #if os(Linux)
         properties["secret_store"] = secretStore
         #else

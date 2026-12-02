@@ -38,10 +38,29 @@ final class FakeOpenConnectSystem: OpenConnectSystem {
     }
     func interfaceAddresses(_ name: String) -> [IPAddress] { addresses[name] ?? [] }
     func attachedNetworks() -> [OpenConnectPlan.Attached] { attached }
-    func routes() -> [KernelRoute]? { routesReadable ? table : nil }
+    /// Runs before every reading of the table (it may change it).
+    var readHook: () -> Void = {}
+    /// Runs before every reading of the interfaces (it may change the table).
+    var statesHook: () -> Void = {}
+    /// Runs after every command.
+    var after: () -> Void = {}
+    func routes() -> [KernelRoute]? {
+        readHook()
+        return routesReadable ? table : nil
+    }
+    /// What `tunnelInterfaces` reports.
+    var pointToPoint: Set<String> = []
+    func tunnelInterfaces() -> Set<String> { pointToPoint }
+    /// What `interfaceStates` reports (nil: it could not be read).
+    var states: [String: InterfaceState]? = nil
+    func interfaceStates() -> [String: InterfaceState]? {
+        statesHook()
+        return states
+    }
 
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
         before(command)
+        defer { after() }
         log.append(command.line)
         timeouts.append(timeout)
         if let result = failing(command) { return result }

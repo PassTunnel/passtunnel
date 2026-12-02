@@ -515,6 +515,20 @@ public final class ConnectionManager: ObservableObject {
     /// A VPN's DNS left on the Mac's network services (`DNSLeftBehind.current`), read when a server's name is not
     /// found; replaced in tests.
     var leftBehindDNS: () -> [DNSLeftBehind]? = DNSLeftBehind.current
+    /// See `defaultHelperRunRoot`; tests set their own, in every build configuration.
+    var helperRunRoot = ConnectionManager.defaultHelperRunRoot
+    /// Routes known to lead nowhere, host routes and networks (`ServerRouteLeftBehind.current`, the routing table read
+    /// only), looked at before each try; replaced in tests.
+    /// The reads take at most the given seconds, off the caller (nil once they are over).
+    var leftBehindRoutes: (TimeInterval) async -> [ServerRoute]? = { await ServerRouteLeftBehind.current(timeout: $0) }
+    /// Looks up a server's name for `repairServerRoutes` and `diagnose`, for at most the given seconds, only when such a
+    /// route is there; replaced in tests.
+    var resolveServerName: (String, TimeInterval) async -> [IPAddress] = ConnectionManager.lookUp
+    /// Whether `repairServerRoutes` asks the helper to remove routes (`removesRoutesHere`); replaced in tests, which check
+    /// the Mac's way on Linux too.
+    var removesRoutes = ConnectionManager.removesRoutesHere
+    /// A monotonic clock in seconds for the budget of `repairServerRoutes`; replaced in tests.
+    var routeRepairClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
     /// Linux. Replaced in tests, and by the `passtunnel` command's tests.
     public var systemVersion: OperatingSystemVersion? = ConnectionManager.currentMacOS
@@ -1090,6 +1104,14 @@ public final class ConnectionManager: ObservableObject {
             recordDNSNotes(id)
             record(id, connectingEvent(p))
             progress.recorded = true
+            // A route to the server an earlier session left behind on another network fails every try on this Mac (#325).
+            let repaired = await repairServerRoutesAndReading(p, destination: destination)
+            progress.serverRoutesLeft = repaired.left
+            progress.serverRoutesSeen = repaired.seen
+            try checkToken(id, token)
+            // Stopped in another process during that wait (`passtunnel disconnect`, the MCP server: its user-stopped
+            // marker; its stop found nothing running yet): nothing is started.
+            if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
 
             var otp = creds.otp
             var codeTime: Date?
@@ -1110,6 +1132,8 @@ public final class ConnectionManager: ObservableObject {
                         otp = TOTP.code(secret: secret, params: p.totp, at: now)
                     }
                     try checkToken(id, token)
+                    // Stopped in another process meanwhile: no sign-in and no start request (#325's wait made the window wider).
+                    if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
                     setState(id, .connecting(Phase.starting))
 
                     let composed = OTPComposer.compose(
@@ -1154,8 +1178,9 @@ public final class ConnectionManager: ObservableObject {
                     }
                 }
                 guard let request = started else { throw PTError.connectCancelled }
-                // A sign-in at the last known address that another process stopped just after it ended: no tunnel.
-                if progress.lastKnownAddress != nil, hasUserStoppedMarker(id) { throw PTError.connectCancelled }
+                // Stopped in another process just before the start (also a sign-in that another process stopped just
+                // after it ended): no tunnel.
+                if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
                 response = try await helper.perform(request, timeout: timing.helperTimeout)
                 guard response.ok else {
                     // config.ovpn changed after the secrets were checked against it: not sent anywhere.
@@ -1261,8 +1286,11 @@ public final class ConnectionManager: ObservableObject {
                     error = Self.explainingOpenVPN(thrown, triedAt: known, server: serverAddress(of: progress.profile), log: log)
                 }
             }
+            // The table as it is at the failure, read only when OpenVPN's log names an address whose connection failed on
+            // this computer (#325), off the caller and for at most 1 s.
+            let routesNow = await routesAtFailure(id, progress)
             let cancelled = actionToken[id] != token
-            if !(error is NothingToFollow) { noteFailure(id, cancelled ? PTError.connectCancelled : error, progress) }
+            if !(error is NothingToFollow) { noteFailure(id, cancelled ? PTError.connectCancelled : error, progress, routesNow: routesNow) }
             if cancelled { throw PTError.connectCancelled }
             setState(id, .disconnected)
             if (error as? PTError) == .connectCancelled || (error as? PTError) == .userConfirmationCancelled
@@ -1657,7 +1685,9 @@ public final class ConnectionManager: ObservableObject {
 
     /// Publishes a warning when the log shows a failed set-up step (see `VPNLog.setupProblem`).
     private func noteSetupProblems(_ p: Profile) {
-        guard p.type == .openvpn, let problem = VPNLog.setupProblem(VPNLog.readHead(store.logURL(p.id), maxBytes: 256 * 1024)) else {
+        guard p.type == .openvpn,
+            let problem = VPNLog.setupProblem(VPNLog.readHead(store.logURL(p.id), maxBytes: 256 * 1024), routeUpOnlyRecords: routeUpOnlyRecords)
+        else {
             warnings[p.id] = nil
             return
         }
@@ -1917,6 +1947,11 @@ public final class ConnectionManager: ObservableObject {
         var failureDetail: ConnectionFailure.Detail?
         /// The profile as the attempt read it.
         var profile: Profile?
+        /// Routes to the server left behind that the helper did not remove before the try (`repairServerRoutes`).
+        var serverRoutesLeft: [ServerRouteLeftBehind] = []
+        /// Every host route known to lead nowhere in the last reading before the try, whoever's it is (DNS or not):
+        /// a failure names a route to the address it failed on only when it is still the same one.
+        var serverRoutesSeen: [ServerRoute] = []
         /// The address the sign-in reached the profile's host at, kept once the tunnel is up (`LastKnownAddress`).
         var reachedAddress: String?
         /// This try goes to the address the server's name had at the last connection by name, the name not found.
@@ -2057,7 +2092,17 @@ public final class ConnectionManager: ObservableObject {
     /// started, and gives the code's period back when the code never reached the server, so the next
     /// connect need not wait for a fresh code (only if no other process recorded a code since). Not after
     /// a cancel: the tool may still be on its way to the server while the stop is under way.
-    private func noteFailure(_ id: String, _ error: Error, _ progress: AttemptProgress) {
+    /// The routes known to lead nowhere now, for `noteFailure`: only when the try ran OpenVPN and its log names one address
+    /// whose connection failed on this computer; else nil, and nothing is read.
+    private func routesAtFailure(_ id: String, _ progress: AttemptProgress) async -> [ServerRoute]? {
+        let anyConnect = progress.anyConnect || (try? store.get(id))?.type.usesOpenConnect == true
+        guard progress.toolRan, !anyConnect, VPNLog.locallyFailedAddress(VPNLog.read(store.logURL(id))) != nil else {
+            return nil
+        }
+        return await leftBehindRoutes(1)
+    }
+
+    private func noteFailure(_ id: String, _ error: Error, _ progress: AttemptProgress, routesNow: [ServerRoute]? = nil) {
         // A Cisco AnyConnect log is openconnect's: its errors (`VPNLog.openConnectSignInError`, `waitUntilConnected`)
         // already carry what it says, which the markers of the other tools would misread.
         let anyConnect = progress.anyConnect || (try? store.get(id))?.type.usesOpenConnect == true
@@ -2071,6 +2116,23 @@ public final class ConnectionManager: ObservableObject {
         failure.detail = progress.failureDetail
         // Only a leftover the Mac uses now explains it (an unused adapter's does not).
         if failure.kind == .hostNotFound { failure.dnsLeftBehind = leftBehindDNS()?.first(where: \.inEffect) }
+        // Nothing left this computer for the server: a route to it left behind that is still there is why (#325). Only
+        // for a local reason, only the host route to the one numeric address whose connection failed with it (OpenVPN's
+        // log names it; by its name or the last known address alike, whatever DNS said), and only as the table holds it
+        // now (`routesNow`): still known to lead nowhere, no other route to that address (`ambiguous`; a route no command
+        // can name is told all the same), and the same route (its full identity) as the reading before the try had to that
+        // address, whoever's it seemed: a route first seen at the failure is never its cause (`diagnose` shows it).
+        if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent,
+            failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress).flatMap(IPAddress.init),
+            let now = routesNow?.first(where: { $0.isHost && IPAddress($0.address) == failed && !$0.ambiguous })
+        {
+            let seen = progress.serverRoutesSeen.first { IPAddress($0.address) == failed }
+            let left = progress.serverRoutesLeft.first { IPAddress($0.address) == failed }
+            let before = seen?.identity ?? left.map { $0.fullRoute?.identity ?? $0.route.identity }
+            if let before, before == now.identity {
+                failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left?.notRemoved)
+            }
+        }
         failures[id] = failure
         var gateway: String?
         if case PTError.gatewayCertificateRejected(let host, _, _, _) = error { gateway = host }
@@ -2109,6 +2171,247 @@ public final class ConnectionManager: ObservableObject {
         }
     }
 
+    // MARK: routes left behind (#325)
+
+    /// The longest the routes left behind may hold a try up, all in: reading the table, the request to the helper (whose
+    /// own deadline is the time left), then the lookups that tie a route to the profile's server for the report. The try
+    /// goes on when it is over.
+    static let routeRepairBudget: TimeInterval = 3
+    /// No request or lookup is started with less time left than this.
+    static let routeRepairFloor: TimeInterval = 0.25
+    /// What the request leaves of the budget, for reading the table again and telling a route still there.
+    static let routeReportReserve: TimeInterval = 0.5
+
+    /// Before a try, when the routing table holds a route known to lead nowhere (`leftBehindRoutes`, host routes and
+    /// networks): asks the helper, once, to remove those of the user's records (`removeSessionRoutes`: the helper removes
+    /// only routes it saw a session of its own add, and only while they lead nowhere), and records each removed one in the
+    /// activity. Then reads the table again: a host route to one of `p`'s servers that is still there is recorded in the
+    /// activity with what the helper said of it (`KeptRoute`), or that it has no record of it, or that it did not answer
+    /// in time, and returned, with the command that removes it, for the failure that may follow. Everything within
+    /// `routeRepairBudget` of a monotonic clock started before the table is read.
+    /// `knownAddress`: the profile's last known address (`LastKnownAddress`), which OpenVPN may try when the name does not
+    /// resolve: a route to it is the profile's as well, whatever DNS says now.
+    func repairServerRoutes(_ p: Profile, knownAddress: String? = nil) async -> [ServerRouteLeftBehind] {
+        await repairServerRoutesAndReading(p, knownAddress: knownAddress).left
+    }
+
+    /// `repairServerRoutes`, with `seen`: every host route known to lead nowhere in the last reading (whoever's it is).
+    /// Every step is awaited off the caller under the one budget: the table's readings (`leftBehindRoutes`), the request
+    /// (`withinBudget`, whatever the helper client does with its own timeout), the lookups. What the activity says of
+    /// the routes are collected (`RouteFindings`, only while the budget is open) and appended once the preflight has
+    /// returned (`recordRouteEvents`): at most `maxRouteEvents` + 1 ordinary, synchronous activity appends, and the
+    /// helper's note kept beside the profile, outside the budget, each as blocking as any activity event.
+    /// The preflight's own work is raced against the budget from its start (`raceBudget`): when the budget is over first
+    /// the try goes on with nothing (`([], [])`), and what comes later is dropped (no event recorded past the budget).
+    /// `destination`: the profile's, for its last known address (read off the caller with its other files).
+    func repairServerRoutesAndReading(
+        _ p: Profile, knownAddress: String? = nil, destination: ProfileDestination? = nil
+    ) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
+        let start = routeRepairClock()
+        let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
+        guard p.type != .code, remaining() > 0 else { return ([], []) }
+        let found = RouteFindings(open: { remaining() > 0 })
+        let result = await Self.raceBudget(remaining()) { @MainActor in
+            await self.repairWithin(p, knownAddress: knownAddress, destination: destination, remaining: remaining, found: found)
+        }
+        // Once the preflight has returned, what it found goes into the activity, in order, as every event does; anything
+        // found later (the budget was over) is dropped.
+        found.closed = true
+        recordRouteEvents(p.id, found.events, notRecordedToken: found.notRecordedToken)
+        return result ?? ([], [])
+    }
+
+    /// The route events a preflight found, recorded once it has returned (`recordRouteEvents`). Taken only while the
+    /// budget is open (`open`, its monotonic clock) and before they are recorded: a reply handled past the deadline adds
+    /// nothing, even before the race has gone on.
+    final class RouteFindings {
+        private(set) var events: [ActivityEvent.Kind] = []
+        private(set) var notRecordedToken: String?
+        /// Set once they are recorded: nothing more is taken.
+        var closed = false
+        private let open: () -> Bool
+
+        init(open: @escaping () -> Bool) { self.open = open }
+
+        private var taking: Bool { !closed && open() }
+
+        func add(_ kind: ActivityEvent.Kind) {
+            guard taking else { return }
+            events.append(kind)
+        }
+
+        /// The note that routes went unrecorded, with its token, together; first, so that no cap leaves it out.
+        func addNote(token: String) {
+            guard taking else { return }
+            events.insert(.routesNotRecorded, at: 0)
+            notRecordedToken = token
+        }
+    }
+
+    /// Runs `work` (on the main actor) and returns what it gives, or nil once `seconds` pass first: the caller is never
+    /// held up longer, whatever `work` waits for; `work` goes on, unawaited.
+    nonisolated static func raceBudget<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @MainActor @Sendable () async -> T) async -> T? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let once = OnceContinuation(continuation)
+            Task { @MainActor in once.resume(await work()) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + max(0, seconds)) { once.resume(nil) }
+        }
+    }
+
+    /// The files the preflight reads (the helper's note, the profile's servers from its configuration, its last known
+    /// address), read on another thread within the time left; nil when that is over first.
+    struct PreflightFiles: Sendable {
+        var noted: String?
+        var servers: [String]
+    }
+
+    private func repairWithin(
+        _ p: Profile, knownAddress: String?, destination: ProfileDestination?, remaining: @escaping () -> TimeInterval,
+        found: RouteFindings
+    ) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
+        guard let dead = await leftBehindRoutes(remaining()), !dead.isEmpty, remaining() > 0 else { return ([], []) }
+        let files = Unchecked((store, p, destination))
+        let read = await ServerRouteLeftBehind.within(remaining()) { () -> PreflightFiles? in
+            let (store, p, destination) = files.value
+            let known = knownAddress ?? destination.flatMap { LastKnownAddress.read(p, destination: $0, store: store)?.address }
+            return PreflightFiles(
+                noted: RoutesNotRecordedNote.read(p.id, store: store),
+                servers: ServerHosts.of(p, store: store) + (known.flatMap(IPAddress.init).map { [$0.description] } ?? []))
+        }
+        guard let read else { return ([], []) }
+        var kept: [String: String] = [:]
+        var removed: Set<String> = []
+        var answer = HelperAnswer.notAsked
+        var omitted = false
+        // Linux: PassTunnel records and reports routes there, and removes none: nothing is asked.
+        if removesRoutes, remaining() - Self.routeReportReserve >= Self.routeRepairFloor {
+            // The note's token already recorded for the profile (also by another process): acknowledged, said once.
+            let noted = read.noted
+            // The time left, taken right before the request goes, less what reporting a route still there takes.
+            let time = remaining() - Self.routeReportReserve
+            let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: noted)
+            let response: HelperResponse?
+            do {
+                let helper = self.helper
+                response = try await Self.withinBudget(time) { try await helper.perform(request, timeout: time) }
+            } catch HelperClientError.timeout {
+                response = nil
+                answer = .timedOut
+            } catch {
+                response = nil
+                answer = .unavailable
+            }
+            if let response, !response.ok { answer = .refused }
+            if let response, response.ok {
+                answer = .answered
+                omitted = (response.routesOmitted ?? 0) > 0
+                for route in response.removedRoutes ?? [] {
+                    removed.insert(route.identity)
+                    if route.isHost {
+                        found.add(.serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
+                    } else {
+                        found.add(
+                            .networkRouteRemoved(
+                                network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
+                    }
+                }
+                for entry in response.keptRoutes ?? [] { kept[entry.route.identity] = entry.reason }
+                if let token = response.routesNotRecorded, token != noted { found.addNote(token: token) }
+            }
+        }
+        // What is there now, whatever the helper did or said; with no time left the first reading, less what the
+        // helper said it removed.
+        let first = dead.filter { !removed.contains($0.identity) }
+        let now = remaining() >= Self.routeRepairFloor ? (await leftBehindRoutes(remaining()) ?? first) : first
+        let hosts = now.filter(\.isHost)
+        guard !hosts.isEmpty else { return ([], []) }
+        let mine = await ServerHosts.matching(hosts, hosts: read.servers, resolve: resolveServerName, remaining: remaining)
+        // Past the budget the caller has gone on: nothing more is said.
+        guard remaining() > 0 else { return ([], []) }
+        let left = mine.map { route in
+            let reason =
+                removesRoutes
+                ? Self.notRemovedReason(answer, kept: kept[route.identity], omitted: omitted)
+                : Self.notRemovedReason(.answered, kept: KeptRoute.Reason.notSupportedHere)
+            found.add(.serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
+            return ServerRouteLeftBehind(route, notRemoved: reason)
+        }
+        return (left, hosts)
+    }
+
+    /// Runs `work` and returns what it gives, or throws `HelperClientError.timeout` once `seconds` pass first; the caller
+    /// is never held up longer, whatever `work` does (it goes on, unawaited, and its result is dropped).
+    nonisolated static func withinBudget<T: Sendable>(
+        _ seconds: TimeInterval, _ work: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            let once = OnceContinuation(continuation)
+            Task.detached {
+                do { once.resume(.success(try await work())) } catch { once.resume(.failure(error)) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + max(0, seconds)) {
+                once.resume(.failure(HelperClientError.timeout(seconds)))
+            }
+        }
+    }
+
+    /// Whether an OpenVPN launch's `--route-up` only records routes (#325), known from where the session runs, never from
+    /// its log: on the Mac every launch's DNS hook is `--dns-updown` and `--route-up`, when there is one, is the route
+    /// hook; on Linux OpenVPN 2.6's `--route-up` is the DNS hook (`VPNLog.setupProblem`). Replaced in tests.
+    var routeUpOnlyRecords = ConnectionManager.removesRoutesHere
+
+    /// Whether the helper removes routes here (#325): the Mac's does; on Linux PassTunnel only reports them.
+    #if os(Linux)
+    static let removesRoutesHere = false
+    #else
+    static let removesRoutesHere = true
+    #endif
+
+    /// What became of the request to the helper (`repairServerRoutes`).
+    enum HelperAnswer: Equatable {
+        case answered
+        /// No time was left to ask.
+        case notAsked
+        /// It did not answer within the time left (`HelperClientError.timeout`).
+        case timedOut
+        /// It could not be asked: not installed or not running, another version, or no reply that could be read.
+        case unavailable
+        /// It answered and did not do it (`ok: false`, such as a request that waited too long).
+        case refused
+    }
+
+    /// Why the helper did not remove a route, in the user's language: what it said of it (`KeptRoute.Reason`), that it
+    /// has no record of it, or why it gave no answer (`HelperAnswer`).
+    /// `omitted`: the reply left routes out, so one it does not name may be one of them.
+    static func notRemovedReason(_ answer: HelperAnswer, kept: String?, omitted: Bool = false) -> String {
+        switch answer {
+        case .answered: break
+        case .notAsked, .timedOut: return String(localized: "PassTunnel’s helper did not answer in time")
+        case .unavailable: return String(localized: "PassTunnel’s helper could not be asked")
+        case .refused: return String(localized: "PassTunnel’s helper turned the request down")
+        }
+        switch kept {
+        case nil where omitted: return String(localized: "PassTunnel’s helper did not say what it did with it")
+        case nil: return String(localized: "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you")
+        case KeptRoute.Reason.notDead?: return String(localized: "PassTunnel’s record has it, but whether it leads nowhere could not be established")
+        case KeptRoute.Reason.ambiguous?: return String(localized: "more than one route leads there, so PassTunnel leaves them to you")
+        case KeptRoute.Reason.notSupportedHere?: return String(localized: "PassTunnel does not remove routes on this computer")
+        case KeptRoute.Reason.unreadable?: return String(localized: "the routing table could not be read")
+        case KeptRoute.Reason.outOfTime?: return String(localized: "PassTunnel’s helper did not answer in time")
+        case KeptRoute.Reason.sessionRunning?: return String(localized: "a session of its profile is running, so PassTunnel leaves it")
+        default: return String(localized: "removing it failed")
+        }
+    }
+
+    /// `HostResolver`, off the actor, for at most `timeout` seconds (and never more than 3).
+    nonisolated static func lookUp(_ name: String, timeout: TimeInterval) async -> [IPAddress] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: HostResolver.addresses(of: name, timeout: min(3, max(0.1, timeout))))
+            }
+        }
+    }
+
     /// The server was never reached, as its log tells: `hostNotFound`, or `serverUnreachable` with the
     /// tool's reason; after `timeout` seconds also when the tool tried and nothing answered. nil when the
     /// log tells otherwise (or nothing).
@@ -2117,13 +2420,17 @@ public final class ConnectionManager: ObservableObject {
         let verdict = VPNLog.verdict(log)
         switch verdict?.kind {
         case .hostNotFound?: return .hostNotFound(server: serverAddress(p), log: tail)
-        case .unreachable?: return .serverUnreachable(server: serverAddress(p), reason: verdict?.reason ?? "", log: tail)
+        case .unreachable?:
+            // A connection that failed on this computer is told as such (#325); the kind, and so a retry, is `verdict`'s.
+            return .serverUnreachable(server: serverAddress(p), reason: VPNLog.localReason(log) ?? verdict?.reason ?? "", log: tail)
         default: break
         }
         guard let timeout, verdict == nil, !VPNLog.credentialsSent(log), VPNLog.attempted(log) else { return nil }
+        // A packet that could not leave this computer is told as such (#325), also when the time ran out on that try; not
+        // when a later try was under way then.
+        let local = VPNLog.localReason(log, finalTryOnly: true)
         return .serverUnreachable(
-            server: serverAddress(p), reason: String(localized: "no answer within \(Int(timeout)) seconds"),
-            log: tail)
+            server: serverAddress(p), reason: local ?? String(localized: "no answer within \(Int(timeout)) seconds"), log: tail)
     }
 
     /// Why a tool that stopped on its own (`exited`) or showed a fatal error ended: dyld did not let it
@@ -2271,7 +2578,9 @@ public final class ConnectionManager: ObservableObject {
     /// the way): stop it (when ours) and fail instead of reporting it connected. On Linux the same for a
     /// FortiGate session whose DNS passtunneld could not set (it ends the session itself as well).
     private func checkSetup(_ p: Profile, log: String, owned: Bool) async throws {
-        guard p.type == .openvpn || Self.daemonSetsFortiDNS, let problem = VPNLog.setupProblem(log), problem.allTraffic else {
+        guard p.type == .openvpn || Self.daemonSetsFortiDNS, let problem = VPNLog.setupProblem(log, routeUpOnlyRecords: routeUpOnlyRecords),
+            problem.allTraffic
+        else {
             return
         }
         if owned { await stopQuietly(p.id) }
@@ -2822,6 +3131,26 @@ public final class ConnectionManager: ObservableObject {
         activity.send(ActivityRecord(profileID: id, event: event))
     }
 
+    /// The most route events one preflight records (`repairServerRoutes`); more are counted in one `routeEventsOmitted`.
+    static let maxRouteEvents = 8
+
+    /// What a preflight found (`repairServerRoutes`), recorded once it has returned, in order, as every other event is
+    /// (`record`): at most `maxRouteEvents`, the note that routes went unrecorded first, then one event counting the rest.
+    /// The note's token (`RoutesNotRecordedNote`) is kept only once its event is in the activity, so a note the user was
+    /// never shown is never acknowledged.
+    func recordRouteEvents(_ id: String, _ events: [ActivityEvent.Kind], notRecordedToken: String?) {
+        let shown = events.prefix(Self.maxRouteEvents)
+        for kind in shown {
+            let event = ActivityEvent(at: clock.now(), kind)
+            let appended = (try? ActivityLog(url: store.activityURL(id)).append(event)) != nil
+            activity.send(ActivityRecord(profileID: id, event: event))
+            if kind == .routesNotRecorded, appended, let notRecordedToken {
+                RoutesNotRecordedNote.write(notRecordedToken, for: id, store: store)
+            }
+        }
+        if events.count > shown.count { record(id, .routeEventsOmitted(count: events.count - shown.count)) }
+    }
+
     /// Where `p` connects: OpenVPN's first `remote` with its port and transport, FortiGate's host and port.
     private func connectingEvent(_ p: Profile) -> ActivityEvent.Kind {
         switch p.type {
@@ -2904,7 +3233,17 @@ public final class ConnectionManager: ObservableObject {
 
     /// Where the helper puts our OpenVPN socket; used when no reply has named it (e.g. helper unreachable).
     private func socketPath(_ id: String) -> String {
-        PT.mgmtSocketPath(uid: geteuid(), profileID: id)
+        PT.mgmtSocketPath(uid: geteuid(), profileID: id, runRoot: helperRunRoot)
+    }
+
+    /// The helper's run root (`PT.helperRunRoot`), where a session's management socket is when the helper's reply
+    /// names none. In debug builds `PASSTUNNEL_TEST_RUN_ROOT` replaces it: the tests set it, so that no test ever
+    /// reaches the socket of a real session of the same profile ID (a release build never reads it).
+    nonisolated static var defaultHelperRunRoot: String {
+        #if DEBUG
+        if let root = ProcessInfo.processInfo.environment["PASSTUNNEL_TEST_RUN_ROOT"], root.hasPrefix("/") { return root }
+        #endif
+        return PT.helperRunRoot
     }
 
     /// File marker so a disconnect made by another process (app ↔ CLI) is not seen as a drop.

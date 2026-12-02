@@ -300,6 +300,141 @@ final class OpenConnectLinuxTests: XCTestCase {
         return Netlink.Route(ArraySlice(body))
     }
 
+    func with(_ route: KernelRoute, metric: UInt32, multipath: Bool = false) -> KernelRoute {
+        var route = route
+        route.metric = metric
+        route.multipath = multipath
+        return route
+    }
+
+    /// A payload with a broken attribute or next hop is marked malformed (the reading then fails, #325); a route through
+    /// a nexthop object without its interface and gateway is opaque.
+    func testMalformedAndOpaqueRoutes() throws {
+        let good = try XCTUnwrap(route([203, 0, 113, 0], 24, hops: [(2, [192, 168, 1, 1]), (3, [198, 51, 100, 1])]))
+        XCTAssertFalse(good.malformed)
+        // The second hop cut short inside RTA_MULTIPATH.
+        let header: [UInt8] = [2, 24, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        var body = header
+        body += attribute(1, [203, 0, 113, 0])
+        let hop1 = attribute(5, [192, 168, 1, 1])
+        var multipath = le16(UInt16(8 + hop1.count))
+        multipath += [0, 0]
+        multipath += le32(2)
+        multipath += hop1
+        multipath += le16(40)
+        multipath += [0, 0]
+        multipath += le32(3)
+        body += attribute(9, multipath)
+        XCTAssertEqual(Netlink.Route(ArraySlice(body))?.malformed, true)
+        // An attribute whose length runs past the payload.
+        var broken = header
+        broken += le16(40)
+        broken += le16(1)
+        broken += [203, 0, 113, 0]
+        XCTAssertEqual(Netlink.Route(ArraySlice(broken))?.malformed, true)
+        // RTA_NH_ID (30) alone: a nexthop object.
+        var object = header
+        object += attribute(1, [10, 9, 0, 0])
+        object += attribute(30, le32(7))
+        let parsed = try XCTUnwrap(Netlink.Route(ArraySlice(object)))
+        XCTAssertEqual(parsed.nexthopID, 7)
+        XCTAssertFalse(parsed.malformed)
+        XCTAssertEqual(KernelRoute.linuxDetailed([parsed]) { _ in nil }.first?.opaque, true)
+        XCTAssertEqual(KernelRoute.linux([parsed]) { _ in nil }.first?.opaque, false, "openconnect's view is as it was")
+    }
+
+    /// #325's view of the same dump (`KernelRoute.linuxDetailed`): each entry with its metric, and marked when its route
+    /// came with RTA_MULTIPATH, even with one hop, or with a nexthop object, even with hops; a TOS route counts as
+    /// source-specific. openconnect's view (`linux`) is unchanged by any of it.
+    func testTheDetailedViewForSessionRoutes() throws {
+        let names: [Int32: String] = [2: "eth0", 3: "wlan0"]
+        let two = try XCTUnwrap(route([203, 0, 113, 0], 24, hops: [(2, [192, 168, 1, 1]), (3, [198, 51, 100, 1])]))
+        let one = try XCTUnwrap(route([198, 18, 0, 0], 15, hops: [(2, [192, 168, 1, 1])]))
+        XCTAssertTrue(one.hasMultipath)
+        let plain = try XCTUnwrap(route([], 0, oif: 2, gateway: [192, 168, 1, 1], priority: 100))
+        XCTAssertFalse(plain.hasMultipath)
+        // TOS 0x10 on 10.9.0.0/16.
+        var tos = try XCTUnwrap(route([10, 9, 0, 0], 16, oif: 2, gateway: [192, 168, 1, 1]))
+        tos.tos = 0x10
+        // A nexthop object the kernel also expanded into the route (RTA_NH_ID with RTA_OIF and RTA_GATEWAY).
+        var object = try XCTUnwrap(route([10, 8, 0, 0], 16, oif: 2, gateway: [192, 168, 1, 1]))
+        object.nexthopID = 7
+        let detailed = KernelRoute.linuxDetailed([two, one, plain, tos, object]) { names[$0] }
+        XCTAssertEqual(detailed.map(\.multipath), [true, true, true, false, false, false])
+        XCTAssertEqual(detailed.map(\.metric), [0, 0, 0, 0, 0, 100])
+        XCTAssertEqual(detailed.map(\.sourceSpecific), [false, false, false, true, false, false])
+        XCTAssertEqual(detailed.map(\.opaque), [false, false, false, false, true, false])
+        let legacy = KernelRoute.linux([two, one, plain, tos, object]) { names[$0] }
+        XCTAssertEqual(legacy.map(\.sourceSpecific), [false, false, false, false, false, false], "a TOS route stays as it was for openconnect")
+        XCTAssertFalse(legacy.contains { $0.multipath || $0.opaque || $0.metric != nil })
+    }
+
+    /// A fixed-size attribute of another size marks the route malformed (#325's reading then fails) and is read as it
+    /// always was otherwise; a rule's broken attribute marks the rule.
+    func testWrongSizedAttributes() throws {
+        let header: [UInt8] = [2, 16, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        let short = try XCTUnwrap(Netlink.Route(ArraySlice(header + attribute(1, [10, 1, 0, 0]) + attribute(6, [100, 0]))))
+        XCTAssertTrue(short.malformed)
+        XCTAssertEqual(short.priority, 0)
+        let long = try XCTUnwrap(Netlink.Route(ArraySlice(header + attribute(1, [10, 1, 0, 0]) + attribute(4, le32(2) + [0, 0, 0, 0]))))
+        XCTAssertTrue(long.malformed)
+        XCTAssertEqual(long.interfaces, [2], "RTA_OIF is read as before")
+        let ruleHeader: [UInt8] = [2, 0, 0, 0, 254, 0, 0, 1, 0, 0, 0, 0]
+        XCTAssertEqual(Netlink.Rule(ArraySlice(ruleHeader + attribute(6, le32(32766))))?.malformed, false)
+        XCTAssertEqual(Netlink.Rule(ArraySlice(ruleHeader + attribute(6, [1, 2])))?.malformed, true)
+        XCTAssertEqual(Netlink.Rule(ArraySlice(ruleHeader + le16(40) + le16(6) + le32(1)))?.malformed, true)
+        let rule = try XCTUnwrap(Netlink.Rule(ArraySlice(ruleHeader + attribute(6, [1, 2]))))
+        XCTAssertFalse(LinuxNetwork.rulesArePlain([rule]))
+    }
+
+    /// The Linux command gate (#325's report): a forwarding attribute this reader does not model (`RTA_VIA` here, in a
+    /// route and in a next hop) makes the route opaque, in any table; addresses of the wrong size in any table make the
+    /// reading none; a dump ends only with a successful `NLMSG_DONE` (an acknowledgement, `NLMSG_ERROR` 0, is none).
+    func testTheGateCoversWhatItDoesNotModel() throws {
+        let header: [UInt8] = [2, 24, 0, 0, 100, 3, 0, 1, 0, 0, 0, 0]  // table 100
+        // RTA_VIA (18): family AF_INET6, then an address.
+        let via = attribute(18, le16(10) + [UInt8](repeating: 0, count: 15) + [1])
+        let viaRoute = try XCTUnwrap(Netlink.Route(ArraySlice(header + attribute(1, [10, 9, 8, 0]) + attribute(4, le32(2)) + via)))
+        XCTAssertTrue(viaRoute.unmodeled)
+        XCTAssertTrue(LinuxNetwork.isIrregular(viaRoute))
+        var main = viaRoute
+        main.table = Netlink.mainTable
+        XCTAssertEqual(KernelRoute.linuxDetailed([main]) { _ in "eth0" }.first?.opaque, true)
+        XCTAssertEqual(KernelRoute.linux([main]) { _ in "eth0" }.first?.opaque, false, "openconnect's view is as it was")
+        let inner = attribute(18, le16(10) + [UInt8](repeating: 0, count: 16))
+        let hop = le16(UInt16(8 + inner.count)) + [0, 0] + le32(2) + inner
+        XCTAssertEqual(Netlink.Route(ArraySlice(header + attribute(1, [10, 9, 8, 0]) + attribute(9, hop)))?.unmodeled, true)
+        let plain = try XCTUnwrap(route([10, 9, 8, 0], 24, table: 100, oif: 2, gateway: [192, 168, 1, 1]))
+        XCTAssertFalse(plain.unmodeled)
+        XCTAssertFalse(LinuxNetwork.isIrregular(plain))
+        // A wrong-sized gateway in another table than the main one.
+        let bad = try XCTUnwrap(route([10, 9, 8, 0], 24, table: 100, oif: 2, gateway: [192, 168, 1]))
+        XCTAssertTrue(KernelRoute.hasBadAddresses(bad))
+        XCTAssertFalse(KernelRoute.isMalformed(bad), "the main table's check alone would miss it")
+        XCTAssertFalse(KernelRoute.hasBadAddresses(plain))
+        // NLMSG_ERROR with status 0 (an acknowledgement) carries no NLMSG_DONE status; NLMSG_DONE 0 does.
+        let ack = le32(20) + le16(2) + le16(0) + le32(1) + le32(0) + le32(0)
+        XCTAssertNil(Netlink.doneStatus(ack))
+        let done = le32(20) + le16(3) + le16(2) + le32(1) + le32(0) + le32(0)
+        XCTAssertEqual(Netlink.doneStatus(done), 0)
+        XCTAssertEqual(Netlink.completeDoneStatus(done), 0)
+        let short = le32(16) + le16(3) + le16(2) + le32(1) + le32(0)
+        XCTAssertEqual(Netlink.doneStatus(short), 0, "dev's reader takes it")
+        XCTAssertNil(Netlink.completeDoneStatus(short), "#325's does not")
+        // Only the attributes of a plain unicast route keep a dump plain; any other (here RTA_MARK) does not.
+        let mainHeader: [UInt8] = [2, 24, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        let plainBody =
+            mainHeader + attribute(15, le32(254)) + attribute(1, [10, 9, 8, 0]) + attribute(7, [192, 168, 1, 5])
+            + attribute(5, [192, 168, 1, 1]) + attribute(4, le32(2)) + attribute(6, le32(100))
+        XCTAssertEqual(Netlink.Route(ArraySlice(plainBody))?.unmodeled, false)
+        XCTAssertEqual(Netlink.Route(ArraySlice(plainBody + attribute(16, le32(7))))?.unmodeled, true, "RTA_MARK")
+        let v6Header: [UInt8] = [10, 64, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        let v6 =
+            v6Header + attribute(1, [0x20, 0x01, 0x0d, 0xb8] + [UInt8](repeating: 0, count: 12)) + attribute(4, le32(2))
+            + attribute(12, [UInt8](repeating: 0, count: 16)) + attribute(20, [0])
+        XCTAssertEqual(Netlink.Route(ArraySlice(v6))?.unmodeled, false, "the kernel's IPv6 metadata")
+    }
+
     func testRoutesFromRtnetlink() throws {
         let names: [Int32: String] = [1: "lo", 2: "eth0", 3: "wlan0", 30: "tun0"]
         let fe80: [UInt8] = [0xFE, 0x80] + [UInt8](repeating: 0, count: 13) + [1]

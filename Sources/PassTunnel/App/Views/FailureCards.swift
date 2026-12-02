@@ -307,7 +307,10 @@ struct UnreachableCard: View {
         Card(style: .compact) {
             Lead(text: Text(lead))
             networkRow(network)
-            DiagnosisRow(symbol: .rejected, title: Self.title(server), detail: failure?.reason.flatMap { $0.isEmpty ? nil : Text($0) })
+            DiagnosisRow(symbol: .rejected, title: title, detail: failure?.reason.flatMap { $0.isEmpty ? nil : Text($0) })
+            if let route = failure?.serverRouteLeftBehind {
+                DiagnosisRow(symbol: .info, title: Text(String(localized: "A route left behind")), detail: Text(route.sentence))
+            }
             DiagnosisRow(
                 symbol: .info, title: Text(String(localized: "On a guest or hotel network?")),
                 detail: Text(String(localized: "Some networks block VPN traffic. Try another network or ask your IT team.")))
@@ -334,8 +337,20 @@ struct UnreachableCard: View {
         .accessibilityIdentifier("profile.\(profile.id).failure")
     }
 
+    /// The server's row: it did not answer, or, for a connection that failed on this Mac (#325), that this Mac could
+    /// not reach out to it.
+    private var title: Text {
+        guard failure?.isLocal == true else { return Self.title(server) }
+        return server.isEmpty
+            ? Text(String(localized: "This Mac could not reach out to the server"))
+            : Text.mono(String(localized: "This Mac could not reach out to \(server)"), part: server)
+    }
+
     /// "No answer after 3 tries. Your password and code were not sent."
     private var lead: String {
+        if failure?.isLocal == true {
+            return String(localized: "The connection failed on this Mac.") + " " + String(localized: "Your password and code were not sent.")
+        }
         let tries = retry?.tries ?? failure?.tries ?? 1
         let answer = tries > 1 ? String(localized: "No answer after \(tries) tries.") : String(localized: "No answer.")
         guard failure?.credentialsSent != true else { return answer }
@@ -412,6 +427,7 @@ struct MessageCard: View {
         } else if let reason = failure.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty, reason != shown {
             lines.append(reason)
         }
+        if let route = failure.serverRouteLeftBehind { lines.append(route.sentence) }
         if let dns = failure.dnsLeftBehind { lines.append(dns.sentence) }
         if !failure.credentialsSent { lines.append(String(localized: "Your password and code were not sent.")) }
         return lines

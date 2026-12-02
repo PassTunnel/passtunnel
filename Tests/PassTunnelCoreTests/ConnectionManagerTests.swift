@@ -155,6 +155,12 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
     /// of an OpenVPN started here answers `state`: the manager has the start's reply and is waiting
     /// for the connection.
     var onStateQuery: ((String) -> Void)?
+    /// The reply to `removeSessionRoutes` (#325); by default nothing was removed.
+    var removeSessionRoutesReply: (String) -> HelperResponse = { _ in .success() }
+    /// When set, `removeSessionRoutes` throws it instead of replying.
+    var removeSessionRoutesError: Error?
+    /// How long `removeSessionRoutes` takes to reply, whatever its timeout.
+    var removeSessionRoutesDelay: TimeInterval = 0
     /// When set, `status` calls fail with this error (helper unreachable).
     var statusError: Error?
     /// Runs at the start of every `status` call with its number (1 for the first).
@@ -259,6 +265,11 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             let pid = locked { _running[id] }
             simulateExit(id)
             return .success(pid: pid)
+        case .removeSessionRoutes(let id, _, _):
+            let delay = locked { removeSessionRoutesDelay }
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            if let error = locked({ removeSessionRoutesError }) { throw error }
+            return locked { removeSessionRoutesReply(id) }
         }
     }
 
@@ -439,6 +450,12 @@ final class ConnectionManagerTests: XCTestCase {
         m.serverClock = serverClock
         // Never this Mac's own DNS: a test that wants a VPN's DNS left behind sets it.
         m.leftBehindDNS = { [] }
+        // Nor its routing table, nor a name looked up: a test that wants a route left behind sets them.
+        m.leftBehindRoutes = { _ in [] }
+        m.resolveServerName = { _, _ in [] }
+        m.tunnelRoutes = { _ in [] }
+        // Never a real session's management socket, in a release build of the tests too.
+        m.helperRunRoot = testRunRoot
         return m
     }
 
@@ -841,7 +858,8 @@ final class ConnectionManagerTests: XCTestCase {
         clock = FakeClock(t0.addingTimeInterval(7))  // 3 s left
         let m = ConnectionManager(
             store: store, helper: helper, clock: clock, routes: { [] },
-            authenticator: authenticator)
+            authenticator: authenticator
+        ).withoutTheMachinesRoutes()
         try await m.connect(p.id)
         XCTAssertEqual(clock.sleeps, [])
 
@@ -851,7 +869,8 @@ final class ConnectionManagerTests: XCTestCase {
         clock = FakeClock(t0.addingTimeInterval(37))  // next window, 3 s left
         let next = ConnectionManager(
             store: store, helper: helper, clock: clock, routes: { [] },
-            authenticator: authenticator)
+            authenticator: authenticator
+        ).withoutTheMachinesRoutes()
         try await next.connect(p.id)
         XCTAssertEqual(clock.sleeps.count, 1)
         XCTAssertEqual(clock.sleeps[0], 3.25, accuracy: 0.01)
@@ -878,7 +897,7 @@ final class ConnectionManagerTests: XCTestCase {
 
         // Another process (the CLI) has not seen the connection, but the helper names the stopped pid.
         try await m.connect(p.id)
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock)
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         let stoppedByCLI = try await cli.disconnect(p.id)
         XCTAssertTrue(stoppedByCLI)
         let again = try await cli.disconnect(p.id)
@@ -899,7 +918,7 @@ final class ConnectionManagerTests: XCTestCase {
 
         // A stop by another process (CLI) is recognized through the marker file.
         try await m.connect(p.id)
-        let other = ConnectionManager(store: store, helper: helper, clock: clock)
+        let other = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         try await other.disconnect(p.id)
         await m.refresh()
         XCTAssertEqual(m.state(p.id), .disconnected)
@@ -1006,7 +1025,7 @@ final class ConnectionManagerTests: XCTestCase {
         let p = try await makeProtected(in: m, autoReconnect: true)
         try await m.connect(p.id)
         XCTAssertEqual(authenticator.calls, 1)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         XCTAssertEqual(m.state(p.id), .disconnected)
         XCTAssertTrue(events.isEmpty, "a stop, not a drop: \(events)")
@@ -1026,7 +1045,7 @@ final class ConnectionManagerTests: XCTestCase {
         await waitUntil { m.unreachableRetries[p.id] != nil && hold.waiting == 1 }
         XCTAssertEqual(authenticator.calls, 1, "the reconnects used the kept secrets")
         let starts = helper.starts.count
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         XCTAssertNil(m.unreachableRetries[p.id])
         await waitUntil { hold.waiting == 0 }
@@ -1066,7 +1085,7 @@ final class ConnectionManagerTests: XCTestCase {
         await m.refresh()
         await waitUntil { m.unreachableRetries[p.id] != nil && hold.waiting == 1 }
         let starts = helper.starts.count
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         hold.release()
         await waitUntil { m.unreachableRetries[p.id] == nil }
         makeServerReachable()
@@ -1087,7 +1106,7 @@ final class ConnectionManagerTests: XCTestCase {
         helper.simulateExit(p.id)
         await m.refresh()
         await waitUntil { hold.waiting == 1 }
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         hold.release()
         await waitUntil { m.reconnecting[p.id] == nil }
         XCTAssertEqual(events, [.dropped(profileID: p.id, willReconnect: true)])
@@ -1109,7 +1128,7 @@ final class ConnectionManagerTests: XCTestCase {
         helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
         await m.refresh()
         XCTAssertTrue(m.state(p.id).isConnected)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         XCTAssertNil(m.reconnecting[p.id])
         await waitUntil { hold.waiting == 0 }
@@ -1424,6 +1443,41 @@ final class ConnectionManagerTests: XCTestCase {
         }
     }
 
+    /// A launch whose `--route-up` only records routes (#325: the Mac's, `routeUpOnlyRecords`): OpenVPN's warning that it
+    /// could not run it ends nothing, the tunnel is connected, also after a log longer than any part of it the checks read
+    /// (the launch's mode is not read from the log); where `--route-up` is the DNS hook (Linux with OpenVPN 2.6) the same
+    /// warning still fails the set-up.
+    func testARecordOnlyRouteUpThatCouldNotRunEndsNothing() async throws {
+        let verbose = (0..<3500).map { "2026-01-01 10:00:00 TLS: read \($0) of a long handshake, padded out to be long enough\n" }
+        let body =
+            "2026-01-01 10:00:00 OpenVPN 2.7.1 x86_64-apple-darwin [SSL (OpenSSL)] [LZO] [LZ4] [PKCS11] [MH/RECVDA] [AEAD]\n"
+            + verbose.joined() + """
+                2026-01-01 10:00:01 TUN/TAP device utun5 opened
+                2026-01-01 10:00:01 WARNING: Failed running command (--route-up): could not execute external program
+                2026-01-01 10:00:01 Initialization Sequence Completed
+
+                """
+        XCTAssertGreaterThan(body.utf8.count, 256 * 1024)
+        helper.startLog = body
+        let p = try makeOpenVPN()
+        let m = makeManager()
+        m.routeUpOnlyRecords = true
+        try await m.connect(p.id)
+        XCTAssertTrue(m.state(p.id).isConnected)
+        XCTAssertEqual(helper.stops.filter { $0 == p.id }, [])
+        try await m.disconnect(p.id)
+        let linux = makeManager()
+        linux.routeUpOnlyRecords = false
+        let p26 = try makeOpenVPN("OpenVPN 2.6")
+        do {
+            try await linux.connect(p26.id)
+            XCTFail("reported connected")
+        } catch {
+            guard case .setupFailed(let reason, _)? = error as? PTError else { return XCTFail("\(error)") }
+            XCTAssertEqual(reason, "WARNING: Failed running command (--route-up): could not execute external program")
+        }
+    }
+
     func testFailedAllTrafficRouteIsAnError() async throws {
         let p = try makeOpenVPN()
         helper.startLog = """
@@ -1459,7 +1513,7 @@ final class ConnectionManagerTests: XCTestCase {
             m.warnings[p.id],
             "Connected, but part of the network setup failed: add net 203.0.113.5: gateway 192.168.1.1: File exists")
         // Another process (the CLI after connecting elsewhere) sees the same.
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock, routes: { [] })
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock, routes: { [] }).withoutTheMachinesRoutes()
         await cli.refresh()
         XCTAssertNotNil(cli.warnings[p.id])
         try await m.disconnect(p.id)
@@ -1790,7 +1844,7 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(m.lastSending(p.id)?.sending.secondsLeft, 10)
 
         // Another process (the CLI) reads the same file.
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock)
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         XCTAssertEqual(cli.activity(p.id), expected)
     }
 
@@ -1887,11 +1941,11 @@ final class ConnectionManagerTests: XCTestCase {
 
         // A session another process started, not up yet: stopped; once up: disconnected.
         helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         XCTAssertEqual(m.activity(p.id).last?.kind, .stoppedByUser)
         helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
         try Data("2026-01-01 10:00:01 Initialization Sequence Completed\n".utf8).write(to: store.logURL(p.id))
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         XCTAssertEqual(m.activity(p.id).last?.kind, .disconnectedByUser)
 
         // Stopping the automatic reconnects after a drop.

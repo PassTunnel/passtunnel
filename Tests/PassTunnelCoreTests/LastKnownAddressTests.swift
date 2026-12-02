@@ -837,7 +837,7 @@ extension ConnectionManagerTests {
         let (p, m) = try await makeProtectedAnyConnect(fake)
         fake.results = [Out.success]
         try await m.connect(p.id)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         try await clock.sleep(61)
         fake.results = [Out.output(status: 1, stderr: Out.notFound), Out.success]

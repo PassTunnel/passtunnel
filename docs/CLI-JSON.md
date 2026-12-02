@@ -300,7 +300,19 @@ off when it was measured after the rejection or checked on request since; see be
 that OpenVPN's DNS script set, with no VPN session running to undo it, so no name resolves; `{"service":
 "Wi-Fi", "servers": ["10.8.0.1"], "in_effect": true}`, the first entry of `diagnose` that is in effect; a
 leftover on a service not in use is never attached; with `last_known_address` too, it is the likely reason the name
-failed and the address was tried). `reply` and
+failed and the address was tried), `server_route_left_behind` (`unreachable` or `failed` with nothing sent, or
+`host_not_found` whose last known address was tried; OpenVPN profiles only, whose log names the address; and only when
+the reason is a local socket error, the connection to this very address failed with it, and the table, read again at
+the failure, holds that route alone: a host route to it through a router of a network the computer is no
+longer on, which the helper did not remove before the try; `{"address": "203.0.113.10", "prefix_length": 32,
+"gateway": "192.168.1.1", "interface": "en0", "not_removed": "no record shows that a PassTunnel session added it, so
+PassTunnel leaves it to you", "command": "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255
+192.168.1.1"}`; `not_removed`: what the helper said of it (it may still work, removing it failed, a session of its
+profile is running), that it has no record of it, that it did not say (its reply left routes out), that it did not
+answer in time, or on Linux that PassTunnel does not remove routes on this computer; `command`: what
+removes exactly it by hand, left out when no command names exactly one route; see `routes_left_behind` of
+`diagnose`). An `unreachable` whose `reason` is "Can't assign requested address" (Linux:
+"Cannot assign requested address") failed on this computer, not at the server, and its message says so. `reply` and
 `reason` pass through the same redaction as `log --json`. New kinds may be added.
 
 `last_known_address` (`host_not_found`; Cisco AnyConnect, Palo Alto GlobalProtect with `skip_portal`, and OpenVPN with one named server and an explicit server identity): the server's
@@ -360,9 +372,9 @@ From `helper status` and inside the MCP tools `get_status` and `diagnose`.
 
 ```json
 {
-  "expected_protocol_version" : 5,
+  "expected_protocol_version" : 6,
   "outdated" : false,
-  "protocol_version" : 5,
+  "protocol_version" : 6,
   "raw_status" : 1,
   "responding" : true,
   "state" : "enabled"
@@ -424,7 +436,7 @@ connecting, without connecting and without any secret's value.
 {
   "app_path" : "/Applications/PassTunnel.app",
   "build" : "45",
-  "helper" : { "expected_protocol_version" : 5, "protocol_version" : 5, "raw_status" : 1, "responding" : true, "state" : "enabled" },
+  "helper" : { "expected_protocol_version" : 6, "protocol_version" : 6, "raw_status" : 1, "responding" : true, "state" : "enabled" },
   "in_applications" : true,
   "macos_version" : "27.0.1",
   "network" : { "interface" : "wifi", "online" : true },
@@ -441,6 +453,12 @@ connecting, without connecting and without any secret's value.
       "server" : "vpn.example.com",
       "totp_saved" : true,
       "type" : "forti"
+    }
+  ],
+  "routes_left_behind" : [
+    {
+      "address" : "203.0.113.10", "command" : "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1",
+      "gateway" : "192.168.1.1", "interface" : "en0", "prefix_length" : 32, "profiles" : ["work"]
     }
   ],
   "tools" : [
@@ -461,7 +479,33 @@ server the script could use: it then still writes its settings, without servers)
 configuration cannot be read. `in_effect`: the Mac uses it now (it is the primary service, or the default
 resolver has those servers), and then, with servers, no name resolves; otherwise it matters only once that service is used
 again. PassTunnel gives back what its own sessions set (the helper checks after every OpenVPN session);
-these are settings nothing shows it set, so it leaves them, and restarting the Mac sets them back. Per profile: `ok` (nothing found that would stop a
+these are settings nothing shows it set, so it leaves them, and restarting the Mac sets them back.
+`routes_left_behind` (#325): routes known to lead nowhere, through a router of a network the computer is no longer on
+(never through a tunnel or point-to-point interface, never one of several next hops, never `default`, `0/1` or `128/1`;
+a route whose state cannot be read is not listed), host routes and networks alike, each `{"address": "203.0.113.10",
+"prefix_length": 32, "gateway": "192.168.1.1", "interface": "en0", "command": "sudo /sbin/route -n delete -inet -net
+203.0.113.10 -netmask 255.255.255.255 192.168.1.1", "profiles": ["acme"]}` (`command`: what removes exactly that entry by
+hand: on the Mac its own key, a network entry by its mask and only a host entry by `-host`, and the gateway, which the
+Mac's `route delete` does not choose by (it removes the route to that destination whichever router it names: disconnect a
+VPN to it first, the sentence says); on Linux `sudo ip -4 route del … via … dev …` (`-6` for IPv6) and `metric …` when the route has one; left
+out when no command would name exactly one route: the table holds more than one route to that destination, or on Linux
+a route of any table has several next hops, a TOS or source selector, a nexthop object or any attribute a plain unicast
+route does not have (such as `RTA_VIA` or `RTA_MARK`), or the routing rules are not the kernel's defaults or cannot be read whole,
+and then the sentence says to check it by hand;
+`profiles`: for a host route, the profiles whose server has that address, by the address or what the name resolves to
+now, the names looked up only when there is such a route; empty for a network); empty when there are none, left out
+when the routing table cannot be read. An earlier session's tool that was killed or crashed usually left it: a host
+route to a server makes every connection to it fail on the computer itself ("Can't assign requested address"), a route
+to a network sends that network nowhere. Automatic removal is macOS only for now: the Mac's helper removes only routes
+it captured as added by an OpenVPN launch of its own (absent right before it started the tool, present right after its
+route-up hook), only while they are known to lead nowhere (the computer is demonstrably on another network) and no
+session of that profile runs, before a try of any of the user's profiles (`network_route_removed`,
+`server_route_removed` in the activity); nothing is removed when a session ends. On Linux PassTunnel only detects and
+reports these routes: it records none and removes none. `diagnose` cannot tell whose a route is: its sentence says what PassTunnel does
+with such a route and gives the command when there is one.
+Cisco AnyConnect and Palo Alto GlobalProtect sessions revert their own routes. A restart removes them all. A route no
+record covers (a static route you set, another product's, one an older PassTunnel or openfortivpn left) is only
+reported, with the command. Per profile: `ok` (nothing found that would stop a
 connect; the server can still refuse it), `server`, `protected`, `password_saved` / `totp_saved`
 (whether, never the value), `asks_for` (fields asked on every connect: `username`, `password`, `otp`),
 `problems` (error objects), `clock`, the profile's last [ClockOffset](#clockoffset) when there is
@@ -544,6 +588,11 @@ One event of the activity log (`profiles/<id>/activity.jsonl`, the last 500 even
 | `disconnected_by_user` | | A connection that was up was ended |
 | `dns_restored` | `service` (the network service, e.g. `Wi-Fi`), `settings` (what of the VPN's was still set: its DNS servers, or its search domains) | After an OpenVPN session ended, the helper gave that service its own DNS back |
 | `dns_left_behind` | `service`, `settings` (the VPN's DNS servers still set) | A VPN's DNS is still set on that service with no session to undo it: the helper could not give it back yet and tries again, or nothing showed that PassTunnel set it and it was left as it is; while the Mac uses that service, no name resolves |
+| `server_route_removed` | `server_address`, `gateway`, `interface` | Before a try: the helper removed a host route to that address that an ended session of the user's added (it had recorded it) and left through `gateway`, a router of a network the computer is no longer on (macOS only: on Linux PassTunnel removes no route) |
+| `network_route_removed` | `network` (e.g. `10.1.0.0/16`), `gateway`, `interface` | Before a try: the helper removed a route to that network that an ended session of the user's put around its tunnel and left (it had recorded it, and it led nowhere now; macOS only) |
+| `server_route_left_behind` | `server_address`, `gateway`, `interface`, `reason` | Before a try: a host route to the profile's server through a router of a network the computer is no longer on is there and was not removed; `reason` says why (no record shows a PassTunnel session added it, it may still work, more than one route leads there, a session of its profile is running, the routing table could not be read, removing it failed, the helper did not say what it did with it, did not answer in time, could not be asked or turned the request down; on Linux that PassTunnel does not remove routes on that computer); every connection to that address fails on the computer until it is gone |
+| `routes_not_recorded` | | Before a try: routes a VPN session added were not recorded, as the helper's records were full; they are never removed automatically (said once; the helper keeps saying it until the app has recorded it) |
+| `route_events_omitted` | `count` | Before a try: `count` more route events than one try records (8) were left out of the activity |
 
 `address` is always the tunnel's own address (`connected`); a server's address is `server_address` (or
 `via_server_address`), so the two never share a key. In ConnectionFailure and DiagnoseReport the object
@@ -579,7 +628,7 @@ the ones you do not know.
 | `log ID --activity [-n N]` | LogReport with `"source": "activity"` and `events`, the last N events (at most 500) |
 | `diagnose [--check-clock]` | DiagnoseReport; `--check-clock` asks the time server too (exit 0 also when that fails: `clock_error`) |
 | `helper status` | HelperReport (exit 5 unless enabled, answering and current) |
-| `version` | `{"version": "1.1.0", "build": "12", "app_path": "/Applications/PassTunnel.app", "helper_protocol_version": 5}` |
+| `version` | `{"version": "1.1.0", "build": "12", "app_path": "/Applications/PassTunnel.app", "helper_protocol_version": 6}` |
 
 `import` adds `skipped` to the ProfileSummary: the lines of an `.ovpn` that PassTunnel left out of the
 stored configuration (kept there as comments, see

@@ -46,9 +46,10 @@ public enum Spawner {
     /// posix_spawn in a new process group, stdin from /dev/null, stdout+stderr to `outputFD`,
     /// default signal handlers, no inherited descriptors. `suspended`: the process is created stopped
     /// before its first instruction and runs only after SIGCONT.
+    /// `stillInTime` (#325's delete): asked right before `posix_spawn`; false spawns nothing (`ETIMEDOUT`).
     public static func spawn(
         executable: String, arguments: [String], environment: [String],
-        workingDirectory: String, outputFD: Int32, suspended: Bool = false
+        workingDirectory: String, outputFD: Int32, suspended: Bool = false, stillInTime: (() -> Bool)? = nil
     ) throws -> pid_t {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -78,6 +79,7 @@ public enum Spawner {
             envp.forEach { free($0) }
         }
         var pid: pid_t = 0
+        if let stillInTime, !stillInTime() { throw Failure(code: ETIMEDOUT) }
         let rc = posix_spawn(&pid, executable, &actions, &attr, argv, envp)
         guard rc == 0 else { throw Failure(code: rc) }
         return pid

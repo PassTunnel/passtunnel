@@ -69,12 +69,29 @@ final class FullTunnelTests: XCTestCase {
         XCTAssertEqual(RoutingTable.parse(Array(buf.prefix(10))), [], "truncated")
     }
 
-    func testReadsTheLiveTable() {
+    /// These read this machine's own tables (read-only): only with `PASSTUNNEL_LIVE_TABLE_TESTS=1`, never in an
+    /// ordinary run.
+    static func requireLiveTables() throws {
+        guard ProcessInfo.processInfo.environment["PASSTUNNEL_LIVE_TABLE_TESTS"] == "1" else {
+            throw XCTSkip("reads the host's routing table; set PASSTUNNEL_LIVE_TABLE_TESTS=1 to run it")
+        }
+    }
+
+    func testReadsTheLiveTable() throws {
+        try Self.requireLiveTables()
         // Read-only; every Mac has loopback routes.
         XCTAssertTrue(RoutingTable.ipv4Routes().contains { $0.interface == "lo0" })
     }
     #elseif os(Linux)
-    func testReadsTheLiveTables() {
+    /// See the Mac's `requireLiveTables`.
+    static func requireLiveTables() throws {
+        guard ProcessInfo.processInfo.environment["PASSTUNNEL_LIVE_TABLE_TESTS"] == "1" else {
+            throw XCTSkip("reads the host's routing table; set PASSTUNNEL_LIVE_TABLE_TESTS=1 to run it")
+        }
+    }
+
+    func testReadsTheLiveTables() throws {
+        try Self.requireLiveTables()
         // Read-only, without privileges; every network namespace has the default rules, a loopback
         // link and its routes in the local table.
         var routes: [Netlink.Route] = []
@@ -199,6 +216,7 @@ final class FullTunnelTests: XCTestCase {
         XCTAssertEqual(
             messages.compactMap { Netlink.Link($0.body) },
             [Netlink.Link(index: 1, name: "lo"), Netlink.Link(index: 4, name: "tun0", kind: "tun")])
+        XCTAssertEqual(messages.compactMap { Netlink.Link($0.body)?.flags }, [4163, 4163], "#325 reads the flags too")
         XCTAssertFalse(Netlink.messages(Array(buf.prefix(30))).finished, "more to come")
         XCTAssertEqual(Netlink.messages(Array(buf.prefix(30))).messages.count, 0, "truncated message")
         XCTAssertEqual(Netlink.messages([]).messages.count, 0)
@@ -792,6 +810,22 @@ final class FullTunnelTests: XCTestCase {
                 reason: "WARNING: Failed running command (--up/--down): external program exited with error status: 1", allTraffic: true))
         let updown = VPNLog.setupProblem(Self.linuxOpenVPNLog + "2026-01-01 10:00:01 WARNING: Failed running dns updown\n")
         XCTAssertEqual(updown?.allTraffic, true)
+    }
+
+    /// A launch whose `--route-up` only records routes (#325: the Mac's; the caller says so, `routeUpOnlyRecords`, never
+    /// the log): OpenVPN's warning that it could not run that hook is no failed set-up. Without it (Linux with OpenVPN 2.6,
+    /// whose `--route-up` is the DNS hook) it is one, as before; an explicit DNS failure is one either way.
+    func testARouteUpThatOnlyRecords() {
+        let routeUp = "2026-01-01 10:00:01 WARNING: Failed running command (--route-up): could not execute external program\n"
+        let log = Self.linuxOpenVPNLog + routeUp
+        XCTAssertNil(VPNLog.setupProblem(log, routeUpOnlyRecords: true))
+        XCTAssertEqual(VPNLog.setupProblem(log)?.allTraffic, true)
+        let hook = "passtunneld dns-hook: setting DNS failed: invalid DNS server “192.0.2.1;x”\n"
+        XCTAssertEqual(VPNLog.setupProblem(Self.linuxOpenVPNLog + hook, routeUpOnlyRecords: true)?.allTraffic, true)
+        let updown = "2026-01-01 10:00:01 WARNING: Failed running command (dns updown): external program exited with error status: 1\n"
+        XCTAssertEqual(VPNLog.setupProblem(Self.linuxOpenVPNLog + updown, routeUpOnlyRecords: true)?.allTraffic, true)
+        let upDown = "2026-01-01 10:00:01 WARNING: Failed running command (--up/--down): external program exited with error status: 1\n"
+        XCTAssertEqual(VPNLog.setupProblem(Self.linuxOpenVPNLog + upDown, routeUpOnlyRecords: true)?.allTraffic, true)
     }
 
     /// openfortivpn on Linux: the same lines as on the Mac for the address and the interface.

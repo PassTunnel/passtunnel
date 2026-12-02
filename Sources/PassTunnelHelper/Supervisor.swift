@@ -48,6 +48,8 @@ final class Supervisor {
     private var pendingRestores: Set<Key> = []
     /// OpenVPN sessions' DNS once their tool has ended (`OpenVPNDNSKeeper`): settled, retried, carried over a start.
     private let dns: OpenVPNDNSKeeper
+    /// The routes OpenVPN sessions add through the original gateway (#325): snapshot, watch, capture, import, repair.
+    private var routes: SessionRouteObserver!
     /// The longest an event (a session's end, a start, a retry) waits on this queue for OpenVPN's script lock, once
     /// for all the sessions it checks (`OpenVPNDNSKeeper.LockRound`). The script holds it for one run of a few
     /// hundred milliseconds; when it stays taken, the checks wait for the next event (`lockBusy`), never a start.
@@ -69,6 +71,9 @@ final class Supervisor {
             lock: { ScriptLock.acquire(wait: Self.scriptLockWait) },
             appendToLog: { key, owner, line in core.appendToLog(line, owner: owner, profileID: key.profileID, uid: key.uid) },
             report: { dnsLog.notice("\($0, privacy: .public)") })
+        let routeLog = Logger(subsystem: PT.helperLabel, category: "routes")
+        routes = SessionRouteObserver(
+            runRoot: core.runRoot, lifecycleQueue: queue, environment: .mac { routeLog.notice("\($0, privacy: .public)") })
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + Self.logCheckInterval, repeating: Self.logCheckInterval)
         timer.setEventHandler { [weak self] in self?.capLogs() }
@@ -97,10 +102,12 @@ final class Supervisor {
     // MARK: - Requests
 
     func handle(_ request: HelperRequest, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
+        // The moment the request reached the supervisor, on the monotonic clock its deadline is measured on.
+        let received = SessionRoutes.bootClock()
         queue.async {
             switch request {
             case .startOpenVPN(let s):
-                reply(self.start(profileID: s.profileID, uid: uid) { _ in try self.core.prepareOpenVPN(s, uid: uid) })
+                reply(self.start(profileID: s.profileID, uid: uid, observesRoutes: true) { _ in try self.core.prepareOpenVPN(s, uid: uid) })
             case .startForti(let s):
                 reply(self.start(profileID: s.profileID, uid: uid) { _ in try self.core.prepareForti(s, uid: uid) })
             case .startOpenConnect(let s):
@@ -112,6 +119,13 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
+            case .removeSessionRoutes(let id, let timeout, let acknowledged):
+                // Off this queue but for each delete's last step; a profile whose session runs or starts (asked on this
+                // queue) is left alone, whatever its routes look like.
+                self.routes.repair(
+                    uid: uid, profileID: id, received: received, timeout: timeout, acknowledged: acknowledged,
+                    running: { [weak self] in Set(self?.jobs.values.filter { $0.ownerUID == uid }.map(\.profileID) ?? []) },
+                    reply: reply)
             case .status:
                 reply(
                     .success(
@@ -136,9 +150,10 @@ final class Supervisor {
     /// `prepare` checks the request and writes the session's files; it is given `stage`, which stages the
     /// tools once per start (openconnect's config names the staged hook), and they are staged after it
     /// otherwise. `typeName` names the profile's type in messages ("Palo Alto GlobalProtect"), nil for a type whose
-    /// sessions leave no network to restore.
+    /// sessions leave no network to restore. `observesRoutes` (OpenVPN): the routes it adds through the original gateway
+    /// are recorded (`SessionRoutes`), from a snapshot taken right before the verified tool is resumed.
     private func start(
-        profileID: String, uid: uid_t, typeName: String? = nil,
+        profileID: String, uid: uid_t, typeName: String? = nil, observesRoutes: Bool = false,
         prepare: (_ stage: () throws -> ToolStager.Staged) throws -> HelperCore.LaunchPlan
     ) -> HelperResponse {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -210,14 +225,25 @@ final class Supervisor {
             defer { if let output { close(output.write) } }
             // `state` is written before the tool runs, so openconnect's hook always finds it (`VPNHook.session`).
             let pid: pid_t
+            let session = SessionRouteObserver.Session(uid: uid, profileID: profileID)
+            var launched: pid_t?
             do {
                 pid = try Spawner.spawnVerified(
                     executable: executable, arguments: plan.arguments,
                     environment: HelperCore.environment(for: plan.tool),
                     workingDirectory: plan.runDir, outputFD: output?.write ?? plan.logFD,
                     verifier: verifier,
-                    beforeResume: { pid in try self.writeState(plan: plan, pid: pid, executable: executable, launching: true) })
+                    beforeResume: { pid in
+                        try self.writeState(plan: plan, pid: pid, executable: executable, launching: true)
+                        // The table right before the checked tool runs, and the watch for its route-up hook armed before
+                        // it runs (`SessionRouteObserver`); best effort: nothing of it can fail or hold up the start.
+                        if observesRoutes {
+                            launched = pid
+                            self.routes.launching(session, runDir: plan.runDir, pid: pid)
+                        }
+                    })
             } catch {
+                if let launched { routes.abandoned(session, pid: launched) }
                 if let output { close(output.read) }
                 throw error
             }
@@ -237,6 +263,7 @@ final class Supervisor {
                 runDir: plan.runDir, isChild: true, sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket,
                 logFD: logCopy >= 0 ? logCopy : nil)
             track(job)
+            if observesRoutes { routes.started(session, pid: pid, outputFD: job.logFD) }
             if plan.mgmtSocket != nil { restrictSocketWhenReady(job.key, pid: pid, attempt: 0) }
             if plan.tool == .openconnect { superviseOpenConnect(job.key, pid: pid, since: Date()) }
             log.info("started \(plan.tool.rawValue, privacy: .public) for \(profileID, privacy: .public), uid \(uid), pid \(pid)")
@@ -332,6 +359,8 @@ final class Supervisor {
         terminate(job)
     }
 
+    private func routeSession(_ key: Key) -> SessionRouteObserver.Session { .init(uid: key.uid, profileID: key.profileID) }
+
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. An openconnect session is
     /// marked as stopping first: a hook running now applies no further change (`OpenConnectMarks`).
     private func terminate(_ job: Job) {
@@ -373,6 +402,7 @@ final class Supervisor {
                 let live = liveRunDirs(except: job.key)
                 let settled = dns.settle(job.key, runDir: job.runDir, live: live, sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
                 let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
+                routes.ended(routeSession(job.key), pid: job.pid)
                 OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
             }
         }
@@ -418,6 +448,7 @@ final class Supervisor {
         let settled = dns.settle(
             job.key, runDir: job.runDir, live: liveRunDirs(), sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
         let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
+        routes.ended(routeSession(job.key), pid: job.pid)
         if let fd = job.logFD { close(fd) }
         // The configuration, auth file and socket go; while the DNS is not back, its records stay.
         OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
@@ -610,8 +641,9 @@ final class Supervisor {
     /// stale run directories. Tools started by a protocol-2 helper (`<root>/<id>/state`) are stopped:
     /// their management socket is in the profile directory, where this version never looks.
     /// A tool that was killed rather than stopped cleanly (also when launchd stops an unregistered
-    /// helper) may leave the host route to its server via the default gateway behind. Nothing to clean
-    /// up: the next connect's "File exists" for that route is harmless (`VPNLog.setupProblem` ignores it).
+    /// helper) leaves the routes it put through the original gateway (the server's host route, `route …
+    /// net_gateway`). Here they are only recorded, from the launch's capture (`SessionRoutes`); a recorded one is removed
+    /// before a later try once it is known to lead nowhere (#325), any other only reported (`diagnose`).
     /// openconnect's hook keeps a record of what it changed: a session that is not adopted is restored from
     /// it first (`restoreNetwork`), and one whose revert fails keeps only its record.
     func adoptOrphans() {
@@ -632,6 +664,7 @@ final class Supervisor {
                 let path = root + "/" + entry
                 if entry == ToolStager.toolsDirName { continue }  // staged tools (`ToolStager`)
                 if entry == OpenConnectLock.fileName { continue }  // openconnect's network lock
+                if entry == SessionRoutes.ledgerDirName { continue }  // routes sessions left (`SessionRoutes`)
                 if let legacy = Self.readState(path + "/state") {
                     recorded.insert(legacy.pid)
                     if Self.isAlive(legacy) {
@@ -669,6 +702,8 @@ final class Supervisor {
                         // A tool that ended while no helper ran: undo what its DNS hook left first.
                         if let decision, decision != .adopt, let dir = try? core.openRunDir(profileID: id, uid: uid) {
                             restoreDNS(runDir: dir.path, profileID: id, uid: uid, outputFD: nil)
+                            // What its session's capture fixed and had not been recorded yet (a tool killed right after it).
+                            routes.adopted(.init(uid: uid, profileID: id), runDir: dir.path, pid: state?.pid)
                         }
                         // openconnect's network, also of a session a previous helper could not restore.
                         if HelperCore.isValidProfileID(id), Self.isRealDirectory(path + "/" + id),
@@ -695,6 +730,8 @@ final class Supervisor {
                         Job(
                             profileID: id, ownerUID: uid, pid: state.pid, executable: state.executable,
                             runDir: dir.path, isChild: false, sessionDir: dir, mgmtSocket: socket, logFD: nil))
+                    // Adoption is import-only: what the launch's capture fixed; no capture is started here.
+                    routes.adopted(.init(uid: uid, profileID: id), runDir: dir.path, pid: state.pid)
                     if Self.isOpenConnect(state.executable) {
                         superviseOpenConnect(Key(uid: uid, profileID: id), pid: state.pid, since: Date())
                     }

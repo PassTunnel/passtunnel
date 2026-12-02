@@ -184,6 +184,9 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
+            case .removeSessionRoutes:
+                // macOS only (#325): passtunneld records and removes no route, and the Linux client never asks.
+                reply(.failure("Removing the routes a session left is not supported on this computer."))
             case .status:
                 reply(
                     .success(

@@ -102,7 +102,8 @@ final class ConnectionStressTests: XCTestCase {
         let m = ConnectionManager(
             store: store, helper: helper, clock: clock ?? self.clock,
             healthProbe: healthProbe ?? { _ in (true, 1) },
-            preferences: { Preferences() })
+            preferences: { Preferences() }
+        ).withoutTheMachinesRoutes()
         m.events.sink { [weak self] in self?.events.append($0) }.store(in: &bag)
         return m
     }

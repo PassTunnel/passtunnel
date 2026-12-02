@@ -57,16 +57,32 @@ parameter), resolved and checked as the tools are (below).
 
 One request per connection, one JSON object per line, at most 64 KiB:
 
-- `{"op":"hello"}` → `{"protocol":5,"build":"<hex SHA-256 of passtunneld>","build_number":N}`. The
+- `{"op":"hello"}` → `{"protocol":6,"build":"<hex SHA-256 of passtunneld>","build_number":N}`. The
   client's `ensureCompatible()` uses it as the `version` and `build` XPC calls are used on the Mac.
   The daemon hashes `/proc/self/exe` once at start. `build_number` (and `helper_build` in every
   reply) is the build number a release build compiles in (`DaemonBuild`, see Distribution);
   development builds have none and leave both out.
 - `{"op":"perform","request":<HelperRequest>}` → `<HelperResponse>`. Request decoding is
-  `HelperCore.decodeRequest`, unchanged, and so are the request types and `PT.helperProtocolVersion`
+  `HelperCore.decodeRequest`, the Mac's, and so are the request types and `PT.helperProtocolVersion`, now 6
   (`startOpenConnect` since #187, below, with protocol 5's `protocol`, whose `gp` the daemon runs since #234:
   [Palo Alto GlobalProtect](#palo-alto-globalprotect); the `status` reply's `tunnels` for the caller's own Cisco
-  AnyConnect and GlobalProtect sessions).
+  AnyConnect and GlobalProtect sessions). Protocol 6's `remove_session_routes` (#325; ARCHITECTURE.md, "A server's
+  route left behind") is macOS only: passtunneld answers it as refused (after a start's access rule). On Linux
+  PassTunnel detects and reports the routes a session left around its tunnel, and records and removes none: OpenVPN's
+  arguments, passtunneld's DNS hook and every session's start, stop and recovery are as before #325. The client reads
+  the table unprivileged: `diagnose` and a failure that follows report a route that leads nowhere, with `ip -4 route del
+  <network>/<length> via <gateway> dev <interface> metric <metric>` (`-6` for IPv6, `metric …` only when the route has
+  one) only when that command names exactly one route. The gate, taken over the whole dump before the main table is
+  picked out: no command when another route of its destination competes; when any route of any table came with several
+  next hops (`RTA_MULTIPATH`, also with one), a nexthop object (`RTA_NH_ID`), a TOS or a source selector, or any
+  attribute a plain unicast route does not have (allowed: `RTA_DST`, `RTA_OIF`, `RTA_GATEWAY`, `RTA_PRIORITY`,
+  `RTA_TABLE`, `RTA_PREFSRC` and the IPv6 metadata `RTA_CACHEINFO`, `RTA_PREF`, `RTA_EXPIRES`; a next hop only with
+  `RTA_GATEWAY`); or when the routing rules are not exactly the kernel's defaults or cannot be read whole. Then the route is to
+  be checked by hand (a failure still names it). This reading (`LinuxNetwork.kernelRoutesAndGate`) is none at all when
+  the kernel marks the dump interrupted, a datagram is cut short, the dump ends without a whole, zero-status
+  `NLMSG_DONE`, an
+  attribute or next hop is broken, a fixed-size attribute (`RTA_OIF`, `RTA_PRIORITY`, `RTA_TABLE`, `RTA_NH_ID`, a rule's
+  32-bit ones) has another size, an address of any table has the wrong size, or the reader's cap or deadline is reached.
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).
 
 A client has 5 s to send its line and 5 s to take the reply; each connection is served on a thread

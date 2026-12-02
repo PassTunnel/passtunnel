@@ -44,7 +44,7 @@ final class OpenConnectRequestTests: XCTestCase {
                 "set_dns", "set_routes"
             ])
         XCTAssertEqual(object["type"] as? String, "start_openconnect")
-        XCTAssertEqual(object["protocol_version"] as? Int, 5)
+        XCTAssertEqual(object["protocol_version"] as? Int, PT.helperProtocolVersion)
         XCTAssertEqual(object["protocol"] as? String, "anyconnect")
         XCTAssertEqual(object["profile_gateway_server_cert"] as? String, "")
         XCTAssertEqual(object["connect_url"] as? String, "https://vpn.example.com:8443/")

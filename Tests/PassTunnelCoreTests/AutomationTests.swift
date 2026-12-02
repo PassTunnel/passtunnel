@@ -252,7 +252,8 @@ final class MCPServerTests: XCTestCase {
         let manager = ConnectionManager(
             store: store, helper: helper, clock: clock ?? self.clock,
             healthProbe: { _ in (false, 0) }, preferences: { Preferences() },
-            routes: { [] }, authenticator: authenticator ?? self.authenticator)
+            routes: { [] }, authenticator: authenticator ?? self.authenticator
+        ).withoutTheMachinesRoutes()
         manager.serverClock = serverClock
         manager.systemVersion = macOS
         let automation = AutomationService(
@@ -1387,7 +1388,7 @@ final class MCPServerTests: XCTestCase {
         let connected = try await structured(server, "connect", ["profile_id": p.id])
         XCTAssertEqual(connected["state"] as? String, "connected")
         XCTAssertEqual(authenticator.calls, 1)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         let status = try await structured(server, "get_status", ["profile_id": p.id])
         XCTAssertEqual((status["profiles"] as? [[String: Any]])?.first?["state"] as? String, "disconnected")
 
@@ -1500,7 +1501,7 @@ final class MCPServerTests: XCTestCase {
 
     func testProtectedProfileAsksOnTheMacAndReportsWhyItFailed() async throws {
         let server = makeServer(allowConnect: true)
-        let manager = ConnectionManager(store: store, helper: helper, clock: clock, authenticator: authenticator)
+        let manager = ConnectionManager(store: store, helper: helper, clock: clock, authenticator: authenticator).withoutTheMachinesRoutes()
         let plain = try makeOpenVPN()
         var p = plain
         p.requireAuth = .connect
@@ -1687,7 +1688,8 @@ final class MCPServerTests: XCTestCase {
     func testVaultExpiryForgetsConfirmationsOnLockAndSleep() async throws {
         let manager = ConnectionManager(
             store: store, helper: helper, clock: clock, preferences: { Preferences() },
-            authenticator: authenticator)
+            authenticator: authenticator
+        ).withoutTheMachinesRoutes()
         let plain = try makeOpenVPN()
         var p = plain
         p.requireAuth = .connect

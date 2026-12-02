@@ -47,7 +47,8 @@ final class NetworkOverlapConnectionTests: XCTestCase {
     func makeManager(routes: [RoutingTable.Route] = []) -> ConnectionManager {
         let m = ConnectionManager(
             store: store, helper: helper, clock: clock, healthProbe: { _ in (false, 0) },
-            preferences: { Preferences() }, routes: { routes }, authenticator: FakeAuthenticator())
+            preferences: { Preferences() }, routes: { routes }, authenticator: FakeAuthenticator()
+        ).withoutTheMachinesRoutes()
         m.tunnelRoutes = { [weak self] in self?.tunnelTable[$0] ?? [] }
         return m
     }

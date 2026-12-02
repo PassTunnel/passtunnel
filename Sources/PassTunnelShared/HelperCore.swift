@@ -377,16 +377,20 @@ public struct HelperCore {
             #if os(Linux)
             let dnsPath = try linkDNSHook(in: runDir)
             let hookPath = dnsPath
+            // Linux records no route (#325 is macOS only): OpenVPN's arguments are as they were.
+            let routeUp: String? = nil
             #else
             let dnsPath = try stageDNSScript(in: runDir)
             let hookPath = try dnsPath.map { _ in try writeDNSHook(in: runDir) }
+            // Best effort: without the route hook the session runs as it would, and records nothing.
+            let routeUp = dnsPath.flatMap { _ in try? writeRouteHook(in: runDir) }
             #endif
             let args = Self.openVPNArguments(
                 configPath: configPath, mgmtSocket: socketPath, clientUser: clientUser,
                 authFile: authPath, dnsUpdown: hookPath,
                 verbosity: Self.openVPNVerbosity(sanitized),
                 tlsVersionMin: OVPNSanitizer.tlsVersionFloor(of: sanitized),
-                hasDNSUpdown: openVPNHasDNSUpdown, queryRemote: s.queryRemote == true)
+                hasDNSUpdown: openVPNHasDNSUpdown, queryRemote: s.queryRemote == true, routeUp: routeUp)
             let logFD = try dir.createLogFile(logName)
             var plan = LaunchPlan(
                 profileID: s.profileID, ownerUID: uid, tool: .openvpn, arguments: args,
@@ -451,7 +455,7 @@ public struct HelperCore {
         configPath: String, mgmtSocket: String, clientUser: String,
         authFile: String?, dnsUpdown: String?, verbosity: Int = defaultVerbosity,
         tlsVersionMin: [String] = [OVPNSanitizer.minimumTLSVersion],
-        hasDNSUpdown: Bool = true, queryRemote: Bool = false
+        hasDNSUpdown: Bool = true, queryRemote: Bool = false, routeUp: String? = nil
     ) -> [String] {
         var args = ignoredPushPrefixes.flatMap { ["--pull-filter", "ignore", $0] }
         args +=
@@ -477,7 +481,17 @@ public struct HelperCore {
         } else {
             args += ["--script-security", "1"]
         }
+        // The hook that records the routes OpenVPN put through the original gateway (`SessionRoutes`); only with a
+        // DNS hook, which has raised the script level already.
+        if let routeUp, dnsUpdown != nil { args += ["--route-up", routeUp] }
         return args
+    }
+
+    /// Writes the Mac's route hook (`SessionRoutes.macHookText`, 0700) into `runDir` and returns its path.
+    func writeRouteHook(in runDir: String) throws -> String {
+        let path = runDir + "/" + SessionRoutes.hookName
+        try Self.writeNewFile(path, Data(SessionRoutes.macHookText.utf8), mode: 0o700)
+        return path
     }
 
     /// Pushed options OpenVPN drops (`--pull-filter ignore`, which compares the start of the option as the

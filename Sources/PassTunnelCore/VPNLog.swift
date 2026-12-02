@@ -1,4 +1,5 @@
 import Foundation
+import PassTunnelKit
 
 /// Reads the per-profile `vpn.log` written by openvpn / openfortivpn. The helper creates a fresh
 /// log for every start, so the whole file describes the current (or last) session.
@@ -108,7 +109,11 @@ public enum VPNLog {
     /// with its outcome; Linux logs the route OpenVPN adds (`LinuxRoute`) and then only a failure
     /// (`LinuxRoute.failure`), so a route followed by anything else was added. On Linux the reason is
     /// the route's line with the error.
-    public static func setupProblem(_ text: String) -> SetupProblem? {
+    /// `routeUpOnlyRecords`: the launch's `--route-up` only records routes (#325: the Mac's, where DNS is set up by
+    /// `--dns-updown`; `ConnectionManager.routeUpOnlyRecords`), so OpenVPN's warning that it could not run it is no failed
+    /// set-up step. Otherwise (Linux with OpenVPN 2.6, whose `--route-up` is the DNS hook) it is one, as before.
+    public static func setupProblem(_ text: String, routeUpOnlyRecords: Bool = false) -> SetupProblem? {
+        let routeUpIsDNS = !routeUpOnlyRecords
         let servers = remoteAddresses(text)
         let gateway = defaultGateway(text)
         var routeProblem: SetupProblem?
@@ -124,7 +129,7 @@ public enum VPNLog {
                 || (lower.contains("dns updown") && (lower.contains("failed") || lower.contains("error status")))
                 // OpenVPN 2.6 on Linux runs the daemon's hook as --route-up (and --down); the hook's own
                 // "setting DNS failed" line comes first, unless it could not say anything.
-                || lower.contains("failed running command (--route-up)")
+                || (routeUpIsDNS && lower.contains("failed running command (--route-up)"))
                 || lower.contains("failed running command (--up/--down)")
             {
                 return SetupProblem(reason: line, allTraffic: true)
@@ -313,14 +318,51 @@ public enum VPNLog {
 
     /// With `redirect-gateway`, OpenVPN first adds a host route to the server via the original default
     /// gateway. A session that was killed without cleaning up (e.g. an older helper unregistered while
-    /// connected) leaves that route behind, so the next connect gets "File exists" for it. The route
-    /// that is there already is the one OpenVPN wanted, so this is harmless. Counted as harmless only
+    /// connected) leaves that route behind, so the next connect gets "File exists" for it. While the Mac is
+    /// on the same network the route that is there already is the one OpenVPN wanted, so this is harmless; on
+    /// another network it leads nowhere and the client has the helper remove it before the try (#325,
+    /// `ConnectionManager.repairServerRoutes`). Counted as harmless only
     /// when the destination is the server this session connected to and the gateway is the default
     /// gateway OpenVPN found (when the log names it).
     static func isLeftoverServerRoute(_ route: FailedRoute, servers: Set<String>, defaultGateway: String?) -> Bool {
         guard route.error.lowercased().contains("file exists"), servers.contains(route.destination) else { return false }
         guard let defaultGateway else { return true }
         return route.gateway == defaultGateway
+    }
+
+    /// The addresses whose connection failed on this computer with a local socket error (`PTError.isLocalConnectError`),
+    /// as OpenVPN's log names them: the address of "TCP: connect to [AF_INET]203.0.113.10:443 failed: Can't assign
+    /// requested address", or for "write UDPv4 []: Can't assign requested address" the remote of the try it belongs to
+    /// (the last "link remote:", "Attempting to establish TCP connection with" before it). What a route left behind is
+    /// matched with before a failure names it (#325); empty when the log names none.
+    /// The one address whose connection failed on this computer (`locallyFailedAddresses`); nil when none, or when the
+    /// log names more than one, so that it cannot be told which error the verdict took.
+    public static func locallyFailedAddress(_ text: String) -> String? {
+        let all = locallyFailedAddresses(text)
+        return all.count == 1 ? all.first : nil
+    }
+
+    public static func locallyFailedAddresses(_ text: String) -> Set<String> {
+        var current: String?
+        var out: Set<String> = []
+        func address(after marker: String, in line: String) -> String? {
+            guard let r = line.range(of: marker) else { return nil }
+            return remoteAddresses("x link remote: " + line[r.upperBound...].prefix { $0 != " " }).first
+        }
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = withoutTimestamp(raw)
+            if let tcp = address(after: "TCP: connect to ", in: line) {
+                if PTError.isLocalConnectError(line) { out.insert(tcp) }
+                current = tcp
+                continue
+            }
+            if let remote = remoteAddresses(line).first ?? address(after: "Attempting to establish TCP connection with ", in: line) {
+                current = remote
+                continue
+            }
+            if PTError.isLocalConnectError(line), line.hasPrefix("write UDP") || line.hasPrefix("read UDP"), let current { out.insert(current) }
+        }
+        return out
     }
 
     /// Addresses of the server OpenVPN talked to: "TCP connection established with [AF_INET]203.0.113.10:443",
@@ -507,6 +549,57 @@ public enum VPNLog {
             }
         }
         return credentialsSent(text) ? nil : network
+    }
+
+    /// The reason to tell when the connection failed on this computer (`PTError.isLocalConnectError`, #325), for the
+    /// failure's text only: `verdict`, which decides whether a try is retried, is untouched by it. A local error
+    /// ("TCP: connect to … failed: Can't assign requested address", a UDP write or read that could not leave) is the
+    /// reason of its own try only, also over that try's poll timeout, never over a later try's failure at another
+    /// address or a name not found. nil when the log's last word is no such error, or the sign-in went out.
+    /// `finalTryOnly`: also nil when a later try started after it (the time ran out on that one, whose outcome is unknown).
+    public static func localReason(_ text: String, finalTryOnly: Bool = false) -> String? {
+        guard toolLoadFailure(text) == nil, !isAuthFailure(text), !credentialsSent(text) else { return nil }
+        var local: (reason: String, attempt: Int)?
+        var attempt = 0
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = withoutTimestamp(raw)
+            if configurationProblem(line) != nil { return nil }
+            if isNewAttempt(line) { attempt += 1 }
+            if unresolvedHost(line) != nil {
+                local = nil
+            } else if let reason = noAnswer(line) ?? localSocketError(line) {
+                if PTError.isLocalConnectError(reason) {
+                    local = (reason, attempt)
+                } else if let kept = local, kept.attempt == attempt, isTimeout(reason) {
+                    continue
+                } else {
+                    local = nil
+                }
+            }
+        }
+        if finalTryOnly, let kept = local, kept.attempt != attempt { return nil }
+        return local?.reason
+    }
+
+    /// OpenVPN's "write UDPv4 []: Can't assign requested address (fd=5,code=49)" (or a read) → that reason: a UDP
+    /// packet that could not leave this computer (`localReason`; not one of `noAnswer`'s, which decide retries).
+    static func localSocketError(_ line: String) -> String? {
+        guard line.hasPrefix("write UDP") || line.hasPrefix("read UDP"), let colon = line.range(of: ": ") else { return nil }
+        var reason = line[colon.upperBound...]
+        if let paren = reason.range(of: " (", options: .backwards), reason.hasSuffix(")") { reason = reason[..<paren.lowerBound] }
+        return PTError.isLocalConnectError(String(reason)) ? String(reason) : nil
+    }
+
+    /// A line that starts a new try at a server: OpenVPN's "UDPv4 link remote:", "Attempting to establish TCP
+    /// connection with", openfortivpn's failed "ERROR: … connect:".
+    static func isNewAttempt(_ line: String) -> Bool {
+        (line.hasPrefix("UDP") && line.contains("link remote: ")) || line.hasPrefix("Attempting to establish TCP connection")
+            || (line.hasPrefix("ERROR:") && line.contains(" connect: "))
+    }
+
+    /// A reason that says only that nothing came back in time.
+    static func isTimeout(_ reason: String) -> Bool {
+        reason == "Server poll timeout" || reason.hasPrefix("TLS key negotiation failed")
     }
 
     /// The tool tried to reach the server (whether or not it answered): what tells a server that is not

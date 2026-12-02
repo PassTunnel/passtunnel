@@ -159,8 +159,11 @@ extension VPNLog {
             if line.hasPrefix("Failed to connect to "), !line.hasPrefix("Failed to connect to host "),
                 let r = line.range(of: ": ", options: .backwards)
             {
-                verdict = Verdict(kind: .unreachable, reason: String(line[r.upperBound...]))
-            } else if line.hasPrefix("SSL connection failure: ") {
+                // A connection that failed on this computer stays the reason over what follows it (#325).
+                if verdict.map({ PTError.isLocalConnectError($0.reason ?? "") }) != true {
+                    verdict = Verdict(kind: .unreachable, reason: String(line[r.upperBound...]))
+                }
+            } else if line.hasPrefix("SSL connection failure: "), verdict.map({ PTError.isLocalConnectError($0.reason ?? "") }) != true {
                 verdict = Verdict(kind: .unreachable, reason: String(line.dropFirst("SSL connection failure: ".count)))
             } else if line.hasPrefix("Failed to open HTTPS connection to ") || line.hasPrefix("Failed to connect to host ") {
                 verdict = verdict ?? Verdict(kind: .unreachable, reason: "no connection")

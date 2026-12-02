@@ -78,10 +78,24 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
     /// reason the name failed and the address was tried at all.
     public var dnsLeftBehind: DNSLeftBehind?
 
+    /// unreachable, failed: a host route to the server an earlier session left behind through a router of a network the
+    /// Mac is no longer on, which the helper could not remove before the try (`ServerRouteLeftBehind`, #325): the reason
+    /// nothing reached the server.
+    public var serverRouteLeftBehind: ServerRouteLeftBehind?
+
     /// The JSON keys: every stored property but `detail`.
     enum CodingKeys: String, CodingKey {
         case kind, at, reply, reason, serverCert, gateways, credentialsSent, codeSent, codeSecondsLeft, tries, clock, lastKnownAddress,
-            dnsLeftBehind
+            dnsLeftBehind, serverRouteLeftBehind
+    }
+
+    /// The connect failed on this Mac before anything was sent, not at the server (#325): the tool's reason is a local
+    /// socket error (`PTError.isLocalConnectError`: "Can't assign requested address"). A name not found whose last known
+    /// address was tried (`lastKnownAddress`): the same of that try. A route left behind alone never makes a failure
+    /// local: a network error can be the server's network's.
+    public var isLocal: Bool {
+        guard kind == .unreachable || kind == .failed || (kind == .hostNotFound && lastKnownAddress != nil) else { return false }
+        return reason.map(PTError.isLocalConnectError) ?? false
     }
     /// The credentials reached the server: the TLS session with it came up (OpenVPN "Control Channel",
     /// openfortivpn "Connected to gateway"), or it answered the sign-in.
@@ -138,6 +152,8 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
             f.reason = verdict.reason
             if verdict.kind == .unreachable, let log { f.tries = VPNLog.tries(log) }
         }
+        // The connection failed on this computer (#325): told as such, whatever `verdict` (and so the retries) says.
+        if let local = log.flatMap({ VPNLog.localReason($0) }) { f.reason = local }
         switch error {
         case PTError.authFailed:
             f.kind = .authRejected
@@ -224,9 +240,19 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
             if let clock { parts.append(clock.sentence) }
             parts.append(String(localized: "Not retried, to avoid a lockout."))
         case .unreachable, .hostNotFound:
-            if let tries, tries > 1 { parts.append(String(localized: "No answer after \(tries) tries.")) }
+            if isLocal {
+                #if os(Linux)
+                parts.append(String(localized: "The connection failed on this computer before anything was sent; the server was not asked."))
+                #else
+                parts.append(String(localized: "The connection failed on this Mac before anything was sent; the server was not asked."))
+                #endif
+            } else if let tries, tries > 1 {
+                parts.append(String(localized: "No answer after \(tries) tries."))
+            }
+            if let serverRouteLeftBehind { parts.append(serverRouteLeftBehind.sentence) }
             if let dnsLeftBehind { parts.append(dnsLeftBehind.sentence) }
         case .failed:
+            if let serverRouteLeftBehind { parts.append(serverRouteLeftBehind.sentence) }
             if !credentialsSent { parts.append(String(localized: "Your sign-in was not sent.")) }
         case .ssoRequired:
             if !credentialsSent { parts.append(String(localized: "Your sign-in was not sent.")) }

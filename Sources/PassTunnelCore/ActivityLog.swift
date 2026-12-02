@@ -58,6 +58,21 @@ public struct ActivityEvent: Equatable, Sendable {
         /// A VPN's DNS is still set on a network service with no session to undo it: the helper could not give it
         /// back yet and tries again, or nothing showed that PassTunnel set it, so it was left (`DNSLeftBehind`).
         case dnsLeftBehind(service: String, settings: [String])
+        /// Before a try: a host route to `address` that an earlier session of the user's left behind through `gateway`, a
+        /// router of a network the Mac is no longer on (`ServerRoute`), which the helper had recorded, was removed.
+        case serverRouteRemoved(address: String, gateway: String, interface: String)
+        /// Before a try: a host route to the profile's server through such a router is there and was not removed;
+        /// `reason`: why (`ConnectionManager.notRemovedReason`).
+        case serverRouteLeftBehind(address: String, gateway: String, interface: String, reason: String?)
+        /// Before a try: a route to `network` ("10.1.0.0/16") through `gateway` that an ended session of the user's put
+        /// around its tunnel and left, which the helper had recorded, was removed: it led nowhere now.
+        case networkRouteRemoved(network: String, gateway: String, interface: String)
+        /// Before a try: routes sessions added went unrecorded, as the helper's records were full; they are never removed
+        /// automatically. (The helper's note it answers is kept beside the profile, `RoutesNotRecordedNote`, never here.)
+        case routesNotRecorded
+        /// Before a try: `count` more route events than a preflight records (`ConnectionManager.maxRouteEvents`) were left
+        /// out of the activity.
+        case routeEventsOmitted(count: Int)
     }
 
     /// Why a connect waits for the next TOTP window.
@@ -117,6 +132,11 @@ public struct ActivityEvent: Equatable, Sendable {
         case .disconnectedByUser: return "disconnected_by_user"
         case .dnsRestored: return "dns_restored"
         case .dnsLeftBehind: return "dns_left_behind"
+        case .serverRouteRemoved: return "server_route_removed"
+        case .serverRouteLeftBehind: return "server_route_left_behind"
+        case .networkRouteRemoved: return "network_route_removed"
+        case .routesNotRecorded: return "routes_not_recorded"
+        case .routeEventsOmitted: return "route_events_omitted"
         }
     }
 
@@ -124,7 +144,8 @@ public struct ActivityEvent: Equatable, Sendable {
     public static let names = [
         "connecting", "waiting_for_code", "sending", "trying_last_known_address", "auth_accepted", "connected",
         "link_dropped", "reconnecting", "unreachable", "next_try", "rejected", "failed", "last_known_address_failed",
-        "stopped_by_user", "disconnected_by_user", "dns_restored", "dns_left_behind"
+        "stopped_by_user", "disconnected_by_user", "dns_restored", "dns_left_behind", "server_route_removed",
+        "server_route_left_behind", "network_route_removed", "routes_not_recorded", "route_events_omitted"
     ]
 
     /// At most the first three digits of `code`, never more than half of it, so a short typed code is not
@@ -145,9 +166,10 @@ public struct ActivityEvent: Equatable, Sendable {
     public var tone: Tone {
         switch kind {
         case .waitingForCode: return .wait
-        case .linkDropped, .unreachable, .rejected, .failed, .lastKnownAddressFailed, .dnsLeftBehind: return .error
+        case .linkDropped, .unreachable, .rejected, .failed, .lastKnownAddressFailed, .dnsLeftBehind, .serverRouteLeftBehind, .routesNotRecorded:
+            return .error
         case .connecting, .sending, .tryingLastKnownAddress, .authAccepted, .connected, .reconnecting, .nextTry, .stoppedByUser,
-            .dnsRestored,
+            .dnsRestored, .serverRouteRemoved, .networkRouteRemoved, .routeEventsOmitted,
             .disconnectedByUser:
             return .neutral
         }
@@ -326,6 +348,24 @@ public struct ActivityEvent: Equatable, Sendable {
             let list = settings.joined(separator: ", ")
             if settings.isEmpty { return String(localized: "\(service) still has the DNS settings of a VPN that is not connected") }
             return String(localized: "\(service) still uses the DNS of a VPN that is not connected (\(list))")
+        case let .serverRouteRemoved(address, gateway, _):
+            return String(
+                localized:
+                    "Removed a route to the server (\(address)) that an earlier session left behind through \(gateway), a router of another network"
+            )
+        case let .networkRouteRemoved(network, gateway, _):
+            return String(localized: "Removed a route to \(network) that an earlier session left through \(gateway), a router of another network")
+        case .routesNotRecorded:
+            return String(
+                localized: "Routes a VPN session added were not recorded, as PassTunnel’s records were full; PassTunnel does not remove them for you")
+        case let .routeEventsOmitted(count):
+            return String(localized: "\(count) more routes found before the try are not listed")
+        case let .serverRouteLeftBehind(address, gateway, _, reason):
+            let text = String(
+                localized:
+                    "A route to the server (\(address)) that an earlier session left behind through \(gateway), a router of another network, was not removed"
+            )
+            return Self.adding(reason, to: text)
         }
     }
 
@@ -385,7 +425,7 @@ extension ActivityEvent: Codable {
             password, code, secondsLeft = "seconds_left", format, address, willReconnect = "will_reconnect",
             attempt, of, tries, nextAt = "next_at", reply, failure, credentialsSent = "credentials_sent",
             serverAddress = "server_address", viaServerAddress = "via_server_address", confirmedAt = "confirmed_at",
-            outcome, service, settings
+            outcome, service, settings, gateway, interface, network, count
     }
 
     public init(from decoder: Decoder) throws {
@@ -437,11 +477,25 @@ extension ActivityEvent: Codable {
                     outcome: try c.decode(KnownAddressTry.Outcome.self, forKey: .outcome),
                     reason: try c.decodeIfPresent(String.self, forKey: .reason) ?? ""))
         case "stopped_by_user": kind = .stoppedByUser
+        case "routes_not_recorded": kind = .routesNotRecorded
+        case "route_events_omitted": kind = .routeEventsOmitted(count: try c.decode(Int.self, forKey: .count))
         case "disconnected_by_user": kind = .disconnectedByUser
         case "dns_restored":
             kind = .dnsRestored(service: try c.decode(String.self, forKey: .service), settings: try c.decode([String].self, forKey: .settings))
         case "dns_left_behind":
             kind = .dnsLeftBehind(service: try c.decode(String.self, forKey: .service), settings: try c.decode([String].self, forKey: .settings))
+        case "server_route_removed":
+            kind = .serverRouteRemoved(
+                address: try c.decode(String.self, forKey: .serverAddress), gateway: try c.decode(String.self, forKey: .gateway),
+                interface: try c.decode(String.self, forKey: .interface))
+        case "network_route_removed":
+            kind = .networkRouteRemoved(
+                network: try c.decode(String.self, forKey: .network), gateway: try c.decode(String.self, forKey: .gateway),
+                interface: try c.decode(String.self, forKey: .interface))
+        case "server_route_left_behind":
+            kind = .serverRouteLeftBehind(
+                address: try c.decode(String.self, forKey: .serverAddress), gateway: try c.decode(String.self, forKey: .gateway),
+                interface: try c.decode(String.self, forKey: .interface), reason: try c.decodeIfPresent(String.self, forKey: .reason))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .event, in: c, debugDescription: "unknown event \(other)")
         }
@@ -498,7 +552,22 @@ extension ActivityEvent: Codable {
         case let .dnsRestored(service, settings), let .dnsLeftBehind(service, settings):
             try c.encode(service, forKey: .service)
             try c.encode(settings, forKey: .settings)
-        case .authAccepted, .stoppedByUser, .disconnectedByUser:
+        case let .serverRouteRemoved(address, gateway, interface):
+            try c.encode(address, forKey: .serverAddress)
+            try c.encode(gateway, forKey: .gateway)
+            try c.encode(interface, forKey: .interface)
+        case let .networkRouteRemoved(network, gateway, interface):
+            try c.encode(network, forKey: .network)
+            try c.encode(gateway, forKey: .gateway)
+            try c.encode(interface, forKey: .interface)
+        case let .serverRouteLeftBehind(address, gateway, interface, reason):
+            try c.encode(address, forKey: .serverAddress)
+            try c.encode(gateway, forKey: .gateway)
+            try c.encode(interface, forKey: .interface)
+            try c.encodeIfPresent(reason, forKey: .reason)
+        case let .routeEventsOmitted(count):
+            try c.encode(count, forKey: .count)
+        case .authAccepted, .stoppedByUser, .disconnectedByUser, .routesNotRecorded:
             break
         }
     }
