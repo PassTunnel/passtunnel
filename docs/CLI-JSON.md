@@ -486,10 +486,10 @@ a route whose state cannot be read is not listed), host routes and networks alik
 "prefix_length": 32, "gateway": "192.168.1.1", "interface": "en0", "command": "sudo /sbin/route -n delete -inet -net
 203.0.113.10 -netmask 255.255.255.255 192.168.1.1", "profiles": ["acme"]}` (`command`: what removes exactly that entry by
 hand, every selector named: on the Mac its own key, a network entry by its mask and only a host entry by `-host`, and
-the gateway; on Linux `sudo ip -4 route del … via … dev … metric …`; left out when no command would name exactly one
-route: the table holds more than one route to that destination, or on Linux a route of it is multipath, has a TOS or
-source selector or uses a nexthop object, the table holds a nexthop-object route, or the routing rules are not the
-kernel's defaults, and then the sentence says to check it by hand;
+the gateway; on Linux `sudo ip -4 route del … via … dev …` (`-6` for IPv6) and `metric …` when the route has one; left
+out when no command would name exactly one route: the table holds more than one route to that destination, or on Linux
+anywhere in the table a route has several next hops, a TOS or source selector or a nexthop object, or the routing rules
+are not the kernel's defaults or cannot be read whole, and then the sentence says to check it by hand;
 `profiles`: for a host route, the profiles whose server has that address, by the address or what the name resolves to
 now, the names looked up only when there is such a route; empty for a network); empty when there are none, left out
 when the routing table cannot be read. An earlier session's tool that was killed or crashed usually left it: a host
@@ -586,9 +586,9 @@ One event of the activity log (`profiles/<id>/activity.jsonl`, the last 500 even
 | `disconnected_by_user` | | A connection that was up was ended |
 | `dns_restored` | `service` (the network service, e.g. `Wi-Fi`), `settings` (what of the VPN's was still set: its DNS servers, or its search domains) | After an OpenVPN session ended, the helper gave that service its own DNS back |
 | `dns_left_behind` | `service`, `settings` (the VPN's DNS servers still set) | A VPN's DNS is still set on that service with no session to undo it: the helper could not give it back yet and tries again, or nothing showed that PassTunnel set it and it was left as it is; while the Mac uses that service, no name resolves |
-| `server_route_removed` | `server_address`, `gateway`, `interface` | Before a try: the helper removed a host route to that address that an ended session of the user's added (it had recorded it) and left through `gateway`, a router of a network the computer is no longer on (macOS and Linux) |
-| `network_route_removed` | `network` (e.g. `10.1.0.0/16`), `gateway`, `interface` | Before a try: the helper removed a route to that network that an ended session of the user's put around its tunnel and left (it had recorded it, and it led nowhere now) |
-| `server_route_left_behind` | `server_address`, `gateway`, `interface`, `reason` | Before a try: a host route to the profile's server through a router of a network the computer is no longer on is there and was not removed; `reason` says why (no record shows a PassTunnel session added it, it may still work, more than one route leads there, routing rules are in use, removing it failed, the helper did not answer in time); every connection to that address fails on the computer until it is gone |
+| `server_route_removed` | `server_address`, `gateway`, `interface` | Before a try: the helper removed a host route to that address that an ended session of the user's added (it had recorded it) and left through `gateway`, a router of a network the computer is no longer on (macOS only: on Linux PassTunnel removes no route) |
+| `network_route_removed` | `network` (e.g. `10.1.0.0/16`), `gateway`, `interface` | Before a try: the helper removed a route to that network that an ended session of the user's put around its tunnel and left (it had recorded it, and it led nowhere now; macOS only) |
+| `server_route_left_behind` | `server_address`, `gateway`, `interface`, `reason` | Before a try: a host route to the profile's server through a router of a network the computer is no longer on is there and was not removed; `reason` says why (no record shows a PassTunnel session added it, it may still work, more than one route leads there, a session of its profile is running, the routing table could not be read, removing it failed, the helper did not say what it did with it, did not answer in time, could not be asked or turned the request down; on Linux that PassTunnel does not remove routes on that computer); every connection to that address fails on the computer until it is gone |
 | `routes_not_recorded` | | Before a try: routes a VPN session added were not recorded, as the helper's records were full; they are never removed automatically (said once; the helper keeps saying it until the app has recorded it) |
 
 `address` is always the tunnel's own address (`connected`); a server's address is `server_address` (or
