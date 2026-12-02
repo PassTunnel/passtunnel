@@ -209,6 +209,28 @@ extension ConnectionManagerTests {
         XCTAssertEqual(m.failures[p.id]?.isLocal, false)
     }
 
+    /// A local error of an earlier try (one server) and then a later try (another) that the time ran out on: that try's
+    /// outcome is unknown, so the failure is the time's, not local, and names no route.
+    func testATimeoutOnALaterTryIsNotAnEarlierTrysLocalError() async throws {
+        let p = try makeOpenVPN()
+        helper.openVPNStateLine = nil
+        var timing = ConnectionManager.Timing()
+        timing.openVPNTimeout = 2
+        let (m, _, _) = managerWithLeftRoute(timing: timing)
+        let log =
+            "2026-11-30 09:41:00 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n"
+            + "2026-11-30 09:41:00 write UDPv4 []: Can't assign requested address (fd=5,code=49)\n"
+            + "2026-11-30 09:41:01 UDPv4 link remote: [AF_INET]203.0.113.11:1194\n"
+        XCTAssertNil(VPNLog.localReason(log, finalTryOnly: true))
+        helper.startLog = log
+        do { try await m.connect(p.id); XCTFail("connected") } catch {}
+        let failure = try XCTUnwrap(m.failures[p.id])
+        XCTAssertEqual(failure.kind, .unreachable)
+        XCTAssertEqual(failure.reason, "no answer within 2 seconds")
+        XCTAssertFalse(failure.isLocal)
+        XCTAssertNil(failure.serverRouteLeftBehind)
+    }
+
     /// What the helper says of a route it kept is what the activity and the failure say; no answer is said as such.
     func testTheHelpersDispositionIsTold() async throws {
         let p = try makeOpenVPN()
@@ -352,6 +374,27 @@ extension ConnectionManagerTests {
             })
         // 12 found (the note, 10 networks, the server route), 8 recorded.
         XCTAssertEqual(kinds.last, .routeEventsOmitted(count: 4))
+    }
+
+    /// A reply handled once the budget is over (on its monotonic clock), before the race has gone on: none of it is
+    /// recorded, the note and its token included.
+    func testAReplyPastTheBudgetAddsNothing() async throws {
+        let p = try makeOpenVPN()
+        let network = ServerRoute(address: "10.1.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 16)
+        let (m, _, table) = managerWithLeftRoute([network, Self.leftRoute])
+        var now: TimeInterval = 0
+        m.routeRepairClock = { now }
+        helper.removeSessionRoutesReply = { _ in
+            now += ConnectionManager.routeRepairBudget  // the deadline passes while the reply is on its way
+            table.routes = []
+            var response = HelperResponse.success()
+            response.removedRoutes = [network, Self.leftRoute]
+            response.routesNotRecorded = "f6"
+            return response
+        }
+        _ = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(ActivityLog(url: store.activityURL(p.id)).read().map(\.kind), [])
+        XCTAssertNil(RoutesNotRecordedNote.read(p.id, store: store))
     }
 
     /// The note's token is kept only once its event is in the activity: an activity that cannot be written leaves the

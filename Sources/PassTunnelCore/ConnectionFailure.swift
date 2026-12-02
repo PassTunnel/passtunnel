@@ -153,7 +153,7 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
             if verdict.kind == .unreachable, let log { f.tries = VPNLog.tries(log) }
         }
         // The connection failed on this computer (#325): told as such, whatever `verdict` (and so the retries) says.
-        if let local = log.flatMap(VPNLog.localReason) { f.reason = local }
+        if let local = log.flatMap({ VPNLog.localReason($0) }) { f.reason = local }
         switch error {
         case PTError.authFailed:
             f.kind = .authRejected

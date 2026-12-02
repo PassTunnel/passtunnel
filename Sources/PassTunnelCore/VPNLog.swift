@@ -556,7 +556,8 @@ public enum VPNLog {
     /// ("TCP: connect to … failed: Can't assign requested address", a UDP write or read that could not leave) is the
     /// reason of its own try only, also over that try's poll timeout, never over a later try's failure at another
     /// address or a name not found. nil when the log's last word is no such error, or the sign-in went out.
-    public static func localReason(_ text: String) -> String? {
+    /// `finalTryOnly`: also nil when a later try started after it (the time ran out on that one, whose outcome is unknown).
+    public static func localReason(_ text: String, finalTryOnly: Bool = false) -> String? {
         guard toolLoadFailure(text) == nil, !isAuthFailure(text), !credentialsSent(text) else { return nil }
         var local: (reason: String, attempt: Int)?
         var attempt = 0
@@ -576,6 +577,7 @@ public enum VPNLog {
                 }
             }
         }
+        if finalTryOnly, let kept = local, kept.attempt != attempt { return nil }
         return local?.reason
     }
 

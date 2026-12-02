@@ -2198,10 +2198,11 @@ public final class ConnectionManager: ObservableObject {
     /// `repairServerRoutes`, with `seen`: every host route known to lead nowhere in the last reading (whoever's it is).
     /// Every step is awaited off the caller under the one budget: the table's readings (`leftBehindRoutes`), the request
     /// (`withinBudget`, whatever the helper client does with its own timeout), the lookups. What the activity says of
-    /// the routes, and the helper's note kept beside the profile, are written off the connect path
-    /// (`record(_:_:background:)`), in order.
-    /// The whole of it is raced against the budget from its start (`raceBudget`): when the budget is over first the try
-    /// goes on with nothing (`([], [])`), and what comes later is dropped (no event recorded past the budget).
+    /// the routes are collected (`RouteFindings`, only while the budget is open) and appended once the preflight has
+    /// returned (`recordRouteEvents`): at most `maxRouteEvents` + 1 ordinary, synchronous activity appends, and the
+    /// helper's note kept beside the profile, outside the budget, each as blocking as any activity event.
+    /// The preflight's own work is raced against the budget from its start (`raceBudget`): when the budget is over first
+    /// the try goes on with nothing (`([], [])`), and what comes later is dropped (no event recorded past the budget).
     /// `destination`: the profile's, for its last known address (read off the caller with its other files).
     func repairServerRoutesAndReading(
         _ p: Profile, knownAddress: String? = nil, destination: ProfileDestination? = nil
@@ -2209,7 +2210,7 @@ public final class ConnectionManager: ObservableObject {
         let start = routeRepairClock()
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
         guard p.type != .code, remaining() > 0 else { return ([], []) }
-        let found = RouteFindings()
+        let found = RouteFindings(open: { remaining() > 0 })
         let result = await Self.raceBudget(remaining()) { @MainActor in
             await self.repairWithin(p, knownAddress: knownAddress, destination: destination, remaining: remaining, found: found)
         }
@@ -2220,17 +2221,30 @@ public final class ConnectionManager: ObservableObject {
         return result ?? ([], [])
     }
 
-    /// The route events a preflight found, recorded once it has returned (`recordRouteEvents`).
+    /// The route events a preflight found, recorded once it has returned (`recordRouteEvents`). Taken only while the
+    /// budget is open (`open`, its monotonic clock) and before they are recorded: a reply handled past the deadline adds
+    /// nothing, even before the race has gone on.
     final class RouteFindings {
-        var events: [ActivityEvent.Kind] = []
-        var notRecordedToken: String?
+        private(set) var events: [ActivityEvent.Kind] = []
+        private(set) var notRecordedToken: String?
         /// Set once they are recorded: nothing more is taken.
         var closed = false
+        private let open: () -> Bool
+
+        init(open: @escaping () -> Bool) { self.open = open }
+
+        private var taking: Bool { !closed && open() }
 
         func add(_ kind: ActivityEvent.Kind) {
-            guard !closed else { return }
-            // The note that routes went unrecorded first, so that no cap leaves it out.
-            if kind == .routesNotRecorded { events.insert(kind, at: 0) } else { events.append(kind) }
+            guard taking else { return }
+            events.append(kind)
+        }
+
+        /// The note that routes went unrecorded, with its token, together; first, so that no cap leaves it out.
+        func addNote(token: String) {
+            guard taking else { return }
+            events.insert(.routesNotRecorded, at: 0)
+            notRecordedToken = token
         }
     }
 
@@ -2302,10 +2316,7 @@ public final class ConnectionManager: ObservableObject {
                     }
                 }
                 for entry in response.keptRoutes ?? [] { kept[entry.route.identity] = entry.reason }
-                if let token = response.routesNotRecorded, token != noted, !found.closed {
-                    found.add(.routesNotRecorded)
-                    found.notRecordedToken = token
-                }
+                if let token = response.routesNotRecorded, token != noted { found.addNote(token: token) }
             }
         }
         // What is there now, whatever the helper did or said; with no time left the first reading, less what the
@@ -2415,10 +2426,11 @@ public final class ConnectionManager: ObservableObject {
         default: break
         }
         guard let timeout, verdict == nil, !VPNLog.credentialsSent(log), VPNLog.attempted(log) else { return nil }
-        // A packet that could not leave this computer is told as such (#325), also when the time ran out on it.
+        // A packet that could not leave this computer is told as such (#325), also when the time ran out on that try; not
+        // when a later try was under way then.
+        let local = VPNLog.localReason(log, finalTryOnly: true)
         return .serverUnreachable(
-            server: serverAddress(p), reason: VPNLog.localReason(log) ?? String(localized: "no answer within \(Int(timeout)) seconds"),
-            log: tail)
+            server: serverAddress(p), reason: local ?? String(localized: "no answer within \(Int(timeout)) seconds"), log: tail)
     }
 
     /// Why a tool that stopped on its own (`exited`) or showed a fatal error ended: dyld did not let it
