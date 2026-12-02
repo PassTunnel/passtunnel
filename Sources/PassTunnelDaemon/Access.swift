@@ -60,8 +60,8 @@ public struct UserDatabase {
 
 /// Who may do what (docs/LINUX.md, "Daemon security rules"). Anyone who can reach the socket may ask
 /// for `hello`, `status` and `stop`, which only ever see the caller's own sessions (`SessionPolicy`);
-/// starting a session, and removing a route to a server left behind (`removeServerRoute`), need root or
-/// membership in the group `passtunnel`.
+/// starting a session, and removing the routes a profile's sessions left (`removeSessionRoutes`), need root
+/// or membership in the group `passtunnel`.
 public enum Access {
     public static let groupName = "passtunnel"
 
@@ -74,7 +74,7 @@ public enum Access {
         switch request {
         case .status, .stop:
             return .allowed
-        case .startOpenVPN, .startForti, .startOpenConnect, .removeServerRoute, .removeSessionRoutes:
+        case .startOpenVPN, .startForti, .startOpenConnect, .removeSessionRoutes:
             return mayStart(uid: uid, users: users) ? .allowed : .refused(refusal(uid: uid, users: users))
         }
     }

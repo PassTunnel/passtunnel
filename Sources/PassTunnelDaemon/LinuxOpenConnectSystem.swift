@@ -30,6 +30,8 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
         public var routes: () -> [KernelRoute]? = LinuxNetwork.kernelRoutes
         /// The links (rtnetlink), for their kinds (`tunnelInterfaces`).
         public var links: () -> [Netlink.Link] = LinuxNetwork.links
+        /// Every interface (`LinuxNetwork.interfaceStates`); nil when it could not be read.
+        public var states: () -> [String: InterfaceState]? = { LinuxNetwork.interfaceStates() }
         /// Runs a program from its path with its arguments, for at most a time; nil when it did not start.
         public var run: (String, [String], TimeInterval) -> ToolRunner.Result? = { path, arguments, timeout in
             ToolRunner.run(path, arguments: arguments, timeout: timeout)
@@ -124,6 +126,8 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
     public func tunnelInterfaces() -> Set<String> {
         LinuxNetwork.tunnels(addresses: kernel.addresses(), links: kernel.links())
     }
+
+    public func interfaceStates() -> [String: InterfaceState]? { kernel.states() }
 
     public func routes() -> [KernelRoute]? { kernel.routes() }
 

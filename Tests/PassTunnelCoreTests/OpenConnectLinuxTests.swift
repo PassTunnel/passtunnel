@@ -300,6 +300,13 @@ final class OpenConnectLinuxTests: XCTestCase {
         return Netlink.Route(ArraySlice(body))
     }
 
+    func with(_ route: KernelRoute, metric: UInt32, multipath: Bool = false) -> KernelRoute {
+        var route = route
+        route.metric = metric
+        route.multipath = multipath
+        return route
+    }
+
     func testRoutesFromRtnetlink() throws {
         let names: [Int32: String] = [1: "lo", 2: "eth0", 3: "wlan0", 30: "tun0"]
         let fe80: [UInt8] = [0xFE, 0x80] + [UInt8](repeating: 0, count: 13) + [1]
@@ -322,15 +329,20 @@ final class OpenConnectLinuxTests: XCTestCase {
         XCTAssertEqual(
             routes,
             [
-                // Metric 0 first, in the kernel's order; then 100, 600, 1024.
-                KernelRoute(network: IPNetwork("10.0.0.0/8")!, interface: "tun0"),
-                KernelRoute(network: IPNetwork("0.0.0.0/1")!, interface: "", reject: true),
-                KernelRoute(network: IPNetwork("8000::/1")!, interface: "lo", reject: true),
-                KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"),
-                KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"),
-                KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"),
-                KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"),
-                KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "wlan0")
+                // Metric 0 first, in the kernel's order; then 100, 600, 1024. Each with its metric; the next hops of
+                // one multipath route marked as such.
+                with(KernelRoute(network: IPNetwork("10.0.0.0/8")!, interface: "tun0"), metric: 0),
+                with(KernelRoute(network: IPNetwork("0.0.0.0/1")!, interface: "", reject: true), metric: 0),
+                with(KernelRoute(network: IPNetwork("8000::/1")!, interface: "lo", reject: true), metric: 0),
+                with(
+                    KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"), metric: 0,
+                    multipath: true),
+                with(
+                    KernelRoute(network: IPNetwork("203.0.113.0/24")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"), metric: 0,
+                    multipath: true),
+                with(KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("192.168.1.1"), interface: "eth0"), metric: 100),
+                with(KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "wlan0"), metric: 600),
+                with(KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "wlan0"), metric: 1024)
             ])
         // The default gateway is the preferred one (the lower metric), as the kernel uses it.
         let underlay = OpenConnectPlan.Underlay(routes: routes, attached: [], tunnel: "tun0")

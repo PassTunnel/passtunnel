@@ -155,12 +155,6 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
     /// of an OpenVPN started here answers `state`: the manager has the start's reply and is waiting
     /// for the connection.
     var onStateQuery: ((String) -> Void)?
-    /// The reply to `removeServerRoute` (#325); by default the route asked for is removed through 192.0.2.1.
-    var removeServerRouteReply: (ServerRouteRemoval) -> HelperResponse = { r in
-        var response = HelperResponse.success()
-        response.serverRoute = ServerRoute(address: r.address, gateway: "192.0.2.1", interface: "en0")
-        return response
-    }
     /// The reply to `removeSessionRoutes` (#325); by default nothing was removed.
     var removeSessionRoutesReply: (String) -> HelperResponse = { _ in .success() }
     /// When set, `status` calls fail with this error (helper unreachable).
@@ -267,8 +261,6 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             let pid = locked { _running[id] }
             simulateExit(id)
             return .success(pid: pid)
-        case .removeServerRoute(let r):
-            return locked { removeServerRouteReply(r) }
         case .removeSessionRoutes(let id):
             return locked { removeSessionRoutesReply(id) }
         }
@@ -856,7 +848,7 @@ final class ConnectionManagerTests: XCTestCase {
         clock = FakeClock(t0.addingTimeInterval(7))  // 3 s left
         let m = ConnectionManager(
             store: store, helper: helper, clock: clock, routes: { [] },
-            authenticator: authenticator)
+            authenticator: authenticator).withoutTheMachinesRoutes()
         try await m.connect(p.id)
         XCTAssertEqual(clock.sleeps, [])
 
@@ -866,7 +858,7 @@ final class ConnectionManagerTests: XCTestCase {
         clock = FakeClock(t0.addingTimeInterval(37))  // next window, 3 s left
         let next = ConnectionManager(
             store: store, helper: helper, clock: clock, routes: { [] },
-            authenticator: authenticator)
+            authenticator: authenticator).withoutTheMachinesRoutes()
         try await next.connect(p.id)
         XCTAssertEqual(clock.sleeps.count, 1)
         XCTAssertEqual(clock.sleeps[0], 3.25, accuracy: 0.01)
@@ -893,7 +885,7 @@ final class ConnectionManagerTests: XCTestCase {
 
         // Another process (the CLI) has not seen the connection, but the helper names the stopped pid.
         try await m.connect(p.id)
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock)
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         let stoppedByCLI = try await cli.disconnect(p.id)
         XCTAssertTrue(stoppedByCLI)
         let again = try await cli.disconnect(p.id)
@@ -914,7 +906,7 @@ final class ConnectionManagerTests: XCTestCase {
 
         // A stop by another process (CLI) is recognized through the marker file.
         try await m.connect(p.id)
-        let other = ConnectionManager(store: store, helper: helper, clock: clock)
+        let other = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         try await other.disconnect(p.id)
         await m.refresh()
         XCTAssertEqual(m.state(p.id), .disconnected)
@@ -1021,7 +1013,7 @@ final class ConnectionManagerTests: XCTestCase {
         let p = try await makeProtected(in: m, autoReconnect: true)
         try await m.connect(p.id)
         XCTAssertEqual(authenticator.calls, 1)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         XCTAssertEqual(m.state(p.id), .disconnected)
         XCTAssertTrue(events.isEmpty, "a stop, not a drop: \(events)")
@@ -1041,7 +1033,7 @@ final class ConnectionManagerTests: XCTestCase {
         await waitUntil { m.unreachableRetries[p.id] != nil && hold.waiting == 1 }
         XCTAssertEqual(authenticator.calls, 1, "the reconnects used the kept secrets")
         let starts = helper.starts.count
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         XCTAssertNil(m.unreachableRetries[p.id])
         await waitUntil { hold.waiting == 0 }
@@ -1081,7 +1073,7 @@ final class ConnectionManagerTests: XCTestCase {
         await m.refresh()
         await waitUntil { m.unreachableRetries[p.id] != nil && hold.waiting == 1 }
         let starts = helper.starts.count
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         hold.release()
         await waitUntil { m.unreachableRetries[p.id] == nil }
         makeServerReachable()
@@ -1102,7 +1094,7 @@ final class ConnectionManagerTests: XCTestCase {
         helper.simulateExit(p.id)
         await m.refresh()
         await waitUntil { hold.waiting == 1 }
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         hold.release()
         await waitUntil { m.reconnecting[p.id] == nil }
         XCTAssertEqual(events, [.dropped(profileID: p.id, willReconnect: true)])
@@ -1124,7 +1116,7 @@ final class ConnectionManagerTests: XCTestCase {
         helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
         await m.refresh()
         XCTAssertTrue(m.state(p.id).isConnected)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         await m.refresh()
         XCTAssertNil(m.reconnecting[p.id])
         await waitUntil { hold.waiting == 0 }
@@ -1474,7 +1466,7 @@ final class ConnectionManagerTests: XCTestCase {
             m.warnings[p.id],
             "Connected, but part of the network setup failed: add net 203.0.113.5: gateway 192.168.1.1: File exists")
         // Another process (the CLI after connecting elsewhere) sees the same.
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock, routes: { [] })
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock, routes: { [] }).withoutTheMachinesRoutes()
         await cli.refresh()
         XCTAssertNotNil(cli.warnings[p.id])
         try await m.disconnect(p.id)
@@ -1805,7 +1797,7 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(m.lastSending(p.id)?.sending.secondsLeft, 10)
 
         // Another process (the CLI) reads the same file.
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock)
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         XCTAssertEqual(cli.activity(p.id), expected)
     }
 
@@ -1902,11 +1894,11 @@ final class ConnectionManagerTests: XCTestCase {
 
         // A session another process started, not up yet: stopped; once up: disconnected.
         helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         XCTAssertEqual(m.activity(p.id).last?.kind, .stoppedByUser)
         helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
         try Data("2026-01-01 10:00:01 Initialization Sequence Completed\n".utf8).write(to: store.logURL(p.id))
-        try await ConnectionManager(store: store, helper: helper, clock: clock).disconnect(p.id)
+        try await ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes().disconnect(p.id)
         XCTAssertEqual(m.activity(p.id).last?.kind, .disconnectedByUser)
 
         // Stopping the automatic reconnects after a drop.

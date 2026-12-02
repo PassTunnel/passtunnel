@@ -41,11 +41,9 @@ public final class Daemon {
         /// What an openconnect session's network is set up and restored with: `LinuxOpenConnectSystem` for the
         /// session's directory; a fake in tests.
         public var openConnectSystem: ((SessionDirectory, DNSApplier) -> OpenConnectSystem)?
-        /// What a route to a server left behind is found and removed with (`removeServerRoute`, #325):
+        /// What the routes a session adds are observed and removed with (`SessionRoutes`, #325):
         /// `LinuxOpenConnectSystem` without a session; a fake in tests.
         public var routeSystem: ((DNSApplier) -> OpenConnectSystem)?
-        /// Looks up a profile's server name for `removeServerRoute` (`HostResolver`); a fake in tests.
-        public var resolve: ((String) -> [IPAddress])?
         /// How openconnect sessions are followed (the record's interval, the set-up and reconnect deadlines).
         var openConnectTiming = OpenConnectTiming()
         /// Who is on the other end of an accepted connection (`SO_PEERCRED`); replaced in tests.
@@ -118,7 +116,7 @@ public final class Daemon {
         // The network lock stays: a hook of an earlier instance's openconnect may still hold it.
         let previous = PreviousInstance.cleanUp(
             runRoot: options.runRoot, keep: [
-                PT.daemonSocketName, Self.lockName, OpenConnectLock.fileName, ServerLedger.dirName, SessionRoutes.ledgerDirName
+                PT.daemonSocketName, Self.lockName, OpenConnectLock.fileName, SessionRoutes.ledgerDirName
             ],
             grace: options.stopGrace, restore: restorer)
         var core = HelperCore(
@@ -130,8 +128,7 @@ public final class Daemon {
             core: core, tools: options.tools, dns: dns, restorer: restorer, interfaces: options.interfaces,
             reportWait: options.reportWait, stopGrace: options.stopGrace,
             pending: previous.pending, retryInterval: options.dnsRetryInterval, openConnectTiming: options.openConnectTiming,
-            routeSystem: routeSystem,
-            resolve: options.resolve ?? { HostResolver.addresses(of: $0, timeout: Supervisor.lookupTimeout) })
+            routeSystem: routeSystem)
     }
 
     deinit {

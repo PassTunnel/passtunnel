@@ -50,3 +50,14 @@ enum TestSocket {
         return fd
     }
 }
+
+extension ConnectionManager {
+    /// Never this machine's routing table nor a real name lookup (#325): no route left behind, no address for a name. A
+    /// test that wants a route left behind sets `leftBehindRoutes` and `resolveServerName` itself.
+    @discardableResult
+    func withoutTheMachinesRoutes() -> ConnectionManager {
+        leftBehindRoutes = { [] }
+        resolveServerName = { _ in [] }
+        return self
+    }
+}

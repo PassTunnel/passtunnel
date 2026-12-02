@@ -42,6 +42,9 @@ final class FakeOpenConnectSystem: OpenConnectSystem {
     /// What `tunnelInterfaces` reports.
     var pointToPoint: Set<String> = []
     func tunnelInterfaces() -> Set<String> { pointToPoint }
+    /// What `interfaceStates` reports (nil: it could not be read).
+    var states: [String: InterfaceState]? = nil
+    func interfaceStates() -> [String: InterfaceState]? { states }
 
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
         before(command)

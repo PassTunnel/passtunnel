@@ -123,15 +123,25 @@ enum PreviousInstance {
     static func restoreSessions(runRoot: String, keep: Set<String>, restore: SessionRestore) -> [SessionPolicy.Key] {
         let core = HelperCore(runRoot: runRoot)
         var pending: [SessionPolicy.Key] = []
+        // The sessions whose recorded tool may still run (it could not be stopped or told apart): they hold their routes.
+        var live: [SessionRoutes.LiveSession] = []
+        for entry in entries(runRoot) where !keep.contains(entry) {
+            guard let uid = uid_t(entry), String(uid) == entry, isRealDirectory(runRoot + "/" + entry) else { continue }
+            for id in entries(runRoot + "/" + entry) where HelperCore.isValidProfileID(id) {
+                let dir = runRoot + "/" + entry + "/" + id
+                guard let state = readState(dir + "/" + Supervisor.stateFileName), identify(state) != .gone else { continue }
+                live.append(SessionRoutes.LiveSession(uid: uid, profileID: id, runDir: dir, kind: SessionRoutes.LiveSession.kind(executable: state.executable)))
+            }
+        }
         for entry in entries(runRoot) where !keep.contains(entry) {
             guard let uid = uid_t(entry), String(uid) == entry, isRealDirectory(runRoot + "/" + entry) else { continue }
             for id in entries(runRoot + "/" + entry) {
                 guard HelperCore.isValidProfileID(id), let session = try? core.openRunDir(profileID: id, uid: uid) else { continue }
                 let key = SessionPolicy.Key(uid: uid, profileID: id)
                 if !restore.restore(session, key: key, context: "left by an earlier instance") { pending.append(key) }
-                // The routes its OpenVPN put around the tunnel: no session runs now, every earlier tool is stopped.
-                if let routes = restore.routes {
-                    let outcome = core.settleSessionRoutes(uid: uid, profileID: id, runDir: session.path, sessions: [], system: routes())
+                // The routes its session added and left, once its tool is gone for sure.
+                if let routes = restore.routes, !live.contains(where: { $0.uid == uid && $0.profileID == id }) {
+                    let outcome = core.settleSessionRoutes(uid: uid, profileID: id, live: live, system: routes(), requireDead: false)
                     for route in outcome.removed { DaemonLog.info("removed \(route.description), left by \(id) of uid \(uid) (an earlier instance)") }
                 }
             }

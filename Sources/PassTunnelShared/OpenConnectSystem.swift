@@ -20,8 +20,11 @@ public protocol OpenConnectSystem: AnyObject {
     /// Every IPv4 and IPv6 route of the routing table; nil when it cannot be read.
     func routes() -> [KernelRoute]?
     /// The interfaces that are tunnels whatever their name: point-to-point links, and on Linux the kernel's tunnel
-    /// devices (`ServerRoutes.leftBehind` never takes a route through one for a route left behind).
+    /// devices (never a route left behind goes through one).
     func tunnelInterfaces() -> Set<String>
+    /// Every interface as the kernel reports it now (`InterfaceState`), by name; nil when that could not be read, which
+    /// is never taken for interfaces without addresses (#325: a route is known dead only from a successful reading).
+    func interfaceStates() -> [String: InterfaceState]?
     /// Runs one program from its fixed path with its argument list, for at most `timeout` seconds.
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result
     /// Writes a session's dynamic DNS keys (and removes those `settings` leaves out), all at once.
@@ -37,7 +40,27 @@ public protocol OpenConnectSystem: AnyObject {
 extension OpenConnectSystem {
     public var tools: OpenConnectCommand.Tools { .macOS }
     public func tunnelInterfaces() -> Set<String> { [] }
+    public func interfaceStates() -> [String: InterfaceState]? { nil }
     public var dnsFailure: String? { nil }
+}
+
+/// An interface as the kernel reports it (`OpenConnectSystem.interfaceStates`).
+public struct InterfaceState: Equatable, Sendable {
+    /// `IFF_UP`.
+    public var up: Bool
+    /// `IFF_POINTOPOINT`: a link to one peer (a tunnel, or a serial link), whose own prefixes say nothing of its gateways.
+    public var pointToPoint: Bool
+    /// Linux: a link of a tunnel kind (`Netlink.tunnelKinds`).
+    public var tunnel: Bool
+    /// Its addresses, each with its prefix length (a full-length one included).
+    public var networks: [IPNetwork]
+
+    public init(up: Bool, pointToPoint: Bool = false, tunnel: Bool = false, networks: [IPNetwork] = []) {
+        self.up = up
+        self.pointToPoint = pointToPoint
+        self.tunnel = tunnel
+        self.networks = networks
+    }
 }
 
 /// A route of the routing table, as the hook compares it with the routes it adds.
@@ -58,6 +81,12 @@ public struct KernelRoute: Equatable, Sendable {
     /// Linux: a source-specific route (`from <prefix>`): only for traffic from that prefix, another entry than
     /// a route of the same destination for all traffic.
     public var sourceSpecific: Bool
+    /// Linux: one of several next hops of a route (`RTA_MULTIPATH`): the route is more than this entry.
+    public var multipath: Bool = false
+    /// Linux: the next hop is declared on-link (`RTNH_F_ONLINK`), whatever the interface's prefixes say.
+    public var onLink: Bool = false
+    /// Linux: the route's metric (`RTA_PRIORITY`), which a delete names; nil on the Mac.
+    public var metric: UInt32? = nil
 
     public init(
         network: IPNetwork, gateway: IPAddress? = nil, interface: String, reject: Bool = false, scoped: Bool = false, cloned: Bool = false,

@@ -63,10 +63,7 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         return ServerRoutes.dead(on: MacOpenConnectSystem())
         #elseif os(Linux)
         guard let routes = LinuxNetwork.kernelRoutes() else { return nil }
-        let addresses = LinuxNetwork.interfaceAddresses()
-        return ServerRoutes.dead(
-            routes: routes, attached: LinuxNetwork.attached(addresses),
-            tunnels: LinuxNetwork.tunnels(addresses: addresses, links: LinuxNetwork.links()))
+        return ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates())
         #else
         return nil
         #endif
@@ -135,14 +132,18 @@ enum ServerHosts {
         return hosts
     }
 
+    /// The most names of one profile looked up.
+    static let maxServerHosts = 16
+
     /// The routes of `routes` to an address of `hosts`: the address itself, or a name `resolve` finds it for (only
-    /// looked up when there are routes, at most `HelperCore.maxServerHosts` names).
+    /// looked up when there are routes, at most `maxServerHosts` names, none once `inTime` says no). For reports only:
+    /// root never decides anything from a name.
     static func matching(
-        _ routes: [ServerRoute], hosts: [String], resolve: (String) async -> [IPAddress]
+        _ routes: [ServerRoute], hosts: [String], resolve: (String) async -> [IPAddress], inTime: () -> Bool = { true }
     ) async -> [ServerRoute] {
         guard !routes.isEmpty, !hosts.isEmpty else { return [] }
         var addresses = Set(hosts.compactMap(IPAddress.init))
-        for name in hosts.filter({ IPAddress($0) == nil }).compactMap(DomainName.normalize).prefix(HelperCore.maxServerHosts) {
+        for name in hosts.filter({ IPAddress($0) == nil }).compactMap(DomainName.normalize).prefix(maxServerHosts) where inTime() {
             addresses.formUnion(await resolve(name))
         }
         return routes.filter { IPAddress($0.address).map(addresses.contains) ?? false }

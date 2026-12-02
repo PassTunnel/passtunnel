@@ -14,8 +14,8 @@ public enum PT {
     /// 5: `startOpenConnect` carries `protocol` (`anyconnect` or `gp`, Palo Alto GlobalProtect) and
     ///    `profile_gateway_server_cert`; `host` and `port` are the server the tunnel connects to. A protocol-4
     ///    helper would ignore the new keys and read a GlobalProtect start as a Cisco AnyConnect one.
-    /// 6: `removeServerRoute` (#325): a host route to a profile's server left behind through a gateway of a
-    ///    network the Mac is no longer on; the reply's `server_route` names the route removed.
+    /// 6: `removeSessionRoutes` (#325): the routes a profile's ended sessions added and left, which the helper
+    ///    recorded itself; the reply's `removed_routes` names those removed.
     public static let helperProtocolVersion = 6
 
     /// Code-signing requirement the helper enforces on its XPC clients.

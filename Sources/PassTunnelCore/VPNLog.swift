@@ -326,6 +326,20 @@ public enum VPNLog {
         return route.gateway == defaultGateway
     }
 
+    /// Addresses OpenVPN tried to reach, whether or not they answered: `remoteAddresses` and the TCP tries
+    /// ("Attempting to establish TCP connection with [AF_INET]203.0.113.10:443", "TCP: connect to [AF_INET]…:443 failed").
+    /// What a route left behind is matched with before a failure names it (#325).
+    public static func triedAddresses(_ text: String) -> Set<String> {
+        var lines: [String] = []
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = withoutTimestamp(raw)
+            for marker in ["Attempting to establish TCP connection with ", "TCP: connect to "] {
+                if let r = line.range(of: marker) { lines.append("x link remote: " + line[r.upperBound...].prefix { $0 != " " }) }
+            }
+        }
+        return remoteAddresses(text).union(remoteAddresses(lines.joined(separator: "\n")))
+    }
+
     /// Addresses of the server OpenVPN talked to: "TCP connection established with [AF_INET]203.0.113.10:443",
     /// "UDPv4 link remote: [AF_INET]203.0.113.10:1194", "Peer Connection Initiated with [AF_INET]…".
     public static func remoteAddresses(_ text: String) -> Set<String> {

@@ -60,6 +60,32 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
         Set(Self.interfaces().filter(\.pointToPoint).map(\.name))
     }
 
+    /// Every interface `getifaddrs` lists (the link-layer entry of one without addresses too), with its flags and its
+    /// addresses' networks; nil when `getifaddrs` fails.
+    public func interfaceStates() -> [String: InterfaceState]? {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return nil }
+        defer { freeifaddrs(first) }
+        var out: [String: InterfaceState] = [:]
+        var cursor = first
+        while let entry = cursor?.pointee {
+            defer { cursor = entry.ifa_next }
+            let name = String(cString: entry.ifa_name)
+            let flags = Int32(entry.ifa_flags)
+            var state = out[name] ?? InterfaceState(up: false)
+            state.up = state.up || flags & IFF_UP != 0
+            state.pointToPoint = state.pointToPoint || flags & IFF_POINTOPOINT != 0
+            if let sa = entry.ifa_addr, let address = Self.address(sa),
+                let length = entry.ifa_netmask.flatMap({ Self.mask(of: $0, family: address.family) })?.maskLength,
+                let network = IPNetwork(address: address.masked(length), prefixLength: length)
+            {
+                state.networks.append(network)
+            }
+            out[name] = state
+        }
+        return out
+    }
+
     public func routes() -> [KernelRoute]? {
         guard let v4 = Self.dump(AF_INET), let v6 = Self.dump(AF_INET6) else { return nil }
         return KernelRoute.parseDump(v4) + KernelRoute.parseDump(v6)

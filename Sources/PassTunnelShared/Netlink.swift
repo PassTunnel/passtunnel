@@ -29,6 +29,11 @@ public enum Netlink {
     /// Link kinds (`IFLA_INFO_KIND`) of tunnel devices: tun and tap, ppp, WireGuard, OpenVPN's data
     /// channel offload (out of tree and in the kernel), IPsec interfaces.
     public static let tunnelKinds: Set<String> = ["tun", "ppp", "wireguard", "ovpn-dco", "ovpn", "xfrm", "vti", "vti6"]
+    /// `tunnelKinds` and the encapsulating links (GRE, IP-in-IP, VXLAN, …): a route through one is never taken for a
+    /// route left behind on a physical network (#325).
+    public static let encapsulatingKinds: Set<String> = tunnelKinds.union([
+        "gre", "gretap", "ip6gre", "ip6gretap", "ipip", "sit", "ip6tnl", "vxlan", "geneve", "erspan", "ip6erspan", "bareudp"
+    ])
 
     public struct Route: Equatable {
         /// One way out of a route: the interface and the next hop's address on it (`RTA_GATEWAY`; empty for a
@@ -36,6 +41,8 @@ public enum Netlink {
         public struct NextHop: Equatable {
             public var interface: Int32
             public var gateway: [UInt8]
+            /// `rtnh_flags` (`RTNH_F_ONLINK` = 4) of a hop of `RTA_MULTIPATH`; 0 otherwise.
+            public var flags: UInt8 = 0
 
             public init(interface: Int32, gateway: [UInt8] = []) {
                 self.interface = interface
@@ -57,6 +64,8 @@ public enum Netlink {
         /// routing) applies only to traffic from that prefix. 0 (and no source) for every other route.
         public var sourceLength: Int = 0
         public var source: [UInt8] = []
+        /// `rtm_flags` (`RTNH_F_ONLINK` = 4).
+        public var flags: UInt32 = 0
 
         /// Output interfaces (RTA_OIF, or each next hop of RTA_MULTIPATH).
         public var interfaces: [Int32] { nextHops.map(\.interface) }
@@ -225,6 +234,7 @@ extension Netlink.Route {
         sourceLength = Int(body[s + 2])
         table = UInt32(body[s + 4])
         type = body[s + 7]
+        flags = Netlink.u32(body, s + 8)
         destination = []
         nextHops = []
         priority = 0
@@ -246,6 +256,7 @@ extension Netlink.Route {
                     let length = Int(Netlink.u16(value, offset))
                     guard length >= 8, offset + length <= value.endIndex else { break }
                     var hop = NextHop(interface: Int32(bitPattern: Netlink.u32(value, offset + 4)))
+                    hop.flags = value[offset + 2]
                     for (inner, data) in Netlink.attributes(value[..<(offset + length)], from: offset + 8) where inner == 5 {
                         hop.gateway = Array(data)
                     }
@@ -401,13 +412,13 @@ extension KernelRoute {
             for hop in hops {
                 let gateway = hop.gateway.count == size ? IPAddress(bytes: hop.gateway) : nil
                 let interface = hop.interface > 0 ? name(hop.interface) ?? "" : ""
-                out.append(
-                    (
-                        route.priority,
-                        KernelRoute(
-                            network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
-                            sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty)
-                    ))
+                var entry = KernelRoute(
+                    network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
+                    sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty)
+                entry.multipath = hops.count > 1
+                entry.onLink = route.flags & 4 != 0 || hop.flags & 4 != 0
+                entry.metric = route.priority
+                out.append((route.priority, entry))
             }
         }
         // A stable sort: `sorted` is not guaranteed to keep the order of equals.

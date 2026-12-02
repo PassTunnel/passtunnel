@@ -461,7 +461,7 @@ enum Schema {
                 ),
                 "server_route_left_behind": described(
                     serverRouteLeftBehind(profiles: false),
-                    "For unreachable or failed with nothing sent: a host route to the server that an earlier session left behind through a router of a network \(MCPWording.theMachine) is no longer on, which the helper could not remove (not_removed says why), so the connection failed on \(MCPWording.theMachine) before anything was sent. Tell the user: a restart removes it."
+                    "For unreachable or failed with nothing sent, or host_not_found whose last known address was tried: a host route to an address of the server that was tried, through a router of a network \(MCPWording.theMachine) is no longer on, which the helper did not remove (not_removed says why: usually no record shows that a PassTunnel session added it), so the connection failed on \(MCPWording.theMachine) before anything was sent. Tell the user: command removes it, and so does a restart."
                 ),
                 "dns_left_behind": described(
                     dnsLeftBehind,
@@ -591,7 +591,7 @@ enum Schema {
         if profiles {
             properties["profiles"] = described(array(string), "The ids of the profiles whose server has that address; empty when none.")
         } else {
-            properties["not_removed"] = described(string, "Why PassTunnel's helper did not remove it before the try, in its words.")
+            properties["not_removed"] = described(string, "Why PassTunnel's helper did not remove it before the try.")
         }
         return result(properties, required: ["address", "prefix_length", "gateway", "interface", "command"])
     }
@@ -608,7 +608,7 @@ enum Schema {
         ]
         properties["routes_left_behind"] = described(
             array(serverRouteLeftBehind(profiles: true)),
-            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. PassTunnel's helper removes those it can tie to a profile before that profile's next try; a restart removes them all, and command removes one by hand."
+            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. PassTunnel's helper removes only those it saw a PassTunnel session add, before that profile's next try; a restart removes them all, and command removes one by hand."
         )
         #if os(Linux)
         properties["secret_store"] = secretStore

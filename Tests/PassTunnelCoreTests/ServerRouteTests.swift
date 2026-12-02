@@ -6,9 +6,9 @@ import XCTest
 @testable import PassTunnelShared
 @testable import PassTunnelVPNConfig
 
-/// A host route to a VPN server left behind through a router of a network the Mac is no longer on (#325): which routes
-/// count (`ServerRoutes`), how they are removed, the request, and how a failure tells a local error. Every routing
-/// table here is a fixture; nothing reads or changes the real one.
+/// Routes through a gateway that lead nowhere (#325): when one is known dead (`ServerRoutes.isDead`, only from what the
+/// kernel reported), the exact command that removes one, the request, and how a failure tells a local error. Every
+/// routing table here is a fixture; nothing reads or changes the real one.
 final class ServerRouteTests: XCTestCase {
     static func route(
         _ network: String, via gateway: String? = nil, _ interface: String = "en0", reject: Bool = false, scoped: Bool = false,
@@ -19,8 +19,13 @@ final class ServerRouteTests: XCTestCase {
             cloned: cloned)
     }
 
-    static func attached(_ network: String, _ interface: String = "en0") -> OpenConnectPlan.Attached {
-        OpenConnectPlan.Attached(IPNetwork(network)!, interface: interface)
+    static func state(_ networks: [String], up: Bool = true, pointToPoint: Bool = false, tunnel: Bool = false) -> InterfaceState {
+        // An interface's address with its prefix length, as the system gives them ("192.168.1.5/24").
+        let parsed = networks.map { text -> IPNetwork in
+            let parts = text.split(separator: "/")
+            return IPNetwork(address: IPAddress(String(parts[0]))!, prefixLength: Int(parts[1])!)!
+        }
+        return InterfaceState(up: up, pointToPoint: pointToPoint, tunnel: tunnel, networks: parsed)
     }
 
     /// The Mac of #325: on 172.30.1.0/24 now, with the route an earlier session added on 192.168.1.0/24.
@@ -29,155 +34,121 @@ final class ServerRouteTests: XCTestCase {
         route("172.30.1.0/24"),
         route("203.0.113.10/32", via: "192.168.1.1")
     ]
-    static let issueAttached = [attached("172.30.1.0/24"), attached("fe80::/64")]
+    static let issueStates = ["en0": state(["172.30.1.5/24", "fe80::5/64"]), "utun4": state(["10.8.0.6/32"], pointToPoint: true)]
     static let issueRoute = ServerRoute(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0")
+    static let issueRecord = SessionRoutes.Route(network: IPNetwork("203.0.113.10/32")!, gateway: IPAddress("192.168.1.1")!, interface: "en0")
     /// How the messages name this computer.
     #if os(Linux)
     static let thisMachine = "this computer", theMachine = "the computer", ThisMachine = "This computer"
     static let thisCommand = "this command", command = "sudo ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev en0"
     #else
     static let thisMachine = "this Mac", theMachine = "the Mac", ThisMachine = "This Mac"
-    static let thisCommand = "this command in Terminal", command = "sudo /sbin/route -n delete -inet -host 203.0.113.10"
+    static let thisCommand = "this command in Terminal", command = "sudo /sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1"
     #endif
 
-    // MARK: which routes
+    func dead(_ table: [KernelRoute], _ states: [String: InterfaceState]?) -> [ServerRoute] {
+        ServerRoutes.dead(routes: table, states: states)
+    }
 
-    func testTheRouteOfTheIssueIsFound() {
-        XCTAssertEqual(ServerRoutes.leftBehind(routes: Self.issueTable, attached: Self.issueAttached), [Self.issueRoute])
-        XCTAssertEqual(
-            ServerRoutes.leftBehind(to: IPAddress("203.0.113.10")!, routes: Self.issueTable, attached: Self.issueAttached), Self.issueRoute)
-        XCTAssertNil(ServerRoutes.leftBehind(to: IPAddress("203.0.113.11")!, routes: Self.issueTable, attached: Self.issueAttached))
+    // MARK: known dead, or not
+
+    func testTheRouteOfTheIssueIsDead() {
+        XCTAssertEqual(dead(Self.issueTable, Self.issueStates), [Self.issueRoute])
         XCTAssertEqual(Self.issueRoute.description, "203.0.113.10/32 via 192.168.1.1 on en0")
     }
 
-    /// On the network it was added on, the route works (OpenVPN finds it there, "File exists"): never one of them.
-    func testARouteThroughARouterOfTheNetworkTheMacIsOnIsKept() {
-        let attached = [Self.attached("192.168.1.0/24")]
-        XCTAssertEqual(ServerRoutes.leftBehind(routes: Self.issueTable, attached: attached), [])
+    /// What cannot be established is never "dead".
+    func testWhatCannotBeEstablishedIsNotDead() {
+        XCTAssertEqual(dead(Self.issueTable, nil), [], "the interfaces could not be read")
+        XCTAssertEqual(dead(Self.issueTable, ["en1": Self.state(["172.30.1.5/24"])]), [], "the interface is gone")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/32"])]), [], "a full-length prefix")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/24"], pointToPoint: true)]), [], "point-to-point")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["172.30.1.5/24"], tunnel: true)]), [], "a tunnel by the kernel's word")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["192.168.1.5/24"])]), [], "the router's network is attached")
+        // A gateway outside the prefix that the table makes on-link through the interface.
+        XCTAssertEqual(dead(Self.issueTable + [Self.route("192.168.1.1/32")], Self.issueStates), [], "on-link")
+        var multipath = Self.issueTable[2]
+        multipath.multipath = true
+        XCTAssertEqual(dead([multipath], Self.issueStates), [], "one of several next hops")
+        var onLink = Self.issueTable[2]
+        onLink.onLink = true
+        XCTAssertEqual(dead([onLink], Self.issueStates), [], "declared on-link")
+        // Never by name in the other direction: a physical interface with a tunnel's name is left alone.
+        XCTAssertEqual(dead([Self.route("203.0.113.10/32", via: "192.168.1.1", "wg0")], ["wg0": Self.state(["172.30.1.5/24"])]), [])
+        // An IPv6 link-local router on an interface that is up.
+        XCTAssertEqual(dead([Self.route("2001:db8:5::11/128", via: "fe80::1")], Self.issueStates), [])
+        // Wi-Fi off: the interface is there without addresses: observed, and the route leads nowhere.
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state([], up: false)]), [Self.issueRoute])
     }
 
-    /// The router's network attached to another interface does not make the route work through this one.
-    func testTheRouterMustBeOnTheRoutesOwnInterface() {
-        let attached = [Self.attached("192.168.1.0/24", "en7")]
-        XCTAssertEqual(ServerRoutes.leftBehind(routes: Self.issueTable, attached: attached), [Self.issueRoute])
-    }
-
-    func testOnlyPlainHostRoutesThroughAGatewayOnAnInterfaceThatIsNoTunnelCount() {
-        let none: [KernelRoute] = [
-            Self.route("203.0.113.0/24", via: "192.168.1.1"),  // not a host route
-            Self.route("0.0.0.0/0", via: "192.168.1.1"),  // the default route
-            Self.route("0.0.0.0/1", via: "192.168.1.1"),
-            Self.route("203.0.113.10/32", via: "192.168.1.1", scoped: true),  // interface-scoped
-            Self.route("203.0.113.11/32", via: "192.168.1.1", cloned: true),  // made by the kernel
-            Self.route("203.0.113.12/32", via: "127.0.0.1", "lo0", reject: true),
-            Self.route("203.0.113.13/32"),  // to an interface, no gateway
-            Self.route("203.0.113.14/32", via: "192.168.1.1", "utun4"),  // a tunnel's (another VPN's)
-            Self.route("203.0.113.15/32", via: "192.168.1.1", "ppp0"),
-            Self.route("203.0.113.16/32", via: "192.168.1.1", "ipsec0"),
-            Self.route("203.0.113.17/32", via: "192.168.1.1", ""),  // no interface name
-            Self.route("127.0.0.1/32", via: "192.168.1.1"),  // a special destination
-            Self.route("169.254.1.1/32", via: "192.168.1.1"),  // link-local
-            Self.route("203.0.113.18/32", via: "0.0.0.0"),  // a special gateway
-            Self.route("2001:db8::10/128", via: "192.168.1.1")  // another family's gateway
-        ]
-        XCTAssertEqual(ServerRoutes.leftBehind(routes: none, attached: Self.issueAttached), [])
-        XCTAssertTrue(ServerRoutes.isTunnelInterface("utun12"))
-        XCTAssertTrue(ServerRoutes.isTunnelInterface("wg0"))
-        XCTAssertFalse(ServerRoutes.isTunnelInterface("en0"))
-        XCTAssertFalse(ServerRoutes.isTunnelInterface("bridge100"))
-        XCTAssertFalse(ServerRoutes.isTunnelInterface("utunx"))
-    }
-
-    func testIPv6() {
-        let routes = [
-            Self.route("2001:db8:5::10/128", via: "2001:db8:1::1"),
-            // A link-local router on an interface that is up is always on its fe80::/64.
-            Self.route("2001:db8:5::11/128", via: "fe80::1")
-        ]
+    /// The one rule for every route the records, the removals and `diagnose` deal with.
+    func testTheEligibleRoutes() {
+        func eligible(_ network: String, _ gateway: String, _ interface: String = "en0") -> Bool {
+            ServerRoutes.isEligible(network: IPNetwork(network)!, gateway: IPAddress(gateway)!, interface: interface)
+        }
+        XCTAssertTrue(eligible("203.0.113.10/32", "192.168.1.1"))
+        XCTAssertTrue(eligible("10.1.0.0/16", "192.168.1.1"))
+        XCTAssertTrue(eligible("0.0.0.0/2", "192.168.1.1"), "a /2 is no default route")
+        XCTAssertFalse(eligible("0.0.0.0/1", "192.168.1.1"))
+        XCTAssertFalse(eligible("0.0.0.0/0", "192.168.1.1"))
+        XCTAssertFalse(eligible("127.0.0.0/8", "192.168.1.1"))
+        XCTAssertFalse(eligible("224.0.0.0/4", "192.168.1.1"))
+        XCTAssertFalse(eligible("169.254.1.0/24", "192.168.1.1"))
+        XCTAssertFalse(eligible("10.1.0.0/16", "0.0.0.0"))
+        XCTAssertFalse(eligible("10.1.0.0/16", "2001:db8::1"))
+        XCTAssertFalse(eligible("10.1.0.0/16", "192.168.1.1", "-x"))
+        XCTAssertNil(SessionRoutes.Route(line: "0.0.0.0/1 192.168.1.1 en0"), "a record cannot hold what the rule refuses")
         XCTAssertEqual(
-            ServerRoutes.leftBehind(routes: routes, attached: Self.issueAttached),
-            [ServerRoute(address: "2001:db8:5::10", gateway: "2001:db8:1::1", interface: "en0")])
-        XCTAssertEqual(
-            ServerRoutes.leftBehind(routes: routes, attached: Self.issueAttached + [Self.attached("2001:db8:1::/64")]), [])
-        XCTAssertEqual(
-            ServerRoute(address: "2001:db8:5::10", gateway: "2001:db8:1::1", interface: "en0").description,
-            "2001:db8:5::10/128 via 2001:db8:1::1 on en0")
+            dead([Self.route("0.0.0.0/2", via: "192.168.1.1")], Self.issueStates),
+            [ServerRoute(address: "0.0.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 2)], "diagnose shows what may be removed")
     }
 
     func testAFullTunnelThroughATunnelInterface() {
         XCTAssertNil(ServerRoutes.fullTunnel(in: Self.issueTable))
         XCTAssertEqual(ServerRoutes.fullTunnel(in: Self.issueTable + [Self.route("0.0.0.0/1", "utun6")]), "utun6")
-        XCTAssertEqual(ServerRoutes.fullTunnel(in: [Self.route("0.0.0.0/0", "ppp0")]), "ppp0")
-        XCTAssertNil(ServerRoutes.fullTunnel(in: [Self.route("0.0.0.0/1", "utun6", scoped: true)]))
+        XCTAssertEqual(ServerRoutes.fullTunnel(in: [Self.route("0.0.0.0/1", "corp")], tunnels: ["corp"]), "corp")
         XCTAssertNil(ServerRoutes.fullTunnel(in: [Self.route("10.0.0.0/8", "utun6")]))
     }
 
+    /// Every selector the platform's command takes: the gateway on the Mac; gateway, device and metric on Linux.
     func testTheRemovalCommand() throws {
+        let network = SessionRoutes.Route(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("192.168.1.1")!, interface: "en0")
         XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(Self.issueRoute, tools: .macOS)).line, "/sbin/route -n delete -inet -host 203.0.113.10")
+            try XCTUnwrap(ServerRoutes.removal(Self.issueRecord, tools: .macOS)).line, "/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1")
         XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(Self.issueRoute, tools: .linux(ip: "/usr/sbin/ip"))).line,
-            "/usr/sbin/ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev en0")
+            try XCTUnwrap(ServerRoutes.removal(network, tools: .macOS)).line,
+            "/sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0 192.168.1.1")
+        XCTAssertEqual(
+            try XCTUnwrap(ServerRoutes.removal(network, metric: 100, tools: .linux(ip: "/usr/sbin/ip"))).line,
+            "/usr/sbin/ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev en0 metric 100")
+        let linkLocal = SessionRoutes.Route(network: IPNetwork("2001:db8:5::/48")!, gateway: IPAddress("fe80::1")!, interface: "en0")
+        XCTAssertEqual(
+            try XCTUnwrap(ServerRoutes.removal(linkLocal, tools: .macOS)).line, "/sbin/route -n delete -inet6 -net 2001:db8:5:: -prefixlen 48 fe80::1%en0")
         XCTAssertNil(ServerRoutes.removal(ServerRoute(address: "vpn.example.com", gateway: "192.168.1.1", interface: "en0"), tools: .macOS))
-        XCTAssertNil(ServerRoutes.removal(ServerRoute(address: "203.0.113.10", gateway: "2001:db8::1", interface: "en0"), tools: .macOS))
-        XCTAssertNil(ServerRoutes.removal(ServerRoute(address: "203.0.113.10", gateway: "192.168.1.1", interface: "-x"), tools: .macOS))
     }
 
     // MARK: the request (protocol 6)
 
     func testTheRequestDecodes() throws {
-        let request = HelperRequest.removeServerRoute(
-            ServerRouteRemoval(profileID: "acme", profileDir: "/d", address: "203.0.113.10"))
+        let request = HelperRequest.removeSessionRoutes(profileID: "acme")
         let data = try request.jsonData()
-        XCTAssertEqual(
-            String(decoding: data, as: UTF8.self),
-            #"{"address":"203.0.113.10","profile_dir":"\/d","profile_id":"acme","protocol_version":6,"type":"remove_server_route"}"#)
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"profile_id":"acme","protocol_version":6,"type":"remove_session_routes"}"#)
         XCTAssertEqual(try HelperCore.decodeRequest(data), request)
-        XCTAssertThrowsError(
-            try HelperCore.decodeRequest(Data(#"{"type":"remove_server_route","protocol_version":6,"profile_id":"a","profile_dir":"/d"}"#.utf8))
-        ) { XCTAssertEqual($0 as? HelperCore.RequestError, .invalidField("address")) }
-        // A protocol-5 client (or helper) never gets this far.
-        XCTAssertThrowsError(
-            try HelperCore.decodeRequest(
-                Data(#"{"type":"remove_server_route","protocol_version":5,"profile_id":"a","profile_dir":"/d","address":"203.0.113.10"}"#.utf8))
-        ) { XCTAssertEqual($0 as? HelperCore.RequestError, .versionMismatch(client: 5, helper: 6)) }
-    }
-
-    func testTheReplyNamesTheRouteRemoved() throws {
+        XCTAssertThrowsError(try HelperCore.decodeRequest(Data(#"{"type":"remove_server_route","protocol_version":6,"address":"203.0.113.10"}"#.utf8))) {
+            XCTAssertEqual($0 as? HelperCore.RequestError, .unknownType("remove_server_route"), "no request names an address any more")
+        }
         var response = HelperResponse.success()
-        response.serverRoute = Self.issueRoute
+        response.removedRoutes = [Self.issueRoute]
         let json = String(decoding: try response.jsonData(), as: UTF8.self)
-        XCTAssertTrue(json.contains(#""server_route":{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}"#), json)
+        XCTAssertTrue(json.contains(#""removed_routes":[{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}]"#), json)
         XCTAssertEqual(try HelperResponse(jsonData: response.jsonData()), response)
-        XCTAssertNil(try HelperResponse(jsonData: HelperResponse.success().jsonData()).serverRoute)
     }
 
     func testServerAddresses() {
-        for good in ["203.0.113.10", "2001:db8::10", "192.0.2.1"] { XCTAssertNoThrow(try HelperCore.serverAddress(good), good) }
-        for bad in [
-            "", "vpn.example.com", "203.0.113.010", "0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "169.254.1.1", "fe80::1",
-            "::1", "::ffff:203.0.113.10", "203.0.113.10/32", "203.0.113.10 ", "-host"
-        ] {
-            XCTAssertThrowsError(try HelperCore.serverAddress(bad), bad) {
-                XCTAssertEqual($0 as? HelperCore.ServerRouteRefusal, .invalidAddress)
-            }
+        for good in ["203.0.113.10", "2001:db8::10"] { XCTAssertNotNil(HelperCore.serverAddress(good), good) }
+        for bad in ["", "vpn.example.com", "203.0.113.010", "0.0.0.0", "127.0.0.1", "fe80::1", "::ffff:203.0.113.10", "-host"] {
+            XCTAssertNil(HelperCore.serverAddress(bad), bad)
         }
-    }
-
-    func testIsAddressOfHosts() {
-        let address = IPAddress("203.0.113.10")!
-        var asked: [String] = []
-        let resolve: (String) -> [IPAddress] = { name in
-            asked.append(name)
-            return name == "vpn.example.com" ? [address] : []
-        }
-        XCTAssertTrue(HelperCore.isAddress(address, of: ["203.0.113.10"], resolve: resolve))
-        XCTAssertEqual(asked, [], "an address is never looked up")
-        XCTAssertTrue(HelperCore.isAddress(address, of: ["other.example.com", "VPN.example.com."], resolve: resolve))
-        XCTAssertEqual(asked, ["other.example.com", "vpn.example.com"])
-        asked = []
-        XCTAssertFalse(HelperCore.isAddress(address, of: ["-x", "a b", "203.0.113.11"], resolve: resolve))
-        XCTAssertEqual(asked, [], "only plain DNS names are looked up")
     }
 
     func testRemoteHostsOfAConfig() {
@@ -246,6 +217,19 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(f.isLocal)
         f.kind = .authRejected
         XCTAssertFalse(f.isLocal)
+        // The name was not found and the try at its last known address failed on this machine.
+        var known = ConnectionFailure.of(
+            PTError.knownAddressFailed(
+                server: "vpn.example.com:1194",
+                tried: KnownAddressTry(address: "203.0.113.10", confirmedAt: at, outcome: .unreachable, reason: "Can't assign requested address"),
+                log: ""),
+            log: nil, handed: nil, at: at, credentialsSent: false)
+        XCTAssertEqual(known.kind, .hostNotFound)
+        XCTAssertTrue(known.isLocal)
+        known.lastKnownAddress?.reason = "Connection refused"
+        known.reason = "Connection refused"
+        XCTAssertFalse(known.isLocal)
+        XCTAssertFalse(ConnectionFailure(kind: .hostNotFound, at: at, reason: "Can't assign requested address").isLocal, "no address was tried")
     }
 
     func testTheSentenceNamesTheRoute() {
@@ -310,217 +294,3 @@ final class ServerRouteTests: XCTestCase {
 
 // MARK: - The helper's checks
 
-#if os(macOS)
-/// `HelperCore.removeServerRoute` against a routing table in memory (`FakeOpenConnectSystem`) and profile directories in a
-/// temporary home, as the helper runs it.
-final class ServerRouteRemovalTests: XCTestCase {
-    var base: URL!
-    var home: URL!
-    var profiles: URL!
-    let me = getuid()
-    var system: FakeOpenConnectSystem!
-    var lookedUp: [String] = []
-    var names: [String: [IPAddress]] = ["vpn.example.com": [IPAddress("203.0.113.10")!]]
-
-    override func setUpWithError() throws {
-        var template = Array("/tmp/pt-XXXXXX".utf8CString)
-        guard let made = mkdtemp(&template) else { throw XCTSkip("mkdtemp failed") }
-        base = URL(fileURLWithPath: String(cString: made))
-        home = base.appendingPathComponent("home")
-        profiles = home.appendingPathComponent(PT.profilesSubpath)
-        try makeProfile("acme", config: "client\nremote vpn.example.com 1194\n")
-        system = FakeOpenConnectSystem()
-        system.attached = ServerRouteTests.issueAttached
-        system.table = ServerRouteTests.issueTable
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: base)
-    }
-
-    func makeProfile(_ id: String, config: String? = nil, profileJSON: String? = nil) throws {
-        let dir = profiles.appendingPathComponent(id)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let config { try config.write(to: dir.appendingPathComponent("config.ovpn"), atomically: true, encoding: .utf8) }
-        if let profileJSON { try profileJSON.write(to: dir.appendingPathComponent("profile.json"), atomically: true, encoding: .utf8) }
-    }
-
-    var core: HelperCore {
-        let homePath = home.path
-        let me = self.me
-        return HelperCore(
-            runRoot: base.appendingPathComponent("run").path, homeDirectory: { $0 == me ? homePath : nil }, userName: { _ in "alice" })
-    }
-
-    func dir(_ id: String) -> String { profiles.appendingPathComponent(id).path }
-
-    func remove(
-        _ address: String = "203.0.113.10", id: String = "acme", profileDir: String? = nil, sessions: [ServerRouteSession] = []
-    ) -> Result<ServerRoute?, HelperCore.ServerRouteRefusal> {
-        core.removeServerRoute(
-            ServerRouteRemoval(profileID: id, profileDir: profileDir ?? dir(id), address: address), uid: me, sessions: sessions,
-            system: system,
-            resolve: { [unowned self] name in
-                lookedUp.append(name)
-                return names[name] ?? []
-            })
-    }
-
-    var serverRoutes: [KernelRoute] { system.table.filter { $0.network == IPNetwork("203.0.113.10/32") } }
-
-    func testTheRouteLeftBehindIsRemoved() throws {
-        XCTAssertEqual(try remove().get(), ServerRouteTests.issueRoute)
-        XCTAssertEqual(system.log, ["/sbin/route -n delete -inet -host 203.0.113.10"])
-        XCTAssertEqual(serverRoutes, [])
-        XCTAssertEqual(lookedUp, ["vpn.example.com"])
-        XCTAssertEqual(system.table.count, 2, "the default route and the network's stay")
-        // Once gone, nothing more to do.
-        XCTAssertEqual(try remove().get(), nil)
-        XCTAssertEqual(system.log.count, 1)
-    }
-
-    func testAnAddressInTheConfigNeedsNoLookup() throws {
-        try makeProfile("lab", config: "client\nremote 203.0.113.10 443 tcp\n")
-        XCTAssertEqual(try remove(id: "lab").get(), ServerRouteTests.issueRoute)
-        XCTAssertEqual(lookedUp, [])
-    }
-
-    func testTheHostOfAProfileWithoutConfig() throws {
-        try makeProfile("forti", profileJSON: #"{"type":"forti","host":" VPN.example.com ","port":443}"#)
-        XCTAssertEqual(try remove(id: "forti").get(), ServerRouteTests.issueRoute)
-        XCTAssertEqual(lookedUp, ["vpn.example.com"])
-    }
-
-    func testOnlyTheProfilesServer() {
-        names["vpn.example.com"] = [IPAddress("203.0.113.99")!]
-        XCTAssertEqual(remove(), .failure(.notTheServer("203.0.113.10")))
-        XCTAssertEqual(system.log, [], "nothing run")
-        XCTAssertEqual(serverRoutes.count, 1)
-    }
-
-    /// A config the helper would not run names no server it connects to.
-    func testAConfigThatFailsTheSanitizerNamesNoServer() throws {
-        try makeProfile("bad", config: "client\nremote 203.0.113.10\nup /bin/sh\n")
-        XCTAssertEqual(remove(id: "bad"), .failure(.noServer))
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testTheProfileDirectoryIsCheckedAsForAStart() throws {
-        XCTAssertEqual(remove(id: "acme", profileDir: base.path), .failure(.noServer))
-        XCTAssertEqual(remove(id: "../acme"), .failure(.noServer))
-        try makeProfile("open", config: "client\nremote 203.0.113.10\n")
-        chmod(dir("open"), 0o777)
-        XCTAssertEqual(remove(id: "open"), .failure(.noServer), "a directory others can write")
-        XCTAssertEqual(remove(id: "missing"), .failure(.noServer))
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testOnlyAnAddressAServerCanHave() {
-        for address in ["vpn.example.com", "0.0.0.0", "127.0.0.1", "fe80::1", "203.0.113.010"] {
-            XCTAssertEqual(remove(address), .failure(.invalidAddress), address)
-        }
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testARouteThatWorksIsLeftAlone() {
-        system.attached = [ServerRouteTests.attached("192.168.1.0/24")]
-        XCTAssertEqual(remove(), .success(nil))
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testNeverWhileTheProfilesSessionRuns() {
-        let own = ServerRouteSession(profileID: "acme", uid: me, isOpenConnect: false, runDir: "/nonexistent", profileDir: dir("acme"))
-        XCTAssertEqual(remove(sessions: [own]), .failure(.sessionRunning))
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testNeverWhenAnotherSessionGoesToThatServer() throws {
-        try makeProfile("same", config: "client\nremote 203.0.113.10 1194\n")
-        try makeProfile("other", config: "client\nremote other.example.com 1194\n")
-        let same = ServerRouteSession(profileID: "same", uid: me, isOpenConnect: false, runDir: "/nonexistent", profileDir: dir("same"))
-        let other = ServerRouteSession(profileID: "other", uid: me, isOpenConnect: false, runDir: "/nonexistent", profileDir: dir("other"))
-        let unknown = ServerRouteSession(profileID: "gone", uid: me, isOpenConnect: false, runDir: "/nonexistent", profileDir: nil)
-        XCTAssertEqual(remove(sessions: [other, same]), .failure(.usedBySession("same")))
-        XCTAssertEqual(remove(sessions: [unknown]), .failure(.usedBySession("gone")), "a session whose profile is not known")
-        XCTAssertEqual(system.log, [])
-        XCTAssertEqual(try remove(sessions: [other]).get(), ServerRouteTests.issueRoute)
-    }
-
-    func testAnOpenConnectSessionsRecordDecides() throws {
-        let runDir = base.appendingPathComponent("run-gp")
-        try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
-        let session = ServerRouteSession(profileID: "gp", uid: me, isOpenConnect: true, runDir: runDir.path, profileDir: nil)
-        // No record yet: its hook has changed nothing.
-        XCTAssertEqual(try remove(sessions: [session]).get(), ServerRouteTests.issueRoute)
-
-        system.table = ServerRouteTests.issueTable
-        system.log = []
-        var record = try XCTUnwrap(OpenConnectRecord(interface: "utun5"))
-        let gateway = try XCTUnwrap(OpenConnectPlan.Gateway(address: IPAddress("192.168.1.1"), interface: "en0"))
-        let change = OpenConnectPlan.Change.route(OpenConnectPlan.Route(IPNetwork("203.0.113.10/32")!, via: .gateway(gateway)))
-        try record.append(.existed(change))
-        let path = OpenConnectJournal.path(runDir: runDir.path)
-        try HelperCore.writeNewFile(path, Data(try record.text().utf8), mode: 0o600)
-        XCTAssertEqual(remove(sessions: [session]), .failure(.usedBySession("gp")))
-
-        unlink(path)
-        try HelperCore.writeNewFile(path, Data("not a record\n".utf8), mode: 0o600)
-        XCTAssertEqual(remove(sessions: [session]), .failure(.usedBySession("gp")), "a record that cannot be read")
-        XCTAssertEqual(system.log, [])
-    }
-
-    /// A GlobalProtect gateway the portal chose, or another address behind the name: none of the profile's files names
-    /// it, but a tunnel of the profile came up through it (`ServerLedger`). No name is looked up for it.
-    func testAnAddressATunnelOfTheProfileCameUpThrough() throws {
-        names["vpn.example.com"] = [IPAddress("203.0.113.99")!]
-        XCTAssertEqual(remove(), .failure(.notTheServer("203.0.113.10")))
-        let runRoot = base.appendingPathComponent("run").path
-        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me + 1, profileID: "acme")
-        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me, profileID: "other")
-        XCTAssertEqual(remove(), .failure(.notTheServer("203.0.113.10")), "another user's, another profile's")
-        lookedUp = []
-        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me, profileID: "acme")
-        XCTAssertEqual(try remove().get(), ServerRouteTests.issueRoute)
-        XCTAssertEqual(lookedUp, [], "the ledger is asked before any name")
-        // A profile whose files name no server still has the ledger's.
-        try makeProfile("gp", profileJSON: #"{"type":"globalprotect"}"#)
-        system.table = ServerRouteTests.issueTable
-        XCTAssertEqual(remove(id: "gp"), .failure(.noServer))
-        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: runRoot, uid: me, profileID: "gp")
-        XCTAssertEqual(try remove(id: "gp").get(), ServerRouteTests.issueRoute)
-    }
-
-    /// A running session of another profile whose tunnels came up through that address holds the route.
-    func testAnotherSessionsLedgerCounts() throws {
-        try makeProfile("other", config: "client\nremote other.example.com 1194\n")
-        try ServerLedger.record(IPAddress("203.0.113.10")!, runRoot: base.appendingPathComponent("run").path, uid: me, profileID: "other")
-        let other = ServerRouteSession(profileID: "other", uid: me, isOpenConnect: false, runDir: "/nonexistent", profileDir: dir("other"))
-        XCTAssertEqual(remove(sessions: [other]), .failure(.usedBySession("other")))
-    }
-
-    /// A point-to-point interface is a tunnel, whatever its name.
-    func testNeverThroughATunnelOfAnyName() {
-        system.table = [ServerRouteTests.route("203.0.113.10/32", via: "10.8.0.1", "corp")]
-        system.pointToPoint = ["corp"]
-        XCTAssertEqual(remove(), .success(nil))
-        system.table.append(ServerRouteTests.route("0.0.0.0/1", "corp"))
-        system.table.append(ServerRouteTests.route("203.0.113.10/32", via: "192.168.1.1"))
-        XCTAssertEqual(remove(), .failure(.fullTunnel("corp")))
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testNeverWhileAVPNTakesAllTraffic() {
-        system.table.append(ServerRouteTests.route("0.0.0.0/1", "utun6"))
-        XCTAssertEqual(remove(), .failure(.fullTunnel("utun6")))
-        XCTAssertEqual(system.log, [])
-    }
-
-    func testARemovalThatFails() {
-        system.failing = { _ in .init(status: 1, output: "route: writing to routing socket: not in table") }
-        XCTAssertEqual(remove(), .failure(.removalFailed("exit status 1: route: writing to routing socket: not in table")))
-        system.failing = { _ in nil }
-        system.routesReadable = false
-        XCTAssertEqual(remove(), .failure(.routesUnreadable))
-    }
-}
-#endif

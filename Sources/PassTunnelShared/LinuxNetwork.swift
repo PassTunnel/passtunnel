@@ -44,9 +44,29 @@ public enum LinuxNetwork {
     }
 
     /// The interfaces that are tunnels whatever their name: the point-to-point ones among `addresses`, and the links
-    /// of a tunnel kind (`Netlink.Link.isTunnel`: tun and tap, ppp, WireGuard, OpenVPN's data channel offload, IPsec).
+    /// of a tunnel or encapsulating kind (`Netlink.encapsulatingKinds`).
     public static func tunnels(addresses: [InterfaceAddress], links: [Netlink.Link]) -> Set<String> {
-        Set(addresses.filter(\.pointToPoint).map(\.name)).union(links.filter(\.isTunnel).map(\.name))
+        Set(addresses.filter(\.pointToPoint).map(\.name)).union(links.filter(isEncapsulating).map(\.name))
+    }
+
+    static func isEncapsulating(_ link: Netlink.Link) -> Bool { link.kind.map(Netlink.encapsulatingKinds.contains) ?? false }
+
+    /// Every interface as `InterfaceState`: the links (rtnetlink) with their kinds, and the addresses (`getifaddrs`)
+    /// with their flags and prefixes; nil when either could not be read.
+    public static func interfaceStates(addresses: [InterfaceAddress]?, links: [Netlink.Link]?) -> [String: InterfaceState]? {
+        guard let addresses, let links else { return nil }
+        var out: [String: InterfaceState] = [:]
+        for link in links { out[link.name] = InterfaceState(up: false, tunnel: isEncapsulating(link)) }
+        for entry in addresses {
+            var state = out[entry.name] ?? InterfaceState(up: false)
+            state.up = state.up || entry.up
+            state.pointToPoint = state.pointToPoint || entry.pointToPoint
+            if let length = entry.prefixLength, let network = IPNetwork(address: entry.address.masked(length), prefixLength: length) {
+                state.networks.append(network)
+            }
+            out[entry.name] = state
+        }
+        return out
     }
 
     #if os(Linux)
@@ -55,9 +75,12 @@ public enum LinuxNetwork {
 
     /// Every IPv4 and IPv6 address of every interface (`getifaddrs`), with its prefix length and the
     /// interface's flags.
-    public static func interfaceAddresses() -> [InterfaceAddress] {
+    public static func interfaceAddresses() -> [InterfaceAddress] { readInterfaceAddresses() ?? [] }
+
+    /// `interfaceAddresses`; nil when `getifaddrs` fails.
+    public static func readInterfaceAddresses() -> [InterfaceAddress]? {
         var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0 else { return [] }
+        guard getifaddrs(&first) == 0 else { return nil }
         defer { freeifaddrs(first) }
         var out: [InterfaceAddress] = []
         var cursor = first
@@ -106,12 +129,20 @@ public enum LinuxNetwork {
     }
 
     /// The links (rtnetlink), for their kinds; empty when they cannot be read.
-    public static func links() -> [Netlink.Link] {
+    public static func links() -> [Netlink.Link] { readLinks() ?? [] }
+
+    /// `links`; nil when the dump fails.
+    public static func readLinks() -> [Netlink.Link]? {
         var links: [Netlink.Link] = []
-        _ = Netlink.dump(Netlink.getLink) { type, body in
+        let read = Netlink.dump(Netlink.getLink) { type, body in
             if type == Netlink.newLink, links.count < maxRoutes, let link = Netlink.Link(body) { links.append(link) }
         }
-        return links
+        return read ? links : nil
+    }
+
+    /// `interfaceStates` of this computer now.
+    public static func interfaceStates() -> [String: InterfaceState]? {
+        interfaceStates(addresses: readInterfaceAddresses(), links: readLinks())
     }
 
     /// The tunnel interfaces now (`tunnels(addresses:links:)`).

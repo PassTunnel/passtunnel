@@ -1953,6 +1953,16 @@
         }
       }
     },
+    "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "onu bir PassTunnel oturumunun eklediğini gösteren bir kayıt yok, bu yüzden PassTunnel onu size bırakıyor"
+          }
+        }
+      }
+    },
     "the server there failed the certificate check, and the address was forgotten" : {
       "localizations" : {
         "tr" : {
