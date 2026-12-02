@@ -10,7 +10,7 @@
 
 # debian:trixie-slim (Debian 13: ocserv 1.3.0 built with liboath, openconnect 9.12), pinned by the
 # digest of its multi-arch index; Dependabot updates the digest (.github/dependabot.yml).
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # Three tries: the mirrors fail now and then. The last failure ends the build with apt's status.
 RUN for try in 1 2 3; do \
