@@ -76,13 +76,13 @@ extension DNSHookTests {
         // The hook as OpenVPN 2.6 runs it: the same, then the record.
         var lines: [String] = []
         var recorded: [Bool] = []
-        var options = options(in: session.path)
-        options.output = { [unowned self] line in
+        var watched = options(in: session.path)
+        watched.output = { [unowned self] line in
             lines.append(line)
             recorded.append(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
             self.output.append(line)
         }
-        XCTAssertEqual(DNSHook.main(environment: environment, arguments: arguments, options: options), 0)
+        XCTAssertEqual(DNSHook.main(environment: environment, arguments: arguments, options: watched), 0)
         XCTAssertEqual(lines, alone.0)
         XCTAssertEqual(recorded, [false], "DNS is set up before anything is recorded")
         XCTAssertEqual(resolvConfText, alone.1)
