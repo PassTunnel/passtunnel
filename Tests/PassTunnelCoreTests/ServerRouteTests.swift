@@ -123,7 +123,8 @@ final class ServerRouteTests: XCTestCase {
             "/usr/sbin/ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev en0 metric 100")
         let linkLocal = SessionRoutes.Route(network: IPNetwork("2001:db8:5::/48")!, gateway: IPAddress("fe80::1")!, interface: "en0")
         XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(linkLocal, tools: .macOS)).line, "/sbin/route -n delete -inet6 -net 2001:db8:5:: -prefixlen 48 fe80::1%en0")
+            try XCTUnwrap(ServerRoutes.removal(linkLocal, tools: .macOS)).line,
+            "/sbin/route -n delete -inet6 -net 2001:db8:5:: -prefixlen 48 fe80::1%en0")
         XCTAssertNil(ServerRoutes.removal(ServerRoute(address: "vpn.example.com", gateway: "192.168.1.1", interface: "en0"), tools: .macOS))
     }
 
@@ -134,13 +135,16 @@ final class ServerRouteTests: XCTestCase {
         let data = try request.jsonData()
         XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"profile_id":"acme","protocol_version":6,"type":"remove_session_routes"}"#)
         XCTAssertEqual(try HelperCore.decodeRequest(data), request)
-        XCTAssertThrowsError(try HelperCore.decodeRequest(Data(#"{"type":"remove_server_route","protocol_version":6,"address":"203.0.113.10"}"#.utf8))) {
+        XCTAssertThrowsError(
+            try HelperCore.decodeRequest(Data(#"{"type":"remove_server_route","protocol_version":6,"address":"203.0.113.10"}"#.utf8))
+        ) {
             XCTAssertEqual($0 as? HelperCore.RequestError, .unknownType("remove_server_route"), "no request names an address any more")
         }
         var response = HelperResponse.success()
         response.removedRoutes = [Self.issueRoute]
         let json = String(decoding: try response.jsonData(), as: UTF8.self)
-        XCTAssertTrue(json.contains(#""removed_routes":[{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}]"#), json)
+        XCTAssertTrue(
+            json.contains(#""removed_routes":[{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}]"#), json)
         XCTAssertEqual(try HelperResponse(jsonData: response.jsonData()), response)
     }
 
@@ -189,6 +193,21 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(PTError.isLocalConnectError("Can't assign requested address"))
         XCTAssertTrue(PTError.isLocalConnectError("Cannot assign requested address"))
         XCTAssertFalse(PTError.isLocalConnectError("Connection refused"))
+    }
+
+    /// openfortivpn's and openconnect's lines say the same, and openconnect keeps a local reason over what follows it.
+    func testTheOtherToolsSayTheErrorIsLocal() {
+        let forti = "2026-11-30 09:41:00 ERROR:  connect: Can't assign requested address\n"
+        XCTAssertEqual(VPNLog.verdict(forti), VPNLog.Verdict(kind: .unreachable, reason: "Can't assign requested address"))
+        let openConnect: [Substring] = [
+            "Failed to connect to 203.0.113.10:443: Can't assign requested address",
+            "Failed to connect to 203.0.113.10:443: Network is unreachable",
+            "SSL connection failure: Connection reset by peer"
+        ]
+        XCTAssertEqual(VPNLog.openConnectUnreached(openConnect), VPNLog.Verdict(kind: .unreachable, reason: "Can't assign requested address"))
+        XCTAssertEqual(
+            VPNLog.openConnectUnreached(["Failed to connect to 203.0.113.10:443: Connection refused"]),
+            VPNLog.Verdict(kind: .unreachable, reason: "Connection refused"))
     }
 
     func testTheMessageDoesNotBlameTheServer() {
@@ -288,9 +307,9 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertFalse(text.contains("did not answer"), text)
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
         XCTAssertTrue(
-            text.contains("PassTunnel could not remove it. Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"), text)
+            text.contains(
+                "PassTunnel could not remove it. Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"), text)
     }
 }
 
 // MARK: - The helper's checks
-
