@@ -67,19 +67,20 @@ One request per connection, one JSON object per line, at most 64 KiB:
   (`startOpenConnect` since #187, below, with protocol 5's `protocol`, whose `gp` the daemon runs since #234:
   [Palo Alto GlobalProtect](#palo-alto-globalprotect); the `status` reply's `tunnels` for the caller's own Cisco
   AnyConnect and GlobalProtect sessions). Protocol 6's `remove_session_routes` (#325; ARCHITECTURE.md, "A server's
-  route left behind") is held to a start's access rule. The daemon removes only routes it saw a session of its own add:
-  absent from its snapshot of the table right before it launched OpenVPN (or openfortivpn with an address as its host),
-  declared by the session (OpenVPN's route variables, recorded by the hook: on 2.6 in its `--route-up` run, on 2.7 in one
-  more `--route-up` run with the argument `routes`, which only records; openfortivpn: the host route to that address),
-  and present exactly when it looked after the start. They are kept in `/run/passtunnel/routes` and removed once the tool
-  has surely exited, or before the profile's next try once they are known to lead nowhere. The routes are read from
-  rtnetlink (with each entry's metric, multipath and on-link flags), the interfaces' addresses from `getifaddrs` and the
-  links' flags and kinds from rtnetlink (`LinuxNetwork`); a route is removed with the checked `ip` as `ip -4 route del
-  <network>/<length> via <gateway> dev <interface> metric <metric>`, read again right before and after. A daemon that
-  starts again settles the sessions of the instance before it only once it confirmed their tools gone. The daemon kills a
-  tool that ignores `SIGTERM` for 5 s and stops the tools of an earlier instance when it starts (no adoption), which
-  leaves such routes as on the Mac. A route no record covers (an older version's, another program's) is never removed:
-  the failure that follows and `diagnose` name it with the command that removes it (`routes_left_behind`).
+  route left behind") is held to a start's access rule. The daemon records only routes it saw an OpenVPN session of its
+  own add: declared by the session (OpenVPN's route variables, recorded by the hook: on 2.6 in its `--route-up` run, on
+  2.7 in one more `--route-up` run with the argument `routes`, which only records), through a default gateway of its
+  snapshot taken right before the spawn, absent from that snapshot, and present after (looked at while the session runs
+  and once more when it ends, also by a daemon that starts again for its predecessor's sessions). The records are kept in
+  `/run/passtunnel/routes`; nothing is removed when a session ends. Before a try of any of the user's profiles a recorded
+  route is removed only while it is known to lead nowhere, only when the routing rules are the kernel's defaults (read
+  from rtnetlink; any other rule, or rules that cannot be read, and nothing is removed), and only as exactly that entry:
+  `ip -4 route del <network>/<length> via <gateway> dev <interface> metric <metric>` with the checked `ip`, the table read
+  right before and after. The routes are read from rtnetlink (with each entry's metric, multipath and on-link flags),
+  the interfaces' addresses from `getifaddrs` and the links' flags and kinds from rtnetlink (`LinuxNetwork`). A route no
+  record covers (an older version's, another program's, openfortivpn's) is never removed: the failure that follows and
+  `diagnose` name it with the command that removes exactly it, or none when more than one route leads there
+  (`routes_left_behind`).
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).
 
 A client has 5 s to send its line and 5 s to take the reply; each connection is served on a thread

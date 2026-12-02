@@ -165,10 +165,10 @@ One binary, two modes:
   `failed` and says so on the failure card (`ConnectionFailure.dnsLeftBehind`); when the server's last known
   address is tried, `dns_left_behind` comes before `trying_last_known_address`, once, whether the try connects
   or ends in `last_known_address_failed`, and the card says what was tried, then the DNS. Before each try, a route an ended
-  session of the profile added (the helper saw it) and left through a router of a network the Mac is no longer on is
-  removed by the helper and recorded as `server_route_removed` or `network_route_removed`; a host route to the
-  profile's server that no record covers is recorded as `server_route_left_behind` with why
-  (docs/ARCHITECTURE.md, "A server's route left behind"); a failure with nothing sent then carries it
+  OpenVPN session of the user's added (the helper saw it) and left through a router of a network the Mac is no longer on
+  is removed by the helper and recorded as `server_route_removed` or `network_route_removed`; a host route to the
+  profile's server that is still there is recorded as `server_route_left_behind` with why, and records that were full as
+  `routes_not_recorded` (docs/ARCHITECTURE.md, "A server's route left behind"); a failure with nothing sent then carries it
   (`ConnectionFailure.serverRouteLeftBehind`) and its card says so. The password is never recorded; a code at most as its first three digits (never more than
   half of it), which only the app may show (`ActivityEvent.sentence(showingCodeDigits:)`); the CLI and
   MCP leave them out (`withoutCodeDigits`). `activity(id)` reads the file, `lastSending(id)` gives "sent
