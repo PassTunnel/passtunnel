@@ -213,31 +213,36 @@ once they lead nowhere. It enforces the following rules on every request.
   records such a route only from what it saw one launch of its own add. Right before it lets OpenVPN
   run it writes a snapshot of the default gateways and the routes through a gateway (on the Mac with
   the launch's process ID; nothing, and no record for that launch, when the table cannot be read
-  whole, the read was interrupted or cut short, or it holds more than 4096 entries). OpenVPN's
+  whole, the read was interrupted or cut short, or it holds more than 4096 entries; the snapshot is
+  written whole before it is published, and one without its closing line is none). OpenVPN's
   `--route-up` hook, run as root, records what OpenVPN declared through its original gateway, and
-  only for that launch's own OpenVPN process. Within seconds of the hook (on Linux the hook itself)
-  root captures, once, the declared routes that go through a default gateway of the snapshot, were
-  not there before and are there now; the server's route counts only when OpenVPN says it
-  redirects the default gateway. That capture is fixed: a route that appears later, also at the
-  session's end or after a restart, is never the launch's. A route you set by hand before the
+  only for that launch's own OpenVPN process. Within seconds of the hook (on Linux the hook itself),
+  measured on a clock the wall clock cannot move, root captures, once, the declared routes that go
+  through a default gateway of the snapshot, were not there before and are there now; the server's
+  route counts only when OpenVPN says it redirects the default gateway. That capture is fixed: the
+  session's end, an adoption and a restart only import it, never make one, so a route that appears
+  later is never the launch's. A route you set by hand before the
   session (for an office network, say) is never recorded. Records live in a root-only directory
   (`/var/run/passtunnel/routes`, `/run/passtunnel/routes`; root-owned, 0700/0600, emptied at every
   system start), one per user and profile ID in lower case, at most 256 routes per profile and 64
   profiles per user; a full record takes no new route, evicts nothing, and says so until the app
-  has shown it. openfortivpn and openconnect routes are not recorded here (openconnect reverts its
+  acknowledges that very note (a newer note is never cleared by an older acknowledgement). openfortivpn and openconnect routes are not recorded here (openconnect reverts its
   own from its root journal). Two profile IDs that differ only in case cannot run at the same time.
 - **What is removed, and when.** Never at a session's end, never while a session of that profile
-  runs or starts, and never a route that may still carry traffic. Before a try the client may send
+  runs or starts (on Linux also while a tool an earlier passtunneld left may still run: its session
+  is left as it is until the daemon sees it gone), and never a route that may still carry traffic. Before a try the client may send
   `remove_session_routes`, which names only the profile and the time it will wait (at most 4 s are
   used, never more than the client waits); the helper then goes through the caller's own records and
   removes a route only when all of these hold, read anew right before each delete: it is in the
   record; its interface is up and running, has an address of the route's family, is no tunnel or
-  point-to-point link, and neither its networks nor an on-link route hold the route's gateway; the
+  point-to-point link, and neither its networks nor a route to the interface itself (a device-only
+  default included) hold the route's gateway; the
   computer has a working default route of that family through another gateway (it demonstrably sits
   on another network); the route is not one of several next hops; on Linux the routing rules are
   exactly the kernel's defaults; and the table holds no other route to that destination (a reject,
-  source- or TOS-specific one counts) and holds the recorded one exactly (gateway, interface, entry
-  kind, metric). Anything that cannot be read, or a link that is down or still getting its address,
+  source- or TOS-specific one, a static route scoped to an interface counts) and holds the recorded
+  one exactly (gateway, interface, entry kind, metric). The table is read once more right before
+  the delete, and the delete happens only when that reading agrees. Anything that cannot be read, or a link that is down or still getting its address,
   counts as "may still work". The delete names every selector the platform's command takes (on the
   Mac the entry's own key, by mask or as a host entry, and the gateway; on Linux `ip route del` with
   gateway, device and metric), and the table is read again after it. A route that was replaced is

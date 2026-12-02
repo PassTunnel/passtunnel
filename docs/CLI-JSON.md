@@ -301,14 +301,15 @@ that OpenVPN's DNS script set, with no VPN session running to undo it, so no nam
 "Wi-Fi", "servers": ["10.8.0.1"], "in_effect": true}`, the first entry of `diagnose` that is in effect; a
 leftover on a service not in use is never attached; with `last_known_address` too, it is the likely reason the name
 failed and the address was tried), `server_route_left_behind` (`unreachable` or `failed` with nothing sent, or
-`host_not_found` whose last known address was tried, and only when the reason is a local socket error and the
-connection to this very address failed with it: a host route to it through a router of a network the computer is no
+`host_not_found` whose last known address was tried; OpenVPN profiles only, whose log names the address; and only when
+the reason is a local socket error, the connection to this very address failed with it, and the table, read again at
+the failure, holds that route alone: a host route to it through a router of a network the computer is no
 longer on, which the helper did not remove before the try; `{"address": "203.0.113.10", "prefix_length": 32,
 "gateway": "192.168.1.1", "interface": "en0", "not_removed": "no record shows that a PassTunnel session added it, so
 PassTunnel leaves it to you", "command": "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255
-192.168.1.1"}`; `not_removed`: what the helper said of it (it may still work, more than one route leads there, routing
-rules are in use, removing it failed, a session of its profile is running), that it has no record of it, or that it
-did not answer in time; `command`: what
+192.168.1.1"}`; `not_removed`: what the helper said of it (it may still work, routing rules are in use, removing it
+failed, a session of its profile is running), that it has no record of it, that it did not say (its reply left routes
+out), or that it did not answer in time; `command`: what
 removes exactly it by hand, left out when no command names exactly one route; see `routes_left_behind` of
 `diagnose`). An `unreachable` whose `reason` is "Can't assign requested address" (Linux:
 "Cannot assign requested address") failed on this computer, not at the server, and its message says so. `reply` and
@@ -452,6 +453,12 @@ connecting, without connecting and without any secret's value.
       "server" : "vpn.example.com",
       "totp_saved" : true,
       "type" : "forti"
+    }
+  ],
+  "routes_left_behind" : [
+    {
+      "address" : "203.0.113.10", "command" : "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1",
+      "gateway" : "192.168.1.1", "interface" : "en0", "prefix_length" : 32, "profiles" : ["work"]
     }
   ],
   "tools" : [

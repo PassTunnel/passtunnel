@@ -72,7 +72,9 @@ One request per connection, one JSON object per line, at most 64 KiB:
   argument `routes`, which only records; its parent checked to be the session's tool) writes the route variables and
   captures, once, the declared routes through a default gateway of the snapshot taken right before the spawn, absent
   from it and present now (the daemon does it within 5 s when the hook could not read the table); that capture alone is
-  ever recorded, at the session's end or after a restart too. The records are kept in `/run/passtunnel/routes`; nothing
+  ever recorded, at the session's end or after a restart too. A tool of an earlier instance that is not positively
+  gone (no pidfd, not told apart, not signalled, or still there after `SIGKILL`) keeps its session directory as it is,
+  its profile protected from the repair and its start refused, until the daemon sees it gone. The records are kept in `/run/passtunnel/routes`; nothing
   is removed when a session ends or while a session of that profile runs. Before a try of any of the user's profiles a
   recorded route is removed only while it is known to lead nowhere (its link up and running and addressed elsewhere, a
   working default route through another gateway), only when the routing rules are exactly the kernel's defaults (read
