@@ -215,9 +215,10 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   What this adds to a Mac session, exactly: a start waits at most half a second more, once, for
   the snapshot (when the time is up the start goes on and that launch is not observed);
   nothing reads or writes a record on the queue sessions start and stop on, nor when a session
-  ends (a capture is recorded when it is made, elsewhere); before each try the app waits at most
-  3 seconds more, all of it off its main thread, and a stop from another process during that
-  wait stops the try; the helper's last step of a delete is serialized with starts and stops for
+  ends (a capture is recorded when it is made, elsewhere); before each try the app's check takes
+  at most 3 seconds more, all of it off its main thread, followed by up to nine ordinary activity
+  appends and one small file write, and a stop from another process during that wait stops the
+  try; the helper's last step of a delete is serialized with starts and stops for
   at most 1 second. When one of these steps fails or would take too long the session goes on as
   it would without it and nothing is recorded. OpenVPN's warning that it could not run the Mac's
   record-only `--route-up` fails nothing. openconnect's own route handling reads the table as it

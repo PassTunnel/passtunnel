@@ -1465,12 +1465,13 @@ recovery; it answers `remove_session_routes` as refused).
 - *A running session*: change events, the capture and the records run on the record queue, never on the queue sessions
   start and stop on. OpenVPN's warning that it could not run the record-only `--route-up` is no failed set-up, known from
   the platform (`ConnectionManager.routeUpOnlyRecords`), never from the log; explicit DNS failures are fatal, as before.
-- *A connect* (the client, before each try): at most 3 s more, absolutely: the whole preflight is raced against one
-  budget from its start (`ConnectionManager.raceBudget`); the table's readings and the files it reads (the helper's note,
-  the configuration's servers, the last known address) run off the main actor; the request gets the time left less
-  0.5 s for reporting; nothing found after the budget is reported. Route events are ordinary activity events, appended
-  once the preflight has returned (`ConnectionManager.recordRouteEvents`), at most 8 per preflight. A stop from another process during that wait (its
-  user-stopped marker) is honoured as a stop during a connect: the marker is checked after the wait, before any sign-in
+- *A connect* (the client, before each try): the preflight's work takes at most 3 s more, absolutely: it is raced
+  against one budget from its start (`ConnectionManager.raceBudget`); the table's readings and the files it reads (the
+  helper's note, the configuration's servers, the last known address) run off the main actor; the request gets the time
+  left less 0.5 s for reporting; nothing found after the budget is reported. After the race, outside the 3 s, come up to
+  nine activity appends (at most 8 route events and one `route_events_omitted`) and the helper note's token write, each
+  the same synchronous, blocking append or write as any activity event (`ConnectionManager.recordRouteEvents`). A stop
+  from another process during that wait (its user-stopped marker) is honoured as a stop during a connect: the marker is checked after the wait, before any sign-in
   and before the start request.
 - *The repair* runs on the record queue; only each delete's last step (the running check, the final preflight, the
   command and the reading after it) runs on the sessions' queue, for at most 1 s (`HelperCore.maxQueueHold`), whatever is
@@ -1597,12 +1598,15 @@ anything else counts for nothing, as a whole. At most 256 routes per profile and
 takes no new route and evicts nothing (`SessionRoutes.record`); what did not fit is said in the session's log, the
 system log, and in every reply (`routes_not_recorded`, the note's token, a new one at each overflow) until a request
 acknowledges that token (`acknowledged`: the token the client last recorded for the profile, kept beside the profile in
-`routes-not-recorded`, 0600, only once its `routes_not_recorded` event was appended to the activity, never in the activity or any JSON, so that another process of the user does not say it
-again; an older token never clears a newer note). An entry goes only when the repair removes its route or finds the table
+`routes-not-recorded`, 0600, only once its `routes_not_recorded` event was appended to the activity, never in the
+activity or any JSON, so that another process of the user does not say it again; an older token never clears a newer
+note). An entry goes only when the repair removes its route or finds the table
 no longer holds it as recorded (another gateway, interface or kind of entry took its place). The system empties the run
 root at every start, as it does the routes; the records outlive a restart of the helper. Records are by uid and profile
 ID: a user account or profile ID reused within one boot inherits them, which at most lets a dead route of that record be
-removed.
+removed. Likewise a profile deleted in another process during a try's check and created again with the same ID before
+the note's token is written can inherit that acknowledgement without the event (the append to the deleted profile's
+activity does nothing): the note is then not shown in that profile's activity; nothing is removed because of it.
 
 *The window root cannot close.* Another program could add exactly a route OpenVPN declares between root's snapshot and
 OpenVPN's own `route add` (seconds), which then fails with "File exists". OpenVPN's `--route-up` variables say what it
@@ -1622,8 +1626,9 @@ goes through the helper's own copy of the log's descriptor, closed only once not
 
 **Before each try (macOS)** (each `performConnect`: a connect, each retry of `UnreachableRetry`, each automatic
 reconnect, from the app, the CLI and MCP alike), right after `connecting` is recorded, `ConnectionManager.repairServerRoutes`
-starts one budget of 3 s on a monotonic clock (`routeRepairClock`) and races the whole preflight against it
-(`raceBudget`: past it the try goes on with nothing, and nothing found later is reported). It reads the routing table off
+starts one budget of 3 s on a monotonic clock (`routeRepairClock`) and races the preflight's work against it
+(`raceBudget`: past it the try goes on with nothing, and nothing found later is reported; findings are taken only while
+that clock says the budget is open, so a reply handled past it adds nothing). It reads the routing table off
 the main actor, waiting at most the time left (`ServerRouteLeftBehind.current(timeout:)`, unprivileged, nothing
 contacted). Only when it holds a route known to lead nowhere (`ServerRoutes.dead`) does it read, off the main actor and
 within the time left, the helper's note, the profile's servers from its configuration and its last known address, and,
