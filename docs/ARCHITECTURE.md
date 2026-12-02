@@ -1468,9 +1468,8 @@ recovery; it answers `remove_session_routes` as refused).
 - *A connect* (the client, before each try): at most 3 s more, absolutely: the whole preflight is raced against one
   budget from its start (`ConnectionManager.raceBudget`); the table's readings and the files it reads (the helper's note,
   the configuration's servers, the last known address) run off the main actor; the request gets the time left less
-  0.5 s for reporting; nothing found after the budget is reported. Route events are best effort and written off the
-  connect path (`ActivityWriter`); every other activity event is appended before it returns, as before, and a CLI
-  command gives route events at most 0.5 s before it exits. A stop from another process during that wait (its
+  0.5 s for reporting; nothing found after the budget is reported. Route events are ordinary activity events, appended
+  once the preflight has returned (`ConnectionManager.recordRouteEvents`), at most 8 per preflight. A stop from another process during that wait (its
   user-stopped marker) is honoured as a stop during a connect: the marker is checked after the wait, before any sign-in
   and before the start request.
 - *The repair* runs on the record queue; only each delete's last step (the running check, the final preflight, the
@@ -1598,7 +1597,7 @@ anything else counts for nothing, as a whole. At most 256 routes per profile and
 takes no new route and evicts nothing (`SessionRoutes.record`); what did not fit is said in the session's log, the
 system log, and in every reply (`routes_not_recorded`, the note's token, a new one at each overflow) until a request
 acknowledges that token (`acknowledged`: the token the client last recorded for the profile, kept beside the profile in
-`routes-not-recorded`, 0600, never in the activity or any JSON, so that another process of the user does not say it
+`routes-not-recorded`, 0600, only once its `routes_not_recorded` event was appended to the activity, never in the activity or any JSON, so that another process of the user does not say it
 again; an older token never clears a newer note). An entry goes only when the repair removes its route or finds the table
 no longer holds it as recorded (another gateway, interface or kind of entry took its place). The system empties the run
 root at every start, as it does the routes; the records outlive a restart of the helper. Records are by uid and profile
@@ -1644,9 +1643,10 @@ a route being looked at is kept (`out_of_time`), and a reply after records went 
 whose session runs or starts (kept, `session_running`; asked again right before each delete). The reply names at most 64
 removed and 64 kept routes (`removed_routes`, `kept_routes` with a reason code: `not_dead`, `ambiguous`, `failed`,
 `unreadable`, `out_of_time`, `session_running`) and counts the rest (`routes_omitted`); the activity records
-`network_route_removed` or `server_route_removed` (best effort: off the connect path, written only when the
-activity's lock is free at once or within about 0.1 s, unsynced, and dropped otherwise, `ActivityLog.appendIfFree`;
-told to the views together once the preflight is over). Then the client reads the table
+`network_route_removed` or `server_route_removed`. The route events of one preflight are appended as every other
+activity event is, once the preflight has returned, in order, before the try's next event (`recordRouteEvents`): at
+most 8 (`routes_not_recorded` first), then one `route_events_omitted` with the `count` of the rest; nothing found after
+the budget is recorded. Then the client reads the table
 again (with time left; else it keeps the first reading less what the helper said it removed) and, for a host route to one
 of the profile's servers that is still there (the names looked up for the report only, `ServerHosts`, at most 16, each
 given at most the time left and none started with less than 0.25 s, and its last known address, which OpenVPN may try
