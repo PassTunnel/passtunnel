@@ -45,6 +45,19 @@ public enum LinuxNetwork {
 
     /// The interfaces that are tunnels whatever their name: the point-to-point ones among `addresses`, and the links
     /// of a tunnel or encapsulating kind (`Netlink.encapsulatingKinds`).
+    /// The tables of the default rules: `local` (255), `main` (254), `default` (253).
+    static let defaultTables: Set<UInt32> = [255, 254, 253]
+
+    /// Whether `rules` are the kernel's defaults only (#325): each sends every packet to `local`, `main` or `default`,
+    /// with no selector, not inverted and suppressing nothing. Anything else (a VPN's own table, a mark, a source rule)
+    /// is policy routing: what a route of the main table carries can then not be told from the main table.
+    public static func rulesArePlain(_ rules: [Netlink.Rule]) -> Bool {
+        rules.allSatisfy { rule in
+            rule.action == Netlink.toTable && defaultTables.contains(rule.table) && rule.selectors.isEmpty && !rule.invert
+                && rule.suppressPrefixLength == nil
+        }
+    }
+
     public static func tunnels(addresses: [InterfaceAddress], links: [Netlink.Link]) -> Set<String> {
         Set(addresses.filter(\.pointToPoint).map(\.name)).union(links.filter(isEncapsulating).map(\.name))
     }
@@ -126,6 +139,15 @@ public enum LinuxNetwork {
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             return if_indextoname(UInt32(bitPattern: index), &name) != nil ? String(cString: name) : nil
         }
+    }
+
+    /// The routing rules of both families (rtnetlink); nil when the dump fails.
+    public static func readRules() -> [Netlink.Rule]? {
+        var rules: [Netlink.Rule] = []
+        let read = Netlink.dump(Netlink.getRule) { type, body in
+            if type == Netlink.newRule, rules.count < maxRoutes, let rule = Netlink.Rule(body) { rules.append(rule) }
+        }
+        return read ? rules : nil
     }
 
     /// The links (rtnetlink), for their kinds; empty when they cannot be read.

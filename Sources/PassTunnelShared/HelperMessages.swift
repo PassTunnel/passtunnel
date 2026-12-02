@@ -237,9 +237,13 @@ public enum HelperRequest: Codable, Equatable {
     case startOpenConnect(OpenConnectStart)
     case stop(profileID: String)
     case status
-    /// Protocol 6 (#325): remove the routes ended sessions of the profile added and left, which the helper recorded
-    /// itself, when they lead nowhere now (`HelperCore.settleSessionRoutes`).
-    case removeSessionRoutes(profileID: String)
+    /// Protocol 6 (#325): before a try of the profile, remove the routes of the caller's records (the profile's first,
+    /// then the user's other profiles') that lead nowhere now (`HelperCore.repairRecordedRoutes`), within `timeout`
+    /// seconds of its arrival (`timeout_ms`; at most `maxRouteRepairTimeout`).
+    case removeSessionRoutes(profileID: String, timeout: TimeInterval)
+
+    /// The longest a `removeSessionRoutes` may take on the helper's side, whatever its `timeout` says.
+    public static let maxRouteRepairTimeout: TimeInterval = 4
 
     enum Kind: String, Codable {
         case startOpenVPN = "start_openvpn", startForti = "start_forti", startOpenConnect = "start_openconnect", stop, status
@@ -248,6 +252,7 @@ public enum HelperRequest: Codable, Equatable {
 
     private enum TypeKey: String, CodingKey { case type, protocolVersion = "protocol_version" }
     private enum StopKeys: String, CodingKey { case profileID = "profile_id" }
+    private enum RouteKeys: String, CodingKey { case profileID = "profile_id", timeoutMs = "timeout_ms" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: TypeKey.self)
@@ -260,8 +265,11 @@ public enum HelperRequest: Codable, Equatable {
             self = .stop(profileID: try s.decode(String.self, forKey: .profileID))
         case .status: self = .status
         case .removeSessionRoutes:
-            let s = try decoder.container(keyedBy: StopKeys.self)
-            self = .removeSessionRoutes(profileID: try s.decode(String.self, forKey: .profileID))
+            let s = try decoder.container(keyedBy: RouteKeys.self)
+            let milliseconds = try s.decode(Int.self, forKey: .timeoutMs)
+            self = .removeSessionRoutes(
+                profileID: try s.decode(String.self, forKey: .profileID),
+                timeout: min(Self.maxRouteRepairTimeout, Double(max(0, milliseconds)) / 1000))
         }
     }
 
@@ -284,10 +292,11 @@ public enum HelperRequest: Codable, Equatable {
             try s.encode(id, forKey: .profileID)
         case .status:
             try c.encode(Kind.status, forKey: .type)
-        case .removeSessionRoutes(let id):
+        case .removeSessionRoutes(let id, let timeout):
             try c.encode(Kind.removeSessionRoutes, forKey: .type)
-            var s = encoder.container(keyedBy: StopKeys.self)
+            var s = encoder.container(keyedBy: RouteKeys.self)
             try s.encode(id, forKey: .profileID)
+            try s.encode(Int((max(0, timeout) * 1000).rounded(.down)), forKey: .timeoutMs)
         }
     }
 
@@ -349,6 +358,11 @@ public struct HelperResponse: Codable, Equatable {
     public var remoteQuery: Bool?
     /// `removeSessionRoutes` (protocol 6): the routes removed; absent when none was.
     public var removedRoutes: [ServerRoute]?
+    /// `removeSessionRoutes`: the routes of the records that are still there, each with why; absent when none is.
+    public var keptRoutes: [KeptRoute]?
+    /// `removeSessionRoutes`: routes a session added went unrecorded since the user's last request, as the records
+    /// were full (`SessionRoutes.record`): those are never removed automatically.
+    public var routesNotRecorded: Bool?
 
     public enum ErrorCode {
         /// config.ovpn is not the file the app checked (`OpenVPNStart.configSHA256`). Not retryable:
@@ -359,7 +373,7 @@ public struct HelperResponse: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case ok, error, errorCode = "error_code", pid, running, mgmtSocket = "mgmt_socket", mgmtSockets = "mgmt_sockets"
         case helperBuild = "helper_build", tunnels, remoteQuery = "remote_query"
-        case removedRoutes = "removed_routes"
+        case removedRoutes = "removed_routes", keptRoutes = "kept_routes", routesNotRecorded = "routes_not_recorded"
     }
 
     public init(

@@ -324,10 +324,11 @@ extension KernelRoute {
             }
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
             let interface = if_indextoname(UInt32(header.rtm_index), &name) != nil ? String(cString: name) : ""
-            out.append(
-                KernelRoute(
-                    network: network, gateway: gateway, interface: interface, reject: flags & (RTF_REJECT | RTF_BLACKHOLE) != 0,
-                    scoped: flags & RTF_IFSCOPE != 0, cloned: flags & (RTF_WASCLONED | RTF_LLINFO) != 0))
+            var route = KernelRoute(
+                network: network, gateway: gateway, interface: interface, reject: flags & (RTF_REJECT | RTF_BLACKHOLE) != 0,
+                scoped: flags & RTF_IFSCOPE != 0, cloned: flags & (RTF_WASCLONED | RTF_LLINFO) != 0)
+            route.hostEntry = flags & RTF_HOST != 0
+            out.append(route)
         }
         return out
     }

@@ -25,6 +25,10 @@ public protocol OpenConnectSystem: AnyObject {
     /// Every interface as the kernel reports it now (`InterfaceState`), by name; nil when that could not be read, which
     /// is never taken for interfaces without addresses (#325: a route is known dead only from a successful reading).
     func interfaceStates() -> [String: InterfaceState]?
+    /// Whether every route lookup goes through the main table only (#325): on Linux, no routing rule but the defaults
+    /// (`local`, `main`, `default`, without selectors); nil when the rules cannot be read. Never on the Mac's side of a
+    /// question: it has no such rules. A route is removed only when this is true.
+    func routingIsPlain() -> Bool?
     /// Runs one program from its fixed path with its argument list, for at most `timeout` seconds.
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result
     /// Writes a session's dynamic DNS keys (and removes those `settings` leaves out), all at once.
@@ -41,6 +45,10 @@ extension OpenConnectSystem {
     public var tools: OpenConnectCommand.Tools { .macOS }
     public func tunnelInterfaces() -> Set<String> { [] }
     public func interfaceStates() -> [String: InterfaceState]? { nil }
+    public func routingIsPlain() -> Bool? {
+        if case .macOS = tools { return true }
+        return nil
+    }
     public var dnsFailure: String? { nil }
 }
 
@@ -87,6 +95,10 @@ public struct KernelRoute: Equatable, Sendable {
     public var onLink: Bool = false
     /// Linux: the route's metric (`RTA_PRIORITY`), which a delete names; nil on the Mac.
     public var metric: UInt32? = nil
+    /// The Mac: a host entry (`RTF_HOST`, `route add -host`), another key than a network entry of the same full-length
+    /// prefix (`route add -net … -netmask 255.255.255.255`, which OpenVPN's server route is); a delete names the one it
+    /// means. Always false on Linux.
+    public var hostEntry: Bool = false
 
     public init(
         network: IPNetwork, gateway: IPAddress? = nil, interface: String, reject: Bool = false, scoped: Bool = false, cloned: Bool = false,

@@ -45,6 +45,9 @@ final class FakeOpenConnectSystem: OpenConnectSystem {
     /// What `interfaceStates` reports (nil: it could not be read).
     var states: [String: InterfaceState]? = nil
     func interfaceStates() -> [String: InterfaceState]? { states }
+    /// What `routingIsPlain` reports.
+    var plainRouting: Bool? = true
+    func routingIsPlain() -> Bool? { plainRouting }
 
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
         before(command)
@@ -1506,7 +1509,11 @@ final class OpenConnectHookTests: XCTestCase {
             routes,
             [
                 KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "lo0"),
-                KernelRoute(network: IPNetwork("192.0.2.10/32")!, gateway: IPAddress("198.51.100.1"), interface: "lo0", cloned: true),
+                {  // a host entry (`RTF_HOST`), another key than a network entry of /32
+                    var clone = KernelRoute(network: IPNetwork("192.0.2.10/32")!, gateway: IPAddress("198.51.100.1"), interface: "lo0", cloned: true)
+                    clone.hostEntry = true
+                    return clone
+                }(),
                 KernelRoute(network: IPNetwork("192.168.1.0/24")!, interface: "lo0"),
                 KernelRoute(network: IPNetwork("::/1")!, gateway: IPAddress("::1"), interface: "lo0", reject: true),
                 KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "lo0", scoped: true)

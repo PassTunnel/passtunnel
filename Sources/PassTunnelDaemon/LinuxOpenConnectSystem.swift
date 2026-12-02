@@ -32,6 +32,8 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
         public var links: () -> [Netlink.Link] = LinuxNetwork.links
         /// Every interface (`LinuxNetwork.interfaceStates`); nil when it could not be read.
         public var states: () -> [String: InterfaceState]? = { LinuxNetwork.interfaceStates() }
+        /// Whether the routing rules are the defaults only (`LinuxNetwork.rulesArePlain`); nil when they cannot be read.
+        public var plainRules: () -> Bool? = { LinuxNetwork.readRules().map(LinuxNetwork.rulesArePlain) }
         /// Runs a program from its path with its arguments, for at most a time; nil when it did not start.
         public var run: (String, [String], TimeInterval) -> ToolRunner.Result? = { path, arguments, timeout in
             ToolRunner.run(path, arguments: arguments, timeout: timeout)
@@ -128,6 +130,7 @@ public final class LinuxOpenConnectSystem: OpenConnectSystem {
     }
 
     public func interfaceStates() -> [String: InterfaceState]? { kernel.states() }
+    public func routingIsPlain() -> Bool? { kernel.plainRules() }
 
     public func routes() -> [KernelRoute]? { kernel.routes() }
 

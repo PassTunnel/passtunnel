@@ -100,7 +100,7 @@ final class HelperRequestDecodingTests: XCTestCase {
             decodeError(#"{"type":"start_openconnect","protocol_version":4,"protocol":"gp"}"#),
             .versionMismatch(client: 4, helper: 6))
         XCTAssertEqual(
-            decodeError(#"{"type":"remove_session_routes","protocol_version":5,"profile_id":"acme"}"#),
+            decodeError(#"{"type":"remove_session_routes","protocol_version":5,"profile_id":"acme","timeout_ms":3000}"#),
             .versionMismatch(client: 5, helper: 6))
         XCTAssertEqual(decodeError(#"{"type":"status","protocol_version":"2"}"#), .invalidField("protocol_version"))
         XCTAssertEqual(decodeError(#"{"type":"status","protocol_version":true}"#), .invalidField("protocol_version"))

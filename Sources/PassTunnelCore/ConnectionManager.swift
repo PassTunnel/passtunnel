@@ -517,11 +517,14 @@ public final class ConnectionManager: ObservableObject {
     var leftBehindDNS: () -> [DNSLeftBehind]? = DNSLeftBehind.current
     /// See `defaultHelperRunRoot`.
     let helperRunRoot = ConnectionManager.defaultHelperRunRoot
-    /// Host routes to servers that earlier sessions left behind through a router of another network
-    /// (`ServerRouteLeftBehind.current`, the routing table read only), looked at before each try; replaced in tests.
+    /// Routes known to lead nowhere, host routes and networks (`ServerRouteLeftBehind.current`, the routing table read
+    /// only), looked at before each try; replaced in tests.
     var leftBehindRoutes: () -> [ServerRoute]? = ServerRouteLeftBehind.current
-    /// Looks up a server's name for `repairServerRoutes`, only when such a route is there; replaced in tests.
-    var resolveServerName: (String) async -> [IPAddress] = ConnectionManager.lookUp
+    /// Looks up a server's name for `repairServerRoutes` and `diagnose`, for at most the given seconds, only when such a
+    /// route is there; replaced in tests.
+    var resolveServerName: (String, TimeInterval) async -> [IPAddress] = ConnectionManager.lookUp
+    /// A monotonic clock in seconds for the budget of `repairServerRoutes`; replaced in tests.
+    var routeRepairClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
     /// Linux. Replaced in tests, and by the `passtunnel` command's tests.
     public var systemVersion: OperatingSystemVersion? = ConnectionManager.currentMacOS
@@ -2083,11 +2086,13 @@ public final class ConnectionManager: ObservableObject {
         failure.detail = progress.failureDetail
         // Only a leftover the Mac uses now explains it (an unused adapter's does not).
         if failure.kind == .hostNotFound { failure.dnsLeftBehind = leftBehindDNS()?.first(where: \.inEffect) }
-        // Nothing reached the server: a route to it left behind that is still there is why (#325).
-        // Only a route to an address the tool tried, when its log names any (OpenVPN's does).
-        if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent {
-            let tried = log.map(VPNLog.triedAddresses) ?? []
-            failure.serverRouteLeftBehind = progress.serverRoutesLeft.first { tried.isEmpty || tried.contains($0.address) }
+        // Nothing left this computer for the server: a route to it left behind that is still there is why (#325). Only
+        // a route to the very address whose connection failed with a local error, as the log names it (OpenVPN's does).
+        if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent,
+            failure.reason.map(PTError.isLocalConnectError) == true
+        {
+            let failed = log.map(VPNLog.locallyFailedAddresses) ?? []
+            failure.serverRouteLeftBehind = progress.serverRoutesLeft.first { failed.contains($0.address) }
         }
         failures[id] = failure
         var gateway: String?
@@ -2129,23 +2134,34 @@ public final class ConnectionManager: ObservableObject {
 
     // MARK: routes left behind (#325)
 
-    /// The longest the routes left behind may hold a try up: the request to the helper, then the lookups that tie a route
-    /// to the profile's server for the report. The try goes on when it is over.
+    /// The longest the routes left behind may hold a try up, all in: reading the table, the request to the helper (whose
+    /// own deadline is the time left), then the lookups that tie a route to the profile's server for the report. The try
+    /// goes on when it is over.
     static let routeRepairBudget: TimeInterval = 3
+    /// No request or lookup is started with less time left than this.
+    static let routeRepairFloor: TimeInterval = 0.25
 
-    /// Before a try, when the routing table holds a route that leads nowhere (`leftBehindRoutes`, host routes and
-    /// networks): asks the helper, once, to remove the routes the profile's own ended sessions added and left
-    /// (`removeSessionRoutes`: the helper removes only routes it recorded itself), and records each removed one in the
-    /// activity. A host route to one of `p`'s servers that is still there afterwards was not added by a session the helper
-    /// recorded (an earlier PassTunnel, another program): it is recorded in the activity with why, and returned, with the
-    /// command that removes it, for the failure that may follow. Everything within `routeRepairBudget`.
+    /// Before a try, when the routing table holds a route known to lead nowhere (`leftBehindRoutes`, host routes and
+    /// networks): asks the helper, once, to remove those of the user's records (`removeSessionRoutes`: the helper removes
+    /// only routes it saw a session of its own add, and only while they lead nowhere), and records each removed one in the
+    /// activity. Then reads the table again: a host route to one of `p`'s servers that is still there is recorded in the
+    /// activity with what the helper said of it (`KeptRoute`), or that it has no record of it, or that it did not answer
+    /// in time, and returned, with the command that removes it, for the failure that may follow. Everything within
+    /// `routeRepairBudget` of a monotonic clock started before the table is read.
     func repairServerRoutes(_ p: Profile) async -> [ServerRouteLeftBehind] {
+        let start = routeRepairClock()
+        let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
         guard p.type != .code, let dead = leftBehindRoutes(), !dead.isEmpty else { return [] }
-        let deadline = clock.now().addingTimeInterval(Self.routeRepairBudget)
-        var removed: Set<ServerRoute> = []
-        if let response = try? await helper.perform(.removeSessionRoutes(profileID: p.id), timeout: Self.routeRepairBudget), response.ok {
+        var kept: [String: String] = [:]
+        var answered = false
+        var removedAny = false
+        let time = remaining()
+        if time >= Self.routeRepairFloor,
+            let response = try? await helper.perform(.removeSessionRoutes(profileID: p.id, timeout: time), timeout: time), response.ok
+        {
+            answered = true
             for route in response.removedRoutes ?? [] {
-                removed.insert(route)
+                removedAny = true
                 if route.isHost {
                     record(p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
                 } else {
@@ -2154,24 +2170,40 @@ public final class ConnectionManager: ObservableObject {
                         .networkRouteRemoved(network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
                 }
             }
+            for entry in response.keptRoutes ?? [] { kept[entry.route.place] = entry.reason }
+            if response.routesNotRecorded == true { record(p.id, .routesNotRecorded) }
         }
-        let remaining = dead.filter { $0.isHost && !removed.contains($0) }
-        guard !remaining.isEmpty else { return [] }
-        let mine = await ServerHosts.matching(remaining, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName) {
-            self.clock.now() < deadline
-        }
-        let reason = String(localized: "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you")
-        for route in mine {
+        let now = removedAny ? (leftBehindRoutes() ?? dead) : dead
+        let hosts = now.filter(\.isHost)
+        guard !hosts.isEmpty else { return [] }
+        let mine = await ServerHosts.matching(hosts, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName, remaining: remaining)
+        return mine.map { route in
+            let reason = Self.notRemovedReason(answered: answered, kept: kept[route.place])
             record(p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
+            return ServerRouteLeftBehind(route, notRemoved: reason)
         }
-        return mine.map { ServerRouteLeftBehind($0, notRemoved: reason) }
     }
 
-    /// `HostResolver`, off the actor, for at most 3 seconds.
-    nonisolated static func lookUp(_ name: String) async -> [IPAddress] {
+    /// Why the helper did not remove a route, in the user's language: what it said of it (`KeptRoute.Reason`), that it
+    /// has no record of it, or that it did not answer in time.
+    static func notRemovedReason(answered: Bool, kept: String?) -> String {
+        guard answered else { return String(localized: "PassTunnel’s helper did not answer in time") }
+        switch kept {
+        case nil: return String(localized: "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you")
+        case KeptRoute.Reason.notDead?: return String(localized: "PassTunnel’s record has it, but whether it leads nowhere could not be established")
+        case KeptRoute.Reason.ambiguous?: return String(localized: "more than one route leads there, so PassTunnel leaves them to you")
+        case KeptRoute.Reason.policyRouting?: return String(localized: "routing rules are in use, so PassTunnel leaves it to you")
+        case KeptRoute.Reason.unreadable?: return String(localized: "the routing table could not be read")
+        case KeptRoute.Reason.outOfTime?: return String(localized: "PassTunnel’s helper did not answer in time")
+        default: return String(localized: "removing it failed")
+        }
+    }
+
+    /// `HostResolver`, off the actor, for at most `timeout` seconds (and never more than 3).
+    nonisolated static func lookUp(_ name: String, timeout: TimeInterval) async -> [IPAddress] {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: HostResolver.addresses(of: name, timeout: 3))
+                continuation.resume(returning: HostResolver.addresses(of: name, timeout: min(3, max(0.1, timeout))))
             }
         }
     }

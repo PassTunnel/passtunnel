@@ -713,6 +713,16 @@
         }
       }
     },
+    "A route to %@ through %@, a router of a network this Mac is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the Mac removes it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ hedefine, bu Mac’in artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden giden bir rota hâlâ yönlendirme tablosunda; bu yüzden buradan oraya hiçbir şey ulaşmıyor. Mac’i yeniden başlatmak bu rotayı kaldırır."
+          }
+        }
+      }
+    },
     "A route to %@ through %@, a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it, and so does this command: %@" : {
       "localizations" : {
         "tr" : {
@@ -733,12 +743,12 @@
         }
       }
     },
-    "A route to the server (%@) that an earlier session left behind through %@, a router of another network, could not be removed" : {
+    "A route to %@ through %@, a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Önceki bir oturumun başka bir ağın yönlendiricisi olan %2$@ üzerinden bıraktığı sunucu rotası (%1$@) kaldırılamadı"
+            "value" : "%1$@ hedefine, bu bilgisayarın artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden giden bir rota hâlâ yönlendirme tablosunda; bu yüzden buradan oraya hiçbir şey ulaşmıyor. Bilgisayarı yeniden başlatmak bu rotayı kaldırır."
           }
         }
       }
@@ -759,6 +769,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önceki bir VPN oturumunun bıraktığı sunucu rotası (%1$@) hâlâ yönlendirme tablosunda. Bu rota, bu Mac’in artık bağlı olmadığı bir ağın yönlendiricisi olan %2$@ üzerinden gidiyor; bu yüzden buradan sunucuya hiçbir şey ulaşamıyor."
+          }
+        }
+      }
+    },
+    "A route to the server (%@) that an earlier session left behind through %@, a router of another network, was not removed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki bir oturumun başka bir ağın yönlendiricisi olan %2$@ üzerinden bıraktığı sunucu rotası (%1$@) kaldırılmadı"
           }
         }
       }
@@ -913,22 +933,42 @@
         }
       }
     },
-    "PassTunnel could not remove it%@. Restarting the computer removes it, and so does this command: %@" : {
+    "PassTunnel did not remove it%@. Restarting the Mac removes it, and so does this command in Terminal: %@" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bu rotayı kaldıramadı%1$@. Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %2$@"
+            "value" : "PassTunnel bu rotayı kaldırmadı%1$@. Mac’i yeniden başlatmak rotayı kaldırır, Terminal’de şu komut da kaldırır: %2$@"
           }
         }
       }
     },
-    "PassTunnel could not remove it%@. Restarting the Mac removes it, and so does this command in Terminal: %@" : {
+    "PassTunnel did not remove it%@. Restarting the Mac removes it." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bu rotayı kaldıramadı%1$@. Mac’i yeniden başlatmak rotayı kaldırır, Terminal’de şu komut da kaldırır: %2$@"
+            "value" : "PassTunnel bu rotayı kaldırmadı%@. Mac’i yeniden başlatmak rotayı kaldırır."
+          }
+        }
+      }
+    },
+    "PassTunnel did not remove it%@. Restarting the computer removes it, and so does this command: %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel bu rotayı kaldırmadı%1$@. Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %2$@"
+          }
+        }
+      }
+    },
+    "PassTunnel did not remove it%@. Restarting the computer removes it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel bu rotayı kaldırmadı%@. Bilgisayarı yeniden başlatmak rotayı kaldırır."
           }
         }
       }
@@ -949,6 +989,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PassTunnel bağlanmadan önce bu rotayı kaldırır; Mac’i yeniden başlatmak da rotayı kaldırır."
+          }
+        }
+      }
+    },
+    "PassTunnel’s helper did not answer in time" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel yardımcısı zamanında yanıt vermedi"
+          }
+        }
+      }
+    },
+    "PassTunnel’s record has it, but whether it leads nowhere could not be established" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın kaydında var, ancak hiçbir yere gitmediği doğrulanamadı"
           }
         }
       }
@@ -999,6 +1059,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kodu göstermeden önce Mac parolanızı iste"
+          }
+        }
+      }
+    },
+    "Routes a VPN session added were not recorded, as PassTunnel’s records were full; PassTunnel does not remove them for you" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir VPN oturumunun eklediği rotalar, PassTunnel’ın kayıtları dolu olduğu için kaydedilmedi; PassTunnel bunları sizin için kaldırmaz"
           }
         }
       }
@@ -1953,12 +2023,52 @@
         }
       }
     },
+    "more than one route leads there, so PassTunnel leaves them to you" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "oraya birden fazla rota gidiyor, bu yüzden PassTunnel onları size bırakıyor"
+          }
+        }
+      }
+    },
     "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "onu bir PassTunnel oturumunun eklediğini gösteren bir kayıt yok, bu yüzden PassTunnel onu size bırakıyor"
+          }
+        }
+      }
+    },
+    "removing it failed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "kaldırılması başarısız oldu"
+          }
+        }
+      }
+    },
+    "routing rules are in use, so PassTunnel leaves it to you" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "yönlendirme kuralları kullanılıyor, bu yüzden PassTunnel onu size bırakıyor"
+          }
+        }
+      }
+    },
+    "the routing table could not be read" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "yönlendirme tablosu okunamadı"
           }
         }
       }

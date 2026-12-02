@@ -3,12 +3,12 @@ import PassTunnelKit
 import PassTunnelShared
 import PassTunnelVPNConfig
 
-/// A route through a router of a network the computer is no longer on (`ServerRoute`, #325): a host route to a VPN
-/// server an earlier session left behind (every connection to that server fails on the computer itself, "Can't assign
-/// requested address", until it is gone), or a route to a network (that network goes nowhere). `ConnectionManager`
-/// has the helper remove those it can tie to the profile before each try (`repairServerRoutes`); `diagnose` reports
-/// every one there is (`routes_left_behind`), with the command that removes it, and a failure the server's route the
-/// helper could not remove.
+/// A route known to lead nowhere, through a router of a network the computer is no longer on (`ServerRoute`, #325): a
+/// host route to a VPN server an earlier session left behind (every connection to that server fails on the computer
+/// itself, "Can't assign requested address", until it is gone), or a route to a network (that network goes nowhere).
+/// Before each try `ConnectionManager` has the helper remove those of the user's records (`repairServerRoutes`);
+/// `diagnose` reports every one there is (`routes_left_behind`), with the command that removes exactly it when one
+/// does, and a failure the server's route the helper did not remove.
 public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// The destination's address: the server's for a host route ("203.0.113.10"), the network's otherwise.
     public var address: String
@@ -21,11 +21,12 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// `diagnose`: the profiles whose server has that address now (by the address, or what the name resolves to); empty
     /// when it is none of theirs, and for a network.
     public var profiles: [String]?
-    /// A failure: why the helper did not remove it before the try, in its words; nil when it was not asked.
+    /// A failure: why the helper did not remove it before the try; nil when it was not asked.
     public var notRemoved: String?
-    /// What removes it by hand (`sudo /sbin/route -n delete -inet -host 203.0.113.10`, Linux `sudo ip -4 route del
-    /// 203.0.113.10/32 via 192.168.1.1 dev eth0`).
-    public var command: String
+    /// What removes exactly it by hand, every selector named (`sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask
+    /// 255.255.255.255 192.168.1.1`, Linux `sudo ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev eth0 metric 100`);
+    /// nil when no command names exactly that route (the table holds more than one to that destination).
+    public var command: String?
 
     public init(_ route: ServerRoute, profiles: [String]? = nil, notRemoved: String? = nil) {
         address = route.address
@@ -45,14 +46,14 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
 
     public var isHost: Bool { route.isHost }
 
-    /// The command that removes `route` by hand, as root (`ServerRoutes.removal`).
-    static func command(_ route: ServerRoute) -> String {
+    /// The command that removes exactly `route` by hand, as root (`ServerRoutes.removal`); nil when none does.
+    static func command(_ route: ServerRoute) -> String? {
         #if os(Linux)
         let tools = OpenConnectCommand.Tools.linux(ip: "ip")
         #else
         let tools = OpenConnectCommand.Tools.macOS
         #endif
-        return ServerRoutes.removal(route, tools: tools).map { "sudo " + $0.line } ?? ""
+        return ServerRoutes.removal(route, tools: tools).map { "sudo " + $0.line }
     }
 
     /// This computer's routes of that kind now, host routes and networks (`ServerRoutes.dead`, from the routing table,
@@ -79,6 +80,12 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         #if os(Linux)
         // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
         guard isHost, profiles?.isEmpty != true else {
+            guard let command else {
+                return String(
+                    localized:
+                        "A route to \(network) through \(gateway), a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it."
+                )
+            }
             return String(
                 localized:
                     "A route to \(network) through \(gateway), a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it, and so does this command: \(command)"
@@ -89,13 +96,22 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
                 "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this computer is no longer on, so nothing can reach the server from here."
         )
         if let why {
+            guard let command else {
+                return what + " " + String(localized: "PassTunnel did not remove it\(why). Restarting the computer removes it.")
+            }
             return what + " "
-                + String(localized: "PassTunnel could not remove it\(why). Restarting the computer removes it, and so does this command: \(command)")
+                + String(localized: "PassTunnel did not remove it\(why). Restarting the computer removes it, and so does this command: \(command)")
         }
         return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the computer removes it too.")
         #else
         // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
         guard isHost, profiles?.isEmpty != true else {
+            guard let command else {
+                return String(
+                    localized:
+                        "A route to \(network) through \(gateway), a router of a network this Mac is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the Mac removes it."
+                )
+            }
             return String(
                 localized:
                     "A route to \(network) through \(gateway), a router of a network this Mac is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the Mac removes it, and so does this command in Terminal: \(command)"
@@ -106,8 +122,9 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
                 "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this Mac is no longer on, so nothing can reach the server from here."
         )
         if let why {
+            guard let command else { return what + " " + String(localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it.") }
             return what + " "
-                + String(localized: "PassTunnel could not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
+                + String(localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
         }
         return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the Mac removes it too.")
         #endif
@@ -135,16 +152,23 @@ enum ServerHosts {
     /// The most names of one profile looked up.
     static let maxServerHosts = 16
 
+    /// The longest one lookup takes, and the least time left one is started with.
+    static let maxLookup: TimeInterval = 3
+    static let minLookup: TimeInterval = 0.25
+
     /// The routes of `routes` to an address of `hosts`: the address itself, or a name `resolve` finds it for (only
-    /// looked up when there are routes, at most `maxServerHosts` names, none once `inTime` says no). For reports only:
-    /// root never decides anything from a name.
+    /// looked up when there are routes, at most `maxServerHosts` names, each given at most the time `remaining` says is
+    /// left and none started with less than `minLookup`). For reports only: root never decides anything from a name.
     static func matching(
-        _ routes: [ServerRoute], hosts: [String], resolve: (String) async -> [IPAddress], inTime: () -> Bool = { true }
+        _ routes: [ServerRoute], hosts: [String], resolve: (String, TimeInterval) async -> [IPAddress],
+        remaining: () -> TimeInterval = { maxLookup }
     ) async -> [ServerRoute] {
         guard !routes.isEmpty, !hosts.isEmpty else { return [] }
         var addresses = Set(hosts.compactMap(IPAddress.init))
-        for name in hosts.filter({ IPAddress($0) == nil }).compactMap(DomainName.normalize).prefix(maxServerHosts) where inTime() {
-            addresses.formUnion(await resolve(name))
+        for name in hosts.filter({ IPAddress($0) == nil }).compactMap(DomainName.normalize).prefix(maxServerHosts) {
+            let left = remaining()
+            guard left >= minLookup else { break }
+            addresses.formUnion(await resolve(name, min(maxLookup, left)))
         }
         return routes.filter { IPAddress($0.address).map(addresses.contains) ?? false }
     }

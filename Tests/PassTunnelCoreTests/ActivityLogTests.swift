@@ -47,7 +47,7 @@ final class ActivityLogTests: CoreTestCase {
             .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"),
             .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "still there"),
             .serverRouteLeftBehind(address: "2001:db8::10", gateway: "fe80::1", interface: "en0", reason: nil),
-            .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0")
+            .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
         ]
     }
 
@@ -233,7 +233,10 @@ final class ActivityLogTests: CoreTestCase {
         let tones = Dictionary(grouping: everyKind.map { ActivityEvent(at: t0, $0) }, by: \.tone).mapValues { Set($0.map(\.name)) }
         XCTAssertEqual(
             tones[.error],
-            ["link_dropped", "unreachable", "rejected", "failed", "last_known_address_failed", "dns_left_behind", "server_route_left_behind"])
+            [
+                "link_dropped", "unreachable", "rejected", "failed", "last_known_address_failed", "dns_left_behind", "server_route_left_behind",
+                "routes_not_recorded"
+            ])
         XCTAssertEqual(tones[.wait], ["waiting_for_code"])
         XCTAssertEqual(
             tones[.neutral],

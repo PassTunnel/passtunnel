@@ -326,18 +326,32 @@ public enum VPNLog {
         return route.gateway == defaultGateway
     }
 
-    /// Addresses OpenVPN tried to reach, whether or not they answered: `remoteAddresses` and the TCP tries
-    /// ("Attempting to establish TCP connection with [AF_INET]203.0.113.10:443", "TCP: connect to [AF_INET]…:443 failed").
-    /// What a route left behind is matched with before a failure names it (#325).
-    public static func triedAddresses(_ text: String) -> Set<String> {
-        var lines: [String] = []
+    /// The addresses whose connection failed on this computer with a local socket error (`PTError.isLocalConnectError`),
+    /// as OpenVPN's log names them: the address of "TCP: connect to [AF_INET]203.0.113.10:443 failed: Can't assign
+    /// requested address", or for "write UDPv4 []: Can't assign requested address" the remote of the try it belongs to
+    /// (the last "link remote:", "Attempting to establish TCP connection with" before it). What a route left behind is
+    /// matched with before a failure names it (#325); empty when the log names none.
+    public static func locallyFailedAddresses(_ text: String) -> Set<String> {
+        var current: String?
+        var out: Set<String> = []
+        func address(after marker: String, in line: String) -> String? {
+            guard let r = line.range(of: marker) else { return nil }
+            return remoteAddresses("x link remote: " + line[r.upperBound...].prefix { $0 != " " }).first
+        }
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = withoutTimestamp(raw)
-            for marker in ["Attempting to establish TCP connection with ", "TCP: connect to "] {
-                if let r = line.range(of: marker) { lines.append("x link remote: " + line[r.upperBound...].prefix { $0 != " " }) }
+            if let tcp = address(after: "TCP: connect to ", in: line) {
+                if PTError.isLocalConnectError(line) { out.insert(tcp) }
+                current = tcp
+                continue
             }
+            if let remote = remoteAddresses(line).first ?? address(after: "Attempting to establish TCP connection with ", in: line) {
+                current = remote
+                continue
+            }
+            if PTError.isLocalConnectError(line), line.hasPrefix("write UDP") || line.hasPrefix("read UDP"), let current { out.insert(current) }
         }
-        return remoteAddresses(text).union(remoteAddresses(lines.joined(separator: "\n")))
+        return out
     }
 
     /// Addresses of the server OpenVPN talked to: "TCP connection established with [AF_INET]203.0.113.10:443",

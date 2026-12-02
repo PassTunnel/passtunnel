@@ -123,26 +123,18 @@ enum PreviousInstance {
     static func restoreSessions(runRoot: String, keep: Set<String>, restore: SessionRestore) -> [SessionPolicy.Key] {
         let core = HelperCore(runRoot: runRoot)
         var pending: [SessionPolicy.Key] = []
-        // The sessions whose recorded tool may still run (it could not be stopped or told apart): they hold their routes.
-        var live: [SessionRoutes.LiveSession] = []
-        for entry in entries(runRoot) where !keep.contains(entry) {
-            guard let uid = uid_t(entry), String(uid) == entry, isRealDirectory(runRoot + "/" + entry) else { continue }
-            for id in entries(runRoot + "/" + entry) where HelperCore.isValidProfileID(id) {
-                let dir = runRoot + "/" + entry + "/" + id
-                guard let state = readState(dir + "/" + Supervisor.stateFileName), identify(state) != .gone else { continue }
-                live.append(SessionRoutes.LiveSession(uid: uid, profileID: id, runDir: dir, kind: SessionRoutes.LiveSession.kind(executable: state.executable)))
-            }
-        }
         for entry in entries(runRoot) where !keep.contains(entry) {
             guard let uid = uid_t(entry), String(uid) == entry, isRealDirectory(runRoot + "/" + entry) else { continue }
             for id in entries(runRoot + "/" + entry) {
                 guard HelperCore.isValidProfileID(id), let session = try? core.openRunDir(profileID: id, uid: uid) else { continue }
                 let key = SessionPolicy.Key(uid: uid, profileID: id)
                 if !restore.restore(session, key: key, context: "left by an earlier instance") { pending.append(key) }
-                // The routes its session added and left, once its tool is gone for sure.
-                if let routes = restore.routes, !live.contains(where: { $0.uid == uid && $0.profileID == id }) {
-                    let outcome = core.settleSessionRoutes(uid: uid, profileID: id, live: live, system: routes(), requireDead: false)
-                    for route in outcome.removed { DaemonLog.info("removed \(route.description), left by \(id) of uid \(uid) (an earlier instance)") }
+                // What its session added and was not recorded yet (a tool killed right after its hook ran). Only ever
+                // records: whether its tool still runs does not matter.
+                if let routes = restore.routes,
+                    case .recorded(let added, _) = SessionRoutes.observe(runDir: session.path, uid: uid, profileID: id, runRoot: runRoot, system: routes())
+                {
+                    for route in added { DaemonLog.info("recorded \(route.description), added by \(id) of uid \(uid) (an earlier instance)") }
                 }
             }
         }
@@ -289,7 +281,7 @@ struct SessionRestore {
     let openConnect: (SessionDirectory) -> OpenConnectSystem
     /// The daemon's own executable: what a running hook of a session runs (`LinuxVPNHook.killHook`).
     let hookExecutable: String?
-    /// The system the routes an OpenVPN session of an earlier instance left are removed on (`SessionRoutes`); none:
+    /// The system the routes an OpenVPN session of an earlier instance added are recorded from (`SessionRoutes`); none:
     /// they are not looked at.
     var routes: (() -> OpenConnectSystem)? = nil
 

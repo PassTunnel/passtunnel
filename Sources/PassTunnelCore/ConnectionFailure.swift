@@ -90,16 +90,12 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
     }
 
     /// The connect failed on this Mac before anything was sent, not at the server (#325): the tool's reason is a local
-    /// error (`PTError.isLocalConnectError`: "Can't assign requested address"), or, with a route to the server left
-    /// behind (`serverRouteLeftBehind`), any reason a route that leads nowhere gives ("Network is unreachable", "No
-    /// route to host") or none. A name not found whose last known address was tried (`lastKnownAddress`): the same of
-    /// that try.
+    /// socket error (`PTError.isLocalConnectError`: "Can't assign requested address"). A name not found whose last known
+    /// address was tried (`lastKnownAddress`): the same of that try. A route left behind alone never makes a failure
+    /// local: a network error can be the server's network's.
     public var isLocal: Bool {
         guard kind == .unreachable || kind == .failed || (kind == .hostNotFound && lastKnownAddress != nil) else { return false }
-        if let reason, PTError.isLocalConnectError(reason) { return true }
-        guard serverRouteLeftBehind != nil else { return false }
-        guard let reason = reason?.lowercased(), !reason.isEmpty else { return true }
-        return ["network is unreachable", "no route to host", "host is unreachable"].contains { reason.contains($0) }
+        return reason.map(PTError.isLocalConnectError) ?? false
     }
     /// The credentials reached the server: the TLS session with it came up (OpenVPN "Control Channel",
     /// openfortivpn "Connected to gateway"), or it answered the sign-in.

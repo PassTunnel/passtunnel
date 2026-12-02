@@ -219,7 +219,7 @@ final class AccessTests: XCTestCase {
 
     /// Removing a server's route left behind (#325) is held to the rule of a start.
     func testRemovingAServerRouteIsForThoseWhoMayStart() {
-        let request = HelperRequest.removeSessionRoutes(profileID: "acme")
+        let request = HelperRequest.removeSessionRoutes(profileID: "acme", timeout: 3)
         XCTAssertEqual(Access.decide(request, uid: 0, users: users()), .allowed)
         XCTAssertEqual(Access.decide(request, uid: member, users: users()), .allowed)
         XCTAssertNotEqual(Access.decide(request, uid: outsider, users: users()), .allowed)

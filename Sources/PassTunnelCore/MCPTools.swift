@@ -461,7 +461,7 @@ enum Schema {
                 ),
                 "server_route_left_behind": described(
                     serverRouteLeftBehind(profiles: false),
-                    "For unreachable or failed with nothing sent, or host_not_found whose last known address was tried: a host route to an address of the server that was tried, through a router of a network \(MCPWording.theMachine) is no longer on, which the helper did not remove (not_removed says why: usually no record shows that a PassTunnel session added it), so the connection failed on \(MCPWording.theMachine) before anything was sent. Tell the user: command removes it, and so does a restart."
+                    "For unreachable or failed with nothing sent, or host_not_found whose last known address was tried, when the connection to that very address failed on \(MCPWording.theMachine) itself (\"Can't assign requested address\"): a host route to it through a router of a network \(MCPWording.theMachine) is no longer on, which the helper did not remove (not_removed says why). Tell the user: command, when present, removes it, and so does a restart."
                 ),
                 "dns_left_behind": described(
                     dnsLeftBehind,
@@ -586,14 +586,14 @@ enum Schema {
             "prefix_length": described(int, "32 or 128 for a host route, less for a network."),
             "gateway": described(string, "The router it goes through, on a network \(MCPWording.theMachine) is not on."),
             "interface": string,
-            "command": described(string, "The command that removes it by hand, as root (the user runs it; never run it for them).")
+            "command": described(string, "The command that removes exactly it by hand, as root (the user runs it; never run it for them); absent when the routing table holds more than one route to that destination.")
         ]
         if profiles {
             properties["profiles"] = described(array(string), "The ids of the profiles whose server has that address; empty when none.")
         } else {
             properties["not_removed"] = described(string, "Why PassTunnel's helper did not remove it before the try.")
         }
-        return result(properties, required: ["address", "prefix_length", "gateway", "interface", "command"])
+        return result(properties, required: ["address", "prefix_length", "gateway", "interface"])
     }
 
     /// `ToolCheck`: one VPN tool of the app run with `--version`.
@@ -608,7 +608,7 @@ enum Schema {
         ]
         properties["routes_left_behind"] = described(
             array(serverRouteLeftBehind(profiles: true)),
-            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. PassTunnel's helper removes only those it saw a PassTunnel session add, before that profile's next try; a restart removes them all, and command removes one by hand."
+            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. PassTunnel's helper removes only those it saw a PassTunnel session add, before the next connect; a restart removes them all, and command, when present, removes exactly one by hand."
         )
         #if os(Linux)
         properties["secret_store"] = secretStore

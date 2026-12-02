@@ -190,6 +190,9 @@ class DaemonTestCase: XCTestCase {
         options.stopGrace = 2
         let caller = self.caller
         options.peer = { _ in Caller(uid: caller.uid, gid: 100, pid: getpid()) }
+        // Never the live routing table (#325): a test that wants routes sets its own system.
+        let routes = FakeLinuxSystem()
+        options.routeSystem = { _ in routes }
         configure(&options)
         let daemon = try Daemon(options: options)
         try daemon.listen(environment: [:])

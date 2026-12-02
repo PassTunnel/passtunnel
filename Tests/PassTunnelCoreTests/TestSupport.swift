@@ -57,7 +57,7 @@ extension ConnectionManager {
     @discardableResult
     func withoutTheMachinesRoutes() -> ConnectionManager {
         leftBehindRoutes = { [] }
-        resolveServerName = { _ in [] }
+        resolveServerName = { _, _ in [] }
         return self
     }
 }

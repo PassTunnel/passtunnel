@@ -58,14 +58,18 @@ public struct ActivityEvent: Equatable, Sendable {
         /// A VPN's DNS is still set on a network service with no session to undo it: the helper could not give it
         /// back yet and tries again, or nothing showed that PassTunnel set it, so it was left (`DNSLeftBehind`).
         case dnsLeftBehind(service: String, settings: [String])
-        /// Before a try: a host route to the server's `address` that an earlier session left behind through
-        /// `gateway`, a router of a network the Mac is no longer on (`ServerRoute`), was removed by the helper.
+        /// Before a try: a host route to `address` that an earlier session of the user's left behind through `gateway`, a
+        /// router of a network the Mac is no longer on (`ServerRoute`), which the helper had recorded, was removed.
         case serverRouteRemoved(address: String, gateway: String, interface: String)
-        /// Before a try: such a route is there and could not be removed; `reason` in the helper's words.
+        /// Before a try: a host route to the profile's server through such a router is there and was not removed;
+        /// `reason`: why (`ConnectionManager.notRemovedReason`).
         case serverRouteLeftBehind(address: String, gateway: String, interface: String, reason: String?)
-        /// Before a try: a route to `network` ("10.1.0.0/16") through `gateway` that an ended session of the profile put
+        /// Before a try: a route to `network` ("10.1.0.0/16") through `gateway` that an ended session of the user's put
         /// around its tunnel and left, which the helper had recorded, was removed: it led nowhere now.
         case networkRouteRemoved(network: String, gateway: String, interface: String)
+        /// Before a try: routes sessions added went unrecorded, as the helper's records were full; they are never removed
+        /// automatically.
+        case routesNotRecorded
     }
 
     /// Why a connect waits for the next TOTP window.
@@ -128,6 +132,7 @@ public struct ActivityEvent: Equatable, Sendable {
         case .serverRouteRemoved: return "server_route_removed"
         case .serverRouteLeftBehind: return "server_route_left_behind"
         case .networkRouteRemoved: return "network_route_removed"
+        case .routesNotRecorded: return "routes_not_recorded"
         }
     }
 
@@ -136,7 +141,7 @@ public struct ActivityEvent: Equatable, Sendable {
         "connecting", "waiting_for_code", "sending", "trying_last_known_address", "auth_accepted", "connected",
         "link_dropped", "reconnecting", "unreachable", "next_try", "rejected", "failed", "last_known_address_failed",
         "stopped_by_user", "disconnected_by_user", "dns_restored", "dns_left_behind", "server_route_removed",
-        "server_route_left_behind", "network_route_removed"
+        "server_route_left_behind", "network_route_removed", "routes_not_recorded"
     ]
 
     /// At most the first three digits of `code`, never more than half of it, so a short typed code is not
@@ -157,7 +162,7 @@ public struct ActivityEvent: Equatable, Sendable {
     public var tone: Tone {
         switch kind {
         case .waitingForCode: return .wait
-        case .linkDropped, .unreachable, .rejected, .failed, .lastKnownAddressFailed, .dnsLeftBehind, .serverRouteLeftBehind:
+        case .linkDropped, .unreachable, .rejected, .failed, .lastKnownAddressFailed, .dnsLeftBehind, .serverRouteLeftBehind, .routesNotRecorded:
             return .error
         case .connecting, .sending, .tryingLastKnownAddress, .authAccepted, .connected, .reconnecting, .nextTry, .stoppedByUser,
             .dnsRestored, .serverRouteRemoved, .networkRouteRemoved,
@@ -344,10 +349,13 @@ public struct ActivityEvent: Equatable, Sendable {
                 localized: "Removed a route to the server (\(address)) that an earlier session left behind through \(gateway), a router of another network")
         case let .networkRouteRemoved(network, gateway, _):
             return String(localized: "Removed a route to \(network) that an earlier session left through \(gateway), a router of another network")
+        case .routesNotRecorded:
+            return String(
+                localized: "Routes a VPN session added were not recorded, as PassTunnel’s records were full; PassTunnel does not remove them for you")
         case let .serverRouteLeftBehind(address, gateway, _, reason):
             let text = String(
                 localized:
-                    "A route to the server (\(address)) that an earlier session left behind through \(gateway), a router of another network, could not be removed"
+                    "A route to the server (\(address)) that an earlier session left behind through \(gateway), a router of another network, was not removed"
             )
             return Self.adding(reason, to: text)
         }
@@ -461,6 +469,7 @@ extension ActivityEvent: Codable {
                     outcome: try c.decode(KnownAddressTry.Outcome.self, forKey: .outcome),
                     reason: try c.decodeIfPresent(String.self, forKey: .reason) ?? ""))
         case "stopped_by_user": kind = .stoppedByUser
+        case "routes_not_recorded": kind = .routesNotRecorded
         case "disconnected_by_user": kind = .disconnectedByUser
         case "dns_restored":
             kind = .dnsRestored(service: try c.decode(String.self, forKey: .service), settings: try c.decode([String].self, forKey: .settings))
@@ -547,7 +556,7 @@ extension ActivityEvent: Codable {
             try c.encode(gateway, forKey: .gateway)
             try c.encode(interface, forKey: .interface)
             try c.encodeIfPresent(reason, forKey: .reason)
-        case .authAccepted, .stoppedByUser, .disconnectedByUser:
+        case .authAccepted, .stoppedByUser, .disconnectedByUser, .routesNotRecorded:
             break
         }
     }

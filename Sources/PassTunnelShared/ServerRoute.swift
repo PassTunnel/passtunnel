@@ -16,6 +16,13 @@ public struct ServerRoute: Codable, Equatable, Hashable, Sendable {
     public var interface: String
     /// The destination's prefix length: 32 or 128 for a host route. In JSON always (`prefix_length`).
     public var prefixLength: Int
+    /// The Mac: a host entry (`RTF_HOST`) rather than a network entry of a full-length prefix (`host_entry`, only when
+    /// true). The two are different keys of the routing table; a delete must name the right one.
+    public var hostEntry = false
+    /// Linux: the route's metric (`metric`), which a delete names.
+    public var metric: UInt32?
+    /// The table holds more than one route to that destination: no command names exactly this one. Never in JSON.
+    public var ambiguous = false
 
     public init(address: String, gateway: String, interface: String, prefixLength: Int? = nil) {
         self.address = address
@@ -24,13 +31,27 @@ public struct ServerRoute: Codable, Equatable, Hashable, Sendable {
         self.prefixLength = prefixLength ?? IPAddress(address)?.family.bits ?? 32
     }
 
-    enum CodingKeys: String, CodingKey { case address, gateway, interface, prefixLength = "prefix_length" }
+    enum CodingKeys: String, CodingKey {
+        case address, gateway, interface, prefixLength = "prefix_length", hostEntry = "host_entry", metric
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             address: try c.decode(String.self, forKey: .address), gateway: try c.decode(String.self, forKey: .gateway),
             interface: try c.decode(String.self, forKey: .interface), prefixLength: try c.decodeIfPresent(Int.self, forKey: .prefixLength))
+        hostEntry = try c.decodeIfPresent(Bool.self, forKey: .hostEntry) ?? false
+        metric = try c.decodeIfPresent(UInt32.self, forKey: .metric)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(address, forKey: .address)
+        try c.encode(gateway, forKey: .gateway)
+        try c.encode(interface, forKey: .interface)
+        try c.encode(prefixLength, forKey: .prefixLength)
+        if hostEntry { try c.encode(true, forKey: .hostEntry) }
+        try c.encodeIfPresent(metric, forKey: .metric)
     }
 
     /// Whether the destination is one address (a server's).
@@ -39,12 +60,44 @@ public struct ServerRoute: Codable, Equatable, Hashable, Sendable {
     /// `203.0.113.10/32 via 192.168.1.1 on en0`, for logs.
     public var description: String { "\(address)/\(prefixLength) via \(gateway) on \(interface)" }
 
+    /// The destination, gateway and interface: the same route whatever else a report or reply carries.
+    public var place: String { "\(address)/\(prefixLength) \(gateway) \(interface)" }
+
     /// The route as `SessionRoutes` keeps it; nil when a part is not one, or it is no route the records take.
     public var sessionRoute: SessionRoutes.Route? {
         guard let address = IPAddress(address), let gateway = IPAddress(gateway),
-            let network = IPNetwork(address: address, prefixLength: prefixLength), network.address == address
+            let network = IPNetwork(address: address, prefixLength: prefixLength), network.address == address,
+            ServerRoutes.isEligible(network: network, gateway: gateway, interface: interface)
         else { return nil }
-        return SessionRoutes.Route(line: Substring("\(network) \(gateway) \(interface)"))
+        return SessionRoutes.Route(network: network, gateway: gateway, interface: interface, hostEntry: hostEntry, metric: metric)
+    }
+}
+
+/// A route of the user's records the helper did not remove before a try (`remove_session_routes`, `kept_routes`), and
+/// why, as a code (`Reason`).
+public struct KeptRoute: Codable, Equatable, Sendable {
+    public var route: ServerRoute
+    /// One of `Reason`; another is read as "failed".
+    public var reason: String
+
+    public enum Reason {
+        /// It may still carry traffic (`ServerRoutes.isDead` said no, or the interfaces could not be read).
+        public static let notDead = "not_dead"
+        /// The table holds more than one route to that destination.
+        public static let ambiguous = "ambiguous"
+        /// Linux: routing rules besides the defaults (`OpenConnectSystem.routingIsPlain`), or they could not be read.
+        public static let policyRouting = "policy_routing"
+        /// The command failed, or the route was still there after it.
+        public static let failed = "failed"
+        /// The routing table could not be read.
+        public static let unreadable = "unreadable"
+        /// The request's time was up.
+        public static let outOfTime = "out_of_time"
+    }
+
+    public init(route: ServerRoute, reason: String) {
+        self.route = route
+        self.reason = reason
     }
 }
 
@@ -99,11 +152,14 @@ public enum ServerRoutes {
     }
 
     /// Every route of `routes` that leads nowhere (`isDead`) among those the records take (`SessionRoutes.candidates`),
-    /// host routes and networks: what `diagnose` reports. Whose it is says nothing here.
+    /// host routes and networks: what `diagnose` reports. Whose it is says nothing here. One the table holds more than one
+    /// route to (`same destination`) is `ambiguous`: no command names exactly it.
     public static func dead(routes: [KernelRoute], states: [String: InterfaceState]?) -> [ServerRoute] {
         var out: [ServerRoute] = []
         for (route, entry) in SessionRoutes.candidates(routes, tunnels: tunnels(states)) where isDead(route, entry: entry, table: routes, states: states) {
-            out.append(route.serverRoute)
+            var report = route.serverRoute
+            report.ambiguous = routes.filter { $0.network == route.network && $0.holdsDestination && !$0.reject }.count > 1
+            out.append(report)
         }
         return out
     }
@@ -119,20 +175,12 @@ public enum ServerRoutes {
         Set((states ?? [:]).filter { $0.value.tunnel || $0.value.pointToPoint }.keys)
     }
 
-    /// The tunnel interface through which a route that captures all traffic leaves (`default`, `0/1`, `128/1`, …): a
-    /// VPN that takes every packet. nil when there is none.
-    public static func fullTunnel(in routes: [KernelRoute], tunnels: Set<String> = []) -> String? {
-        routes.first { route in
-            route.holdsDestination && !route.reject && route.network.prefixLength <= 1
-                && (isTunnelInterface(route.interface) || tunnels.contains(route.interface))
-        }?.interface
-    }
-
-    /// The command that removes exactly `route`, every selector the platform's command takes: on the Mac `route -n
-    /// delete -inet -net 10.1.0.0 -netmask 255.255.0.0 192.168.1.1` (the gateway; a link-local IPv6 one with its
-    /// interface); on Linux `ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev eth0 metric 100` (the metric when the
-    /// table gave one). nil for a route the records do not take.
-    public static func removal(_ route: SessionRoutes.Route, metric: UInt32? = nil, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
+    /// The command that removes exactly `route`, every selector the platform's command takes. On the Mac the key of the
+    /// entry and its gateway (a link-local IPv6 one with its interface): a network entry `route -n delete -inet -net
+    /// 203.0.113.10 -netmask 255.255.255.255 192.168.1.1` (`-inet6 -net … -prefixlen 128` for IPv6), a host entry `route
+    /// -n delete -inet -host 203.0.113.10 192.168.1.1`. On Linux `ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev eth0
+    /// metric 100` (the metric when the route has one). nil for a route the records do not take.
+    public static func removal(_ route: SessionRoutes.Route, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
         guard isEligible(network: route.network, gateway: route.gateway, interface: route.interface),
             let via = OpenConnectPlan.Gateway(address: route.gateway, interface: route.interface)
         else { return nil }
@@ -142,20 +190,32 @@ public enum ServerRoutes {
             let gateway =
                 route.gateway.isLinkLocal && route.gateway.family == .ipv6 ? "\(route.gateway)%\(route.interface)" : route.gateway.description
             return OpenConnectCommand(
-                executable: OpenConnectCommand.route, arguments: ["-n", "delete"] + OpenConnectCommand.destination(route.network) + [gateway],
+                executable: OpenConnectCommand.route, arguments: ["-n", "delete"] + macKey(route.network, hostEntry: route.hostEntry) + [gateway],
                 effect: effect)
         case .linux(let ip):
             var arguments = [
                 route.network.family == .ipv4 ? "-4" : "-6", "route", "del", route.network.description, "via", route.gateway.description,
                 "dev", route.interface
             ]
-            if let metric { arguments += ["metric", String(metric)] }
+            if let metric = route.metric { arguments += ["metric", String(metric)] }
             return OpenConnectCommand(executable: ip, arguments: arguments, effect: effect)
         }
     }
 
-    /// `removal` of a reported route.
+    /// The key of a Mac routing-table entry as `route` takes it: `-host <address>` only for a host entry; a network
+    /// entry always by its mask (`-net <address> -netmask <mask>`, IPv6 `-prefixlen <length>`), a full-length one too.
+    static func macKey(_ network: IPNetwork, hostEntry: Bool) -> [String] {
+        let family = network.family == .ipv4 ? "-inet" : "-inet6"
+        if hostEntry && network.prefixLength == network.family.bits { return [family, "-host", network.address.description] }
+        if network.family == .ipv4 {
+            return [family, "-net", network.address.description, "-netmask", IPAddress.mask(family: .ipv4, length: network.prefixLength).description]
+        }
+        return [family, "-net", network.address.description, "-prefixlen", String(network.prefixLength)]
+    }
+
+    /// `removal` of a reported route; nil also when it is `ambiguous`.
     public static func removal(_ route: ServerRoute, tools: OpenConnectCommand.Tools) -> OpenConnectCommand? {
-        route.sessionRoute.flatMap { removal($0, tools: tools) }
+        guard !route.ambiguous else { return nil }
+        return route.sessionRoute.flatMap { removal($0, tools: tools) }
     }
 }

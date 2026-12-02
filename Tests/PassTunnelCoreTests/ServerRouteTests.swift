@@ -43,7 +43,8 @@ final class ServerRouteTests: XCTestCase {
     static let thisCommand = "this command", command = "sudo ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev en0"
     #else
     static let thisMachine = "this Mac", theMachine = "the Mac", ThisMachine = "This Mac"
-    static let thisCommand = "this command in Terminal", command = "sudo /sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1"
+    static let thisCommand = "this command in Terminal",
+        command = "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1"
     #endif
 
     func dead(_ table: [KernelRoute], _ states: [String: InterfaceState]?) -> [ServerRoute] {
@@ -103,38 +104,146 @@ final class ServerRouteTests: XCTestCase {
             [ServerRoute(address: "0.0.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 2)], "diagnose shows what may be removed")
     }
 
-    func testAFullTunnelThroughATunnelInterface() {
-        XCTAssertNil(ServerRoutes.fullTunnel(in: Self.issueTable))
-        XCTAssertEqual(ServerRoutes.fullTunnel(in: Self.issueTable + [Self.route("0.0.0.0/1", "utun6")]), "utun6")
-        XCTAssertEqual(ServerRoutes.fullTunnel(in: [Self.route("0.0.0.0/1", "corp")], tunnels: ["corp"]), "corp")
-        XCTAssertNil(ServerRoutes.fullTunnel(in: [Self.route("10.0.0.0/8", "utun6")]))
+    /// Every selector the platform's command takes. The Mac: the entry's own key, a network entry of a full-length prefix
+    /// (OpenVPN's server route, `-net … -netmask 255.255.255.255`) by its mask, only a host entry (`RTF_HOST`) by `-host`,
+    /// and the gateway. Linux: gateway, device and metric.
+    func testTheRemovalCommand() throws {
+        func line(_ route: SessionRoutes.Route, _ tools: OpenConnectCommand.Tools = .macOS) throws -> String {
+            try XCTUnwrap(ServerRoutes.removal(route, tools: tools)).line
+        }
+        func record(_ network: String, _ gateway: String = "192.168.1.1", host: Bool = false, metric: UInt32? = nil) -> SessionRoutes.Route {
+            SessionRoutes.Route(network: IPNetwork(network)!, gateway: IPAddress(gateway)!, interface: "en0", hostEntry: host, metric: metric)
+        }
+        XCTAssertEqual(try line(Self.issueRecord), "/sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1")
+        XCTAssertEqual(try line(record("203.0.113.10/32", host: true)), "/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1")
+        XCTAssertEqual(try line(record("10.1.0.0/16")), "/sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0 192.168.1.1")
+        XCTAssertEqual(
+            try line(record("10.1.0.0/16", host: true)), "/sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0 192.168.1.1",
+            "only a full length can be a host entry")
+        XCTAssertEqual(
+            try line(record("2001:db8:5::11/128", "2001:db8:1::1")), "/sbin/route -n delete -inet6 -net 2001:db8:5::11 -prefixlen 128 2001:db8:1::1")
+        XCTAssertEqual(
+            try line(record("2001:db8:5::11/128", "2001:db8:1::1", host: true)), "/sbin/route -n delete -inet6 -host 2001:db8:5::11 2001:db8:1::1")
+        XCTAssertEqual(try line(record("2001:db8:5::/48", "fe80::1")), "/sbin/route -n delete -inet6 -net 2001:db8:5:: -prefixlen 48 fe80::1%en0")
+        XCTAssertEqual(
+            try line(record("10.1.0.0/16", metric: 100), .linux(ip: "/usr/sbin/ip")),
+            "/usr/sbin/ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev en0 metric 100")
+        XCTAssertEqual(
+            try line(record("203.0.113.10/32"), .linux(ip: "/usr/sbin/ip")), "/usr/sbin/ip -4 route del 203.0.113.10/32 via 192.168.1.1 dev en0")
+        XCTAssertNil(ServerRoutes.removal(ServerRoute(address: "vpn.example.com", gateway: "192.168.1.1", interface: "en0"), tools: .macOS))
+        var ambiguous = Self.issueRoute
+        ambiguous.ambiguous = true
+        XCTAssertNil(ServerRoutes.removal(ambiguous, tools: .macOS), "no command when it would not name one route")
+        XCTAssertNil(ServerRouteLeftBehind(ambiguous, profiles: []).command)
     }
 
-    /// Every selector the platform's command takes: the gateway on the Mac; gateway, device and metric on Linux.
-    func testTheRemovalCommand() throws {
-        let network = SessionRoutes.Route(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("192.168.1.1")!, interface: "en0")
-        XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(Self.issueRecord, tools: .macOS)).line, "/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1")
-        XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(network, tools: .macOS)).line,
-            "/sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0 192.168.1.1")
-        XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(network, metric: 100, tools: .linux(ip: "/usr/sbin/ip"))).line,
-            "/usr/sbin/ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev en0 metric 100")
-        let linkLocal = SessionRoutes.Route(network: IPNetwork("2001:db8:5::/48")!, gateway: IPAddress("fe80::1")!, interface: "en0")
-        XCTAssertEqual(
-            try XCTUnwrap(ServerRoutes.removal(linkLocal, tools: .macOS)).line,
-            "/sbin/route -n delete -inet6 -net 2001:db8:5:: -prefixlen 48 fe80::1%en0")
-        XCTAssertNil(ServerRoutes.removal(ServerRoute(address: "vpn.example.com", gateway: "192.168.1.1", interface: "en0"), tools: .macOS))
+    /// The kind of entry and the metric are part of a record and of a report.
+    func testTheRecordKeepsTheEntrysKey() throws {
+        let host = try XCTUnwrap(SessionRoutes.Route(line: "203.0.113.10/32 192.168.1.1 en0 host"))
+        XCTAssertTrue(host.hostEntry)
+        XCTAssertEqual(host.description, "203.0.113.10/32 192.168.1.1 en0 host")
+        XCTAssertEqual(try XCTUnwrap(SessionRoutes.Route(line: "10.1.0.0/16 192.168.1.1 eth0 metric=100")).metric, 100)
+        for bad in [
+            "10.1.0.0/16 192.168.1.1 en0 host", "203.0.113.10/32 192.168.1.1 en0 host host", "10.1.0.0/16 192.168.1.1 en0 metric=01",
+            "10.1.0.0/16 192.168.1.1 en0 metric=", "10.1.0.0/16 192.168.1.1 en0 other"
+        ] {
+            XCTAssertNil(SessionRoutes.Route(line: Substring(bad)), bad)
+        }
+        var entry = Self.issueTable[2]
+        XCTAssertTrue(Self.issueRecord.matches(entry))
+        entry.hostEntry = true
+        XCTAssertFalse(Self.issueRecord.matches(entry), "a host entry is another key")
+        entry.hostEntry = false
+        entry.metric = 50
+        XCTAssertFalse(Self.issueRecord.matches(entry), "another metric is another route")
+        let report = host.serverRoute
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(report), as: UTF8.self).contains(#""host_entry":true"#), true)
+        XCTAssertEqual(try JSONDecoder().decode(ServerRoute.self, from: JSONEncoder().encode(report)), report)
+        XCTAssertEqual(report.sessionRoute, host)
     }
+
+    /// Linux's routing rules: only the kernel's defaults let a route of the main table be removed.
+    func testPlainRoutingRules() {
+        func rule(_ priority: UInt32, _ table: UInt32, family: UInt8 = Netlink.inet, selectors: [Netlink.Rule.Selector] = []) -> Netlink.Rule {
+            Netlink.Rule(family: family, priority: priority, table: table, action: Netlink.toTable, selectors: selectors)
+        }
+        let defaults = [
+            rule(0, 255), rule(32766, 254), rule(32767, 253), rule(0, 255, family: Netlink.inet6), rule(32766, 254, family: Netlink.inet6)
+        ]
+        XCTAssertTrue(LinuxNetwork.rulesArePlain(defaults))
+        XCTAssertFalse(LinuxNetwork.rulesArePlain(defaults + [rule(32765, 51820)]), "a VPN's own table")
+        XCTAssertFalse(LinuxNetwork.rulesArePlain(defaults + [rule(100, 254, selectors: [.mark(0xca6c, mask: .max)])]), "a mark")
+        var suppress = rule(32764, 254)
+        suppress.suppressPrefixLength = 0
+        XCTAssertFalse(LinuxNetwork.rulesArePlain(defaults + [suppress]))
+    }
+
+    /// Two routes to one destination: `diagnose` lists the dead one without a command.
+    func testAnAmbiguousDestinationHasNoCommand() {
+        var other = Self.route("203.0.113.10/32", via: "172.30.1.1")
+        other.metric = 5
+        let found = dead(Self.issueTable + [other], Self.issueStates)
+        XCTAssertEqual(found.map(\.place), [Self.issueRoute.place])
+        XCTAssertEqual(found.first?.ambiguous, true)
+        XCTAssertNil(ServerRouteLeftBehind(found[0], profiles: []).command)
+        XCTAssertFalse(ServerRouteLeftBehind(found[0], profiles: []).sentence.contains("sudo"))
+    }
+
+    #if os(macOS)
+    /// A `NET_RT_DUMP` record as the kernel writes it: `rt_msghdr`, then the destination, gateway and (without
+    /// `RTF_HOST`) mask as `sockaddr_in`.
+    static func dumpRecord(_ destination: [UInt8], gateway: [UInt8], mask: [UInt8]?, flags: Int32, index: UInt16 = 1) -> [UInt8] {
+        func sin(_ address: [UInt8]) -> [UInt8] { [16, UInt8(AF_INET), 0, 0] + address + [UInt8](repeating: 0, count: 8) }
+        let addresses = sin(destination) + sin(gateway) + (mask.map(sin) ?? [])
+        var header = rt_msghdr()
+        header.rtm_version = UInt8(RTM_VERSION)
+        header.rtm_type = UInt8(RTM_GET)
+        header.rtm_index = index
+        header.rtm_flags = flags
+        header.rtm_addrs = RTA_DST | RTA_GATEWAY | (mask == nil ? 0 : RTA_NETMASK)
+        header.rtm_msglen = UInt16(MemoryLayout<rt_msghdr>.size + addresses.count)
+        return withUnsafeBytes(of: header) { Array($0) } + addresses
+    }
+
+    /// The two full-width forms the Mac's table holds for one server, as `netstat -rn` and `route -n get` show them:
+    /// OpenVPN's static network entry (`203.0.113.10/32 192.168.1.1 UGSc`, flags UP, GATEWAY, DONE, STATIC, PRCLONING,
+    /// mask 255.255.255.255) and the kernel's clone for a connection (HOST, WASCLONED, IFSCOPE, IFREF). Only the first
+    /// is a candidate, keyed by its mask; a static host entry (`route add -host`) is keyed by `-host`.
+    func testTheMacsFullWidthEntries() throws {
+        let server: [UInt8] = [203, 0, 113, 10], router: [UInt8] = [192, 168, 1, 1]
+        let ifRef: Int32 = 0x400_0000
+        let network = Self.dumpRecord(
+            server, gateway: router, mask: [255, 255, 255, 255], flags: RTF_UP | RTF_GATEWAY | RTF_DONE | RTF_STATIC | RTF_PRCLONING)
+        let clone = Self.dumpRecord(
+            server, gateway: router, mask: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | RTF_DONE | RTF_WASCLONED | RTF_IFSCOPE | ifRef)
+        let host = Self.dumpRecord(server, gateway: router, mask: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | RTF_STATIC)
+        let parsed = KernelRoute.parseDump(network + clone)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertEqual(parsed.map(\.network), [IPNetwork("203.0.113.10/32")!, IPNetwork("203.0.113.10/32")!])
+        XCTAssertEqual(parsed.map(\.hostEntry), [false, true])
+        XCTAssertEqual(parsed.map(\.holdsDestination), [true, false], "the clone is never a candidate")
+        let candidates = SessionRoutes.candidates(parsed)
+        XCTAssertEqual(candidates.count, 1)
+        XCTAssertEqual(
+            try XCTUnwrap(ServerRoutes.removal(candidates[0].route, tools: .macOS)).line,
+            "/sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1")
+        let hostEntry = try XCTUnwrap(SessionRoutes.candidates(KernelRoute.parseDump(host)).first)
+        XCTAssertTrue(hostEntry.route.hostEntry)
+        XCTAssertEqual(
+            try XCTUnwrap(ServerRoutes.removal(hostEntry.route, tools: .macOS)).line, "/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1")
+    }
+    #endif
 
     // MARK: the request (protocol 6)
 
     func testTheRequestDecodes() throws {
-        let request = HelperRequest.removeSessionRoutes(profileID: "acme")
+        let request = HelperRequest.removeSessionRoutes(profileID: "acme", timeout: 2.5)
         let data = try request.jsonData()
-        XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"profile_id":"acme","protocol_version":6,"type":"remove_session_routes"}"#)
+        XCTAssertEqual(
+            String(decoding: data, as: UTF8.self), #"{"profile_id":"acme","protocol_version":6,"timeout_ms":2500,"type":"remove_session_routes"}"#)
         XCTAssertEqual(try HelperCore.decodeRequest(data), request)
+        let long = Data(#"{"profile_id":"acme","protocol_version":6,"timeout_ms":60000,"type":"remove_session_routes"}"#.utf8)
+        XCTAssertEqual(try HelperCore.decodeRequest(long), .removeSessionRoutes(profileID: "acme", timeout: HelperRequest.maxRouteRepairTimeout))
         XCTAssertThrowsError(
             try HelperCore.decodeRequest(Data(#"{"type":"remove_server_route","protocol_version":6,"address":"203.0.113.10"}"#.utf8))
         ) {
@@ -142,17 +251,14 @@ final class ServerRouteTests: XCTestCase {
         }
         var response = HelperResponse.success()
         response.removedRoutes = [Self.issueRoute]
+        response.keptRoutes = [KeptRoute(route: Self.issueRoute, reason: KeptRoute.Reason.notDead)]
+        response.routesNotRecorded = true
         let json = String(decoding: try response.jsonData(), as: UTF8.self)
         XCTAssertTrue(
             json.contains(#""removed_routes":[{"address":"203.0.113.10","gateway":"192.168.1.1","interface":"en0","prefix_length":32}]"#), json)
+        XCTAssertTrue(json.contains(#""reason":"not_dead""#), json)
+        XCTAssertTrue(json.contains(#""routes_not_recorded":true"#), json)
         XCTAssertEqual(try HelperResponse(jsonData: response.jsonData()), response)
-    }
-
-    func testServerAddresses() {
-        for good in ["203.0.113.10", "2001:db8::10"] { XCTAssertNotNil(HelperCore.serverAddress(good), good) }
-        for bad in ["", "vpn.example.com", "203.0.113.010", "0.0.0.0", "127.0.0.1", "fe80::1", "::ffff:203.0.113.10", "-host"] {
-            XCTAssertNil(HelperCore.serverAddress(bad), bad)
-        }
     }
 
     func testRemoteHostsOfAConfig() {
@@ -195,6 +301,19 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertFalse(PTError.isLocalConnectError("Connection refused"))
     }
 
+    /// Only the address whose connection failed on this computer is the one a route left behind is matched with.
+    func testTheAddressThatFailedLocally() {
+        XCTAssertEqual(VPNLog.locallyFailedAddresses(Self.tcpLog), ["203.0.113.10"])
+        XCTAssertEqual(VPNLog.locallyFailedAddresses(Self.udpLog), ["203.0.113.10"])
+        let two = """
+            2026-11-30 09:41:00 TCP: connect to [AF_INET]203.0.113.11:443 failed: Connection refused
+            2026-11-30 09:41:05 UDPv4 link remote: [AF_INET]203.0.113.12:1194
+            2026-11-30 09:41:05 write UDPv4 []: Can't assign requested address (fd=5,code=49)
+            """
+        XCTAssertEqual(VPNLog.locallyFailedAddresses(two), ["203.0.113.12"], "not the address that refused")
+        XCTAssertEqual(VPNLog.locallyFailedAddresses("2026-11-30 09:41:00 write UDPv4 []: Can't assign requested address (fd=5,code=49)\n"), [])
+    }
+
     /// openfortivpn's and openconnect's lines say the same, and openconnect keeps a local reason over what follows it.
     func testTheOtherToolsSayTheErrorIsLocal() {
         let forti = "2026-11-30 09:41:00 ERROR:  connect: Can't assign requested address\n"
@@ -227,13 +346,14 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(f.isLocal)
         XCTAssertEqual(f.details, "The connection failed on \(Self.thisMachine) before anything was sent; the server was not asked.")
         f.reason = "Network is unreachable"
-        XCTAssertFalse(f.isLocal, "without a route left behind, the network may be the server's")
-        f.serverRouteLeftBehind = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "The routing table could not be read.")
-        XCTAssertTrue(f.isLocal)
+        XCTAssertFalse(f.isLocal, "the network may be the server's")
+        f.serverRouteLeftBehind = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "the routing table could not be read")
+        XCTAssertFalse(f.isLocal, "a route left behind alone proves nothing")
         f.reason = "Connection refused"
         XCTAssertFalse(f.isLocal, "a server that refused was reached")
         f.reason = nil
-        XCTAssertTrue(f.isLocal)
+        XCTAssertFalse(f.isLocal)
+        f.reason = "Can't assign requested address"
         f.kind = .authRejected
         XCTAssertFalse(f.isLocal)
         // The name was not found and the try at its last known address failed on this machine.
@@ -258,12 +378,17 @@ final class ServerRouteTests: XCTestCase {
             "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It goes through "
                 + "192.168.1.1, a router of a network \(Self.thisMachine) is no longer on, so nothing can reach the server from here. PassTunnel "
                 + "removes it before it connects; restarting \(Self.theMachine) removes it too.")
-        let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "A VPN takes all traffic through utun6; the routing table is left to it.")
+        let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "routing rules are in use, so PassTunnel leaves it to you")
         XCTAssertTrue(
             kept.sentence.hasSuffix(
-                "PassTunnel could not remove it (A VPN takes all traffic through utun6; the routing table is left to it.). Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"
+                "PassTunnel did not remove it (routing rules are in use, so PassTunnel leaves it to you). Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"
             ),
             kept.sentence)
+        var ambiguous = Self.issueRoute
+        ambiguous.ambiguous = true
+        XCTAssertTrue(
+            ServerRouteLeftBehind(ambiguous, notRemoved: "x").sentence.hasSuffix(
+                "PassTunnel did not remove it (x). Restarting \(Self.theMachine) removes it."))
     }
 
     func testTheActivityEvents() throws {
@@ -271,13 +396,14 @@ final class ServerRouteTests: XCTestCase {
         let removed = ActivityEvent(at: at, .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"))
         let left = ActivityEvent(
             at: at,
-            .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "The routing table could not be read."))
+            .serverRouteLeftBehind(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0", reason: "the routing table could not be read"))
+        let full = ActivityEvent(at: at, .routesNotRecorded)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        for event in [removed, left] {
+        for event in [removed, left, full] {
             XCTAssertEqual(try decoder.decode(ActivityEvent.self, from: encoder.encode(event)), event)
             XCTAssertTrue(ActivityEvent.names.contains(event.name))
         }
@@ -293,7 +419,9 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(
             left.sentence(),
             "A route to the server (203.0.113.10) that an earlier session left behind through 192.168.1.1, a router of another network, "
-                + "could not be removed (The routing table could not be read.)")
+                + "was not removed (the routing table could not be read)")
+        XCTAssertEqual(full.tone, .error)
+        XCTAssertEqual(String(decoding: try encoder.encode(full), as: UTF8.self), #"{"at":"2026-09-21T14:13:20Z","event":"routes_not_recorded"}"#)
     }
 
     func testCopyDetailsSayTheMacCouldNotReachOut() {
@@ -308,8 +436,6 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
         XCTAssertTrue(
             text.contains(
-                "PassTunnel could not remove it. Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"), text)
+                "PassTunnel did not remove it. Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"), text)
     }
 }
-
-// MARK: - The helper's checks
