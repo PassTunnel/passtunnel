@@ -608,7 +608,7 @@ enum Schema {
         ]
         properties["routes_left_behind"] = described(
             array(serverRouteLeftBehind(profiles: true)),
-            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. PassTunnel's helper removes only those it saw a PassTunnel session add, before the next connect; a restart removes them all, and command, when present, removes exactly one by hand."
+            "Routes through a router (gateway) of a network \(MCPWording.theMachine) is no longer on, usually left by a VPN session that was killed. A host route to a VPN server (profiles names whose server it is) makes every connection to that server fail on \(MCPWording.theMachine) itself (\"Can't assign requested address\"); a route to a network sends that network nowhere. On macOS PassTunnel's helper removes only those it saw a PassTunnel session add, before the next connect; on Linux PassTunnel removes none. A restart removes them all, and command, when present, removes exactly one by hand; without command the route is to be checked by hand."
         )
         #if os(Linux)
         properties["secret_store"] = secretStore

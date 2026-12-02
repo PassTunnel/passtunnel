@@ -103,10 +103,10 @@ extension OpenConnectDaemonTests {
     }
 
     /// An OpenVPN session that is stopped (OpenVPN would remove its routes; this one is a script that does not, as a
-    /// killed one): the daemon saw it add them (declared, absent before, present after) and records them; nothing is
-    /// removed at its end, nor the office route that was there before. Once the computer is on another network, a
-    /// request before a try removes them, exactly.
-    func testAStoppedSessionsRoutesAreRecordedAndGoOnlyOnceDead() throws {
+    /// killed one): the daemon snapshots the table before the start, the hook's capture (done here as the hook does it)
+    /// is recorded at the end, and nothing is ever removed on Linux: a request answers every recorded route as kept,
+    /// also once the computer is on another network.
+    func testAStoppedSessionsRoutesAreRecordedNotRemoved() throws {
         system.table.append(Self.office)
         let daemon = try makeRoutesDaemon()
         let runDir = PT.sessionDir(uid: me, profileID: "acme", runRoot: runRoot)
@@ -117,64 +117,49 @@ extension OpenConnectDaemonTests {
             "gateway 198.51.100.1 eth0\n10.20.0.0/16 198.51.100.1 eth0\nend\n", "the snapshot: the default gateway, then the routes through one")
         system.table += [Self.excluded, Self.serverRoute]
         try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
+        let table = system.table
         let recorded = [Self.route(Self.excluded), Self.route(Self.serverRoute)]
-        XCTAssertTrue(eventually { SessionRoutes.ledger(runRoot: self.runRoot, uid: self.me, profileID: "acme") == recorded }, "observed")
+        XCTAssertEqual(SessionRoutes.capture(runDir: runDir, envSeen: SessionRoutes.bootClock(), routes: { table }, states: { nil }), .captured(recorded))
 
         XCTAssertTrue(try response(daemon.socketPath, .stop(profileID: "acme")).ok)
         XCTAssertTrue(eventually { (try? self.response(daemon.socketPath, .status).running) == [:] })
-        XCTAssertEqual(system.log.filter { $0.contains("route del") }, [], "nothing removed at the end")
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), recorded, "the record stays")
-
-        let working = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
-        XCTAssertTrue(working.ok, working.error ?? "")
-        XCTAssertNil(working.removedRoutes, "whether they lead anywhere cannot be told: kept")
-        XCTAssertEqual(working.keptRoutes?.map(\.reason), [KeptRoute.Reason.notDead, KeptRoute.Reason.notDead])
-
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), recorded, "imported at the end")
         moveElsewhere()
-        let removed = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
-        XCTAssertTrue(removed.ok, removed.error ?? "")
-        XCTAssertEqual(removed.removedRoutes?.map(\.place), ["10.1.0.0/16 198.51.100.1 eth0", "203.0.113.10/32 198.51.100.1 eth0"])
-        XCTAssertEqual(
-            system.log.filter { $0.contains("route del") },
-            [
-                "/usr/sbin/ip -4 route del 10.1.0.0/16 via 198.51.100.1 dev eth0",
-                "/usr/sbin/ip -4 route del 203.0.113.10/32 via 198.51.100.1 dev eth0"
-            ])
-        XCTAssertTrue(system.table.contains(Self.office))
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [])
+        let reply = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
+        XCTAssertTrue(reply.ok, reply.error ?? "")
+        XCTAssertNil(reply.removedRoutes)
+        XCTAssertEqual(reply.keptRoutes?.map(\.reason), [KeptRoute.Reason.notSupportedHere, KeptRoute.Reason.notSupportedHere])
+        XCTAssertEqual(system.log.filter { $0.contains("route del") }, [], "Linux removes no route")
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), recorded)
     }
 
-    /// Without the snapshot, nothing the session adds is ever its: no record.
-    func testNoSnapshotNoRecord() throws {
+    /// Without the hook's capture nothing is recorded: the daemon never captures itself.
+    func testNoCaptureNoRecord() throws {
         let daemon = try makeRoutesDaemon()
         let runDir = PT.sessionDir(uid: me, profileID: "acme", runRoot: runRoot)
         XCTAssertTrue(try response(daemon.socketPath, .startOpenVPN(start())).ok)
-        unlink(runDir + "/" + SessionRoutes.beforeName)
         system.table += [Self.excluded]
         try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
-        usleep(700_000)  // past the first look
+        usleep(700_000)
         XCTAssertTrue(try response(daemon.socketPath, .stop(profileID: "acme")).ok)
         XCTAssertTrue(eventually { (try? self.response(daemon.socketPath, .status).running) == [:] })
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [])
     }
 
-    /// A route kept in a ledger goes before a try of any of the user's profiles once it is known to lead nowhere, and only
-    /// with plain routing rules; the request needs what a start needs.
-    func testTheLedgerBeforeATry() throws {
+    /// The request needs what a start needs; it touches only the caller's own records; the note that routes went
+    /// unrecorded is in every reply, with its token, until a request acknowledges that token.
+    func testTheRequestOverTheSocket() throws {
         let daemon = try makeRoutesDaemon()
-        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "beta")
-        system.table.append(Self.excluded)
-        moveElsewhere()
-        system.plainRouting = false
-        let policy = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
-        XCTAssertEqual(policy.keptRoutes?.map(\.reason), [KeptRoute.Reason.policyRouting])
-        system.plainRouting = true
-        let removed = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
-        XCTAssertTrue(removed.ok, removed.error ?? "")
-        var expected = ServerRoute(address: "10.1.0.0", gateway: "198.51.100.1", interface: "eth0", prefixLength: 16)
-        expected.metric = nil
-        XCTAssertEqual(removed.removedRoutes, [expected])
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [])
+        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "acme")
+        try SessionRoutes.setLedger([Self.route(Self.serverRoute)], runRoot: runRoot, uid: me + 1, profileID: "acme")
+        SessionRoutes.markNotRecorded(runRoot: runRoot, uid: me)
+        let token = try XCTUnwrap(SessionRoutes.notRecorded(runRoot: runRoot, uid: me))
+        let first = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
+        XCTAssertEqual(first.keptRoutes?.map(\.route.place), [Self.route(Self.excluded).serverRoute.place], "only the caller's")
+        XCTAssertEqual(first.routesNotRecorded, token)
+        XCTAssertEqual(try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3)).routesNotRecorded, token)
+        let acknowledged = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3, acknowledged: token))
+        XCTAssertNil(acknowledged.routesNotRecorded)
         caller.uid = stranger
         XCTAssertFalse(try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3)).ok)
     }
@@ -197,34 +182,5 @@ extension OpenConnectDaemonTests {
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.route(Self.serverRoute)])
     }
 
-    /// Over the socket: a request touches only the caller's own records; the note that routes went unrecorded is in
-    /// every reply, with its token, until a request acknowledges that token.
-    func testTheRequestOverTheSocket() throws {
-        let daemon = try makeRoutesDaemon()
-        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "acme")
-        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me + 1, profileID: "acme")
-        system.table.append(Self.excluded)
-        moveElsewhere()
-        SessionRoutes.markNotRecorded(runRoot: runRoot, uid: me)
-        let token = try XCTUnwrap(SessionRoutes.notRecorded(runRoot: runRoot, uid: me))
-        let first = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
-        XCTAssertEqual(first.removedRoutes?.count, 1)
-        XCTAssertEqual(first.routesNotRecorded, token)
-        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me + 1, profileID: "acme"), [Self.route(Self.excluded)], "another user's")
-        XCTAssertEqual(try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3)).routesNotRecorded, token)
-        let acknowledged = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3, acknowledged: token))
-        XCTAssertNil(acknowledged.routesNotRecorded)
-    }
 
-    /// A profile whose session runs is left alone by a request of another profile's.
-    func testARunningSessionsRecordIsLeftAlone() throws {
-        let daemon = try makeRoutesDaemon()
-        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "acme")
-        system.table.append(Self.excluded)
-        moveElsewhere()
-        XCTAssertTrue(try response(daemon.socketPath, .startOpenVPN(start())).ok)
-        let kept = try response(daemon.socketPath, .removeSessionRoutes(profileID: "beta", timeout: 3))
-        XCTAssertEqual(kept.keptRoutes?.map(\.reason), [KeptRoute.Reason.sessionRunning])
-        XCTAssertNil(kept.removedRoutes)
-    }
 }

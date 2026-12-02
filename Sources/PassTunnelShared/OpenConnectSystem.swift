@@ -28,13 +28,6 @@ public protocol OpenConnectSystem: AnyObject {
     /// Every interface as the kernel reports it now (`InterfaceState`), by name; nil when that could not be read, which
     /// is never taken for interfaces without addresses (#325: a route is known dead only from a successful reading).
     func interfaceStates() -> [String: InterfaceState]?
-    /// Whether every route lookup goes through the main table only (#325): on Linux, no routing rule but the defaults
-    /// (`local`, `main`, `default`, without selectors); nil when the rules cannot be read. Never on the Mac's side of a
-    /// question: it has no such rules. A route is removed only when this is true.
-    func routingIsPlain() -> Bool?
-    /// Bounds every following read of the kernel (`routes`, `interfaceStates`, `routingIsPlain`) by `deadline`: a read
-    /// that cannot finish before it fails (nil). nil: the reads' own limits. The Mac's reads never wait.
-    func limitReads(until deadline: Date?)
     /// Runs one program from its fixed path with its argument list, for at most `timeout` seconds.
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result
     /// Writes a session's dynamic DNS keys (and removes those `settings` leaves out), all at once.
@@ -51,11 +44,6 @@ extension OpenConnectSystem {
     public var tools: OpenConnectCommand.Tools { .macOS }
     public func tunnelInterfaces() -> Set<String> { [] }
     public func interfaceStates() -> [String: InterfaceState]? { nil }
-    public func routingIsPlain() -> Bool? {
-        if case .macOS = tools { return true }
-        return nil
-    }
-    public func limitReads(until deadline: Date?) {}
     public func routes(limit: Int) -> [KernelRoute]? { routes().flatMap { $0.count <= limit ? $0 : nil } }
     public var dnsFailure: String? { nil }
 }
@@ -110,9 +98,9 @@ public struct KernelRoute: Equatable, Sendable {
     /// prefix (`route add -net … -netmask 255.255.255.255`, which OpenVPN's server route is); a delete names the one it
     /// means. Always false on Linux.
     public var hostEntry: Bool = false
-    /// The Mac: added by hand or by a program (`RTF_STATIC`), not made by the kernel; a scoped static route is a route of
-    /// its own, not a cache entry. Linux: false.
-    public var isStatic: Bool = false
+    /// Linux: the route uses a nexthop object without its interface and gateway in the route (`RTA_NH_ID` alone): where
+    /// it leads cannot be read here, so nothing about the routes beside it can be told for sure.
+    public var opaque: Bool = false
 
     public init(
         network: IPNetwork, gateway: IPAddress? = nil, interface: String, reject: Bool = false, scoped: Bool = false, cloned: Bool = false,

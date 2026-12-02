@@ -41,8 +41,8 @@ public final class Daemon {
         /// What an openconnect session's network is set up and restored with: `LinuxOpenConnectSystem` for the
         /// session's directory; a fake in tests.
         public var openConnectSystem: ((SessionDirectory, DNSApplier) -> OpenConnectSystem)?
-        /// What the routes a session adds are observed and removed with (`SessionRoutes`, #325):
-        /// `LinuxOpenConnectSystem` without a session; a fake in tests.
+        /// What the routes a session adds are snapshotted and captured from (`SessionRoutes`, #325; read only, Linux
+        /// removes none): `LinuxOpenConnectSystem` without a session; a fake in tests.
         public var routeSystem: ((DNSApplier) -> OpenConnectSystem)?
         /// How openconnect sessions are followed (the record's interval, the set-up and reconnect deadlines).
         var openConnectTiming = OpenConnectTiming()
@@ -111,8 +111,9 @@ public final class Daemon {
         let routeSystem: () -> OpenConnectSystem = { [routeSystem = options.routeSystem] in
             routeSystem?(applier) ?? LinuxOpenConnectSystem(session: nil, dns: applier)
         }
-        let restorer = SessionRestore(
-            runRoot: options.runRoot, dns: dns, openConnect: { makeSystem($0, applier) }, hookExecutable: hook, routes: routeSystem)
+        var restorer = SessionRestore(
+            runRoot: options.runRoot, dns: dns, openConnect: { makeSystem($0, applier) }, hookExecutable: hook)
+        restorer.importsRoutes = true
         // The network lock stays: a hook of an earlier instance's openconnect may still hold it.
         let previous = PreviousInstance.cleanUp(
             runRoot: options.runRoot, keep: [
@@ -128,7 +129,7 @@ public final class Daemon {
             core: core, tools: options.tools, dns: dns, restorer: restorer, interfaces: options.interfaces,
             reportWait: options.reportWait, stopGrace: options.stopGrace,
             pending: previous.pending, retryInterval: options.dnsRetryInterval, openConnectTiming: options.openConnectTiming,
-            routeSystem: routeSystem, unconfirmed: previous.unconfirmed)
+            routeSystem: routeSystem)
     }
 
     deinit {

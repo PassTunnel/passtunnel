@@ -307,6 +307,41 @@ final class OpenConnectLinuxTests: XCTestCase {
         return route
     }
 
+    /// A payload with a broken attribute or next hop is marked malformed (the reading then fails, #325); a route through
+    /// a nexthop object without its interface and gateway is opaque.
+    func testMalformedAndOpaqueRoutes() throws {
+        let good = try XCTUnwrap(route([203, 0, 113, 0], 24, hops: [(2, [192, 168, 1, 1]), (3, [198, 51, 100, 1])]))
+        XCTAssertFalse(good.malformed)
+        // The second hop cut short inside RTA_MULTIPATH.
+        let header: [UInt8] = [2, 24, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0]
+        var body = header
+        body += attribute(1, [203, 0, 113, 0])
+        let hop1 = attribute(5, [192, 168, 1, 1])
+        var multipath = le16(UInt16(8 + hop1.count))
+        multipath += [0, 0]
+        multipath += le32(2)
+        multipath += hop1
+        multipath += le16(40)
+        multipath += [0, 0]
+        multipath += le32(3)
+        body += attribute(9, multipath)
+        XCTAssertEqual(Netlink.Route(ArraySlice(body))?.malformed, true)
+        // An attribute whose length runs past the payload.
+        var broken = header
+        broken += le16(40)
+        broken += le16(1)
+        broken += [203, 0, 113, 0]
+        XCTAssertEqual(Netlink.Route(ArraySlice(broken))?.malformed, true)
+        // RTA_NH_ID (30) alone: a nexthop object.
+        var object = header
+        object += attribute(1, [10, 9, 0, 0])
+        object += attribute(30, le32(7))
+        let parsed = try XCTUnwrap(Netlink.Route(ArraySlice(object)))
+        XCTAssertEqual(parsed.nexthopID, 7)
+        XCTAssertFalse(parsed.malformed)
+        XCTAssertEqual(KernelRoute.linux([parsed]) { _ in nil }.first?.opaque, true)
+    }
+
     func testRoutesFromRtnetlink() throws {
         let names: [Int32: String] = [1: "lo", 2: "eth0", 3: "wlan0", 30: "tun0"]
         let fe80: [UInt8] = [0xFE, 0x80] + [UInt8](repeating: 0, count: 13) + [1]

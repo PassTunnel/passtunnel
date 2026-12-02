@@ -111,12 +111,16 @@ final class ServerRouteTests: XCTestCase {
         ]
         XCTAssertEqual(
             dead(v6Table, ["en0": Self.state(["2001:db8:1::5/64"])]).map(\.place), ["2001:db8:5::11/128 2001:db8:9::1 en0"], "IPv6, dead")
-        // A static route scoped to the interface is a competitor; a scoped cache entry is not.
-        var staticScoped = Self.route("203.0.113.10/32", via: "172.30.1.1", scoped: true)
-        staticScoped.isStatic = true
-        XCTAssertEqual(dead(Self.issueTable + [staticScoped], Self.issueStates).first?.ambiguous, true)
+        // A scoped route is a competitor unless the kernel marks it a clone (the cache entry of a connection).
         XCTAssertEqual(
-            dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "172.30.1.1", scoped: true)], Self.issueStates).first?.ambiguous, false)
+            dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "172.30.1.1", scoped: true)], Self.issueStates).first?.ambiguous, true)
+        XCTAssertEqual(
+            dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "192.168.1.1", scoped: true, cloned: true)], Self.issueStates).first?
+                .ambiguous, false)
+        // Anything opaque in the table (a nexthop object), or a multipath sibling: no command.
+        var opaque = Self.route("10.9.0.0/16", "")
+        opaque.opaque = true
+        XCTAssertEqual(dead(Self.issueTable + [opaque], Self.issueStates).first?.ambiguous, true)
     }
 
     /// The one rule for every route the records, the removals and `diagnose` deal with.
@@ -380,6 +384,19 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertFalse(PTError.isLocalConnectError("Connection refused"))
     }
 
+    /// A local error is the reason of its own try only: a later try's failure at another address wins over it.
+    func testALaterRemoteFailureWinsOverAnEarlierLocalOne() {
+        let log = """
+            2026-11-30 09:41:00 UDPv4 link remote: [AF_INET]203.0.113.10:1194
+            2026-11-30 09:41:00 write UDPv4 []: Can't assign requested address (fd=5,code=49)
+            2026-11-30 09:41:05 Attempting to establish TCP connection with [AF_INET]203.0.113.11:443
+            2026-11-30 09:41:05 TCP: connect to [AF_INET]203.0.113.11:443 failed: Connection refused
+            """
+        XCTAssertEqual(VPNLog.verdict(log), VPNLog.Verdict(kind: .unreachable, reason: "Connection refused"))
+        let laterTry = Self.udpLog + "\n2026-11-30 09:41:20 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n2026-11-30 09:41:30 Server poll timeout, restarting\n"
+        XCTAssertEqual(VPNLog.verdict(laterTry), VPNLog.Verdict(kind: .unreachable, reason: "Server poll timeout"), "another try's timeout")
+    }
+
     /// Only the address whose connection failed on this computer is the one a route left behind is matched with.
     func testTheAddressThatFailedLocally() {
         XCTAssertEqual(VPNLog.locallyFailedAddresses(Self.tcpLog), ["203.0.113.10"])
@@ -451,6 +468,20 @@ final class ServerRouteTests: XCTestCase {
     }
 
     func testTheSentenceNamesTheRoute() {
+        #if os(Linux)
+        let what =
+            "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It goes through "
+            + "192.168.1.1, a router of a network this computer is no longer on, so nothing can reach the server from here. "
+        XCTAssertEqual(
+            ServerRouteLeftBehind(Self.issueRoute).sentence,
+            what + "PassTunnel does not remove routes on this computer. Restarting the computer removes it, and so does this command: " + Self.command)
+        var ambiguousRoute = Self.issueRoute
+        ambiguousRoute.ambiguous = true
+        XCTAssertEqual(
+            ServerRouteLeftBehind(ambiguousRoute, notRemoved: "x").sentence,
+            what + "PassTunnel does not remove routes on this computer. Restarting the computer removes it. "
+                + "No command names exactly this route: check it by hand with ip route before removing it.")
+        #else
         let removable = ServerRouteLeftBehind(Self.issueRoute)
         XCTAssertEqual(
             removable.sentence,
@@ -469,6 +500,7 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(
             ServerRouteLeftBehind(ambiguous, notRemoved: "x").sentence.hasSuffix(
                 "PassTunnel did not remove it (x). Restarting \(Self.theMachine) removes it."))
+        #endif
     }
 
     func testTheActivityEvents() throws {
@@ -514,8 +546,14 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertTrue(text.contains("Result: \(Self.ThisMachine) could not reach out to the server (Can't assign requested address)"), text)
         XCTAssertFalse(text.contains("did not answer"), text)
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
+        #if os(Linux)
+        XCTAssertTrue(
+            text.contains("PassTunnel does not remove routes on this computer. Restarting the computer removes it, and so does this command: \(Self.command)"),
+            text)
+        #else
         XCTAssertTrue(
             text.contains(
                 "PassTunnel did not remove it. Restarting \(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)"), text)
+        #endif
     }
 }

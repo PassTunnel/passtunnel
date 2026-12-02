@@ -20,6 +20,10 @@ final class Supervisor {
         /// Our copy of the tool's log descriptor, for `HelperCore.capLog` (nil for adopted tools).
         let logFD: Int32?
         var source: DispatchSourceProcess?
+        /// OpenVPN: the session directory's change events, until its routes are captured (`watchRoutes`).
+        var routeWatch: DirectoryWatch?
+        /// When the change event showed `routes.env`, on `SessionRoutes.bootClock`.
+        var envSeen: TimeInterval?
         var waiters: [() -> Void] = []
 
         var key: Key { Key(uid: ownerUID, profileID: profileID) }
@@ -97,7 +101,8 @@ final class Supervisor {
     // MARK: - Requests
 
     func handle(_ request: HelperRequest, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
-        let received = Date()
+        // The moment the request reached the supervisor, on the monotonic clock its deadline is measured on.
+        let received = SessionRoutes.bootClock()
         queue.async {
             switch request {
             case .startOpenVPN(let s):
@@ -245,7 +250,7 @@ final class Supervisor {
                 runDir: plan.runDir, isChild: true, sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket,
                 logFD: logCopy >= 0 ? logCopy : nil)
             track(job)
-            if observesRoutes { observeRoutes(job.key, pid: pid, attempt: 0) }
+            if observesRoutes { watchRoutes(job.key, pid: pid) }
             if plan.mgmtSocket != nil { restrictSocketWhenReady(job.key, pid: pid, attempt: 0) }
             if plan.tool == .openconnect { superviseOpenConnect(job.key, pid: pid, since: Date()) }
             log.info("started \(plan.tool.rawValue, privacy: .public) for \(profileID, privacy: .public), uid \(uid), pid \(pid)")
@@ -343,25 +348,32 @@ final class Supervisor {
 
     // MARK: - Routes a session left (#325)
 
-    /// How often, and how long after its start, a session's routes are looked for (`observeRoutes`).
-    static let routeObservationInterval: TimeInterval = 0.5
-    static let routeObservationAttempts = 240
+    /// Watches `key`'s session directory for the route-up hook's `routes.env` (a change event, on this queue) as long as
+    /// the job runs, however late the hook comes, and captures the routes the launch added once it is there
+    /// (`SessionRoutes.observe`), within `captureWindow` of the event: when the table cannot be read, again every 0.5 s
+    /// within that window. The watch ends with the capture, or with the job.
+    private func watchRoutes(_ key: Key, pid: pid_t) {
+        guard let job = jobs[key], job.pid == pid else { return }
+        jobs[key]?.routeWatch = DirectoryWatch(path: job.runDir, queue: queue) { [weak self] in self?.routesChanged(key, pid: pid) }
+    }
 
-    /// Captures the routes `key`'s OpenVPN launch added through the original gateway once its route-up hook ran
-    /// (`SessionRoutes.observe`: within `captureWindow` of the moment `routes.env` was first seen, `envSeen`), looking
-    /// every `routeObservationInterval`, at most `routeObservationAttempts` times.
-    private func observeRoutes(_ key: Key, pid: pid_t, attempt: Int, envSeen: TimeInterval? = nil) {
-        guard attempt < Self.routeObservationAttempts else { return }
-        queue.asyncAfter(deadline: .now() + Self.routeObservationInterval) { [weak self] in
-            guard let self, let job = self.jobs[key], job.pid == pid else { return }
-            guard SessionRoutes.readBefore(runDir: job.runDir) != nil else { return }  // no snapshot: nothing ever
-            let seen = envSeen ?? (SessionRoutes.hasEnv(runDir: job.runDir) ? SessionRoutes.bootClock() : nil)
-            guard let seen else { return self.observeRoutes(key, pid: pid, attempt: attempt + 1) }
-            let observation = SessionRoutes.observe(
-                runDir: job.runDir, uid: key.uid, profileID: key.profileID, runRoot: self.core.runRoot, system: MacOpenConnectSystem(),
-                launch: pid, envSeen: seen)
-            if !self.report(observation, key: key, outputFD: job.logFD) { self.observeRoutes(key, pid: pid, attempt: attempt + 1, envSeen: seen) }
-        }
+    private func routesChanged(_ key: Key, pid: pid_t) {
+        guard let job = jobs[key], job.pid == pid, job.routeWatch != nil else { return }
+        guard SessionRoutes.readBefore(runDir: job.runDir) != nil else { return stopWatchingRoutes(key) }  // no snapshot: nothing ever
+        guard SessionRoutes.hasEnv(runDir: job.runDir) else { return }
+        let seen = job.envSeen ?? SessionRoutes.bootClock()
+        jobs[key]?.envSeen = seen
+        let observation = SessionRoutes.observe(
+            runDir: job.runDir, uid: key.uid, profileID: key.profileID, runRoot: core.runRoot, system: MacOpenConnectSystem(), launch: pid,
+            envSeen: seen)
+        if report(observation, key: key, outputFD: job.logFD) { return stopWatchingRoutes(key) }
+        // The table could not be read: again shortly, while the window lasts (then the capture is empty).
+        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.routesChanged(key, pid: pid) }
+    }
+
+    private func stopWatchingRoutes(_ key: Key) {
+        jobs[key]?.routeWatch?.cancel()
+        jobs[key]?.routeWatch = nil
     }
 
     /// At a session's end, an adoption or a restart: only what the launch's capture fixed goes into the record
@@ -393,12 +405,13 @@ final class Supervisor {
     /// request's arrival (at most `HelperRequest.maxRouteRepairTimeout`: never longer than its client waits). A request
     /// whose time is up is answered without doing anything.
     private func removeSessionRoutes(
-        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: String?, reply: @escaping (HelperResponse) -> Void
+        profileID: String, uid: uid_t, received: TimeInterval, timeout: TimeInterval, acknowledged: String?,
+        reply: @escaping (HelperResponse) -> Void
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
-        let deadline = received.addingTimeInterval(min(timeout, HelperRequest.maxRouteRepairTimeout))
-        guard deadline.timeIntervalSinceNow > 0.2 else { return reply(.failure("The request waited too long.")) }
+        let deadline = received + min(timeout, HelperRequest.maxRouteRepairTimeout)
+        guard deadline - SessionRoutes.bootClock() > 0.2 else { return reply(.failure("The request waited too long.")) }
         if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
         // A profile whose session runs or starts is left alone, whatever its routes look like now.
         let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
@@ -454,6 +467,7 @@ final class Supervisor {
         queue.sync {
             var gone: [Job] = []
             for job in jobs.values {
+                job.routeWatch?.cancel()
                 kill(-job.pid, SIGKILL)
                 kill(job.pid, SIGKILL)
                 // Nothing is restored while the tool or its group (a dns-down of its script) may still run: then
@@ -509,6 +523,7 @@ final class Supervisor {
 
     private func finish(_ job: Job, status: Int32) {
         job.source?.cancel()
+        job.routeWatch?.cancel()
         jobs[job.key] = nil
         kill(-job.pid, SIGTERM)  // leftovers in the group (pppd)
         restoreDNS(runDir: job.runDir, profileID: job.profileID, uid: job.ownerUID, outputFD: job.logFD)
@@ -798,9 +813,8 @@ final class Supervisor {
                         Job(
                             profileID: id, ownerUID: uid, pid: state.pid, executable: state.executable,
                             runDir: dir.path, isChild: false, sessionDir: dir, mgmtSocket: socket, logFD: nil))
-                    // Its capture, if it is not made yet (within its window only); else what it fixed.
+                    // Adoption is import-only: what the launch's capture fixed; no capture is started here.
                     importRoutes(Key(uid: uid, profileID: id), runDir: dir.path, launch: state.pid, outputFD: nil)
-                    observeRoutes(Key(uid: uid, profileID: id), pid: state.pid, attempt: 0)
                     if Self.isOpenConnect(state.executable) {
                         superviseOpenConnect(Key(uid: uid, profileID: id), pid: state.pid, since: Date())
                     }

@@ -88,8 +88,8 @@ public struct KeptRoute: Codable, Equatable, Sendable {
         public static let notDead = "not_dead"
         /// The table holds more than one route to that destination.
         public static let ambiguous = "ambiguous"
-        /// Linux: routing rules besides the defaults (`OpenConnectSystem.routingIsPlain`), or they could not be read.
-        public static let policyRouting = "policy_routing"
+        /// Linux: PassTunnel removes no route there (it records and reports).
+        public static let notSupportedHere = "not_supported_here"
         /// The command failed, or the route was still there after it.
         public static let failed = "failed"
         /// The routing table could not be read.
@@ -173,10 +173,10 @@ public enum ServerRoutes {
     }
 
     /// The entries of `table` a route to `network` has to be told apart from: every one of that destination but the
-    /// Mac's clones and scoped cache entries (a reject, a source- or TOS-specific route, a static route scoped to an
-    /// interface counts).
+    /// Mac's cache entries, which the kernel marks as clones (`RTF_WASCLONED`, `RTF_LLINFO`). A reject, a source- or
+    /// TOS-specific route, and any route scoped to an interface that is no clone count.
     public static func competitors(of network: IPNetwork, in table: [KernelRoute]) -> [KernelRoute] {
-        table.filter { $0.network == network && !$0.cloned && !($0.scoped && !$0.isStatic) }
+        table.filter { $0.network == network && !$0.cloned }
     }
 
     /// Every route of `routes` known to lead nowhere (`isDead`) among those the records take (`SessionRoutes.candidates`),
@@ -186,7 +186,10 @@ public enum ServerRoutes {
         var out: [ServerRoute] = []
         for (route, entry) in SessionRoutes.candidates(routes, tunnels: tunnels(states)) where isDead(route, entry: entry, table: routes, states: states) {
             var report = route.serverRoute
-            report.ambiguous = competitors(of: route.network, in: routes).count > 1
+            // No command names exactly one route when anything of that destination competes or cannot be read as it is
+            // (multipath, a source or TOS selector, a nexthop object), or anything of the table is opaque.
+            let same = competitors(of: route.network, in: routes)
+            report.ambiguous = same.count > 1 || same.contains { $0.multipath || $0.sourceSpecific || $0.opaque } || routes.contains(where: \.opaque)
             out.append(report)
         }
         return out

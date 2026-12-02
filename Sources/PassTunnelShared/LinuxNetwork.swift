@@ -152,7 +152,10 @@ public enum LinuxNetwork {
             count += 1
             guard count <= limit else { return }
             if body.count < 12 { malformed = true }
-            if let route = Netlink.Route(body) { routes.append(route) }
+            if let route = Netlink.Route(body) {
+                if route.malformed { malformed = true }
+                routes.append(route)
+            }
         }
         guard read, count <= limit, !malformed, !routes.contains(where: KernelRoute.isMalformed) else { return nil }
         return KernelRoute.linux(routes) { index in

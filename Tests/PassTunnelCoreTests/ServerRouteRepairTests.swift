@@ -37,6 +37,7 @@ extension ConnectionManagerTests {
         -> (ConnectionManager, lookups: () -> [String], table: Table)
     {
         let m = makeManager(timing: timing)
+        m.removesRoutes = true  // the Mac's way, also where the tests run on Linux
         let table = Table(routes ?? [Self.leftRoute])
         m.leftBehindRoutes = { _ in table.routes }
         let lookups = LookupLog()
@@ -137,7 +138,11 @@ extension ConnectionManagerTests {
         XCTAssertTrue(failure.isLocal)
         XCTAssertEqual(failure.serverRouteLeftBehind, ServerRouteLeftBehind(Self.leftRoute, notRemoved: Self.noRecord))
         let details = try XCTUnwrap(failure.details)
+        #if os(Linux)
+        XCTAssertTrue(details.contains("PassTunnel does not remove routes on this computer."), details)
+        #else
         XCTAssertTrue(details.contains("PassTunnel did not remove it (\(Self.noRecord))"), details)
+        #endif
         XCTAssertTrue(details.contains(try XCTUnwrap(ServerRouteLeftBehind(Self.leftRoute).command)), details)
 
         let json = try XCTUnwrap(try AutomationJSON.object(failure) as? [String: Any])
@@ -187,7 +192,7 @@ extension ConnectionManagerTests {
         for (reason, text) in [
             (KeptRoute.Reason.notDead, "PassTunnel’s record has it, but whether it leads nowhere could not be established"),
             (KeptRoute.Reason.ambiguous, "more than one route leads there, so PassTunnel leaves them to you"),
-            (KeptRoute.Reason.policyRouting, "routing rules are in use, so PassTunnel leaves it to you"),
+            (KeptRoute.Reason.notSupportedHere, "PassTunnel does not remove routes on this computer"),
             (KeptRoute.Reason.failed, "removing it failed")
         ] {
             reply(removing: [], kept: [KeptRoute(route: Self.leftRoute, reason: reason)])
@@ -243,6 +248,16 @@ extension ConnectionManagerTests {
         do { try await m.connect(p.id); XCTFail("connected") } catch {}
         XCTAssertNil(m.failures[p.id]?.serverRouteLeftBehind)
         XCTAssertTrue(m.failures[p.id]?.isLocal == true)
+    }
+
+    /// Linux: nothing is asked; a route to the server is reported as one PassTunnel does not remove there.
+    func testLinuxAsksNothing() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, _) = managerWithLeftRoute()
+        m.removesRoutes = false
+        let left = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertEqual(routeRequests, [])
+        XCTAssertEqual(left, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "PassTunnel does not remove routes on this computer")])
     }
 
     /// A helper that does not answer: the route to the server is still reported, and the connect is still tried.

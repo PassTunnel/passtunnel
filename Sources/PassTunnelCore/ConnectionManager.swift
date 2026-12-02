@@ -524,6 +524,9 @@ public final class ConnectionManager: ObservableObject {
     /// Looks up a server's name for `repairServerRoutes` and `diagnose`, for at most the given seconds, only when such a
     /// route is there; replaced in tests.
     var resolveServerName: (String, TimeInterval) async -> [IPAddress] = ConnectionManager.lookUp
+    /// Whether `repairServerRoutes` asks the helper to remove routes (`removesRoutesHere`); replaced in tests, which check
+    /// the Mac's way on Linux too.
+    var removesRoutes = ConnectionManager.removesRoutesHere
     /// A monotonic clock in seconds for the budget of `repairServerRoutes`; replaced in tests.
     var routeRepairClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The macOS this runs on, for the types that need a later one than the app (`connectRefusal`); nil on
@@ -2161,12 +2164,14 @@ public final class ConnectionManager: ObservableObject {
         var removed: Set<String> = []
         var answered = false
         var omitted = false
-        let time = remaining()
-        if time >= Self.routeRepairFloor {
+        // Linux: PassTunnel records and reports routes there, and removes none: nothing is asked.
+        if removesRoutes, remaining() >= Self.routeRepairFloor {
             // The note's token the activity holds already (also from another process): acknowledged, said once.
             let noted = activity(p.id).reversed().lazy.compactMap { event -> String? in
                 if case .routesNotRecorded(let token) = event.kind { return token } else { return nil }
             }.first
+            // The time left, taken right before the request goes.
+            let time = remaining()
             let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: noted)
             if let response = try? await helper.perform(request, timeout: time), response.ok {
                 answered = true
@@ -2194,11 +2199,21 @@ public final class ConnectionManager: ObservableObject {
         guard !hosts.isEmpty else { return [] }
         let mine = await ServerHosts.matching(hosts, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName, remaining: remaining)
         return mine.map { route in
-            let reason = Self.notRemovedReason(answered: answered, kept: kept[route.identity], omitted: omitted)
+            let reason =
+                removesRoutes
+                ? Self.notRemovedReason(answered: answered, kept: kept[route.identity], omitted: omitted)
+                : Self.notRemovedReason(answered: true, kept: KeptRoute.Reason.notSupportedHere)
             record(p.id, .serverRouteLeftBehind(address: route.address, gateway: route.gateway, interface: route.interface, reason: reason))
             return ServerRouteLeftBehind(route, notRemoved: reason)
         }
     }
+
+    /// Whether the helper removes routes here (#325): the Mac's does; on Linux PassTunnel records and reports them.
+    #if os(Linux)
+    static let removesRoutesHere = false
+    #else
+    static let removesRoutesHere = true
+    #endif
 
     /// Why the helper did not remove a route, in the user's language: what it said of it (`KeptRoute.Reason`), that it
     /// has no record of it, or that it did not answer in time.
@@ -2210,7 +2225,7 @@ public final class ConnectionManager: ObservableObject {
         case nil: return String(localized: "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you")
         case KeptRoute.Reason.notDead?: return String(localized: "PassTunnel’s record has it, but whether it leads nowhere could not be established")
         case KeptRoute.Reason.ambiguous?: return String(localized: "more than one route leads there, so PassTunnel leaves them to you")
-        case KeptRoute.Reason.policyRouting?: return String(localized: "routing rules are in use, so PassTunnel leaves it to you")
+        case KeptRoute.Reason.notSupportedHere?: return String(localized: "PassTunnel does not remove routes on this computer")
         case KeptRoute.Reason.unreadable?: return String(localized: "the routing table could not be read")
         case KeptRoute.Reason.outOfTime?: return String(localized: "PassTunnel’s helper did not answer in time")
         case KeptRoute.Reason.sessionRunning?: return String(localized: "a session of its profile is running, so PassTunnel leaves it")

@@ -933,6 +933,16 @@
         }
       }
     },
+    "No command names exactly this route: check it by hand with ip route before removing it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu rotayı tam olarak adlandıran bir komut yok: kaldırmadan önce ip route ile elle denetleyin."
+          }
+        }
+      }
+    },
     "PassTunnel did not remove it%@. Restarting the Mac removes it, and so does this command in Terminal: %@" : {
       "localizations" : {
         "tr" : {
@@ -953,22 +963,22 @@
         }
       }
     },
-    "PassTunnel did not remove it%@. Restarting the computer removes it, and so does this command: %@" : {
+    "PassTunnel does not remove routes on this computer" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bu rotayı kaldırmadı%1$@. Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %2$@"
+            "value" : "PassTunnel bu bilgisayarda rota kaldırmaz"
           }
         }
       }
     },
-    "PassTunnel did not remove it%@. Restarting the computer removes it." : {
+    "PassTunnel does not remove routes on this computer." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bu rotayı kaldırmadı%@. Bilgisayarı yeniden başlatmak rotayı kaldırır."
+            "value" : "PassTunnel bu bilgisayarda rota kaldırmaz."
           }
         }
       }
@@ -989,26 +999,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Mac’i yeniden başlatmak rotayı kaldırır."
-          }
-        }
-      }
-    },
-    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it, and so does this command: %@" : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %@"
-          }
-        }
-      }
-    },
-    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it." : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Bilgisayarı yeniden başlatmak rotayı kaldırır."
           }
         }
       }
@@ -1089,6 +1079,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kodu göstermeden önce Mac parolanızı iste"
+          }
+        }
+      }
+    },
+    "Restarting the computer removes it, and so does this command: %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %@"
+          }
+        }
+      }
+    },
+    "Restarting the computer removes it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilgisayarı yeniden başlatmak rotayı kaldırır."
           }
         }
       }
@@ -2099,16 +2109,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "kaldırılması başarısız oldu"
-          }
-        }
-      }
-    },
-    "routing rules are in use, so PassTunnel leaves it to you" : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "yönlendirme kuralları kullanılıyor, bu yüzden PassTunnel onu size bırakıyor"
           }
         }
       }

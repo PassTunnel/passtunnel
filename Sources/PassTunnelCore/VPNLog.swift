@@ -535,21 +535,44 @@ public enum VPNLog {
         if let reason = toolLoadFailure(text) { return Verdict(kind: .toolUnsupported, reason: reason) }
         if isAuthFailure(text) { return Verdict(kind: .authRejected, reason: nil) }
         var network: Verdict?
-        // A connect that failed on this computer (`PTError.isLocalConnectError`) is the reason of the tries that
-        // follow it too ("Server poll timeout" after UDP writes that never left, #325).
-        var local: Verdict?
+        // A connect that failed on this computer (`PTError.isLocalConnectError`) stays the reason of its own try only:
+        // over that try's poll timeout ("Server poll timeout" after UDP writes that never left, #325), never over a
+        // later try's failure at another address.
+        var local: (verdict: Verdict, attempt: Int)?
+        var attempt = 0
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = withoutTimestamp(raw)
             if let reason = configurationProblem(line) { return Verdict(kind: .configuration, reason: reason) }
+            if isNewAttempt(line) { attempt += 1 }
             if let reason = unresolvedHost(line) {
                 network = Verdict(kind: .hostNotFound, reason: reason)
+                local = nil
             } else if let reason = noAnswer(line) {
-                network = Verdict(kind: .unreachable, reason: reason)
-                if PTError.isLocalConnectError(reason) { local = network }
+                let verdict = Verdict(kind: .unreachable, reason: reason)
+                if PTError.isLocalConnectError(reason) {
+                    local = (verdict, attempt)
+                    network = verdict
+                } else if let kept = local, kept.attempt == attempt, isTimeout(reason) {
+                    network = kept.verdict
+                } else {
+                    local = nil
+                    network = verdict
+                }
             }
         }
-        if network?.kind == .unreachable, let local { network = local }
         return credentialsSent(text) ? nil : network
+    }
+
+    /// A line that starts a new try at a server: OpenVPN's "UDPv4 link remote:", "Attempting to establish TCP
+    /// connection with", openfortivpn's failed "ERROR: … connect:".
+    static func isNewAttempt(_ line: String) -> Bool {
+        (line.hasPrefix("UDP") && line.contains("link remote: ")) || line.hasPrefix("Attempting to establish TCP connection")
+            || (line.hasPrefix("ERROR:") && line.contains(" connect: "))
+    }
+
+    /// A reason that says only that nothing came back in time.
+    static func isTimeout(_ reason: String) -> Bool {
+        reason == "Server poll timeout" || reason.hasPrefix("TLS key negotiation failed")
     }
 
     /// The tool tried to reach the server (whether or not it answered): what tells a server that is not

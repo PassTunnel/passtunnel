@@ -57,9 +57,6 @@ final class FakeLinuxSystem: OpenConnectSystem, @unchecked Sendable {
         set { lock.lock(); _states = newValue; lock.unlock() }
     }
     func interfaceStates() -> [String: InterfaceState]? { states }
-    /// What `routingIsPlain` reports.
-    var plainRouting: Bool? = true
-    func routingIsPlain() -> Bool? { plainRouting }
 
     func setDNS(_ settings: OpenConnectDNSSettings) -> Bool { append("dns set " + settings.service); return true }
     func hasDNS(_ settings: OpenConnectDNSSettings) -> Bool { true }

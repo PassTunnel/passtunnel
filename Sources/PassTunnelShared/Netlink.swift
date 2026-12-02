@@ -68,6 +68,11 @@ public enum Netlink {
         public var flags: UInt32 = 0
         /// `rtm_tos`: a route for one type of service only (0: for all traffic).
         public var tos: UInt8 = 0
+        /// `RTA_NH_ID`: the route uses a nexthop object (`ip nexthop`), whose interface and gateway are not in the route
+        /// unless the kernel adds them.
+        public var nexthopID: UInt32?
+        /// An attribute or a next hop of the payload was not whole: the route cannot be read as it is.
+        public var malformed = false
 
         /// Output interfaces (RTA_OIF, or each next hop of RTA_MULTIPATH).
         public var interfaces: [Int32] { nextHops.map(\.interface) }
@@ -223,6 +228,18 @@ public enum Netlink {
         return out
     }
 
+    /// Whether the attributes from `start` to the end of `body` are whole: every length valid and nothing left over but
+    /// padding. A payload with a broken attribute is no reading (#325).
+    public static func attributesAreWhole(_ body: ArraySlice<UInt8>, from start: Int) -> Bool {
+        var offset = start
+        while offset + 4 <= body.endIndex {
+            let length = Int(u16(body, offset))
+            guard length >= 4, offset + length <= body.endIndex else { return false }
+            offset += align(length)
+        }
+        return offset >= body.endIndex
+    }
+
     public static func align(_ n: Int) -> Int { (n + 3) & ~3 }
 
     public static func u16<C: RandomAccessCollection>(_ b: C, _ i: Int) -> UInt16 where C.Element == UInt8, C.Index == Int {
@@ -280,11 +297,15 @@ extension Netlink.Route {
         var oif: Int32?
         var gateway: [UInt8] = []
         var multipath: [NextHop] = []
+        malformed = !Netlink.attributesAreWhole(body, from: s + 12)
         for (attribute, value) in Netlink.attributes(body, from: s + 12) {
             switch attribute {
             case 1: destination = Array(value)  // RTA_DST
             case 2: source = Array(value)  // RTA_SRC
-            case 4: if let i = Netlink.u32(value) { oif = Int32(bitPattern: i) }  // RTA_OIF
+            case 4:  // RTA_OIF
+                if let i = Netlink.u32(value), value.count == 4 { oif = Int32(bitPattern: i) } else { malformed = true }
+            case 30:  // RTA_NH_ID
+                if let i = Netlink.u32(value), value.count == 4 { nexthopID = i } else { malformed = true }
             case 5: gateway = Array(value)  // RTA_GATEWAY
             case 6: priority = Netlink.u32(value) ?? 0  // RTA_PRIORITY
             case 15: if let t = Netlink.u32(value) { table = t }  // RTA_TABLE
@@ -293,15 +314,20 @@ extension Netlink.Route {
                 var offset = value.startIndex
                 while offset + 8 <= value.endIndex {
                     let length = Int(Netlink.u16(value, offset))
-                    guard length >= 8, offset + length <= value.endIndex else { break }
+                    guard length >= 8, offset + length <= value.endIndex else {
+                        malformed = true
+                        break
+                    }
                     var hop = NextHop(interface: Int32(bitPattern: Netlink.u32(value, offset + 4)))
                     hop.flags = value[offset + 2]
+                    if !Netlink.attributesAreWhole(value[..<(offset + length)], from: offset + 8) { malformed = true }
                     for (inner, data) in Netlink.attributes(value[..<(offset + length)], from: offset + 8) where inner == 5 {
                         hop.gateway = Array(data)
                     }
                     multipath.append(hop)
                     offset += Netlink.align(length)
                 }
+                if offset < value.endIndex { malformed = true }
             default: break
             }
         }
@@ -481,6 +507,7 @@ extension KernelRoute {
                     network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
                     sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty || route.tos != 0)
                 entry.multipath = hops.count > 1
+                entry.opaque = route.nexthopID != nil && route.nextHops.isEmpty
                 entry.onLink = route.flags & 4 != 0 || hop.flags & 4 != 0
                 entry.metric = route.priority
                 out.append((route.priority, entry))

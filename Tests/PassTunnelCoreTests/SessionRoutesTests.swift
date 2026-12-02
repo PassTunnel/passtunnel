@@ -92,8 +92,8 @@ final class SessionRoutesTests: XCTestCase {
         system.table.append(KernelRoute(network: IPNetwork("172.30.1.0/24")!, interface: "en0"))
     }
 
-    func repair(deadline: Date = Date().addingTimeInterval(4)) -> HelperCore.RepairOutcome {
-        core.repairRecordedRoutes(uid: me, first: "acme", system: system, deadline: deadline)
+    func repair(in seconds: TimeInterval = 4) -> HelperCore.RepairOutcome {
+        core.repairRecordedRoutes(uid: me, first: "acme", system: system, deadline: SessionRoutes.bootClock() + seconds)
     }
 
     // MARK: what OpenVPN declares
@@ -363,19 +363,31 @@ final class SessionRoutesTests: XCTestCase {
         }
     }
 
-    /// Linux with routing rules besides the defaults: nothing is removed, whatever the main table says.
-    func testPolicyRoutingIsLeftAlone() throws {
-        system.tools = .linux(ip: "/usr/sbin/ip")
-        system.plainRouting = false
+    /// Linux: the records are only reported, every route kept for one reason; nothing is read or removed.
+    func testLinuxReportsOnly() throws {
         try SessionRoutes.setLedger([Self.excluded], runRoot: runRoot, uid: me, profileID: "acme")
-        system.table.append(Self.kernel(Self.excluded))
+        try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "beta")
+        let outcome = core.reportRecordedRoutes(uid: me)
+        XCTAssertEqual(outcome.removed.count, 0)
+        XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.notSupportedHere, KeptRoute.Reason.notSupportedHere])
+        XCTAssertEqual(system.log, [])
+        XCTAssertEqual(ledger, [Self.excluded])
+    }
+
+    /// The final preflight reads the table last: a route to the old gateway's network that comes back while the
+    /// interfaces are read for the last time keeps the route.
+    func testTheTableIsTheLastThingReadBeforeTheDelete() throws {
+        try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "acme")
+        system.table.append(Self.kernel(Self.server))
         moveElsewhere()
-        XCTAssertEqual(repair().kept.map(\.reason), [KeptRoute.Reason.policyRouting])
-        system.plainRouting = nil
-        XCTAssertEqual(repair().kept.map(\.reason), [KeptRoute.Reason.policyRouting], "rules that cannot be read")
-        system.plainRouting = true
-        XCTAssertEqual(repair().removed.map(\.route), [Self.excluded])
-        XCTAssertEqual(system.log, ["/usr/sbin/ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev en0"])
+        let fake = system!
+        var reads = 0
+        fake.statesHook = {
+            reads += 1
+            if reads == 2 { fake.table.append(KernelRoute(network: IPNetwork("192.168.1.0/24")!, interface: "en0")) }
+        }
+        XCTAssertEqual(repair().kept.map(\.reason), [KeptRoute.Reason.notDead])
+        XCTAssertEqual(fake.log, [])
     }
 
     /// One deadline for everything: once it is over, the rest is kept for later.
@@ -383,7 +395,7 @@ final class SessionRoutesTests: XCTestCase {
         try SessionRoutes.setLedger([Self.excluded, Self.server], runRoot: runRoot, uid: me, profileID: "acme")
         system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server)]
         moveElsewhere()
-        let outcome = repair(deadline: Date().addingTimeInterval(-1))
+        let outcome = repair(in: -1)
         XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.outOfTime, KeptRoute.Reason.outOfTime])
         XCTAssertEqual(system.log, [])
     }
@@ -394,7 +406,7 @@ final class SessionRoutesTests: XCTestCase {
         try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "beta")
         system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server)]
         moveElsewhere()
-        let outcome = core.repairRecordedRoutes(uid: me, first: "acme", running: ["Beta"], system: system, deadline: Date().addingTimeInterval(4))
+        let outcome = core.repairRecordedRoutes(uid: me, first: "acme", running: ["Beta"], system: system, deadline: SessionRoutes.bootClock() + 4)
         XCTAssertEqual(outcome.removed.map(\.route), [Self.excluded])
         XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.server])
@@ -472,7 +484,7 @@ final class SessionRoutesTests: XCTestCase {
         try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "acme")
         try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "beta")
         system.table.append(Self.kernel(Self.server))
-        let working = core.repairRecordedRoutes(uid: me, first: "acme", running: ["beta"], system: system, deadline: Date().addingTimeInterval(4))
+        let working = core.repairRecordedRoutes(uid: me, first: "acme", running: ["beta"], system: system, deadline: SessionRoutes.bootClock() + 4)
         XCTAssertEqual(working.removed.count, 0)
         XCTAssertEqual(working.kept.map(\.reason), [KeptRoute.Reason.notDead, KeptRoute.Reason.sessionRunning])
         XCTAssertEqual(system.log, [])
@@ -501,8 +513,23 @@ final class SessionRoutesTests: XCTestCase {
             reads += 1
             if reads == 2 { fake.table.append(KernelRoute(network: IPNetwork("203.0.113.10/32")!, interface: "lo0", reject: true)) }
         }
-        XCTAssertEqual(repair().kept.map(\.reason), [KeptRoute.Reason.ambiguous])
+        XCTAssertEqual(repair().kept.map(\.reason), [KeptRoute.Reason.notDead], "the final reading disagrees")
     }
+
+    #if os(macOS)
+    /// The helper learns of `routes.env` from the session directory's change event, however late the hook comes; the
+    /// watch ends when cancelled.
+    func testTheDirectoryWatch() throws {
+        let queue = DispatchQueue(label: "watch-test")
+        let changed = expectation(description: "changed")
+        changed.assertForOverFulfill = false
+        let watch = try XCTUnwrap(DirectoryWatch(path: runDir, queue: queue) { changed.fulfill() })
+        try HelperCore.writeNewFile(runDir + "/" + SessionRoutes.envName, Data("route_net_gateway=192.168.1.1\n".utf8), mode: 0o600)
+        wait(for: [changed], timeout: 2)
+        watch.cancel()
+        XCTAssertNil(DirectoryWatch(path: runDir + "/missing", queue: queue) {})
+    }
+    #endif
 
     /// The exact removal: a clone or a scoped cache entry is no competitor, a static scoped route is; a command that
     /// exits 0 with the route still there, or a table that cannot be read after it, keeps the record.
@@ -511,9 +538,7 @@ final class SessionRoutesTests: XCTestCase {
         moveElsewhere()
         var clone = Self.kernel(Self.server)
         clone.cloned = true
-        var scopedCache = Self.kernel(Self.server)
-        scopedCache.scoped = true
-        system.table += [Self.kernel(Self.server), clone, scopedCache]
+        system.table += [Self.kernel(Self.server), clone]
         system.failing = { _ in .init(status: 0) }  // "succeeds", does nothing
         XCTAssertEqual(repair().kept.map(\.detail), ["still there"])
         system.failing = { _ in nil }
@@ -522,12 +547,24 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(ledger, [Self.server], "kept for a later try")
         system.after = {}
         system.routesReadable = true
-        var staticScoped = Self.kernel(Self.route("203.0.113.10/32", "172.30.1.1"))
-        staticScoped.scoped = true
-        staticScoped.isStatic = true
+        // A scoped entry that is no clone (no positive cache evidence) is a competitor.
+        var scoped = Self.kernel(Self.route("203.0.113.10/32", "172.30.1.1"))
+        scoped.scoped = true
         system.table.append(Self.kernel(Self.server))
-        system.table.append(staticScoped)
+        system.table.append(scoped)
         XCTAssertEqual(repair().kept.map(\.reason), [KeptRoute.Reason.ambiguous])
+    }
+
+    /// Two writers of one capture (the Linux hook and the daemon, or two threads) never share a temporary file: the
+    /// first published wins, and both read the winner back.
+    func testTwoWritersPublishOneCapture() throws {
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir))
+        XCTAssertTrue(try SessionRoutes.publish("10.1.0.0/16 192.168.1.1 en0\nend\n", directory: runDir, name: SessionRoutes.addedName))
+        XCTAssertFalse(try SessionRoutes.publish("end\n", directory: runDir, name: SessionRoutes.addedName))
+        XCTAssertEqual(SessionRoutes.imported(runDir: runDir), .captured([Self.excluded]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: runDir).filter { $0.hasSuffix(".new") }, [], "no temporary file left")
+        try startSession(snapshot: false)
+        XCTAssertEqual(observe(), .recorded([Self.excluded], notRecorded: []), "the published winner, not this capture")
     }
 
     // MARK: the ledgers

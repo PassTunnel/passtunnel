@@ -589,17 +589,13 @@ final class PreviousInstanceTests: DaemonTestCase {
         try record("unverifiable", pid: other, executable: exe, identity: "")
 
         let stopped = PreviousInstance.cleanUp(runRoot: runRoot, keep: ["daemon.sock"], grace: 3)
-        let unverifiable = try XCTUnwrap(PreviousInstance.readState(runRoot + "/\(me)/unverifiable/state"))
-        XCTAssertEqual(stopped.signalled, [pid])
-        // Its tool may still run (#325): its session stays as it is, protected.
-        XCTAssertEqual(stopped.unconfirmed, [SessionPolicy.Key(uid: me, profileID: "unverifiable"): unverifiable])
+        XCTAssertEqual(stopped, .init(signalled: [pid]))
         var status: Int32 = 0
         XCTAssertEqual(waitpid(pid, &status, 0), pid)
         XCTAssertEqual(status & 0x7F, SIGTERM, "stopped with SIGTERM")
         XCTAssertEqual(kill(other, 0), 0)
         XCTAssertEqual(PreviousInstance.processState(other).map { "RS".contains($0) }, true, "not signalled")
-        XCTAssertEqual(PreviousInstance.entries(runRoot).sorted(), ["\(me)", "daemon.sock"])
-        XCTAssertEqual(PreviousInstance.entries(runRoot + "/\(me)"), ["unverifiable"])
+        XCTAssertEqual(PreviousInstance.entries(runRoot), ["daemon.sock"])
     }
 
     func testIdentify() throws {
@@ -664,8 +660,8 @@ final class PreviousInstanceTests: DaemonTestCase {
     }
 
     /// Without pidfds nothing is signalled at all, not even a verified process: by number the signal
-    /// could reach another process that took the pid over. The tool is left running, and so is its session
-    /// directory, protected until the daemon sees the tool gone (#325).
+    /// could reach another process that took the pid over. The DNS is still reverted and the run root
+    /// cleaned up; the tool is left running.
     func testNoPidfdsNoSignals() throws {
         let pid = try sleeper()
         let exe = try XCTUnwrap(PreviousInstance.executable(of: pid))
@@ -675,42 +671,24 @@ final class PreviousInstanceTests: DaemonTestCase {
         let state = try XCTUnwrap(PreviousInstance.readState(runRoot + "/\(me)/acme/state"))
         XCTAssertEqual(PreviousInstance.identify(state), .same)
         XCTAssertFalse(PreviousInstance.deliver(SIGKILL, to: state, pidfds: none))
-        let outcome = PreviousInstance.cleanUp(runRoot: runRoot, keep: [], grace: 0.5, pidfds: none)
-        XCTAssertEqual(outcome.signalled, [])
-        // Not positively gone: its session is left as it is and protected as running (#325).
-        XCTAssertEqual(outcome.unconfirmed, [SessionPolicy.Key(uid: me, profileID: "acme"): state])
+        XCTAssertEqual(PreviousInstance.cleanUp(runRoot: runRoot, keep: [], grace: 0.5, pidfds: none), .init())
         XCTAssertEqual(PreviousInstance.processState(pid).map { "RS".contains($0) }, true, "left running")
-        XCTAssertEqual(PreviousInstance.entries(runRoot + "/\(me)"), ["acme"])
+        XCTAssertEqual(PreviousInstance.entries(runRoot), [])
     }
 
-    /// A tool of an earlier instance that is not positively gone keeps its profile protected: the routes' repair
-    /// leaves its record alone and a start of it is refused, until the daemon sees it gone; then both go on.
-    func testAnUnconfirmedToolKeepsItsProfileProtected() throws {
-        let pid = try sleeper()
-        let exe = try XCTUnwrap(PreviousInstance.executable(of: pid))
-        try record("acme", pid: pid, executable: exe, identity: "")  // unverifiable: not stopped
-        let route = SessionRoutes.Route(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("198.51.100.1")!, interface: "eth0")
-        try SessionRoutes.setLedger([route], runRoot: runRoot, uid: me, profileID: "acme")
-        let system = FakeLinuxSystem()
-        system.table = [
-            KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("172.30.1.1"), interface: "eth0"),
-            KernelRoute(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
-        ]
-        system.states = ["eth0": InterfaceState(up: true, networks: [IPNetwork(address: IPAddress("172.30.1.5")!, prefixLength: 24)!])]
-        let daemon = try makeDaemon { options in
-            options.routeSystem = { _ in system }
-            options.dnsRetryInterval = 0.2
-        }
-        XCTAssertTrue(exists(runRoot + "/\(me)/acme/state"), "its session is left as it is")
-        let kept = try response(daemon.socketPath, .removeSessionRoutes(profileID: "beta", timeout: 3))
-        XCTAssertEqual(kept.keptRoutes?.map(\.reason), [KeptRoute.Reason.sessionRunning])
-        XCTAssertFalse(try response(daemon.socketPath, .startOpenVPN(start())).ok, "its directory may not be replaced")
-        kill(pid, SIGKILL)
-        var status: Int32 = 0
-        waitpid(pid, &status, 0)
-        XCTAssertTrue(eventually { !self.exists(self.runRoot + "/\(self.me)/acme") }, "cleaned up once gone")
-        let removed = try response(daemon.socketPath, .removeSessionRoutes(profileID: "beta", timeout: 3))
-        XCTAssertEqual(removed.removedRoutes?.count, 1)
+    /// A start right after a daemon's start is not disturbed by anything of the earlier instance's recovery: no later
+    /// clean-up reaches the new session's directory, DNS or management socket (#325's recovery equals dev's).
+    func testAStartRightAfterARestartIsNotDisturbed() throws {
+        try record("acme", pid: 999999, executable: "/bin/sleep", identity: "")
+        let daemon = try makeDaemon { options in options.dnsRetryInterval = 0.2 }
+        let started = try response(daemon.socketPath, .startOpenVPN(start()))
+        XCTAssertTrue(started.ok, started.error ?? "")
+        let state = runRoot + "/\(me)/acme/state"
+        XCTAssertTrue(exists(state))
+        usleep(800_000)  // several retry rounds
+        XCTAssertTrue(exists(state), "the new session's directory stays")
+        XCTAssertEqual(try response(daemon.socketPath, .status).running?.keys.sorted(), ["acme"])
+        XCTAssertTrue(try response(daemon.socketPath, .stop(profileID: "acme")).ok)
     }
 
     /// The records survive a daemon's start, whatever else of the run root goes.

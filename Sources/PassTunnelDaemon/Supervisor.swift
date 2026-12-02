@@ -64,14 +64,9 @@ final class Supervisor {
     /// Ended sessions not restored yet (an openconnect network or DNS whose revert failed kept its record):
     /// their directories stay, with the records only, and are tried again every `retryInterval`.
     private var pending: [Key: SessionDirectory] = [:]
-    /// Sessions of an earlier instance whose tool is not positively gone (`PreviousInstance.Outcome.unconfirmed`):
-    /// protected as running for the routes' repair, their directories left, until it is seen gone (`retryRestores`).
-    private var unconfirmed: [Key: PreviousInstance.State] = [:]
-    /// Whether a recorded process is gone for sure; replaced in tests.
-    private let isGone: (PreviousInstance.State) -> Bool
     private var logTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
-    /// The system the routes sessions left are observed and removed on (`LinuxOpenConnectSystem` without a session).
+    /// The system the table is snapshotted from before an OpenVPN start (`SessionRoutes`; read only: Linux removes no route).
     private let routeSystem: () -> OpenConnectSystem
 
     private var sessions: [SessionPolicy.Session] {
@@ -85,12 +80,9 @@ final class Supervisor {
         core: HelperCore, tools: ToolResolving, dns: DNSApplier, restorer: SessionRestore? = nil,
         interfaces: InterfaceSystem = InterfaceSystem(), reportWait: TimeInterval = 10, stopGrace: TimeInterval = 5,
         pending: [Key] = [], retryInterval: TimeInterval = 15, openConnectTiming: OpenConnectTiming = OpenConnectTiming(),
-        routeSystem: (() -> OpenConnectSystem)? = nil, unconfirmed: [Key: PreviousInstance.State] = [:],
-        isGone: @escaping (PreviousInstance.State) -> Bool = { PreviousInstance.identify($0) == .gone }
+        routeSystem: (() -> OpenConnectSystem)? = nil
     ) {
         self.core = core
-        self.unconfirmed = unconfirmed
-        self.isGone = isGone
         self.routeSystem = routeSystem ?? { LinuxOpenConnectSystem(session: nil, dns: dns) }
         self.tools = tools
         self.dns = dns
@@ -150,19 +142,6 @@ final class Supervisor {
     /// Every ended session not restored yet, and what the file backend's state says is left to do
     /// (`DNSApplier.recover`).
     private func retryRestores() {
-        for (key, state) in unconfirmed where isGone(state) {
-            unconfirmed[key] = nil
-            DaemonLog.info("pid \(state.pid) of \(key.profileID) of uid \(key.uid) is gone; its session is cleaned up")
-            if let session = try? core.openRunDir(profileID: key.profileID, uid: key.uid) {
-                if restorer.restore(session, key: key, context: "left by an earlier instance") {
-                    core.removeRunDir(profileID: key.profileID, uid: key.uid)
-                } else {
-                    pending[key] = session
-                }
-            } else {
-                HelperCore.removeEntry(PT.sessionDir(uid: key.uid, profileID: key.profileID, runRoot: core.runRoot))
-            }
-        }
         for key in pending.keys where jobs[key] == nil { retryRestore(key) }
         if let message = dns.recover() { DaemonLog.info(message) }
     }
@@ -177,7 +156,6 @@ final class Supervisor {
     // MARK: - Requests
 
     func handle(_ request: HelperRequest, uid: uid_t, reply: @escaping (HelperResponse) -> Void) {
-        let received = Date()
         queue.async {
             switch request {
             case .startOpenVPN(let s):
@@ -210,8 +188,8 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
-            case .removeSessionRoutes(let id, let timeout, let acknowledged):
-                self.removeSessionRoutes(profileID: id, uid: uid, received: received, timeout: timeout, acknowledged: acknowledged, reply: reply)
+            case .removeSessionRoutes(let id, _, let acknowledged):
+                self.reportSessionRoutes(profileID: id, uid: uid, acknowledged: acknowledged, reply: reply)
             case .status:
                 reply(
                     .success(
@@ -243,8 +221,8 @@ final class Supervisor {
 
     /// Checks the session limits and the tool, has `prepare` write the session's files (given the
     /// checked tool and a copy of the core to adjust), then spawns the tool and supervises it. `observesRoutes`
-    /// (OpenVPN): the routes it adds through the original gateway are recorded (`SessionRoutes`), from a snapshot taken
-    /// right before the spawn.
+    /// (OpenVPN): the table is snapshotted right before the spawn, for the hook's capture of the routes it adds
+    /// (`SessionRoutes`).
     private func start(
         profileID: String, uid: uid_t, tool spec: ToolSpec, output: Output = .log, observesRoutes: Bool = false,
         prepare: (ResolvedTool, inout HelperCore) throws -> HelperCore.LaunchPlan
@@ -254,11 +232,6 @@ final class Supervisor {
             try SessionPolicy.checkStart(profileID: profileID, uid: uid, sessions: sessions)
         } catch {
             return .failure(String(describing: error))
-        }
-        // A tool an earlier instance left may still run in that directory.
-        if let state = unconfirmed[Key(uid: uid, profileID: profileID)], !isGone(state) {
-            DaemonLog.info("start of \(profileID) for uid \(uid) refused: pid \(state.pid) of an earlier instance may still run it")
-            return .failure("The last \(profileID) session of an earlier passtunneld may still run. Try again shortly.")
         }
         // A new session would replace the directory that still holds the last one's records.
         guard retryRestore(Key(uid: uid, profileID: profileID)) else {
@@ -328,7 +301,6 @@ final class Supervisor {
             watch(job.key, pid: pid)
             if plan.mgmtSocket != nil { restrictSocketWhenReady(job.key, pid: pid, attempt: 0) }
             if plan.tool == .openconnect { superviseOpenConnect(job.key, pid: pid, since: Date()) }
-            if observesRoutes { observeRoutes(job.key, pid: pid, attempt: 0) }
             DaemonLog.info("started \(spec.name) \(tool.version) for \(profileID), uid \(uid), pid \(pid)")
             return .started(pid: pid, mgmtSocket: plan.mgmtSocket, remoteQuery: plan.queriesRemote)
         } catch {
@@ -364,64 +336,27 @@ final class Supervisor {
 
     // MARK: - Routes a session left (#325)
 
-    static let routeObservationInterval: TimeInterval = 0.5
-    static let routeObservationAttempts = 240
-
-    /// Captures the routes `key`'s OpenVPN launch added once its route-up hook ran, when the hook could not
-    /// (`SessionRoutes.observe`, within `captureWindow` of the moment `routes.env` was first seen), as the Mac's helper does.
-    private func observeRoutes(_ key: Key, pid: pid_t, attempt: Int, envSeen: TimeInterval? = nil) {
-        guard attempt < Self.routeObservationAttempts else { return }
-        queue.asyncAfter(deadline: .now() + Self.routeObservationInterval) { [weak self] in
-            guard let self, let job = self.jobs[key], job.pid == pid else { return }
-            let runDir = job.sessionDir.path
-            guard SessionRoutes.readBefore(runDir: runDir) != nil else { return }
-            let seen = envSeen ?? (SessionRoutes.hasEnv(runDir: runDir) ? SessionRoutes.bootClock() : nil)
-            guard let seen else { return self.observeRoutes(key, pid: pid, attempt: attempt + 1) }
-            let observation = SessionRoutes.observe(
-                runDir: runDir, uid: job.ownerUID, profileID: job.profileID, runRoot: self.core.runRoot, system: self.routeSystem(),
-                launch: pid, envSeen: seen)
-            if !self.report(observation, job: job) { self.observeRoutes(key, pid: pid, attempt: attempt + 1, envSeen: seen) }
-        }
-    }
-
-    /// At a session's end: only what the launch's capture fixed goes into the record (`SessionRoutes.importCaptured`).
+    /// At a session's end: the launch's capture, which the hook made (`SessionRoutes.capture`), goes into the user's
+    /// record (`SessionRoutes.importCaptured`); nothing is captured or removed here.
     private func importRoutes(_ job: Job) {
-        report(
-            SessionRoutes.importCaptured(
-                runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, launch: job.pid),
-            job: job)
-    }
-
-    /// Says what was recorded; false while there is nothing to tell yet.
-    @discardableResult
-    private func report(_ observation: SessionRoutes.Observation, job: Job) -> Bool {
-        guard case .recorded(let routes, let refused) = observation else { return observation == .impossible }
+        let observation = SessionRoutes.importCaptured(
+            runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, launch: job.pid)
+        guard case .recorded(let routes, let refused) = observation else { return }
         for route in routes { DaemonLog.info("recorded \(route.description), added by \(job.profileID) of uid \(job.ownerUID)") }
         if !refused.isEmpty {
             DaemonLog.info("\(refused.count) routes of \(job.profileID) of uid \(job.ownerUID) not recorded: the records are full")
-            note(job, "\(refused.count) routes this session added are not recorded (the records are full), so they are never removed automatically")
+            note(job, "\(refused.count) routes this session added are not recorded (the records are full)")
         }
-        return true
     }
 
-    /// Before a try of `profileID`: removes the routes of `uid`'s records that lead nowhere now
-    /// (`HelperCore.repairRecordedRoutes`), on this queue, all within `timeout` of the request's arrival (at most
-    /// `HelperRequest.maxRouteRepairTimeout`); a request whose time is up is answered without doing anything.
-    private func removeSessionRoutes(
-        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: String?, reply: @escaping (HelperResponse) -> Void
-    ) {
+    /// `remove_session_routes` on Linux: nothing is removed here (#325: PassTunnel records and reports on Linux); every
+    /// route of the caller's records is answered as kept (`notSupportedHere`). The client does not ask on Linux; this
+    /// answers an older or another client.
+    private func reportSessionRoutes(profileID: String, uid: uid_t, acknowledged: String?, reply: @escaping (HelperResponse) -> Void) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
-        let deadline = received.addingTimeInterval(min(timeout, HelperRequest.maxRouteRepairTimeout))
-        guard deadline.timeIntervalSinceNow > 0.2 else { return reply(.failure("The request waited too long.")) }
         if let acknowledged { SessionRoutes.acknowledgeNotRecorded(acknowledged, runRoot: core.runRoot, uid: uid) }
-        // A profile whose session runs or starts is left alone, whatever its routes look like now.
-        let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID) + unconfirmed.keys.filter { $0.uid == uid }.map(\.profileID))
-        let outcome = core.repairRecordedRoutes(uid: uid, first: profileID, running: running, system: routeSystem(), deadline: deadline)
-        for (profile, route) in outcome.removed { DaemonLog.info("removed \(route.description), added by \(profile) of uid \(uid): it led nowhere") }
-        if outcome.recordFailed { DaemonLog.info("a route record of uid \(uid) could not be rewritten; the old one stays") }
-        let response = HelperCore.repairResponse(outcome, notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid))
-        reply(response)
+        reply(HelperCore.repairResponse(core.reportRecordedRoutes(uid: uid), notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid)))
     }
 
     /// SIGTERM now, SIGKILL to the whole process group after the grace period. The child is reaped

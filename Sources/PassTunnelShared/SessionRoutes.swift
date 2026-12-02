@@ -179,12 +179,12 @@ public enum SessionRoutes {
     /// The last line of `routes.before` and `routes.added`: a file without it was not written whole.
     static let endLine = "end"
 
-    /// Publishes `text` as `directory/name` only once it is written whole: into `.<name>.new` (a new file, never
-    /// followed), synced, then linked to its name, which fails when the name exists (written once), and the temporary
-    /// name removed. False when the name existed already.
+    /// Publishes `text` as `directory/name` only once it is written whole: into a temporary name of this writer's own
+    /// (`.<name>.<pid>.<random>.new`, a new file, never followed), synced, then linked to its name, which fails when the
+    /// name exists (written once), and the temporary name removed. Two writers (the Linux hook and the daemon, two
+    /// threads) never share a temporary file. False when the name existed already: the caller reads the winner back.
     static func publish(_ text: String, directory: String, name: String) throws -> Bool {
-        let temporary = directory + "/." + name + ".new"
-        if unlink(temporary) != 0, errno != ENOENT { throw HelperCore.Failure.system("remove \(temporary)", errno) }
+        let temporary = directory + "/." + name + ".\(getpid()).\(String(UInt64.random(in: 0...UInt64.max), radix: 16)).new"
         defer { unlink(temporary) }
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw HelperCore.Failure.system("create \(temporary)", errno) }
@@ -369,9 +369,11 @@ public enum SessionRoutes {
     /// The capture step, the only one that ever creates `routes.added` (see the type): once `routes.env` is there, the
     /// routes OpenVPN declared, through a default gateway of the snapshot, to whose destination the snapshot had no route
     /// through that gateway and interface, and that the table (`routes`, with `states` for the tunnels) holds, written
-    /// to `routes.added` (`publish`: whole, once). The table must be read within `captureWindow` of the moment
-    /// `routes.env` was first seen (`envSeen`, on `clock`, boot-relative) and, by the file's own time, of the hook
-    /// (a negative age, a clock that moved back, counts as too late): else the capture is empty. What `routes.added`
+    /// to `routes.added` (`publish`: whole, once). The table must be read within `captureWindow` of `envSeen`, the
+    /// moment, on `clock` (boot-relative), the hook wrote `routes.env` as root knows it: the Linux hook itself, right
+    /// after writing it; on the Mac the helper, from the session directory's change event (`HelperCore`'s watch), not a
+    /// later look; and, by the file's own time, of the hook (a negative age counts as too late): else the capture is
+    /// empty. What `routes.added`
     /// holds when it is there already. `launch`: the tool's pid, which a snapshot that names one must name. Only ever
     /// writes evidence: nothing is removed here.
     public static func capture(
@@ -400,9 +402,9 @@ public enum SessionRoutes {
             }
         }
         let text = added.map { $0.description + "\n" }.joined() + endLine + "\n"
-        // Captured meanwhile by the other side (the Linux hook, or the daemon): that one counts.
-        guard (try? publish(text, directory: runDir, name: addedName)) == true else { return imported(runDir: runDir) ?? .impossible }
-        return .captured(added)
+        _ = try? publish(text, directory: runDir, name: addedName)
+        // What is published counts, this capture's or one another writer published first.
+        return imported(runDir: runDir) ?? .impossible
     }
 
     /// The import step: what an earlier capture fixed in `routes.added`, never a new capture; nil when there is none

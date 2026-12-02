@@ -84,7 +84,15 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
         #elseif os(Linux)
         let deadline = Date().addingTimeInterval(timeout)
         guard let routes = LinuxNetwork.kernelRoutes(deadline: deadline) else { return nil }
-        return ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates(deadline: deadline))
+        let found = ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates(deadline: deadline))
+        // Routing rules besides the defaults (or rules that cannot be read): which table a packet takes cannot be told,
+        // so no command names exactly the route.
+        guard !found.isEmpty, LinuxNetwork.readRules(deadline: deadline).map(LinuxNetwork.rulesArePlain) != true else { return found }
+        return found.map { route in
+            var route = route
+            route.ambiguous = true
+            return route
+        }
         #else
         return nil
         #endif
@@ -95,16 +103,17 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
     /// the server from here." Then what happens to it, with the command when the helper did not remove it. A network's, or
     /// a host route `diagnose` found no profile's server for: what it does and the command. On Linux "this computer" in place of "this Mac".
     public var sentence: String {
-        let why = notRemoved.map { $0.isEmpty ? "" : " (\($0))" }
         let network = "\(address)/\(prefixLength)"
         #if os(Linux)
-        // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
+        // PassTunnel removes no route on Linux: what the route does, and the command when one names exactly it; else
+        // that it is to be checked by hand.
+        let byHand = String(localized: "No command names exactly this route: check it by hand with ip route before removing it.")
         guard isHost, profiles?.isEmpty != true else {
             guard let command else {
                 return String(
                     localized:
                         "A route to \(network) through \(gateway), a router of a network this computer is no longer on, is still in the routing table, so nothing reaches it from here. Restarting the computer removes it."
-                )
+                ) + " " + byHand
             }
             return String(
                 localized:
@@ -115,27 +124,11 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
             localized:
                 "A route to the server (\(address)) that an earlier VPN session left behind is still in the routing table. It goes through \(gateway), a router of a network this computer is no longer on, so nothing can reach the server from here."
         )
-        if let why {
-            guard let command else {
-                return what + " " + String(localized: "PassTunnel did not remove it\(why). Restarting the computer removes it.")
-            }
-            return what + " "
-                + String(localized: "PassTunnel did not remove it\(why). Restarting the computer removes it, and so does this command: \(command)")
-        }
-        // `diagnose`: whose it is cannot be told here, only what PassTunnel does with such a route.
-        guard let command else {
-            return what + " "
-                + String(
-                    localized:
-                        "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it."
-                )
-        }
-        return what + " "
-            + String(
-                localized:
-                    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it, and so does this command: \(command)"
-            )
+        let notRemoved = String(localized: "PassTunnel does not remove routes on this computer.")
+        guard let command else { return what + " " + notRemoved + " " + String(localized: "Restarting the computer removes it.") + " " + byHand }
+        return what + " " + notRemoved + " " + String(localized: "Restarting the computer removes it, and so does this command: \(command)")
         #else
+        let why = notRemoved.map { $0.isEmpty ? "" : " (\($0))" }
         // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
         guard isHost, profiles?.isEmpty != true else {
             guard let command else {
