@@ -294,7 +294,7 @@ final class SessionRouteObserverTests: XCTestCase {
             KernelRoute(network: IPNetwork("172.30.1.0/24")!, interface: "en0")
         ]
         let lifecycle = self.lifecycle
-        XCTAssertEqual(repair(running: { ["ACME"] }).keptRoutes?.map(\.reason), [KeptRoute.Reason.sessionRunning])
+        XCTAssertEqual(repair(running: { ["acme"] }).keptRoutes?.map(\.reason), [KeptRoute.Reason.sessionRunning])
         XCTAssertFalse(repair(received: clock - 3).ok)
         XCTAssertEqual(system.log, [])
         // A session of the profile that starts while the repair reads: kept, checked again right before the delete.

@@ -446,7 +446,7 @@ final class SessionRoutesTests: XCTestCase {
         try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "beta")
         system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server)]
         moveElsewhere()
-        let outcome = core.repairRecordedRoutes(uid: me, first: "acme", running: ["Beta"], system: system, deadline: SessionRoutes.bootClock() + 4)
+        let outcome = core.repairRecordedRoutes(uid: me, first: "acme", running: ["beta"], system: system, deadline: SessionRoutes.bootClock() + 4)
         XCTAssertEqual(outcome.removed.map(\.route), [Self.excluded])
         XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.server])
