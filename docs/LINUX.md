@@ -69,24 +69,28 @@ One request per connection, one JSON object per line, at most 64 KiB:
   AnyConnect and GlobalProtect sessions). Protocol 6's `remove_session_routes` (#325; ARCHITECTURE.md, "A server's
   route left behind") is held to a start's access rule. On Linux PassTunnel records and reports the routes an OpenVPN
   session leaves around its tunnel, and removes none (automatic removal is macOS only for now): the daemon snapshots the
-  table right before it spawns OpenVPN (a reading that is not whole or not over within 0.5 s is none, and the start goes
-  on as before), the hook (its parent checked to be the session's tool) captures once the declared routes through a
-  default gateway of that snapshot, absent from it and present now, and the daemon imports that capture into
-  `/run/passtunnel/routes` when the session ends or a daemon starts again. On 2.7 the hook records in one more
-  `--route-up "<hook> routes"`: `routes` as the first argument after its path makes that run record-only, and it never
-  reaches the DNS code; on 2.6 its one `--route-up` run sets up DNS exactly as before and records only after it, and a
-  recording that fails never changes its exit status. The request is answered with the recorded routes kept
-  (`not_supported_here`; at most 64 named, the rest counted in `routes_omitted`), and the client does not send it on
-  Linux. `diagnose` and a failure that follows report a route that leads nowhere, with `ip -4 route del
-  <network>/<length> via <gateway> dev <interface> metric <metric>` (`-6` for IPv6, `metric …` only when the route has
-  one) only when that command names exactly one route: not when another route of its destination competes, and not when
-  anywhere in the table a route came with several next hops (`RTA_MULTIPATH`, also with one), a TOS or source selector,
-  or a nexthop object (`RTA_NH_ID`), or when the routing rules are not exactly the kernel's defaults or cannot be read
-  whole; then the route is to be checked by hand (a failure still names it). These readings (`LinuxNetwork`) fail as a
-  whole when the kernel marks the dump interrupted, a datagram is cut short, an attribute or next hop is broken, a
-  fixed-size attribute has another size, the dump ends with an error, or the reader's cap or deadline is reached.
-  openconnect's hook reads the table as it did before #325, and a daemon that starts again recovers an earlier
-  instance's sessions as before.
+  table right before it spawns OpenVPN (all of it, reading, file and publication, within 0.5 s; a late snapshot is never
+  published and the start goes on as before), and the hook (its parent checked to be the session's tool) captures once
+  the declared routes through a default gateway of that snapshot, absent from it and present now, and records them in
+  `/run/passtunnel/routes` right away; the daemon touches no record when a session ends or it starts again. On 2.7 the
+  hook records in one more `--route-up "<hook> routes"`: `routes` as the first argument after its path makes that run
+  record-only, and it never reaches the DNS code; the launch's log then starts with a `passtunneld: ` line saying
+  `--route-up` only records, so OpenVPN's warning that it could not run it fails nothing. On 2.6 its one `--route-up` run
+  sets up DNS exactly as before and records only after it (the capture's window counted from the hook's start), a
+  recording that fails never changes its exit status, and that warning still fails the set-up, as before. The request
+  is answered, off the queue sessions start and stop on, with the recorded routes kept (`not_supported_here`; at most
+  64 named, the rest counted in `routes_omitted`), and the client does not send it on Linux. `diagnose` and a failure
+  that follows report a route that leads nowhere, with `ip -4 route del <network>/<length> via <gateway> dev
+  <interface> metric <metric>` (`-6` for IPv6, `metric …` only when the route has one) only when that command names
+  exactly one route. The gate, taken over the whole dump before the main table is picked out: no command when another
+  route of its destination competes; when any route of any table came with several next hops (`RTA_MULTIPATH`, also
+  with one), a nexthop object (`RTA_NH_ID`), a TOS or a source selector; or when the routing rules are not exactly the
+  kernel's defaults or cannot be read whole. Then the route is to be checked by hand (a failure still names it). These
+  readings (`LinuxNetwork`) fail as a whole when the kernel marks the dump interrupted, a datagram is cut short, an
+  attribute or next hop is broken, a fixed-size attribute (`RTA_OIF`, `RTA_PRIORITY`, `RTA_TABLE`, `RTA_NH_ID`, a rule's
+  32-bit ones) has another size, the dump ends with an error, or the reader's cap or deadline is reached. openconnect's
+  hook reads the table as it did before #325, a daemon that starts again recovers an earlier instance's sessions as
+  before, and two profile IDs that differ only in case may run at once, as before (their run directories differ).
   The daemon hands it the bytes of the `request` member exactly as sent (`DaemonCall.parse`).
 
 A client has 5 s to send its line and 5 s to take the reply; each connection is served on a thread

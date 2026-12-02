@@ -211,33 +211,44 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   computer's own gateway rather than the tunnel (the server's route when it redirects the default
   gateway, `route … net_gateway`); a killed OpenVPN leaves them. Automatic removal is macOS only
   for now: on Linux PassTunnel records and reports these routes, and passtunneld removes none.
-  None of it changes how a session starts, runs, stops or recovers: each of these steps is best
-  effort and bounded, and when one fails or would take too long the session goes on as it would
-  without it and nothing is recorded; openconnect's own route handling reads the table as it did,
-  and passtunneld's DNS hook sets up DNS as it did (the recording is a separate run on OpenVPN
-  2.7 and comes after DNS on 2.6, and never changes the hook's result).
+  What this adds to a session, exactly: a start waits at most half a second more for the snapshot
+  (a late one is never published, and the start goes on); nothing reads or writes a record on
+  the queue sessions start and stop on, nor when a session ends or the helper or daemon starts
+  again (the Mac queues it elsewhere; on Linux the hook records when it captures); before each
+  try the app waits at most 3 seconds more, off its main thread, and a stop from another
+  process during that wait stops the try; the helper's last step of a delete is serialized with
+  starts and stops and bounded by the request's deadline (at most 4 seconds). When one of these
+  steps fails or would take too long the session goes on as it would without it and nothing is
+  recorded. A record-only `--route-up` (the Mac, Linux with OpenVPN 2.7) that could not run fails
+  nothing; with OpenVPN 2.6 on Linux, whose `--route-up` sets up DNS, it fails the set-up as
+  before. openconnect's own route handling reads the table as it did, passtunneld's DNS hook sets
+  up DNS as it did (the recording is a separate run on OpenVPN 2.7 and comes after DNS on 2.6, and
+  never changes the hook's result), and passtunneld recovers an earlier instance's sessions as it
+  did. The helper protocol is 6, and an older helper is replaced as at every protocol change.
   The helper (and passtunneld) records such a route only from what it saw one launch of its own
   add. Right before it lets OpenVPN run it writes a snapshot of the default gateways and the
   routes through a gateway (on the Mac with the launch's process ID; nothing, and no record for
-  that launch, when the table cannot be read whole and checked within half a second, the read was
-  interrupted, cut short or broken, a record or attribute in it cannot be read exactly, or it
-  holds more than 4096 entries; the snapshot is written whole before it is published, and one
-  without its closing line is none). OpenVPN's `--route-up` hook, run as root, records what
+  that launch, when the table cannot be read whole and checked and the snapshot published within
+  half a second, the read was interrupted, cut short or broken, a record or attribute in it cannot
+  be read exactly, or it holds more than 4096 entries; the snapshot is written whole before it is
+  published, and one without its closing line is none). OpenVPN's `--route-up` hook, run as root, records what
   OpenVPN declared through its original gateway, and only for that launch's own OpenVPN process.
   Within five seconds of the hook root captures, once, the declared routes that go through a
   default gateway of the snapshot, were not there before and are there now; the server's route
   counts only when OpenVPN says it redirects the default gateway. On Linux the hook captures
-  itself; on the Mac the helper watches the session directory from before OpenVPN runs, takes the
-  hook's moment from the change event or the file's own time, whichever is earlier, and measures
-  the five seconds on a monotonic clock. That capture is fixed: the session's end, an
-  adoption and a restart only import it, never make one, so a route that appears later is never
-  the launch's. A route you set by hand before the session (for an office network, say) is never
+  itself, counting from when OpenVPN ran it; on the Mac the helper watches the session directory
+  from before OpenVPN runs (and looks once the watch is registered), takes the hook's moment from
+  the change event or the file's own time, whichever is earlier, measures the five seconds on a
+  monotonic clock, and captures nothing when the wall clock was set meanwhile. That capture is
+  fixed and recorded when it is made: on the Mac the session's end and an adoption only import it
+  again, never make one, so a route that appears later is never the launch's. A route you set by hand before the session (for an office network, say) is never
   recorded. Records live in a root-only directory (`/var/run/passtunnel/routes`,
   `/run/passtunnel/routes`; root-owned, 0700/0600, emptied at every system start), one per user
   and profile ID in lower case, at most 256 routes per profile and 64 profiles per user; a full
   record takes no new route, evicts nothing, and says so until the app acknowledges that very note.
   openfortivpn and openconnect routes are not recorded here (openconnect reverts its own from its
-  root journal). Two profile IDs that differ only in case cannot run at the same time.
+  root journal). On the Mac, where two profile IDs that differ only in case name one run
+  directory, they cannot run at the same time; on Linux they can, as before, and share one record.
 - **What is removed, and when (macOS).** Never at a session's end, never while a session of that
   profile runs or starts, and never a route that may still carry traffic. Before a try the client
   may send `remove_session_routes`, which names only the profile and the time it will wait (at
