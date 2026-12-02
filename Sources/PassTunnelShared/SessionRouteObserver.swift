@@ -70,6 +70,11 @@ public final class SessionRouteObserver: @unchecked Sendable {
     struct Watched {
         var pid: pid_t
         var runDir: String
+        /// The launch's directory, opened and checked at the launch: every read and publication of its capture goes
+        /// through it, never the path, which a later launch's directory may take.
+        var dir: EvidenceDirectory
+        /// The launch's identifier, in its snapshot and its capture.
+        var launchID: String
         var watch: Cancellable?
         /// The wall clock less the monotonic one at the launch.
         var clockOffset: TimeInterval
@@ -107,13 +112,17 @@ public final class SessionRouteObserver: @unchecked Sendable {
     /// `maxSnapshotTime`.
     public func launching(_ session: Session, runDir: String, pid: pid_t) {
         let system = environment.system()
+        let launchID = SessionRoutes.newLaunchID()
+        guard let dir = EvidenceDirectory(path: runDir) else {
+            return environment.notice("not observing \(session.profileID) of uid \(session.uid): its directory cannot be opened as one")
+        }
         guard
             SessionRoutes.snapshot(
-                within: Self.maxSnapshotTime, runDir: runDir, launch: pid,
+                within: Self.maxSnapshotTime, in: dir, launch: pid, launchID: launchID,
                 read: { [system] in system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) })
         else { return }
         let offset = environment.now().timeIntervalSince1970 - environment.clock()
-        locked { watched[session] = Watched(pid: pid, runDir: runDir, clockOffset: offset) }
+        locked { watched[session] = Watched(pid: pid, runDir: runDir, dir: dir, launchID: launchID, clockOffset: offset) }
         guard let watch = environment.watch(runDir, queue, { [weak self] in self?.changed(session, pid: pid) }) else {
             locked { watched[session] = nil }
             environment.notice("not observing \(session.profileID) of uid \(session.uid): its directory cannot be watched")
@@ -151,11 +160,10 @@ public final class SessionRouteObserver: @unchecked Sendable {
     func changed(_ session: Session, pid: pid_t) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let job = locked({ watched[session] }), job.pid == pid else { return }
-        guard SessionRoutes.readBefore(runDir: job.runDir) != nil else { return stopWatching(session, pid: pid) }
+        guard SessionRoutes.readBefore(job.dir)?.launchID == job.launchID else { return stopWatching(session, pid: pid) }
         let clock = environment.clock
         guard
-            var seen = job.envSeen
-                ?? SessionRoutes.envWritten(runDir: job.runDir, observed: clock(), clock: clock, now: environment.now)
+            var seen = job.envSeen ?? SessionRoutes.envWritten(job.dir, observed: clock(), clock: clock, now: environment.now)
         else { return }
         // The wall clock moved against the monotonic one since the launch: the file's time proves nothing (too late).
         if abs(environment.now().timeIntervalSince1970 - clock() - job.clockOffset) > Self.maxClockShift {
@@ -163,31 +171,46 @@ public final class SessionRouteObserver: @unchecked Sendable {
         }
         locked { watched[session]?.envSeen = seen }
         let observation = SessionRoutes.observe(
-            runDir: job.runDir, uid: session.uid, profileID: session.profileID, runRoot: core.runRoot, system: environment.system(),
-            launch: pid, envSeen: seen, clock: clock, now: environment.now)
+            in: job.dir, uid: session.uid, profileID: session.profileID, runRoot: core.runRoot, system: environment.system(),
+            launch: pid, launchID: job.launchID, envSeen: seen, clock: clock, now: environment.now)
         if report(observation, session: session, outputFD: job.outputFD) { return stopWatching(session, pid: pid) }
         environment.after(Self.retryInterval) { [weak self] in self?.changed(session, pid: pid) }
     }
 
-    /// The session ended (or the helper stops it): the watch ends, and on the record queue, after any capture under way,
-    /// what the launch's capture fixed goes into the record (`SessionRoutes.importCaptured`). Nothing is captured or
-    /// removed here, and the caller never waits for it.
-    public func ended(_ session: Session, runDir: String, pid: pid_t?) {
+    /// The session ended (or the helper stops it): the watch ends. Nothing else: a capture is recorded when it is made
+    /// (`changed`, through the launch's own directory, also when it is still under way now), so nothing of the session
+    /// directory, which its clean-up removes next, is needed any more.
+    public func ended(_ session: Session, pid: pid_t?) {
         if let pid { stopWatching(session, pid: pid) }
-        importLater(session, runDir: runDir, launch: pid)
     }
 
-    /// A tool adopted from an earlier helper, or one that ended while no helper ran: import only (`ended` without a
-    /// watch); no capture is started for it.
+    /// A tool adopted from an earlier helper, or one that ended while no helper ran: import only, never a capture. Its
+    /// snapshot and capture are opened now, through its directory opened and checked now, before anything can clean the
+    /// directory up; they are read and the capture recorded on the record queue (`SessionRoutes.fixed`): only a capture
+    /// that carries its snapshot's launch identifier, of `pid`'s launch.
     public func adopted(_ session: Session, runDir: String, pid: pid_t?) {
-        importLater(session, runDir: runDir, launch: pid)
-    }
-
-    private func importLater(_ session: Session, runDir: String, launch pid: pid_t?) {
+        guard let dir = EvidenceDirectory(path: runDir) else { return }
+        let flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+        let before = openat(dir.fd, SessionRoutes.beforeName, flags)
+        let added = openat(dir.fd, SessionRoutes.addedName, flags)
+        guard before >= 0, added >= 0 else {
+            if before >= 0 { close(before) }
+            if added >= 0 { close(added) }
+            return
+        }
         let runRoot = core.runRoot
         queue.async { [weak self] in
-            let observation = SessionRoutes.importCaptured(
-                runDir: runDir, uid: session.uid, profileID: session.profileID, runRoot: runRoot, launch: pid)
+            defer {
+                close(before)
+                close(added)
+            }
+            guard let snapshot = EvidenceDirectory.read(before, maxBytes: SessionRoutes.maxBeforeBytes).flatMap(SessionRoutes.parseSnapshot),
+                let text = EvidenceDirectory.read(added, maxBytes: SessionRoutes.maxBeforeBytes)
+            else { return }
+            if let recorded = snapshot.launch, let pid, recorded != pid { return }
+            let observation = SessionRoutes.record(
+                SessionRoutes.parseCapture(text, launchID: snapshot.launchID), uid: session.uid, profileID: session.profileID,
+                runRoot: runRoot)
             self?.report(observation, session: session, outputFD: nil)
         }
     }

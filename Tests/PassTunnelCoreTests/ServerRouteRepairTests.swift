@@ -273,6 +273,24 @@ extension ConnectionManagerTests {
         XCTAssertEqual(left, [ServerRouteLeftBehind(Self.leftRoute, notRemoved: "PassTunnel’s helper did not answer in time")])
     }
 
+    /// The budget is absolute across the whole preflight: a lookup that ignores its own time limit (or anything else
+    /// that takes longer) does not hold the try up past it, and nothing found later is reported for it.
+    func testTheBudgetHoldsWhateverTakesLonger() async throws {
+        let p = try makeOpenVPN()
+        let (m, _, _) = managerWithLeftRoute()
+        m.resolveServerName = { _, _ in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            return [IPAddress("203.0.113.10")!]
+        }
+        let start = Date()
+        let left = await m.repairServerRoutes(try store.get(p.id))
+        XCTAssertLessThan(Date().timeIntervalSince(start), ConnectionManager.routeRepairBudget + 0.7)
+        XCTAssertEqual(left, [])
+        XCTAssertFalse(
+            m.activity(p.id).contains { if case .serverRouteLeftBehind = $0.kind { return true } else { return false } },
+            "nothing said past the budget")
+    }
+
     /// Another process holding the profile's activity lock while the helper answers (and for a moment after): the route
     /// events wait for it off the connect; every ordinary event, `connected` included, is written before `connect`
     /// returns, as before #325, and never waits behind them; the route event is shown at once and written when it can be.
@@ -536,8 +554,9 @@ extension ConnectionManagerTests {
         XCTAssertEqual(RoutesNotRecordedNote.read(p.id, store: store), "b2")
     }
 
-    /// One budget from before the table is read: the helper gets what is left, and each lookup at most what is left then;
-    /// none is started with less than the floor, and no request either.
+    /// One budget from before the table is read: the helper gets what is left less the reserve for reporting
+    /// (`routeReportReserve`), and each lookup at most what is left then; none is started with less than the floor, and no
+    /// request either.
     func testOneBudgetForEverything() async throws {
         let p = try makeOpenVPN()
         let (m, _, _) = managerWithLeftRoute()
@@ -554,7 +573,11 @@ extension ConnectionManagerTests {
         }
         _ = await m.repairServerRoutes(try store.get(p.id))
         XCTAssertEqual(given, [3])
-        if case .removeSessionRoutes(_, let timeout, _) = helper.requests.last { XCTAssertEqual(timeout, 3, accuracy: 0.001) } else { XCTFail() }
+        if case .removeSessionRoutes(_, let timeout, _) = helper.requests.last {
+            XCTAssertEqual(timeout, ConnectionManager.routeRepairBudget - ConnectionManager.routeReportReserve, accuracy: 0.001)
+        } else {
+            XCTFail()
+        }
 
         // Several names: each gets the time left; the last one never runs past the budget.
         now = 0

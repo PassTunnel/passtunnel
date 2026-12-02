@@ -192,34 +192,80 @@ final class SessionRouteObserverTests: XCTestCase {
         XCTAssertNil(SessionRoutes.readBefore(runDir: runDir), "an unreadable table: none either")
     }
 
-    /// A start that fails after the snapshot: the watch ends. The end of a session imports, on the record queue, what its
-    /// capture fixed; an adoption only imports, it never captures; the lifecycle queue never touches a record.
+    /// A start that fails after the snapshot: the watch ends. The end of a session only ends the watch (its capture was
+    /// recorded when it was made). An adoption imports, from the files opened right away (so a clean-up after it cannot
+    /// take them), only a capture of that launch, and never captures.
     func testTheEndAbandonAndAdoption() throws {
         launch()
         lifecycle.sync { observer.abandoned(session, pid: pid) }
         XCTAssertTrue(watches[0].watch.cancelled)
         XCTAssertFalse(observer.isWatching(session))
         try openVPNAddsItsRoutes()
+        // No capture there: an adoption creates none.
         lifecycle.sync { observer.adopted(session, runDir: runDir, pid: pid) }
         drain()
         XCTAssertFalse(FileManager.default.fileExists(atPath: runDir + "/" + SessionRoutes.addedName))
         XCTAssertEqual(ledger, [])
+        let launchID = try XCTUnwrap(SessionRoutes.readBefore(runDir: runDir)?.launchID)
+        let dir = try XCTUnwrap(EvidenceDirectory(path: runDir))
         XCTAssertEqual(
-            SessionRoutes.capture(runDir: runDir, launch: pid, envSeen: SessionRoutes.bootClock(), routes: { self.system.table }, states: { nil }),
+            SessionRoutes.capture(
+                in: dir, launch: pid, launchID: launchID, envSeen: SessionRoutes.bootClock(), routes: { self.system.table }, states: { nil }),
             .captured([SessionRoutesTests.excluded, SessionRoutesTests.server]))
-        // The record queue busy: the end does not wait for it.
+        // The record queue busy, and the directory cleaned up right after the adoption: the import still has its files.
         let busy = DispatchSemaphore(value: 0)
         records.async { busy.wait() }
-        lifecycle.sync { observer.ended(session, runDir: runDir, pid: pid) }
-        XCTAssertEqual(ledger, [], "not yet: the record queue is busy, and the end went on")
+        lifecycle.sync { observer.adopted(session, runDir: runDir, pid: pid) }
+        try FileManager.default.removeItem(atPath: runDir)
+        XCTAssertEqual(ledger, [], "not yet: the record queue is busy, and the adoption went on")
         busy.signal()
         drain()
         XCTAssertEqual(ledger, [SessionRoutesTests.excluded, SessionRoutesTests.server])
-        // Another launch's capture is never imported.
-        try SessionRoutes.setLedger([], runRoot: runRoot, uid: me, profileID: "acme")
-        lifecycle.sync { observer.ended(session, runDir: runDir, pid: pid + 1) }
-        drain()
+        // The end of a session: the watch ends, nothing is read.
+        lifecycle.sync { observer.ended(session, pid: pid) }
+    }
+
+    /// A capture never mixes launches. Launch A's directory is replaced at the same path by launch B's (A ended, the
+    /// helper made B's), and B's hook publishes `routes.env`; A's change handler, still to run, reads and writes only A's
+    /// directory, through the descriptor opened at A's launch: nothing is published into B's directory, and nothing of
+    /// the mix enters the records. An import checks the launch identifier the capture carries.
+    func testACaptureNeverMixesLaunches() throws {
+        launch()
+        let pidB = pid + 1
+        let watchA = try XCTUnwrap(watches.first)
+        // A's directory goes; B's is made at the same path, with its own snapshot, and B's hook runs.
+        try FileManager.default.removeItem(atPath: runDir)
+        try FileManager.default.createDirectory(atPath: runDir, withIntermediateDirectories: true)
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: pidB, launchID: SessionRoutes.newLaunchID()))
+        try openVPNAddsItsRoutes()
+        records.sync { watchA.onChange() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runDir + "/" + SessionRoutes.addedName), "nothing into B's directory")
         XCTAssertEqual(ledger, [])
+        // A capture that carries another launch's identifier is that launch's: not imported for this one.
+        let dir = try XCTUnwrap(EvidenceDirectory(path: runDir))
+        let idB = try XCTUnwrap(SessionRoutes.readBefore(dir)?.launchID)
+        XCTAssertTrue(try dir.publish("id 0123abcd\n10.1.0.0/16 192.168.1.1 en0\nend\n", as: SessionRoutes.addedName))
+        XCTAssertEqual(SessionRoutes.imported(dir, launchID: idB), .impossible)
+        XCTAssertEqual(SessionRoutes.importCaptured(dir, uid: me, profileID: "acme", runRoot: runRoot, launch: pidB), .impossible)
+        XCTAssertEqual(ledger, [])
+    }
+
+    /// The capture is published under one name at every moment (a rename that never replaces), so a crash cannot leave
+    /// two links of it; a second publication finds it there and changes nothing.
+    func testThePublicationLeavesOneName() throws {
+        let dir = try XCTUnwrap(EvidenceDirectory(path: runDir))
+        XCTAssertTrue(try dir.publish("end\n", as: SessionRoutes.addedName))
+        XCTAssertEqual(dir.status(SessionRoutes.addedName)?.st_nlink, 1)
+        XCTAssertFalse(try dir.publish("10.1.0.0/16 192.168.1.1 en0\nend\n", as: SessionRoutes.addedName))
+        XCTAssertEqual(dir.text(SessionRoutes.addedName, maxBytes: 100), "end\n")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: runDir).filter { $0.hasSuffix(".new") }, [])
+        // A directory others may write into, or a link to one, is no evidence directory.
+        let open = base + "/open"
+        try FileManager.default.createDirectory(atPath: open, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(open, 0o777), 0)
+        XCTAssertNil(EvidenceDirectory(path: open))
+        XCTAssertEqual(symlink(runDir, base + "/link"), 0)
+        XCTAssertNil(EvidenceDirectory(path: base + "/link"))
     }
 
     func repair(received: TimeInterval? = nil, running: @escaping () -> Set<String> = { [] }) -> HelperResponse {

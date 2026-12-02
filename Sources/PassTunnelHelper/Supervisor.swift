@@ -402,7 +402,7 @@ final class Supervisor {
                 let live = liveRunDirs(except: job.key)
                 let settled = dns.settle(job.key, runDir: job.runDir, live: live, sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
                 let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-                routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid)
+                routes.ended(routeSession(job.key), pid: job.pid)
                 OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)
             }
         }
@@ -448,7 +448,7 @@ final class Supervisor {
         let settled = dns.settle(
             job.key, runDir: job.runDir, live: liveRunDirs(), sink: job.logFD.map { fd in { Self.writeNote($0, to: fd) } })
         let restored = restoreNetwork(job.key, runDir: job.runDir, outputFD: job.logFD)
-        routes.ended(routeSession(job.key), runDir: job.runDir, pid: job.pid)
+        routes.ended(routeSession(job.key), pid: job.pid)
         if let fd = job.logFD { close(fd) }
         // The configuration, auth file and socket go; while the DNS is not back, its records stay.
         OpenVPNDNSKeeper.cleanUp(runDir: job.runDir, settled: settled, networkRestored: restored)

@@ -396,6 +396,37 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(fake.log, [])
     }
 
+    /// A delete's last step holds the sessions' queue (`serialize`) at most `maxQueueHold`, whatever is left of the
+    /// request's time: a reading that stalls there is given up and the route kept. The deadline is checked again right
+    /// before a command is spawned.
+    func testTheLastStepHoldsTheQueueBriefly() throws {
+        try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "acme")
+        system.table.append(Self.kernel(Self.server))
+        moveElsewhere()
+        var reads = 0
+        system.statesHook = {
+            reads += 1
+            if reads >= 2 { Thread.sleep(forTimeInterval: 2) }  // the final preflight's reading stalls
+        }
+        var held: TimeInterval = 0
+        let outcome = core.repairRecordedRoutes(
+            uid: me, first: "acme", system: system, deadline: SessionRoutes.bootClock() + 4,
+            serialize: { body in
+                let start = Date()
+                defer { held = Date().timeIntervalSince(start) }
+                return body()
+            })
+        XCTAssertLessThan(held, HelperCore.maxQueueHold + 0.3)
+        XCTAssertEqual(outcome.removed.count, 0)
+        XCTAssertEqual(outcome.kept.count, 1)
+        XCTAssertEqual(system.log, [], "no command")
+        system.statesHook = {}
+        let command = try XCTUnwrap(ServerRoutes.removal(Self.server, tools: .macOS))
+        let late = system.run(command, until: SessionRoutes.bootClock() - 1, clock: SessionRoutes.bootClock)
+        XCTAssertNil(late.status)
+        XCTAssertEqual(system.log, [], "nothing spawned past the deadline")
+    }
+
     /// One deadline for everything: once it is over, the rest is kept for later.
     func testOneDeadline() throws {
         try SessionRoutes.setLedger([Self.excluded, Self.server], runRoot: runRoot, uid: me, profileID: "acme")

@@ -1111,8 +1111,7 @@ public final class ConnectionManager: ObservableObject {
             record(id, connectingEvent(p))
             progress.recorded = true
             // A route to the server an earlier session left behind on another network fails every try on this Mac (#325).
-            let repaired = await repairServerRoutesAndReading(
-                p, knownAddress: LastKnownAddress.read(p, destination: destination, store: store)?.address)
+            let repaired = await repairServerRoutesAndReading(p, destination: destination)
             progress.serverRoutesLeft = repaired.left
             progress.serverRoutesSeen = repaired.seen
             try checkToken(id, token)
@@ -2186,6 +2185,8 @@ public final class ConnectionManager: ObservableObject {
     static let routeRepairBudget: TimeInterval = 3
     /// No request or lookup is started with less time left than this.
     static let routeRepairFloor: TimeInterval = 0.25
+    /// What the request leaves of the budget, for reading the table again and telling a route still there.
+    static let routeReportReserve: TimeInterval = 0.5
 
     /// Before a try, when the routing table holds a route known to lead nowhere (`leftBehindRoutes`, host routes and
     /// networks): asks the helper, once, to remove those of the user's records (`removeSessionRoutes`: the helper removes
@@ -2205,20 +2206,61 @@ public final class ConnectionManager: ObservableObject {
     /// (`withinBudget`, whatever the helper client does with its own timeout), the lookups. What the activity says of
     /// the routes, and the helper's note kept beside the profile, are written off the connect path
     /// (`record(_:_:background:)`), in order.
-    func repairServerRoutesAndReading(_ p: Profile, knownAddress: String? = nil) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
+    /// The whole of it is raced against the budget from its start (`raceBudget`): when the budget is over first the try
+    /// goes on with nothing (`([], [])`), and what comes later is dropped (no event recorded past the budget).
+    /// `destination`: the profile's, for its last known address (read off the caller with its other files).
+    func repairServerRoutesAndReading(
+        _ p: Profile, knownAddress: String? = nil, destination: ProfileDestination? = nil
+    ) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
         let start = routeRepairClock()
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
-        guard p.type != .code, remaining() > 0, let dead = await leftBehindRoutes(remaining()), !dead.isEmpty else { return ([], []) }
+        guard p.type != .code, remaining() > 0 else { return ([], []) }
+        let result = await Self.raceBudget(remaining()) { @MainActor in
+            await self.repairWithin(p, knownAddress: knownAddress, destination: destination, remaining: remaining)
+        }
+        return result ?? ([], [])
+    }
+
+    /// Runs `work` (on the main actor) and returns what it gives, or nil once `seconds` pass first: the caller is never
+    /// held up longer, whatever `work` waits for; `work` goes on, unawaited.
+    nonisolated static func raceBudget<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @MainActor @Sendable () async -> T) async -> T? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let once = OnceContinuation(continuation)
+            Task { @MainActor in once.resume(await work()) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + max(0, seconds)) { once.resume(nil) }
+        }
+    }
+
+    /// The files the preflight reads (the helper's note, the profile's servers from its configuration, its last known
+    /// address), read on another thread within the time left; nil when that is over first.
+    struct PreflightFiles: Sendable {
+        var noted: String?
+        var servers: [String]
+    }
+
+    private func repairWithin(
+        _ p: Profile, knownAddress: String?, destination: ProfileDestination?, remaining: @escaping () -> TimeInterval
+    ) async -> (left: [ServerRouteLeftBehind], seen: [ServerRoute]) {
+        guard let dead = await leftBehindRoutes(remaining()), !dead.isEmpty, remaining() > 0 else { return ([], []) }
+        let files = Unchecked((store, p, destination))
+        let read = await ServerRouteLeftBehind.within(remaining()) { () -> PreflightFiles? in
+            let (store, p, destination) = files.value
+            let known = knownAddress ?? destination.flatMap { LastKnownAddress.read(p, destination: $0, store: store)?.address }
+            return PreflightFiles(
+                noted: RoutesNotRecordedNote.read(p.id, store: store),
+                servers: ServerHosts.of(p, store: store) + (known.flatMap(IPAddress.init).map { [$0.description] } ?? []))
+        }
+        guard let read else { return ([], []) }
         var kept: [String: String] = [:]
         var removed: Set<String> = []
         var answer = HelperAnswer.notAsked
         var omitted = false
         // Linux: PassTunnel records and reports routes there, and removes none: nothing is asked.
-        if removesRoutes, remaining() >= Self.routeRepairFloor {
+        if removesRoutes, remaining() - Self.routeReportReserve >= Self.routeRepairFloor {
             // The note's token already recorded for the profile (also by another process): acknowledged, said once.
-            let noted = RoutesNotRecordedNote.read(p.id, store: store)
-            // The time left, taken right before the request goes.
-            let time = remaining()
+            let noted = read.noted
+            // The time left, taken right before the request goes, less what reporting a route still there takes.
+            let time = remaining() - Self.routeReportReserve
             let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: noted)
             let response: HelperResponse?
             do {
@@ -2263,8 +2305,9 @@ public final class ConnectionManager: ObservableObject {
         let now = remaining() >= Self.routeRepairFloor ? (await leftBehindRoutes(remaining()) ?? first) : first
         let hosts = now.filter(\.isHost)
         guard !hosts.isEmpty else { return ([], []) }
-        let servers = ServerHosts.of(p, store: store) + (knownAddress.flatMap(IPAddress.init).map { [$0.description] } ?? [])
-        let mine = await ServerHosts.matching(hosts, hosts: servers, resolve: resolveServerName, remaining: remaining)
+        let mine = await ServerHosts.matching(hosts, hosts: read.servers, resolve: resolveServerName, remaining: remaining)
+        // Past the budget the caller has gone on: nothing more is said.
+        guard remaining() > 0 else { return ([], []) }
         let left = mine.map { route in
             let reason =
                 removesRoutes

@@ -117,7 +117,9 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
     }
 
     public func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result {
-        Self.runTool(command.executable, command.arguments, timeout: deadline - clock()) { deadline - clock() }
+        // The deadline is checked again right before anything is spawned.
+        guard deadline - clock() > 0 else { return .init(status: nil, output: "no time left") }
+        return Self.runTool(command.executable, command.arguments, timeout: deadline - clock()) { deadline - clock() }
     }
 
     public func setDNS(_ settings: OpenConnectDNSSettings) -> Bool {

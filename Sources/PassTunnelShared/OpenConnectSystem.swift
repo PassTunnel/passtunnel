@@ -50,7 +50,8 @@ extension OpenConnectSystem {
     public func interfaceStates() -> [String: InterfaceState]? { nil }
     public func sessionRoutes(limit: Int) -> [KernelRoute]? { routes().flatMap { $0.count <= limit ? $0 : nil } }
     public func run(_ command: OpenConnectCommand, until deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> OpenConnectCommand.Result {
-        run(command, timeout: deadline - clock())
+        guard deadline - clock() > 0 else { return .init(status: nil, output: "no time left") }
+        return run(command, timeout: deadline - clock())
     }
     public var dnsFailure: String? { nil }
 }

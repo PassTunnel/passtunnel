@@ -146,15 +146,21 @@ public enum SessionRoutes {
     public struct Snapshot: Equatable, Sendable {
         /// The tool's pid, when it was known when the snapshot was taken (the Mac).
         public var launch: pid_t?
+        /// The launch's own identifier (`id <hex>`, the Mac): what its capture carries too (`imported`).
+        public var launchID: String?
         public var gateways: [Gateway]
         public var routes: [Route]
 
-        public init(launch: pid_t? = nil, gateways: [Gateway], routes: [Route]) {
+        public init(launch: pid_t? = nil, launchID: String? = nil, gateways: [Gateway], routes: [Route]) {
             self.launch = launch
+            self.launchID = launchID
             self.gateways = gateways
             self.routes = routes
         }
     }
+
+    /// A new launch identifier (`Snapshot.launchID`).
+    public static func newLaunchID() -> String { String(UInt64.random(in: 1...UInt64.max), radix: 16) }
 
     /// Writes `routes.before` into the session directory: `launch <pid>` when `launch` is known, `gateway <address>
     /// <interface>` for each default gateway, then every route through a gateway the table holds now that the records
@@ -164,58 +170,45 @@ public enum SessionRoutes {
     /// `gate`: asked right before the snapshot is published; false keeps it unpublished (`snapshot`'s time was up).
     @discardableResult
     public static func writeBefore(
-        _ table: [KernelRoute]?, runDir: String, launch: pid_t? = nil, gate: PublishGate? = nil
+        _ table: [KernelRoute]?, runDir: String, launch: pid_t? = nil, launchID: String? = nil, gate: PublishGate? = nil
+    ) -> Bool {
+        guard let dir = EvidenceDirectory(path: runDir) else { return false }
+        return writeBefore(table, in: dir, launch: launch, launchID: launchID, gate: gate)
+    }
+
+    /// `writeBefore` into the launch's opened directory; `launchID` (with `launch`) as the second line, `id <hex>`.
+    @discardableResult
+    public static func writeBefore(
+        _ table: [KernelRoute]?, in dir: EvidenceDirectory, launch: pid_t? = nil, launchID: String? = nil, gate: PublishGate? = nil
     ) -> Bool {
         guard let table, table.count <= maxBeforeRoutes else { return false }
         let gateways = defaultGateways(table)
         let routes = candidates(table)
-        guard !gateways.isEmpty else { return false }
-        let lines =
-            (launch.map { ["launch \($0)\n"] } ?? []) + gateways.map { "gateway \($0.address) \($0.interface)\n" }
-            + routes.map { $0.route.description + "\n" } + [endLine + "\n"]
+        guard !gateways.isEmpty, launchID.map(isLaunchID) ?? true, launchID == nil || launch != nil else { return false }
+        var lines: [String] = []
+        if let launch { lines.append("launch \(launch)\n") }
+        if let launchID { lines.append("id \(launchID)\n") }
+        lines += gateways.map { "gateway \($0.address) \($0.interface)\n" }
+        lines += routes.map { $0.route.description + "\n" }
+        lines.append(endLine + "\n")
         let text = lines.joined()
         do {
             try HelperCore.checkLines(text, count: lines.count, file: beforeName)
-            return try publish(text, directory: runDir, name: beforeName, gate: gate)
+            return try dir.publish(text, as: beforeName, gate: gate)
         } catch {
             return false
         }
     }
 
+    static func isLaunchID(_ text: String) -> Bool { !text.isEmpty && text.count <= 16 && text.allSatisfy(\.isHexDigit) }
+
     /// The last line of `routes.before` and `routes.added`: a file without it was not written whole.
     static let endLine = "end"
 
-    /// Publishes `text` as `directory/name` only once it is written whole: into a temporary name of this writer's own
-    /// (`.<name>.<pid>.<random>.new`, a new file, never followed), then linked to its name, which fails when the name
-    /// exists (written once), and the temporary name removed. Not synced: the run directory, like the routes, does not
-    /// outlive a restart, and a stalled disk must not hold a session's start or end up; the link is what makes it whole.
-    /// Two writers (two threads, two processes) never share a temporary file. False when the name existed already (the
-    /// caller reads the winner back) or `gate` refused.
+    /// `EvidenceDirectory.publish` into the directory at `directory` (tests).
     static func publish(_ text: String, directory: String, name: String, gate: PublishGate? = nil) throws -> Bool {
-        let temporary = directory + "/." + name + ".\(getpid()).\(String(UInt64.random(in: 0...UInt64.max), radix: 16)).new"
-        defer { unlink(temporary) }
-        let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw HelperCore.Failure.system("create \(temporary)", errno) }
-        var written = 0
-        let bytes = Array(text.utf8)
-        while written < bytes.count {
-            let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + written, bytes.count - written) }
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else {
-                let failure = errno
-                close(fd)
-                throw HelperCore.Failure.system("write \(temporary)", failure)
-            }
-            written += n
-        }
-        _ = fchmod(fd, 0o600)
-        close(fd)
-        if let gate, !gate.begin() { return false }
-        if link(temporary, directory + "/" + name) != 0 {
-            if errno == EEXIST { return false }
-            throw HelperCore.Failure.system("publish \(name)", errno)
-        }
-        return true
+        guard let dir = EvidenceDirectory(path: directory) else { throw HelperCore.Failure.system("open \(directory)", errno) }
+        return try dir.publish(text, as: name, gate: gate)
     }
 
     /// Decides once whether a snapshot still gets published (`snapshot`): the writer's `begin` before its link, or the
@@ -246,25 +239,25 @@ public enum SessionRoutes {
     }
 
     /// The snapshot before a launch (`writeBefore` of `read()`), all of it (reading the table, writing the file,
-    /// publishing it) on another thread and waited for at most `seconds`: when the time is up first, the caller goes on
-    /// at once and the snapshot is never published (unless its publication had begun; what it holds was read before
-    /// then either way, so before the tool runs). True when it was published within that time.
+    /// publishing it) on another thread and waited for once, at most `seconds`: when the time is up first, the caller goes
+    /// on at once and the launch has no snapshot (false: nothing observes it), and the snapshot is never published unless
+    /// its publication had already begun (one rename, of a file read before the tool runs, which then serves nothing).
+    /// True only when it was published within that time.
     @discardableResult
     public static func snapshot(
-        within seconds: TimeInterval, runDir: String, launch: pid_t? = nil, read: @escaping @Sendable () -> [KernelRoute]?
+        within seconds: TimeInterval, in dir: EvidenceDirectory, launch: pid_t? = nil, launchID: String? = nil,
+        read: @escaping @Sendable () -> [KernelRoute]?
     ) -> Bool {
         let gate = PublishGate()
         let done = DispatchSemaphore(value: 0)
         let published = Flag()
         DispatchQueue.global(qos: .userInitiated).async {
-            if writeBefore(read(), runDir: runDir, launch: launch, gate: gate) { published.set() }
+            if writeBefore(read(), in: dir, launch: launch, launchID: launchID, gate: gate) { published.set() }
             done.signal()
         }
         if done.wait(timeout: .now() + seconds) == .success { return published.value }
-        if gate.close() { return false }
-        // Its link had begun: one system call, waited for as long again at most.
-        _ = done.wait(timeout: .now() + seconds)
-        return published.value
+        _ = gate.close()
+        return false
     }
 
     /// A flag one thread sets and another reads.
@@ -319,8 +312,11 @@ public enum SessionRoutes {
 
     /// The lines of a file `publish` wrote, without its `end`; nil when the file is missing, not one root wrote, or
     /// does not end with `end`.
-    static func publishedLines(_ path: String) -> [Substring]? {
-        guard let text = readOwnText(path, maxBytes: maxBeforeBytes) else { return nil }
+    static func publishedLines(_ dir: EvidenceDirectory, _ name: String) -> [Substring]? {
+        dir.text(name, maxBytes: maxBeforeBytes).flatMap(publishedLines)
+    }
+
+    static func publishedLines(_ text: String) -> [Substring]? {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
         guard text.hasSuffix("\n"), lines.last == Substring(endLine) else { return nil }
         lines.removeLast()
@@ -330,12 +326,24 @@ public enum SessionRoutes {
     /// `routes.before` of a session directory; nil when there is none, it is not one root wrote, or any line of it is
     /// not one `writeBefore` writes.
     public static func readBefore(runDir: String) -> Snapshot? {
-        guard let lines = publishedLines(runDir + "/" + beforeName) else { return nil }
+        EvidenceDirectory(path: runDir).flatMap(readBefore)
+    }
+
+    public static func readBefore(_ dir: EvidenceDirectory) -> Snapshot? {
+        dir.text(beforeName, maxBytes: maxBeforeBytes).flatMap(parseSnapshot)
+    }
+
+    /// The snapshot of `routes.before`'s text; nil when any line is not one `writeBefore` writes.
+    static func parseSnapshot(_ text: String) -> Snapshot? {
+        guard let lines = publishedLines(text) else { return nil }
         var snapshot = Snapshot(gateways: [], routes: [])
         for (n, line) in lines.enumerated() {
             if n == 0, line.hasPrefix("launch ") {
                 guard let pid = pid_t(line.dropFirst(7)), pid > 0, String(pid) == line.dropFirst(7) else { return nil }
                 snapshot.launch = pid
+            } else if n == 1, snapshot.launch != nil, line.hasPrefix("id ") {
+                guard isLaunchID(String(line.dropFirst(3))) else { return nil }
+                snapshot.launchID = String(line.dropFirst(3))
             } else if line.hasPrefix("gateway ") {
                 let parts = line.split(separator: " ", omittingEmptySubsequences: false)
                 guard parts.count == 3, let address = IPAddress(String(parts[1])), OpenConnectPlan.Gateway.isInterfaceName(String(parts[2]))
@@ -411,8 +419,8 @@ public enum SessionRoutes {
     }
 
     /// `declared` of the session directory's `routes.env`; nil when there is none or it is not one root wrote.
-    static func declared(runDir: String) -> [(network: IPNetwork, gateway: IPAddress)]? {
-        guard let text = readOwnText(runDir + "/" + envName, maxBytes: maxEnvBytes) else { return nil }
+    static func declared(_ dir: EvidenceDirectory) -> [(network: IPNetwork, gateway: IPAddress)]? {
+        guard let text = dir.text(envName, maxBytes: maxEnvBytes) else { return nil }
         return declared(env: text)
     }
 
@@ -436,7 +444,7 @@ public enum SessionRoutes {
 
     // MARK: what a session added
 
-    public enum Capture: Equatable {
+    public enum Capture: Equatable, Sendable {
         /// The launch's routes, fixed (`routes.added`); possibly none.
         case captured([Route])
         /// Not yet: the hook has not run, or the table could not be read (within `captureWindow`).
@@ -471,20 +479,29 @@ public enum SessionRoutes {
         runDir: String, launch: pid_t? = nil, envSeen: TimeInterval, routes: () -> [KernelRoute]?,
         states: () -> [String: InterfaceState]?, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
     ) -> Capture {
-        guard let before = readBefore(runDir: runDir) else { return .impossible }
+        guard let dir = EvidenceDirectory(path: runDir) else { return .impossible }
+        return capture(in: dir, launch: launch, envSeen: envSeen, routes: routes, states: states, clock: clock, now: now)
+    }
+
+    /// `capture` in the launch's opened directory: every read and the publication through it (`EvidenceDirectory`).
+    /// `launchID`: the launch's identifier, which its snapshot must carry (the Mac); the capture carries it too.
+    public static func capture(
+        in dir: EvidenceDirectory, launch: pid_t? = nil, launchID: String? = nil, envSeen: TimeInterval, routes: () -> [KernelRoute]?,
+        states: () -> [String: InterfaceState]?, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
+    ) -> Capture {
+        guard let before = readBefore(dir) else { return .impossible }
         if let recorded = before.launch, let launch, recorded != launch { return .impossible }
-        if let captured = imported(runDir: runDir) { return captured }
-        var st = stat()
-        guard lstat(runDir + "/" + envName, &st) == 0 else { return .notYet }
+        if let launchID, before.launchID != launchID { return .impossible }
+        if let captured = imported(dir, launchID: before.launchID) { return captured }
+        guard let st = dir.status(envName) else { return .notYet }
         var added: [Route] = []
-        if let declared = declared(runDir: runDir) {
-            let table = routes()
+        if let declared = declared(dir) {
             let seenAge = clock() - envSeen
             // The file's own time, to the nanosecond: neither age may pass the window.
             let fileAge = now().timeIntervalSince1970 - st.st_mtime_precise
             let inTime = (0...captureWindow).contains(seenAge) && (0...captureWindow).contains(fileAge)
             if inTime {
-                guard let table else { return .notYet }
+                guard let table = routes() else { return .notYet }
                 added = candidates(table, tunnels: ServerRoutes.tunnels(states())).map(\.route).filter { route in
                     declared.contains { $0.network == route.network && $0.gateway == route.gateway }
                         && before.gateways.contains(Gateway(address: route.gateway, interface: route.interface))
@@ -492,29 +509,44 @@ public enum SessionRoutes {
                 }
             }
         }
-        let text = added.map { $0.description + "\n" }.joined() + endLine + "\n"
-        _ = try? publish(text, directory: runDir, name: addedName)
+        let text = (before.launchID.map { "id \($0)\n" } ?? "") + added.map { $0.description + "\n" }.joined() + endLine + "\n"
+        _ = try? dir.publish(text, as: addedName)
         // What is published counts, this capture's or one another writer published first.
-        return imported(runDir: runDir) ?? .impossible
+        return imported(dir, launchID: before.launchID) ?? .impossible
     }
 
     /// The import step: what an earlier capture fixed in `routes.added`, never a new capture; nil when there is none
     /// (also a file that is not one root wrote whole: then `.impossible`).
     public static func imported(runDir: String) -> Capture? {
-        let path = runDir + "/" + addedName
-        guard isLink(path) else { return nil }
-        guard let lines = publishedLines(path) else { return .impossible }
+        guard let dir = EvidenceDirectory(path: runDir) else { return nil }
+        return imported(dir, launchID: readBefore(dir)?.launchID)
+    }
+
+    /// `imported` from the launch's opened directory: the capture must carry `launchID` (its snapshot's), or none when
+    /// that is nil; else it is another launch's, `.impossible`.
+    public static func imported(_ dir: EvidenceDirectory, launchID: String?) -> Capture? {
+        guard dir.exists(addedName) else { return nil }
+        guard let text = dir.text(addedName, maxBytes: maxBeforeBytes) else { return .impossible }
+        return parseCapture(text, launchID: launchID)
+    }
+
+    /// The routes of a capture's text, which must end with `end` and carry `launchID` (`id <hex>` first) or none.
+    static func parseCapture(_ text: String, launchID: String?) -> Capture {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard text.hasSuffix("\n"), lines.last == Substring(endLine) else { return .impossible }
+        lines.removeLast()
+        var carried: String?
+        if let first = lines.first, first.hasPrefix("id ") {
+            carried = String(first.dropFirst(3))
+            lines.removeFirst()
+        }
+        guard carried == launchID else { return .impossible }
         var out: [Route] = []
         for line in lines {
             guard let route = Route(line: line) else { return .impossible }
             out.append(route)
         }
         return .captured(out)
-    }
-
-    static func isLink(_ path: String) -> Bool {
-        var st = stat()
-        return lstat(path, &st) == 0
     }
 
     public enum Observation: Equatable {
@@ -531,8 +563,18 @@ public enum SessionRoutes {
         runDir: String, uid: uid_t, profileID: String, runRoot: String, system: OpenConnectSystem, launch: pid_t? = nil,
         envSeen: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
     ) -> Observation {
+        guard let dir = EvidenceDirectory(path: runDir) else { return .impossible }
+        return observe(
+            in: dir, uid: uid, profileID: profileID, runRoot: runRoot, system: system, launch: launch, envSeen: envSeen, clock: clock,
+            now: now)
+    }
+
+    public static func observe(
+        in dir: EvidenceDirectory, uid: uid_t, profileID: String, runRoot: String, system: OpenConnectSystem, launch: pid_t? = nil,
+        launchID: String? = nil, envSeen: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
+    ) -> Observation {
         let captured = capture(
-            runDir: runDir, launch: launch, envSeen: envSeen, routes: { system.sessionRoutes(limit: maxBeforeRoutes) },
+            in: dir, launch: launch, launchID: launchID, envSeen: envSeen, routes: { system.sessionRoutes(limit: maxBeforeRoutes) },
             states: system.interfaceStates, clock: clock, now: now)
         return record(captured, uid: uid, profileID: profileID, runRoot: runRoot)
     }
@@ -540,9 +582,30 @@ public enum SessionRoutes {
     /// At the session's end, an adoption or a restart: only what a capture fixed (`imported`) goes into the record;
     /// without one, nothing.
     public static func importCaptured(runDir: String, uid: uid_t, profileID: String, runRoot: String, launch: pid_t? = nil) -> Observation {
-        guard let before = readBefore(runDir: runDir) else { return .impossible }
+        guard let dir = EvidenceDirectory(path: runDir) else { return .impossible }
+        return importCaptured(dir, uid: uid, profileID: profileID, runRoot: runRoot, launch: launch)
+    }
+
+    public static func importCaptured(
+        _ dir: EvidenceDirectory, uid: uid_t, profileID: String, runRoot: String, launch: pid_t? = nil, launchID: String? = nil
+    ) -> Observation {
+        guard let before = readBefore(dir) else { return .impossible }
         if let recorded = before.launch, let launch, recorded != launch { return .impossible }
-        return record(imported(runDir: runDir) ?? .notYet, uid: uid, profileID: profileID, runRoot: runRoot)
+        if let launchID, before.launchID != launchID { return .impossible }
+        return record(imported(dir, launchID: before.launchID) ?? .notYet, uid: uid, profileID: profileID, runRoot: runRoot)
+    }
+
+    /// The fixed capture of a launch, read now from files opened before anything can remove them, for an import later
+    /// (`importCaptured(_:uid:profileID:runRoot:)`): nil when there is no complete snapshot or no capture.
+    public struct Fixed: Sendable {
+        public var snapshot: Snapshot
+        public var capture: Capture
+    }
+
+    public static func fixed(_ dir: EvidenceDirectory, launch: pid_t?) -> Fixed? {
+        guard let before = readBefore(dir), let captured = imported(dir, launchID: before.launchID) else { return nil }
+        if let recorded = before.launch, let launch, recorded != launch { return Fixed(snapshot: before, capture: .impossible) }
+        return Fixed(snapshot: before, capture: captured)
     }
 
     /// What `capture` gave, into the user's record for `profileID` (as `observe` does).
@@ -558,7 +621,7 @@ public enum SessionRoutes {
     }
 
     /// Whether `routes.env` is there: when it was first seen starts the capture's window.
-    public static func hasEnv(runDir: String) -> Bool { isLink(runDir + "/" + envName) }
+    public static func hasEnv(runDir: String) -> Bool { EvidenceDirectory(path: runDir)?.exists(envName) ?? false }
 
     /// The moment on `clock` that `routes.env` counts as written, seen at `observed` (on `clock`; a change event's
     /// handler, which may run late): the earlier of that and the file's own time taken onto `clock` (`now` minus its
@@ -566,8 +629,13 @@ public enum SessionRoutes {
     public static func envWritten(
         runDir: String, observed: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
     ) -> TimeInterval? {
-        var st = stat()
-        guard lstat(runDir + "/" + envName, &st) == 0 else { return nil }
+        EvidenceDirectory(path: runDir).flatMap { envWritten($0, observed: observed, clock: clock, now: now) }
+    }
+
+    public static func envWritten(
+        _ dir: EvidenceDirectory, observed: TimeInterval, clock: () -> TimeInterval = bootClock, now: () -> Date = Date.init
+    ) -> TimeInterval? {
+        guard let st = dir.status(envName) else { return nil }
         let age = now().timeIntervalSince1970 - st.st_mtime_precise
         return min(observed, clock() - max(0, age))
     }

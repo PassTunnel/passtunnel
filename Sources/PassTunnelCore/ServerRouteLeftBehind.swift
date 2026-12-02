@@ -243,6 +243,12 @@ extension OnceContinuation where E == Never {
     func resume(_ value: T) { resume(.success(value)) }
 }
 
+/// A value handed to another thread that only reads it there (a profile, its store's paths).
+struct Unchecked<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
+}
+
 /// A value one thread hands another, behind a lock.
 final class Box<Value>: @unchecked Sendable {
     private let lock = NSLock()

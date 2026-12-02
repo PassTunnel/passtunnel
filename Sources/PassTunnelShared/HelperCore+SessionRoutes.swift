@@ -44,7 +44,7 @@ extension HelperCore {
     }
 
     /// The time a removal keeps for reading the table again after its command.
-    static let verificationReserve: TimeInterval = 0.5
+    static let verificationReserve: TimeInterval = 0.3
 
     /// The Mac: removes exactly `route` before `deadline` (on `clock`, monotonic: `SessionRoutes.bootClock`). Every
     /// reading is bounded by the time left (`SessionRoutes.within`; one not over in time is none), nothing is started
@@ -62,41 +62,51 @@ extension HelperCore {
         serialize: (() -> Removal) -> Removal = { $0() }, isRunning: @escaping () -> Bool = { false }
     ) -> Removal {
         let floor: TimeInterval = 0.2
+        func readTable(until end: TimeInterval) -> [KernelRoute]? {
+            guard end - clock() > floor else { return nil }
+            return SessionRoutes.within(end - clock()) { system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) }
+        }
+        func readStates(until end: TimeInterval) -> [String: InterfaceState]? {
+            guard end - clock() > floor else { return nil }
+            return SessionRoutes.within(end - clock()) { system.interfaceStates() }
+        }
         func left() -> TimeInterval { deadline - clock() }
-        func readTable() -> [KernelRoute]? {
-            guard left() > floor else { return nil }
-            return SessionRoutes.within(left()) { system.sessionRoutes(limit: SessionRoutes.maxBeforeRoutes) }
-        }
-        func readStates() -> [String: InterfaceState]? {
-            guard left() > floor else { return nil }
-            return SessionRoutes.within(left()) { system.interfaceStates() }
-        }
         guard left() > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-        guard let first = readTable() else { return .kept(left() > floor ? KeptRoute.Reason.unreadable : KeptRoute.Reason.outOfTime) }
+        guard let first = readTable(until: deadline) else {
+            return .kept(left() > floor ? KeptRoute.Reason.unreadable : KeptRoute.Reason.outOfTime)
+        }
         let competitors = ServerRoutes.competitors(of: route.network, in: first)
         guard let entry = competitors.first(where: route.matches) else { return .gone }
         guard competitors.count == 1 else { return .kept(KeptRoute.Reason.ambiguous) }
-        guard ServerRoutes.isDead(route, entry: entry, table: first, states: readStates()) else {
+        guard ServerRoutes.isDead(route, entry: entry, table: first, states: readStates(until: deadline)) else {
             return .kept(left() > floor ? KeptRoute.Reason.notDead : KeptRoute.Reason.outOfTime)
         }
         return serialize {
-            guard left() > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+            // Held on the sessions' queue for at most `maxQueueHold`, whatever is left of the request's time.
+            let end = min(deadline, clock() + maxQueueHold)
+            guard end - clock() > floor else { return .kept(KeptRoute.Reason.outOfTime) }
             guard !isRunning() else { return .kept(KeptRoute.Reason.sessionRunning) }
             // The final preflight: the interfaces, then the table, which is the last thing read before the command.
-            let states = readStates()
-            guard let last = readTable() else { return .kept(KeptRoute.Reason.unreadable) }
+            let states = readStates(until: end)
+            guard let last = readTable(until: end) else {
+                return .kept(end - clock() > floor ? KeptRoute.Reason.unreadable : KeptRoute.Reason.outOfTime)
+            }
             let now = ServerRoutes.competitors(of: route.network, in: last)
             guard now == competitors, ServerRoutes.isDead(route, entry: entry, table: last, states: states) else {
                 return .kept(KeptRoute.Reason.notDead)
             }
             guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
-            guard left() - verificationReserve > floor else { return .kept(KeptRoute.Reason.outOfTime) }
-            let result = system.run(command, until: min(clock() + 3, deadline - verificationReserve), clock: clock)
-            guard let after = readTable() else { return .kept(KeptRoute.Reason.unreadable) }
+            guard end - clock() - verificationReserve > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+            let result = system.run(command, until: end - verificationReserve, clock: clock)
+            guard let after = readTable(until: end) else { return .kept(KeptRoute.Reason.unreadable) }
             guard after.contains(where: route.matches) else { return .removed }
             return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
         }
     }
+
+    /// The longest a delete's last step holds the queue sessions start and stop on (`removeExactly`'s `serialize`),
+    /// whatever is left of the request's time: past it, the route is kept (`outOfTime`).
+    public static let maxQueueHold: TimeInterval = 1
 
     /// The Mac: goes through every record of `uid` (`profileID`'s first) but those of `running` profiles (a session of
     /// theirs runs or starts: their routes are all kept, `sessionRunning`; `isRunning` asks again right before a delete,
