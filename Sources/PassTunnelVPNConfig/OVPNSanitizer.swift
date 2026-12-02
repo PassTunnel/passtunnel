@@ -379,6 +379,14 @@ public enum OVPNSanitizer {
         return result
     }
 
+    /// The host of every `remote` OpenVPN takes as a server (`isRemote`), in file order, `<connection>` blocks
+    /// included, as written (a name or an address).
+    public static func remoteHosts(of text: String) -> [String] {
+        appliedOptions(of: text).options.compactMap { option in
+            option.words.first == "remote" && (2...4).contains(option.words.count) ? option.words[1] : nil
+        }
+    }
+
     static func forEachDirective(in text: String, keepSetenvOpt: Bool = false, _ body: ([String]) -> Void) {
         var block: (tag: String, verbatim: Bool)?
         for (index, line) in splitLines(text).enumerated() {

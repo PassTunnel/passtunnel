@@ -186,7 +186,7 @@ extension ConnectionManagerTests {
         XCTAssertEqual(atEnd.count, atConnect.count + 2)
         XCTAssertEqual(atEnd.suffix(2), [.disconnectedByUser, .dnsRestored(service: "Wi-Fi", settings: ["10.8.0.1"])])
 
-        let cli = ConnectionManager(store: store, helper: helper, clock: clock)
+        let cli = ConnectionManager(store: store, helper: helper, clock: clock).withoutTheMachinesRoutes()
         cli.recordDNSNotes(p.id)
         XCTAssertEqual(cli.activity(p.id).map(\.kind), atEnd, "nothing twice")
     }

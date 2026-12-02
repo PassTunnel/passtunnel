@@ -474,6 +474,13 @@ public struct DiagnoseReport: Codable, Equatable {
     /// The Mac: a VPN's DNS that OpenVPN's DNS script left on a network service with no session to undo it
     /// (`DNSLeftBehind`), empty when there is none; nil on Linux and when it cannot be read.
     public var dnsLeftBehind: [DNSLeftBehind]?
+    /// Routes through a router of a network the computer is no longer on (`ServerRouteLeftBehind`: host routes, with the
+    /// profiles whose server has that address, and routes to networks; each with the command that removes it), empty
+    /// when there is none; nil when the routing table cannot be read. A host route to a server makes every connection to
+    /// it fail on the computer itself; a network's sends that network nowhere. On macOS the helper removes, before a try of
+    /// any of the user's profiles, those its own records hold (routes it saw a PassTunnel session add) while they lead
+    /// nowhere; any other is only reported. On Linux PassTunnel removes none (#325).
+    public var routesLeftBehind: [ServerRouteLeftBehind]?
 }
 
 public struct ProfileCheck: Codable, Equatable {

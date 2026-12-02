@@ -60,8 +60,8 @@ final class DaemonSocketTests: DaemonTestCase {
             (#"{"op":"reboot"}"#, "Unknown operation “reboot”"),
             (#"{"op":"perform"}"#, "without a “request”"),
             (#"{"op":"perform","request":{"type":"status"}}"#, "Protocol version mismatch"),
-            (#"{"op":"perform","request":{"type":"shell","protocol_version":5}}"#, "Unknown request type “shell”"),
-            (#"{"op":"perform","request":{"type":"stop","protocol_version":5}}"#, "field “profile_id”")
+            (#"{"op":"perform","request":{"type":"shell","protocol_version":6}}"#, "Unknown request type “shell”"),
+            (#"{"op":"perform","request":{"type":"stop","protocol_version":6}}"#, "field “profile_id”")
         ]
         for (line, expected) in cases {
             let reply = try HelperResponse(jsonData: Data(try exchange(daemon.socketPath, line).utf8))
@@ -73,7 +73,7 @@ final class DaemonSocketTests: DaemonTestCase {
     func testLineLimit() throws {
         let daemon = try makeDaemon()
         // A request that fills the line exactly is read (and judged by decodeRequest).
-        var line = #"{"op":"perform","request":{"type":"status","protocol_version":5}}"#
+        var line = #"{"op":"perform","request":{"type":"status","protocol_version":6}}"#
         line += String(repeating: " ", count: DaemonProtocol.maxLineBytes - line.utf8.count)
         XCTAssertTrue(try HelperResponse(jsonData: Data(try exchange(daemon.socketPath, line).utf8)).ok)
         let reply = try HelperResponse(jsonData: Data(try exchange(daemon.socketPath, line + " ").utf8))
@@ -676,6 +676,15 @@ final class PreviousInstanceTests: DaemonTestCase {
         XCTAssertEqual(PreviousInstance.entries(runRoot), [])
     }
 
+    /// `remove_session_routes` (protocol 6, #325) is macOS only: passtunneld answers it as refused and does nothing.
+    func testRemovingSessionRoutesIsRefused() throws {
+        let daemon = try makeDaemon()
+        let reply = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
+        XCTAssertFalse(reply.ok)
+        XCTAssertNil(reply.keptRoutes)
+        XCTAssertNil(reply.removedRoutes)
+    }
+
     func testDaemonCleansUpWhenItStarts() throws {
         try FileManager.default.createDirectory(atPath: runRoot + "/\(me)/acme", withIntermediateDirectories: true)
         _ = try makeDaemon()
@@ -819,7 +828,7 @@ final class UnixSocketClientTests: DaemonTestCase {
 
         let daemon = try makeDaemon()
         let current = await SystemHelperInspector(socketPath: daemon.socketPath, expectedBuild: "test-build").report()
-        XCTAssertEqual(current, HelperReport(state: "enabled", responding: true, protocolVersion: 5, outdated: false))
+        XCTAssertEqual(current, HelperReport(state: "enabled", responding: true, protocolVersion: 6, outdated: false))
         XCTAssertTrue(current.isUsable)
         let outdated = await SystemHelperInspector(socketPath: daemon.socketPath, expectedBuild: "older").report()
         XCTAssertEqual(outdated.outdated, true)

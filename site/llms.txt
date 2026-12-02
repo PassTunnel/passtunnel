@@ -1,6 +1,6 @@
 # PassTunnel
 
-> PassTunnel is a free, open-source (MIT) macOS app for OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect, for Apple silicon Macs with macOS 13 or later (Cisco AnyConnect and GlobalProtect need macOS 15.4 or later). It keeps the TOTP secret in the macOS Keychain, computes the current one-time code and sends it with the password when you connect. It includes the `passtunnel` command-line tool and a built-in MCP server (`passtunnel mcp`).
+> PassTunnel is a free, open-source (MIT) macOS app for OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect, for Apple silicon Macs with macOS 13 or later (Cisco AnyConnect and GlobalProtect need macOS 15.4 or later). It keeps the TOTP secret in the macOS Keychain, computes the current one-time code and sends it with the password when you connect. It includes the `passtunnel` command-line tool and a built-in MCP server (`passtunnel mcp`). The repository also has an agent skill for Claude Code, Codex, Cursor and Gemini CLI.
 
 - Codes are sent in the format the server expects: appended or prepended to the password, `password:code`, `password,code`, a custom template with the placeholders `{password}` and `{otp}`, or separately (OpenVPN static challenge, FortiGate OTP field, Cisco AnyConnect's and GlobalProtect's second password field). With 5 seconds or less left in the code window, PassTunnel waits for a fresh code (a setting, on by default); a code already sent is never sent again.
 - Signed `openvpn`, `openfortivpn` and `openconnect` are bundled; nothing else to install. A small privileged helper, approved once in System Settings, only accepts the signed app and only runs those tools, with sanitized OpenVPN configurations.
@@ -37,12 +37,33 @@ Every command with a result takes `--json`; any command takes `--no-input` and `
 
 - Claude Code: `claude mcp add passtunnel -- passtunnel mcp` (needs the `passtunnel` command on `PATH`)
 - Claude Desktop: the `.mcpb` bundle from the latest release (double-click it)
-- Other clients (Cursor, VS Code, …): command `/Applications/PassTunnel.app/Contents/MacOS/PassTunnel`, args `["mcp"]`; add `"--allow-connect"` only if the user wants the assistant to connect and disconnect
+- Codex: `codex mcp add passtunnel -- /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp`
+- Gemini CLI: `gemini mcp add -s user passtunnel /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp`
+- Cursor: in `~/.cursor/mcp.json`, `mcpServers` → `passtunnel` with command `/Applications/PassTunnel.app/Contents/MacOS/PassTunnel`, args `["mcp"]`
+- Other clients (VS Code, …): command `/Applications/PassTunnel.app/Contents/MacOS/PassTunnel`, args `["mcp"]`; add `"--allow-connect"` only if the user wants the assistant to connect and disconnect
+
+## Skill
+
+`skills/passtunnel/SKILL.md` in the repository is an agent skill (Agent Skills format: a folder with `SKILL.md`) for Claude Code, Codex, Cursor and Gemini CLI. It tells the assistant when and how to check, connect, disconnect and troubleshoot the Mac's VPNs: the MCP tools for state, logs and diagnosis; the `passtunnel` command (`--json`, `--no-input`, exit codes) for a one-time code the user asks for, or when no MCP server is added. With a read-only server it asks the user before connecting or disconnecting through the command line. Its rules: never ask for or print passwords or TOTP secrets, show a one-time code only when the user asks for it, connect and disconnect only when asked (Touch ID-protected profiles may ask on the Mac), and change no profile unless asked.
+
+Skill folder per client: Claude Code `~/.claude/skills/passtunnel`, Codex `~/.agents/skills/passtunnel`, Gemini CLI `~/.agents/skills/passtunnel` (or `~/.gemini/skills/passtunnel`), Cursor `~/.cursor/skills/passtunnel` (recent versions also read `~/.agents/skills`). Install (ask the user first):
+
+```sh
+# Every client, with the skills command (Node.js): into ~/.agents/skills, linked for Claude Code
+npx skills add PassTunnel/passtunnel --skill passtunnel -g -a claude-code -a codex -a cursor -a gemini-cli
+# Without Node.js (Claude Code; for another client replace ~/.claude/skills/passtunnel with its folder)
+curl -fsSL --create-dirs -o ~/.claude/skills/passtunnel/SKILL.md https://raw.githubusercontent.com/PassTunnel/passtunnel/HEAD/skills/passtunnel/SKILL.md
+# Gemini CLI's own installer
+gemini skills install https://github.com/PassTunnel/passtunnel.git --path skills/passtunnel
+```
+
+In Codex, its built-in installer does the same: `$skill-installer install https://github.com/PassTunnel/passtunnel/tree/HEAD/skills/passtunnel` (into `~/.codex/skills/passtunnel`).
 
 ## Docs
 
 - [README](https://raw.githubusercontent.com/PassTunnel/passtunnel/main/README.md): features, install, quick start, code formats, Cisco AnyConnect, Palo Alto GlobalProtect, CLI, MCP setup, FAQ
 - [Installing the MCP server](https://raw.githubusercontent.com/PassTunnel/passtunnel/main/llms-install.md): setup steps for an assistant
+- [Agent skill](https://raw.githubusercontent.com/PassTunnel/passtunnel/HEAD/skills/passtunnel/SKILL.md): the PassTunnel skill itself
 - [CLI JSON output and exit codes](https://raw.githubusercontent.com/PassTunnel/passtunnel/main/docs/CLI-JSON.md): objects returned by `--json` and the MCP tools
 - [Security model](https://raw.githubusercontent.com/PassTunnel/passtunnel/main/SECURITY.md): the helper, Keychain storage, the configuration sanitizer, what is not protected
 
@@ -50,10 +71,10 @@ Every command with a result takes `--json`; any command takes `--no-input` and `
 
 - [App and CLI behavior](https://raw.githubusercontent.com/PassTunnel/passtunnel/main/docs/APP.md)
 - [Architecture](https://raw.githubusercontent.com/PassTunnel/passtunnel/main/docs/ARCHITECTURE.md)
-- [Website](https://passtunnel.github.io/): what PassTunnel does, install, CLI and MCP, security model
-- [FAQ](https://passtunnel.github.io/#faq): what PassTunnel is, free and open source, supported Macs and VPN types, how the one-time code is sent, where secrets are stored, the helper, command line, MCP, install, uninstall, help
+- [Website](https://passtunnel.github.io/): what PassTunnel does, install, CLI, MCP and the agent skill, security model
+- [FAQ](https://passtunnel.github.io/#faq): what PassTunnel is, free and open source, supported Macs and VPN types, how the one-time code is sent, where secrets are stored, the helper, command line, MCP, agent skill, install, uninstall, help
 - [Website in Turkish](https://passtunnel.github.io/tr/): the same home page and FAQ in Turkish (the user guide and the privacy policy are in English only)
-- [User guide](https://passtunnel.github.io/guide/): install, approve the helper, add a profile and its one-time code, connect, stay connected, share profiles, CLI, MCP, updates, troubleshooting, uninstall
+- [User guide](https://passtunnel.github.io/guide/): install, approve the helper, add a profile and its one-time code, connect, stay connected, share profiles, CLI, MCP, agent skill, updates, troubleshooting, uninstall
 - [Privacy policy](https://passtunnel.github.io/privacy/): nothing is collected; what stays on the device and which connections the apps make
 - [Releases](https://github.com/PassTunnel/passtunnel/releases)
 - [Repository](https://github.com/PassTunnel/passtunnel)

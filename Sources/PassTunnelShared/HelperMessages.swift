@@ -226,7 +226,7 @@ public struct OpenConnectStart: Codable, Equatable, CustomStringConvertible, Cus
 }
 
 /// Request sent to the helper. Encoded as a flat JSON object with a `type` discriminator and the
-/// sender's protocol version, e.g. `{"profile_id":"acme","protocol_version":5,"type":"stop"}`.
+/// sender's protocol version, e.g. `{"profile_id":"acme","protocol_version":6,"type":"stop"}`.
 /// Use `jsonData()` / `init(jsonData:)` so both sides agree on the encoder settings; the helper
 /// decodes through `HelperCore.decodeRequest`, which also enforces size and version.
 public enum HelperRequest: Codable, Equatable {
@@ -237,13 +237,24 @@ public enum HelperRequest: Codable, Equatable {
     case startOpenConnect(OpenConnectStart)
     case stop(profileID: String)
     case status
+    /// Protocol 6 (#325): before a try of the profile, remove the routes of the caller's records (the profile's first,
+    /// then the user's other profiles') that lead nowhere now (`HelperCore.repairRecordedRoutes`), within `timeout`
+    /// seconds of its arrival (`timeout_ms`; at most `maxRouteRepairTimeout`).
+    /// `acknowledged`: the token of an earlier reply's `routesNotRecorded` the client recorded, which then goes (a
+    /// newer note stays).
+    case removeSessionRoutes(profileID: String, timeout: TimeInterval, acknowledged: String? = nil)
+
+    /// The longest a `removeSessionRoutes` may take on the helper's side, whatever its `timeout` says.
+    public static let maxRouteRepairTimeout: TimeInterval = 4
 
     enum Kind: String, Codable {
         case startOpenVPN = "start_openvpn", startForti = "start_forti", startOpenConnect = "start_openconnect", stop, status
+        case removeSessionRoutes = "remove_session_routes"
     }
 
     private enum TypeKey: String, CodingKey { case type, protocolVersion = "protocol_version" }
     private enum StopKeys: String, CodingKey { case profileID = "profile_id" }
+    private enum RouteKeys: String, CodingKey { case profileID = "profile_id", timeoutMs = "timeout_ms", acknowledged }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: TypeKey.self)
@@ -255,6 +266,13 @@ public enum HelperRequest: Codable, Equatable {
             let s = try decoder.container(keyedBy: StopKeys.self)
             self = .stop(profileID: try s.decode(String.self, forKey: .profileID))
         case .status: self = .status
+        case .removeSessionRoutes:
+            let s = try decoder.container(keyedBy: RouteKeys.self)
+            let milliseconds = try s.decode(Int.self, forKey: .timeoutMs)
+            self = .removeSessionRoutes(
+                profileID: try s.decode(String.self, forKey: .profileID),
+                timeout: min(Self.maxRouteRepairTimeout, Double(max(0, milliseconds)) / 1000),
+                acknowledged: try s.decodeIfPresent(String.self, forKey: .acknowledged))
         }
     }
 
@@ -277,6 +295,12 @@ public enum HelperRequest: Codable, Equatable {
             try s.encode(id, forKey: .profileID)
         case .status:
             try c.encode(Kind.status, forKey: .type)
+        case .removeSessionRoutes(let id, let timeout, let acknowledged):
+            try c.encode(Kind.removeSessionRoutes, forKey: .type)
+            var s = encoder.container(keyedBy: RouteKeys.self)
+            try s.encode(id, forKey: .profileID)
+            try s.encode(Int((max(0, timeout) * 1000).rounded(.down)), forKey: .timeoutMs)
+            try s.encodeIfPresent(acknowledged, forKey: .acknowledged)
         }
     }
 
@@ -336,6 +360,16 @@ public struct HelperResponse: Codable, Equatable {
     /// `startOpenVPN` with `query_remote` (#298): true when OpenVPN was started with `--management-query-remote`.
     /// A helper that predates the flag leaves it out (and started OpenVPN without it).
     public var remoteQuery: Bool?
+    /// `removeSessionRoutes` (protocol 6): the routes removed; absent when none was.
+    public var removedRoutes: [ServerRoute]?
+    /// `removeSessionRoutes`: the routes of the records that are still there, each with why; absent when none is.
+    public var keptRoutes: [KeptRoute]?
+    /// `removeSessionRoutes`: routes a session added went unrecorded, as the records were full (`SessionRoutes.record`):
+    /// those are never removed automatically. The note's token, in every reply until a request acknowledges it.
+    public var routesNotRecorded: String?
+    /// `removeSessionRoutes`: how many routes the reply leaves out of `removedRoutes` and `keptRoutes`, beyond
+    /// `HelperCore.maxReplyRoutes` each.
+    public var routesOmitted: Int?
 
     public enum ErrorCode {
         /// config.ovpn is not the file the app checked (`OpenVPNStart.configSHA256`). Not retryable:
@@ -346,6 +380,8 @@ public struct HelperResponse: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case ok, error, errorCode = "error_code", pid, running, mgmtSocket = "mgmt_socket", mgmtSockets = "mgmt_sockets"
         case helperBuild = "helper_build", tunnels, remoteQuery = "remote_query"
+        case removedRoutes = "removed_routes", keptRoutes = "kept_routes", routesNotRecorded = "routes_not_recorded"
+        case routesOmitted = "routes_omitted"
     }
 
     public init(

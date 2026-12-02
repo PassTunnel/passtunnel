@@ -42,7 +42,7 @@ final class GlobalProtectRequestTests: XCTestCase {
         }
         let object = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: try HelperRequest.startOpenConnect(Self.start()).jsonData()) as? [String: Any])
-        XCTAssertEqual(object["protocol_version"] as? Int, 5)
+        XCTAssertEqual(object["protocol_version"] as? Int, PT.helperProtocolVersion)
         XCTAssertEqual(object["protocol"] as? String, "gp")
         XCTAssertEqual(object["host"] as? String, "gw1.example.com")
         XCTAssertEqual(object["profile_server_cert"] as? String, examplePin)
@@ -50,7 +50,7 @@ final class GlobalProtectRequestTests: XCTestCase {
         XCTAssertEqual(object["cookie"] as? String, exampleGPCookie)
         // The keys as the design names them, decoded from text.
         let json = """
-            {"type":"start_openconnect","protocol_version":5,"protocol":"gp","profile_id":"acme","profile_dir":"/d/acme",\
+            {"type":"start_openconnect","protocol_version":6,"protocol":"gp","profile_id":"acme","profile_dir":"/d/acme",\
             "log_path":"/d/acme/vpn.log","host":"gw1.example.com","port":443,"usergroup":"",\
             "connect_url":"https://gw1.example.com/","resolve":"gw1.example.com:192.0.2.20","cookie":"\(exampleGPCookie)",\
             "server_cert":"\(otherExamplePin)","profile_server_cert":"\(examplePin)",\
@@ -75,7 +75,7 @@ final class GlobalProtectRequestTests: XCTestCase {
             old["protocol_version"] = 4
             if withKeys { old["protocol"] = "gp" } else { old["profile_gateway_server_cert"] = nil }
             XCTAssertThrowsError(try HelperCore.decodeRequest(try JSONSerialization.data(withJSONObject: old))) {
-                XCTAssertEqual($0 as? HelperCore.RequestError, .versionMismatch(client: 4, helper: 5))
+                XCTAssertEqual($0 as? HelperCore.RequestError, .versionMismatch(client: 4, helper: PT.helperProtocolVersion))
             }
         }
         // Labelled Cisco AnyConnect: GlobalProtect's cookie, its gateway pin and a gateway on another server than

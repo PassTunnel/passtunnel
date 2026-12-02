@@ -193,7 +193,7 @@ final class SharedStateTests: XCTestCase {
     }
 
     func manager(_ q: ManagementQuerying) -> ConnectionManager {
-        ConnectionManager(store: store, helper: helper, management: q, clock: FakeClock(since))
+        ConnectionManager(store: store, helper: helper, management: q, clock: FakeClock(since)).withoutTheMachinesRoutes()
     }
 
     func makeProfile() throws -> Profile {

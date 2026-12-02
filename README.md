@@ -29,6 +29,7 @@ your TOTP secret in the Keychain and fills in the current code (and your passwor
 [Palo Alto GlobalProtect](#palo-alto-globalprotect) ·
 [CLI](#command-line) ·
 [AI assistants](#use-with-ai-assistants-mcp) ·
+[Agent skill](#agent-skill) ·
 [FAQ](#faq) ·
 [Security](SECURITY.md) ·
 [Project](#project) ·
@@ -88,7 +89,9 @@ your TOTP secret in the Keychain and fills in the current code (and your passwor
   codes and shell completions: the same features as the app.
 - **Works with AI assistants.** `passtunnel mcp` is an MCP server, so Claude Code, Claude Desktop
   and other MCP clients can check your VPNs, read logs and diagnose problems. Read-only unless
-  you allow connecting, and it never hands out passwords, secrets or codes.
+  you allow connecting, and it never hands out passwords, secrets or codes. An
+  [agent skill](#agent-skill) for Claude Code, Codex, Cursor and Gemini CLI teaches the assistant
+  how to use it.
 - **No sudoers rule, no admin password at every connect.** A small privileged helper, registered
   through macOS's own `SMAppService` and approved once, runs only the VPN tools signed and shipped
   inside the app, with sanitized configurations. See [SECURITY.md](SECURITY.md).
@@ -442,7 +445,7 @@ connection and tell you what is wrong.
 | `list_profiles` | Profiles with type, state, whether connecting asks for Touch ID, auto-reconnect, connect at login |
 | `get_status` | State, tunnel IP, since when, last error and why (sign-in rejected, server unreachable or not found, …; whether the sign-in was sent); whether the helper is installed and current |
 | `get_logs` | The last lines (up to 500) of a profile's VPN log, with anything that looks like a credential redacted; with `source: "activity"`, what PassTunnel did instead (connecting, code waits, sign-in accepted or rejected, drops), without passwords or code digits |
-| `diagnose` | App version and location, helper state, whether each bundled VPN tool starts on this macOS version (run with `--version`), whether the Mac is online and over what network (the system's own view, nothing is contacted), and per profile whether config, server and saved credentials are in place and the last clock measurement; with `check_clock`, also asks Apple's time server how far the clock is off |
+| `diagnose` | App version and location, helper state, whether each bundled VPN tool starts on this macOS version (run with `--version`), whether the Mac is online and over what network (the system's own view, nothing is contacted), and per profile whether config, server and saved credentials are in place and the last clock measurement; routes to a VPN server or a network left behind through a router of another network and, on the Mac, a VPN's DNS left on a network service; with `check_clock`, also asks Apple's time server how far the clock is off |
 | `connect`, `disconnect` | Only with `--allow-connect` |
 
 **Read-only by default.** Without `--allow-connect` the assistant can look, not act. With it, it
@@ -488,10 +491,71 @@ path. In `~/Library/Application Support/Claude/claude_desktop_config.json`:
 }
 ```
 
+**Codex** (the CLI, the IDE extension and the desktop app share `~/.codex/config.toml`):
+
+```sh
+codex mcp add passtunnel -- /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp
+```
+
+**Gemini CLI** (`-s user` writes `~/.gemini/settings.json`; without it the entry goes to the
+project's `.gemini/settings.json`):
+
+```sh
+gemini mcp add -s user passtunnel /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp
+```
+
+**Cursor:** the button above, or the same `mcpServers` entry as for Claude Desktop in
+`~/.cursor/mcp.json`.
+
 The Cursor and VS Code buttons above add the same read-only entry. Add `"--allow-connect"` to `args` to allow connecting. Other MCP clients work the same way: the
 command is the app binary (or `passtunnel`), the argument `mcp`. Diagnostics go to stderr. The
 server speaks MCP 2026-07-28 and, for clients that start with an `initialize` handshake,
 2025-11-25 back to 2024-11-05.
+
+## Agent skill
+
+[`skills/passtunnel/SKILL.md`](skills/passtunnel/SKILL.md) is an agent skill in the
+[Agent Skills](https://agentskills.io) format for Claude Code, Codex, Cursor and Gemini CLI. It tells
+the assistant when and how to check, connect, disconnect and troubleshoot your VPNs: with the MCP
+tools above for state, logs and diagnosis, and with the `passtunnel` command (`--json`,
+`--no-input`, the exit codes) for a one-time code you ask for, or when no MCP server is added. When
+the server is read-only, it asks you before connecting or disconnecting through the command line.
+It never asks for or prints passwords or TOTP secrets, shows a one-time code only when you ask for
+it, connects and disconnects only when you ask (a Touch ID-protected profile may still ask on your
+Mac), and changes no profile unless you ask.
+
+Each client reads skills from its own folder:
+
+| Client | Skill folder |
+|---|---|
+| Claude Code | `~/.claude/skills/passtunnel` |
+| Codex | `~/.agents/skills/passtunnel` |
+| Gemini CLI | `~/.agents/skills/passtunnel` (or `~/.gemini/skills/passtunnel`) |
+| Cursor | `~/.cursor/skills/passtunnel` (recent versions also read `~/.agents/skills`) |
+
+Install it for all four with the [`skills`](https://github.com/vercel-labs/skills) command (needs
+Node.js; leave out the clients you do not use). It puts the skill in `~/.agents/skills/passtunnel`
+and links it into `~/.claude/skills` for Claude Code:
+
+```sh
+npx skills add PassTunnel/passtunnel --skill passtunnel -g -a claude-code -a codex -a cursor -a gemini-cli
+```
+
+Without Node.js, download the file. This is for Claude Code; for another client, replace
+`~/.claude/skills/passtunnel` with its folder. Run it again to update the skill.
+
+```sh
+curl -fsSL --create-dirs -o ~/.claude/skills/passtunnel/SKILL.md \
+  https://raw.githubusercontent.com/PassTunnel/passtunnel/HEAD/skills/passtunnel/SKILL.md
+```
+
+Two clients have an installer of their own:
+
+- **Gemini CLI:** `gemini skills install https://github.com/PassTunnel/passtunnel.git --path skills/passtunnel`
+- **Codex:** in a Codex session, `$skill-installer install https://github.com/PassTunnel/passtunnel/tree/HEAD/skills/passtunnel`
+  (into `~/.codex/skills/passtunnel`)
+
+The client picks the skill up in a new session.
 
 ## Sharing profiles
 
@@ -605,6 +669,16 @@ Then use `new.p12` in the configuration (or import the `.ovpn` again so it is em
 
 Yes. Set the one-time code to *None* for a plain user/password or certificate-only VPN, or to *Ask
 each time* if you use a hardware token or SMS.
+</details>
+
+<details>
+<summary><b>Is there a VPN skill for Claude Code, Codex or other AI assistants?</b></summary>
+
+Yes. [`skills/passtunnel`](skills/passtunnel/SKILL.md) is an agent skill for Claude Code, Codex,
+Cursor and Gemini CLI that lets the assistant check, connect, disconnect and troubleshoot the Mac's
+VPNs through PassTunnel, without ever handling passwords or TOTP secrets. Install it with
+`npx skills add PassTunnel/passtunnel --skill passtunnel -g`, or see [Agent skill](#agent-skill) for
+the other ways; add the [MCP server](#use-with-ai-assistants-mcp) too.
 </details>
 
 <details>

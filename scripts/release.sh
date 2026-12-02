@@ -236,7 +236,9 @@ if ((!SKIP_NOTARIZE)); then
 fi
 
 step "checking the Sparkle tools and key"
-swift package resolve >/dev/null
+# swift-retry.sh fetches a dependency again that could not be downloaded for a moment. Its output is
+# not thrown away: swift-retry.sh merges standard error into it, and SwiftPM's error must stay visible.
+"$ROOT/scripts/swift-retry.sh" swift package resolve
 for tool in generate_appcast generate_keys sign_update; do
     [[ -x "$SPARKLE_BIN/$tool" ]] || die "$SPARKLE_BIN/$tool not found (swift package resolve)"
 done

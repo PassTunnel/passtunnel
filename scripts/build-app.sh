@@ -155,6 +155,12 @@ trap 'rm -f "$PINS"' EXIT
     echo "#endif"
 } > "$PINS"
 
+# The dependencies first, as release.sh does: swift-retry.sh fetches one again that could not be
+# downloaded for a moment (Sparkle's binary from its GitHub release). It only resolves what
+# Package.resolved pins, which the build would otherwise do itself; nothing is built here.
+echo "==> swift package resolve"
+"$ROOT/scripts/swift-retry.sh" swift package resolve
+
 echo "==> swift build -c release"
 # -Xlinker -S: no debug map (the stabs that name every object file by its absolute path in .build,
 # with its modification time). Nothing uses it: no dSYM is made from it, and the symbol table stays.

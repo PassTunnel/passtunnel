@@ -10,8 +10,13 @@ import Glibc
 /// Points the secret items of the code under test at `service`. The Linux tests keep the items in
 /// memory (`PASSTUNNEL_SECRET_STORE=memory`), never in a real keyring or credential store; the Mac's use
 /// the Keychain under that service.
+/// The run root test managers use (`ConnectionManager.helperRunRoot`): nothing is ever there.
+let testRunRoot = "/nonexistent/passtunnel-test-run"
+
 func useTestSecrets(service: String) {
     setenv("PASSTUNNEL_KEYCHAIN_SERVICE", service, 1)
+    // Never a real session's management socket (`ConnectionManager.defaultHelperRunRoot`).
+    setenv("PASSTUNNEL_TEST_RUN_ROOT", testRunRoot, 1)
     #if !canImport(Security)
     setenv("PASSTUNNEL_SECRET_STORE", MemorySecretStore.name, 1)
     #endif
@@ -46,5 +51,18 @@ enum TestSocket {
         }
         _ = listen(fd, backlog)
         return fd
+    }
+}
+
+extension ConnectionManager {
+    /// Never this machine's routing table nor a real name lookup (#325): no route left behind, no address for a name. A
+    /// test that wants a route left behind sets `leftBehindRoutes` and `resolveServerName` itself.
+    @discardableResult
+    func withoutTheMachinesRoutes() -> ConnectionManager {
+        leftBehindRoutes = { _ in [] }
+        resolveServerName = { _, _ in [] }
+        tunnelRoutes = { _ in [] }
+        helperRunRoot = testRunRoot
+        return self
     }
 }

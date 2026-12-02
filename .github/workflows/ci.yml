@@ -37,9 +37,9 @@
 #   Release scripts   shellcheck of next-version.sh, update-notes.sh, their tests, build-linux.sh,
 #                     coverage-report.sh, compare-app.sh, verify-build.sh, check-tool-symbols.sh, its test,
 #                     make-system-symbols.sh and test-bundled-config-paths.sh, swift-retry.sh and its test,
-#                     the scripts of Tests/ocserv and Tests/globalprotect, and the self-tests of
-#                     scripts/next-version.sh and scripts/update-notes.sh (in temporary repositories) and
-#                     swift-retry.sh
+#                     apt-install.sh and its test, the scripts of Tests/ocserv and Tests/globalprotect, and
+#                     the self-tests of scripts/next-version.sh and scripts/update-notes.sh (in temporary
+#                     repositories), swift-retry.sh and apt-install.sh
 #   Site              shellcheck of the site scripts and scripts/check-site.sh, the static checks
 #                     of the website in site/ (docs/WEBSITE.md)
 #
@@ -47,6 +47,11 @@
 # pull-request.yml, which also runs when the title, body or base branch is edited. Whether the release
 # builds are repeatable is checked by repeatable.yml, which is not a required check. A newer push to a
 # pull request cancels the run of the older one; runs on dev and main always finish.
+#
+# Downloads that fail for a moment are tried again, each time with a GitHub Actions warning annotation
+# (issue 326): SwiftPM's where a step runs through scripts/swift-retry.sh (which also runs a command
+# once more after a crash of the build system, issue 202), Ubuntu's packages through
+# scripts/apt-install.sh. A real failure still fails the step.
 name: CI
 
 on:
@@ -90,8 +95,11 @@ jobs:
       - name: Lint (swift format)
         run: git ls-files '*.swift' | xargs swift format lint --strict
 
+      # swift-retry.sh runs the build up to twice more if SwiftPM could not download a dependency (such as
+      # Sparkle's binary from its GitHub release), and once more if the build system itself crashed (its
+      # report and a swift-build frame); never on an error of ours.
       - name: Build
-        run: swift build
+        run: scripts/swift-retry.sh swift build
 
       # The tests isolate themselves (PASSTUNNEL_HOME and PASSTUNNEL_KEYCHAIN_SERVICE per test).
       - name: Test
@@ -229,7 +237,8 @@ jobs:
           swift --version
 
       # scripts/swift-retry.sh runs the command once more if the build system itself crashed (exit 139
-      # and a swift-build frame in the report), never on an error of ours.
+      # and a swift-build frame in the report), and up to twice more if SwiftPM could not download a
+      # dependency; never on an error of ours.
       - name: Build
         run: scripts/swift-retry.sh swift build
 
@@ -243,13 +252,13 @@ jobs:
       - name: Smoke-test passtunnel
         run: |
           set -euo pipefail
-          command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq >/dev/null; }
+          scripts/apt-install.sh jq
           bin="$(swift build --show-bin-path)/passtunnel"
           PASSTUNNEL_HOME="$(mktemp -d)"
           export PASSTUNNEL_HOME
           "$bin" --version | tee version.txt
           grep -qx "PassTunnel 0.0.0-dev" version.txt
-          "$bin" version --json | jq -e '.version == "0.0.0-dev" and .helper_protocol_version == 5'
+          "$bin" version --json | jq -e '.version == "0.0.0-dev" and .helper_protocol_version == 6'
           "$bin" list --json | jq -e '. == []'
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
@@ -284,8 +293,7 @@ jobs:
       - name: Secret Service round trip (throwaway keyring)
         run: |
           set -euo pipefail
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends libsecret-tools gnome-keyring dbus dbus-daemon >/dev/null
+          scripts/apt-install.sh libsecret-tools gnome-keyring dbus dbus-daemon
           XDG_DATA_HOME="$(mktemp -d)"
           XDG_RUNTIME_DIR="$(mktemp -d)"
           export XDG_DATA_HOME XDG_RUNTIME_DIR
@@ -310,15 +318,14 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           set -euo pipefail
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends jq socat openvpn openfortivpn ppp ca-certificates >/dev/null
+          scripts/apt-install.sh jq socat openvpn openfortivpn ppp ca-certificates
           (openvpn --version || true) | head -n 1     # exits with 1 after printing
           bin="$(swift build --show-bin-path)"
           sock=/run/passtunnel/daemon.sock
           call() { socat -t 30 - "UNIX-CONNECT:$sock"; }
           call_as() { runuser -u "$1" -- socat -t 30 - "UNIX-CONNECT:$sock"; }
-          status='{"op":"perform","request":{"type":"status","protocol_version":5}}'
-          stop='{"op":"perform","request":{"type":"stop","protocol_version":5,"profile_id":"acme"}}'
+          status='{"op":"perform","request":{"type":"status","protocol_version":6}}'
+          stop='{"op":"perform","request":{"type":"stop","protocol_version":6,"profile_id":"acme"}}'
           PASSTUNNEL_HOME="$(mktemp -d)"
           export PASSTUNNEL_HOME
 
@@ -349,10 +356,10 @@ jobs:
           test "$(stat -c '%a %U' "$sock")" = "666 root"
 
           build="$(sha256sum /usr/local/sbin/passtunneld | cut -d' ' -f1)"
-          printf '%s\n' '{"op":"hello"}' | call | jq -e --arg build "$build" '.protocol == 5 and .build == $build'
+          printf '%s\n' '{"op":"hello"}' | call | jq -e --arg build "$build" '.protocol == 6 and .build == $build'
           printf '%s\n' "$status" | call | jq -e '.ok and .running == {} and .mgmt_sockets == {}'
           "$bin/passtunnel" helper status --json \
-            | jq -e '.state == "enabled" and .responding and .protocol_version == 5 and .outdated == false'
+            | jq -e '.state == "enabled" and .responding and .protocol_version == 6 and .outdated == false'
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
@@ -360,12 +367,12 @@ jobs:
             | "$bin/passtunnel" mcp | jq -se 'INDEX(.id) as $r | $r["2"].result.structuredContent.helper
               | .state == "enabled" and .responding and .outdated == false'
 
-          start='{"op":"perform","request":{"type":"start_openvpn","protocol_version":5,"profile_id":"acme","profile_dir":"/nonexistent","log_path":"/nonexistent/vpn.log"}}'
+          start='{"op":"perform","request":{"type":"start_openvpn","protocol_version":6,"profile_id":"acme","profile_dir":"/nonexistent","log_path":"/nonexistent/vpn.log"}}'
           printf '%s\n' "$start" | call_as nobody | jq -e '.ok == false and (.error | test("group .passtunnel. does not exist"))'
           groupadd --system passtunnel
           printf '%s\n' "$start" | call_as nobody | jq -e '.ok == false and (.error | test("members of the group .passtunnel."))'
           printf '%s\n' "$status" | call_as nobody | jq -e '.ok and .running == {}'
-          printf '%s\n' '{"op":"hello"}' | call_as nobody | jq -e '.protocol == 5'
+          printf '%s\n' '{"op":"hello"}' | call_as nobody | jq -e '.protocol == 6'
 
           useradd --create-home --groups passtunnel alice
           uid="$(id -u alice)"
@@ -375,7 +382,7 @@ jobs:
             "peer-fingerprint $(printf '00:%.0s' $(seq 31))00" | runuser -u alice -- tee "$profile/config.ovpn" >/dev/null
           sha="$(sha256sum "$profile/config.ovpn" | cut -d' ' -f1)"
           request="$(jq -cn --arg dir "$profile" --arg sha "$sha" '{op: "perform", request: {type: "start_openvpn",
-            protocol_version: 5, profile_id: "acme", profile_dir: $dir, log_path: ($dir + "/vpn.log"),
+            protocol_version: 6, profile_id: "acme", profile_dir: $dir, log_path: ($dir + "/vpn.log"),
             username: "alice", secret: "example-password", config_sha256: $sha}}')"
           run="/run/passtunnel/$uid/acme"
           printf '%s\n' "$request" | call_as alice | tee start.json \
@@ -410,7 +417,7 @@ jobs:
           gateway=$!
           forti=/home/alice/.local/share/passtunnel/profiles/fortinet
           runuser -u alice -- mkdir -p "$forti"
-          fstart="$(jq -cn --arg dir "$forti" '{op: "perform", request: {type: "start_forti", protocol_version: 5,
+          fstart="$(jq -cn --arg dir "$forti" '{op: "perform", request: {type: "start_forti", protocol_version: 6,
             profile_id: "fortinet", profile_dir: $dir, log_path: ($dir + "/vpn.log"), host: "127.0.0.1", port: 10443,
             username: "alice", password: "example-password", otp: "123456", trusted_cert: "", set_dns: true,
             set_routes: true}}')"
@@ -429,7 +436,7 @@ jobs:
           grep -qx 'pppd-use-peerdns = 0' "$frun/openfortivpn.conf"
           if grep -qa example-password fcmdline.txt "/proc/$fpid/environ"; then echo "the password left the config"; exit 1; fi
           test "$(stat -c '%U %a' "$forti/vpn.log")" = "alice 600"
-          fstop='{"op":"perform","request":{"type":"stop","protocol_version":5,"profile_id":"fortinet"}}'
+          fstop='{"op":"perform","request":{"type":"stop","protocol_version":6,"profile_id":"fortinet"}}'
           printf '%s\n' "$status" | call_as alice | jq -e --argjson pid "$fpid" '.running == {"fortinet": $pid} and .mgmt_sockets == {}'
           printf '%s\n' "$fstop" | call_as nobody | jq -e '.ok and .pid == null'
           printf '%s\n' "$fstop" | call_as alice | jq -e --argjson pid "$fpid" '.ok and .pid == $pid'
@@ -513,8 +520,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           set -euo pipefail
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends jq socat openconnect ca-certificates >/dev/null
+          scripts/apt-install.sh jq socat openconnect ca-certificates
           openconnect --version | head -n 1
           PASSTUNNEL_TEST_OPENCONNECT=1 scripts/swift-retry.sh swift test --skip-build \
             --filter 'OpenConnectToolProbeTests' 2>&1 | tee probe.txt
@@ -527,8 +533,8 @@ jobs:
           id alice >/dev/null 2>&1 || useradd --create-home --groups passtunnel alice
           sock=/run/passtunnel/daemon.sock
           call_as() { runuser -u "$1" -- socat -t 30 - "UNIX-CONNECT:$sock"; }
-          status='{"op":"perform","request":{"type":"status","protocol_version":5}}'
-          stop='{"op":"perform","request":{"type":"stop","protocol_version":5,"profile_id":"cisco"}}'
+          status='{"op":"perform","request":{"type":"status","protocol_version":6}}'
+          stop='{"op":"perform","request":{"type":"stop","protocol_version":6,"profile_id":"cisco"}}'
           /usr/local/sbin/passtunneld >>oc-daemon.log 2>&1 &
           daemon=$!
           trap 'kill "$daemon" 2>/dev/null || true; echo "--- daemon log"; cat oc-daemon.log
@@ -548,7 +554,7 @@ jobs:
           pin='pin-sha256:z5GvjHUMCuD4zeB6PcpafVA6OZks+c8PGxSAuAx0Hgk='
           start() {
             jq -cn --arg dir "$dir" --arg cookie "$cookie" --arg pin "$pin" --arg url "${1:-https://127.0.0.1:10443/}" \
-              '{op: "perform", request: {type: "start_openconnect", protocol_version: 5, protocol: "anyconnect", profile_id: "cisco",
+              '{op: "perform", request: {type: "start_openconnect", protocol_version: 6, protocol: "anyconnect", profile_id: "cisco",
                 profile_dir: $dir, log_path: ($dir + "/vpn.log"), host: "127.0.0.1", port: 10443, usergroup: "", connect_url: $url,
                 cookie: $cookie, server_cert: $pin, profile_server_cert: "", profile_gateway_server_cert: "", tls_only: true,
                 set_dns: true, set_routes: true}}'
@@ -565,7 +571,7 @@ jobs:
           gpcookie="authcookie=$gpsecret&portal=Acme&user=alice&computer=alice-pc"
           gpstart() {
             jq -cn --arg dir "$gpdir" --arg cookie "$gpcookie" --arg pin "$pin" \
-              '{op: "perform", request: {type: "start_openconnect", protocol_version: 5, protocol: "gp", profile_id: "palo",
+              '{op: "perform", request: {type: "start_openconnect", protocol_version: 6, protocol: "gp", profile_id: "palo",
                 profile_dir: $dir, log_path: ($dir + "/vpn.log"), host: "127.0.0.1", port: 10443, usergroup: "",
                 connect_url: "https://127.0.0.1:10443/", cookie: $cookie, server_cert: $pin, profile_server_cert: "",
                 profile_gateway_server_cert: "", tls_only: false, set_dns: true, set_routes: true}}'
@@ -648,7 +654,7 @@ jobs:
           sleep 2
           test "$(stat -c '%U %a' "$gpdir/vpn.log")" = "alice 600"
           if grep -q "$gpsecret" "$gpdir/vpn.log"; then echo "the cookie is in the log"; exit 1; fi
-          printf '%s\n' '{"op":"perform","request":{"type":"stop","protocol_version":5,"profile_id":"palo"}}' | call_as alice \
+          printf '%s\n' '{"op":"perform","request":{"type":"stop","protocol_version":6,"profile_id":"palo"}}' | call_as alice \
             | jq -e --argjson pid "$gppid" '.ok and .pid == $pid'
           test ! -e "$gprun"
           if kill -0 "$gppid" 2>/dev/null; then echo "openconnect $gppid still runs"; exit 1; fi
@@ -835,11 +841,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # jq and socat, for the checks after the tarball's own, come from scripts/apt-install.sh, mounted on
+      # its own (read-only, at a path the tarball does not install to).
       - name: Smoke-test the tarball (clean Ubuntu 22.04)
         run: |
           set -euo pipefail
           build="$(git rev-list --count HEAD)"
-          docker run --rm -i -v "$PWD/dist:/dist:ro" -e BUILD="$build" "$CLEAN_IMAGE" bash -s <<'EOF'
+          docker run --rm -i -v "$PWD/dist:/dist:ro" -v "$PWD/scripts/apt-install.sh:/ci/apt-install.sh:ro" \
+            -e BUILD="$build" "$CLEAN_IMAGE" bash -s <<'EOF'
           set -euo pipefail
           if command -v swift; then echo "Swift is installed here"; exit 1; fi
           cd "$(mktemp -d)"
@@ -868,9 +877,7 @@ jobs:
           cat refused.txt
           grep -qx 'passtunneld: passtunneld must run as root.' refused.txt
 
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends jq socat >/dev/null
+          /ci/apt-install.sh jq socat
           passtunnel version --json \
             | jq -e --arg build "$BUILD" '.version == "0.0.0-dev" and .build == $build and .app_path == "/usr/local/bin/passtunnel"'
           passtunnel list --json | jq -e '. == []'
@@ -888,8 +895,8 @@ jobs:
           done
           digest="$(sha256sum /usr/local/sbin/passtunneld | cut -d' ' -f1)"
           printf '%s\n' '{"op":"hello"}' | socat -t 5 - "UNIX-CONNECT:$sock" \
-            | jq -e --arg digest "$digest" --argjson n "$BUILD" '.protocol == 5 and .build == $digest and .build_number == $n'
-          printf '%s\n' '{"op":"perform","request":{"type":"status","protocol_version":5}}' | socat -t 5 - "UNIX-CONNECT:$sock" \
+            | jq -e --arg digest "$digest" --argjson n "$BUILD" '.protocol == 6 and .build == $digest and .build_number == $n'
+          printf '%s\n' '{"op":"perform","request":{"type":"status","protocol_version":6}}' | socat -t 5 - "UNIX-CONNECT:$sock" \
             | jq -e --argjson n "$BUILD" '.ok and .running == {} and .helper_build == $n'
           passtunnel helper status --json | jq -e '.state == "enabled" and .responding and .outdated == false'
           # Another file in its place, as after an update before the restart: the running daemon is outdated.
@@ -900,7 +907,7 @@ jobs:
           jq -e '.state == "enabled" and .responding and .outdated == true' helper.json
           kill -TERM "$daemon"
           wait "$daemon"
-          grep -q "listening on $sock, protocol 5, build $digest ($BUILD)" daemon.log
+          grep -q "listening on $sock, protocol 6, build $digest ($BUILD)" daemon.log
           EOF
 
   # The Dockerfile (`passtunnel mcp` for MCP directories) built on each architecture, then an MCP
@@ -987,9 +994,7 @@ jobs:
             -v "$RUNNER_TEMP/ocserv:/ocserv:ro" -e PASSTUNNEL_STRICT_WARNINGS=1 "$SWIFT_IMAGE" bash -c '
             set -euo pipefail
             git config --global --add safe.directory "*"
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y -qq --no-install-recommends openconnect ca-certificates >/dev/null
+            scripts/apt-install.sh openconnect ca-certificates
             openconnect --version | head -n 1
             scripts/swift-retry.sh swift build --build-tests
             PASSTUNNEL_TEST_OCSERV_SERVER=vpn.example.com:443 PASSTUNNEL_TEST_OCSERV_CA=/ocserv/ca.pem \
@@ -1049,9 +1054,7 @@ jobs:
             -v "$RUNNER_TEMP/fake-gp:/fake-gp:ro" -e PASSTUNNEL_STRICT_WARNINGS=1 "$SWIFT_IMAGE" bash -c '
             set -euo pipefail
             git config --global --add safe.directory "*"
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y -qq --no-install-recommends openconnect ca-certificates >/dev/null
+            scripts/apt-install.sh openconnect ca-certificates
             openconnect --version | head -n 1
             scripts/swift-retry.sh swift build --build-tests
             PASSTUNNEL_TEST_GP_SERVER=172.31.212.10 PASSTUNNEL_TEST_GP_NAME=vpn.example.com PASSTUNNEL_TEST_GP_CA=/fake-gp/ca.pem \
@@ -1082,7 +1085,7 @@ jobs:
             scripts/build-linux.sh scripts/coverage-report.sh \
             scripts/compare-app.sh scripts/verify-build.sh scripts/check-tool-symbols.sh scripts/test-check-tool-symbols.sh \
             scripts/make-system-symbols.sh scripts/test-bundled-config-paths.sh \
-            scripts/swift-retry.sh scripts/test-swift-retry.sh \
+            scripts/swift-retry.sh scripts/test-swift-retry.sh scripts/apt-install.sh scripts/test-apt-install.sh \
             Tests/ocserv/entrypoint.sh Tests/ocserv/cut.sh Tests/ocserv/tunnel-test.sh Tests/ocserv/run-tunnel-tests.sh \
             Tests/globalprotect/entrypoint.sh Tests/globalprotect/start-server.sh
 
@@ -1110,6 +1113,9 @@ jobs:
 
       - name: Self-test of swift-retry.sh
         run: scripts/test-swift-retry.sh
+
+      - name: Self-test of apt-install.sh
+        run: scripts/test-apt-install.sh
 
   site:
     name: Site
