@@ -973,22 +973,42 @@
         }
       }
     },
-    "PassTunnel removes it before it connects; restarting the computer removes it too." : {
+    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the Mac removes it, and so does this command in Terminal: %@" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bağlanmadan önce bu rotayı kaldırır; bilgisayarı yeniden başlatmak da rotayı kaldırır."
+            "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Mac’i yeniden başlatmak rotayı kaldırır, Terminal’de şu komut da kaldırır: %@"
           }
         }
       }
     },
-    "PassTunnel removes it before it connects; restarting the Mac removes it too." : {
+    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the Mac removes it." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PassTunnel bağlanmadan önce bu rotayı kaldırır; Mac’i yeniden başlatmak da rotayı kaldırır."
+            "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Mac’i yeniden başlatmak rotayı kaldırır."
+          }
+        }
+      }
+    },
+    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it, and so does this command: %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Bilgisayarı yeniden başlatmak rotayı kaldırır, şu komut da kaldırır: %@"
+          }
+        }
+      }
+    },
+    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel böyle bir rotayı bağlanmadan önce yalnızca kendi oturumlarından biri eklediyse ve hiçbir yere gitmiyorsa kaldırır. Bilgisayarı yeniden başlatmak rotayı kaldırır."
           }
         }
       }
@@ -1129,6 +1149,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "TOTP gizli anahtarı şifrelenir. PassTunnel kodu göstermeden, kopyalamadan veya yazmadan önce Touch ID ya da Mac parolanızla onay ister; siz onaylayana kadar kodlar gizli kalır."
+          }
+        }
+      }
+    },
+    "This computer could not reach out to the server" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu bilgisayar sunucuya ulaşamadı"
           }
         }
       }
@@ -1549,6 +1579,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ağ geçidi anahtarı"
+          }
+        }
+      }
+    },
+    "a session of its profile is running, so PassTunnel leaves it" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "profilinin bir oturumu çalışıyor, bu yüzden PassTunnel ona dokunmuyor"
           }
         }
       }

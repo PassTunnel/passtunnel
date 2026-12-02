@@ -58,13 +58,14 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
 
     /// This computer's routes of that kind now, host routes and networks (`ServerRoutes.dead`, from the routing table,
     /// the interfaces and, on Linux, the links' kinds, all read only: `MacOpenConnectSystem` on the Mac, `LinuxNetwork`
-    /// on Linux); nil when the routing table cannot be read, empty when there is none.
-    public static func current() -> [ServerRoute]? {
+    /// on Linux, within `timeout` seconds); nil when the routing table cannot be read whole, empty when there is none.
+    public static func current(timeout: TimeInterval) -> [ServerRoute]? {
         #if os(macOS)
         return ServerRoutes.dead(on: MacOpenConnectSystem())
         #elseif os(Linux)
-        guard let routes = LinuxNetwork.kernelRoutes() else { return nil }
-        return ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates())
+        let deadline = Date().addingTimeInterval(timeout)
+        guard let routes = LinuxNetwork.kernelRoutes(deadline: deadline) else { return nil }
+        return ServerRoutes.dead(routes: routes, states: LinuxNetwork.interfaceStates(deadline: deadline))
         #else
         return nil
         #endif
@@ -102,7 +103,19 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
             return what + " "
                 + String(localized: "PassTunnel did not remove it\(why). Restarting the computer removes it, and so does this command: \(command)")
         }
-        return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the computer removes it too.")
+        // `diagnose`: whose it is cannot be told here, only what PassTunnel does with such a route.
+        guard let command else {
+            return what + " "
+                + String(
+                    localized:
+                        "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it."
+                )
+        }
+        return what + " "
+            + String(
+                localized:
+                    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the computer removes it, and so does this command: \(command)"
+            )
         #else
         // A network's, or a host route no profile's server has (`diagnose`): what it does and what removes it.
         guard isHost, profiles?.isEmpty != true else {
@@ -126,7 +139,19 @@ public struct ServerRouteLeftBehind: Codable, Equatable, Sendable {
             return what + " "
                 + String(localized: "PassTunnel did not remove it\(why). Restarting the Mac removes it, and so does this command in Terminal: \(command)")
         }
-        return what + " " + String(localized: "PassTunnel removes it before it connects; restarting the Mac removes it too.")
+        // `diagnose`: whose it is cannot be told here, only what PassTunnel does with such a route.
+        guard let command else {
+            return what + " "
+                + String(
+                    localized:
+                        "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the Mac removes it."
+                )
+        }
+        return what + " "
+            + String(
+                localized:
+                    "PassTunnel removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting the Mac removes it, and so does this command in Terminal: \(command)"
+            )
         #endif
     }
 }

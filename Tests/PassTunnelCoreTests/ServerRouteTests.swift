@@ -76,10 +76,23 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(dead([onLink], Self.issueStates), [], "declared on-link")
         // Never by name in the other direction: a physical interface with a tunnel's name is left alone.
         XCTAssertEqual(dead([Self.route("203.0.113.10/32", via: "192.168.1.1", "wg0")], ["wg0": Self.state(["172.30.1.5/24"])]), [])
-        // An IPv6 link-local router on an interface that is up.
+        // An IPv6 link-local router.
         XCTAssertEqual(dead([Self.route("2001:db8:5::11/128", via: "fe80::1")], Self.issueStates), [])
-        // Wi-Fi off: the interface is there without addresses: observed, and the route leads nowhere.
-        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state([], up: false)]), [Self.issueRoute])
+        // Wi-Fi off, reassociating, or waiting for DHCP: a link that is down, not running, or without an address of the
+        // family (a link-local one does not count) may be back on the old network a moment later.
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state([], up: false)]), [], "down")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": InterfaceState(up: true, running: false, networks: [IPNetwork("172.30.1.0/24")!])]), [], "not running")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state([])]), [], "no address")
+        XCTAssertEqual(dead(Self.issueTable, ["en0": Self.state(["169.254.7.1/16", "fe80::5/64"])]), [], "link-local only")
+        // No sign of another working network: no default route, one through the old gateway, or one into a tunnel.
+        XCTAssertEqual(dead(Array(Self.issueTable.dropFirst()), Self.issueStates), [], "no default route")
+        XCTAssertEqual(
+            dead([Self.route("0.0.0.0/0", via: "192.168.1.1")] + Self.issueTable.dropFirst(), Self.issueStates), [], "the old gateway as default")
+        XCTAssertEqual(
+            dead([Self.route("0.0.0.0/0", via: "10.8.0.1", "utun4")] + Self.issueTable.dropFirst(), Self.issueStates), [], "into a tunnel")
+        XCTAssertEqual(
+            dead([Self.route("0.0.0.0/0", via: "198.51.100.1")] + Self.issueTable.dropFirst(), Self.issueStates), [],
+            "a default gateway on no network of its interface")
     }
 
     /// The one rule for every route the records, the removals and `diagnose` deal with.
@@ -100,7 +113,7 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertFalse(eligible("10.1.0.0/16", "192.168.1.1", "-x"))
         XCTAssertNil(SessionRoutes.Route(line: "0.0.0.0/1 192.168.1.1 en0"), "a record cannot hold what the rule refuses")
         XCTAssertEqual(
-            dead([Self.route("0.0.0.0/2", via: "192.168.1.1")], Self.issueStates),
+            dead(Array(Self.issueTable.prefix(2)) + [Self.route("0.0.0.0/2", via: "192.168.1.1")], Self.issueStates),
             [ServerRoute(address: "0.0.0.0", gateway: "192.168.1.1", interface: "en0", prefixLength: 2)], "diagnose shows what may be removed")
     }
 
@@ -176,6 +189,37 @@ final class ServerRouteTests: XCTestCase {
         var suppress = rule(32764, 254)
         suppress.suppressPrefixLength = 0
         XCTAssertFalse(LinuxNetwork.rulesArePlain(defaults + [suppress]))
+        var group = rule(32766, 254)
+        group.suppressInterfaceGroup = true
+        XCTAssertFalse(LinuxNetwork.rulesArePlain(Array(defaults.dropFirst(2)) + [rule(0, 255), group]), "lookup main suppress_ifgroup")
+        XCTAssertFalse(LinuxNetwork.rulesArePlain([]), "no rules at all is no reading of the defaults")
+        XCTAssertFalse(LinuxNetwork.rulesArePlain([rule(0, 255), rule(100, 254), rule(32767, 253)]), "another priority")
+        XCTAssertFalse(LinuxNetwork.rulesArePlain(defaults + [rule(32766, 254)]), "twice")
+        XCTAssertFalse(LinuxNetwork.rulesArePlain(defaults + [rule(500, 254, selectors: [.other(99)])]), "an attribute not known")
+        XCTAssertTrue(LinuxNetwork.rulesArePlain(Array(defaults.prefix(3))), "IPv6 off")
+        // The parser keeps suppress_ifgroup (FRA_SUPPRESS_IFGROUP, 13); -1 is none.
+        func body(_ attributes: [(UInt16, UInt32)]) -> ArraySlice<UInt8> {
+            var bytes: [UInt8] = [Netlink.inet, 0, 0, 0, 254, 0, 0, Netlink.toTable, 0, 0, 0, 0]
+            for (type, value) in attributes {
+                bytes += [8, 0, UInt8(type & 0xFF), UInt8(type >> 8)] + withUnsafeBytes(of: value.littleEndian) { Array($0) }
+            }
+            return bytes[...]
+        }
+        XCTAssertEqual(Netlink.Rule(body([(6, 32766), (13, 7)]))?.suppressInterfaceGroup, true)
+        XCTAssertEqual(Netlink.Rule(body([(6, 32766), (13, 0xFFFF_FFFF)]))?.suppressInterfaceGroup, false)
+    }
+
+    /// A dump the kernel marks interrupted, or one that does not end on a message's end, is no reading at all.
+    func testInterruptedAndTruncatedDumps() {
+        func message(type: UInt16, flags: UInt16, payload: [UInt8] = [0, 0, 0, 0]) -> [UInt8] {
+            let length = UInt32(Netlink.headerSize + payload.count)
+            return withUnsafeBytes(of: length.littleEndian) { Array($0) } + withUnsafeBytes(of: type.littleEndian) { Array($0) }
+                + withUnsafeBytes(of: flags.littleEndian) { Array($0) } + [UInt8](repeating: 0, count: 8) + payload
+        }
+        let whole = message(type: Netlink.newRoute, flags: 2) + message(type: Netlink.done, flags: 2)
+        XCTAssertTrue(Netlink.isWhole(whole))
+        XCTAssertFalse(Netlink.isWhole(message(type: Netlink.newRoute, flags: 2 | Netlink.dumpInterrupted)), "NLM_F_DUMP_INTR")
+        XCTAssertFalse(Netlink.isWhole(Array(whole.dropLast(2))), "truncated")
     }
 
     /// Two routes to one destination: `diagnose` lists the dead one without a command.
@@ -187,6 +231,14 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(found.first?.ambiguous, true)
         XCTAssertNil(ServerRouteLeftBehind(found[0], profiles: []).command)
         XCTAssertFalse(ServerRouteLeftBehind(found[0], profiles: []).sentence.contains("sudo"))
+        // A reject or a source- or TOS-specific route of the destination is a competitor too; a clone is not.
+        var blackhole = Self.route("203.0.113.10/32", "lo0", reject: true)
+        blackhole.gateway = nil
+        XCTAssertEqual(dead(Self.issueTable + [blackhole], Self.issueStates).first?.ambiguous, true)
+        var qualified = Self.route("203.0.113.10/32", via: "192.168.1.1")
+        qualified.sourceSpecific = true
+        XCTAssertEqual(dead(Self.issueTable + [qualified], Self.issueStates).first?.ambiguous, true)
+        XCTAssertEqual(dead(Self.issueTable + [Self.route("203.0.113.10/32", via: "192.168.1.1", cloned: true)], Self.issueStates).first?.ambiguous, false)
     }
 
     #if os(macOS)
@@ -217,7 +269,7 @@ final class ServerRouteTests: XCTestCase {
         let clone = Self.dumpRecord(
             server, gateway: router, mask: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | RTF_DONE | RTF_WASCLONED | RTF_IFSCOPE | ifRef)
         let host = Self.dumpRecord(server, gateway: router, mask: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | RTF_STATIC)
-        let parsed = KernelRoute.parseDump(network + clone)
+        let parsed = try XCTUnwrap(KernelRoute.parseDump(network + clone))
         XCTAssertEqual(parsed.count, 2)
         XCTAssertEqual(parsed.map(\.network), [IPNetwork("203.0.113.10/32")!, IPNetwork("203.0.113.10/32")!])
         XCTAssertEqual(parsed.map(\.hostEntry), [false, true])
@@ -227,7 +279,7 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(
             try XCTUnwrap(ServerRoutes.removal(candidates[0].route, tools: .macOS)).line,
             "/sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1")
-        let hostEntry = try XCTUnwrap(SessionRoutes.candidates(KernelRoute.parseDump(host)).first)
+        let hostEntry = try XCTUnwrap(SessionRoutes.candidates(XCTUnwrap(KernelRoute.parseDump(host))).first)
         XCTAssertTrue(hostEntry.route.hostEntry)
         XCTAssertEqual(
             try XCTUnwrap(ServerRoutes.removal(hostEntry.route, tools: .macOS)).line, "/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1")
@@ -377,7 +429,8 @@ final class ServerRouteTests: XCTestCase {
             removable.sentence,
             "A route to the server (203.0.113.10) that an earlier VPN session left behind is still in the routing table. It goes through "
                 + "192.168.1.1, a router of a network \(Self.thisMachine) is no longer on, so nothing can reach the server from here. PassTunnel "
-                + "removes it before it connects; restarting \(Self.theMachine) removes it too.")
+                + "removes such a route before it connects only when one of its own sessions added it and it leads nowhere. Restarting "
+                + "\(Self.theMachine) removes it, and so does \(Self.thisCommand): \(Self.command)")
         let kept = ServerRouteLeftBehind(Self.issueRoute, notRemoved: "routing rules are in use, so PassTunnel leaves it to you")
         XCTAssertTrue(
             kept.sentence.hasSuffix(
@@ -431,7 +484,7 @@ final class ServerRouteTests: XCTestCase {
             profileName: "Acme", server: "203.0.113.10:443 (TCP)", failure: failure, network: NetworkStatus(online: true, interface: .wifi),
             app: AppInfo(version: "9.9.9", build: "99", appPath: "/Applications/PassTunnel.app"), at: Date(timeIntervalSince1970: 0)
         ).text(timeZone: TimeZone(identifier: "UTC")!)
-        XCTAssertTrue(text.contains("Result: This Mac could not reach out to the server (Can't assign requested address)"), text)
+        XCTAssertTrue(text.contains("Result: \(Self.ThisMachine) could not reach out to the server (Can't assign requested address)"), text)
         XCTAssertFalse(text.contains("did not answer"), text)
         XCTAssertTrue(text.contains("A route to the server (203.0.113.10) that an earlier VPN session left behind"), text)
         XCTAssertTrue(

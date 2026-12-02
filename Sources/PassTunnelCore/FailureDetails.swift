@@ -36,7 +36,12 @@ public struct FailureDetails: Equatable {
         var lines = ["PassTunnel " + app.version + (app.build.map { " (\($0))" } ?? "")]
         lines.append(String(localized: "Profile: \(profileName)"))
         if !server.isEmpty { lines.append(String(localized: "Server: \(server)")) }
-        var result = failure.isLocal ? String(localized: "This Mac could not reach out to the server") : Self.result(failure.kind)
+        #if os(Linux)
+        let local = String(localized: "This computer could not reach out to the server")
+        #else
+        let local = String(localized: "This Mac could not reach out to the server")
+        #endif
+        var result = failure.isLocal ? local : Self.result(failure.kind)
         // With a tried address the reason is that try's, which its own line gives.
         if failure.lastKnownAddress == nil, let words = failure.kind == .authRejected ? failure.reply : failure.reason, !words.isEmpty {
             result += " (\(words))"

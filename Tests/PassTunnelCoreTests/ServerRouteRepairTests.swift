@@ -19,7 +19,7 @@ extension ConnectionManagerTests {
     static let noRecord = "no record shows that a PassTunnel session added it, so PassTunnel leaves it to you"
 
     var routeRequests: [String] {
-        helper.requests.compactMap { if case .removeSessionRoutes(let id, _) = $0 { return id } else { return nil } }
+        helper.requests.compactMap { if case .removeSessionRoutes(let id, _, _) = $0 { return id } else { return nil } }
     }
 
     /// The routing table of the fixtures: what the helper removes is gone from it.
@@ -38,7 +38,7 @@ extension ConnectionManagerTests {
     {
         let m = makeManager(timing: timing)
         let table = Table(routes ?? [Self.leftRoute])
-        m.leftBehindRoutes = { table.routes }
+        m.leftBehindRoutes = { _ in table.routes }
         let lookups = LookupLog()
         m.resolveServerName = { name, _ in
             lookups.append(name)
@@ -82,7 +82,7 @@ extension ConnectionManagerTests {
             }
         }
         XCTAssertEqual(requests.count, 2)
-        if case .removeSessionRoutes(_, let timeout) = requests[0] {
+        if case .removeSessionRoutes(_, let timeout, _) = requests[0] {
             XCTAssertLessThanOrEqual(timeout, ConnectionManager.routeRepairBudget, "the helper gets the time left, no more")
         } else {
             XCTFail("the routes go before the start: \(requests)")
@@ -145,7 +145,7 @@ extension ConnectionManagerTests {
         XCTAssertEqual(route["command"] as? String, ServerRouteTests.command)
 
         let text = try XCTUnwrap(m.failureDetails(p.id)).text(timeZone: TimeZone(identifier: "UTC")!)
-        XCTAssertTrue(text.contains("Result: This Mac could not reach out to the server (Can't assign requested address)"), text)
+        XCTAssertTrue(text.contains("Result: \(ServerRouteTests.ThisMachine) could not reach out to the server (Can't assign requested address)"), text)
 
         let kinds = m.activity(p.id).map(\.kind)
         XCTAssertTrue(
@@ -243,6 +243,14 @@ extension ConnectionManagerTests {
                 .networkRouteRemoved(network: "10.1.0.0/16", gateway: "192.168.1.1", interface: "en0"),
                 .serverRouteRemoved(address: "203.0.113.10", gateway: "192.168.1.1", interface: "en0"), .routesNotRecorded
             ])
+        // Said once in the activity; the next request acknowledges it (the helper's note then goes), and only that one.
+        reply(removing: [])
+        table.routes = [network]
+        _ = await m.repairServerRoutes(try store.get(p.id))
+        _ = await m.repairServerRoutes(try store.get(p.id))
+        let acknowledgements = helper.requests.compactMap { if case .removeSessionRoutes(_, _, let ack) = $0 { return ack } else { return nil } }
+        XCTAssertEqual(acknowledgements, [false, true, false])
+        XCTAssertEqual(m.activity(p.id).filter { $0.kind == .routesNotRecorded }.count, 1)
     }
 
     /// One budget from before the table is read: the helper gets what is left, and each lookup at most what is left then;
@@ -263,7 +271,7 @@ extension ConnectionManagerTests {
         }
         _ = await m.repairServerRoutes(try store.get(p.id))
         XCTAssertEqual(given, [3])
-        if case .removeSessionRoutes(_, let timeout) = helper.requests.last { XCTAssertEqual(timeout, 3, accuracy: 0.001) } else { XCTFail() }
+        if case .removeSessionRoutes(_, let timeout, _) = helper.requests.last { XCTAssertEqual(timeout, 3, accuracy: 0.001) } else { XCTFail() }
 
         // Several names: each gets the time left; the last one never runs past the budget.
         now = 0
@@ -285,7 +293,7 @@ extension ConnectionManagerTests {
         // No time left before the request: nothing is asked.
         let before = helper.requests.count
         m.routeRepairClock = { now }
-        m.leftBehindRoutes = {
+        m.leftBehindRoutes = { _ in
             now += 5  // the table took the budget
             return [Self.leftRoute]
         }
@@ -332,7 +340,7 @@ extension ConnectionManagerTests {
         XCTAssertTrue(
             ServerRouteLeftBehind(other, profiles: []).sentence.hasPrefix("A route to 198.51.100.7/32 through"), "no profile's server")
 
-        m.leftBehindRoutes = { nil }
+        m.leftBehindRoutes = { _ in nil }
         let unreadable = await service.diagnose()
         XCTAssertNil(unreadable.routesLeftBehind)
     }

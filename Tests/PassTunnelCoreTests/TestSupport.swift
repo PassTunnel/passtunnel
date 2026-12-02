@@ -56,7 +56,7 @@ extension ConnectionManager {
     /// test that wants a route left behind sets `leftBehindRoutes` and `resolveServerName` itself.
     @discardableResult
     func withoutTheMachinesRoutes() -> ConnectionManager {
-        leftBehindRoutes = { [] }
+        leftBehindRoutes = { _ in [] }
         resolveServerName = { _, _ in [] }
         return self
     }

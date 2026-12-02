@@ -11,7 +11,7 @@ import XCTest
 extension DNSHookTests {
     static let routeEnv = [
         "dev": "tun0", "script_type": "route-up", "route_net_gateway": "198.51.100.1", "route_network_1": "10.1.0.0",
-        "route_netmask_1": "255.255.0.0", "route_gateway_1": "198.51.100.1", "trusted_ip": "203.0.113.10", "PATH": "/x"
+        "route_netmask_1": "255.255.0.0", "route_gateway_1": "198.51.100.1", "trusted_ip": "203.0.113.10", "route_redirect_gateway_ipv4": "1", "PATH": "/x"
     ]
 
     /// OpenVPN 2.7's `--route-up "<hook> routes"`: only the record, no DNS.
@@ -21,7 +21,7 @@ extension DNSHookTests {
         XCTAssertEqual(
             try String(contentsOfFile: session.path + "/" + SessionRoutes.envName, encoding: .utf8),
             "route_gateway_1=198.51.100.1\nroute_net_gateway=198.51.100.1\nroute_netmask_1=255.255.0.0\nroute_network_1=10.1.0.0\n"
-                + "trusted_ip=203.0.113.10\n")
+                + "route_redirect_gateway_ipv4=1\ntrusted_ip=203.0.113.10\n")
         XCTAssertEqual(output, [], "nothing said about DNS")
         // Not the session's tool: nothing recorded.
         unlink(session.path + "/" + SessionRoutes.envName)
@@ -36,6 +36,20 @@ extension DNSHookTests {
         let session = try hookSession()
         _ = run(Self.routeEnv, in: session.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: session.path + "/" + SessionRoutes.envName))
+    }
+
+    /// The Linux hook captures right away, from its own reading of the table (`SessionRoutes.capture`).
+    func testTheHookCaptures() throws {
+        let session = try hookSession()
+        let gateway = KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
+        let added = KernelRoute(network: IPNetwork("10.1.0.0/16")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
+        XCTAssertTrue(SessionRoutes.writeBefore([gateway], runDir: session.path))
+        var options = options(in: session.path)
+        options.routes = { [gateway, added] }
+        XCTAssertEqual(DNSHook.run(environment: Self.routeEnv, options: options, recordOnly: true), 0)
+        XCTAssertEqual(
+            SessionRoutes.capture(runDir: session.path, routes: { nil }, states: { nil }),
+            .captured([SessionRoutes.Route(network: added.network, gateway: added.gateway!, interface: "eth0")]))
     }
 
     func testTheHooksArgument() {
@@ -55,12 +69,19 @@ extension OpenConnectDaemonTests {
     static let office = KernelRoute(network: IPNetwork("10.20.0.0/16")!, gateway: IPAddress("198.51.100.1"), interface: "eth0")
     static let env =
         "route_gateway_1=198.51.100.1\nroute_gateway_2=198.51.100.1\nroute_net_gateway=198.51.100.1\nroute_netmask_1=255.255.0.0\n"
-        + "route_netmask_2=255.255.0.0\nroute_network_1=10.1.0.0\nroute_network_2=10.20.0.0\ntrusted_ip=203.0.113.10\n"
+        + "route_netmask_2=255.255.0.0\nroute_network_1=10.1.0.0\nroute_network_2=10.20.0.0\nroute_redirect_gateway_ipv4=1\n"
+        + "trusted_ip=203.0.113.10\n"
     static func route(_ entry: KernelRoute) -> SessionRoutes.Route {
         SessionRoutes.Route(network: entry.network, gateway: entry.gateway!, interface: entry.interface)
     }
-    /// On another network now: eth0's address is elsewhere, the old default gateway on no network.
+    /// On another network now: eth0's address is elsewhere, the old default gateway on no network, a new default
+    /// gateway on the new one.
     static let elsewhere = ["eth0": InterfaceState(up: true, networks: [IPNetwork(address: IPAddress("172.30.1.5")!, prefixLength: 24)!])]
+    func moveElsewhere() {
+        system.table.removeAll { $0.network.prefixLength == 0 }
+        system.table.append(KernelRoute(network: IPNetwork("0.0.0.0/0")!, gateway: IPAddress("172.30.1.1"), interface: "eth0"))
+        system.states = Self.elsewhere
+    }
 
     /// An OpenVPN session that is stopped (OpenVPN would remove its routes; this one is a script that does not, as a
     /// killed one): the daemon saw it add them (declared, absent before, present after) and records them; nothing is
@@ -90,7 +111,7 @@ extension OpenConnectDaemonTests {
         XCTAssertNil(working.removedRoutes, "whether they lead anywhere cannot be told: kept")
         XCTAssertEqual(working.keptRoutes?.map(\.reason), [KeptRoute.Reason.notDead, KeptRoute.Reason.notDead])
 
-        system.states = Self.elsewhere
+        moveElsewhere()
         let removed = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
         XCTAssertTrue(removed.ok, removed.error ?? "")
         XCTAssertEqual(removed.removedRoutes?.map(\.place), ["10.1.0.0/16 198.51.100.1 eth0", "203.0.113.10/32 198.51.100.1 eth0"])
@@ -124,7 +145,7 @@ extension OpenConnectDaemonTests {
         let daemon = try makeRoutesDaemon()
         try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "beta")
         system.table.append(Self.excluded)
-        system.states = Self.elsewhere
+        moveElsewhere()
         system.plainRouting = false
         let policy = try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3))
         XCTAssertEqual(policy.keptRoutes?.map(\.reason), [KeptRoute.Reason.policyRouting])
@@ -139,11 +160,32 @@ extension OpenConnectDaemonTests {
         XCTAssertFalse(try response(daemon.socketPath, .removeSessionRoutes(profileID: "acme", timeout: 3)).ok)
     }
 
-    /// The ledger of routes outlives a restart of the daemon, and a session the earlier instance left is recorded then.
+    /// The records outlive a restart of the daemon, and the capture a session of the earlier instance left is recorded
+    /// then, as it was captured: a route that appeared later is not the session's.
     func testTheRouteLedgerOutlivesARestart() throws {
         let route = Self.route(Self.excluded)
         try SessionRoutes.setLedger([route], runRoot: runRoot, uid: me, profileID: "acme")
+        let session = try HelperCore(runRoot: runRoot).makeRunDir(profileID: "beta", uid: me)
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: session.path))
+        try HelperCore.writeNewFile(session.path + "/" + SessionRoutes.envName, Data(Self.env.utf8), mode: 0o600)
+        system.table += [Self.serverRoute]
+        let fixed = SessionRoutes.capture(runDir: session.path, routes: { self.system.table }, states: { nil })
+        XCTAssertEqual(fixed, .captured([Self.route(Self.serverRoute)]))
+        system.table += [Self.excluded]  // appears after the capture
         _ = try makeRoutesDaemon()
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "acme"), [route])
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.route(Self.serverRoute)])
+    }
+
+    /// A profile whose session runs is left alone by a request of another profile's.
+    func testARunningSessionsRecordIsLeftAlone() throws {
+        let daemon = try makeRoutesDaemon()
+        try SessionRoutes.setLedger([Self.route(Self.excluded)], runRoot: runRoot, uid: me, profileID: "acme")
+        system.table.append(Self.excluded)
+        moveElsewhere()
+        XCTAssertTrue(try response(daemon.socketPath, .startOpenVPN(start())).ok)
+        let kept = try response(daemon.socketPath, .removeSessionRoutes(profileID: "beta", timeout: 3))
+        XCTAssertEqual(kept.keptRoutes?.map(\.reason), [KeptRoute.Reason.sessionRunning])
+        XCTAssertNil(kept.removedRoutes)
     }
 }

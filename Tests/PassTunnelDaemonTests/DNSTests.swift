@@ -1061,6 +1061,9 @@ final class DNSHookTests: DNSTestCase {
         let parent = self.parent
         options.parent = { parent }
         options.isRecordedTool = { $0.pid == parent }
+        // Never the live routing table (#325): the hook's capture gets nothing to read here.
+        options.routes = { nil }
+        options.states = { nil }
         output = []
         options.output = { [unowned self] in self.output.append($0) }
         return options

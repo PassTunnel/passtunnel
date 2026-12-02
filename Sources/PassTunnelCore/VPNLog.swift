@@ -331,6 +331,13 @@ public enum VPNLog {
     /// requested address", or for "write UDPv4 []: Can't assign requested address" the remote of the try it belongs to
     /// (the last "link remote:", "Attempting to establish TCP connection with" before it). What a route left behind is
     /// matched with before a failure names it (#325); empty when the log names none.
+    /// The one address whose connection failed on this computer (`locallyFailedAddresses`); nil when none, or when the
+    /// log names more than one, so that it cannot be told which error the verdict took.
+    public static func locallyFailedAddress(_ text: String) -> String? {
+        let all = locallyFailedAddresses(text)
+        return all.count == 1 ? all.first : nil
+    }
+
     public static func locallyFailedAddresses(_ text: String) -> Set<String> {
         var current: String?
         var out: Set<String> = []

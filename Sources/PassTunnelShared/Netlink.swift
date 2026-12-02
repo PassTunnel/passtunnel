@@ -66,6 +66,8 @@ public enum Netlink {
         public var source: [UInt8] = []
         /// `rtm_flags` (`RTNH_F_ONLINK` = 4).
         public var flags: UInt32 = 0
+        /// `rtm_tos`: a route for one type of service only (0: for all traffic).
+        public var tos: UInt8 = 0
 
         /// Output interfaces (RTA_OIF, or each next hop of RTA_MULTIPATH).
         public var interfaces: [Int32] { nextHops.map(\.interface) }
@@ -112,6 +114,8 @@ public enum Netlink {
         public var action: UInt8
         public var invert = false
         public var suppressPrefixLength: Int?
+        /// `FRA_SUPPRESS_IFGROUP`: the rule ignores routes through an interface group.
+        public var suppressInterfaceGroup = false
         public var selectors: [Selector] = []
 
         public init(
@@ -145,14 +149,34 @@ public enum Netlink {
         public var index: Int32
         public var name: String
         public var kind: String?
+        /// `ifi_flags` (`IFF_UP` 0x1, `IFF_RUNNING` 0x40, …).
+        public var flags: UInt32 = 0
 
-        public init(index: Int32, name: String, kind: String? = nil) {
+        public init(index: Int32, name: String, kind: String? = nil, flags: UInt32 = 0) {
             self.index = index
             self.name = name
             self.kind = kind
+            self.flags = flags
         }
 
         public var isTunnel: Bool { kind.map(Netlink.tunnelKinds.contains) ?? false }
+    }
+
+    /// `NLM_F_DUMP_INTR`: the kernel's tables changed during the dump, which is then incomplete.
+    public static let dumpInterrupted: UInt16 = 0x10
+
+    /// Whether `buf` is whole messages only, none of them marked `NLM_F_DUMP_INTR`: a dump datagram that is
+    /// not is no reading at all.
+    public static func isWhole(_ buf: [UInt8]) -> Bool {
+        var offset = 0
+        while offset < buf.count {
+            guard offset + headerSize <= buf.count else { return false }
+            let length = Int(u32(buf, offset))
+            guard length >= headerSize, offset + length <= buf.count else { return false }
+            if u16(buf, offset + 6) & dumpInterrupted != 0 { return false }
+            offset += align(length)
+        }
+        return true
     }
 
     /// The messages in `buf` (one datagram or several): type and payload of each, and whether the dump
@@ -232,6 +256,7 @@ extension Netlink.Route {
         guard family == Netlink.inet || family == Netlink.inet6, Netlink.u32(body, s + 8) & 0x200 == 0 else { return nil }
         prefixLength = Int(body[s + 1])
         sourceLength = Int(body[s + 2])
+        tos = body[s + 3]
         table = UInt32(body[s + 4])
         type = body[s + 7]
         flags = Netlink.u32(body, s + 8)
@@ -295,7 +320,8 @@ extension Netlink.Rule {
             case 6: priority = Netlink.u32(value) ?? 0  // FRA_PRIORITY
             case 10: mark = Netlink.u32(value)  // FRA_FWMARK
             case 16: mask = Netlink.u32(value)  // FRA_FWMASK
-            case 13: break  // FRA_SUPPRESS_IFGROUP
+            case 13:  // FRA_SUPPRESS_IFGROUP, -1: none
+                if let v = Netlink.u32(value), Int32(bitPattern: v) != -1 { suppressInterfaceGroup = true }
             case 14:  // FRA_SUPPRESS_PREFIXLEN, -1: none
                 if let v = Netlink.u32(value), Int32(bitPattern: v) >= 0 { suppressPrefixLength = Int(v) }
             case 15: if let t = Netlink.u32(value) { table = t }  // FRA_TABLE
@@ -321,6 +347,7 @@ extension Netlink.Link {
     public init?(_ body: ArraySlice<UInt8>) {
         guard body.count >= 16 else { return nil }
         index = Int32(bitPattern: Netlink.u32(body, body.startIndex + 4))
+        flags = Netlink.u32(body, body.startIndex + 8)
         name = ""
         kind = nil
         for (attribute, value) in Netlink.attributes(body, from: body.startIndex + 16) {
@@ -342,12 +369,15 @@ extension Netlink {
 
     /// Sends one dump request (`type`, every family) to the kernel on a new socket and hands each
     /// message of the reply to `each`, until the dump ends. False when the socket fails, the kernel
-    /// answers with an error or says nothing for 2 s. Needs no privileges.
-    public static func dump(_ type: UInt16, each: (UInt16, ArraySlice<UInt8>) -> Void) -> Bool {
+    /// answers with an error, a datagram is not whole messages or is marked interrupted (`isWhole`), or the kernel
+    /// says nothing for 2 s or past `deadline`. Needs no privileges.
+    public static func dump(_ type: UInt16, deadline: Date? = nil, each: (UInt16, ArraySlice<UInt8>) -> Void) -> Bool {
+        let wait = min(2, deadline.map { $0.timeIntervalSinceNow } ?? 2)
+        guard wait > 0.01 else { return false }
         let fd = socket(afNetlink, Int32(SOCK_RAW.rawValue) | Int32(SOCK_CLOEXEC.rawValue), routeProtocol)
         guard fd >= 0 else { return false }
         defer { _ = Glibc.close(fd) }
-        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        var timeout = timeval(tv_sec: Int(wait), tv_usec: Int((wait - wait.rounded(.down)) * 1_000_000))
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         // nlmsghdr (length, type, flags, sequence, port 0: the kernel), then a zeroed rtmsg / fib_rule_hdr
         // (12 bytes) or ifinfomsg (16): AF_UNSPEC, every family. Unaddressed, it goes to the kernel.
@@ -368,6 +398,8 @@ extension Netlink {
             guard n > 0 else { return false }
             let chunk = Array(buffer[0..<n])
             if let failure = firstError(chunk), failure != 0 { return false }
+            guard isWhole(chunk) else { return false }
+            if let deadline, deadline.timeIntervalSinceNow <= 0 { return false }
             let (messages, finished) = Netlink.messages(chunk)
             for message in messages { each(message.type, message.body) }
             if finished { return true }
@@ -414,7 +446,7 @@ extension KernelRoute {
                 let interface = hop.interface > 0 ? name(hop.interface) ?? "" : ""
                 var entry = KernelRoute(
                     network: network, gateway: reject ? nil : gateway, interface: interface, reject: reject,
-                    sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty)
+                    sourceSpecific: route.sourceLength > 0 || !route.source.isEmpty || route.tos != 0)
                 entry.multipath = hops.count > 1
                 entry.onLink = route.flags & 4 != 0 || hop.flags & 4 != 0
                 entry.metric = route.priority

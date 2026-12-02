@@ -63,8 +63,9 @@ public enum SessionPolicy {
         limit: Int = maxSessionsPerUser
     ) throws {
         let own = mine(uid, sessions)
-        if let s = own.first(where: { $0.profileID == profileID }) {
-            throw Denial.alreadyRunning(profileID, pid: s.pid)
+        // IDs that differ only in case name one run directory on a case-insensitive volume: one session at a time.
+        if let s = own.first(where: { $0.profileID.lowercased() == profileID.lowercased() }) {
+            throw Denial.alreadyRunning(s.profileID, pid: s.pid)
         }
         if own.count >= limit { throw Denial.tooManySessions(limit: limit) }
     }

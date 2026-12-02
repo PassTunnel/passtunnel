@@ -15,6 +15,24 @@ extension HelperCore {
         public init() {}
     }
 
+    /// The most routes a `removeSessionRoutes` reply names in `removedRoutes` and in `keptRoutes` each; the rest are
+    /// counted (`routesOmitted`), so a reply stays far below a client's limit however full the records are.
+    public static let maxReplyRoutes = 64
+
+    /// The reply to `removeSessionRoutes`: what `outcome` removed and kept, at most `maxReplyRoutes` of each (the
+    /// rest counted), and the records' note (`SessionRoutes.notRecorded`).
+    public static func repairResponse(_ outcome: RepairOutcome, notRecorded: Bool) -> HelperResponse {
+        var response = HelperResponse.success()
+        let removed = outcome.removed.map(\.route.serverRoute)
+        let kept = outcome.kept.map { KeptRoute(route: $0.route.serverRoute, reason: $0.reason) }
+        if !removed.isEmpty { response.removedRoutes = Array(removed.prefix(maxReplyRoutes)) }
+        if !kept.isEmpty { response.keptRoutes = Array(kept.prefix(maxReplyRoutes)) }
+        let omitted = max(0, removed.count - maxReplyRoutes) + max(0, kept.count - maxReplyRoutes)
+        if omitted > 0 { response.routesOmitted = omitted }
+        if notRecorded { response.routesNotRecorded = true }
+        return response
+    }
+
     /// How one exact removal ended.
     enum Removal: Equatable {
         case removed
@@ -23,45 +41,59 @@ extension HelperCore {
         case kept(String, detail: String? = nil)
     }
 
-    /// Removes exactly `route` before `deadline`: reads the table right before; requires one entry of that destination
-    /// that holds it, and that this entry is `route` (gateway, interface, kind of entry, metric), else the record has no
-    /// route any more (`gone`: another route took its place, or it went) or it is ambiguous (kept); asks `allowed` about
-    /// that entry and table (nil: go on); runs the platform's exact command (`ServerRoutes.removal`); and reads the table
-    /// again: removed only once no entry of that identity is left.
+    /// Removes exactly `route` before `deadline`: reads the table right before (no longer than the deadline); if no
+    /// entry of that destination is `route` (gateway, interface, kind of entry, metric), the record has no route any more
+    /// (`gone`: another route took its place, or it went); with any competitor of that destination
+    /// (`ServerRoutes.competitors`: a reject, source- or TOS-specific route counts) it is ambiguous and kept; asks
+    /// `allowed` about the entry and that table (nil: go on), which reads what it needs anew; checks the deadline again
+    /// right before the command (`ServerRoutes.removal`, at most the time left); and reads the table again: removed only
+    /// once no entry of that identity is left.
     static func removeExactly(
         _ route: SessionRoutes.Route, system: OpenConnectSystem, deadline: Date, allowed: (KernelRoute, [KernelRoute]) -> String?
     ) -> Removal {
-        guard deadline.timeIntervalSinceNow > 0.2 else { return .kept(KeptRoute.Reason.outOfTime) }
+        let floor: TimeInterval = 0.2
+        guard deadline.timeIntervalSinceNow > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+        system.limitReads(until: deadline)
+        defer { system.limitReads(until: nil) }
         guard let table = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
-        let same = table.filter { $0.network == route.network && $0.holdsDestination && !$0.reject }
-        guard same.contains(where: route.matches) else { return .gone }
-        guard same.count == 1, let entry = same.first else { return .kept(KeptRoute.Reason.ambiguous) }
+        let same = ServerRoutes.competitors(of: route.network, in: table)
+        guard let entry = same.first(where: route.matches) else { return .gone }
+        guard same.count == 1 else { return .kept(KeptRoute.Reason.ambiguous) }
         if let reason = allowed(entry, table) { return .kept(reason) }
         guard let command = ServerRoutes.removal(route, tools: system.tools) else { return .gone }
-        let result = system.run(command, timeout: min(3, max(0.2, deadline.timeIntervalSinceNow)))
+        guard deadline.timeIntervalSinceNow > floor else { return .kept(KeptRoute.Reason.outOfTime) }
+        let result = system.run(command, timeout: min(3, deadline.timeIntervalSinceNow))
+        // The check afterwards gets a moment of its own: whatever it finds, the delete has happened or not.
+        system.limitReads(until: max(deadline, Date().addingTimeInterval(0.5)))
         guard let after = system.routes() else { return .kept(KeptRoute.Reason.unreadable) }
         guard after.contains(where: route.matches) else { return .removed }
         return .kept(KeptRoute.Reason.failed, detail: result.succeeded ? "still there" : result.summary)
     }
 
-    /// Goes through every ledger of `uid` (`profileID`'s first): each route is removed (`removeExactly`) only when the
-    /// routing rules are plain (`OpenConnectSystem.routingIsPlain`) and it leads nowhere now (`ServerRoutes.isDead`, from
-    /// the interfaces read once); one the table no longer holds as recorded is dropped; the rest stay. A ledger that
-    /// cannot be rewritten keeps its old content (`recordFailed`).
-    public func repairRecordedRoutes(uid: uid_t, first profileID: String? = nil, system: OpenConnectSystem, deadline: Date) -> RepairOutcome {
+    /// Goes through every record of `uid` (`profileID`'s first) but those of `running` profiles (a session of theirs
+    /// runs or starts: their routes are all kept, `sessionRunning`): each route is removed (`removeExactly`) only when,
+    /// read anew right before its delete, the routing rules are plain (`OpenConnectSystem.routingIsPlain`) and it is
+    /// known to lead nowhere (`ServerRoutes.isDead`, from the interfaces and the table read just then); one the table no
+    /// longer holds as recorded is dropped; the rest stay. A record that cannot be rewritten keeps its old content
+    /// (`recordFailed`). Profile IDs are compared as the records keep them (`SessionRoutes.recordKey`).
+    public func repairRecordedRoutes(
+        uid: uid_t, first profileID: String? = nil, running: Set<String> = [], system: OpenConnectSystem, deadline: Date
+    ) -> RepairOutcome {
         var outcome = RepairOutcome()
         var profiles = SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: uid)
-        if let profileID, let i = profiles.firstIndex(of: profileID) { profiles.insert(profiles.remove(at: i), at: 0) }
-        guard !profiles.isEmpty else { return outcome }
-        let states = system.interfaceStates()
-        let plain = system.routingIsPlain()
+        if let profileID, let i = profiles.firstIndex(of: SessionRoutes.recordKey(profileID)) { profiles.insert(profiles.remove(at: i), at: 0) }
+        let skipped = Set(running.map(SessionRoutes.recordKey))
         for profile in profiles {
             let ledger = SessionRoutes.ledger(runRoot: runRoot, uid: uid, profileID: profile)
+            if skipped.contains(profile) {
+                outcome.kept += ledger.map { (profile, $0, KeptRoute.Reason.sessionRunning, nil) }
+                continue
+            }
             var keep: [SessionRoutes.Route] = []
             for route in ledger {
                 let result = Self.removeExactly(route, system: system, deadline: deadline) { entry, table in
-                    if plain != true { return KeptRoute.Reason.policyRouting }
-                    return ServerRoutes.isDead(route, entry: entry, table: table, states: states) ? nil : KeptRoute.Reason.notDead
+                    if system.routingIsPlain() != true { return KeptRoute.Reason.policyRouting }
+                    return ServerRoutes.isDead(route, entry: entry, table: table, states: system.interfaceStates()) ? nil : KeptRoute.Reason.notDead
                 }
                 switch result {
                 case .removed: outcome.removed.append((profile, route))

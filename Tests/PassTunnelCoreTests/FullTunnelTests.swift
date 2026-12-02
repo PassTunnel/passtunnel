@@ -69,12 +69,29 @@ final class FullTunnelTests: XCTestCase {
         XCTAssertEqual(RoutingTable.parse(Array(buf.prefix(10))), [], "truncated")
     }
 
-    func testReadsTheLiveTable() {
+    /// These read this machine's own tables (read-only): only with `PASSTUNNEL_LIVE_TABLE_TESTS=1`, never in an
+    /// ordinary run.
+    static func requireLiveTables() throws {
+        guard ProcessInfo.processInfo.environment["PASSTUNNEL_LIVE_TABLE_TESTS"] == "1" else {
+            throw XCTSkip("reads the host's routing table; set PASSTUNNEL_LIVE_TABLE_TESTS=1 to run it")
+        }
+    }
+
+    func testReadsTheLiveTable() throws {
+        try Self.requireLiveTables()
         // Read-only; every Mac has loopback routes.
         XCTAssertTrue(RoutingTable.ipv4Routes().contains { $0.interface == "lo0" })
     }
     #elseif os(Linux)
-    func testReadsTheLiveTables() {
+    /// See the Mac's `requireLiveTables`.
+    static func requireLiveTables() throws {
+        guard ProcessInfo.processInfo.environment["PASSTUNNEL_LIVE_TABLE_TESTS"] == "1" else {
+            throw XCTSkip("reads the host's routing table; set PASSTUNNEL_LIVE_TABLE_TESTS=1 to run it")
+        }
+    }
+
+    func testReadsTheLiveTables() throws {
+        try Self.requireLiveTables()
         // Read-only, without privileges; every network namespace has the default rules, a loopback
         // link and its routes in the local table.
         var routes: [Netlink.Route] = []
@@ -198,7 +215,7 @@ final class FullTunnelTests: XCTestCase {
         XCTAssertEqual(messages.map(\.type), [16, 16])
         XCTAssertEqual(
             messages.compactMap { Netlink.Link($0.body) },
-            [Netlink.Link(index: 1, name: "lo"), Netlink.Link(index: 4, name: "tun0", kind: "tun")])
+            [Netlink.Link(index: 1, name: "lo", flags: 4163), Netlink.Link(index: 4, name: "tun0", kind: "tun", flags: 4163)])
         XCTAssertFalse(Netlink.messages(Array(buf.prefix(30))).finished, "more to come")
         XCTAssertEqual(Netlink.messages(Array(buf.prefix(30))).messages.count, 0, "truncated message")
         XCTAssertEqual(Netlink.messages([]).messages.count, 0)

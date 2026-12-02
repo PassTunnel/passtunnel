@@ -72,8 +72,9 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
             defer { cursor = entry.ifa_next }
             let name = String(cString: entry.ifa_name)
             let flags = Int32(entry.ifa_flags)
-            var state = out[name] ?? InterfaceState(up: false)
+            var state = out[name] ?? InterfaceState(up: false, running: false)
             state.up = state.up || flags & IFF_UP != 0
+            state.running = state.running || flags & IFF_RUNNING != 0
             state.pointToPoint = state.pointToPoint || flags & IFF_POINTOPOINT != 0
             if let sa = entry.ifa_addr, let address = Self.address(sa),
                 let length = entry.ifa_netmask.flatMap({ Self.mask(of: $0, family: address.family) })?.maskLength,
@@ -87,8 +88,10 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
     }
 
     public func routes() -> [KernelRoute]? {
-        guard let v4 = Self.dump(AF_INET), let v6 = Self.dump(AF_INET6) else { return nil }
-        return KernelRoute.parseDump(v4) + KernelRoute.parseDump(v6)
+        guard let v4 = Self.dump(AF_INET).flatMap(KernelRoute.parseDump), let v6 = Self.dump(AF_INET6).flatMap(KernelRoute.parseDump) else {
+            return nil
+        }
+        return v4 + v6
     }
 
     public func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result {
@@ -287,15 +290,16 @@ public final class MacOpenConnectSystem: OpenConnectSystem {
 extension KernelRoute {
     /// The routes of a `NET_RT_DUMP` buffer: `rt_msghdr` records, each followed by its socket addresses
     /// (padded to 4 bytes). Records of another family, without a destination or with a mask that is not
-    /// contiguous are left out; an IPv6 link-local address loses the scope the kernel embeds in it.
-    static func parseDump(_ buf: [UInt8]) -> [KernelRoute] {
+    /// contiguous are left out; an IPv6 link-local address loses the scope the kernel embeds in it. nil when the
+    /// buffer does not end on a record's end (a truncated or malformed dump is no reading at all).
+    static func parseDump(_ buf: [UInt8]) -> [KernelRoute]? {
         let headerSize = MemoryLayout<rt_msghdr>.size
         var out: [KernelRoute] = []
         var offset = 0
         while offset + headerSize <= buf.count {
             let header = buf.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self) }
             let length = Int(header.rtm_msglen)
-            guard length >= headerSize, offset + length <= buf.count else { break }
+            guard length >= headerSize, offset + length <= buf.count else { return nil }
             defer { offset += length }
             guard header.rtm_version == RTM_VERSION else { continue }
             var p = offset + headerSize
@@ -330,6 +334,7 @@ extension KernelRoute {
             route.hostEntry = flags & RTF_HOST != 0
             out.append(route)
         }
+        guard offset == buf.count else { return nil }
         return out
     }
 

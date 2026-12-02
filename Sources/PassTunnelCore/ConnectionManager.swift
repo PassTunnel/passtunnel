@@ -519,7 +519,10 @@ public final class ConnectionManager: ObservableObject {
     let helperRunRoot = ConnectionManager.defaultHelperRunRoot
     /// Routes known to lead nowhere, host routes and networks (`ServerRouteLeftBehind.current`, the routing table read
     /// only), looked at before each try; replaced in tests.
-    var leftBehindRoutes: () -> [ServerRoute]? = ServerRouteLeftBehind.current
+    /// The reads take at most the given seconds.
+    var leftBehindRoutes: (TimeInterval) -> [ServerRoute]? = { ServerRouteLeftBehind.current(timeout: $0) }
+    /// An earlier reply said routes went unrecorded and the activity says so: the next request acknowledges it.
+    private var routesNotRecordedNoted = false
     /// Looks up a server's name for `repairServerRoutes` and `diagnose`, for at most the given seconds, only when such a
     /// route is there; replaced in tests.
     var resolveServerName: (String, TimeInterval) async -> [IPAddress] = ConnectionManager.lookUp
@@ -2087,12 +2090,16 @@ public final class ConnectionManager: ObservableObject {
         // Only a leftover the Mac uses now explains it (an unused adapter's does not).
         if failure.kind == .hostNotFound { failure.dnsLeftBehind = leftBehindDNS()?.first(where: \.inEffect) }
         // Nothing left this computer for the server: a route to it left behind that is still there is why (#325). Only
-        // a route to the very address whose connection failed with a local error, as the log names it (OpenVPN's does).
+        // for a local reason, only the route to the one address whose connection failed with it (OpenVPN's log names
+        // it), and only as the table holds it now: the same route, still known to lead nowhere, the only one there.
         if failure.kind == .unreachable || failure.kind == .failed || failure.lastKnownAddress != nil, !failure.credentialsSent,
-            failure.reason.map(PTError.isLocalConnectError) == true
+            failure.reason.map(PTError.isLocalConnectError) == true, let failed = log.flatMap(VPNLog.locallyFailedAddress),
+            let left = progress.serverRoutesLeft.first(where: { $0.address == failed })
         {
-            let failed = log.map(VPNLog.locallyFailedAddresses) ?? []
-            failure.serverRouteLeftBehind = progress.serverRoutesLeft.first { failed.contains($0.address) }
+            let place = left.route.place
+            if let now = leftBehindRoutes(1)?.first(where: { $0.place == place }), !now.ambiguous {
+                failure.serverRouteLeftBehind = ServerRouteLeftBehind(now, notRemoved: left.notRemoved)
+            }
         }
         failures[id] = failure
         var gateway: String?
@@ -2151,29 +2158,34 @@ public final class ConnectionManager: ObservableObject {
     func repairServerRoutes(_ p: Profile) async -> [ServerRouteLeftBehind] {
         let start = routeRepairClock()
         let remaining = { Self.routeRepairBudget - (self.routeRepairClock() - start) }
-        guard p.type != .code, let dead = leftBehindRoutes(), !dead.isEmpty else { return [] }
+        guard p.type != .code, let dead = leftBehindRoutes(remaining()), !dead.isEmpty else { return [] }
         var kept: [String: String] = [:]
         var answered = false
-        var removedAny = false
         let time = remaining()
-        if time >= Self.routeRepairFloor,
-            let response = try? await helper.perform(.removeSessionRoutes(profileID: p.id, timeout: time), timeout: time), response.ok
-        {
-            answered = true
-            for route in response.removedRoutes ?? [] {
-                removedAny = true
-                if route.isHost {
-                    record(p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
-                } else {
-                    record(
-                        p.id,
-                        .networkRouteRemoved(network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
+        if time >= Self.routeRepairFloor {
+            let acknowledged = routesNotRecordedNoted
+            let request = HelperRequest.removeSessionRoutes(profileID: p.id, timeout: time, acknowledged: acknowledged)
+            if let response = try? await helper.perform(request, timeout: time), response.ok {
+                answered = true
+                if acknowledged { routesNotRecordedNoted = false }
+                for route in response.removedRoutes ?? [] {
+                    if route.isHost {
+                        record(p.id, .serverRouteRemoved(address: route.address, gateway: route.gateway, interface: route.interface))
+                    } else {
+                        record(
+                            p.id,
+                            .networkRouteRemoved(network: "\(route.address)/\(route.prefixLength)", gateway: route.gateway, interface: route.interface))
+                    }
+                }
+                for entry in response.keptRoutes ?? [] { kept[entry.route.place] = entry.reason }
+                if response.routesNotRecorded == true, !routesNotRecordedNoted {
+                    record(p.id, .routesNotRecorded)
+                    routesNotRecordedNoted = true
                 }
             }
-            for entry in response.keptRoutes ?? [] { kept[entry.route.place] = entry.reason }
-            if response.routesNotRecorded == true { record(p.id, .routesNotRecorded) }
         }
-        let now = removedAny ? (leftBehindRoutes() ?? dead) : dead
+        // What is there now, whatever the helper did or said; the first reading only when there is no time left.
+        let now = remaining() >= Self.routeRepairFloor ? (leftBehindRoutes(remaining()) ?? dead) : dead
         let hosts = now.filter(\.isHost)
         guard !hosts.isEmpty else { return [] }
         let mine = await ServerHosts.matching(hosts, hosts: ServerHosts.of(p, store: store), resolve: resolveServerName, remaining: remaining)
@@ -2195,6 +2207,7 @@ public final class ConnectionManager: ObservableObject {
         case KeptRoute.Reason.policyRouting?: return String(localized: "routing rules are in use, so PassTunnel leaves it to you")
         case KeptRoute.Reason.unreadable?: return String(localized: "the routing table could not be read")
         case KeptRoute.Reason.outOfTime?: return String(localized: "PassTunnel’s helper did not answer in time")
+        case KeptRoute.Reason.sessionRunning?: return String(localized: "a session of its profile is running, so PassTunnel leaves it")
         default: return String(localized: "removing it failed")
         }
     }

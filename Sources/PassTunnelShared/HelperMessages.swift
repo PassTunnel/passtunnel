@@ -240,7 +240,8 @@ public enum HelperRequest: Codable, Equatable {
     /// Protocol 6 (#325): before a try of the profile, remove the routes of the caller's records (the profile's first,
     /// then the user's other profiles') that lead nowhere now (`HelperCore.repairRecordedRoutes`), within `timeout`
     /// seconds of its arrival (`timeout_ms`; at most `maxRouteRepairTimeout`).
-    case removeSessionRoutes(profileID: String, timeout: TimeInterval)
+    /// `acknowledged`: the client recorded an earlier reply's `routesNotRecorded`, which then goes.
+    case removeSessionRoutes(profileID: String, timeout: TimeInterval, acknowledged: Bool = false)
 
     /// The longest a `removeSessionRoutes` may take on the helper's side, whatever its `timeout` says.
     public static let maxRouteRepairTimeout: TimeInterval = 4
@@ -252,7 +253,7 @@ public enum HelperRequest: Codable, Equatable {
 
     private enum TypeKey: String, CodingKey { case type, protocolVersion = "protocol_version" }
     private enum StopKeys: String, CodingKey { case profileID = "profile_id" }
-    private enum RouteKeys: String, CodingKey { case profileID = "profile_id", timeoutMs = "timeout_ms" }
+    private enum RouteKeys: String, CodingKey { case profileID = "profile_id", timeoutMs = "timeout_ms", acknowledged }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: TypeKey.self)
@@ -269,7 +270,8 @@ public enum HelperRequest: Codable, Equatable {
             let milliseconds = try s.decode(Int.self, forKey: .timeoutMs)
             self = .removeSessionRoutes(
                 profileID: try s.decode(String.self, forKey: .profileID),
-                timeout: min(Self.maxRouteRepairTimeout, Double(max(0, milliseconds)) / 1000))
+                timeout: min(Self.maxRouteRepairTimeout, Double(max(0, milliseconds)) / 1000),
+                acknowledged: try s.decodeIfPresent(Bool.self, forKey: .acknowledged) ?? false)
         }
     }
 
@@ -292,11 +294,12 @@ public enum HelperRequest: Codable, Equatable {
             try s.encode(id, forKey: .profileID)
         case .status:
             try c.encode(Kind.status, forKey: .type)
-        case .removeSessionRoutes(let id, let timeout):
+        case .removeSessionRoutes(let id, let timeout, let acknowledged):
             try c.encode(Kind.removeSessionRoutes, forKey: .type)
             var s = encoder.container(keyedBy: RouteKeys.self)
             try s.encode(id, forKey: .profileID)
             try s.encode(Int((max(0, timeout) * 1000).rounded(.down)), forKey: .timeoutMs)
+            if acknowledged { try s.encode(true, forKey: .acknowledged) }
         }
     }
 
@@ -360,9 +363,12 @@ public struct HelperResponse: Codable, Equatable {
     public var removedRoutes: [ServerRoute]?
     /// `removeSessionRoutes`: the routes of the records that are still there, each with why; absent when none is.
     public var keptRoutes: [KeptRoute]?
-    /// `removeSessionRoutes`: routes a session added went unrecorded since the user's last request, as the records
-    /// were full (`SessionRoutes.record`): those are never removed automatically.
+    /// `removeSessionRoutes`: routes a session added went unrecorded, as the records were full (`SessionRoutes.record`):
+    /// those are never removed automatically. Said in every reply until a request acknowledges it.
     public var routesNotRecorded: Bool?
+    /// `removeSessionRoutes`: how many routes the reply leaves out of `removedRoutes` and `keptRoutes`, beyond
+    /// `HelperCore.maxReplyRoutes` each.
+    public var routesOmitted: Int?
 
     public enum ErrorCode {
         /// config.ovpn is not the file the app checked (`OpenVPNStart.configSHA256`). Not retryable:
@@ -374,6 +380,7 @@ public struct HelperResponse: Codable, Equatable {
         case ok, error, errorCode = "error_code", pid, running, mgmtSocket = "mgmt_socket", mgmtSockets = "mgmt_sockets"
         case helperBuild = "helper_build", tunnels, remoteQuery = "remote_query"
         case removedRoutes = "removed_routes", keptRoutes = "kept_routes", routesNotRecorded = "routes_not_recorded"
+        case routesOmitted = "routes_omitted"
     }
 
     public init(

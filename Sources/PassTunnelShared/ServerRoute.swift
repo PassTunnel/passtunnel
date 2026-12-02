@@ -93,6 +93,8 @@ public struct KeptRoute: Codable, Equatable, Sendable {
         public static let unreadable = "unreadable"
         /// The request's time was up.
         public static let outOfTime = "out_of_time"
+        /// A session of that profile runs or starts: its record is not looked at.
+        public static let sessionRunning = "session_running"
     }
 
     public init(route: ServerRoute, reason: String) {
@@ -127,38 +129,58 @@ public enum ServerRoutes {
             && OpenConnectPlan.Gateway.isInterfaceName(interface)
     }
 
-    /// Whether `route` (its entry `entry` of `table`) leads nowhere, as far as the kernel's own report establishes it:
-    /// `states` were read and name the interface; the interface is no tunnel (by the kernel's report, or by name);
-    /// the entry is not one of several next hops and not declared on-link; none of the interface's addresses has a
-    /// full-length prefix (then its prefixes say nothing of its gateways); no prefix of the interface holds the gateway,
-    /// nor any route of the table to the interface itself (on-link); and an IPv6 link-local gateway is not on an
-    /// interface that is up. Anything that cannot be established is "not dead".
+    /// Whether `route` (its entry `entry` of `table`) is known to lead nowhere, from positive evidence only, all of it
+    /// from the kernel's own report (`states` and `table` read just now):
+    /// - its interface is there, up and running (`IFF_UP`, `IFF_RUNNING`), no tunnel (by the kernel's report or by name)
+    ///   and no point-to-point link, and holds an address of the route's family that is not link-local, with a prefix
+    ///   shorter than full length, and none of full length (then its prefixes would say nothing of its gateways);
+    /// - the entry is not one of several next hops nor declared on-link, and its gateway is no link-local address;
+    /// - no prefix of the interface holds the gateway, nor any route of the table to the interface itself (on-link);
+    /// - the computer is on another working network: a default route of the family through another gateway, on an
+    ///   interface that is up, running and no tunnel, whose own prefixes hold that gateway.
+    /// A link that is down, without an address, changing (no default route yet), or anything unreadable: "not dead".
     public static func isDead(
         _ route: SessionRoutes.Route, entry: KernelRoute, table: [KernelRoute], states: [String: InterfaceState]?
     ) -> Bool {
-        guard let states, let state = states[route.interface] else { return false }
-        guard !state.pointToPoint, !state.tunnel, !isTunnelInterface(route.interface), !entry.multipath, !entry.onLink else {
-            return false
-        }
-        guard !state.networks.contains(where: { $0.prefixLength == $0.family.bits }) else { return false }
-        if state.networks.contains(where: { $0.contains(route.gateway) }) { return false }
+        guard let states, let state = states[route.interface], isWorking(state, name: route.interface) else { return false }
+        guard !entry.multipath, !entry.onLink, !route.gateway.isLinkLocal else { return false }
+        let family = route.gateway.family
+        guard state.networks.contains(where: { $0.family == family && !$0.address.isLinkLocal && $0.prefixLength < family.bits }),
+            !state.networks.contains(where: { $0.prefixLength == $0.family.bits }),
+            !state.networks.contains(where: { $0.contains(route.gateway) })
+        else { return false }
         let onLink = table.contains { other in
             other.gateway == nil && !other.reject && other.interface == route.interface && other.network.prefixLength > 0
                 && other.network.contains(route.gateway)
         }
         if onLink { return false }
-        if route.gateway.isLinkLocal && state.up { return false }
-        return true
+        return table.contains { other in
+            guard other.network.prefixLength == 0, other.network.family == family, other.holdsDestination, !other.reject, !other.multipath,
+                let gateway = other.gateway, gateway != route.gateway, let next = states[other.interface], isWorking(next, name: other.interface)
+            else { return false }
+            return next.networks.contains { $0.prefixLength < family.bits && $0.contains(gateway) }
+        }
     }
 
-    /// Every route of `routes` that leads nowhere (`isDead`) among those the records take (`SessionRoutes.candidates`),
-    /// host routes and networks: what `diagnose` reports. Whose it is says nothing here. One the table holds more than one
-    /// route to (`same destination`) is `ambiguous`: no command names exactly it.
+    /// An interface that is up, running, and neither a tunnel nor a point-to-point link.
+    static func isWorking(_ state: InterfaceState, name: String) -> Bool {
+        state.up && state.running && !state.pointToPoint && !state.tunnel && !isTunnelInterface(name)
+    }
+
+    /// The entries of `table` a route to `network` has to be told apart from: every one of that destination but the
+    /// Mac's clones and scoped cache entries (a reject, a source- or TOS-specific route counts).
+    public static func competitors(of network: IPNetwork, in table: [KernelRoute]) -> [KernelRoute] {
+        table.filter { $0.network == network && !$0.cloned && !$0.scoped }
+    }
+
+    /// Every route of `routes` known to lead nowhere (`isDead`) among those the records take (`SessionRoutes.candidates`),
+    /// host routes and networks: what `diagnose` reports. Whose it is says nothing here. One with a competitor
+    /// (`competitors`) is `ambiguous`: no command names exactly it.
     public static func dead(routes: [KernelRoute], states: [String: InterfaceState]?) -> [ServerRoute] {
         var out: [ServerRoute] = []
         for (route, entry) in SessionRoutes.candidates(routes, tunnels: tunnels(states)) where isDead(route, entry: entry, table: routes, states: states) {
             var report = route.serverRoute
-            report.ambiguous = routes.filter { $0.network == route.network && $0.holdsDestination && !$0.reject }.count > 1
+            report.ambiguous = competitors(of: route.network, in: routes).count > 1
             out.append(report)
         }
         return out

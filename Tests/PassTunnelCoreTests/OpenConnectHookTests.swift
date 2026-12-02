@@ -1504,7 +1504,7 @@ final class OpenConnectHookTests: XCTestCase {
             + Self.message(
                 flags: RTF_UP, index: lo,
                 [(RTAX_DST, Self.sin([10, 0, 0, 0])), (RTAX_GATEWAY, Self.sdl(UInt8(lo))), (RTAX_NETMASK, [8, 0, 0, 0, 255, 0, 255, 0])])
-        let routes = KernelRoute.parseDump(buffer)
+        let routes = try XCTUnwrap(KernelRoute.parseDump(buffer))
         XCTAssertEqual(
             routes,
             [
@@ -1518,9 +1518,10 @@ final class OpenConnectHookTests: XCTestCase {
                 KernelRoute(network: IPNetwork("::/1")!, gateway: IPAddress("::1"), interface: "lo0", reject: true),
                 KernelRoute(network: IPNetwork("::/0")!, gateway: IPAddress("fe80::1"), interface: "lo0", scoped: true)
             ])
-        // A truncated buffer ends the list, it does not trap.
-        XCTAssertEqual(KernelRoute.parseDump(Array(buffer.prefix(buffer.count - 3))).count, 5)
-        XCTAssertEqual(KernelRoute.parseDump([1, 2, 3]), [])
+        // A truncated or malformed buffer is no reading at all (#325), and it does not trap.
+        XCTAssertNil(KernelRoute.parseDump(Array(buffer.prefix(buffer.count - 3))))
+        XCTAssertNil(KernelRoute.parseDump([1, 2, 3]))
+        XCTAssertEqual(KernelRoute.parseDump([]), [])
     }
 
     /// A dynamic store that cannot be read is no proof the keys are gone: `removeDNS` must not take it for done,

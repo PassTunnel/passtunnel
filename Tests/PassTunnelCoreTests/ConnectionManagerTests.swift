@@ -261,7 +261,7 @@ final class FakeHelper: HelperClienting, @unchecked Sendable {
             let pid = locked { _running[id] }
             simulateExit(id)
             return .success(pid: pid)
-        case .removeSessionRoutes(let id, _):
+        case .removeSessionRoutes(let id, _, _):
             return locked { removeSessionRoutesReply(id) }
         }
     }
@@ -444,7 +444,7 @@ final class ConnectionManagerTests: XCTestCase {
         // Never this Mac's own DNS: a test that wants a VPN's DNS left behind sets it.
         m.leftBehindDNS = { [] }
         // Nor its routing table, nor a name looked up: a test that wants a route left behind sets them.
-        m.leftBehindRoutes = { [] }
+        m.leftBehindRoutes = { _ in [] }
         m.resolveServerName = { _, _ in [] }
         return m
     }

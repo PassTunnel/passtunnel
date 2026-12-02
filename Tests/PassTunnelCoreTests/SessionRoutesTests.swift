@@ -40,6 +40,7 @@ final class SessionRoutesTests: XCTestCase {
         route_network_3=10.20.0.0
         route_netmask_3=255.255.0.0
         route_gateway_3=192.168.1.1
+        route_redirect_gateway_ipv4=1
         trusted_ip=203.0.113.10
 
         """
@@ -105,26 +106,44 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(partial.map(\.network), [IPNetwork("10.1.0.0/16")!, IPNetwork("10.20.0.0/16")!], "the first value counts")
         XCTAssertEqual(SessionRoutes.declared(env: "route_net_gateway=192.168.1.1\nroute_network_1=vpn.example.com\n")?.count, 0)
         XCTAssertEqual(SessionRoutes.declared(env: "trusted_ip=203.0.113.10\n")?.count, 0, "nothing without the original gateway")
+        // The server's route only when OpenVPN redirects the default gateway: else it adds none.
+        let plain = "route_net_gateway=192.168.1.1\ntrusted_ip=203.0.113.10\n"
+        XCTAssertEqual(SessionRoutes.declared(env: plain)?.count, 0, "no redirect")
+        XCTAssertEqual(SessionRoutes.declared(env: plain + "route_redirect_gateway_ipv4=0\n")?.count, 0)
+        XCTAssertEqual(SessionRoutes.declared(env: plain + "route_redirect_gateway_ipv4=2\n")?.map(\.network), [IPNetwork("203.0.113.10/32")!])
     }
 
     /// The Mac's wrapper, run by bash with the variables OpenVPN would set: an unset or empty one is left out.
+    /// The Mac's wrapper, run by bash with the variables OpenVPN would set: an unset or empty one is left out, and it
+    /// writes only for the launch's own process (`launch <pid>` of the snapshot is its parent).
     func testTheMacHookLeavesOutUnsetVariables() throws {
         let hook = runDir + "/" + SessionRoutes.hookName
         try HelperCore.writeNewFile(hook, Data(SessionRoutes.macHookText.utf8), mode: 0o700)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [hook]
-        process.environment = [
-            "route_net_gateway": "192.168.1.1", "trusted_ip": "", "route_network_1": "10.1.0.0", "route_netmask_1": "255.255.0.0",
-            "route_gateway_1": "192.168.1.1", "dns_server_1_address_1": "192.0.2.53"
-        ]
-        try process.run()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
+        func runHook() throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [hook]
+            process.environment = [
+                "route_net_gateway": "192.168.1.1", "trusted_ip": "", "route_network_1": "10.1.0.0", "route_netmask_1": "255.255.0.0",
+                "route_gateway_1": "192.168.1.1", "route_redirect_gateway_ipv4": "1", "dns_server_1_address_1": "192.0.2.53"
+            ]
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid() + 1))
+        XCTAssertEqual(try runHook(), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runDir + "/" + SessionRoutes.envName), "another launch's process")
+        unlink(runDir + "/" + SessionRoutes.beforeName)
+        XCTAssertTrue(SessionRoutes.writeBefore(system.table, runDir: runDir, launch: getpid()))
+        XCTAssertEqual(try runHook(), 0)
         let text = try String(contentsOfFile: runDir + "/" + SessionRoutes.envName, encoding: .utf8)
         XCTAssertEqual(
             Set(text.split(separator: "\n").map(String.init)),
-            ["route_net_gateway=192.168.1.1", "route_network_1=10.1.0.0", "route_netmask_1=255.255.0.0", "route_gateway_1=192.168.1.1"])
+            [
+                "route_net_gateway=192.168.1.1", "route_network_1=10.1.0.0", "route_netmask_1=255.255.0.0", "route_gateway_1=192.168.1.1",
+                "route_redirect_gateway_ipv4=1"
+            ])
         XCTAssertEqual(try XCTUnwrap(SessionRoutes.declared(env: text)).map(\.network), [IPNetwork("10.1.0.0/16")!])
     }
 
@@ -166,6 +185,36 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(observe(), .impossible, "no snapshot, no evidence")
     }
 
+    /// The capture is made once and never reconsidered: a route that appears after a capture of none (another program's,
+    /// hours later) is never the launch's, at its end or after a restart either.
+    func testTheCaptureIsFixed() throws {
+        try startSession()
+        let theirs = [Self.kernel(Self.excluded), Self.kernel(Self.server)]
+        system.table.removeAll { theirs.contains($0) }  // OpenVPN's add failed, say
+        XCTAssertEqual(observe(), .recorded([], notRecorded: []))
+        XCTAssertEqual(try String(contentsOfFile: runDir + "/" + SessionRoutes.addedName, encoding: .utf8), "")
+        system.table += theirs
+        XCTAssertEqual(observe(), .recorded([], notRecorded: []), "the capture holds")
+        XCTAssertEqual(ledger, [])
+    }
+
+    /// Later than `captureWindow` after the hook, the table says nothing of what OpenVPN added: the capture is empty.
+    /// Another launch's snapshot is no evidence for this one.
+    func testTheCaptureWindowAndTheLaunch() throws {
+        try startSession()
+        let late = SessionRoutes.observe(
+            runDir: runDir, uid: me, profileID: "acme", runRoot: runRoot, system: system,
+            now: Date().addingTimeInterval(SessionRoutes.captureWindow + 5))
+        XCTAssertEqual(late, .recorded([], notRecorded: []))
+        XCTAssertEqual(ledger, [])
+        let other = runRoot + "/\(me)/other"
+        try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
+        XCTAssertTrue(SessionRoutes.writeBefore(Self.homeTable, runDir: other, launch: 4242))
+        let mismatch = SessionRoutes.capture(runDir: other, launch: 4243, routes: { self.system.table }, states: { nil })
+        XCTAssertEqual(mismatch, .impossible)
+        XCTAssertEqual(SessionRoutes.readBefore(runDir: other)?.launch, 4242)
+    }
+
     /// A tool killed right after its hook ran: the record comes from the files at its end, also when the routes are
     /// still there only then; a normal exit (OpenVPN removed them) records nothing.
     func testTheObservationAtTheEnd() throws {
@@ -186,8 +235,10 @@ final class SessionRoutesTests: XCTestCase {
         // The same gateway on another interface is another one.
         system.table.append(Self.kernel(Self.route("203.0.113.20/32", "192.168.1.1", "en7")))
         try FileManager.default.removeItem(atPath: runDir + "/" + SessionRoutes.envName)
+        try FileManager.default.removeItem(atPath: runDir + "/" + SessionRoutes.addedName)
         try HelperCore.writeNewFile(
-            runDir + "/" + SessionRoutes.envName, Data("route_net_gateway=192.168.1.1\ntrusted_ip=203.0.113.20\n".utf8), mode: 0o600)
+            runDir + "/" + SessionRoutes.envName,
+            Data("route_net_gateway=192.168.1.1\nroute_redirect_gateway_ipv4=1\ntrusted_ip=203.0.113.20\n".utf8), mode: 0o600)
         XCTAssertEqual(observe(), .recorded([], notRecorded: []))
         XCTAssertEqual(ledger, [])
     }
@@ -319,6 +370,56 @@ final class SessionRoutesTests: XCTestCase {
         XCTAssertEqual(system.log, [])
     }
 
+    /// A profile whose session runs or starts is left alone, whatever its routes look like; the others are repaired.
+    func testRunningProfilesAreLeftAlone() throws {
+        try SessionRoutes.setLedger([Self.excluded], runRoot: runRoot, uid: me, profileID: "acme")
+        try SessionRoutes.setLedger([Self.server], runRoot: runRoot, uid: me, profileID: "beta")
+        system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server)]
+        moveElsewhere()
+        let outcome = core.repairRecordedRoutes(uid: me, first: "acme", running: ["Beta"], system: system, deadline: Date().addingTimeInterval(4))
+        XCTAssertEqual(outcome.removed.map(\.route), [Self.excluded])
+        XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.sessionRunning])
+        XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "beta"), [Self.server])
+    }
+
+    /// The network comes back while the repair runs (the interface gets its address on the old network again): the
+    /// check right before each delete sees it, and the routes still to go stay.
+    func testTheOldNetworkComingBackDuringTheRepair() throws {
+        try SessionRoutes.setLedger([Self.excluded, Self.server], runRoot: runRoot, uid: me, profileID: "acme")
+        system.table += [Self.kernel(Self.excluded), Self.kernel(Self.server)]
+        moveElsewhere()
+        system.before = { [unowned self] command in
+            guard command.line.contains("10.1.0.0") else { return }
+            self.system.states = Self.home  // back on 192.168.1.0/24 right after the first check
+        }
+        let outcome = repair()
+        XCTAssertEqual(outcome.removed.map(\.route), [Self.excluded])
+        XCTAssertEqual(outcome.kept.map(\.reason), [KeptRoute.Reason.notDead])
+        XCTAssertTrue(system.table.contains(Self.kernel(Self.server)))
+    }
+
+    /// A reply names at most `maxReplyRoutes` routes of each kind and counts the rest, however full the records are.
+    func testTheReplyIsBounded() throws {
+        let many = (0..<(SessionRoutes.maxLedgerRoutes)).map { Self.route("10.\($0 / 256).\($0 % 256).0/24", "192.168.1.1") }
+        try SessionRoutes.setLedger(many, runRoot: runRoot, uid: me, profileID: "acme")
+        system.table += many.map(Self.kernel)
+        let outcome = repair()
+        XCTAssertEqual(outcome.kept.count, many.count)
+        let reply = HelperCore.repairResponse(outcome, notRecorded: true)
+        XCTAssertEqual(reply.keptRoutes?.count, HelperCore.maxReplyRoutes)
+        XCTAssertEqual(reply.routesOmitted, many.count - HelperCore.maxReplyRoutes)
+        XCTAssertEqual(reply.routesNotRecorded, true)
+        XCTAssertLessThan(try reply.jsonData().count, 64 << 10)
+    }
+
+    /// Profile IDs that differ only in case share one record (one file on a case-insensitive volume).
+    func testCaseAliasesShareOneRecord() throws {
+        SessionRoutes.record([Self.excluded], runRoot: runRoot, uid: me, profileID: "ACME")
+        XCTAssertEqual(ledger, [Self.excluded])
+        XCTAssertEqual(SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: me), ["acme"])
+        XCTAssertThrowsError(try SessionPolicy.checkStart(profileID: "ACME", uid: me, sessions: [.init(profileID: "acme", ownerUID: me, pid: 7)]))
+    }
+
     // MARK: the ledgers
 
     /// A profile named like the temporary file of another one: the two never meet. Full records take nothing new and
@@ -339,12 +440,14 @@ final class SessionRoutesTests: XCTestCase {
             try SessionRoutes.setLedger([Self.office], runRoot: runRoot, uid: me, profileID: "p\(n)")
         }
         XCTAssertEqual(SessionRoutes.ledgerProfiles(runRoot: runRoot, uid: me).count, SessionRoutes.maxLedgerProfiles)
-        XCTAssertFalse(SessionRoutes.takeNotRecorded(runRoot: runRoot, uid: me))
+        XCTAssertFalse(SessionRoutes.notRecorded(runRoot: runRoot, uid: me))
         XCTAssertEqual(SessionRoutes.record([Self.server], runRoot: runRoot, uid: me, profileID: "acme"), [Self.server], "no room for a new profile")
         XCTAssertEqual(SessionRoutes.ledger(runRoot: runRoot, uid: me, profileID: "p0"), [Self.office], "nothing evicted")
         XCTAssertEqual(SessionRoutes.record([Self.server], runRoot: runRoot, uid: me, profileID: "p0"), [], "room in an existing one")
-        XCTAssertTrue(SessionRoutes.takeNotRecorded(runRoot: runRoot, uid: me))
-        XCTAssertFalse(SessionRoutes.takeNotRecorded(runRoot: runRoot, uid: me), "said once")
+        XCTAssertTrue(SessionRoutes.notRecorded(runRoot: runRoot, uid: me))
+        XCTAssertTrue(SessionRoutes.notRecorded(runRoot: runRoot, uid: me), "said until acknowledged")
+        SessionRoutes.acknowledgeNotRecorded(runRoot: runRoot, uid: me)
+        XCTAssertFalse(SessionRoutes.notRecorded(runRoot: runRoot, uid: me))
         let many = (0..<(SessionRoutes.maxLedgerRoutes + 3)).map { Self.route("10.\($0 / 256).\($0 % 256).0/24", "192.168.1.1") }
         let refused = SessionRoutes.record(many, runRoot: runRoot, uid: me, profileID: "p1")
         XCTAssertEqual(refused.count, 4, "256 at most, the office route kept")

@@ -189,8 +189,8 @@ final class Supervisor {
                     })
             case .stop(let id):
                 self.stop(profileID: id, uid: uid, reply: reply)
-            case .removeSessionRoutes(let id, let timeout):
-                self.removeSessionRoutes(profileID: id, uid: uid, received: received, timeout: timeout, reply: reply)
+            case .removeSessionRoutes(let id, let timeout, let acknowledged):
+                self.removeSessionRoutes(profileID: id, uid: uid, received: received, timeout: timeout, acknowledged: acknowledged, reply: reply)
             case .status:
                 reply(
                     .success(
@@ -356,7 +356,8 @@ final class Supervisor {
     @discardableResult
     private func recordRoutes(_ job: Job) -> Bool {
         let observation = SessionRoutes.observe(
-            runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, system: routeSystem())
+            runDir: job.sessionDir.path, uid: job.ownerUID, profileID: job.profileID, runRoot: core.runRoot, system: routeSystem(),
+            launch: job.pid)
         guard case .recorded(let routes, let refused) = observation else { return observation == .impossible }
         for route in routes { DaemonLog.info("recorded \(route.description), added by \(job.profileID) of uid \(job.ownerUID)") }
         if !refused.isEmpty {
@@ -370,19 +371,19 @@ final class Supervisor {
     /// (`HelperCore.repairRecordedRoutes`), on this queue, all within `timeout` of the request's arrival (at most
     /// `HelperRequest.maxRouteRepairTimeout`); a request whose time is up is answered without doing anything.
     private func removeSessionRoutes(
-        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, reply: @escaping (HelperResponse) -> Void
+        profileID: String, uid: uid_t, received: Date, timeout: TimeInterval, acknowledged: Bool, reply: @escaping (HelperResponse) -> Void
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard HelperCore.isValidProfileID(profileID) else { return reply(.failure(HelperCore.Failure.invalidProfileID(profileID))) }
         let deadline = received.addingTimeInterval(min(timeout, HelperRequest.maxRouteRepairTimeout))
         guard deadline.timeIntervalSinceNow > 0.2 else { return reply(.failure("The request waited too long.")) }
-        let outcome = core.repairRecordedRoutes(uid: uid, first: profileID, system: routeSystem(), deadline: deadline)
+        if acknowledged { SessionRoutes.acknowledgeNotRecorded(runRoot: core.runRoot, uid: uid) }
+        // A profile whose session runs or starts is left alone, whatever its routes look like now.
+        let running = Set(jobs.values.filter { $0.ownerUID == uid }.map(\.profileID))
+        let outcome = core.repairRecordedRoutes(uid: uid, first: profileID, running: running, system: routeSystem(), deadline: deadline)
         for (profile, route) in outcome.removed { DaemonLog.info("removed \(route.description), added by \(profile) of uid \(uid): it led nowhere") }
         if outcome.recordFailed { DaemonLog.info("a route record of uid \(uid) could not be rewritten; the old one stays") }
-        var response = HelperResponse.success()
-        if !outcome.removed.isEmpty { response.removedRoutes = outcome.removed.map(\.route.serverRoute) }
-        if !outcome.kept.isEmpty { response.keptRoutes = outcome.kept.map { KeptRoute(route: $0.route.serverRoute, reason: $0.reason) } }
-        if SessionRoutes.takeNotRecorded(runRoot: core.runRoot, uid: uid) { response.routesNotRecorded = true }
+        let response = HelperCore.repairResponse(outcome, notRecorded: SessionRoutes.notRecorded(runRoot: core.runRoot, uid: uid))
         reply(response)
     }
 

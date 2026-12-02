@@ -29,6 +29,9 @@ public protocol OpenConnectSystem: AnyObject {
     /// (`local`, `main`, `default`, without selectors); nil when the rules cannot be read. Never on the Mac's side of a
     /// question: it has no such rules. A route is removed only when this is true.
     func routingIsPlain() -> Bool?
+    /// Bounds every following read of the kernel (`routes`, `interfaceStates`, `routingIsPlain`) by `deadline`: a read
+    /// that cannot finish before it fails (nil). nil: the reads' own limits. The Mac's reads never wait.
+    func limitReads(until deadline: Date?)
     /// Runs one program from its fixed path with its argument list, for at most `timeout` seconds.
     func run(_ command: OpenConnectCommand, timeout: TimeInterval) -> OpenConnectCommand.Result
     /// Writes a session's dynamic DNS keys (and removes those `settings` leaves out), all at once.
@@ -49,6 +52,7 @@ extension OpenConnectSystem {
         if case .macOS = tools { return true }
         return nil
     }
+    public func limitReads(until deadline: Date?) {}
     public var dnsFailure: String? { nil }
 }
 
@@ -56,6 +60,8 @@ extension OpenConnectSystem {
 public struct InterfaceState: Equatable, Sendable {
     /// `IFF_UP`.
     public var up: Bool
+    /// `IFF_RUNNING`: the link is up as well (carrier, association).
+    public var running: Bool
     /// `IFF_POINTOPOINT`: a link to one peer (a tunnel, or a serial link), whose own prefixes say nothing of its gateways.
     public var pointToPoint: Bool
     /// Linux: a link of a tunnel kind (`Netlink.tunnelKinds`).
@@ -63,8 +69,9 @@ public struct InterfaceState: Equatable, Sendable {
     /// Its addresses, each with its prefix length (a full-length one included).
     public var networks: [IPNetwork]
 
-    public init(up: Bool, pointToPoint: Bool = false, tunnel: Bool = false, networks: [IPNetwork] = []) {
+    public init(up: Bool, running: Bool? = nil, pointToPoint: Bool = false, tunnel: Bool = false, networks: [IPNetwork] = []) {
         self.up = up
+        self.running = running ?? up
         self.pointToPoint = pointToPoint
         self.tunnel = tunnel
         self.networks = networks
@@ -86,8 +93,8 @@ public struct KernelRoute: Equatable, Sendable {
     /// Made by the kernel for a destination in use or a neighbour (`RTF_WASCLONED`, `RTF_LLINFO`): an added
     /// route replaces it, so it never stands in the way.
     public var cloned: Bool
-    /// Linux: a source-specific route (`from <prefix>`): only for traffic from that prefix, another entry than
-    /// a route of the same destination for all traffic.
+    /// Linux: a source-specific route (`from <prefix>`) or one for a TOS only: only for some traffic, another entry
+    /// than a route of the same destination for all traffic.
     public var sourceSpecific: Bool
     /// Linux: one of several next hops of a route (`RTA_MULTIPATH`): the route is more than this entry.
     public var multipath: Bool = false

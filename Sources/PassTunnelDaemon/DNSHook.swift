@@ -125,6 +125,10 @@ public enum DNSHook {
         /// The recorded tool is still the process the daemon started (`PreviousInstance.isAlive`: the same
         /// boot, start time and executable); replaced in tests.
         var isRecordedTool: (PreviousInstance.State) -> Bool = PreviousInstance.isAlive
+        /// The routing table and the interfaces the routes are captured from right after OpenVPN added them
+        /// (`SessionRoutes.capture`); replaced in tests.
+        var routes: () -> [KernelRoute]? = { LinuxNetwork.kernelRoutes(deadline: Date().addingTimeInterval(2)) }
+        var states: () -> [String: InterfaceState]? = { LinuxNetwork.interfaceStates(deadline: Date().addingTimeInterval(2)) }
         var output: (String) -> Void = { line in
             let text = DNSHook.logPrefix + DaemonLog.oneLine(line) + "\n"
             _ = text.withCString { write(1, $0, strlen($0)) }
@@ -147,6 +151,9 @@ public enum DNSHook {
                 guard options.effectiveUID() == 0 else { throw DNSFailure.notRoot }
                 let session = try Self.session(options)
                 try SessionRoutes.writeEnv(environment, runDir: session.path)
+                // The one capture of what this launch added, right now (`SessionRoutes.capture`); the daemon does it
+                // within seconds when this cannot read the table.
+                _ = SessionRoutes.capture(runDir: session.path, routes: options.routes, states: options.states)
             } catch {
                 options.output("not recording the routes: " + String(describing: error))
             }
