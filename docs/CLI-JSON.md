@@ -307,7 +307,8 @@ longer on, which the helper did not remove before the try; `{"address": "203.0.1
 "gateway": "192.168.1.1", "interface": "en0", "not_removed": "no record shows that a PassTunnel session added it, so
 PassTunnel leaves it to you", "command": "sudo /sbin/route -n delete -inet -net 203.0.113.10 -netmask 255.255.255.255
 192.168.1.1"}`; `not_removed`: what the helper said of it (it may still work, more than one route leads there, routing
-rules are in use, removing it failed), that it has no record of it, or that it did not answer in time; `command`: what
+rules are in use, removing it failed, a session of its profile is running), that it has no record of it, or that it
+did not answer in time; `command`: what
 removes exactly it by hand, left out when no command names exactly one route; see `routes_left_behind` of
 `diagnose`). An `unreachable` whose `reason` is "Can't assign requested address" (Linux:
 "Cannot assign requested address") failed on this computer, not at the server, and its message says so. `reply` and
@@ -370,9 +371,9 @@ From `helper status` and inside the MCP tools `get_status` and `diagnose`.
 
 ```json
 {
-  "expected_protocol_version" : 5,
+  "expected_protocol_version" : 6,
   "outdated" : false,
-  "protocol_version" : 5,
+  "protocol_version" : 6,
   "raw_status" : 1,
   "responding" : true,
   "state" : "enabled"
@@ -434,7 +435,7 @@ connecting, without connecting and without any secret's value.
 {
   "app_path" : "/Applications/PassTunnel.app",
   "build" : "45",
-  "helper" : { "expected_protocol_version" : 5, "protocol_version" : 5, "raw_status" : 1, "responding" : true, "state" : "enabled" },
+  "helper" : { "expected_protocol_version" : 6, "protocol_version" : 6, "raw_status" : 1, "responding" : true, "state" : "enabled" },
   "in_applications" : true,
   "macos_version" : "27.0.1",
   "network" : { "interface" : "wifi", "online" : true },
@@ -484,9 +485,11 @@ to that destination, since no command would name one;
 now, the names looked up only when there is such a route; empty for a network); empty when there are none, left out
 when the routing table cannot be read. An earlier session's tool that was killed or crashed usually left it: a host
 route to a server makes every connection to it fail on the computer itself ("Can't assign requested address"), a route
-to a network sends that network nowhere. PassTunnel's helper (passtunneld on Linux) removes only routes it saw an OpenVPN session of its own add (absent right
-before it started the tool, present after), and only while they lead nowhere, before a try of any of the user's
-profiles (`network_route_removed`, `server_route_removed` in the activity); nothing is removed when a session ends.
+to a network sends that network nowhere. PassTunnel's helper (passtunneld on Linux) removes only routes it captured as added by an OpenVPN launch of its own
+(absent right before it started the tool, present right after its route-up hook), only while they are known to lead
+nowhere (the computer is demonstrably on another network) and no session of that profile runs, before a try of any of
+the user's profiles (`network_route_removed`, `server_route_removed` in the activity); nothing is removed when a
+session ends. `diagnose` cannot tell whose a route is: its sentence says so and gives the command.
 Cisco AnyConnect and Palo Alto GlobalProtect sessions revert their own routes. A restart removes them all. A route no
 record covers (a static route you set, another product's, one an older PassTunnel or openfortivpn left) is only
 reported, with the command. Per profile: `ok` (nothing found that would stop a
@@ -575,7 +578,7 @@ One event of the activity log (`profiles/<id>/activity.jsonl`, the last 500 even
 | `server_route_removed` | `server_address`, `gateway`, `interface` | Before a try: the helper removed a host route to that address that an ended session of the user's added (it had recorded it) and left through `gateway`, a router of a network the computer is no longer on (macOS and Linux) |
 | `network_route_removed` | `network` (e.g. `10.1.0.0/16`), `gateway`, `interface` | Before a try: the helper removed a route to that network that an ended session of the user's put around its tunnel and left (it had recorded it, and it led nowhere now) |
 | `server_route_left_behind` | `server_address`, `gateway`, `interface`, `reason` | Before a try: a host route to the profile's server through a router of a network the computer is no longer on is there and was not removed; `reason` says why (no record shows a PassTunnel session added it, it may still work, more than one route leads there, routing rules are in use, removing it failed, the helper did not answer in time); every connection to that address fails on the computer until it is gone |
-| `routes_not_recorded` | | Before a try: routes a VPN session added were not recorded, as the helper's records were full; they are never removed automatically |
+| `routes_not_recorded` | | Before a try: routes a VPN session added were not recorded, as the helper's records were full; they are never removed automatically (said once; the helper keeps saying it until the app has recorded it) |
 
 `address` is always the tunnel's own address (`connected`); a server's address is `server_address` (or
 `via_server_address`), so the two never share a key. In ConnectionFailure and DiagnoseReport the object
@@ -611,7 +614,7 @@ the ones you do not know.
 | `log ID --activity [-n N]` | LogReport with `"source": "activity"` and `events`, the last N events (at most 500) |
 | `diagnose [--check-clock]` | DiagnoseReport; `--check-clock` asks the time server too (exit 0 also when that fails: `clock_error`) |
 | `helper status` | HelperReport (exit 5 unless enabled, answering and current) |
-| `version` | `{"version": "1.1.0", "build": "12", "app_path": "/Applications/PassTunnel.app", "helper_protocol_version": 5}` |
+| `version` | `{"version": "1.1.0", "build": "12", "app_path": "/Applications/PassTunnel.app", "helper_protocol_version": 6}` |
 
 `import` adds `skipped` to the ProfileSummary: the lines of an `.ovpn` that PassTunnel left out of the
 stored configuration (kept there as comments, see

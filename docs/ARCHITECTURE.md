@@ -195,7 +195,8 @@ public enum PT {
     public static let helperPlistName = "com.furkanprlk.passtunnel.helper.plist"
     public static let teamID = "YH4NUPFH74"
     public static let keychainService = "PassTunnel"
-    public static let helperProtocolVersion = 4   // 3: sessions per (uid, id), socket in the run dir; 4: startOpenConnect
+    public static let helperProtocolVersion = 6   // 3: sessions per (uid, id), socket in the run dir; 4: startOpenConnect;
+                                                  // 5: openconnect's protocol; 6: removeSessionRoutes (#325)
     public static let helperRunRoot = "/var/run/passtunnel"
     public static func sessionDir(uid:profileID:runRoot:) -> String       // <runRoot>/<uid>/<id>
     public static func mgmtSocketPath(uid:profileID:runRoot:) -> String   // <sessionDir>/mgmt.sock
@@ -728,8 +729,9 @@ public enum HelperRequest: Codable {
                                             // protocol 5: + protocol (anyconnect | gp), profileGatewayServerCert ("Helper protocol 5")
     case stop(profileID: String)
     case status                            // → running profile IDs with pid
-    case removeSessionRoutes(profileID: String, timeout: TimeInterval) // protocol 6 (#325), "timeout_ms": → removedRoutes?,
-                                           // keptRoutes?, routesNotRecorded? (routes of the caller's records that lead nowhere now)
+    case removeSessionRoutes(profileID: String, timeout: TimeInterval, acknowledged: Bool) // protocol 6 (#325),
+                                           // "timeout_ms", "acknowledged": → removedRoutes?, keptRoutes?, routesNotRecorded?,
+                                           // routesOmitted? (routes of the caller's records that lead nowhere now)
                                            // ("A server's route left behind" below)
 }
 public struct HelperResponse: Codable { ok: Bool; error: String?; errorCode: String?   // "error_code": ErrorCode.configChanged
@@ -740,6 +742,7 @@ public struct HelperResponse: Codable { ok: Bool; error: String?; errorCode: Str
                                          removedRoutes: [ServerRoute]?     // "removed_routes": removeSessionRoutes removed them
                                          keptRoutes: [KeptRoute]?          // "kept_routes": still there, with a reason code
                                          routesNotRecorded: Bool?          // "routes_not_recorded": the records were full
+                                         routesOmitted: Int?               // "routes_omitted": beyond 64 removed or kept
                                          helperBuild: Int? }               // "helper_build", every reply (see below)
 ```
 
@@ -892,7 +895,7 @@ Run directory layout (all root-owned; `HelperCore.makeRunDir`):
                                        (once the network and the DNS are back; until then only their record stays)
       config.ovpn | openfortivpn.conf | openconnect.conf, auth, policy, dns-updown, dns-hook, dns-up.env,
       dns-up.result, dns-down.ran, dns-down.helper, dns-owner, dns-carried.env, dns-carried.result, state,
-      routes.before, routes.env, route-hook
+      routes.before, routes.env, routes.added, route-hook
                                 0600/0700 root
       mgmt.sock                 0600   owned by <uid> (OpenVPN only)
   routes/<uid>/<profileID>      0700/0600 root  routes root saw the profile's OpenVPN sessions add through the
@@ -1445,11 +1448,12 @@ until the Mac restarts or someone runs `route delete`. Retries never help. openc
 left (journaled `~`, "there already", never removed), and its sign-in (`openconnect --authenticate`, run as the user)
 fails on it first. So it matters for every type.
 
-**The rule.** Root removes a route only when all of these hold: (1) its own record for that user holds it: it saw an
-OpenVPN session it launched add exactly that route (below); (2) the route is known to lead nowhere right now (`ServerRoutes.isDead`);
-(3) right before the delete the table holds exactly one route to that destination and it is the recorded one, and the
-delete names every selector the platform's command takes. A route that may still carry traffic is never removed, also
-not when its session ends: nothing at a session's end deletes anything. So no question of who else may be using a
+**The rule.** Root removes a route only when all of these hold: (1) its own record for that user holds it: it captured
+it as added by one OpenVPN launch of its own (below); (2) no session of that profile runs or starts; (3) the route is
+known to lead nowhere right now, from positive evidence (`ServerRoutes.isDead`), read anew right before its delete;
+(4) right before the delete the table holds no other route to that destination and holds the recorded one exactly, and
+the delete names every selector the platform's command takes. A route that may still carry traffic is never removed,
+also not when its session ends: nothing at a session's end deletes anything. So no question of who else may be using a
 route arises: a route that leads nowhere carries nothing for anyone. Nothing else authorizes a delete: not a profile's
 files, not a name lookup, not the client's word, not the route's shape. A route no record covers (an older PassTunnel's,
 another program's, openfortivpn's) is reported with the command that removes exactly it, never removed.
@@ -1462,7 +1466,7 @@ leads nowhere black-holes that network until a restart with no visible cause. Pe
   route variables do not list (not covered). It removes them at a normal exit only (`--remap-usr1 SIGTERM` makes every
   restart an exit); `SIGKILL` (the helper's after `stopGrace`, a restart of the daemon, an interrupted launch) or a crash
   leaves them all. `--route-up` runs as root after the routes are added, with `route_network_N`, `route_netmask_N`,
-  `route_gateway_N`, `route_net_gateway` and `trusted_ip` in its environment, numbers OpenVPN formats (a pushed `setenv`
+  `route_gateway_N`, `route_net_gateway`, `route_redirect_gateway_ipv4` and `trusted_ip` in its environment, numbers OpenVPN formats (a pushed `setenv`
   cannot set those names: pushed variables are prefixed `OPENVPN_`). The Mac's hook is a wrapper the helper writes
   (`route-hook`, `SessionRoutes.macHookText`, which leaves out a variable OpenVPN left unset or empty, such as
   `trusted_ip` over IPv6 transport); on Linux passtunneld's own hook writes the record (as `--route-up` on 2.6, which it
@@ -1485,93 +1489,112 @@ HOST, WASCLONED, IFSCOPE, IFREF), another key. The route dump keeps `RTF_HOST` (
 scoped entry is never a candidate (`holdsDestination`); the record keeps the kind (`host` on the line), and the delete
 and the printed command name the entry by its own key: a network entry by its mask, only a host entry by `-host`.
 
-**What root records.** Right before passtunneld spawns OpenVPN, and on the Mac in `Spawner`'s `beforeResume` (the tool
-staged, checked against its requirement and cdhashes, spawned suspended, its state written; the snapshot is the last
-step before it runs), root writes `routes.before` into the session directory (`SessionRoutes.writeBefore`): first
-`gateway <address> <interface>` for each default route through a gateway on an interface that is no tunnel, then every
-route through a gateway the table holds (`SessionRoutes.candidates`). Nothing is written, so nothing will ever be
-recorded for the session, when the table cannot be read, has no default gateway, or holds more than 4096 such routes:
-an incomplete snapshot would make a route that was there look new. After the launch root looks every 0.5 s, at most 240
-times (`observeRoutes`), and once more when the session ends (`finish`, `stopAll`; `adoptOrphans` for a tool that ended
-while no helper ran, and it resumes looking for an adopted one; passtunneld's `exited`, `stopAll` and `PreviousInstance`
-for an earlier instance's sessions), so that a tool killed right after its hook ran is recorded from the files it left.
-`SessionRoutes.observe` takes a route that OpenVPN declared in `routes.env`, whose gateway and interface are a default
-gateway of `routes.before` (so `route_net_gateway` is the gateway root saw before the start), that the table holds now,
-and to whose destination `routes.before` held no route through that gateway and interface. It only ever records.
+**What root records, once per launch.** Right before passtunneld spawns OpenVPN, and on the Mac in `Spawner`'s
+`beforeResume` (the tool staged, checked against its requirement and cdhashes, spawned suspended, its state written; the
+snapshot is the last step before it runs), root writes `routes.before` into the session directory
+(`SessionRoutes.writeBefore`): on the Mac first `launch <pid>`, then `gateway <address> <interface>` for each default
+route through a gateway on an interface that is no tunnel, then every route through a gateway the table holds
+(`SessionRoutes.candidates`). Nothing is written, so nothing will ever be recorded for the launch, when the table cannot
+be read whole (on Linux a dump the kernel marks interrupted, `NLM_F_DUMP_INTR`, one that does not end on a message's end
+or that holds more than the reader takes; on the Mac a dump that does not end on a record's end), holds more than 4096
+entries (counted before any filtering) or has no default gateway.
 
-The records are `<run root>/routes/<uid>/<profile ID>` (`/var/run/passtunnel` on the Mac, `/run/passtunnel` on Linux):
-one route per line (`203.0.113.10/32 192.168.1.1 en0`, then `host` for a Mac host entry and `metric=100` for a Linux
-metric), root-owned directories 0700 and 0600 files, replaced through `.<profile ID>.new` (a name no profile ID can
-have). They are read back only as a regular, single-link file root owns, every line a route of the records' shape
-(`ServerRoutes.isEligible`: prefix longer than 1, a gateway of its family that is not special or IPv4-embedded, a
-destination outside the reserved ranges, a valid interface name); anything else counts for nothing, as a whole. At most
-256 routes per profile and 64 profiles per user: a full record takes no new route and evicts nothing (`SessionRoutes.record`);
-what did not fit is said in the session's log, the system log, and, at the user's next try, the activity
-(`routes_not_recorded`, from the reply's `routes_not_recorded`). An entry goes only when the repair removes its route or
-finds the table no longer holds it as recorded (another gateway, interface, kind of entry or metric took its place).
-The system empties the run root at every start, as it does the routes; the records outlive a restart of the helper or
-the daemon (`adoptOrphans` and `PreviousInstance` leave `routes` alone). Records are by uid and profile ID: a user
-account or profile ID reused within one boot inherits them, which at most lets a dead route of that record be removed.
+OpenVPN's `--route-up` hook (root) writes `routes.env`: on the Mac the wrapper writes only when its parent is the
+launch's process (`launch $PPID` of `routes.before`); on Linux passtunneld's hook checks that its parent is the session's
+recorded tool. Then the routes are captured once (`SessionRoutes.capture`): on Linux by the hook itself, right after
+writing `routes.env`; else (the Mac, or a hook that could not read the table) by the helper or daemon, which looks every
+0.5 s from the launch and once more at the session's end, an adoption or a daemon's restart, but captures only within
+`captureWindow` (5 s) of `routes.env`'s time: later the capture is empty. The capture takes the routes that OpenVPN
+declared, whose gateway and interface are a default gateway of `routes.before` (so `route_net_gateway` is the gateway
+root saw before the start), to whose destination `routes.before` held no route through that gateway and interface, and
+that the table holds then. The server's host route (`trusted_ip`) counts as declared only when OpenVPN reports that it
+redirects the default gateway (`route_redirect_gateway_ipv4` set and not `0`): only then does it add that route. The
+capture is written once to `routes.added` (possibly empty) and never reconsidered: whatever the table holds later, at the
+session's end, after an adoption or a restart, only that file is moved into the record. No capture, no record.
+
+The records are `<run root>/routes/<uid>/<profile key>` (`/var/run/passtunnel` on the Mac, `/run/passtunnel` on Linux;
+the key is the profile ID in lower case, `SessionRoutes.recordKey`, so IDs that differ only in case, one file on a
+case-insensitive volume, share one; two such IDs also cannot run at once, `SessionPolicy.checkStart`): one route per
+line (`203.0.113.10/32 192.168.1.1 en0`, then `host` for a Mac host entry and `metric=100` for a Linux metric),
+root-owned directories 0700 and 0600 files, replaced through `.<key>.new` (a name no profile ID can have). They are
+read back only as a regular, single-link file root owns, every line a route of the records' shape
+(`ServerRoutes.isEligible`); anything else counts for nothing, as a whole. At most 256 routes per profile and 64 profiles
+per user: a full record takes no new route and evicts nothing (`SessionRoutes.record`); what did not fit is said in the
+session's log, the system log, and in every reply (`routes_not_recorded`) until a request acknowledges it
+(`acknowledged`, sent once the activity recorded `routes_not_recorded`). An entry goes only when the repair removes its
+route or finds the table no longer holds it as recorded (another gateway, interface, kind of entry or metric took its
+place). The system empties the run root at every start, as it does the routes; the records outlive a restart of the
+helper or the daemon. Records are by uid and profile key: a user account or profile ID reused within one boot inherits
+them, which at most lets a dead route of that record be removed.
 
 *The window root cannot close.* Another program could add exactly a route OpenVPN declares between root's snapshot and
 OpenVPN's own `route add` (seconds), which then fails with "File exists". OpenVPN's `--route-up` variables say what it
 was told to add, not whether the add succeeded, its exit status says nothing of it, and its output is not root's to
-trust. So such a route is taken for the session's. Under the rule above its worst case is that root later removes a
-route of exactly that identity once it leads nowhere.
+trust. So such a route is taken for the launch's. Under the rule above its worst case is that root later removes a
+route of exactly that identity once it leads nowhere. `route_redirect_gateway_ipv4` does not say whether the redirect
+has the `local` flag (no server route); a server route another program adds in those seconds is the same window.
 
 **Before each try** (each `performConnect`: a connect, each retry of `UnreachableRetry`, each automatic reconnect, from the
 app, the CLI and MCP alike), right after `connecting` is recorded, `ConnectionManager.repairServerRoutes` starts one
-budget of 3 s on a monotonic clock (`routeRepairClock`) and reads the routing table (`ServerRouteLeftBehind.current`,
-unprivileged, nothing contacted: on the Mac `MacOpenConnectSystem`'s `NET_RT_DUMP` and `getifaddrs`; on Linux
-`LinuxNetwork`: the main table from an rtnetlink route dump, the interfaces from `getifaddrs` and the links' flags and
-kinds from an rtnetlink link dump). Only when it holds a route known to lead nowhere (`ServerRoutes.dead`), and at
-least 0.25 s are left, does it send one request, `removeSessionRoutes` (protocol 6) with the profile ID and the time
-left (`timeout_ms`), waiting at most that long. The helper (passtunneld) runs it on the supervisor's queue, serialized
-with every start, stop and exit, with one deadline: the time left from the request's arrival, at most 4 s; a request
-whose time is up is answered without doing anything. `HelperCore.repairRecordedRoutes` goes through every record of
-the user, the profile's first: a dead recorded route of profile A does not wait for A's next connect when B connects.
-The reply names what was removed (`removed_routes`) and what was kept with a reason code (`kept_routes`: `not_dead`,
-`ambiguous`, `policy_routing`, `failed`, `unreadable`, `out_of_time`); the activity records `network_route_removed` or
-`server_route_removed`. Then the client reads the table again and, for a host route to one of the profile's servers that
-is still there (the names looked up for the report only, `ServerHosts`, at most 16, each given at most the time left
-and none started with less than 0.25 s), records `server_route_left_behind` with what the helper said of it, or "no
-record shows that a PassTunnel session added it, so PassTunnel leaves it to you", or that the helper did not answer in
-time, and keeps it for the failure that may follow.
+budget of 3 s on a monotonic clock (`routeRepairClock`) and reads the routing table within it
+(`ServerRouteLeftBehind.current(timeout:)`, unprivileged, nothing contacted). Only when it holds a route known to lead
+nowhere (`ServerRoutes.dead`), and at least 0.25 s are left, does it send one request, `removeSessionRoutes` (protocol
+6) with the profile ID and the time left (`timeout_ms`), waiting at most that long. The helper (passtunneld) runs it on
+the supervisor's queue, serialized with every start, stop and exit, with one deadline: the time left from the request's
+arrival, at most 4 s; a request whose time is up is answered without doing anything, every kernel read within the
+deadline (`OpenConnectSystem.limitReads`), and a route not reached in time is kept (`out_of_time`), so a late request
+gives the queue back at once. `HelperCore.repairRecordedRoutes` goes through every record of the user, the profile's
+first, except those of profiles whose session runs or starts (kept, `session_running`). The reply names at most 64
+removed and 64 kept routes (`removed_routes`, `kept_routes` with a reason code: `not_dead`, `ambiguous`,
+`policy_routing`, `failed`, `unreadable`, `out_of_time`, `session_running`) and counts the rest (`routes_omitted`); the
+activity records `network_route_removed` or `server_route_removed`. Then the client reads the table again (with time
+left; else it keeps the first reading) and, for a host route to one of the profile's servers that is still there (the
+names looked up for the report only, `ServerHosts`, at most 16, each given at most the time left and none started with
+less than 0.25 s), records `server_route_left_behind` with what the helper said of it, or "no record shows that a
+PassTunnel session added it, so PassTunnel leaves it to you", or that the helper did not answer in time.
 
-**Known dead** (`ServerRoutes.isDead`): the interfaces could be read (`OpenConnectSystem.interfaceStates`: up,
-point-to-point, a tunnel kind, the addresses with their prefixes), the route's interface is there, is no point-to-point
-link and no tunnel (by the kernel's word or by its name: `utun`, `ipsec`, `ppp`, `tun`, `tap`, `gif`, `stf`, `wg`,
-`tailscale`, `zt` and a unit number), the entry is not one of several next hops and not declared on-link, the interface
-has no full-length (`/32`, `/128`) address, none of its prefixes holds the gateway, no on-link route through it covers the
-gateway, and an IPv6 link-local gateway is not on an interface that is up. On Linux the routing rules must be the
-defaults only (`OpenConnectSystem.routingIsPlain`: `local`, `main`, `default`, no selectors, from an rtnetlink rule
-dump); with any other rule, or rules that cannot be read, nothing is removed (`policy_routing`), since what the main
-table's route carries cannot then be told from the main table. Anything that cannot be established is "not dead".
+**Known dead** (`ServerRoutes.isDead`), positive evidence only: the interfaces could be read
+(`OpenConnectSystem.interfaceStates`); the route's interface is up and running (`IFF_UP`, `IFF_RUNNING`), no
+point-to-point link and no tunnel (by the kernel's word or by its name), and holds an address of the route's family that
+is not link-local, with a prefix shorter than full length, and none of full length; the entry is not one of several
+next hops nor declared on-link, and its gateway is no link-local address; none of the interface's prefixes and no
+on-link route through it holds the gateway; and the computer is on another working network: a default route of that
+family through another gateway, on an interface that is up, running and no tunnel, whose own prefixes hold that
+gateway. A link that is down, not running, without an address yet, or a computer without such a default route (a
+network change in progress, wake from sleep): "not dead". On Linux the routing rules must also be exactly the
+defaults (`OpenConnectSystem.routingIsPlain`, `LinuxNetwork.rulesArePlain`): IPv4 `0 local`, `32766 main`,
+`32767 default`, IPv6 `0 local`, `32766 main` or no IPv6 rules at all, each a plain lookup with no selector, not
+inverted, suppressing nothing (`suppress_prefixlength`, `suppress_ifgroup`) and no attribute the reader does not know;
+else nothing is removed (`policy_routing`). The interfaces and the rules are read anew right before each delete.
 
 **One exact removal** (`HelperCore.removeExactly`): read the table right before; if no entry of that destination is the
-recorded one (destination, prefix, gateway, interface, kind of entry, metric), the record goes; if there is more than
-one entry of that destination, it is kept (`ambiguous`); then the rules and the dead check on that table; then the
-platform's command (`ServerRoutes.removal`, an argument list, at most 3 s); then the table is read again, and the route
-counts as removed only once no entry of that identity is left. The commands, per form:
+recorded one (destination, prefix, gateway, interface, kind of entry, metric), the record goes; if any other entry of
+that destination competes (`ServerRoutes.competitors`: a reject, blackhole, source- or TOS-specific route counts; only
+the Mac's clones and scoped cache entries do not), it is kept (`ambiguous`); then the rules and the dead check, read
+anew; then the deadline once more; then the platform's command (`ServerRoutes.removal`, an argument list, at most the
+time left); then the table is read again, and the route counts as removed only once no entry of that identity is left.
+The commands, per form:
 - Mac, a network entry: `/sbin/route -n delete -inet -net 10.1.0.0 -netmask 255.255.0.0 192.168.1.1`; of a full
   length `-inet -net 203.0.113.10 -netmask 255.255.255.255 192.168.1.1`, IPv6 `-inet6 -net 2001:db8::10 -prefixlen 128
-  <gateway>` (a link-local IPv6 gateway as `fe80::1%en0`).
+  <gateway>`.
 - Mac, a host entry: `/sbin/route -n delete -inet -host 203.0.113.10 192.168.1.1` (IPv6 `-inet6 -host …`).
 - Linux: `ip -4 route del 10.1.0.0/16 via 192.168.1.1 dev eth0 metric 100` (the recorded metric; `ip` checked by
-  `LinuxOpenConnectSystem`, `TrustedPath`).
+  `LinuxOpenConnectSystem`, `TrustedPath`). A TOS-specific route is never recorded.
 `/sbin/route` takes no interface for an unscoped entry, so on the Mac a replacement of exactly that destination,
-gateway and kind of entry between the read and the delete is not told apart; the route is dead by then, and so would be
-its twin through the same gateway. Kept, with why: it may still work (`not_dead`), ambiguous, policy routing, the table
-could not be read before or after, the command failed, the deadline is near. A record that cannot be rewritten keeps its
-old content (`recordFailed`), so no evidence is lost. Each removal is said in the helper's or the daemon's log.
+gateway and kind of entry between the read and the delete is not told apart; it would be dead too. Kept, with why: a
+session runs, it may still work, ambiguous, policy routing, the table could not be read before or after, the command
+failed, the deadline. A record that cannot be rewritten keeps its old content (`recordFailed`).
 
 The manual command `diagnose` and a failure print (`ServerRouteLeftBehind.command`) is the same command with `sudo`,
-and only when it names exactly one entry: none when the table holds more than one route to that destination
-(`ServerRoute.ambiguous`).
+and only when it names exactly one entry: none with any competitor of that destination (`ServerRoute.ambiguous`).
+`diagnose` cannot tell whose a route is, so its sentence says what PassTunnel does with such a route ("removes such a
+route before it connects only when one of its own sessions added it and it leads nowhere") and gives the command.
 
 An older helper never sees the request: protocol 6 fails `ensureCompatible` before any try (and is replaced, as for
 every protocol change). In passtunneld the request needs what a start needs (`Access`: root or the group `passtunnel`);
-`Daemon.Options.routeSystem` replaces `LinuxOpenConnectSystem` in tests (every daemon test fixture sets a fake).
+`Daemon.Options.routeSystem` replaces `LinuxOpenConnectSystem` in tests (every daemon test fixture sets a fake, and the
+hook's own reads, `DNSHook.Options.routes`, are fakes too). The two tests that read this machine's tables
+(`FullTunnelTests`) run only with `PASSTUNNEL_LIVE_TABLE_TESTS=1`.
 
 **Telling it honestly.** `VPNLog.noAnswer` takes a UDP write's "Can't assign requested address" as a network reason, and
 `verdict` keeps such a local error as the reason over the poll timeout that follows it. `PTError.isLocalConnectError`
@@ -1579,15 +1602,17 @@ every protocol change). In passtunneld the request needs what a start needs (`Ac
 not reach out to the server …: Nothing left this Mac, so your sign-in was not sent." (on Linux "This computer", as in the
 other sentences here) instead of the server not answering. openconnect's verdict keeps such a local reason over the
 lines that follow it too. `ConnectionFailure.isLocal` (that reason only; for a name not found, the same of the try at its
-last known address) gives Copy details "Result: This Mac could not reach out to the server (…)" and the CLI's details
-"The connection failed on this Mac before anything was sent; the server was not asked." A route to the server is
-attached to a failure (`ConnectionFailure.serverRouteLeftBehind`, `server_route_left_behind`, with `not_removed` and,
-when one names exactly it, `command`) only when the failure's reason is such a local error and the route's destination
-is the very address whose connection failed with it (`VPNLog.locallyFailedAddresses`: the address of OpenVPN's
-"TCP: connect to … failed", or the remote of the try a UDP write failed in); otherwise none is. `diagnose` lists every
-route known to lead nowhere (`ServerRoutes.dead`), host routes and networks alike (`routes_left_behind`: `address`,
-`prefix_length`, `gateway`, `interface`, `command` when one names exactly it, and for a host route the profiles whose
-server has its address), whether or not a profile is about to connect.
+last known address) gives Copy details "Result: This Mac could not reach out to the server (…)" (on Linux "This
+computer") and the CLI's details "The connection failed on this Mac before anything was sent; the server was not
+asked." A route to the server is attached to a failure (`ConnectionFailure.serverRouteLeftBehind`,
+`server_route_left_behind`, with `not_removed` and, when one names exactly it, `command`) only when the failure's reason
+is such a local error, the log names exactly one address whose connection failed with it
+(`VPNLog.locallyFailedAddress`: the address of OpenVPN's "TCP: connect to … failed", or the remote of the try a UDP
+write failed in) and it is the route's destination, and the table, read again at the failure, still holds that route
+dead and without a competitor; otherwise none is. `diagnose` lists every route known to lead nowhere
+(`ServerRoutes.dead`), host routes and networks alike (`routes_left_behind`: `address`, `prefix_length`, `gateway`,
+`interface`, `command` when one names exactly it, and for a host route the profiles whose server has its address),
+whether or not a profile is about to connect.
 
 ## Last known server address (#292)
 
@@ -1805,7 +1830,7 @@ most one such run per attempt. Outcomes as above: a connection there is marked; 
 or `certificate_refused` from OpenVPN's verify lines, `VPNLog.openVPNPeerCheckFailure`, which forgets the address);
 once the TLS session came up the failure is the run's own (a refused sign-in stays one, never retried).
 
-**Helper compatibility.** `query_remote` and `remote_query` are optional keys, so `PT.helperProtocolVersion` stays 5:
+**Helper compatibility.** `query_remote` and `remote_query` are optional keys, so `PT.helperProtocolVersion` stayed 5 for them (6 since #325):
 an older helper that ignores the flag runs OpenVPN as before and the app falls back to a run by the name (above),
 nothing waits and nothing breaks. The helper's build changes (its digest), and the Mac app only connects with the
 helper of its own build anyway (`ensureCompatible`, `HelperAutoUpdate`); on Linux `passtunneld` is checked against the
