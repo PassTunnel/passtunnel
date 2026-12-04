@@ -153,9 +153,12 @@ public final class AutomationService {
         let optedOut = noApp || ProcessInfo.processInfo.environment["PASSTUNNEL_NO_APP"] == "1"
         let run = { @MainActor in
             do {
-                try await manager.connect(id, given: given, force: force, followOnly: joining, onAccepted: {
-                    appLauncher.launchIfNeeded(optedOut: optedOut)
-                }) {
+                try await manager.connect(
+                    id, given: given, force: force, followOnly: joining,
+                    onAccepted: {
+                        appLauncher.launchIfNeeded(optedOut: optedOut)
+                    }
+                ) {
                     attempt.started = $0 == .started
                     role?($0)
                 }
