@@ -6,7 +6,7 @@ import PassTunnelKit
 enum CLICompletions {
     static let profileCommands = [
         "status", "connect", "disconnect", "toggle", "code", "show", "set", "export",
-        "rm", "secret", "default", "pin", "unpin", "log"
+        "rm", "secret", "default", "pin", "unpin", "log", "on", "up"
     ]
 
     static func script(for shell: CLICommand.Shell) -> String {
@@ -58,6 +58,8 @@ enum CLICompletions {
                 _values 'secret' password totp
               elif [[ $cmd == set ]]; then
                 _values -S = 'key' \(ProfileFields.keys.joined(separator: " "))
+              elif [[ $cmd == connect || $cmd == toggle || $cmd == on || $cmd == up ]]; then
+                _arguments \(profileFlags.map { "'\($0)'" }.joined(separator: " ")) '--no-app'
               else
                 _arguments \(profileFlags.map { "'\($0)'" }.joined(separator: " "))
               fi
@@ -97,6 +99,8 @@ enum CLICompletions {
               elif [[ $cmd == set ]]; then
                 compopt -o nospace 2>/dev/null
                 COMPREPLY=($(compgen -S = -W "\(ProfileFields.keys.joined(separator: " "))" -- "$cur"))
+              elif [[ $cmd == connect || $cmd == toggle || $cmd == on || $cmd == up ]]; then
+                COMPREPLY=($(compgen -W "\(profileFlags.joined(separator: " ")) --no-app" -- "$cur"))
               else
                 COMPREPLY=($(compgen -W "\(profileFlags.joined(separator: " "))" -- "$cur"))
               fi
@@ -146,6 +150,7 @@ enum CLICompletions {
             ("json", jsonCommands), ("all", "disconnect"), ("copy", "code"),
             ("follow", "log"), ("lines", "log"), ("activity", "log"), ("yes", "rm"), ("force", "connect"), ("name", "import"),
             ("output", "export"), ("wait", "connect disconnect"), ("timeout", "connect disconnect"),
+            ("no-app", "connect toggle on up"),
             ("allow-connect", "mcp"), ("check-clock", "diagnose"), ("no-input", commands), ("no-auth-prompt", commands)
         ] {
             lines.append("complete -c passtunnel -n '__fish_seen_subcommand_from \(cmds)' -l \(flag)")

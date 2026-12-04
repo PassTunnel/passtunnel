@@ -11,7 +11,7 @@ public enum LoginItemStatus: String, Sendable {
 
 /// "Open at login" via `SMAppService.mainApp`, and detection of launches that came from it.
 public enum LoginItem {
-    /// Command-line flag with the same effect as a login launch: start in the menu bar only.
+    /// Command-line flag to start in the menu bar only.
     public static let backgroundArgument = "--background"
 
     public static var isAvailable: Bool { Bundle.main.bundleURL.pathExtension == "app" }
@@ -58,7 +58,10 @@ public enum LoginItem {
     /// True when the app was started by the login item (the launch Apple event carries
     /// `keyAELaunchedAsLogInItem`) or with `--background`.
     public static func isBackgroundLaunch(arguments: [String], launchEvent: NSAppleEventDescriptor?) -> Bool {
-        if arguments.dropFirst().contains(backgroundArgument) { return true }
+        arguments.dropFirst().contains(backgroundArgument) || isLoginLaunch(launchEvent: launchEvent)
+    }
+
+    public static func isLoginLaunch(launchEvent: NSAppleEventDescriptor?) -> Bool {
         guard let event = launchEvent,
             event.eventClass == AEEventClass(kCoreEventClass),
             event.eventID == AEEventID(kAEOpenApplication),
