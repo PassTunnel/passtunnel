@@ -101,9 +101,9 @@ enum CLIHelp {
 
     private static let baseSynopsis: [(String, String)] = [
         ("status", "passtunnel status [ID] [--json]"),
-        ("connect", "passtunnel connect [ID] [--force] [--wait] [--timeout S] [--json]"),
+        ("connect", "passtunnel connect [ID] [--force] [--wait] [--timeout S] [--no-app] [--json]"),
         ("disconnect", "passtunnel disconnect [ID] | --all [--wait] [--timeout S] [--json]"),
-        ("toggle", "passtunnel toggle [ID] [--json]"),
+        ("toggle", "passtunnel toggle [ID] [--no-app] [--json]"),
         ("code", "passtunnel code [ID] [-c|--copy] [--json]"),
         ("list", "passtunnel list [--json] [-q|--quiet]"),
         ("show", "passtunnel show ID [--json]"),
@@ -212,6 +212,9 @@ enum CLIHelp {
             var text = String(localized: "Usage:") + " " + line.1 + "\n  " + summary(command)
             if command == "set" {
                 text += "\n" + String(localized: "Keys:") + " " + ProfileFields.keys.joined(separator: ", ")
+            }
+            if command == "connect" || command == "toggle" {
+                text += "\n  " + String(localized: "--no-app skips opening PassTunnel on macOS.")
             }
             return text
         }

@@ -29,9 +29,9 @@ public enum CLICommand: Equatable {
     case status(id: String?, json: Bool)
     // force: even if another VPN takes all traffic. wait / timeout: give up after `timeout` seconds
     // (default `defaultTimeout`); `--timeout` implies `--wait`.
-    case connect(id: String?, force: Bool = false, json: Bool = false, wait: Bool = false, timeout: Int? = nil)
+    case connect(id: String?, force: Bool = false, json: Bool = false, wait: Bool = false, timeout: Int? = nil, noApp: Bool = false)
     case disconnect(id: String?, all: Bool, json: Bool = false, wait: Bool = false, timeout: Int? = nil)
-    case toggle(id: String?, json: Bool = false)
+    case toggle(id: String?, json: Bool = false, noApp: Bool = false)
     case code(id: String?, copy: Bool, json: Bool)
     case list(json: Bool, quiet: Bool)  // quiet: ids only (used by shell completion)
     case show(id: String, json: Bool)
@@ -196,16 +196,17 @@ public enum CLICommand: Equatable {
             return .status(id: id, json: json)
         case "connect", "toggle":
             let json = a.flag("--json")
+            let noApp = a.flag("--no-app")
             guard name == "connect" else {
                 let id = try a.optionalPositional()
                 try a.finish()
-                return .toggle(id: id, json: json)
+                return .toggle(id: id, json: json, noApp: noApp)
             }
             let force = a.flag("--force", "-f")
             let (wait, timeout) = try a.waitOptions()
             let id = try a.optionalPositional()
             try a.finish()
-            return .connect(id: id, force: force, json: json, wait: wait, timeout: timeout)
+            return .connect(id: id, force: force, json: json, wait: wait, timeout: timeout, noApp: noApp)
         case "disconnect":
             let all = a.flag("--all", "-a")
             let json = a.flag("--json")

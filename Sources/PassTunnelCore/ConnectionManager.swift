@@ -917,12 +917,13 @@ public final class ConnectionManager: ObservableObject {
     /// helper runs for another process); throws `NothingToFollow` instead of starting one, and asks
     /// for nothing. `role` learns whether this call started the session or follows another process's
     /// (not called when it waits for this manager's own attempt or there was nothing to do).
+    /// `onAccepted`: called once when the helper starts a session or when following a session still coming up.
     /// `interactive` false (connect at login): never asks; protected secrets come only from the reuse
     /// window, else `PTError.confirmationRequired`, as for an automatic reconnect.
     public func connect(
         _ id: String, given: [CredentialField: String] = [:], force: Bool = false,
         followOnly: Bool = false, interactive: Bool = true,
-        role: ((ConnectRole) -> Void)? = nil
+        onAccepted: (() -> Void)? = nil, role: ((ConnectRole) -> Void)? = nil
     ) async throws {
         // On every path (following too), before the helper is asked anything or a confirmation would
         // decrypt the secrets.
@@ -952,7 +953,7 @@ public final class ConnectionManager: ObservableObject {
         let task = Task {
             try await self.performConnect(
                 id, given: given, force: force, interactive: interactive, followOnly: followOnly,
-                role: role)
+                onAccepted: onAccepted, role: role)
         }
         connectTasks[id] = task
         defer { if connectTasks[id] == task { connectTasks[id] = nil } }
@@ -1048,7 +1049,7 @@ public final class ConnectionManager: ObservableObject {
     private func performConnect(
         _ id: String, given: [CredentialField: String], force: Bool = false,
         interactive: Bool = true, followOnly: Bool = false,
-        role: ((ConnectRole) -> Void)? = nil
+        onAccepted: (() -> Void)? = nil, role: ((ConnectRole) -> Void)? = nil
     ) async throws {
         guard !isBusy(id), !state(id).isConnected else { return }
         // Before the helper is asked for its status (checked again below on the profile as read then).
@@ -1074,6 +1075,11 @@ public final class ConnectionManager: ObservableObject {
         warnings[id] = nil
         setState(id, .connecting(Phase.preparing))
         var progress = AttemptProgress()
+        var notifyAccepted = onAccepted
+        func accepted() {
+            notifyAccepted?()
+            notifyAccepted = nil
+        }
 
         do {
             // Always the profile as stored now (the CLI may have changed it), never a cached copy.
@@ -1084,7 +1090,9 @@ public final class ConnectionManager: ObservableObject {
             if let session = session(id, in: status) {
                 role?(.followed)
                 progress.toolRan = true
-                return try await follow(p, token: token, session: session)
+                // The caller already saw this attempt connecting. It can come up during the first poll.
+                if followOnly { accepted() }
+                return try await follow(p, token: token, session: session, onConnecting: accepted)
             }
             if followOnly { throw NothingToFollow() }
             role?(.started)
@@ -1192,7 +1200,7 @@ public final class ConnectionManager: ObservableObject {
                         role?(.followed)
                         progress.owned = false
                         progress.toolRan = true
-                        return try await follow(p, token: token, session: session)
+                        return try await follow(p, token: token, session: session, onConnecting: accepted)
                     }
                     throw PTError.helperFailed(response.error ?? "")
                 }
@@ -1216,6 +1224,7 @@ public final class ConnectionManager: ObservableObject {
                     await stopQuietly(id)
                     throw PTError.connectCancelled
                 }
+                accepted()
                 if creds.username != nil && !progress.anyConnect { record(id, .sending(sent)) }
 
                 if let socket = response.mgmtSocket { mgmtSockets[id] = socket }
@@ -1696,10 +1705,12 @@ public final class ConnectionManager: ObservableObject {
 
     /// Waits for a session this manager did not start to come up. Failures are reported but the
     /// session is left alone: the process that started it handles them.
-    private func follow(_ p: Profile, token: Int, session: (socket: String, pid: Int32)) async throws {
+    private func follow(
+        _ p: Profile, token: Int, session: (socket: String, pid: Int32), onConnecting: (() -> Void)?
+    ) async throws {
         let result = try await waitUntilConnected(
             p, token: token, socketPath: session.socket, pid: session.pid,
-            owned: false)
+            owned: false, onConnecting: onConnecting)
         let since = result.since ?? clock.now()
         setState(p.id, .connected(ip: result.ip, since: since))
         sessionActive.insert(p.id)
@@ -2456,7 +2467,7 @@ public final class ConnectionManager: ObservableObject {
     /// session is never stopped here.
     private func waitUntilConnected(
         _ p: Profile, token: Int, socketPath: String, pid: Int32?,
-        owned: Bool = true
+        owned: Bool = true, onConnecting: (() -> Void)? = nil
     ) async throws -> (ip: String, since: Date?, server: String?) {
         let id = p.id
         let timeout: TimeInterval
@@ -2467,6 +2478,7 @@ public final class ConnectionManager: ObservableObject {
         case .code: throw PTError.codeOnlyProfile(id)
         }
         let started = clock.now()
+        var notifyConnecting = onConnecting
         var lastProcessCheck = started
         let logURL = store.logURL(id)
         // The activity of a session another process started is that process's to record.
@@ -2561,6 +2573,8 @@ public final class ConnectionManager: ObservableObject {
                 if p.type.usesOpenConnect { throw PTError.connectTimeout(Int(timeout)) }
                 throw unreached(p, log: VPNLog.read(logURL), timeout: timeout) ?? PTError.connectTimeout(Int(timeout))
             }
+            notifyConnecting?()
+            notifyConnecting = nil
             do { try await clock.sleep(timing.connectCheckInterval) } catch { throw PTError.connectCancelled }
         }
     }

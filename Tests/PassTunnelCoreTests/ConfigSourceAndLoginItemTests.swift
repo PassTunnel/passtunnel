@@ -81,6 +81,8 @@ final class LoginItemTests: XCTestCase {
     }
 
     func testLoginLaunchEvent() {
+        XCTAssertTrue(LoginItem.isLoginLaunch(launchEvent: openEvent(property: OSType(keyAELaunchedAsLogInItem))))
+        XCTAssertFalse(LoginItem.isLoginLaunch(launchEvent: nil))
         XCTAssertTrue(
             LoginItem.isBackgroundLaunch(
                 arguments: ["PassTunnel"],

@@ -30,19 +30,22 @@ final class CLIRunner {
 
     /// Tells a running app that profiles changed; nothing in tests.
     private let announceChanges: () -> Void
+    private let appLauncher: MenuBarAppLauncher
 
     /// `manager`, `macOS`, `helperInspector` and `announceChanges` are for tests: a manager over a fake helper, a macOS
     /// other than the one running, a helper report that asks no installed helper, no signal to the user's running app.
     init(
         options: CLIOptions = CLIOptions(), macOS: OperatingSystemVersion? = ConnectionManager.currentMacOS,
         manager: ConnectionManager? = nil, helperInspector: HelperInspecting? = nil,
-        announceChanges: @escaping () -> Void = ProfileChangeSignal.post
+        announceChanges: @escaping () -> Void = ProfileChangeSignal.post,
+        appLauncher: MenuBarAppLauncher = .system
     ) {
         self.options = options
         self.macOS = macOS
         self.managerStorage = manager
         self.helperInspector = helperInspector
         self.announceChanges = announceChanges
+        self.appLauncher = appLauncher
     }
 
     /// See `init`; nil: the installed helper's own report (`SystemHelperInspector`).
@@ -66,7 +69,8 @@ final class CLIRunner {
 
     var automation: AutomationService {
         if let automationStorage { return automationStorage }
-        let a = AutomationService(store: store, manager: manager, helperInspector: helperInspector ?? SystemHelperInspector())
+        let a = AutomationService(
+            store: store, manager: manager, helperInspector: helperInspector ?? SystemHelperInspector(), appLauncher: appLauncher)
         automationStorage = a
         return a
     }
@@ -99,12 +103,12 @@ final class CLIRunner {
 
     static func wantsJSON(_ command: CLICommand) -> Bool {
         switch command {
-        case let .status(_, json), let .code(_, _, json), let .list(json, _), let .show(_, json), let .toggle(_, json),
+        case let .status(_, json), let .code(_, _, json), let .list(json, _), let .show(_, json), let .toggle(_, json, _),
             let .set(_, _, json), let .add(_, _, json, _), let .importFile(_, _, json), let .export(_, _, json),
             let .remove(_, _, json), let .secret(_, _, json), let .setDefault(_, json), let .pin(_, json),
             let .unpin(_, json), let .diagnose(_, json), let .helper(_, json), let .version(json):
             return json
-        case let .connect(_, _, json, _, _), let .disconnect(_, _, json, _, _), let .log(_, _, json, _, _):
+        case let .connect(_, _, json, _, _, _), let .disconnect(_, _, json, _, _), let .log(_, _, json, _, _):
             return json
         #if os(Linux)
         case let .secretStore(_, json):
@@ -135,11 +139,11 @@ final class CLIRunner {
     private func execute(_ command: CLICommand) async throws -> Int32 {
         switch command {
         case let .status(id, json): return try await status(id, json: json)
-        case let .connect(id, force, _, wait, timeout):
-            return try await connect(id, force: force, timeout: wait ? timeout ?? CLICommand.defaultTimeout : nil)
+        case let .connect(id, force, _, wait, timeout, noApp):
+            return try await connect(id, force: force, timeout: wait ? timeout ?? CLICommand.defaultTimeout : nil, noApp: noApp)
         case let .disconnect(id, all, _, wait, timeout):
             return try await disconnect(id, all: all, wait: wait, timeout: timeout ?? CLICommand.defaultTimeout)
-        case let .toggle(id, _): return try await toggle(id)
+        case let .toggle(id, _, noApp): return try await toggle(id, noApp: noApp)
         case let .code(id, copy, json): return try await code(id, copy: copy, json: json)
         case let .list(json, quiet): return try list(json: json, quiet: quiet)
         case let .show(id, json): return try show(id, json: json)
@@ -264,7 +268,7 @@ final class CLIRunner {
     // MARK: connect / disconnect
 
     /// `timeout`: `--wait` / `--timeout`; nil waits as long as the connection steps themselves allow.
-    private func connect(_ id: String?, force: Bool = false, timeout: Int? = nil) async throws -> Int32 {
+    private func connect(_ id: String?, force: Bool, timeout: Int?, noApp: Bool) async throws -> Int32 {
         let p = try resolve(id)
         try ConnectionManager.checkConnectable(p, macOS: macOS)
         await manager.refresh()
@@ -280,7 +284,7 @@ final class CLIRunner {
         if manager.state(p.id).isConnecting {
             // Started elsewhere (the app, another terminal): wait for that connection instead.
             do {
-                try await connectShowingProgress(p, given: [:], joining: true, timeout: timeout)
+                try await connectShowingProgress(p, given: [:], joining: true, timeout: timeout, noApp: noApp)
                 if json { try printJSON(automation.status(p)) } else { printNotices(p) }
                 return Exit.ok
             } catch is ConnectionManager.NothingToFollow {
@@ -294,7 +298,7 @@ final class CLIRunner {
             warn(of: overlaps, connecting: p)
             try await manager.vault.unlock(p, for: .connect)
             let given = try askForNeeds(p)
-            try await connectShowingProgress(p, given: given, force: force, timeout: timeout)
+            try await connectShowingProgress(p, given: given, force: force, timeout: timeout, noApp: noApp)
         } catch {
             guard !json, case PTError.otherVPNActive(let other)? = ConnectFailedError.underlying(error) as? PTError else { throw error }
             CLITerminal.fail(PTError.otherVPNActive(other).localizedDescription)
@@ -330,7 +334,7 @@ final class CLIRunner {
 
     private func connectShowingProgress(
         _ p: Profile, given: [CredentialField: String], joining: Bool = false,
-        force: Bool = false, timeout: Int? = nil
+        force: Bool = false, timeout: Int? = nil, noApp: Bool
     ) async throws {
         CLITerminal.err(
             joining
@@ -375,7 +379,7 @@ final class CLIRunner {
         }
         try await automation.connect(
             p.id, given: given, force: force, timeout: timeout.map(TimeInterval.init),
-            joining: joining
+            joining: joining, noApp: noApp
         ) { started.value = $0 == .started }
         if !json, case let .connected(ip, _) = manager.state(p.id) {
             CLITerminal.out(
@@ -434,7 +438,7 @@ final class CLIRunner {
         return Exit.ok
     }
 
-    private func toggle(_ id: String?) async throws -> Int32 {
+    private func toggle(_ id: String?, noApp: Bool) async throws -> Int32 {
         let p = try resolve(id)
         // A profile this system cannot connect is never running: refused before the helper is asked anything.
         try ConnectionManager.checkConnectable(p, macOS: macOS)
@@ -446,7 +450,7 @@ final class CLIRunner {
             let overlaps = await manager.overlaps(for: p.id)
             warn(of: overlaps, connecting: p)
             try await manager.vault.unlock(p, for: .connect)
-            try await connectShowingProgress(p, given: try askForNeeds(p))
+            try await connectShowingProgress(p, given: try askForNeeds(p), noApp: noApp)
             if json { try printJSON(automation.status(p, overlaps: overlaps)); return Exit.ok }
         }
         if json { try printJSON(automation.status(p)) }

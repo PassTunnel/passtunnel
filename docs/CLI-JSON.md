@@ -25,8 +25,12 @@ the MCP server has no such tool.
 | `--json` | JSON result on stdout; failures as `{"error": …}` (also for usage errors). |
 | `--no-input` | Never read standard input and never ask on the terminal (user name, password, code, `rm` confirmation, `secret`). Fails with `input_required` instead. Also set by `PASSTUNNEL_NO_INPUT=1` in the environment. |
 | `--no-auth-prompt` | Never show the Touch ID / Mac password prompt. A protected profile fails with `auth_unavailable` instead. For unattended scripts. |
+| `--no-app` | Skip opening PassTunnel in the menu bar from `connect` or `toggle` on macOS. |
 | `--wait` | `connect`, `disconnect`: return only once connected / stopped, or failed. |
 | `--timeout SECONDS` | Limit for `--wait` (default 60, implies `--wait`). For `connect` it counts from after the Touch ID confirmation. |
+
+On macOS, starting a VPN connection from the CLI or MCP opens PassTunnel in the menu bar if it is
+closed. Set `PASSTUNNEL_NO_APP=1` to skip this for either.
 
 `--no-input` and `--no-auth-prompt` are accepted anywhere on the command line (before `--`).
 Without them, a Touch ID prompt is still shown when a protected profile connects: that is the

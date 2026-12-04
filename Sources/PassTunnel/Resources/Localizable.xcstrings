@@ -3313,6 +3313,16 @@
         }
       }
     },
+    "--no-app skips opening PassTunnel on macOS." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--no-app, macOS’te PassTunnel’ın açılmasını engeller."
+          }
+        }
+      }
+    },
     "Connect a profile (default: the default profile). Asks for missing input on a terminal. --wait gives up after --timeout seconds (default 60)." : {
       "localizations" : {
         "tr" : {

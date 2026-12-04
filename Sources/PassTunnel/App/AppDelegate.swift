@@ -35,9 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if !launchedInBackground,
-            LoginItem.isBackgroundLaunch(arguments: [], launchEvent: NSAppleEventManager.shared().currentAppleEvent)
-        {
+        let launchedAtLogin = LoginItem.isLoginLaunch(launchEvent: NSAppleEventManager.shared().currentAppleEvent)
+        if launchedAtLogin && !launchedInBackground {
             beginBackgroundLaunch()
         }
         if launchedInBackground {
@@ -104,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         DispatchQueue.main.async { self.updateActivationPolicy() }
         // Only a login launch connects the profiles set to connect at login; opening the app never does.
-        if launchedInBackground { AppModel.shared?.connectAtLogin() }
+        if launchedAtLogin { AppModel.shared?.connectAtLogin() }
         finishedLaunching = true
         DispatchQueue.main.async { self.openPendingFiles() }
     }
