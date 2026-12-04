@@ -204,6 +204,7 @@ final class MCPServerTests: XCTestCase {
     var macOS: OperatingSystemVersion? = ConnectionManager.currentMacOS
     var sent: [Data] = []
     var logs: [String] = []
+    var appLaunches = 0
     var store: ProfileStore { ProfileStore() }
 
     let t0 = Date(timeIntervalSince1970: 1_700_000_000)
@@ -227,6 +228,7 @@ final class MCPServerTests: XCTestCase {
         macOS = ConnectionManager.currentMacOS
         sent = []
         logs = []
+        appLaunches = 0
     }
 
     override func tearDown() async throws {
@@ -256,10 +258,14 @@ final class MCPServerTests: XCTestCase {
         ).withoutTheMachinesRoutes()
         manager.serverClock = serverClock
         manager.systemVersion = macOS
+        let launcher = MenuBarAppLauncher(
+            appURL: { URL(fileURLWithPath: "/Applications/PassTunnel.app") },
+            isRunning: { _ in false }, open: { [weak self] _ in self?.appLaunches += 1 })
         let automation = AutomationService(
             store: store, manager: manager, helperInspector: inspector,
             appInfo: AppInfo(version: "9.9.9", build: "99", appPath: "/Applications/PassTunnel.app"),
-            network: { NetworkStatus(online: true, interface: .wifi) }, tools: { _ in Self.toolChecks })
+            network: { NetworkStatus(online: true, interface: .wifi) }, tools: { _ in Self.toolChecks },
+            appLauncher: launcher)
         return MCPServer(
             service: automation, allowConnect: allowConnect, serverVersion: "9.9.9",
             send: { [weak self] in self?.sent.append($0) }, log: { [weak self] in self?.logs.append($0) })
@@ -348,6 +354,17 @@ final class MCPServerTests: XCTestCase {
         try Secrets.set(p.id, .password, password)
         if otp == .totp { try Secrets.set(p.id, .totp, totpSecret) }
         return p
+    }
+
+    private func makeFortiForAppLaunch() throws -> Profile {
+        var profile = try store.create(name: "Acme", type: .forti)
+        profile.host = "vpn.example.com"
+        profile.username = "alice"
+        profile.setDNS = false
+        try store.save(profile)
+        try Secrets.set(profile.id, .password, password)
+        helper.startLog = "INFO:   Tunnel is up and running.\n"
+        return profile
     }
 
     func waitUntil(
@@ -1311,11 +1328,13 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(connected["state"] as? String, "connected")
         XCTAssertEqual(connected["ip"] as? String, "10.8.0.6")
         XCTAssertEqual(helper.starts.count, 1)
+        XCTAssertEqual(appLaunches, 1)
 
         // Already connected: no second start.
         let again = try await structured(server, "connect", ["profile_id": "acme"])
         XCTAssertEqual(again["state"] as? String, "connected")
         XCTAssertEqual(helper.starts.count, 1)
+        XCTAssertEqual(appLaunches, 1)
 
         let stopped = try await structured(server, "disconnect", ["profile_id": "acme"])
         XCTAssertEqual(stopped["state"] as? String, "disconnected")
@@ -1497,6 +1516,36 @@ final class MCPServerTests: XCTestCase {
         XCTAssertNotEqual(result["state"] as? String, "disconnected")
         await server.drain()
         XCTAssertEqual(helper.starts.count, 1)
+        XCTAssertEqual(appLaunches, 1)
+    }
+
+    func testConnectOpensTheAppOnce() async throws {
+        let profile = try makeFortiForAppLaunch()
+        let server = makeServer(allowConnect: true)
+        _ = try await structured(server, "connect", ["profile_id": profile.id, "wait": false])
+        await server.drain()
+        XCTAssertEqual(helper.starts.count, 1)
+        XCTAssertEqual(appLaunches, 1)
+
+        let result = try await structured(server, "connect", ["profile_id": profile.id])
+        XCTAssertEqual(result["state"] as? String, "connected")
+        XCTAssertEqual(helper.starts.count, 1)
+        XCTAssertEqual(appLaunches, 1)
+    }
+
+    func testConnectRespectsTheAppLaunchOptOut() async throws {
+        let profile = try makeFortiForAppLaunch()
+        let server = makeServer(allowConnect: true)
+        let previous = ProcessInfo.processInfo.environment["PASSTUNNEL_NO_APP"]
+        setenv("PASSTUNNEL_NO_APP", "1", 1)
+        defer {
+            if let previous { setenv("PASSTUNNEL_NO_APP", previous, 1) } else { unsetenv("PASSTUNNEL_NO_APP") }
+        }
+
+        let result = try await structured(server, "connect", ["profile_id": profile.id])
+        XCTAssertEqual(result["state"] as? String, "connected")
+        XCTAssertEqual(helper.starts.count, 1)
+        XCTAssertEqual(appLaunches, 0)
     }
 
     func testProtectedProfileAsksOnTheMacAndReportsWhyItFailed() async throws {
@@ -1514,6 +1563,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(authenticator.calls, 1)
         XCTAssertTrue(authenticator.reasons[0].contains("vpn.example.com"), "the prompt names the server")
         XCTAssertTrue(helper.starts.isEmpty)
+        XCTAssertEqual(appLaunches, 0)
 
         let list = try await structured(server, "list_profiles")
         XCTAssertEqual(((list["profiles"] as? [[String: Any]])?.first)?["protected"] as? Bool, true)
@@ -1539,6 +1589,7 @@ final class MCPServerTests: XCTestCase {
         let code = try await toolError(server, "connect", ["profile_id": "acme"])
         XCTAssertEqual(code, "input_required")
         XCTAssertTrue(helper.starts.isEmpty)
+        XCTAssertEqual(appLaunches, 0)
     }
 
     func testConnectTimeoutStopsTheAttempt() async throws {
@@ -1664,6 +1715,7 @@ final class MCPServerTests: XCTestCase {
         let code = try await toolError(server, "connect", ["profile_id": "acme"])
         XCTAssertEqual(code, "input_required")
         XCTAssertTrue(helper.starts.isEmpty)
+        XCTAssertEqual(appLaunches, 0)
     }
 
     /// Another process starts the profile between this connect's checks and its start: this connect
@@ -1682,6 +1734,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(helper.starts.isEmpty)
         XCTAssertTrue(helper.stops.isEmpty, "not this process's session")
         XCTAssertNotNil(helper.running["acme"])
+        XCTAssertEqual(appLaunches, 1)
     }
 
     /// Screen lock and sleep end the reuse window (`passtunnel mcp` registers this, like the app).

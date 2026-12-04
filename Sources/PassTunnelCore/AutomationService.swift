@@ -16,6 +16,7 @@ public final class AutomationService {
     private let network: () async -> NetworkStatus
     /// `diagnose`: the app's VPN tools run with `--version` (`BundledTools`); nil without them.
     private let tools: (AppInfo) async -> [ToolCheck]?
+    private let appLauncher: MenuBarAppLauncher
 
     /// Most lines `logs` returns, and the longest line it keeps.
     public static let maxLogLines = 500
@@ -24,7 +25,8 @@ public final class AutomationService {
     public init(
         store: ProfileStore, manager: ConnectionManager, helperInspector: HelperInspecting = SystemHelperInspector(),
         appInfo: AppInfo = .current, network: @escaping () async -> NetworkStatus = { await NetworkPath.current() },
-        tools: @escaping (AppInfo) async -> [ToolCheck]? = { await BundledTools.check(app: $0) }
+        tools: @escaping (AppInfo) async -> [ToolCheck]? = { await BundledTools.check(app: $0) },
+        appLauncher: MenuBarAppLauncher = .system
     ) {
         self.store = store
         self.manager = manager
@@ -32,6 +34,7 @@ public final class AutomationService {
         self.appInfo = appInfo
         self.network = network
         self.tools = tools
+        self.appLauncher = appLauncher
     }
 
     // MARK: profiles and state
@@ -141,14 +144,18 @@ public final class AutomationService {
     /// manager typed (`ConnectionManager.failures`) comes as a `ConnectFailedError` around the error.
     public func connect(
         _ id: String, given: [CredentialField: String] = [:], force: Bool = false,
-        timeout: TimeInterval?, joining: Bool,
+        timeout: TimeInterval?, joining: Bool, noApp: Bool = false,
         role: ((ConnectionManager.ConnectRole) -> Void)? = nil
     ) async throws {
         let manager = self.manager
         let attempt = Attempt()
+        let appLauncher = self.appLauncher
+        let optedOut = noApp || ProcessInfo.processInfo.environment["PASSTUNNEL_NO_APP"] == "1"
         let run = { @MainActor in
             do {
-                try await manager.connect(id, given: given, force: force, followOnly: joining) {
+                try await manager.connect(id, given: given, force: force, followOnly: joining, onAccepted: {
+                    appLauncher.launchIfNeeded(optedOut: optedOut)
+                }) {
                     attempt.started = $0 == .started
                     role?($0)
                 }

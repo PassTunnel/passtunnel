@@ -831,8 +831,8 @@ is on.", with a close button (`loginItemsGuide.close`). The one-line texts and b
 
 `LoginItem` (Core) wraps `SMAppService.mainApp` (status: enabled / needs approval / disabled / unavailable).
 Never registered without the user's choice: the main window asks "Open PassTunnel at login?" after the first
-profile (see Main window) and Settings → General has the toggle. A login launch (`keyAELaunchedAsLogInItem` or
-`--background`) starts in the menu bar only; manual launches open the main window.
+profile (see Main window) and Settings → General has the toggle. A login launch (`keyAELaunchedAsLogInItem`)
+or a launch with `--background` starts in the menu bar only.
 
 **Connect at login** (per profile, `Profile.connectAtLogin`, default off; the editor's switch or `passtunnel set ID
 connect_at_login=true`; left out of share files): only a login launch runs it (`AppModel.connectAtLogin` →
@@ -887,6 +887,9 @@ Options for every command, anywhere before `--` (`CLIOptions`, `CLIInvocation.pa
 when stdin is not a terminal); `--no-auth-prompt` makes the
 CLI's `ConnectionManager` use `PromptlessAuthenticator`, so anything that would show Touch ID fails
 with `auth_unavailable`.
+
+On macOS, starting a VPN connection from the CLI or MCP opens PassTunnel in the menu bar if it is
+closed. To skip this, set `PASSTUNNEL_NO_APP=1` for either or pass `--no-app` to CLI `connect` or `toggle`.
 
 A first word that is no command is a usage error (exit 2, stderr): `passtunnel: unknown command
 'conect'`, `Did you mean 'connect'?` when one is within two edits, and a hint to run `passtunnel help`.
@@ -1031,6 +1034,9 @@ also returns the connected profiles whose routes or DNS names overlap with the p
 (`ProfileOverlap`, ARCHITECTURE.md): the connect goes ahead and its result carries them as `warnings`
 (`ConnectWarning`, CLI-JSON.md; the CLI prints them on stderr). The server never calls `ConnectionManager.start()`
 (no polling, no auto-reconnect of its own).
+
+On macOS, MCP `connect` opens PassTunnel in the menu bar when it starts a connection and the app is
+closed. Set `PASSTUNNEL_NO_APP=1` in the server's environment to skip this.
 
 The app and the CLI share the files and the Keychain. The app never acts on a cached profile:
 connect, copy code, copy password + code and auto-type re-read the stored profile and Keychain item

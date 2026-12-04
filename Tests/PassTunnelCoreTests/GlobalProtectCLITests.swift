@@ -19,10 +19,12 @@ private let macOS153 = OperatingSystemVersion(majorVersion: 15, minorVersion: 3,
 final class GlobalProtectCLITests: CoreTestCase {
     var helper: FakeHelper!
     var changesAnnounced = 0
+    var appLaunches = 0
 
     override func setUp() async throws {
         helper = FakeHelper()
         changesAnnounced = 0
+        appLaunches = 0
     }
 
     override func tearDown() async throws {
@@ -36,9 +38,13 @@ final class GlobalProtectCLITests: CoreTestCase {
             authenticator: FakeAuthenticator()
         ).withoutTheMachinesRoutes()
         manager.systemVersion = macOS
+        let launcher = MenuBarAppLauncher(
+            appURL: { URL(fileURLWithPath: "/Applications/PassTunnel.app") },
+            isRunning: { _ in false }, open: { [weak self] _ in self?.appLaunches += 1 })
         return CLIRunner(
             options: CLIOptions(), macOS: macOS, manager: manager,
-            helperInspector: FixedHelperInspector(), announceChanges: { [unowned self] in changesAnnounced += 1 })
+            helperInspector: FixedHelperInspector(), announceChanges: { [unowned self] in changesAnnounced += 1 },
+            appLauncher: launcher)
     }
 
     struct Output {
@@ -421,6 +427,7 @@ final class GlobalProtectCLITests: CoreTestCase {
         let json = try await run(.connect(id: "acme", json: true))
         XCTAssertEqual((json.json?["notices"] as? [[String: Any]])?.count, 1)
         XCTAssertEqual(json.err, "")
+        XCTAssertEqual(appLaunches, 0)
     }
 
     func testConnectPrintsTheHIPNoticeWhenJoiningAConnectionInProgress() async throws {
@@ -437,6 +444,7 @@ final class GlobalProtectCLITests: CoreTestCase {
         XCTAssertEqual(human.code, 0, human.err)
         XCTAssertTrue(human.err.contains("Already connecting"), human.err)
         XCTAssertTrue(human.err.contains(StatusNotice.hipReportNotSent.message), human.err)
+        XCTAssertEqual(appLaunches, 1)
     }
 
     func testAConnectedProfileOfAnotherTypePrintsNoNotice() async throws {
