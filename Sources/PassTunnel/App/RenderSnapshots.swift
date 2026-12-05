@@ -159,6 +159,12 @@ enum RenderSnapshots {
                 paths: paths, connections: ConnectionManager(authenticator: UnavailableAuthenticator()),
                 live: false)
             panel.previewNow = now
+            let traffic: [(sent: Int64, received: Int64)] = [
+                (276_000, 481_000), (1_200_000, 8_400_000), (64_000, 92_000), (3_100_000, 12_600_000),
+                (5_000, 7_000), (842_000, 2_300_000)
+            ]
+            panel.previewTraffic = Dictionary(
+                uniqueKeysWithValues: zip(sample.ids, traffic.map { TunnelTraffic(sent: $0.sent, received: $0.received) }))
             panel.previewStates = sample.states(now)
             panel.previewErrors = sample.errors
             panel.previewUnreachable = sample.unreachable
@@ -166,7 +172,9 @@ enum RenderSnapshots {
             panel.prefs.autoType = false
             let (work, home, staging, travel) = (sample.ids[0], sample.ids[2], sample.ids[3], sample.ids[5])
             func pin(_ ids: [String]) throws {
-                for id in sample.ids { try store.update(id) { $0.pinned = ids.contains(id) } }
+                for id in sample.ids where panel.profile(id) != nil {
+                    try store.update(id) { $0.pinned = ids.contains(id) }
+                }
                 panel.reload()
             }
             for dark in [false, true] {
@@ -214,6 +222,27 @@ enum RenderSnapshots {
                     MenuBarPanelPreview(now: now).environmentObject(panel), size: nil, dark: dark, to: out,
                     name: "menubar-panel")
             }
+
+            let workName = panel.profile(work)?.name ?? "Work"
+            try store.update(work) { $0.name = "sslvpn-alice@example.com-client-config" }
+            let connected = ConnectionState.connected(ip: "10.8.0.6", since: now.addingTimeInterval(-120))
+            panel.previewStates = [work: connected]
+            panel.setPreviewDropped([])
+            panel.prefs.autoType = false
+            try pin([work])
+            for dark in [false, true] {
+                snapshot(
+                    MenuBarPanelPreview(now: now).environmentObject(panel), size: nil, dark: dark, to: out,
+                    name: "menubar-panel-long-name-single")
+            }
+            try pin([work, staging, travel])
+            panel.previewStates = [travel: connected]
+            for dark in [false, true] {
+                snapshot(
+                    MenuBarPanelPreview(now: now).environmentObject(panel), size: nil, dark: dark, to: out,
+                    name: "menubar-panel-long-name-three")
+            }
+            try store.update(work) { $0.name = workName }
 
             // The website's hero (`main-split-hero`): a narrower window with two tunnels, Work (connected) selected,
             // so the text stays readable at the size the page shows it. Needs the profiles deleted above.

@@ -6,13 +6,13 @@ import PassTunnelKit
 public struct ImportDraft: Equatable {
     /// The file that was read.
     public let source: URL
-    /// The name to suggest for the profile: the file's name without its extension.
+    /// The name to suggest for the profile, from the file's name (`ProfileNameSuggestion`).
     public let suggestedName: String
     public let report: OVPNImportReport
 
     public init(source: URL, report: OVPNImportReport) {
         self.source = source
-        self.suggestedName = source.deletingPathExtension().lastPathComponent
+        self.suggestedName = ProfileNameSuggestion.name(for: source)
         self.report = report
     }
 

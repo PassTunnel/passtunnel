@@ -21,19 +21,71 @@ extension AppModel {
     }
 }
 
+/// What the panel does with a profile's code.
+private enum PanelAction: Hashable {
+    case copyCode, copyPasswordAndCode, typeCode
+
+    /// The shortcut, shown beside the copy target's actions.
+    var shortcut: String? {
+        switch self {
+        case .copyCode: return "⌘C"
+        case .copyPasswordAndCode: return "⇧⌘C"
+        case .typeCode: return nil
+        }
+    }
+
+    /// The title under a profile's name, which says whose code it is.
+    var title: String {
+        switch self {
+        case .copyCode: return String(localized: "Copy code")
+        case .copyPasswordAndCode: return String(localized: "Copy password + code")
+        case .typeCode: return String(localized: "Type code")
+        }
+    }
+
+    /// The title with the profile's name: for VoiceOver and the tooltip.
+    func label(_ name: String) -> String {
+        switch self {
+        case .copyCode: return String(localized: "Copy code for \(name)")
+        case .copyPasswordAndCode: return String(localized: "Copy password and code for \(name)")
+        case .typeCode: return String(localized: "Type code for \(name)")
+        }
+    }
+
+    var identifier: String {
+        switch self {
+        case .copyCode: return "copyCode"
+        case .copyPasswordAndCode: return "copyPasswordCode"
+        case .typeCode: return "typeCode"
+        }
+    }
+}
+
 /// What can be focused and used in the panel, in the order the arrow keys go through it.
 private enum PanelItem: Hashable {
     case profile(String)
-    case add, copyCode, copyPasswordAndCode, typeCode, open, settings, quit
+    /// An action under a profile's row.
+    case action(PanelAction, String)
+    /// A keyboard shortcut for an action on the current copy target.
+    case targetAction(PanelAction)
+    case add, open, settings, quit
+
+    /// The shortcut shown beside the item.
+    var shortcut: String? {
+        switch self {
+        case .settings: return "⌘,"
+        case .quit: return "⌘Q"
+        default: return nil
+        }
+    }
 
     /// For UI automation (docs/APP.md, Accessibility).
     var identifier: String {
         switch self {
         case .profile(let id): return "menu.\(id).toggle"
+        case .action(let action, let id): return "menu.\(id).\(action.identifier)"
+        case .targetAction(let action): return "menu.\(action.identifier)"
         case .add: return "menu.add"
-        case .copyCode: return "menu.copyCode"
-        case .copyPasswordAndCode: return "menu.copyPasswordCode"
-        case .typeCode: return "menu.typeCode"
         case .open: return "menu.open"
         case .settings: return "menu.settings"
         case .quit: return "menu.quit"
@@ -41,12 +93,8 @@ private enum PanelItem: Hashable {
     }
 }
 
-/// The panel under the status item (`.menuBarExtraStyle(.window)`, 330 pt wide; the window and its material are the
-/// system's): a header with the number of connections, one row per listed profile (more than four scroll), the copy
-/// items for `AppModel.copyTarget` (and "Type … code" while auto-type is on), then Open PassTunnel, Settings… and
-/// Quit. The profiles listed are those pinned to the menu bar, with any that is connecting, connected or dropped
-/// (`AppModel.panelProfiles`), or all of them while none is pinned. The panel stays open after a switch; the other
-/// items close it first, as a menu would.
+/// The 330 pt panel under the status item, with switches for the listed profiles and code actions for
+/// connected profiles and the copy target. More than four profiles scroll.
 struct MenuBarPanel: View {
     @EnvironmentObject private var model: AppModel
     /// Pins the time and leaves out the keyboard handling (renders).
@@ -62,18 +110,17 @@ struct MenuBarPanel: View {
     static let visibleRows = 4
     static let rowHeight: CGFloat = 44
 
-    /// The profiles listed now, in the order of the main window.
-    private var profiles: [Profile] {
-        let current = model.panelProfiles
-        guard now == nil, !listed.isEmpty else { return current }
-        let ids = Set(current.map(\.id)).union(listed)
+    /// Keep the copy target visible even when it is idle and unpinned.
+    private func profiles(including target: Profile?) -> [Profile] {
+        var ids = Set(model.panelProfiles.map(\.id))
+        if now == nil { ids.formUnion(listed) }
+        if let target { ids.insert(target.id) }
         return model.profiles.filter { ids.contains($0.id) }
     }
 
     var body: some View {
-        let profiles = profiles
         let target = model.copyTarget
-        let actions = copyActions(target)
+        let profiles = profiles(including: target)
         VStack(alignment: .leading, spacing: 0) {
             header
             if profiles.isEmpty {
@@ -84,23 +131,12 @@ struct MenuBarPanel: View {
                     .frame(minHeight: 30)
                 item(.add, String(localized: "Add a VPN…"))
             } else {
-                rows(profiles)
+                rows(profiles, target: target)
             }
             separator
-            if let target, !actions.isEmpty {
-                ForEach(actions, id: \.self) { action in
-                    switch action {
-                    case .copyCode: item(.copyCode, String(localized: "Copy \(target.name) code"), shortcut: "⌘C")
-                    case .copyPasswordAndCode:
-                        item(.copyPasswordAndCode, String(localized: "Copy \(target.name) password + code"), shortcut: "⇧⌘C")
-                    default: item(.typeCode, String(localized: "Type \(target.name) code"))
-                    }
-                }
-                separator
-            }
             item(.open, String(localized: "Open PassTunnel"))
-            item(.settings, String(localized: "Settings…"), shortcut: "⌘,")
-            item(.quit, String(localized: "Quit"), shortcut: "⌘Q")
+            item(.settings, String(localized: "Settings…"), shortcut: PanelItem.settings.shortcut)
+            item(.quit, String(localized: "Quit"), shortcut: PanelItem.quit.shortcut)
         }
         .padding(6)
         .frame(width: 330)
@@ -156,9 +192,15 @@ struct MenuBarPanel: View {
     }
 
     @ViewBuilder
-    private func rows(_ profiles: [Profile]) -> some View {
+    private func rows(_ profiles: [Profile], target: Profile?) -> some View {
         let list = VStack(spacing: 0) {
-            ForEach(profiles) { row($0) }
+            ForEach(profiles) { p in
+                VStack(alignment: .leading, spacing: 0) {
+                    row(p)
+                    let actions = shownActions(p, target: target)
+                    if !actions.isEmpty { actionBar(p, actions, isTarget: p.id == target?.id) }
+                }
+            }
         }
         if profiles.count > Self.visibleRows {
             ScrollViewReader { proxy in
@@ -166,8 +208,11 @@ struct MenuBarPanel: View {
                     // Half a row more, so the list shows it goes on.
                     .frame(height: (CGFloat(Self.visibleRows) + 0.5) * Self.rowHeight)
                     .onChange(of: focus) { item in
-                        guard let item, case .profile = item else { return }
-                        proxy.scrollTo(item)
+                        guard let item else { return }
+                        switch item {
+                        case .profile, .action: proxy.scrollTo(item)
+                        default: break
+                        }
                     }
             }
         } else {
@@ -175,34 +220,47 @@ struct MenuBarPanel: View {
         }
     }
 
-    /// Dot, name and status, the code, and the switch. For VoiceOver the row is a switch named "Connect Work" or
-    /// "Disconnect Work", with the status and the code as its hint.
     private func row(_ p: Profile) -> some View {
         let status = model.displayStatus(p)
         let on = isOn(p)
         return chrome(.profile(p.id), minHeight: Self.rowHeight) {
-            HStack(spacing: 10) {
-                ProfileStatusDot(status: status, size: 8)
-                VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 10) {
+                    ProfileStatusDot(status: status, size: 8)
                     Text(p.name)
                         .typography(.bodyEmphasized)
                         .foregroundStyle(Palette.fg)
-                        .fixedSize(horizontal: false, vertical: true)
-                    PanelStatusText(status: status, now: now)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(p.name)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if on || status.allowsAction || p.type.isCodeOnly {
+                        PanelCode(profile: p, now: now)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    }
+                    if !p.type.isCodeOnly {
+                        PanelSwitch(isOn: on, enabled: on || status.allowsAction)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if on || status.allowsAction || p.type.isCodeOnly { PanelCode(profile: p, now: now) }
-                // A code-only profile has nothing to switch on: a click copies its code instead.
-                if !p.type.isCodeOnly { PanelSwitch(isOn: on, enabled: on || status.allowsAction) }
+                PanelStatusText(profile: p, status: status, now: now)
+                    .padding(.leading, 18)
             }
             .padding(.vertical, 5)
         }
         .id(PanelItem.profile(p.id))
         .accessibilityRepresentation {
             if p.type.isCodeOnly {
-                Button(String(localized: "Copy code of \(p.name)")) { toggle(p) }
-                    .accessibilityHint(Text(hint(p, status)))
-                    .accessibilityIdentifier(PanelItem.profile(p.id).identifier)
+                Button(action: { toggle(p) }) {
+                    Text(String(localized: "Copy code of \(p.name)"))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(p.name)
+                }
+                .accessibilityHint(Text(hint(p, status)))
+                .accessibilityIdentifier(PanelItem.profile(p.id).identifier)
             } else {
                 Toggle(isOn: Binding(get: { on }, set: { _ in toggle(p) })) {
                     Text(on ? String(localized: "Disconnect \(p.name)") : String(localized: "Connect \(p.name)"))
@@ -215,17 +273,20 @@ struct MenuBarPanel: View {
         }
     }
 
-    /// A menu item: the title, and its shortcut in `fg3`.
+    /// A menu item: the title on one line (cut in the middle when a profile's name makes it too long, whole in the
+    /// tooltip), and its shortcut in `fg3`.
     private func item(_ item: PanelItem, _ title: String, shortcut: String? = nil) -> some View {
         chrome(item, minHeight: 30) {
             HStack(spacing: 10) {
                 Text(title)
                     .typography(.body)
                     .foregroundStyle(Palette.fg)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(title)
                 if let shortcut {
-                    Text(verbatim: shortcut).typography(.body).foregroundStyle(Palette.fg3)
+                    Text(verbatim: shortcut).typography(.body).foregroundStyle(Palette.fg3).fixedSize()
                 }
             }
         }
@@ -236,17 +297,73 @@ struct MenuBarPanel: View {
         .accessibilityIdentifier(item.identifier)
     }
 
+    /// A profile's code actions, under its name and grouped with it: small buttons in a line, or one under the other
+    /// when they do not fit (a longer translation). The shortcuts show beside the copy target's only.
+    private func actionBar(_ p: Profile, _ actions: [PanelAction], isTarget: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { chips(p, actions, isTarget: isTarget) }
+            VStack(alignment: .leading, spacing: 3) { chips(p, actions, isTarget: isTarget) }
+        }
+        // The buttons' text lines up with the name: the row's inset, the dot and its spacing, less their own inset.
+        .padding(.leading, 10 + 8 + 10 - 7)
+        .padding(.trailing, 10)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chips(_ p: Profile, _ actions: [PanelAction], isTarget: Bool) -> some View {
+        ForEach(actions, id: \.self) { chip($0, p, isTarget: isTarget) }
+    }
+
+    /// One code action: its title in `fg2` on `fill`, the shortcut in `fg3`. VoiceOver and the tooltip name the
+    /// profile ("Copy code for Work").
+    private func chip(_ action: PanelAction, _ p: Profile, isTarget: Bool) -> some View {
+        let item = PanelItem.action(action, p.id)
+        let label = action.label(p.name)
+        return interactive(
+            item, shape: RoundedRectangle(cornerRadius: 6, style: .continuous), rest: Palette.fill, hover: Palette.fill2
+        ) {
+            HStack(spacing: 5) {
+                Text(action.title).foregroundStyle(Palette.fg2)
+                if isTarget, let shortcut = action.shortcut {
+                    Text(verbatim: shortcut).foregroundStyle(Palette.fg3)
+                }
+            }
+            .typography(.rowStatus)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .frame(minHeight: 22)
+        }
+        .help(label)
+        .id(item)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(label))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { activate(item) }
+        .accessibilityIdentifier(isTarget ? PanelItem.targetAction(action).identifier : item.identifier)
+    }
+
     /// What rows and items share: the 8 pt rounded highlight under the pointer, a click, and keyboard focus with
     /// the system focus ring (arrow keys and Tab).
     private func chrome<Content: View>(
         _ item: PanelItem, minHeight: CGFloat,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
-        return content()
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
-            .background(shape.fill(hovered == item ? Palette.selection : .clear))
+        interactive(item, shape: RoundedRectangle(cornerRadius: Radius.field, style: .continuous)) {
+            content()
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        }
+    }
+
+    /// The highlight under the pointer (`hover`, else `rest`), a click, and keyboard focus with the system focus ring.
+    private func interactive<S: Shape, Content: View>(
+        _ item: PanelItem, shape: S, rest: Color = .clear, hover: Color = Palette.selection,
+        @ViewBuilder _ content: () -> Content
+    ) -> some View {
+        content()
+            .background(shape.fill(hovered == item ? hover : rest))
             .contentShape(shape)
             .onHover { inside in
                 if inside {
@@ -267,20 +384,26 @@ struct MenuBarPanel: View {
 
     // MARK: actions
 
-    /// The copy items for `target`: the code, the password + code when the password is saved, and typing the code
-    /// while auto-type is on (decision D-10).
-    private func copyActions(_ target: Profile?) -> [PanelItem] {
-        guard let target else { return [] }
-        var actions: [PanelItem] = [.copyCode]
-        if model.canCopyPassword(target) { actions.append(.copyPasswordAndCode) }
-        if model.prefs.autoType { actions.append(.typeCode) }
-        return actions
+    private func copyActions(_ p: Profile) -> [PanelAction] {
+        guard model.hasCode(p) else { return [] }
+        return model.canCopyPassword(p) ? [.copyCode, .copyPasswordAndCode] : [.copyCode]
+    }
+
+    private func shownActions(_ p: Profile, target: Profile?) -> [PanelAction] {
+        let isTarget = p.id == target?.id
+        guard model.state(p.id).isConnected || isTarget else { return [] }
+        let actions = copyActions(p)
+        return isTarget && model.prefs.autoType ? actions + [.typeCode] : actions
     }
 
     /// Everything the keyboard can reach, top to bottom.
     private var items: [PanelItem] {
-        return (profiles.isEmpty ? [.add] : profiles.map { .profile($0.id) })
-            + copyActions(model.copyTarget) + [.open, .settings, .quit]
+        let target = model.copyTarget
+        let profiles = profiles(including: target)
+        let rows: [PanelItem] = profiles.flatMap { p in
+            [.profile(p.id)] + shownActions(p, target: target).map { .action($0, p.id) }
+        }
+        return (profiles.isEmpty ? [.add] : rows) + [.open, .settings, .quit]
     }
 
     /// The switch is on while the profile is connected or on its way there (connecting, or reconnecting after a
@@ -316,17 +439,12 @@ struct MenuBarPanel: View {
         case .add, .open:
             window.dismiss()
             AppDelegate.shared?.showMainWindow()
-        case .copyCode, .copyPasswordAndCode, .typeCode:
-            guard let p = model.copyTarget else { return NSSound.beep() }
-            window.dismiss()
-            if item == .copyCode {
-                model.copyCode(p)
-            } else if item == .copyPasswordAndCode {
-                model.copyPasswordAndCode(p)
-            } else {
-                // Typing goes to the field that had the focus before the panel opened; let it get it back first.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.typeCode(p) }
-            }
+        case .action(let action, let id):
+            guard let p = model.profile(id) else { return NSSound.beep() }
+            perform(action, p)
+        case .targetAction(let action):
+            guard let target = model.copyTarget, copyActions(target).contains(action) else { return NSSound.beep() }
+            perform(action, target)
         case .settings:
             window.dismiss()
             AppDelegate.shared?.showSettings()
@@ -335,11 +453,22 @@ struct MenuBarPanel: View {
         }
     }
 
+    private func perform(_ action: PanelAction, _ p: Profile) {
+        window.dismiss()
+        switch action {
+        case .copyCode: model.copyCode(p)
+        case .copyPasswordAndCode: model.copyPasswordAndCode(p)
+        case .typeCode:
+            // Typing goes to the field that had the focus before the panel opened; let it get it back first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.typeCode(p) }
+        }
+    }
+
     /// A key pressed while the panel is the key window; false lets the window have it.
     private func handle(_ key: PanelKey) -> Bool {
-        let items = items
         switch key {
         case .up, .down:
+            let items = items
             let step = key == .down ? 1 : -1
             if let focus, let i = items.firstIndex(of: focus) {
                 self.focus = items[(i + step + items.count) % items.count]
@@ -352,11 +481,6 @@ struct MenuBarPanel: View {
         case .escape:
             window.dismiss()
         case .shortcut(let item):
-            // Not offered for this profile (no code, no saved password): never the main menu's command instead.
-            guard items.contains(item) else {
-                NSSound.beep()
-                return true
-            }
             activate(item)
         }
         return true
@@ -364,7 +488,8 @@ struct MenuBarPanel: View {
 
     private func hint(_ p: Profile, _ status: DisplayStatus) -> String {
         let date = now ?? Date()
-        let summary = status.summary(at: date)
+        var summary = status.summary(at: date)
+        if let t = model.traffic(p) { summary += ", " + t.spoken }
         if model.isCodeLocked(p) { return String(localized: "\(summary), code hidden") }
         guard let c = model.code(for: p, at: date) else { return summary }
         if model.prefs.hideCodes { return String(localized: "\(summary), code hidden") }
@@ -373,25 +498,43 @@ struct MenuBarPanel: View {
 }
 
 /// The row's status words in the state's color (11.5 medium), redrawn as often as they change.
+/// For a connected profile, the tunnel's sent and received bytes follow the words and always show whole.
 private struct PanelStatusText: View {
+    @EnvironmentObject private var model: AppModel
+    let profile: Profile
     let status: DisplayStatus
     var now: Date?
 
     var body: some View {
         if let now {
             text(at: now)
-        } else if let interval = status.refreshInterval {
+        } else if let interval = status.refreshInterval ?? (model.state(profile.id).isConnected ? 1 : nil) {
             TimelineView(.periodic(from: .now, by: interval)) { text(at: $0.date) }
         } else {
             text(at: Date())
         }
     }
 
-    private func text(at date: Date) -> some View {
-        Text(status.summary(at: date))
+    @ViewBuilder private func text(at date: Date) -> some View {
+        let words = Text(status.summary(at: date))
             .typography(.rowStatus)
             .foregroundStyle(status.textColor)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(1)
+        if let traffic = model.traffic(profile) {
+            // The counters always show whole; the status words give way when the line is too long.
+            HStack(spacing: 0) {
+                words
+                Text(verbatim: " · \(traffic.text)")
+                    .typography(.rowStatus)
+                    .foregroundStyle(status.textColor)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+        } else {
+            words
+        }
     }
 }
 
@@ -403,6 +546,10 @@ private struct PanelCode: View {
     var now: Date?
 
     var body: some View {
+        codeView.help(String(localized: "Current code"))
+    }
+
+    @ViewBuilder private var codeView: some View {
         if let now {
             code(at: now)
         } else {
@@ -470,8 +617,8 @@ private enum PanelKey: Equatable {
         }
         // By the character, as the menus match them, so other keyboard layouts work.
         switch (modifiers, event.charactersIgnoringModifiers?.lowercased()) {
-        case (.command, "c"?): self = .shortcut(.copyCode)
-        case ([.command, .shift], "c"?): self = .shortcut(.copyPasswordAndCode)
+        case (.command, "c"?): self = .shortcut(.targetAction(.copyCode))
+        case ([.command, .shift], "c"?): self = .shortcut(.targetAction(.copyPasswordAndCode))
         case (.command, ","?): self = .shortcut(.settings)
         case (.command, "q"?): self = .shortcut(.quit)
         default: return nil
