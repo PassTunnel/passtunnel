@@ -10242,6 +10242,16 @@
         }
       }
     },
+    "sent %@, received %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "gönderilen %@, alınan %@"
+          }
+        }
+      }
+    },
     "Session limit" : {
       "localizations" : {
         "tr" : {
