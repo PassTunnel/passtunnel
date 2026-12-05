@@ -159,6 +159,12 @@ enum RenderSnapshots {
                 paths: paths, connections: ConnectionManager(authenticator: UnavailableAuthenticator()),
                 live: false)
             panel.previewNow = now
+            let traffic: [(sent: Int64, received: Int64)] = [
+                (276_000, 481_000), (1_200_000, 8_400_000), (64_000, 92_000), (3_100_000, 12_600_000),
+                (5_000, 7_000), (842_000, 2_300_000)
+            ]
+            panel.previewTraffic = Dictionary(
+                uniqueKeysWithValues: zip(sample.ids, traffic.map { TunnelTraffic(sent: $0.sent, received: $0.received) }))
             panel.previewStates = sample.states(now)
             panel.previewErrors = sample.errors
             panel.previewUnreachable = sample.unreachable

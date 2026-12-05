@@ -245,7 +245,7 @@ struct MenuBarPanel: View {
                             .layoutPriority(1)
                     }
                 }
-                PanelStatusText(status: status, now: now)
+                PanelStatusText(profile: p, status: status, now: now)
                     .padding(.leading, 18)
             }
             .padding(.vertical, 5)
@@ -488,7 +488,8 @@ struct MenuBarPanel: View {
 
     private func hint(_ p: Profile, _ status: DisplayStatus) -> String {
         let date = now ?? Date()
-        let summary = status.summary(at: date)
+        var summary = status.summary(at: date)
+        if let t = model.traffic(p) { summary += ", " + t.spoken }
         if model.isCodeLocked(p) { return String(localized: "\(summary), code hidden") }
         guard let c = model.code(for: p, at: date) else { return summary }
         if model.prefs.hideCodes { return String(localized: "\(summary), code hidden") }
@@ -497,25 +498,43 @@ struct MenuBarPanel: View {
 }
 
 /// The row's status words in the state's color (11.5 medium), redrawn as often as they change.
+/// For a connected profile, the tunnel's sent and received bytes follow the words and always show whole.
 private struct PanelStatusText: View {
+    @EnvironmentObject private var model: AppModel
+    let profile: Profile
     let status: DisplayStatus
     var now: Date?
 
     var body: some View {
         if let now {
             text(at: now)
-        } else if let interval = status.refreshInterval {
+        } else if let interval = status.refreshInterval ?? (model.state(profile.id).isConnected ? 1 : nil) {
             TimelineView(.periodic(from: .now, by: interval)) { text(at: $0.date) }
         } else {
             text(at: Date())
         }
     }
 
-    private func text(at date: Date) -> some View {
-        Text(status.summary(at: date))
+    @ViewBuilder private func text(at date: Date) -> some View {
+        let words = Text(status.summary(at: date))
             .typography(.rowStatus)
             .foregroundStyle(status.textColor)
             .lineLimit(1)
+        if let traffic = model.traffic(profile) {
+            // The counters always show whole; the status words give way when the line is too long.
+            HStack(spacing: 0) {
+                words
+                Text(verbatim: " · \(traffic.text)")
+                    .typography(.rowStatus)
+                    .foregroundStyle(status.textColor)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+        } else {
+            words
+        }
     }
 }
 

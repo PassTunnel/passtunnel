@@ -117,6 +117,8 @@ final class AppModel: ObservableObject {
     var previewFailures = FailurePreview()
     /// Render override: the notices of connected profiles (`notices`).
     var previewNotices: [String: [StatusNotice]] = [:]
+    /// Render override: the tunnel traffic of connected profiles (`traffic`).
+    var previewTraffic: [String: TunnelTraffic] = [:]
     /// A connect that waits for the answer to "Lab overlaps with Work" (`OverlapSheet`).
     @Published var overlapRequest: OverlapRequest?
 
@@ -688,6 +690,13 @@ final class AppModel: ObservableObject {
     func state(_ id: String) -> ConnectionState {
         if let previewStates { return previewStates[id] ?? .disconnected }
         return connections.states[id] ?? .disconnected
+    }
+
+    /// The bytes a connected profile's tunnel has sent and received (`ConnectionManager.tunnelTraffic(for:)`); nil
+    /// when it is not connected or they cannot be read.
+    func traffic(_ p: Profile) -> TunnelTraffic? {
+        if previewStates != nil { return state(p.id).isConnected ? previewTraffic[p.id] : nil }
+        return connections.tunnelTraffic(for: p)
     }
 
     func error(_ id: String) -> String? {

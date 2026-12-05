@@ -14,6 +14,9 @@ import Crypto  // swift-crypto: the same API, outside Apple platforms
 #if canImport(AppKit)
 import AppKit
 #endif
+#if os(macOS)
+import Darwin
+#endif
 
 // MARK: - Public types
 
@@ -560,6 +563,9 @@ public final class ConnectionManager: ObservableObject {
     private var mgmtSockets: [String: String] = [:]  // management socket per profile, as the helper reports it
     /// The network of each openconnect session, as the helper reports it from the hook's record.
     private var tunnelStates: [String: TunnelStatus] = [:]
+    /// The tunnel interface `tunnelTraffic(for:)` found in the log (nil: none there), per profile, with the state it
+    /// was looked up in: looked up again only when the state changes (a reconnect opens a new interface).
+    private var trafficInterfaces: [String: (state: ConnectionState, name: String?)] = [:]
     private var sharedStates: [String: SharedState] = [:]  // last state written to the shared file per profile
     private var reconnectGen: [String: Int] = [:]
     private var reconnectTasks: [String: Task<Void, Never>] = [:]
@@ -3192,6 +3198,67 @@ public final class ConnectionManager: ObservableObject {
             format: code ? (p.otpDelivery == .separate ? "separate" : p.otpTemplate) : nil)
     }
 
+    // MARK: tunnel traffic
+
+    /// The bytes a connected profile's tunnel has sent and received; nil unless it is connected and its interface
+    /// can be read. macOS only (nil elsewhere). Cheap enough for the menu bar panel's once-a-second refresh: the
+    /// log is read once per connection state.
+    public func tunnelTraffic(for profile: Profile) -> TunnelTraffic? {
+        let state = states[profile.id] ?? .disconnected
+        guard state.isConnected else {
+            trafficInterfaces.removeValue(forKey: profile.id)
+            return nil
+        }
+
+        if profile.type.usesOpenConnect {
+            guard let tunnel = tunnelStates[profile.id], tunnel.isUp, let name = tunnel.interface, !name.isEmpty
+            else { return nil }
+            return Self.interfaceTraffic(name)
+        }
+        let name: String?
+        if let cached = trafficInterfaces[profile.id], cached.state == state {
+            name = cached.name
+        } else {
+            name = VPNLog.tunnelInterface(VPNLog.readHead(store.logURL(profile.id)))
+            trafficInterfaces[profile.id] = (state, name)
+        }
+        return name.flatMap(Self.interfaceTraffic)
+    }
+
+    /// The byte counters of the interface `name` ("utun5", "ppp0"), from the routing socket's interface list
+    /// (`NET_RT_IFLIST2`, 64-bit counters, no privileges needed); nil when there is no such interface or it is down.
+    nonisolated static func interfaceTraffic(_ name: String) -> TunnelTraffic? {
+        #if os(macOS)
+        let index = if_nametoindex(name)
+        guard index != 0 else { return nil }
+        guard let index16 = UInt16(exactly: index) else { return nil }
+
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, Int32(index)]
+        let mibCount = UInt32(mib.count)
+        var length = 0
+        guard sysctl(&mib, mibCount, nil, &length, nil, 0) == 0, length > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: length)
+        guard sysctl(&mib, mibCount, &buffer, &length, nil, 0) == 0 else { return nil }
+
+        var offset = 0
+        while offset + MemoryLayout<if_msghdr2>.size <= length {
+            let header = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self) }
+            let msglen = Int(header.ifm_msglen)
+            guard msglen >= MemoryLayout<if_msghdr>.size, offset + msglen <= length else { break }
+            if Int32(header.ifm_type) == RTM_IFINFO2, header.ifm_index == index16,
+                msglen >= MemoryLayout<if_msghdr2>.size
+            {
+                guard header.ifm_flags & IFF_UP != 0 else { return nil }
+                return TunnelTraffic(
+                    sent: Int64(clamping: header.ifm_data.ifi_obytes),
+                    received: Int64(clamping: header.ifm_data.ifi_ibytes))
+            }
+            offset += msglen
+        }
+        #endif
+        return nil
+    }
+
     // MARK: bookkeeping
 
     private func setState(_ id: String, _ s: ConnectionState) {
@@ -3200,6 +3267,7 @@ public final class ConnectionManager: ObservableObject {
 
     private func endSession(_ id: String) {
         connectedAt[id] = nil
+        trafficInterfaces[id] = nil
         warnings[id] = nil
         sessionWarned[id] = nil
         health[id] = nil

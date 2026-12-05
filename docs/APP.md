@@ -581,7 +581,10 @@ The menu bar item (decision D-23) is a status item and a panel under it (`MenuBa
   and may name one that is not listed.
 - Panel, 330 pt wide, on the system's window material: header "PassTunnel · 2 connected" (just "PassTunnel" while
   nothing is connected); one row per listed profile (at least 44 pt): 8 pt dot, name and the short `DisplayStatus` in its
-  color, the code in SF Mono 13 ("••• •••" while locked or hidden; `hideCodes` is never revealed here) and a switch,
+  color — for a connected profile followed by the tunnel's bytes sent and received,
+  "Connected · 2 min · ↑ 276 KB ↓ 481 KB" (`TunnelTraffic`, monospaced digits, read from the tunnel interface once a
+  second while the panel is open; VoiceOver "sent 276 KB, received 481 KB") —
+  the code in SF Mono 13 ("••• •••" while locked or hidden; `hideCodes` is never revealed here) and a switch,
   on while the profile is connected, connecting or reconnecting (turning it off disconnects or cancels). A profile
   this Mac cannot connect (Cisco AnyConnect below macOS 15.4) shows its note, no code and a dimmed switch that
   beeps. More than
