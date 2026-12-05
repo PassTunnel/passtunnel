@@ -295,7 +295,7 @@ public struct ProfileStore {
             sharedOVPN = Data(OVPNInliner.strippingCredentials(text, blocks: [.authUserPass]).text.utf8)
         }
         var p = try create(
-            name: Self.pick(name, src.name.isEmpty ? url.deletingPathExtension().lastPathComponent : src.name),
+            name: Self.pick(name, src.name.isEmpty ? ProfileNameSuggestion.name(for: url) : src.name),
             type: src.type)
         do {
             p.badge = src.badge

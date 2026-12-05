@@ -537,7 +537,7 @@ final class EditorModel: ObservableObject {
                 draft.otpDelivery = analysis.otpDelivery
                 if draft.otpMode == .none { draft.otpMode = analysis.otpMode }
                 if draft.name.trimmingCharacters(in: .whitespaces).isEmpty {
-                    draft.name = url.deletingPathExtension().lastPathComponent
+                    draft.name = ProfileNameSuggestion.name(for: url)
                 }
             }
         } catch {

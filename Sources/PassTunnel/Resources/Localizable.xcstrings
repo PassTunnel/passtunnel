@@ -5613,6 +5613,26 @@
         }
       }
     },
+    "Type code" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kodu yaz"
+          }
+        }
+      }
+    },
+    "Type code for %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ için kodu yaz"
+          }
+        }
+      }
+    },
     "Type the address without percent escapes (%)." : {
       "localizations" : {
         "tr" : {
@@ -7934,12 +7954,32 @@
         }
       }
     },
+    "Copy code for %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ için kodu kopyala"
+          }
+        }
+      }
+    },
     "Copy password + code" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Parola + kodu kopyala"
+          }
+        }
+      }
+    },
+    "Copy password and code for %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ için parolayı ve kodu kopyala"
           }
         }
       }
