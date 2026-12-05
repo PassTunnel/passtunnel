@@ -459,6 +459,9 @@ final class HelperMessageTests: XCTestCase {
             jsonData: Data(#"{"type":"start_openvpn","profile_id":"a","profile_dir":"/d","mgmt_port":17505,"log_path":"/l"}"#.utf8))
         guard case .startOpenVPN(let o) = legacy else { return XCTFail() }
         XCTAssertEqual(o.mgmtPort, 17505)
+        XCTAssertTrue(o.setRoutes)
+        XCTAssertEqual(o.vpnRoutes, [])
+        XCTAssertEqual(o.bypassRoutes, [])
         let reply = String(decoding: try HelperResponse.success(pid: 7, mgmtSocket: "/d/mgmt.sock").jsonData(), as: UTF8.self)
         XCTAssertEqual(reply, #"{"mgmt_socket":"\/d\/mgmt.sock","ok":true,"pid":7}"#)
         let status = String(
@@ -496,6 +499,19 @@ final class HelperMessageTests: XCTestCase {
         XCTAssertNil(HelperResponse.failure(FortiConfig.ValidationError.invalidHost).errorCode)
         XCTAssertNil(try HelperResponse(jsonData: Data(#"{"ok":false,"error":"boom"}"#.utf8)).errorCode)
         XCTAssertFalse(String(decoding: try HelperResponse.failure("boom").jsonData(), as: UTF8.self).contains("error_code"))
+    }
+
+    func testOpenVPNRouteRequestRoundTrip() throws {
+        let start = HelperRequest.startOpenVPN(
+            OpenVPNStart(
+                profileID: "acme", profileDir: "/d", logPath: "/l", setRoutes: false,
+                vpnRoutes: ["10.0.0.0/8"], bypassRoutes: ["203.0.113.0/24"]))
+        let data = try start.jsonData()
+        let wire = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(wire["set_routes"] as? Bool, false)
+        XCTAssertEqual(wire["vpn_routes"] as? [String], ["10.0.0.0/8"])
+        XCTAssertEqual(wire["bypass_routes"] as? [String], ["203.0.113.0/24"])
+        XCTAssertEqual(try HelperCore.decodeRequest(data), start)
     }
 
     func testResponseRoundTrip() throws {
@@ -628,6 +644,37 @@ final class HelperCoreTests: XCTestCase {
         }
         core().removeRunDir(profileID: "acme", uid: me)
         XCTAssertFalse(FileManager.default.fileExists(atPath: plan.runDir))
+    }
+
+    func testPrepareOpenVPNAppendsProfileRoutes() throws {
+        var start = openVPNStart()
+        start.setRoutes = false
+        start.vpnRoutes = ["10.2.3.4/8", "2001:DB8::1/32", "INTRANET.Example.COM", "10.0.0.0/8"]
+        start.bypassRoutes = ["203.0.113.10", "www.example.com"]
+        let original = try Data(contentsOf: URL(fileURLWithPath: acmeDir + "/config.ovpn"))
+        let plan = try core().prepareOpenVPN(start, uid: me)
+        defer { close(plan.logFD) }
+        let routes = [
+            "--route-nopull", "--route", "10.0.0.0", "255.0.0.0", "--route-ipv6", "2001:db8::/32", "--route", "intranet.example.com",
+            "--route", "203.0.113.10", "255.255.255.255", "net_gateway", "--route", "www.example.com", "255.255.255.255", "net_gateway"
+        ]
+        XCTAssertEqual(Array(plan.arguments.suffix(routes.count)), routes)
+        XCTAssertTrue(plan.arguments.dropLast(routes.count).contains("--config"))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: acmeDir + "/config.ovpn")), original)
+    }
+
+    func testPrepareOpenVPNRefusesInvalidRouteLists() {
+        var start = openVPNStart()
+        start.vpnRoutes = ["10.0.0.0/8", "--script-security"]
+        assertFails(try core().prepareOpenVPN(start, uid: me)) { $0 == .invalidOpenVPNRoute(.invalid(line: 2), outside: false) }
+        start.vpnRoutes = []
+        start.bypassRoutes = ["127.0.0.1"]
+        assertFails(try core().prepareOpenVPN(start, uid: me)) { $0 == .invalidOpenVPNRoute(.notRoutable(line: 1), outside: true) }
+        start.bypassRoutes = ["2001:db8::/32"]
+        assertFails(try core().prepareOpenVPN(start, uid: me)) { $0 == .invalidOpenVPNRoute(.outsideIPv6(line: 1), outside: true) }
+        start.bypassRoutes = Array(repeating: "203.0.113.10", count: 101)
+        assertFails(try core().prepareOpenVPN(start, uid: me)) { $0 == .invalidOpenVPNRoute(.tooMany(line: 101), outside: true) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: acmeRunDir))
     }
 
     /// A config that asks for OpenVPN's debug levels (keys from 7, packet contents from 9) is capped.

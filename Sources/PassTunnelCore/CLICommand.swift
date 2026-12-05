@@ -1,5 +1,6 @@
 import Foundation
 import PassTunnelKit
+import PassTunnelVPNConfig
 
 /// Invalid command line; the CLI prints the message plus usage and exits with 2.
 public struct CLIUsageError: Error, Equatable, LocalizedError {
@@ -233,9 +234,22 @@ public enum CLICommand: Equatable {
             return .show(id: id, json: json)
         case "set":
             let json = a.flag("--json")
+            var routeAssignments: [Assignment] = []
+            for (option, key, outside) in [("--vpn-route", "vpn_routes", false), ("--bypass-route", "bypass_routes", true)] {
+                let values = try a.options(option)
+                guard !values.isEmpty else { continue }
+                do {
+                    let routes = try RouteEntry.parseList(values, outside: outside)
+                    routeAssignments.append(Assignment(key: key, value: routes.map(\.text).joined(separator: ",")))
+                } catch let problem as RouteEntry.ListError {
+                    throw CLIUsageError(problem.message(outside: outside), command: name)
+                }
+            }
             let id = try a.positional(String(localized: "profile"))
             let rest = a.remaining()
-            guard !rest.isEmpty else { throw CLIUsageError(String(localized: "Give at least one key=value."), command: name) }
+            guard !rest.isEmpty || !routeAssignments.isEmpty else {
+                throw CLIUsageError(String(localized: "Give at least one key=value."), command: name)
+            }
             let assignments = try rest.enumerated().map { index, item -> Assignment in
                 guard let eq = item.firstIndex(of: "="), eq != item.startIndex else {
                     // The position, not the text: it may be a password typed without its key.
@@ -244,7 +258,7 @@ public enum CLICommand: Equatable {
                 }
                 return Assignment(key: String(item[..<eq]), value: String(item[item.index(after: eq)...]))
             }
-            return .set(id: id, assignments: assignments, json: json)
+            return .set(id: id, assignments: assignments + routeAssignments, json: json)
         case "add":
             let json = a.flag("--json")
             guard let typeText = try a.option("--type", "-t") else {
@@ -438,7 +452,15 @@ public enum CLICommand: Equatable {
         }
 
         mutating func option(_ names: String...) throws -> String? {
-            var result: String?
+            try options(names).last
+        }
+
+        mutating func options(_ name: String) throws -> [String] {
+            try options([name])
+        }
+
+        private mutating func options(_ names: [String]) throws -> [String] {
+            var result: [String] = []
             var i = 0
             while i < items.count {
                 let item = items[i]
@@ -446,12 +468,12 @@ public enum CLICommand: Equatable {
                     guard i + 1 < items.count else {
                         throw CLIUsageError(String(localized: "\(item) needs a value."), command: command)
                     }
-                    result = items[i + 1]
+                    result.append(items[i + 1])
                     items.removeSubrange(i...(i + 1))
                     continue
                 }
                 if let name = names.first(where: { $0.hasPrefix("--") && item.hasPrefix($0 + "=") }) {
-                    result = String(item.dropFirst(name.count + 1))
+                    result.append(String(item.dropFirst(name.count + 1)))
                     items.remove(at: i)
                     continue
                 }

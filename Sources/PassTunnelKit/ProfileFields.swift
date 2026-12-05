@@ -10,13 +10,14 @@ public enum ProfileFields {
         "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "otp_delivery", "otp_template",
         "require_auth", "session_limit_min", "auto_reconnect", "connect_at_login", "health_host",
         "host", "port", "usergroup", "authgroup", "gateway", "skip_portal", "trusted_cert", "server_cert",
-        "gateway_server_cert", "tls_only", "set_dns", "set_routes"
+        "gateway_server_cert", "tls_only", "set_dns", "set_routes", "vpn_routes", "bypass_routes"
     ]
 
     /// Keys of one VPN type or a few; every other key applies to all types.
     static let typeKeys: [String: Set<VPNType>] = [
         "host": [.forti, .anyconnect, .globalprotect], "port": [.forti, .anyconnect, .globalprotect],
-        "set_dns": [.forti, .anyconnect, .globalprotect], "set_routes": [.forti, .anyconnect, .globalprotect],
+        "set_dns": [.forti, .anyconnect, .globalprotect], "set_routes": [.openvpn, .forti, .anyconnect, .globalprotect],
+        "vpn_routes": [.openvpn], "bypass_routes": [.openvpn],
         "trusted_cert": [.forti], "usergroup": [.anyconnect], "authgroup": [.anyconnect],
         "server_cert": [.anyconnect, .globalprotect], "tls_only": [.anyconnect, .globalprotect],
         "gateway": [.globalprotect], "skip_portal": [.globalprotect], "gateway_server_cert": [.globalprotect]
@@ -145,6 +146,15 @@ public enum ProfileFields {
         case "tls_only": p.tlsOnly = try bool()
         case "set_dns": p.setDNS = try bool()
         case "set_routes": p.setRoutes = try bool()
+        case "vpn_routes", "bypass_routes":
+            let outside = key == "bypass_routes"
+            let lines = value.isEmpty ? [] : value.components(separatedBy: ",")
+            do {
+                let routes = try RouteEntry.parseList(lines, outside: outside).map(\.text)
+                if outside { p.bypassRoutes = routes } else { p.vpnRoutes = routes }
+            } catch is RouteEntry.ListError {
+                throw PTError.invalidField(key)
+            }
         default: throw bad()
         }
     }
@@ -183,6 +193,8 @@ public enum ProfileFields {
         case "tls_only": return String(p.tlsOnly)
         case "set_dns": return String(p.setDNS)
         case "set_routes": return String(p.setRoutes)
+        case "vpn_routes": return p.vpnRoutes.joined(separator: ",")
+        case "bypass_routes": return p.bypassRoutes.joined(separator: ",")
         default: return ""
         }
     }

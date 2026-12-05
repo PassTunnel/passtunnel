@@ -47,9 +47,27 @@ final class ModelTests: CoreTestCase {
         XCTAssertEqual(p, expected)
         XCTAssertEqual(p.port, 443)
         XCTAssertTrue(p.setRoutes)
+        XCTAssertEqual(p.vpnRoutes, [])
+        XCTAssertEqual(p.bypassRoutes, [])
         XCTAssertEqual(p.otpTemplate, "{password}{otp}")
         XCTAssertEqual(try decode("{}").type, .openvpn)
         XCTAssertFalse(p.connectAtLogin, "files written before connect_at_login existed")
+    }
+
+    func testOpenVPNRoutesRoundTripAsKnownKeys() throws {
+        let p = try decode(
+            #"{"id":"acme","name":"Acme","type":"openvpn","set_routes":false,"vpn_routes":["10.0.0.0/8","2001:db8::/32"],"bypass_routes":["203.0.113.0/24"]}"#
+        )
+        XCTAssertFalse(p.setRoutes)
+        XCTAssertEqual(p.vpnRoutes, ["10.0.0.0/8", "2001:db8::/32"])
+        XCTAssertEqual(p.bypassRoutes, ["203.0.113.0/24"])
+        XCTAssertEqual(p.unknownKeys, Profile(id: p.id, name: p.name, type: p.type).unknownKeys)
+        let data = try JSONCoding.encode(p)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["set_routes"] as? Bool, false)
+        XCTAssertEqual(object["vpn_routes"] as? [String], p.vpnRoutes)
+        XCTAssertEqual(object["bypass_routes"] as? [String], p.bypassRoutes)
+        XCTAssertEqual(try JSONCoding.decode(Profile.self, from: data), p)
     }
 
     func testConnectAtLoginIsStoredAndToleratesBadValues() throws {
@@ -753,6 +771,9 @@ final class ProfileStoreTests: CoreTestCase {
         p.username = "alice"; p.lastUsername = "alice"; p.pinned = true; p.order = 7
         p.otpMode = .totp; p.totp = TOTPParams(digits: 8, period: 60, algorithm: .sha256)
         p.otpTemplate = "{password}:{otp}"; p.healthHost = "10.0.0.5"; p.badge = "AC"
+        p.vpnRoutes = ["10.0.0.0/8"]
+        p.bypassRoutes = ["203.0.113.0/24"]
+        p.setRoutes = false
         try store.save(p)
         let ovpn = "client\nremote vpn.example.com\n<key>\nsecret\n</key>\n"
         try store.setOVPN(p.id, from: try write(ovpn, name: "in.ovpn"))
@@ -778,6 +799,9 @@ final class ProfileStoreTests: CoreTestCase {
         XCTAssertEqual(q.otpTemplate, "{password}:{otp}")
         XCTAssertEqual(q.healthHost, "10.0.0.5")
         XCTAssertEqual(q.badge, "AC")
+        XCTAssertEqual(q.vpnRoutes, p.vpnRoutes)
+        XCTAssertEqual(q.bypassRoutes, p.bypassRoutes)
+        XCTAssertFalse(q.setRoutes)
         XCTAssertEqual(try String(contentsOf: store.ovpnURL(q.id)), ovpn)
         XCTAssertEqual(try mode(store.ovpnURL(q.id)), 0o600)
         XCTAssertNil(Secrets.get(q.id, .password))

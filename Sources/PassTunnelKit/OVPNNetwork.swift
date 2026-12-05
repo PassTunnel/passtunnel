@@ -1,4 +1,5 @@
 import Foundation
+import PassTunnelVPNConfig
 
 extension OVPNAnalyzer {
     /// The options a server can push that say what the tunnel takes over. Anything else (keys, tokens,
@@ -15,8 +16,12 @@ extension OVPNAnalyzer {
     /// - `route-noexec` means no route is added, from the config or the server: no routes, no full tunnel.
     /// Routes that do not go through the tunnel (`net_gateway`, `remote_host` as gateway) and names that
     /// are not addresses are left out. A push can only add; nothing here is trusted beyond being parsed.
-    public static func networkClaims(_ config: String, pushed: [String] = []) -> NetworkClaims {
-        var routesPulled = true
+    /// The profile's explicit routes are counted like local config routes, and turning off `setRoutes`
+    /// has the same effect on pushed options as a local `route-nopull`.
+    public static func networkClaims(
+        _ config: String, pushed: [String] = [], vpnRoutes: [String] = [], setRoutes: Bool = true
+    ) -> NetworkClaims {
+        var routesPulled = setRoutes
         var routesAdded = true
         var filters: [(accept: Bool, pattern: String)] = []
         let lines = directives(config)
@@ -36,6 +41,11 @@ extension OVPNAnalyzer {
         var claims = NetworkClaims()
         for words in lines where networkOptions.contains(words[0]) {
             apply(words, to: &claims, routesAdded: routesAdded)
+        }
+        if routesAdded, let entries = try? RouteEntry.parseList(vpnRoutes, outside: false) {
+            for entry in entries {
+                if let network = entry.network, let cidr = CIDR(network.description) { claims.addRoute(cidr) }
+            }
         }
         guard routesPulled else { return claims }
         for option in pushed.prefix(maxPushedOptions) {

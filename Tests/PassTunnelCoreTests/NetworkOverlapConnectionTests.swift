@@ -92,6 +92,39 @@ final class NetworkOverlapConnectionTests: XCTestCase {
         XCTAssertEqual(helper.starts.count, 2)
     }
 
+    func testOpenVPNProfileRoutesReachTheHelperAndClaims() async throws {
+        var p = Profile(id: "acme", name: "Acme", type: .openvpn)
+        p.passwordMode = .none
+        p.setRoutes = false
+        p.vpnRoutes = ["2001:db8::/32", "intranet.example.com"]
+        p.bypassRoutes = ["203.0.113.0/24"]
+        try store.save(p)
+        try Data("client\nremote vpn.example.com 1194\nroute 10.0.0.0 255.0.0.0\n".utf8).write(to: store.ovpnURL(p.id))
+        ProfileNetwork.save(["redirect-gateway def1", "route 203.0.113.0 255.255.255.0", "dhcp-option DNS 10.0.0.5"], for: p, store: store)
+        let claims = ProfileNetwork.claims(for: p, store: store, live: false, tunnelRoutes: { _ in [] })
+        XCTAssertEqual(claims.routes.map(\.description), ["10.0.0.0/8", "2001:db8::/32"])
+        XCTAssertFalse(claims.fullTunnel)
+        XCTAssertEqual(claims.dnsServers, [])
+
+        try Data("PUSH: Received control message: 'PUSH_REPLY,redirect-gateway def1'\n".utf8).write(to: store.logURL(p.id))
+        let manager = makeManager(routes: [
+            RoutingTable.Route(destination: "0.0.0.0", prefixLength: 1, interface: "utun9"),
+            RoutingTable.Route(destination: "128.0.0.0", prefixLength: 1, interface: "utun9")
+        ])
+        // Stop at the helper boundary, before the fake would open a management socket.
+        helper.failStarts = 1
+        do {
+            try await manager.connect(p.id)
+            XCTFail("expected the fake helper's refusal")
+        } catch {
+            XCTAssertEqual(error as? PTError, .helperFailed(helper.failMessage))
+        }
+        guard case .startOpenVPN(let request)? = helper.starts.last else { return XCTFail("expected an OpenVPN start") }
+        XCTAssertFalse(request.setRoutes)
+        XCTAssertEqual(request.vpnRoutes, p.vpnRoutes)
+        XCTAssertEqual(request.bypassRoutes, p.bypassRoutes)
+    }
+
     func testNoOverlapNoWarning() async throws {
         let work = try makeOpenVPN("Work", lines: "route 10.0.0.0 255.0.0.0\ndhcp-option DOMAIN-ROUTE example.com\n")
         let lab = try makeOpenVPN("Lab", lines: "route 172.16.0.0 255.240.0.0\nroute-ipv6 2001:db8::/32\ndhcp-option DOMAIN-ROUTE notexample.com\n")

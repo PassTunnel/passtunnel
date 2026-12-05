@@ -314,6 +314,8 @@ public struct ProfileStore {
             p.trustedCert = src.trustedCert
             p.setDNS = src.setDNS
             p.setRoutes = src.setRoutes
+            p.vpnRoutes = src.vpnRoutes
+            p.bypassRoutes = src.bypassRoutes
             p.usergroup = src.usergroup
             p.authgroup = src.authgroup
             // As `passtunnel set` stores it; anything that is no pin fails the save below.

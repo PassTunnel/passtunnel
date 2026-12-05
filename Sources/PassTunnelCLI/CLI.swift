@@ -107,7 +107,7 @@ enum CLIHelp {
         ("code", "passtunnel code [ID] [-c|--copy] [--json]"),
         ("list", "passtunnel list [--json] [-q|--quiet]"),
         ("show", "passtunnel show ID [--json]"),
-        ("set", "passtunnel set ID key=value… [--json]"),
+        ("set", "passtunnel set ID [key=value…] [--vpn-route ROUTE]… [--bypass-route ROUTE]… [--json]"),
         ("add", "passtunnel add NAME --type openvpn|forti|anyconnect|globalprotect|code [--server URL] [--json]"),
         ("import", "passtunnel import FILE [--name NAME] [--json]"),
         ("export", "passtunnel export ID [-o FILE] [--json]"),

@@ -124,7 +124,7 @@ enum EditorPreviewRenderer {
             out.append(
                 State(
                     name: "editor-advanced\(dark ? "-dark" : "")", model: totpModel(), dark: dark,
-                    height: 1700, showAdvanced: true))
+                    height: 2010, showAdvanced: true))
         }
 
         // Generate chosen, no secret yet.
@@ -197,6 +197,9 @@ enum EditorPreviewRenderer {
         p.otpMode = .totp
         p.otpDelivery = .combined
         p.healthHost = "10.0.0.5"
+        p.setRoutes = false
+        p.vpnRoutes = ["10.0.0.0/8", "intranet.example.com"]
+        p.bypassRoutes = ["203.0.113.10"]
         p.configSourceName = "acme.ovpn"
         p.configImportedAt = imported
         let model = EditorModel(

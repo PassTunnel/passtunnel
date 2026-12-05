@@ -295,14 +295,16 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var healthHost = ""            // "10.0.0.5" (ICMP) or "host:port" (TCP) or "[v6]:port"
     public var otpDelivery = OTPDelivery.combined   // default: VPNType.defaultOTPDelivery (set in create, and when the key is missing)
     public var otpTemplate = "{password}{otp}"      // used when .combined; validated: must contain "{otp}"
+    public var setRoutes = true
     // OpenVPN
+    public var vpnRoutes: [String] = []
+    public var bypassRoutes: [String] = []
     public var mgmtPort = 0               // legacy, unused: kept only so older profile.json files decode
     // FortiGate and Cisco AnyConnect (trustedCert FortiGate only)
     public var host = ""
     public var port = 443
     public var trustedCert = ""
     public var setDNS = false
-    public var setRoutes = true
     // Cisco AnyConnect only; written (profile.json, share files) only for that type
     public var usergroup = ""             // the URL path: https://host/usergroup
     public var authgroup = ""             // matched against the server's group list
@@ -723,6 +725,8 @@ public enum HelperRequest: Codable {
     case startOpenVPN(OpenVPNStart)        // profileID, profileDir, username?, secret? (password+otp already formatted), logPath,
                                            // configSHA256? ("config_sha256": hex SHA-256 of the config.ovpn the app checked)
                                            // queryRemote? ("query_remote": true adds --management-query-remote, #298)
+                                           // setRoutes (set_routes, defaults true), vpnRoutes and bypassRoutes
+                                           // (vpn_routes and bypass_routes, both default empty)
                                            // (mgmtPort: Int? still decodes for protocol 1 payloads but is ignored)
     case startForti(FortiStart)            // profileID, profileDir, host, port, username, password, otp?, trustedCert, setDNS, setRoutes, logPath
     case startOpenConnect(OpenConnectStart) // protocol 4: Cisco AnyConnect ("Helper protocol 4" below); passtunneld too since #187
@@ -981,6 +985,13 @@ Security rules (helper):
   never created), `SSL_CERT_FILE=/etc/ssl/cert.pem` (`HelperCore.systemCAFile`), `SSL_CERT_DIR=/var/empty`,
   so the bundled libcrypto loads no config, providers or engines from its compiled-in Homebrew prefix and
   trusts the system CA bundle by default.
+- **OpenVPN profile routes.** Root validates both lists with `RouteEntry`, a maximum of 100 entries per
+  list. It clears host bits and drops repeats in entry order. An invalid entry refuses the start. After
+  `--config` and the fixed arguments, the helper appends `--route-nopull` when `set_routes` is false,
+  then `--route` or `--route-ipv6` for `vpn_routes`, then IPv4 `--route … net_gateway` for
+  `bypass_routes`. OpenVPN adds these to the local config's routes while reading arguments. Host names
+  are resolved by OpenVPN as IPv4 host routes. The pinned version's IPv6 route gateway parser takes
+  a numeric address, so bypass entries reject IPv6. The profile's imported file stays intact.
 - **DNS script (macOS).** OpenVPN's `--dns-updown` is OpenVPN's own macOS script (Homebrew's
   `libexec/openvpn/dns-updown`, the release's `distro/dns-scripts/macos-dns-updown.sh`), bundled unchanged,
   signed and pinned; its copy `dns-updown` runs as root through `dns-hook`, a wrapper the helper writes
@@ -1397,10 +1408,13 @@ tunnel. Hence:
   active states; `overlaps(for:)` is the same without the other-VPN check, for `--force`), and the CLI and the
   MCP `connect` warn and go ahead (`ConnectWarning`, CLI-JSON.md). What a profile claims is
   `OVPNAnalyzer.networkClaims(config, pushed:)`: its `route`, `route-ipv6`, `redirect-gateway`, `dhcp-option`
-  and `dns` lines and the options its server pushed, less what `route-nopull`, `route-noexec` and
-  `pull-filter` refuse (a route via `net_gateway` or `remote_host` does not use the tunnel). The push is
-  read from the log at `--verb 3`, which PassTunnel runs unless the config says otherwise: OpenVPN logs
-  `PUSH: Received control message: 'PUSH_REPLY,…'` at its `D_PUSH` level (3), in several lines for a big
+  and `dns` lines, numeric entries from `vpn_routes` and the options its server pushed, less what
+  `route-nopull`, `route-noexec` and `pull-filter` refuse. With `set_routes` off, the push contributes
+  nothing. Unresolved host names, `bypass_routes` and config routes via `net_gateway` or `remote_host`
+  make no route claims. The preflight check for another full tunnel also skips a previous push when
+  `set_routes` is off. The push is read from the log at `--verb 3`, which PassTunnel runs unless the
+  config says otherwise. OpenVPN logs `PUSH: Received control message: 'PUSH_REPLY,…'`
+  at its `D_PUSH` level (3), in several lines for a big
   push (`push-continue 1` on all but the last); `VPNLog.pushedOptions` keeps only routes, redirects and DNS,
   and reads server text with limits (a line of at most 16 KB, 512 bytes and printable ASCII per option, 1024
   options). openfortivpn logs only the gateway's DNS (`Got addresses: …, ns […], ns_suffix […]`), its routes
@@ -1502,8 +1516,9 @@ another program's, openfortivpn's) is reported with the command that removes exa
 computer's own gateway rather than its tunnel; a killed tool leaves all of them, and a route to a whole network that
 leads nowhere black-holes that network until a restart with no visible cause. Per tool, as the code shows:
 - *OpenVPN.* `redirect-gateway def1` (not `local`) adds the server's route through the original gateway; every
-  `route … net_gateway` (the config's or pushed) adds a route through it; `bypass-dhcp`/`bypass-dns` add host routes the
-  route variables do not list (not covered). It removes them at a normal exit only (`--remap-usr1 SIGTERM` makes every
+  `route … net_gateway` (from the config, profile's bypass list or push) adds a route through it.
+  `bypass-dhcp`/`bypass-dns` add host routes the route variables do not list (not covered). It removes
+  them at a normal exit only (`--remap-usr1 SIGTERM` makes every
   restart an exit); `SIGKILL` (the helper's after `stopGrace`, a restart of the daemon, an interrupted launch) or a crash
   leaves them all. `--route-up` runs as root after the routes are added, with `route_network_N`, `route_netmask_N`,
   `route_gateway_N`, `route_net_gateway`, `redirect_gateway`, `route_redirect_gateway_ipv4` and `trusted_ip` in its

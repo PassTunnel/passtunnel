@@ -2,6 +2,89 @@
   "about": "The editor's Save: only the fields the editor changed (original → edited) are applied to the stored profile (current).",
   "merge": [
     {
+      "name": "OpenVPN route edits merge with a concurrent change to the other list",
+      "original": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "openvpn",
+        "vpn_routes": [
+          "10.0.0.0/8"
+        ],
+        "bypass_routes": [
+          "203.0.113.0/24"
+        ]
+      },
+      "edited": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "openvpn",
+        "set_routes": false,
+        "vpn_routes": [
+          "10.0.0.0/8",
+          "2001:db8::/32"
+        ],
+        "bypass_routes": [
+          "203.0.113.0/24"
+        ]
+      },
+      "current": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "openvpn",
+        "vpn_routes": [
+          "10.0.0.0/8"
+        ],
+        "bypass_routes": [
+          "203.0.113.0/24",
+          "vpn.example.com"
+        ]
+      },
+      "changed_fields": [
+        "set_routes",
+        "vpn_routes"
+      ],
+      "merged": {
+        "auto_reconnect": false,
+        "badge": "",
+        "badge_style": "letter",
+        "bypass_routes": [
+          "203.0.113.0/24",
+          "vpn.example.com"
+        ],
+        "connect_at_login": false,
+        "health_host": "",
+        "host": "",
+        "icon": "",
+        "id": "acme",
+        "last_username": "",
+        "mgmt_port": 0,
+        "name": "Acme",
+        "order": 0,
+        "otp_delivery": "combined",
+        "otp_mode": "none",
+        "otp_template": "{password}{otp}",
+        "password_mode": "keychain",
+        "pinned": false,
+        "port": 443,
+        "require_auth": "off",
+        "session_limit_min": 0,
+        "set_dns": false,
+        "set_routes": false,
+        "totp": {
+          "algorithm": "sha1",
+          "digits": 6,
+          "period": 30
+        },
+        "trusted_cert": "",
+        "type": "openvpn",
+        "username": "",
+        "vpn_routes": [
+          "10.0.0.0/8",
+          "2001:db8::/32"
+        ]
+      }
+    },
+    {
       "name": "the editor and another change both survive",
       "original": {
         "id": "acme",
@@ -45,6 +128,7 @@
         "auto_reconnect": true,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "config_source_name": "acme.ovpn",
         "connect_at_login": false,
         "health_host": "10.0.0.5",
@@ -72,7 +156,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": "bob"
+        "username": "bob",
+        "vpn_routes": []
       }
     },
     {
@@ -108,6 +193,7 @@
         "auto_reconnect": false,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "connect_at_login": false,
         "health_host": "10.0.0.7",
         "host": "",
@@ -134,7 +220,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": "alice"
+        "username": "alice",
+        "vpn_routes": []
       }
     },
     {
@@ -170,6 +257,7 @@
         "auto_reconnect": false,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "connect_at_login": false,
         "health_host": "10.0.0.5",
         "host": "",
@@ -196,7 +284,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": "alice"
+        "username": "alice",
+        "vpn_routes": []
       }
     },
     {
@@ -234,6 +323,7 @@
         "auto_reconnect": false,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "connect_at_login": false,
         "health_host": "10.0.0.5",
         "host": "",
@@ -260,7 +350,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": "dave"
+        "username": "dave",
+        "vpn_routes": []
       }
     },
     {
@@ -296,6 +387,7 @@
         "auto_reconnect": false,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "connect_at_login": false,
         "health_host": "10.0.0.5",
         "host": "",
@@ -322,7 +414,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": "alice"
+        "username": "alice",
+        "vpn_routes": []
       }
     },
     {
@@ -373,6 +466,7 @@
         "auto_reconnect": false,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "connect_at_login": false,
         "health_host": "10.0.0.5",
         "host": "",
@@ -399,7 +493,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": "alice"
+        "username": "alice",
+        "vpn_routes": []
       }
     },
     {
@@ -498,6 +593,7 @@
         "auto_reconnect": false,
         "badge": "",
         "badge_style": "letter",
+        "bypass_routes": [],
         "connect_at_login": false,
         "future_mode": "fast",
         "future_option": "off",
@@ -526,7 +622,8 @@
         },
         "trusted_cert": "",
         "type": "openvpn",
-        "username": ""
+        "username": "",
+        "vpn_routes": []
       }
     },
     {
@@ -551,9 +648,11 @@
         "future_option": "on"
       },
       "changed_fields": [
+        "bypass_routes",
         "host",
         "otp_delivery",
-        "type"
+        "type",
+        "vpn_routes"
       ],
       "merged": {
         "auto_reconnect": false,

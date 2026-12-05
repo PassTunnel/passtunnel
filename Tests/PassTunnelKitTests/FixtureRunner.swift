@@ -99,6 +99,9 @@ enum FixtureRunner {
         "ovpn-import.json": [
             "review": Group(inputs: ["config", "files", "binary_files"], run: review)
         ],
+        "route-entries.json": [
+            "parse_list": Group(inputs: ["lines", "outside"], run: routeEntries)
+        ],
         "share-files.json": [
             "decode": Group(inputs: ["file"], run: shareDecode),
             "encode": Group(inputs: ["profile", "files"], run: shareEncode)
@@ -385,6 +388,29 @@ enum FixtureRunner {
             "output": .string(r.text), "username": optional(r.username), "password": optional(r.password),
             "removed": .array(r.removed.map(\.rawValue).sorted().map { .string($0) })
         ]
+    }
+
+    static func routeEntries(_ c: [String: JSON]) throws -> [String: JSON] {
+        guard let values = c["lines"]?.array, case .bool(let outside)? = c["outside"] else {
+            throw FixtureError("expected lines and outside")
+        }
+        let lines = try values.map {
+            guard let line = $0.string else { throw FixtureError("route line must be a string") }
+            return line
+        }
+        do {
+            let entries = try RouteEntry.parseList(lines, outside: outside)
+            return ["entries": .array(entries.map { JSON.string($0.text) })]
+        } catch let problem as RouteEntry.ListError {
+            let detail: String
+            switch problem {
+            case .invalid(let line): detail = "line \(line): not an address, network or host name"
+            case .notRoutable(let line): detail = "line \(line): not a routable address"
+            case .outsideIPv6(let line): detail = "line \(line): IPv6 bypass routes are not supported"
+            case .tooMany(let line): detail = "line \(line): use at most \(RouteEntry.maxEntries) entries"
+            }
+            return ["error": .object(["kind": .string("invalid_route"), "detail": .string(detail)])]
+        }
     }
 
     // MARK: share files
