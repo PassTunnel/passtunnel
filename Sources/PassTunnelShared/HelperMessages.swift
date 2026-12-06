@@ -22,11 +22,14 @@ public struct OpenVPNStart: Codable, Equatable, CustomStringConvertible, CustomD
     public var logPath: String
     public var configSHA256: String?
     public var queryRemote: Bool?
+    public var setRoutes: Bool
+    public var vpnRoutes: [String]
+    public var bypassRoutes: [String]
 
     public init(
         profileID: String, profileDir: String, mgmtPort: Int? = nil,
         username: String? = nil, secret: String? = nil, logPath: String, configSHA256: String? = nil,
-        queryRemote: Bool? = nil
+        queryRemote: Bool? = nil, setRoutes: Bool = true, vpnRoutes: [String] = [], bypassRoutes: [String] = []
     ) {
         self.profileID = profileID
         self.profileDir = profileDir
@@ -36,17 +39,35 @@ public struct OpenVPNStart: Codable, Equatable, CustomStringConvertible, CustomD
         self.logPath = logPath
         self.configSHA256 = configSHA256
         self.queryRemote = queryRemote
+        self.setRoutes = setRoutes
+        self.vpnRoutes = vpnRoutes
+        self.bypassRoutes = bypassRoutes
     }
 
     enum CodingKeys: String, CodingKey {
         case profileID = "profile_id", profileDir = "profile_dir", mgmtPort = "mgmt_port"
         case username, secret, logPath = "log_path", configSHA256 = "config_sha256", queryRemote = "query_remote"
+        case setRoutes = "set_routes", vpnRoutes = "vpn_routes", bypassRoutes = "bypass_routes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            profileID: try c.decode(String.self, forKey: .profileID), profileDir: try c.decode(String.self, forKey: .profileDir),
+            mgmtPort: try c.decodeIfPresent(Int.self, forKey: .mgmtPort), username: try c.decodeIfPresent(String.self, forKey: .username),
+            secret: try c.decodeIfPresent(String.self, forKey: .secret), logPath: try c.decode(String.self, forKey: .logPath),
+            configSHA256: try c.decodeIfPresent(String.self, forKey: .configSHA256),
+            queryRemote: try c.decodeIfPresent(Bool.self, forKey: .queryRemote),
+            setRoutes: try c.decodeIfPresent(Bool.self, forKey: .setRoutes) ?? true,
+            vpnRoutes: try c.decodeIfPresent([String].self, forKey: .vpnRoutes) ?? [],
+            bypassRoutes: try c.decodeIfPresent([String].self, forKey: .bypassRoutes) ?? [])
     }
 
     public var description: String {
         "OpenVPNStart(profileID: \(profileID), profileDir: \(profileDir), "
             + "username: \(username ?? "nil"), secret: \(secret == nil ? "nil" : "<redacted>"), logPath: \(logPath), "
-            + "configSHA256: \(configSHA256 ?? "nil"), queryRemote: \(queryRemote.map(String.init) ?? "nil"))"
+            + "configSHA256: \(configSHA256 ?? "nil"), queryRemote: \(queryRemote.map(String.init) ?? "nil"), "
+            + "setRoutes: \(setRoutes), vpnRoutes: \(vpnRoutes), bypassRoutes: \(bypassRoutes))"
     }
     public var debugDescription: String { description }
 
@@ -57,7 +78,8 @@ public struct OpenVPNStart: Codable, Equatable, CustomStringConvertible, CustomD
             children: [
                 "profileID": profileID, "profileDir": profileDir, "username": username as Any,
                 "secret": secret == nil ? "nil" : "<redacted>", "logPath": logPath,
-                "configSHA256": configSHA256 as Any, "queryRemote": queryRemote as Any
+                "configSHA256": configSHA256 as Any, "queryRemote": queryRemote as Any,
+                "setRoutes": setRoutes, "vpnRoutes": vpnRoutes, "bypassRoutes": bypassRoutes
             ])
     }
 }

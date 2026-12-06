@@ -60,6 +60,7 @@ let package = Package(
                 "PassTunnelCLI", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig",
                 "PassTunnelShared", crypto
             ]),
+        .testTarget(name: "PassTunnelEditorTests", dependencies: ["PassTunnel", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig"]),
         // The golden cases in fixtures/ (also read by the Android port), against PassTunnelKit alone.
         .testTarget(name: "PassTunnelKitTests", dependencies: ["PassTunnelKit", "PassTunnelVPNConfig"])
     ]

@@ -1,7 +1,7 @@
 # Golden cases
 
 The behavior the Mac app, the iPhone app and the Android app share, as JSON cases: TOTP codes,
-`otpauth://` links, code formats, OpenVPN configs, `.passtunnel` share files, profile identifiers,
+`otpauth://` links, code formats, OpenVPN configs and route entries, `.passtunnel` share files, profile identifiers,
 profile fields and merging, what a save writes back to `profile.json`, Cisco AnyConnect server URLs and Palo Alto
 GlobalProtect portal addresses ([docs/MOBILE.md](../docs/MOBILE.md), "Shared logic").
 
@@ -31,6 +31,7 @@ A failure is the output `error`: `{"kind": "…", "detail": "…"}`, `detail` on
 | `unsupported_share_file` | — |
 | `ovpn_referenced_file` | the path as written in the config |
 | `ovpn_not_allowed` | none; `violations` lists the sanitizer's lines instead (`"line 8: up (not allowed)"`; the file as a whole without a line: `"remote (missing; …)"`) |
+| `invalid_route` | `line N: <reason>`, with the 1-based input line and the English reason from `RouteEntry.ListError` |
 | `invalid_field` | the field (canonical key) |
 | `empty_name` | — |
 | `wrong_profile_type` | the profile id (always `acme` here) |
@@ -43,7 +44,9 @@ lists every field; `null` is "none". `type` is `openvpn`, `forti`, `anyconnect` 
 (Palo Alto GlobalProtect) or `code` (a code-only profile: no VPN, only its one-time code; it takes only `name`, `badge`,
 `icon`, `badge_style`, `pinned`, `order`, `digits`, `period`, `algorithm` and `require_auth`, never `connect`); the keys `usergroup` and `authgroup` are a Cisco AnyConnect profile's alone, `gateway`,
 `skip_portal` and `gateway_server_cert` a Palo Alto GlobalProtect profile's alone, and `server_cert` and `tls_only`
-belong to both; each is listed only for its types (a file of another type that has them decodes without them). Keys starting with `future_` stand for keys a
+belong to both; each is listed only for its types (a file of another type that has them decodes without them). OpenVPN alone
+writes `vpn_routes` and `bypass_routes`, including in share files. They default to empty lists and `set_routes` defaults to `true`
+when absent. Keys starting with `future_` stand for keys a
 newer version added ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md), "Keys of a newer version"): a profile in an output lists
 them where they are kept. Invisible characters (BOM, no-break space, zero-width space, NUL
 and other control characters, line separator) are written as `\uXXXX` escapes. Example hosts and names follow the repository's rules (`vpn.example.com`,
@@ -69,6 +72,7 @@ and other control characters, line separator) are written as `\uXXXX` escapes. E
 | | `prepare` | same | `output` or `error` (inlined, then the sanitizer's check) | `OVPNInliner.prepare` |
 | | `strip_credentials` | `config`, `blocks` (optional; default both) | `output`, `username`, `password`, `removed` (sorted) | `OVPNInliner.strippingCredentials` |
 | `ovpn-import.json` | `review` | `config`, `files`, `binary_files` (as `inline`) | `stored` (the config an import stores, `null` when a line blocks it), `skipped` and `blocking` (`line` of the file as given, `directive`, `text`, `reason`: a skip reason code or the sanitizer's words), `servers` (`host`, `port`, `tcp`), `certificates` (`name`, `file` or `null`), `password_mode`, `otp_mode`, `otp_delivery`, `username`, `password`, `needs`; or `error` | `OVPNImportReport.make` |
+| `route-entries.json` | `parse_list` | `lines` (one route per string), `outside` (`true` for bypass routes) | `entries` (normalized strings in first-occurrence order), or `error` | `RouteEntry.parseList` |
 | `share-files.json` | `decode` | `file` (the file's JSON; a string is the raw text) | `profile` (every field), `files` (name → text), or `error` | `ShareFile.decode` |
 | | `encode` | `profile` (missing fields take their defaults), `files` (name → text) | `file` (the JSON written; `files` in Base64; `passtunnel_profile` 2 for a Cisco AnyConnect, Palo Alto GlobalProtect or code-only profile, 1 otherwise) | `ShareFile.data` |
 | `slugs.json` | `make` | `profile_name`, `max_length` (optional, default 24) | `id` | `Slug.make` |
@@ -90,6 +94,10 @@ or blocks the file. `text` is the line trimmed, at most 232 bytes of UTF-8 (cut 
 characters, line separators and bidirectional formatting shown as U+FFFD and tabs as spaces. The skip
 `reason` codes are `program`, `script_security`, `dns`, `process`, `logging`, `management` and
 `environment`.
+
+`parse_list` masks network host bits, writes host routes as bare addresses, and lowercases host names.
+It validates up to 100 input entries before discarding duplicates. Blank entries, default prefixes and
+special network addresses are rejected. The outside list also rejects IPv6.
 
 `make` folds Turkish letters itself, then transliterates with ICU's `Any-Latin; Latin-ASCII` (Android:
 `android.icu.text.Transliterator`, API 29).

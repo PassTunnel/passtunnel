@@ -171,7 +171,7 @@ public enum ProfileNetwork {
             let saved = savedOptions(p, store: store)
             let logged = VPNLog.pushedOptions(VPNLog.readHead(store.logURL(p.id), maxBytes: 256 * 1024))
             let pushed = live ? (logged ?? saved) : (saved ?? logged)
-            return OVPNAnalyzer.networkClaims(config, pushed: pushed ?? [])
+            return OVPNAnalyzer.networkClaims(config, pushed: pushed ?? [], vpnRoutes: p.vpnRoutes, setRoutes: p.setRoutes)
         case .forti:
             // A tunnel that is up and has no file (it came up before this was kept) is read now.
             let options = savedOptions(p, store: store) ?? (live ? observedOptions(p, store: store, tunnelRoutes: tunnelRoutes) : nil)

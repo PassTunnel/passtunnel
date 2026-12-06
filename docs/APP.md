@@ -542,9 +542,13 @@ last, Cisco AnyConnect and Palo Alto GlobalProtect disabled with their note belo
 15.4), Password: Save in Keychain / Ask each time / None — certificate only
 (OpenVPN only), One-time code: None / Generate / Ask each time, and for Generate the Secret field (a secret or an
 `otpauth://` link, typed or pasted; its errors show under it), digits, period, algorithm. Connection — the
-configuration file and its import date with Reveal in Finder (saved OpenVPN profiles), session limit, health
-check host with "Test". Menu bar — icon picker (SF Symbols grid ~24 curated), badge letter, menu-bar style (letter
-/ icon / both) with live preview, "Always show in the menu bar" (pin).
+configuration file and its import date with Reveal in Finder (saved OpenVPN profiles), session limit and health
+check host with "Test". OpenVPN also offers "Add the routes the server sends" (on by default), "Through the VPN"
+and "Outside the VPN". Enter one address, network or host name per line, up to 100 per list. The outside list uses
+the Mac's ordinary gateway for IPv4 destinations. Host names resolve at connect time. Turning off server routes
+also drops pushed DNS options. Routes already in the imported configuration still apply. Menu bar — icon picker
+(SF Symbols grid ~24 curated), badge letter, menu-bar style (letter / icon / both) with live preview,
+"Always show in the menu bar" (pin).
 
 Errors show in red under their field; Save scrolls to the first one and focuses it. Save of an existing profile
 first runs `vault.applyProtection(from: original, to: edited)`: turning the protection on encrypts without a
@@ -884,6 +888,11 @@ passtunnel completion zsh|bash|fish
 passtunnel version
 passtunnel debug drop ID                     debug builds only: test hook, not in help or completion (see below)
 ```
+
+For OpenVPN, `set ID --vpn-route 10.0.0.0/8 --vpn-route 2001:db8::/32 --bypass-route 203.0.113.10`
+replaces each list whose flag is given. Use `vpn_routes=` or `bypass_routes=` to clear a list.
+`show ID` shows both lists and `set_routes`.
+
 Options for every command, anywhere before `--` (`CLIOptions`, `CLIInvocation.parse`): `--no-input`
 (or `PASSTUNNEL_NO_INPUT=1`) never reads stdin or asks on the terminal — `connect` of a profile with
 `needs`, `secret`, and `rm` without `--yes` fail with `input_required` (`rm` without `--yes` also

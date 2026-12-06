@@ -12,6 +12,7 @@ final class EditorModel: ObservableObject {
     enum Field: Hashable {
         case name, config, host, port, trustedCert, authgroup, gateway, serverCert, gatewayServerCert, sessionLimit, healthHost
         case username, password, totpSecret, template, badge, general
+        case vpnRoutes, bypassRoutes
     }
 
     /// The "Code format" popup: a template preset, a custom template, or the code sent on its own.
@@ -355,6 +356,12 @@ final class EditorModel: ObservableObject {
         return OTPComposer.parts(delivery: draft.otpDelivery, template: draft.otpTemplate)
     }
 
+    /// Keep blank lines in the draft so an error points to the same line the editor shows.
+    static func routeLines(_ text: String) -> [String] {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
+    }
+
     // MARK: validation
 
     /// Inline errors. Format errors show while typing; "required" errors after the first Save attempt.
@@ -366,6 +373,15 @@ final class EditorModel: ObservableObject {
 
         switch p.type {
         case .openvpn:
+            for (field, lines, outside) in [(Field.vpnRoutes, p.vpnRoutes, false), (.bypassRoutes, p.bypassRoutes, true)] {
+                do {
+                    _ = try RouteEntry.parseList(lines, outside: outside, ignoreBlankLines: true)
+                } catch let problem as RouteEntry.ListError {
+                    e[field] = problem.message(outside: outside)
+                } catch {
+                    e[field] = error.localizedDescription
+                }
+            }
             if let configError {
                 e[.config] = configError
             } else if attemptedSave && !hasConfig && configURL == nil {
@@ -440,7 +456,7 @@ final class EditorModel: ObservableObject {
     /// Order used to scroll to the first problem: the cards from the top, then Advanced.
     static let fieldOrder: [Field] = [
         .name, .config, .host, .port, .trustedCert, .authgroup, .gateway, .serverCert, .gatewayServerCert, .username, .password,
-        .totpSecret, .template, .general, .sessionLimit, .healthHost
+        .totpSecret, .template, .general, .vpnRoutes, .bypassRoutes, .sessionLimit, .healthHost
     ]
 
     var firstErrorField: Field? {
@@ -451,7 +467,7 @@ final class EditorModel: ObservableObject {
     /// The field is under Advanced (the secret only when the error is about the text typed there).
     func isAdvanced(_ field: Field) -> Bool {
         switch field {
-        case .sessionLimit, .healthHost, .badge: return true
+        case .sessionLimit, .healthHost, .badge, .vpnRoutes, .bypassRoutes: return true
         case .totpSecret: return totpInputError != nil
         default: return false
         }
@@ -737,6 +753,10 @@ final class EditorModel: ObservableObject {
         guard errors.isEmpty, !isPreview else { return nil }
         var p = normalized
         do {
+            if p.type == .openvpn {
+                p.vpnRoutes = try RouteEntry.parseList(p.vpnRoutes, outside: false, ignoreBlankLines: true).map(\.text)
+                p.bypassRoutes = try RouteEntry.parseList(p.bypassRoutes, outside: true, ignoreBlankLines: true).map(\.text)
+            }
             if isNew {
                 let created = try store.create(name: p.name, type: p.type)
                 p.id = created.id

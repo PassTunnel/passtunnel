@@ -197,6 +197,18 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   *copy* is signature-checked before OpenVPN may use it. OpenVPN's compiled-in default script path
   (which points into a build machine's Homebrew prefix) is never used. If no script is bundled,
   DNS hooks are disabled and `script-security` is set to 1.
+- **Your own routes (OpenVPN).** An OpenVPN profile can list addresses that go through the tunnel
+  and addresses that stay outside it (Settings in the profile editor: Through the VPN, Outside the
+  VPN), and can turn off the routes the server sends. The helper does not trust the app for these:
+  it parses every entry again and refuses the whole request when one is not an IPv4 or IPv6
+  address, a network (prefix 1 or longer) or a plain host name (letters, digits and hyphens, at
+  least one dot, at most 253 characters), when it is a special address (unspecified, loopback,
+  0.0.0.0/8, multicast and above, IPv6 multicast, IPv4-embedded IPv6), when a list holds more than
+  100 entries, or when an IPv6 entry is meant to stay outside the tunnel. Each entry becomes its own
+  `--route` or `--route-ipv6` argument (with gateway `net_gateway` when outside the tunnel), placed
+  after `--config`; turning the server routes off adds `--route-nopull`, which also drops the DNS
+  servers the server sends. Nothing is passed through a shell, so an entry cannot add another
+  option. The imported configuration file is not changed.
 - Tools are started with `posix_spawn` in their own process group, stdin from `/dev/null`, default
   signal handling, no inherited file descriptors and a fixed environment: `PATH=/usr/bin:/bin:/usr/sbin:/sbin`,
   `LC_ALL=C`, and settings that keep the bundled OpenSSL away from the Homebrew paths compiled into

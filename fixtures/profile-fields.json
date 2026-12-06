@@ -1283,6 +1283,54 @@
         "kind": "wrong_profile_type",
         "detail": "acme"
       }
+    },
+    {
+      "type": "openvpn",
+      "key": "set_routes",
+      "value": "off",
+      "canonical_key": "set_routes",
+      "stored": "false"
+    },
+    {
+      "type": "openvpn",
+      "key": "vpn_routes",
+      "value": "10.2.3.4/8,2001:DB8::1/32,10.0.0.0/8",
+      "canonical_key": "vpn_routes",
+      "stored": "10.0.0.0/8,2001:db8::/32"
+    },
+    {
+      "type": "openvpn",
+      "key": "bypass_routes",
+      "value": "203.0.113.0/24, VPN.Example.COM",
+      "canonical_key": "bypass_routes",
+      "stored": "203.0.113.0/24,vpn.example.com"
+    },
+    {
+      "type": "openvpn",
+      "key": "bypass_routes",
+      "value": "2001:db8::/32",
+      "error": {
+        "kind": "invalid_field",
+        "detail": "bypass_routes"
+      }
+    },
+    {
+      "type": "forti",
+      "key": "vpn_routes",
+      "value": "10.0.0.0/8",
+      "error": {
+        "kind": "wrong_profile_type",
+        "detail": "acme"
+      }
+    },
+    {
+      "type": "anyconnect",
+      "key": "bypass_routes",
+      "value": "203.0.113.0/24",
+      "error": {
+        "kind": "wrong_profile_type",
+        "detail": "acme"
+      }
     }
   ]
 }

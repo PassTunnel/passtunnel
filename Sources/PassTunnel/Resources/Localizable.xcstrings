@@ -329,6 +329,46 @@
         }
       }
     },
+    "%@, line %lld: IPv6 bypass routes are not supported" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$lld. satır: VPN dışında IPv6 yönlendirmeleri desteklenmez"
+          }
+        }
+      }
+    },
+    "%@, line %lld: not an address, network or host name" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$lld. satır: Geçerli bir adres, ağ veya ana makine adı değil"
+          }
+        }
+      }
+    },
+    "%@, line %lld: not a routable address" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %lld. satır: yönlendirilebilir bir adres değil"
+          }
+        }
+      }
+    },
+    "%@, line %lld: use at most %lld entries" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$lld. satır: En fazla %3$lld girdi kullanın"
+          }
+        }
+      }
+    },
     "%@: %@ %@, %@ %@, overlap" : {
       "localizations" : {
         "tr" : {
@@ -653,6 +693,16 @@
         }
       }
     },
+    "10.0.0.0/8\nintranet.example.com" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10.0.0.0/8\nintranet.example.com"
+          }
+        }
+      }
+    },
     "10.0.0.5 or host:port" : {
       "localizations" : {
         "tr" : {
@@ -669,6 +719,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "15 dakika"
+          }
+        }
+      }
+    },
+    "203.0.113.10\nwww.example.com" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "203.0.113.10\nwww.example.com"
           }
         }
       }
@@ -803,6 +863,16 @@
         }
       }
     },
+    "Add the routes the server sends" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucunun gönderdiği route'ları ekle"
+          }
+        }
+      }
+    },
     "Check the installation and every profile without connecting, with the last clock measurement. --check-clock also asks the NTP server this computer is set up with how far the clock is off." : {
       "localizations" : {
         "tr" : {
@@ -893,6 +963,16 @@
         }
       }
     },
+    "Host names are looked up when the VPN connects; sites with many addresses may need their networks instead." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana makine adları VPN bağlandığında çözümlenir. Çok sayıda adresi olan siteler için ağlarını girmeniz gerekebilir."
+          }
+        }
+      }
+    },
     "If a VPN to it is connected or connecting, disconnect it first: the command removes the route to that destination whichever router it names." : {
       "localizations" : {
         "tr" : {
@@ -959,6 +1039,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu rotayı tam olarak adlandıran bir komut yok: kaldırmadan önce ip route ile elle denetleyin."
+          }
+        }
+      }
+    },
+    "Off: only the addresses below go through the VPN, and the server’s DNS settings are not used." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kapalıyken yalnızca aşağıdaki adresler VPN üzerinden gider ve sunucunun DNS ayarları kullanılmaz."
+          }
+        }
+      }
+    },
+    "Outside the VPN" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPN dışında kalsın"
           }
         }
       }
@@ -1289,6 +1389,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu Mac’in DNS’i hâlâ bir VPN’in DNS sunucusunu gösteriyor (%2$@ üzerinde %1$@). Bu sunucuya yalnızca o VPN ulaşabildiği için hiçbir ad bulunamıyor. Mac’i yeniden başlatmak bunu eski hâline getirir."
+          }
+        }
+      }
+    },
+    "Through the VPN" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPN üzerinden gitsin"
           }
         }
       }

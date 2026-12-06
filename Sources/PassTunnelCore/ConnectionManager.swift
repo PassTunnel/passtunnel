@@ -1162,7 +1162,8 @@ public final class ConnectionManager: ObservableObject {
                                 OpenVPNStart(
                                     profileID: id, profileDir: store.dir(id).path, username: creds.username,
                                     secret: creds.password == nil ? nil : composed.secret, logPath: store.logURL(id).path,
-                                    configSHA256: destination.configSHA256, queryRemote: progress.lastKnownAddress == nil ? nil : true))
+                                    configSHA256: destination.configSHA256, queryRemote: progress.lastKnownAddress == nil ? nil : true,
+                                    setRoutes: p.setRoutes, vpnRoutes: p.vpnRoutes, bypassRoutes: p.bypassRoutes))
                         case .forti:
                             started = .startForti(
                                 FortiStart(
@@ -1683,12 +1684,12 @@ public final class ConnectionManager: ObservableObject {
 
     /// Refuses to start a profile that takes all traffic while another VPN (not one of ours) already
     /// does: its routes would collide, and OpenVPN's teardown would then delete the other tunnel's.
-    /// Whether the profile redirects is read from its config, else from its last log (pushed option).
+    /// Whether the profile redirects is read from its config, else from its last log if it takes pushed routes.
     private func checkNoOtherFullTunnel(_ p: Profile, running: [String: Int32]) throws {
         guard let config = try? String(contentsOf: store.ovpnURL(p.id), encoding: .utf8) else { return }
         let redirects =
             OVPNAnalyzer.redirectsGateway(config)
-            ?? VPNLog.pushedRedirectGateway(VPNLog.readHead(store.logURL(p.id)))
+            ?? (p.setRoutes && VPNLog.pushedRedirectGateway(VPNLog.readHead(store.logURL(p.id))))
         guard redirects else { return }
         // Cisco AnyConnect sessions: the interface the helper reports from the hook's record.
         let own = Set(running.keys.filter { $0 != p.id }.compactMap { VPNLog.tunnelInterface(VPNLog.readHead(store.logURL($0))) })

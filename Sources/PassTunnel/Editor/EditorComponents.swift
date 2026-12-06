@@ -133,6 +133,34 @@ extension View {
     }
 }
 
+/// The same field chrome for lists, with room to see several lines and a prompt while empty.
+struct EditorMultilineField: View {
+    let title: LocalizedStringKey
+    let prompt: LocalizedStringKey
+    @Binding var text: String
+    let focus: FocusState<EditorModel.Field?>.Binding
+    let field: EditorModel.Field
+
+    var body: some View {
+        TextEditor(text: $text)
+            .focused(focus, equals: field)
+            .scrollContentBackground(.hidden)
+            .frame(height: 66)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(prompt)
+                        .foregroundStyle(Palette.fg2)
+                        .padding(.horizontal, 5)
+                        .padding(.top, 5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .editorField(focused: focus.wrappedValue == field)
+            .accessibilityLabel(Text(title))
+    }
+}
+
 private struct EditorFieldChrome: ViewModifier {
     let focused: Bool
 

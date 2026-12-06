@@ -967,6 +967,19 @@ struct ProfileEditorView: View {
         Array(Set([15, 30, 60, p.totp.period])).sorted()
     }
 
+    private func routeList(
+        _ title: LocalizedStringKey, prompt: LocalizedStringKey, routes: Binding<[String]>, field: Field
+    ) -> some View {
+        let text = Binding(
+            get: { routes.wrappedValue.joined(separator: "\n") },
+            set: { routes.wrappedValue = EditorModel.routeLines($0) })
+        return EditorRow(Text(title)) {
+            EditorMultilineField(title: title, prompt: prompt, text: text, focus: $focus, field: field)
+            EditorInlineError(message: model.error(field))
+        }
+        .id(Self.anchor(field))
+    }
+
     @ViewBuilder private var advancedConnection: some View {
         if p.type == .openvpn && model.canRevealConfig {
             EditorRow(Text("Configuration")) {
@@ -981,6 +994,18 @@ struct ProfileEditorView: View {
                         .buttonStyle(.secondaryCapsule(.compact))
                         .help(Text("Show the copy PassTunnel uses"))
                 }
+            }
+        }
+
+        if p.type == .openvpn {
+            EditorRow(nil) {
+                Toggle("Add the routes the server sends", isOn: $model.draft.setRoutes).toggleStyle(.checkbox)
+                EditorHint("Off: only the addresses below go through the VPN, and the server’s DNS settings are not used.")
+            }
+            routeList("Through the VPN", prompt: "10.0.0.0/8\nintranet.example.com", routes: $model.draft.vpnRoutes, field: .vpnRoutes)
+            routeList("Outside the VPN", prompt: "203.0.113.10\nwww.example.com", routes: $model.draft.bypassRoutes, field: .bypassRoutes)
+            EditorRow(nil) {
+                EditorHint("Host names are looked up when the VPN connects; sites with many addresses may need their networks instead.")
             }
         }
 

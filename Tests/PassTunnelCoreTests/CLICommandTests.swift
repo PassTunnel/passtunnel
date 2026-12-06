@@ -134,6 +134,25 @@ final class CLICommandTests: XCTestCase {
         XCTAssertEqual(try CLICommand.parse(["import", "--", "-odd.ovpn"]), .importFile(path: "-odd.ovpn", name: nil))
     }
 
+    func testOpenVPNRouteOptionsReplaceEachSpecifiedList() throws {
+        let command = try parse(
+            "set acme --vpn-route 10.1.2.3/8 --bypass-route=203.0.113.10 --vpn-route=2001:DB8::/32 set_routes=false --json")
+        guard case .set(let id, let assignments, true) = command else { return XCTFail("expected set") }
+        var p = Profile(id: id, name: "Acme", type: .openvpn)
+        p.vpnRoutes = ["vpn.example.com"]
+        for a in assignments { try ProfileFields.set(&p, key: a.key, value: a.value) }
+        XCTAssertFalse(p.setRoutes)
+        XCTAssertEqual(p.vpnRoutes, ["10.0.0.0/8", "2001:db8::/32"])
+        XCTAssertEqual(p.bypassRoutes, ["203.0.113.10"])
+        XCTAssertEqual(ProfileFields.value(p, key: "vpn_routes"), "10.0.0.0/8,2001:db8::/32")
+        XCTAssertTrue(ProfileFields.keys(for: .openvpn).contains("bypass_routes"))
+        XCTAssertFalse(ProfileFields.keys(for: .forti).contains("bypass_routes"))
+        try ProfileFields.set(&p, key: "bypass_routes", value: "")
+        XCTAssertEqual(p.bypassRoutes, [])
+        assertUsage("set acme --vpn-route")
+        assertUsage("set acme --bypass-route 2001:db8::/32")
+    }
+
     func testMiscCommands() throws {
         XCTAssertEqual(try parse("rm acme"), .remove(id: "acme", yes: false))
         XCTAssertEqual(try parse("rm -y acme"), .remove(id: "acme", yes: true))
