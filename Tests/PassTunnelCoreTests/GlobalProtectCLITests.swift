@@ -362,8 +362,13 @@ final class GlobalProtectCLITests: CoreTestCase {
             "id", "name", "type", "is_default", "pinned", "username", "password_mode", "otp_mode", "require_auth", "protected",
             "auto_reconnect", "connect_at_login"
         ]
+        // OpenVPN adds its route settings (set_routes, vpn_routes, bypass_routes); every other type is unchanged.
         for entry in try XCTUnwrap(list.jsonArray) {
-            XCTAssertEqual(Set(entry.keys), expectedKeys, "\(entry["id"] ?? "")")
+            let expected =
+                (entry["id"] as? String == open.id)
+                ? expectedKeys.union(["set_routes", "vpn_routes", "bypass_routes"])
+                : expectedKeys
+            XCTAssertEqual(Set(entry.keys), expected, "\(entry["id"] ?? "")")
         }
         for id in [forti.id, open.id, corp.id] {
             let status = try await run(.status(id: id, json: true))

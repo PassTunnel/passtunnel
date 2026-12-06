@@ -25,6 +25,7 @@ The `passtunnel` command comes with the Homebrew cask, or from Settings → Gene
 passtunnel connect work           # connect a profile (IDs come from the name: Work -> work)
 passtunnel code work -c           # print the live code and copy it
 passtunnel status --json          # every profile's state as JSON
+passtunnel route 203.0.113.10 --json  # route, interface, and any matching VPN profile
 passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff   # Cisco AnyConnect profile
 passtunnel add Gp --type globalprotect --server vpn.example.com   # Palo Alto GlobalProtect profile
 ```
@@ -33,7 +34,7 @@ Every command with a result takes `--json`; any command takes `--no-input` and `
 
 ## MCP server
 
-`passtunnel mcp` is a stdio MCP server. Tools: `list_profiles`, `get_status`, `get_logs`, `diagnose`, and `connect` / `disconnect` only with `--allow-connect`. It is read-only by default, Touch ID-protected profiles still ask on the Mac, and no tool returns passwords, TOTP secrets, one-time codes or configuration files, and none creates, changes or deletes profiles.
+`passtunnel mcp` is a stdio MCP server. Tools: `list_profiles`, `get_status`, `get_logs`, `route_for`, `diagnose`, and `connect` / `disconnect` only with `--allow-connect`. It is read-only by default, Touch ID-protected profiles still ask on the Mac, and no tool returns passwords, TOTP secrets, one-time codes or configuration files, and none creates, changes or deletes profiles.
 
 - Claude Code: `claude mcp add passtunnel -- passtunnel mcp` (needs the `passtunnel` command on `PATH`)
 - Claude Desktop: the `.mcpb` bundle from the latest release (double-click it)

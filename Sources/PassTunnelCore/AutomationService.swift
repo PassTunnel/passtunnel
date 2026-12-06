@@ -17,6 +17,7 @@ public final class AutomationService {
     /// `diagnose`: the app's VPN tools run with `--version` (`BundledTools`); nil without them.
     private let tools: (AppInfo) async -> [ToolCheck]?
     private let appLauncher: MenuBarAppLauncher
+    private let routeLookup: RouteLookup
 
     /// Most lines `logs` returns, and the longest line it keeps.
     public static let maxLogLines = 500
@@ -26,7 +27,7 @@ public final class AutomationService {
         store: ProfileStore, manager: ConnectionManager, helperInspector: HelperInspecting = SystemHelperInspector(),
         appInfo: AppInfo = .current, network: @escaping () async -> NetworkStatus = { await NetworkPath.current() },
         tools: @escaping (AppInfo) async -> [ToolCheck]? = { await BundledTools.check(app: $0) },
-        appLauncher: MenuBarAppLauncher = .system
+        appLauncher: MenuBarAppLauncher = .system, routeLookup: RouteLookup = RouteLookup()
     ) {
         self.store = store
         self.manager = manager
@@ -35,6 +36,11 @@ public final class AutomationService {
         self.network = network
         self.tools = tools
         self.appLauncher = appLauncher
+        self.routeLookup = routeLookup
+    }
+
+    public func route(for target: String) async throws -> RouteReport {
+        try await routeLookup.lookup(target) { await manager.connectedProfilesForRouteLookup() }
     }
 
     // MARK: profiles and state
@@ -72,6 +78,10 @@ public final class AutomationService {
         case .connecting(let phase): s.state = "connecting"; s.phase = phase
         case let .connected(ip, since):
             s.state = "connected"; s.ip = ip; s.since = since; s.warning = m.warnings[p.id]
+            let routes = OpenVPNRouteSettings(p)
+            s.setRoutes = routes?.setRoutes
+            s.vpnRoutes = routes?.vpnRoutes
+            s.bypassRoutes = routes?.bypassRoutes
             if let since { s.durationSeconds = Self.wholeSeconds(from: since, to: now) }
             if m.statusUnavailable.contains(p.id) { s.statusUnavailable = true }
             let notices = m.notices(p.id)

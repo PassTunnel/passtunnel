@@ -31,6 +31,7 @@ final class CLIRunner {
     /// Tells a running app that profiles changed; nothing in tests.
     private let announceChanges: () -> Void
     private let appLauncher: MenuBarAppLauncher
+    private let routeLookup: RouteLookup
 
     /// `manager`, `macOS`, `helperInspector` and `announceChanges` are for tests: a manager over a fake helper, a macOS
     /// other than the one running, a helper report that asks no installed helper, no signal to the user's running app.
@@ -38,7 +39,7 @@ final class CLIRunner {
         options: CLIOptions = CLIOptions(), macOS: OperatingSystemVersion? = ConnectionManager.currentMacOS,
         manager: ConnectionManager? = nil, helperInspector: HelperInspecting? = nil,
         announceChanges: @escaping () -> Void = ProfileChangeSignal.post,
-        appLauncher: MenuBarAppLauncher = .system
+        appLauncher: MenuBarAppLauncher = .system, routeLookup: RouteLookup = RouteLookup()
     ) {
         self.options = options
         self.macOS = macOS
@@ -46,6 +47,7 @@ final class CLIRunner {
         self.helperInspector = helperInspector
         self.announceChanges = announceChanges
         self.appLauncher = appLauncher
+        self.routeLookup = routeLookup
     }
 
     /// See `init`; nil: the installed helper's own report (`SystemHelperInspector`).
@@ -70,7 +72,8 @@ final class CLIRunner {
     var automation: AutomationService {
         if let automationStorage { return automationStorage }
         let a = AutomationService(
-            store: store, manager: manager, helperInspector: helperInspector ?? SystemHelperInspector(), appLauncher: appLauncher)
+            store: store, manager: manager, helperInspector: helperInspector ?? SystemHelperInspector(),
+            appLauncher: appLauncher, routeLookup: routeLookup)
         automationStorage = a
         return a
     }
@@ -106,7 +109,7 @@ final class CLIRunner {
         case let .status(_, json), let .code(_, _, json), let .list(json, _), let .show(_, json), let .toggle(_, json, _),
             let .set(_, _, json), let .add(_, _, json, _), let .importFile(_, _, json), let .export(_, _, json),
             let .remove(_, _, json), let .secret(_, _, json), let .setDefault(_, json), let .pin(_, json),
-            let .unpin(_, json), let .diagnose(_, json), let .helper(_, json), let .version(json):
+            let .unpin(_, json), let .route(_, json), let .diagnose(_, json), let .helper(_, json), let .version(json):
             return json
         case let .connect(_, _, json, _, _, _), let .disconnect(_, _, json, _, _), let .log(_, _, json, _, _):
             return json
@@ -161,6 +164,7 @@ final class CLIRunner {
         case let .unpin(id, _): return try pin(id, false)
         case let .log(id, follow, _, lines, activity):
             return activity ? try activityLog(id, lines: lines) : try await log(id, follow: follow, lines: lines)
+        case let .route(target, _): return try await route(target)
         case let .diagnose(checkClock, _): return try await diagnose(checkClock: checkClock)
         case let .helper(action, _): return try await helper(action)
         case let .mcp(allowConnect):
@@ -570,9 +574,14 @@ final class CLIRunner {
         let hasConfig = p.type == .openvpn && FileManager.default.fileExists(atPath: store.ovpnURL(id).path)
         let remotes = hasConfig ? (try? String(contentsOf: store.ovpnURL(id), encoding: .utf8)).map { OVPNAnalyzer.analyze($0).remotes } : nil
         if json {
+            var profile = p
+            if let routes = OpenVPNRouteSettings(p) {
+                profile.vpnRoutes = routes.vpnRoutes
+                profile.bypassRoutes = routes.bypassRoutes
+            }
             try printJSON(
                 ShowJSON(
-                    profile: p, isDefault: store.defaultID == id, passwordSaved: Secrets.has(id, .password),
+                    profile: profile, isDefault: store.defaultID == id, passwordSaved: Secrets.has(id, .password),
                     totpSaved: Secrets.has(id, .totp), passwordEncrypted: Secrets.isProtected(id, .password),
                     totpEncrypted: Secrets.isProtected(id, .totp),
                     configFile: hasConfig ? store.ovpnURL(id).path : nil,
@@ -1266,6 +1275,31 @@ final class CLIRunner {
             : String(localized: "Helper: missing from the app bundle")
         guard let rawStatus else { return base }
         return base + " " + String(localized: "(macOS status \(rawStatus))")
+    }
+
+    // MARK: route
+
+    private func route(_ target: String) async throws -> Int32 {
+        let report = try await automation.route(for: target)
+        if json {
+            try printJSON(report)
+        } else if let error = report.resolveError {
+            switch error {
+            case .timeout: CLITerminal.err(String(localized: "Name resolution timed out."))
+            case .failed: CLITerminal.err(String(localized: "Could not resolve the host name."))
+            }
+        } else {
+            for address in report.addresses {
+                guard let interface = address.interface else {
+                    CLITerminal.out(String(localized: "\(address.address) → no route"))
+                    continue
+                }
+                let via = address.profileName ?? (address.via == .tunnel ? String(localized: "tunnel") : String(localized: "outside the VPN"))
+                let path = address.gateway.map { String(localized: "\(interface), via \($0)") } ?? interface
+                CLITerminal.out(String(localized: "\(address.address) → \(via) (\(path))"))
+            }
+        }
+        return Exit.ok
     }
 
     // MARK: diagnose

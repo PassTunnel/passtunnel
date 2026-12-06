@@ -3199,6 +3199,40 @@ public final class ConnectionManager: ObservableObject {
             format: code ? (p.otpDelivery == .separate ? "separate" : p.otpTemplate) : nil)
     }
 
+    /// Observes the helper's current sessions without running the normal poll, which can enforce session limits.
+    func connectedProfilesForRouteLookup() async -> [RouteLookup.ConnectedProfile] {
+        let profiles = store.list()
+        guard !profiles.isEmpty, let reply = try? await helper.perform(.status, timeout: min(timing.helperTimeout, 4)),
+            reply.ok, let running = reply.running
+        else { return [] }
+
+        return profiles.compactMap { profile in
+            guard let pid = running[profile.id] else { return nil }
+            let interface: String?
+            switch profile.type {
+            case .anyconnect, .globalprotect:
+                guard let tunnel = reply.tunnels?[profile.id], tunnel.isUp else { return nil }
+                interface = tunnel.interface
+            case .openvpn, .forti:
+                let url = store.logURL(profile.id)
+                let log = VPNLog.read(url)
+                if profile.type == .openvpn {
+                    let state = sharedState(profile.id, pid: pid)
+                    guard state.map({ Self.map($0).isConnected }) ?? VPNLog.openVPNIsUp(log) else { return nil }
+                } else {
+                    guard fortiIsConnected(profile, log: log) else { return nil }
+                }
+                interface =
+                    VPNLog.tunnelInterface(log, latest: true)
+                    ?? VPNLog.tunnelInterface(VPNLog.read(url, maxBytes: HelperCore.maxLogBytes), latest: true)
+            case .code:
+                return nil
+            }
+            let bypass = profile.type == .openvpn ? OpenVPNRouteSettings.entries(profile.bypassRoutes, outside: true) : []
+            return RouteLookup.ConnectedProfile(id: profile.id, name: profile.name, interface: interface, bypassEntries: bypass)
+        }
+    }
+
     // MARK: tunnel traffic
 
     /// The bytes a connected profile's tunnel has sent and received; nil unless it is connected and its interface

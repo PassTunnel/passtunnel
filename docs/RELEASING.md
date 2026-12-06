@@ -399,8 +399,8 @@ the build).
   version built; `server.type` `binary`; `server.entry_point` is an executable file in the bundle and
   `server.mcp_config` runs it (`command`, `args`), passing the setting as
   `PASSTUNNEL_MCP_ALLOW_CONNECT`; `compatibility.platforms` contains `darwin`; `tools` are named and
-  unique; `user_config.allow_connect` is a boolean that defaults to `false`; every
-  `${user_config.…}` names a setting; the icon is a PNG.
+  unique (including the read-only `route_for`); `user_config.allow_connect` is a boolean that
+  defaults to `false`; every `${user_config.…}` names a setting; the icon is a PNG.
 - **Bundle checks:** `unzip -Z1` lists exactly the three files in order, the launcher is
   `-rwxr-xr-x` in the zip, the extracted files equal the staged ones, `unzip -p … manifest.json`
   reads back as the same JSON, and `unzip -t` passes.

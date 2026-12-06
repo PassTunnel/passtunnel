@@ -1124,8 +1124,8 @@ command yourself, limited further by the read-only default.**
   socket; only the process that started it can talk to it. It adds no privilege: any program
   running as you can already run `passtunnel`.
 - **Read-only by default.** Without `--allow-connect` the tools are `list_profiles`, `get_status`,
-  `get_logs` and `diagnose`. `connect` and `disconnect` are listed and callable only when the
-  server was started with `passtunnel mcp --allow-connect`. No tool creates, changes or deletes a
+  `get_logs`, `route_for` and `diagnose`. `route_for` reads the kernel route and can resolve host
+  names. `connect` and `disconnect` are listed and callable only when the server was started with `passtunnel mcp --allow-connect`. No tool creates, changes or deletes a
   profile or a secret, in any mode. The server never starts a VPN on its own: a profile that dropped
   shows as disconnected, and the server neither records the drop nor reconnects; that is left to the
   app when it runs.

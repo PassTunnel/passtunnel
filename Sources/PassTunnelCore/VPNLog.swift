@@ -8,12 +8,16 @@ public enum VPNLog {
 
     /// The log text, or "" when it does not exist. Only the last `maxReadBytes` are read.
     public static func read(_ url: URL) -> String {
+        read(url, maxBytes: maxReadBytes)
+    }
+
+    static func read(_ url: URL, maxBytes: Int) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        let start = size > UInt64(maxReadBytes) ? size - UInt64(maxReadBytes) : 0
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
         try? handle.seek(toOffset: start)
-        let data = (try? handle.readToEnd()) ?? Data()
+        let data = (try? handle.read(upToCount: maxBytes)) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -59,7 +63,13 @@ public enum VPNLog {
     /// openfortivpn "Interface ppp0 is UP". (Cisco AnyConnect's comes from the helper's `status`,
     /// `TunnelStatus.interface`: its log is not trusted for it.)
     public static func tunnelInterface(_ text: String) -> String? {
-        for line in text.split(whereSeparator: \.isNewline) {
+        tunnelInterface(text, latest: false)
+    }
+
+    static func tunnelInterface(_ text: String, latest: Bool) -> String? {
+        let lines = text.split(whereSeparator: \.isNewline)
+        for index in lines.indices {
+            let line = lines[latest ? lines.count - 1 - index : index]
             for (marker, prefix) in [("Opened utun device ", "utun"), ("Interface ", "ppp")] {
                 guard let r = line.range(of: marker) else { continue }
                 let name = line[r.upperBound...].prefix { $0.isLetter || $0.isNumber }

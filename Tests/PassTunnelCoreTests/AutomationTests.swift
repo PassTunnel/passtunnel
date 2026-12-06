@@ -1,4 +1,5 @@
 import PassTunnelShared
+import PassTunnelVPNConfig
 import XCTest
 
 @testable import PassTunnelCore
@@ -249,13 +250,15 @@ final class MCPServerTests: XCTestCase {
 
     func makeServer(
         allowConnect: Bool = false, authenticator: UserAuthenticator? = nil,
-        clock: ConnectionClock? = nil
+        clock: ConnectionClock? = nil, routeLookup: RouteLookup = RouteLookup(), manager: ConnectionManager? = nil
     ) -> MCPServer {
-        let manager = ConnectionManager(
-            store: store, helper: helper, clock: clock ?? self.clock,
-            healthProbe: { _ in (false, 0) }, preferences: { Preferences() },
-            routes: { [] }, authenticator: authenticator ?? self.authenticator
-        ).withoutTheMachinesRoutes()
+        let manager =
+            manager
+            ?? ConnectionManager(
+                store: store, helper: helper, clock: clock ?? self.clock,
+                healthProbe: { _ in (false, 0) }, preferences: { Preferences() },
+                routes: { [] }, authenticator: authenticator ?? self.authenticator
+            ).withoutTheMachinesRoutes()
         manager.serverClock = serverClock
         manager.systemVersion = macOS
         let launcher = MenuBarAppLauncher(
@@ -265,7 +268,7 @@ final class MCPServerTests: XCTestCase {
             store: store, manager: manager, helperInspector: inspector,
             appInfo: AppInfo(version: "9.9.9", build: "99", appPath: "/Applications/PassTunnel.app"),
             network: { NetworkStatus(online: true, interface: .wifi) }, tools: { _ in Self.toolChecks },
-            appLauncher: launcher)
+            appLauncher: launcher, routeLookup: routeLookup)
         return MCPServer(
             service: automation, allowConnect: allowConnect, serverVersion: "9.9.9",
             send: { [weak self] in self?.sent.append($0) }, log: { [weak self] in self?.logs.append($0) })
@@ -430,6 +433,7 @@ final class MCPServerTests: XCTestCase {
 
         let base =
             "(OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect). Profiles are identified by their id (from list_profiles). "
+            + "Use route_for to inspect how traffic reaches a destination. "
             + "The tools never return passwords, TOTP secrets, one-time codes, keys or configuration files, and they cannot create, change or delete profiles."
         let globalProtect =
             "A connected Palo Alto GlobalProtect profile can have notices (hip_report_not_sent: the gateway asked for a host information report, which PassTunnel does not send, so access may be limited); tell the user. A Palo Alto GlobalProtect sign-in that needs single sign-on fails with sso_required."
@@ -599,17 +603,34 @@ final class MCPServerTests: XCTestCase {
                 let input = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
                 XCTAssertEqual(input["type"] as? String, "object")
                 XCTAssertEqual(input["additionalProperties"] as? Bool, false)
-                XCTAssertEqual((tool["outputSchema"] as? [String: Any])?["type"] as? String, "object")
+                let output = try XCTUnwrap(tool["outputSchema"] as? [String: Any])
+                XCTAssertEqual(output["type"] as? String, "object")
                 XCTAssertFalse((tool["description"] as? String ?? "").isEmpty)
+                if tool["name"] as? String == "route_for" {
+                    XCTAssertEqual(tool["title"] as? String, "Check how an address is routed")
+                    XCTAssertEqual(input["required"] as? [String], ["target"])
+                    let target = (input["properties"] as? [String: [String: Any]])?["target"]
+                    XCTAssertEqual(target?["maxLength"] as? Int, 253)
+                    let annotations = try XCTUnwrap(tool["annotations"] as? [String: Any])
+                    XCTAssertEqual(annotations["readOnlyHint"] as? Bool, true)
+                    XCTAssertEqual(annotations["openWorldHint"] as? Bool, true)
+                    XCTAssertEqual(annotations["destructiveHint"] as? Bool, false)
+                    let addressList = (output["properties"] as? [String: [String: Any]])?["addresses"]
+                    let address = try XCTUnwrap(addressList?["items"] as? [String: Any])
+                    XCTAssertEqual(address["required"] as? [String], ["address", "via"])
+                    let fields = try XCTUnwrap(address["properties"] as? [String: [String: Any]])
+                    XCTAssertEqual(fields["via"]?["enum"] as? [String], ["tunnel", "outside", "none"])
+                    XCTAssertEqual(fields["bypass_profile_id"]?["type"] as? String, "string")
+                }
             }
             return tools.compactMap { $0["name"] as? String }
         }
         let readOnly = try await names(makeServer())
-        XCTAssertEqual(readOnly, ["list_profiles", "get_status", "get_logs", "diagnose"])
+        XCTAssertEqual(readOnly, ["list_profiles", "get_status", "get_logs", "route_for", "diagnose"])
         let all = try await names(makeServer(allowConnect: true))
-        XCTAssertEqual(all, ["list_profiles", "get_status", "get_logs", "diagnose", "connect", "disconnect"])
+        XCTAssertEqual(all, ["list_profiles", "get_status", "get_logs", "route_for", "diagnose", "connect", "disconnect"])
 
-        try makeOpenVPN()
+        try store.save(Profile(id: "acme", name: "Acme", type: .openvpn))
         let server = makeServer()
         let refused = try await self.reply(server, request(2, "tools/call", ["name": "connect", "arguments": ["profile_id": "acme"]]))
         XCTAssertEqual((refused["error"] as? [String: Any])?["code"] as? Int, -32602, "not listed, not callable")
@@ -618,16 +639,62 @@ final class MCPServerTests: XCTestCase {
 
     // MARK: tools
 
+    func testRouteForWorksReadOnlyWithStructuredJSON() async throws {
+        var profile = Profile(id: "acme", name: "Acme", type: .openvpn)
+        profile.requireAuth = .always
+        try store.save(profile)
+        let lookup = RouteLookup(
+            resolve: { _ in [] },
+            readRoute: { _ in .init(network: IPNetwork("0.0.0.0/0")!, interface: "en0", gateway: "192.168.1.1") })
+        let server = makeServer(routeLookup: lookup)
+        let result = try await callTool(server, "route_for", ["target": "203.0.113.10"])
+        let structured = try XCTUnwrap(result["structuredContent"] as? [String: Any])
+        let expected: [String: Any] = [
+            "target": "203.0.113.10",
+            "addresses": [
+                [
+                    "address": "203.0.113.10", "via": "outside", "interface": "en0", "gateway": "192.168.1.1",
+                    "route": ["destination": "0.0.0.0", "prefix_length": 0]
+                ]
+            ]
+        ]
+        XCTAssertEqual(structured as NSDictionary, expected as NSDictionary)
+        let text = try XCTUnwrap((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary, expected as NSDictionary)
+        XCTAssertEqual(helper.requests, [.status])
+        XCTAssertTrue(helper.running.isEmpty)
+        XCTAssertEqual(try store.get(profile.id), profile)
+
+        for args in [[:], ["target": true], ["target": "203.0.113.10;"], ["target": "203.0.113.10", "extra": true]] as [[String: Any]] {
+            let error = try await toolError(server, "route_for", args)
+            XCTAssertEqual(error, "invalid_argument")
+        }
+        XCTAssertEqual(helper.requests, [.status])
+    }
+
     func testListProfilesAndStatus() async throws {
-        let p = try makeOpenVPN()
-        var forti = try store.create(name: "Lab", type: .forti)
+        final class RunningOpenVPN: HelperClienting {
+            func perform(_ request: HelperRequest, timeout: TimeInterval?) async throws -> HelperResponse {
+                XCTAssertEqual(request, .status)
+                return .success(running: ["acme": 1234])
+            }
+        }
+
+        var p = Profile(id: "acme", name: "Acme", type: .openvpn)
+        p.setRoutes = false
+        p.vpnRoutes = ["10.1.2.3/8", "Intranet.Example.COM"]
+        p.bypassRoutes = ["203.0.113.10/24"]
+        try store.save(p)
+        var forti = Profile(id: "lab", name: "Lab", type: .forti)
         forti.host = "vpn.example.com"
         forti.autoReconnect = true
         forti.connectAtLogin = true
         try store.save(forti)
         try store.setDefault(p.id)
-        helper.simulateExternalStart(p.id, profileDir: store.dir(p.id).path, since: t0)
-        let server = makeServer()
+        let management = StubQuerier(.success(ManagementState(name: "CONNECTED", localIP: "10.8.0.6", since: t0)), shares: false)
+        let manager = ConnectionManager(store: store, helper: RunningOpenVPN(), management: management, clock: clock)
+            .withoutTheMachinesRoutes()
+        let server = makeServer(manager: manager)
 
         let list = try await callTool(server, "list_profiles")
         let profiles = try XCTUnwrap((list["structuredContent"] as? [String: Any])?["profiles"] as? [[String: Any]])
@@ -640,6 +707,10 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(profiles[0]["connect_at_login"] as? Bool, false)
         XCTAssertEqual(profiles[1]["connect_at_login"] as? Bool, true)
         XCTAssertEqual(profiles[1]["state"] as? String, "disconnected")
+        XCTAssertEqual(profiles[0]["set_routes"] as? Bool, false)
+        XCTAssertEqual(profiles[0]["vpn_routes"] as? [String], ["10.0.0.0/8", "intranet.example.com"])
+        XCTAssertEqual(profiles[0]["bypass_routes"] as? [String], ["203.0.113.0/24"])
+        for key in ["set_routes", "vpn_routes", "bypass_routes"] { XCTAssertNil(profiles[1][key]) }
         // The text content is the same object.
         let text = try XCTUnwrap(((list["content"] as? [[String: Any]])?.first)?["text"] as? String)
         let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
@@ -648,6 +719,9 @@ final class MCPServerTests: XCTestCase {
         let status = try await structured(server, "get_status", ["profile_id": "acme"])
         let only = try XCTUnwrap((status["profiles"] as? [[String: Any]])?.first)
         XCTAssertEqual(only["state"] as? String, "connected")
+        XCTAssertEqual(only["set_routes"] as? Bool, false)
+        XCTAssertEqual(only["vpn_routes"] as? [String], ["10.0.0.0/8", "intranet.example.com"])
+        XCTAssertEqual(only["bypass_routes"] as? [String], ["203.0.113.0/24"])
         XCTAssertEqual(only["ip"] as? String, "10.8.0.6")
         XCTAssertNotNil(only["since"] as? String)
         XCTAssertNotNil(only["duration_seconds"] as? Int)
@@ -951,7 +1025,8 @@ final class MCPServerTests: XCTestCase {
             ["openvpn", "forti", "anyconnect", "globalprotect", "code"])
         // Nothing in the texts offers a way to read a secret or to change a profile.
         for text in descriptions.values { XCTAssertFalse(text.lowercased().contains("password value"), text) }
-        XCTAssertEqual(tools.map { $0["name"] as? String }, ["list_profiles", "get_status", "get_logs", "diagnose", "connect", "disconnect"])
+        XCTAssertEqual(
+            tools.map { $0["name"] as? String }, ["list_profiles", "get_status", "get_logs", "route_for", "diagnose", "connect", "disconnect"])
     }
 
     /// Each read tool says when to use one of the others instead, and what a field means is in the
@@ -964,7 +1039,7 @@ final class MCPServerTests: XCTestCase {
         for tool in tools { descriptions[tool["name"] as? String ?? ""] = tool["description"] as? String }
         let siblings = [
             "list_profiles": ["get_status", "diagnose"], "get_status": ["get_logs", "diagnose"],
-            "get_logs": ["get_status", "diagnose"], "diagnose": ["get_status", "get_logs"], "connect": ["get_logs"]
+            "get_logs": ["get_status", "diagnose"], "route_for": ["get_status"], "diagnose": ["get_status", "get_logs"], "connect": ["get_logs"]
         ]
         for (tool, others) in siblings {
             let text = try XCTUnwrap(descriptions[tool])
@@ -1781,7 +1856,10 @@ final class MCPServerTests: XCTestCase {
     func testNoSecretInAnyOutputAndOnlyProtocolMessages() async throws {
         let p = try makeOpenVPN(otp: .totp)
         try Data("Peer Connection Initiated\npassword: \(password)\n".utf8).write(to: store.logURL(p.id))
-        let server = makeServer(allowConnect: true)
+        let lookup = RouteLookup(
+            resolve: { _ in [] },
+            readRoute: { .init(network: IPNetwork.host($0), interface: "en0") })
+        let server = makeServer(allowConnect: true, routeLookup: lookup)
         await exchange(
             server,
             [
@@ -1791,7 +1869,7 @@ final class MCPServerTests: XCTestCase {
         await exchange(server, request(1, "tools/list"))
         for (name, args) in [
             ("list_profiles", [:]), ("get_status", [:]), ("get_status", ["profile_id": "acme"]),
-            ("get_logs", ["profile_id": "acme", "lines": 500]), ("diagnose", [:]),
+            ("get_logs", ["profile_id": "acme", "lines": 500]), ("route_for", ["target": "203.0.113.10"]), ("diagnose", [:]),
             ("connect", ["profile_id": "acme"]), ("get_status", [:]),
             ("get_logs", ["profile_id": "acme", "source": "activity"]),
             ("disconnect", ["profile_id": "acme"])
