@@ -1,6 +1,7 @@
 import Foundation
 import PassTunnelKit
 import PassTunnelShared
+import PassTunnelVPNConfig
 
 #if canImport(CryptoKit)
 import CryptoKit
@@ -176,6 +177,30 @@ public struct ErrorEnvelope: Codable, Equatable {
 
 // MARK: - Result objects
 
+/// The normalized route settings presented by automation for an OpenVPN profile.
+public struct OpenVPNRouteSettings {
+    public let setRoutes: Bool
+    public let vpnRoutes: [String]
+    public let bypassRoutes: [String]
+
+    public init?(_ profile: Profile) {
+        guard profile.type == .openvpn else { return nil }
+        setRoutes = profile.setRoutes
+        vpnRoutes = Self.entries(profile.vpnRoutes, outside: false).map(\.text)
+        bypassRoutes = Self.entries(profile.bypassRoutes, outside: true).map(\.text)
+    }
+
+    static func entries(_ lines: [String], outside: Bool) -> [RouteEntry] {
+        var seen = Set<RouteEntry>()
+        return lines.compactMap { line in
+            guard let entry = RouteEntry.parse(line), !(outside && entry.network?.family == .ipv6),
+                seen.insert(entry).inserted
+            else { return nil }
+            return entry
+        }
+    }
+}
+
 /// One profile in `list --json` and the `list_profiles` tool.
 public struct ProfileSummary: Codable, Equatable {
     public var id: String
@@ -192,6 +217,9 @@ public struct ProfileSummary: Codable, Equatable {
     public var autoReconnect: Bool
     /// Connected when the app opens at login (if it can connect without asking).
     public var connectAtLogin: Bool
+    public var setRoutes: Bool?
+    public var vpnRoutes: [String]?
+    public var bypassRoutes: [String]?
     /// disconnected / connecting / connected; only when the caller asked the helper (MCP).
     public var state: String?
     /// true for a profile of a VPN type this version does not know (`type` is then the stored value): it needs
@@ -234,6 +262,10 @@ public struct ProfileSummary: Codable, Equatable {
         self.protected = Self.isProtected(p)
         autoReconnect = p.autoReconnect
         connectAtLogin = p.connectAtLogin
+        let routes = OpenVPNRouteSettings(p)
+        setRoutes = routes?.setRoutes
+        vpnRoutes = routes?.vpnRoutes
+        bypassRoutes = routes?.bypassRoutes
         self.state = state.map(ProfileStatus.stateName)
         self.connectRefusal = connectRefusal.map(ErrorReport.init)
     }
@@ -261,6 +293,9 @@ public struct ProfileStatus: Codable, Equatable {
     public var autoReconnect: Bool
     /// reachable / unreachable, from the health check of the process that asked (empty in a fresh CLI).
     public var health: String?
+    public var setRoutes: Bool?
+    public var vpnRoutes: [String]?
+    public var bypassRoutes: [String]?
     /// Why the last attempt failed (this process only).
     public var error: String?
     /// The same, typed: kind, the server's reply, whether the sign-in and a code were sent.

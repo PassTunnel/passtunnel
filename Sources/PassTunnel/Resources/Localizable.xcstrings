@@ -12376,6 +12376,116 @@
           }
         }
       }
+    },
+    "route target" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "rota hedefi"
+          }
+        }
+      }
+    },
+    "Target must be an address, network or host name (at most 253 characters)." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hedef bir adres, ağ veya ana makine adı olmalıdır (en fazla 253 karakter)."
+          }
+        }
+      }
+    },
+    "Could not run the system route tool." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem rota aracı çalıştırılamadı."
+          }
+        }
+      }
+    },
+    "Name resolution timed out." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ad çözümleme zaman aşımına uğradı."
+          }
+        }
+      }
+    },
+    "Could not resolve the host name." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana makine adı çözümlenemedi."
+          }
+        }
+      }
+    },
+    "%@ → no route" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ → rota yok"
+          }
+        }
+      }
+    },
+    "tunnel" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tünel"
+          }
+        }
+      }
+    },
+    "outside the VPN" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPN dışında"
+          }
+        }
+      }
+    },
+    "%@, via %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@ üzerinden"
+          }
+        }
+      }
+    },
+    "%@ → %@ (%@)" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@ (%3$@)"
+          }
+        }
+      }
+    },
+    "Check which interface and VPN profile carry traffic to an address, network or host name." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir adrese, ağa veya ana makine adına giden trafiğin hangi arayüzden ve VPN profilinden geçtiğini gösterir."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -36,6 +36,7 @@ public enum CLICommand: Equatable {
     case code(id: String?, copy: Bool, json: Bool)
     case list(json: Bool, quiet: Bool)  // quiet: ids only (used by shell completion)
     case show(id: String, json: Bool)
+    case route(target: String, json: Bool)
     case set(id: String, assignments: [Assignment], json: Bool = false)
     // server: Cisco AnyConnect's address (`--server https://vpn.example.com[:port][/group]`), saved as host, port and usergroup;
     // Palo Alto GlobalProtect's (`--server https://vpn.example.com[:port]`, no path), saved as host and port (usergroup empty)
@@ -80,7 +81,7 @@ public enum CLICommand: Equatable {
     public static let commandNames: [String] = {
         var names = [
             "status", "connect", "disconnect", "toggle", "code", "list", "show", "set", "add", "import", "export",
-            "rm", "secret", "default", "pin", "unpin", "log", "diagnose", "helper", "mcp", "completion", "version",
+            "rm", "secret", "default", "pin", "unpin", "log", "route", "diagnose", "helper", "mcp", "completion", "version",
             "help"
         ]
         #if os(Linux)
@@ -376,6 +377,11 @@ public enum CLICommand: Equatable {
             if follow && json { throw CLIUsageError(String(localized: "--follow cannot be combined with --json."), command: name) }
             if follow && activity { throw CLIUsageError(String(localized: "--follow cannot be combined with --activity."), command: name) }
             return .log(id: id, follow: follow, json: json, lines: lines, activity: activity)
+        case "route":
+            let json = a.flag("--json")
+            let target = try a.positional(String(localized: "route target"))
+            try a.finish()
+            return .route(target: target, json: json)
         case "diagnose":
             let json = a.flag("--json")
             let checkClock = a.flag("--check-clock")

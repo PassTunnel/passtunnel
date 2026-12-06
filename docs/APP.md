@@ -880,6 +880,7 @@ passtunnel secret ID password|totp           reads from TTY (no echo) or stdin; 
 passtunnel secret-store [STORE]              Linux only: the secret store in use; STORE sets it (below)
 passtunnel default ID / pin ID / unpin ID
 passtunnel log ID [-f] [-n N] [--activity]   --activity: the activity log, worded (no code digits)
+passtunnel route TARGET [--json]             route, interface and VPN profile for an address, network or host name
 passtunnel diagnose [--check-clock]          installation, helper, VPN tools, each profile's problems, last clock
                                              measurement and last known server address; --check-clock also asks the time server
 passtunnel helper status|install|uninstall
@@ -1031,12 +1032,14 @@ requests it has, then exits 0.
 
 Tools (`MCPTools`): `list_profiles`, `get_status` (`profile_id`?), `get_logs` (`profile_id`,
 `lines` 1–500, default 50, `source` `raw` (default) or `activity`: `AutomationService.activity`, the
-worded lines plus `events`, without code digits), `diagnose` (`check_clock`, default false: also ask the
-time server, `AutomationService.diagnose(checkClock:)`); with `--allow-connect` also `connect` (`profile_id`, `wait`
+worded lines plus `events`, without code digits), `route_for` (`target`, read-only kernel route
+lookup), `diagnose` (`check_clock`, default false: also ask the time server,
+`AutomationService.diagnose(checkClock:)`); with `--allow-connect` also `connect` (`profile_id`, `wait`
 default true, `timeout_seconds` 1–600, default 60) and `disconnect` (`profile_id`, `wait`,
 `timeout_seconds`). Each has an `inputSchema` (closed objects) and, from 2025-06-18, an
 `outputSchema` and `structuredContent`; the text content is the same JSON. Results are the
-automation objects of `--json`. `connect` mirrors the CLI: refresh, already connected → status,
+automation objects of `--json`. `route_for` is available without `--allow-connect` or Touch ID.
+`connect` mirrors the CLI: refresh, already connected → status,
 already connecting → wait for it, `needs` → `input_required`, `checkCanStart`, `vault.unlock` (Touch
 ID on the Mac), then `AutomationService.connect`; `wait: false` returns once the attempt shows as
 connecting and lets it finish in the server. A failed `connect` is an error result whose error object

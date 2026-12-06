@@ -671,6 +671,25 @@ returns the activity log's last events without code digits (`ActivityEvent.witho
 server, user name and reply passed through `LogRedactor`, each also worded with its local time. `PromptlessAuthenticator` wraps the Secure Enclave
 authenticator for `--no-auth-prompt`.
 
+`route TARGET --json` and the read-only MCP tool `route_for` share `RouteLookup`. It validates
+one `RouteEntry`, resolves the target host with `getaddrinfo` (up to three seconds and eight unique
+addresses), and queries the kernel for those destinations in parallel. On macOS it uses
+`/sbin/route -n get`; on Linux it uses iproute2's `ip route get` and `fibmatch` for the selected next
+hop and prefix. Each address has a two-second command budget shared by its queries, plus up to two
+seconds to stop a timed-out process. A helper status snapshot runs alongside the kernel queries
+with a timeout of at most four seconds. OpenConnect tunnel records, the latest interface markers in
+the current VPN logs, and shared state identify connected profiles without running a connection poll.
+
+For outside IPv4 routes, a separate three-second deadline starts when bypass name resolution begins.
+Up to eight distinct bypass names are resolved concurrently, and timed-out names yield no match.
+The worst-case wait budget is about ten seconds (three for the target, four for kernel queries and
+helper status in parallel, then three for bypass names). A process-wide pool limits this feature to
+eight outstanding resolver calls. A timed-out lookup can return while `getaddrinfo` is still running,
+and the worker releases its slot when the call returns. When all slots are occupied, new target
+resolutions immediately return `resolve_timeout` and bypass names are skipped. Numeric route
+queries and other MCP tools can still run. The report includes the matching bypass entry and profile
+ID for outside routes and uses `via: "none"` for individual addresses with no usable route.
+
 ```
 passtunnel … --json ──▶ CLIRunner (PassTunnelCLI) ─┐
                                                     ├─▶ AutomationService ─▶ ConnectionManager, ProfileStore,

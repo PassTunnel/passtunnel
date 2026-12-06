@@ -117,6 +117,7 @@ enum CLIHelp {
         ("pin", "passtunnel pin ID [--json]"),
         ("unpin", "passtunnel unpin ID [--json]"),
         ("log", "passtunnel log ID [-f|--follow] [-n N] [--activity] [--json]"),
+        ("route", "passtunnel route TARGET [--json]"),
         ("diagnose", "passtunnel diagnose [--check-clock] [--json]"),
         ("helper", "passtunnel helper status|install|uninstall [--json]"),
         ("mcp", "passtunnel mcp [--allow-connect]"),
@@ -173,6 +174,7 @@ enum CLIHelp {
                 localized:
                     "Print the VPN log of a profile; -f keeps following it, -n prints only the last N lines. --activity prints what PassTunnel did instead: connecting, codes, sign-in, drops."
             )
+        case "route": return String(localized: "Check which interface and VPN profile carry traffic to an address, network or host name.")
         #if os(Linux)
         case "diagnose":
             return String(

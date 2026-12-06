@@ -69,7 +69,7 @@ enum CLICompletions {
             helper) _values 'action' status install uninstall ;;
             diagnose) _arguments '--check-clock[also ask the time server]' '--json' ;;
             \(zshSecretStore)mcp) _arguments '--allow-connect[also offer connect and disconnect]' '--no-auth-prompt' ;;
-            list|version) _arguments '--json' ;;
+            list|route|version) _arguments '--json' ;;
             completion) _values 'shell' zsh bash fish ;;
             help) _describe 'command' commands ;;
           esac
@@ -110,6 +110,7 @@ enum CLICompletions {
             helper) COMPREPLY=($(compgen -W "status install uninstall --json" -- "$cur")) ;;
             diagnose) COMPREPLY=($(compgen -W "--check-clock --json" -- "$cur")) ;;
             \(bashSecretStore)mcp) COMPREPLY=($(compgen -W "--allow-connect --no-auth-prompt" -- "$cur")) ;;
+            route) COMPREPLY=($(compgen -W "--json" -- "$cur")) ;;
             list|version) COMPREPLY=($(compgen -W "--json --quiet" -- "$cur")) ;;
             completion) COMPREPLY=($(compgen -W "zsh bash fish" -- "$cur")) ;;
             help) COMPREPLY=($(compgen -W "\(commands)" -- "$cur")) ;;
@@ -137,7 +138,7 @@ enum CLICompletions {
             "complete -c passtunnel -n '__fish_seen_subcommand_from help' -a '\(commands)'"
         ]
         let commonJSONCommands =
-            "status connect disconnect toggle code list show set add import export rm secret default pin unpin log diagnose helper version"
+            "status connect disconnect toggle code list show set add import export rm secret default pin unpin log route diagnose helper version"
         #if os(Linux)
         lines.insert(
             "complete -c passtunnel -n '__fish_seen_subcommand_from secret-store' -a '\(storeNames)'",

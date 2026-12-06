@@ -44,7 +44,7 @@ enum MCPWording {
     #endif
 }
 
-/// The tools of `passtunnel mcp`. Read-only by default (`list_profiles`, `get_status`, `get_logs`,
+/// The tools of `passtunnel mcp`. Read-only by default (`list_profiles`, `get_status`, `get_logs`, `route_for`,
 /// `diagnose`); `connect` and `disconnect` exist only with `--allow-connect`. There is deliberately
 /// no tool that returns a code or a secret, and none that creates, changes or deletes a profile.
 /// Arguments are checked strictly: unknown keys, wrong types and profile ids that are not valid ids
@@ -79,7 +79,8 @@ final class MCPTools {
         var input: [String: Any]
         var output: [String: Any]
         var readOnly: Bool
-        var destructive = false
+        var destructive: Bool?
+        var openWorld = false
     }
 
     /// In a fixed order, so clients can cache the list.
@@ -95,9 +96,9 @@ final class MCPTools {
         available.map { tool in
             var d: [String: Any] = ["name": tool.name, "description": tool.description, "inputSchema": tool.input]
             if version >= "2025-03-26" {
-                var a: [String: Any] = ["title": tool.title, "readOnlyHint": tool.readOnly, "openWorldHint": !tool.readOnly]
+                var a: [String: Any] = ["title": tool.title, "readOnlyHint": tool.readOnly, "openWorldHint": tool.openWorld || !tool.readOnly]
+                a["destructiveHint"] = tool.destructive
                 if !tool.readOnly {
-                    a["destructiveHint"] = tool.destructive
                     a["idempotentHint"] = true
                 }
                 d["annotations"] = a
@@ -139,6 +140,14 @@ final class MCPTools {
                 required: ["profile_id"]),
             output: Schema.logReport, readOnly: true),
         Tool(
+            name: "route_for", title: "Check how an address is routed",
+            description:
+                "Read-only. Shows the kernel route, interface and gateway for an address, network or host name, including whether each address uses a tunnel, goes outside the VPN or has no route. For an outside route, includes any matching bypass entry and its connected OpenVPN profile. Host names may trigger DNS queries. Use get_status for the state of a profile.",
+            input: Schema.object(
+                ["target": ["type": "string", "maxLength": RouteLookup.maxTargetLength, "description": "An address, network or host name."]],
+                required: ["target"]),
+            output: Schema.routeReport, readOnly: true, destructive: false, openWorld: true),
+        Tool(
             name: "diagnose", title: "Diagnose PassTunnel",
             description:
                 "Checks the PassTunnel installation and every profile without connecting: app version and location, helper installed/enabled/outdated, whether \(MCPWording.theMachine) is online and over what kind of network (from the system's own view, nothing is contacted), and per profile whether the configuration, server and saved credentials are in place (never their values) and the last clock measurement (a FortiGate gateway's time, taken after it rejected a sign-in)\(MCPWording.diagnoseTools). Start here when something does not work; use get_status for whether a profile is connected now and why its last connect failed, and get_logs for the VPN tool's output. A clock off by \(ClockOffset.warnSeconds) s or more can make one-time codes fail.",
@@ -165,7 +174,7 @@ final class MCPTools {
                         MCPWording.timeout)
                 ],
                 required: ["profile_id"]),
-            output: Schema.profileStatus, readOnly: false),
+            output: Schema.profileStatus, readOnly: false, destructive: false),
         Tool(
             name: "disconnect", title: "Disconnect a VPN profile",
             description:
@@ -227,6 +236,10 @@ final class MCPTools {
             let source = try args.choice("source", Schema.logSources) ?? "raw"
             try args.finish()
             return source == "activity" ? try service.activity(id, lines: lines) : try service.logs(id, lines: lines)
+        case "route_for":
+            let target = try args.routeTarget()
+            try args.finish()
+            return try await service.route(for: target)
         case "diagnose":
             let checkClock = try args.boolean("check_clock") ?? false
             try args.finish()
@@ -327,6 +340,13 @@ final class MCPTools {
             return id
         }
 
+        func routeTarget() throws -> String {
+            guard let target = values.removeValue(forKey: "target")?.stringValue else {
+                throw AutomationError(.invalidArgument, "target must be a string.")
+            }
+            return target
+        }
+
         func boolean(_ key: String) throws -> Bool? {
             guard let raw = values.removeValue(forKey: key) else { return nil }
             guard case .bool(let value) = raw else {
@@ -414,7 +434,10 @@ enum Schema {
             "id": string, "name": string, "type": vpnType, "is_default": bool, "pinned": bool, "username": string,
             "password_mode": oneOf(PasswordMode.allCases.map(\.rawValue)), "otp_mode": oneOf(OTPMode.allCases.map(\.rawValue)),
             "require_auth": oneOf(AuthRequirement.allCases.map(\.rawValue)), "protected": bool, "auto_reconnect": bool,
-            "connect_at_login": bool, "state": state, "needs_newer_version": bool, "connect_refusal": connectRefusal
+            "connect_at_login": bool, "state": state, "needs_newer_version": bool, "connect_refusal": connectRefusal,
+            "set_routes": described(bool, "OpenVPN only. Whether to accept routes pushed by the server."),
+            "vpn_routes": described(array(string), "OpenVPN only. Normalized entries routed through the VPN."),
+            "bypass_routes": described(array(string), "OpenVPN only. Normalized entries routed outside the VPN.")
         ],
         required: [
             "id", "name", "type", "is_default", "pinned", "username", "password_mode", "otp_mode", "require_auth",
@@ -505,7 +528,10 @@ enum Schema {
             "next_try_at": described(dateTime, "While the app tries again to reach a server that did not answer: when the next try is scheduled."),
             "tries": described(int, "While the app tries again to reach a server that did not answer: how many tries found it unreachable."),
             "connect_refusal": connectRefusal,
-            "notices": described(array(notice), "While connected: what the user should know about the connection.")
+            "notices": described(array(notice), "While connected: what the user should know about the connection."),
+            "set_routes": described(bool, "Connected OpenVPN only. Whether to accept routes pushed by the server."),
+            "vpn_routes": described(array(string), "Connected OpenVPN only. Normalized entries routed through the VPN."),
+            "bypass_routes": described(array(string), "Connected OpenVPN only. Normalized entries routed outside the VPN.")
         ], required: ["id", "name", "type", "state", "is_default", "protected", "auto_reconnect"])
 
     static let helper = result(
@@ -516,6 +542,24 @@ enum Schema {
         ], required: ["state", "responding", "expected_protocol_version"])
 
     static let statusReport = result(["helper": helper, "profiles": array(profileStatus)], required: ["helper", "profiles"])
+
+    static let routeReport = result(
+        [
+            "target": string,
+            "addresses": array(
+                result(
+                    [
+                        "address": string, "via": described(oneOf(["tunnel", "outside", "none"]), "Use none when the address has no route."),
+                        "interface": described(string, "Present when a route exists."), "gateway": string,
+                        "route": described(
+                            result(["destination": string, "prefix_length": int], required: ["destination", "prefix_length"]),
+                            "Present when a route exists."),
+                        "profile_id": string, "profile_name": string,
+                        "bypass_entry": described(string, "Matching configured bypass entry when via is outside."),
+                        "bypass_profile_id": described(string, "Connected OpenVPN profile containing the matching bypass entry.")
+                    ], required: ["address", "via"])),
+            "resolve_error": described(oneOf(["resolve_timeout", "resolve_failed"]), "Why the host name yielded no addresses.")
+        ], required: ["target", "addresses"])
 
     static let dateTime: [String: Any] = ["type": "string", "format": "date-time"]
     /// `get_logs` sources: the VPN tool's output, PassTunnel's activity log.
