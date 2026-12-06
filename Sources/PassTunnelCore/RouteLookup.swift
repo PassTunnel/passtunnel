@@ -33,11 +33,28 @@ public struct RouteReport: Encodable {
     public var resolveError: ResolveError?
 }
 
+final class ResolverSlots: Sendable {
+    static let shared = ResolverSlots(capacity: 8)
+
+    private let semaphore: DispatchSemaphore
+
+    init(capacity: Int) {
+        semaphore = DispatchSemaphore(value: capacity)
+    }
+
+    func tryAcquire() -> Bool {
+        semaphore.wait(timeout: .now()) == .success
+    }
+
+    func release() {
+        semaphore.signal()
+    }
+}
+
 public struct RouteLookup: Sendable {
     static let maxTargetLength = 253
     static let maxAddresses = 8
     private static let maxBypassNames = 8
-    private static let resolverSlots = DispatchSemaphore(value: 8)
 
     struct ConnectedProfile {
         var id: String
@@ -55,6 +72,7 @@ public struct RouteLookup: Sendable {
     private let resolve: @Sendable (String) -> [IPAddress]
     private let readRoute: @Sendable (IPAddress) throws -> Match?
     private let resolveTimeout: TimeInterval
+    private let resolverSlots: ResolverSlots
 
     public init() {
         self.init(
@@ -65,11 +83,13 @@ public struct RouteLookup: Sendable {
     init(
         resolve: @escaping @Sendable (String) -> [IPAddress],
         readRoute: @escaping @Sendable (IPAddress) throws -> Match?,
-        resolveTimeout: TimeInterval = 3
+        resolveTimeout: TimeInterval = 3,
+        resolverSlots: ResolverSlots = .shared
     ) {
         self.resolve = resolve
         self.readRoute = readRoute
         self.resolveTimeout = min(resolveTimeout, 3)
+        self.resolverSlots = resolverSlots
     }
 
     static func entry(_ target: String) throws -> RouteEntry {
@@ -173,7 +193,7 @@ public struct RouteLookup: Sendable {
     /// Reject immediately if all slots are still occupied by earlier calls.
     private func resolve(_ name: String, until deadline: DispatchTime) async -> [IPAddress]? {
         await withCheckedContinuation { continuation in
-            guard DispatchTime.now() < deadline, Self.resolverSlots.wait(timeout: .now()) == .success else {
+            guard DispatchTime.now() < deadline, resolverSlots.tryAcquire() else {
                 continuation.resume(returning: nil)
                 return
             }
@@ -181,7 +201,7 @@ public struct RouteLookup: Sendable {
             DispatchQueue.global().asyncAfter(deadline: deadline) { once.resume(nil) }
             DispatchQueue.global().async {
                 let addresses = DispatchTime.now() < deadline ? resolve(name) : nil
-                Self.resolverSlots.signal()
+                resolverSlots.release()
                 once.resume(DispatchTime.now() < deadline ? addresses : nil)
             }
         }

@@ -16,7 +16,8 @@ final class RouteLookupTests: CoreTestCase {
             readRoute: { address in
                 XCTAssertEqual(address.description, "10.0.0.0")
                 return .init(network: IPNetwork("10.0.0.0/8")!, interface: "en0")
-            })
+            },
+            resolverSlots: ResolverSlots(capacity: 1))
         let report = try await lookup.lookup("10.1.2.3/8") { [] }
         XCTAssertEqual(report.target, "10.1.2.3/8")
         XCTAssertEqual(report.addresses.map(\.address), ["10.0.0.0"])
@@ -37,26 +38,34 @@ final class RouteLookupTests: CoreTestCase {
     }
 
     func testResolutionTimeoutAndFailure() async throws {
-        let blocked = DispatchSemaphore(value: 0)
-        defer { blocked.signal() }
+        let releaseWorker = DispatchSemaphore(value: 0)
+        let workerFinished = expectation(description: "The timed-out resolver exits after release")
         let timeout = RouteLookup(
             resolve: { _ in
-                blocked.wait(); return [IPAddress("203.0.113.10")!]
+                defer { workerFinished.fulfill() }
+                releaseWorker.wait()
+                return [IPAddress("203.0.113.10")!]
             },
             readRoute: { _ in
                 XCTFail("A timed-out address must not be routed"); return nil
             },
-            resolveTimeout: 0.02)
-        let timedOut = try await timeout.lookup("vpn.example.com") {
-            XCTFail("No addresses to classify"); return []
+            resolverSlots: ResolverSlots(capacity: 1))
+        let timedOut: RouteReport
+        do {
+            defer { releaseWorker.signal() }
+            timedOut = try await timeout.lookup("vpn.example.com") {
+                XCTFail("No addresses to classify"); return []
+            }
         }
+        await fulfillment(of: [workerFinished], timeout: 10)
         XCTAssertEqual(timedOut.resolveError, .timeout)
         XCTAssertTrue(timedOut.addresses.isEmpty)
         let failed = RouteLookup(
             resolve: { _ in [] },
             readRoute: { _ in
                 XCTFail("A failed address must not be routed"); return nil
-            })
+            },
+            resolverSlots: ResolverSlots(capacity: 1))
         let failure = try await failed.lookup("vpn.example.com") { [] }
         XCTAssertEqual(failure.resolveError, .failed)
         XCTAssertTrue(failure.addresses.isEmpty)
@@ -70,7 +79,8 @@ final class RouteLookupTests: CoreTestCase {
                 XCTAssertEqual(name, "vpn.example.com")
                 return values.compactMap(IPAddress.init)
             },
-            readRoute: { .init(network: IPNetwork.host($0), interface: "en0") })
+            readRoute: { .init(network: IPNetwork.host($0), interface: "en0") },
+            resolverSlots: ResolverSlots(capacity: 1))
         let report = try await lookup.lookup("VPN.Example.COM") { [] }
         XCTAssertNil(report.resolveError)
         XCTAssertEqual(report.addresses.map(\.address), Array(unique.prefix(8)))
@@ -78,38 +88,40 @@ final class RouteLookupTests: CoreTestCase {
     }
 
     func testSaturatedResolverRefusesAndRecovers() async throws {
-        let workersStarted = DispatchGroup()
+        let workersStarted = expectation(description: "Both resolver workers hold slots")
+        workersStarted.expectedFulfillmentCount = 2
+        let workersFinished = expectation(description: "Both held resolvers exit after release")
+        workersFinished.expectedFulfillmentCount = 2
         let releaseWorkers = DispatchSemaphore(value: 0)
-        for _ in 1...8 { workersStarted.enter() }
         let lookup = RouteLookup(
             resolve: { name in
                 if name.hasPrefix("held") {
-                    workersStarted.leave()
-                    _ = releaseWorkers.wait(timeout: .now() + 3)
+                    defer { workersFinished.fulfill() }
+                    workersStarted.fulfill()
+                    releaseWorkers.wait()
+                } else if name == "refused.example.com" {
+                    XCTFail("A saturated lookup must return without calling the resolver")
                 }
                 return [IPAddress("203.0.113.10")!]
             },
             readRoute: { .init(network: IPNetwork.host($0), interface: "en0") },
-            resolveTimeout: 0.25)
-        let held = Task {
-            try await withThrowingTaskGroup(of: RouteReport.self) { group in
-                for index in 1...8 {
-                    group.addTask { try await lookup.lookup("held\(index).example.com") { [] } }
-                }
-                for try await report in group { XCTAssertEqual(report.resolveError, .timeout) }
+            resolverSlots: ResolverSlots(capacity: 2))
+        do {
+            defer {
+                releaseWorkers.signal()
+                releaseWorkers.signal()
             }
+            async let first = lookup.lookup("held1.example.com") { [] }
+            async let second = lookup.lookup("held2.example.com") { [] }
+            await fulfillment(of: [workersStarted], timeout: 10)
+            let refused = try await lookup.lookup("refused.example.com") { [] }
+            XCTAssertEqual(refused.resolveError, .timeout)
+            XCTAssertTrue(refused.addresses.isEmpty)
+            let held = try await [first, second]
+            for report in held { XCTAssertEqual(report.resolveError, .timeout) }
         }
-        let started = await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                continuation.resume(returning: workersStarted.wait(timeout: .now() + 1) == .success)
-            }
-        }
-        XCTAssertTrue(started)
-        let refused = try await lookup.lookup("next.example.com") { [] }
-        XCTAssertEqual(refused.resolveError, .timeout)
-        try await held.value
-        for _ in 1...8 { releaseWorkers.signal() }
-        let recoveryDeadline = DispatchTime.now() + 1
+        await fulfillment(of: [workersFinished], timeout: 10)
+        let recoveryDeadline = DispatchTime.now() + 5
         while DispatchTime.now() < recoveryDeadline {
             let report = try await lookup.lookup("next.example.com") { [] }
             if report.addresses.first?.address == "203.0.113.10" { return }
@@ -123,7 +135,8 @@ final class RouteLookupTests: CoreTestCase {
             resolve: { _ in ["203.0.113.10", "2001:db8::1"].compactMap(IPAddress.init) },
             readRoute: { address in
                 address.family == .ipv4 ? .init(network: IPNetwork.host(address), interface: "en0") : nil
-            })
+            },
+            resolverSlots: ResolverSlots(capacity: 1))
         let report = try await lookup.lookup("vpn.example.com") { [] }
         XCTAssertEqual(report.addresses.map(\.address), ["203.0.113.10", "2001:db8::1"])
         XCTAssertEqual(report.addresses.map(\.via), [.outside, .none])
@@ -145,7 +158,8 @@ final class RouteLookupTests: CoreTestCase {
             readRoute: { address in
                 let interface = address.description == "10.1.2.3" ? "utun4" : (address.family == .ipv4 ? "en0" : "utun9")
                 return .init(network: IPNetwork.host(address), interface: interface)
-            })
+            },
+            resolverSlots: ResolverSlots(capacity: 8))
         let report = try await lookup.lookup("vpn.example.com") {
             [
                 .init(
@@ -167,23 +181,24 @@ final class RouteLookupTests: CoreTestCase {
     }
 
     func testBypassNamesHaveASeparateConcurrentDeadlineAndLimit() async throws {
-        let started = DispatchGroup()
-        started.enter()
-        started.enter()
-        let blocked = DispatchSemaphore(value: 0)
-        defer { blocked.signal() }
+        let slowStarted = DispatchSemaphore(value: 0)
+        let releaseSlow = DispatchSemaphore(value: 0)
+        let workersFinished = expectation(description: "Both bypass resolvers exit")
+        workersFinished.expectedFulfillmentCount = 2
+        let resolveTimeout: TimeInterval = 3
         let values = ["203.0.113.10", "203.0.113.20", "203.0.113.30"].compactMap(IPAddress.init)
         let lookup = RouteLookup(
             resolve: { name in
                 switch name {
                 case "target.example.com": return values
                 case "slow.example.com":
-                    started.leave()
-                    blocked.wait()
+                    defer { workersFinished.fulfill() }
+                    slowStarted.signal()
+                    releaseSlow.wait()
                     return [values[1]]
                 case "match.example.com":
-                    started.leave()
-                    guard started.wait(timeout: .now() + 0.5) == .success else {
+                    defer { workersFinished.fulfill() }
+                    guard slowStarted.wait(timeout: .now() + 10) == .success else {
                         XCTFail("Bypass lookups did not run concurrently")
                         return []
                     }
@@ -195,14 +210,21 @@ final class RouteLookupTests: CoreTestCase {
                 }
             },
             readRoute: { .init(network: IPNetwork.host($0), interface: "en0") },
-            resolveTimeout: 0.5)
-        let report = try await lookup.lookup("target.example.com") {
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            let names =
-                ["slow.example.com", "match.example.com", "match.example.com"]
-                + (1...6).map { "bypass\($0).example.com" } + ["skipped.example.com"]
-            return [.init(id: "acme", name: "Acme", interface: "utun4", bypassEntries: names.compactMap(RouteEntry.parse))]
+            resolveTimeout: resolveTimeout,
+            resolverSlots: ResolverSlots(capacity: 8))
+        let report: RouteReport
+        do {
+            defer { releaseSlow.signal() }
+            report = try await lookup.lookup("target.example.com") {
+                // Let the target's deadline pass before bypass resolution begins.
+                try? await Task.sleep(for: .seconds(resolveTimeout))
+                let names =
+                    ["slow.example.com", "match.example.com", "match.example.com"]
+                    + (1...6).map { "bypass\($0).example.com" } + ["skipped.example.com"]
+                return [.init(id: "acme", name: "Acme", interface: "utun4", bypassEntries: names.compactMap(RouteEntry.parse))]
+            }
         }
+        await fulfillment(of: [workersFinished], timeout: 10)
         XCTAssertEqual(report.addresses.map(\.bypassEntry), ["match.example.com", nil, nil])
         XCTAssertEqual(report.addresses.map(\.bypassProfileID), ["acme", nil, nil])
     }
@@ -234,7 +256,8 @@ final class RouteLookupTests: CoreTestCase {
             readRoute: { address in
                 let interface = address.description == "10.1.2.3" ? "utun6" : (address.family == .ipv4 ? "en0" : "utun5")
                 return .init(network: IPNetwork.host(address), interface: interface)
-            })
+            },
+            resolverSlots: ResolverSlots(capacity: 1))
         let service = AutomationService(store: store, manager: manager, routeLookup: lookup)
         let report = try await service.route(for: "intranet.example.com")
         XCTAssertEqual(report.addresses.map(\.profileID), ["acme", nil, "lab"])
@@ -323,7 +346,8 @@ final class RouteLookupTests: CoreTestCase {
             resolve: { _ in [] },
             readRoute: { address in
                 address.family == .ipv4 ? .init(network: IPNetwork("0.0.0.0/0")!, interface: "en0", gateway: "192.168.1.1") : nil
-            })
+            },
+            resolverSlots: ResolverSlots(capacity: 1))
         let runner = CLIRunner(manager: manager, announceChanges: { XCTFail("No profile changes") }, routeLookup: lookup)
         let (code, result) = try await runJSON(["route", "203.0.113.10", "--json"], with: runner)
         XCTAssertEqual(code, AutomationExit.ok)
