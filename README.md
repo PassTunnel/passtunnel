@@ -125,6 +125,8 @@ code layout is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Requires **macOS 13 Ventura or later** on a Mac with **Apple silicon**. Cisco AnyConnect and Palo Alto GlobalProtect profiles
 need **macOS 15.4 or later**; on an older macOS the rest of the app works as usual.
 
+**Windows:** not available yet. A Windows version is in development and coming soon.
+
 ### Download
 
 [Download the disk image](https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg),
@@ -573,6 +575,13 @@ share the `.ovpn` itself.
 ## FAQ
 
 <details>
+<summary><b>Does PassTunnel work on Windows?</b></summary>
+
+Not yet. A Windows version is in development and coming soon. Today PassTunnel runs on macOS 13 or
+later on Apple silicon.
+</details>
+
+<details>
 <summary><b>Why does PassTunnel need a privileged helper?</b></summary>
 
 Creating a tunnel interface and changing routes and DNS requires root. Instead of asking for your
@@ -803,6 +812,8 @@ VPN, Cisco AnyConnect ve Palo Alto GlobalProtect bağlantılarını tek tıkla a
 ile oturum açılır, tarayıcıyla (SAML) oturum açma desteklenmez; GlobalProtect sizin için nasıl çalıştığını [bildirirseniz](https://github.com/PassTunnel/passtunnel/issues/new?template=globalprotect_report.md) sevinirim). TOTP anahtarınız Anahtar Zinciri'nde (Keychain) durur; PassTunnel
 bağlanırken o anki tek kullanımlık kodu ve parolanızı sizin yerinize gönderir. Telefondan kod bakıp
 yazmanız gerekmez.
+
+**Windows:** henüz yok. Windows sürümü geliştiriliyor, yakında çıkacak.
 
 Kodun nasıl gönderileceğini profil başına seçebilirsiniz: parolanın sonuna veya başına eklenmiş,
 `parola:kod` gibi ayraçlı, kendi şablonunuzla ya da ayrı bir alan olarak. Ana pencere bir

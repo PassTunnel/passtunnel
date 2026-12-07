@@ -2,6 +2,8 @@
 
 > PassTunnel is a free, open-source (MIT) macOS app for OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect, for Apple silicon Macs with macOS 13 or later (Cisco AnyConnect and GlobalProtect need macOS 15.4 or later). It keeps the TOTP secret in the macOS Keychain, computes the current one-time code and sends it with the password when you connect. It includes the `passtunnel` command-line tool and a built-in MCP server (`passtunnel mcp`). The repository also has an agent skill for Claude Code, Codex, Cursor and Gemini CLI.
 
+Windows: not available yet. A Windows version is in development and coming soon.
+
 - Codes are sent in the format the server expects: appended or prepended to the password, `password:code`, `password,code`, a custom template with the placeholders `{password}` and `{otp}`, or separately (OpenVPN static challenge, FortiGate OTP field, Cisco AnyConnect's and GlobalProtect's second password field). With 5 seconds or less left in the code window, PassTunnel waits for a fresh code (a setting, on by default); a code already sent is never sent again.
 - Signed `openvpn`, `openfortivpn` and `openconnect` are bundled; nothing else to install. A small privileged helper, approved once in System Settings, only accepts the signed app and only runs those tools, with sanitized OpenVPN configurations.
 - Cisco AnyConnect signs in with a user name, password and one-time code. Not supported: sign-in through a web browser (SAML / single sign-on), host scan (Cisco Secure Desktop, HIP, TNCC), client certificates and RSA SecurID. A server's certificate is trusted through the system, or by pinning its key (Fetch Fingerprint, Trust This Server).
