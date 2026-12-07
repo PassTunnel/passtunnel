@@ -2328,7 +2328,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu sunucu tek oturum açma (SAML) ile giriş yapıyor; PassTunnel bunu desteklemiyor."
+            "value" : "Bu sunucu çoklu oturum açma (SAML) ile giriş yapıyor; PassTunnel bunu desteklemiyor."
           }
         }
       }
@@ -2348,7 +2348,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sunucu tek oturum açma istiyor"
+            "value" : "Sunucu çoklu oturum açma istiyor"
           }
         }
       }
@@ -7599,7 +7599,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kod eklendi. Doğrulama uygulamanızdakiyle karşılaştırın, sonra Kaydet’e tıklayın."
+            "value" : "Kod eklendi. Doğrulayıcı uygulamanızdakiyle karşılaştırın, sonra Kaydet’e tıklayın."
           }
         }
       }
@@ -8209,7 +8209,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geçerli kod: %@ (doğrulama uygulamanızdakiyle karşılaştırın)"
+            "value" : "Geçerli kod: %@ (doğrulayıcı uygulamanızdakiyle karşılaştırın)"
           }
         }
       }
@@ -9009,7 +9009,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doğrulama uygulamanızdaki kodla eşleşmeli. Gizli anahtar, kaydettiğinizde Anahtar Zinciri’ne kaydedilir."
+            "value" : "Doğrulayıcı uygulamanızdaki kodla eşleşmeli. Gizli anahtar, kaydettiğinizde Anahtar Zinciri’ne kaydedilir."
           }
         }
       }
@@ -11381,7 +11381,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu, birden çok hesap içeren bir doğrulama uygulaması dışa aktarma kodu. Tek bir hesabı dışa aktarın ya da kodu kurarken VPN sağlayıcınızın gösterdiği QR kodunu kullanın."
+            "value" : "Bu, birden çok hesap içeren bir doğrulayıcı uygulama dışa aktarma kodu. Tek bir hesabı dışa aktarın ya da kodu kurarken VPN sağlayıcınızın gösterdiği QR kodunu kullanın."
           }
         }
       }
