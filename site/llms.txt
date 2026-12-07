@@ -2,6 +2,8 @@
 
 > PassTunnel is a free, open-source (MIT) macOS app for OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect, for Apple silicon Macs with macOS 13 or later (Cisco AnyConnect and GlobalProtect need macOS 15.4 or later). It keeps the TOTP secret in the macOS Keychain, computes the current one-time code and sends it with the password when you connect. It includes the `passtunnel` command-line tool and a built-in MCP server (`passtunnel mcp`). The repository also has an agent skill for Claude Code, Codex, Cursor and Gemini CLI.
 
+Windows: not available yet. A Windows version is in development and coming soon.
+
 - Codes are sent in the format the server expects: appended or prepended to the password, `password:code`, `password,code`, a custom template with the placeholders `{password}` and `{otp}`, or separately (OpenVPN static challenge, FortiGate OTP field, Cisco AnyConnect's and GlobalProtect's second password field). With 5 seconds or less left in the code window, PassTunnel waits for a fresh code (a setting, on by default); a code already sent is never sent again.
 - Signed `openvpn`, `openfortivpn` and `openconnect` are bundled; nothing else to install. A small privileged helper, approved once in System Settings, only accepts the signed app and only runs those tools, with sanitized OpenVPN configurations.
 - Cisco AnyConnect signs in with a user name, password and one-time code. Not supported: sign-in through a web browser (SAML / single sign-on), host scan (Cisco Secure Desktop, HIP, TNCC), client certificates and RSA SecurID. A server's certificate is trusted through the system, or by pinning its key (Fetch Fingerprint, Trust This Server).
@@ -25,6 +27,7 @@ The `passtunnel` command comes with the Homebrew cask, or from Settings → Gene
 passtunnel connect work           # connect a profile (IDs come from the name: Work -> work)
 passtunnel code work -c           # print the live code and copy it
 passtunnel status --json          # every profile's state as JSON
+passtunnel route 203.0.113.10 --json  # route, interface, and any matching VPN profile
 passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff   # Cisco AnyConnect profile
 passtunnel add Gp --type globalprotect --server vpn.example.com   # Palo Alto GlobalProtect profile
 ```
@@ -33,7 +36,7 @@ Every command with a result takes `--json`; any command takes `--no-input` and `
 
 ## MCP server
 
-`passtunnel mcp` is a stdio MCP server. Tools: `list_profiles`, `get_status`, `get_logs`, `diagnose`, and `connect` / `disconnect` only with `--allow-connect`. It is read-only by default, Touch ID-protected profiles still ask on the Mac, and no tool returns passwords, TOTP secrets, one-time codes or configuration files, and none creates, changes or deletes profiles.
+`passtunnel mcp` is a stdio MCP server. Tools: `list_profiles`, `get_status`, `get_logs`, `route_for`, `diagnose`, and `connect` / `disconnect` only with `--allow-connect`. It is read-only by default, Touch ID-protected profiles still ask on the Mac, and no tool returns passwords, TOTP secrets, one-time codes or configuration files, and none creates, changes or deletes profiles.
 
 - Claude Code: `claude mcp add passtunnel -- passtunnel mcp` (needs the `passtunnel` command on `PATH`)
 - Claude Desktop: the `.mcpb` bundle from the latest release (double-click it)

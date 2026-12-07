@@ -27,6 +27,7 @@ public struct HelperCore {
         case invalidLogPath(String)
         case invalidText(String)
         case invalidCredential(String)
+        case invalidOpenVPNRoute(RouteEntry.ListError, outside: Bool)
         case socketPathTooLong(String)
         case notASocket(String)
         case configChanged
@@ -58,6 +59,7 @@ public struct HelperCore {
             case .invalidLogPath(let p): return "The log file must be a .log file directly inside the profile directory: \(p)"
             case .invalidText(let p): return "File is not valid UTF-8 text: \(p)"
             case .invalidCredential(let f): return "Invalid \(f): it must be a single line."
+            case .invalidOpenVPNRoute(let error, let outside): return error.message(outside: outside)
             case .socketPathTooLong(let p): return "The management socket path is too long (use a shorter profile ID): \(p)"
             case .notASocket(let p): return "Refusing to replace \(p): it is not a socket."
             case .configChanged:
@@ -347,6 +349,18 @@ public struct HelperCore {
         try Self.checkCredential(username, field: "username", maxBytes: 512)
         try Self.checkCredential(secret, field: "password", maxBytes: 4096)
 
+        func routeArguments(_ lines: [String], outside: Bool) throws -> [String] {
+            do {
+                return try RouteEntry.parseList(lines, outside: outside).flatMap { $0.openVPNArguments(outside: outside) }
+            } catch let error as RouteEntry.ListError {
+                throw Failure.invalidOpenVPNRoute(error, outside: outside)
+            }
+        }
+        // The request came from an unprivileged process. Validate it before preparing files or launching OpenVPN.
+        var routes = s.setRoutes ? [] : ["--route-nopull"]
+        routes += try routeArguments(s.vpnRoutes, outside: false)
+        routes += try routeArguments(s.bypassRoutes, outside: true)
+
         let dir = try openProfileDir(s.profileDir, profileID: s.profileID, uid: uid)
         let logName = try logFileName(s.logPath, in: dir)
         let data = try dir.readFile(Self.configFileName, maxBytes: Self.maxConfigBytes)
@@ -385,12 +399,13 @@ public struct HelperCore {
             // Best effort: without the route hook the session runs as it would, and records nothing.
             let routeUp = dnsPath.flatMap { _ in try? writeRouteHook(in: runDir) }
             #endif
-            let args = Self.openVPNArguments(
-                configPath: configPath, mgmtSocket: socketPath, clientUser: clientUser,
-                authFile: authPath, dnsUpdown: hookPath,
-                verbosity: Self.openVPNVerbosity(sanitized),
-                tlsVersionMin: OVPNSanitizer.tlsVersionFloor(of: sanitized),
-                hasDNSUpdown: openVPNHasDNSUpdown, queryRemote: s.queryRemote == true, routeUp: routeUp)
+            let args =
+                Self.openVPNArguments(
+                    configPath: configPath, mgmtSocket: socketPath, clientUser: clientUser,
+                    authFile: authPath, dnsUpdown: hookPath,
+                    verbosity: Self.openVPNVerbosity(sanitized),
+                    tlsVersionMin: OVPNSanitizer.tlsVersionFloor(of: sanitized),
+                    hasDNSUpdown: openVPNHasDNSUpdown, queryRemote: s.queryRemote == true, routeUp: routeUp) + routes
             let logFD = try dir.createLogFile(logName)
             var plan = LaunchPlan(
                 profileID: s.profileID, ownerUID: uid, tool: .openvpn, arguments: args,

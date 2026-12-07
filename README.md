@@ -125,6 +125,8 @@ code layout is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Requires **macOS 13 Ventura or later** on a Mac with **Apple silicon**. Cisco AnyConnect and Palo Alto GlobalProtect profiles
 need **macOS 15.4 or later**; on an older macOS the rest of the app works as usual.
 
+**Windows:** not available yet. A Windows version is in development and coming soon.
+
 ### Download
 
 [Download the disk image](https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg),
@@ -409,6 +411,7 @@ passtunnel code github -c
 passtunnel log work -f
 passtunnel log work --activity                # what PassTunnel did: connecting, codes, sign-in, drops
 passtunnel helper status
+passtunnel route 203.0.113.10 --json           # the route, interface, and any matching VPN profile
 passtunnel diagnose --check-clock             # what would stop a connect; is the clock off?
 passtunnel completion zsh > ~/.zfunc/_passtunnel
 ```
@@ -442,8 +445,9 @@ connection and tell you what is wrong.
 
 | Tool | What it does |
 |---|---|
-| `list_profiles` | Profiles with type, state, whether connecting asks for Touch ID, auto-reconnect, connect at login |
+| `list_profiles` | Profiles with type, state, whether connecting asks for Touch ID, auto-reconnect, connect at login, and OpenVPN route settings |
 | `get_status` | State, tunnel IP, since when, last error and why (sign-in rejected, server unreachable or not found, …; whether the sign-in was sent); whether the helper is installed and current |
+| `route_for` | Read-only route, interface and gateway for an address, network or host name, with any matching connected profile or configured bypass entry |
 | `get_logs` | The last lines (up to 500) of a profile's VPN log, with anything that looks like a credential redacted; with `source: "activity"`, what PassTunnel did instead (connecting, code waits, sign-in accepted or rejected, drops), without passwords or code digits |
 | `diagnose` | App version and location, helper state, whether each bundled VPN tool starts on this macOS version (run with `--version`), whether the Mac is online and over what network (the system's own view, nothing is contacted), and per profile whether config, server and saved credentials are in place and the last clock measurement; routes to a VPN server or a network left behind through a router of another network and, on the Mac, a VPN's DNS left on a network service; with `check_clock`, also asks Apple's time server how far the clock is off |
 | `connect`, `disconnect` | Only with `--allow-connect` |
@@ -569,6 +573,13 @@ certificates and keys, so the file is written with `0600` permissions; share it 
 share the `.ovpn` itself.
 
 ## FAQ
+
+<details>
+<summary><b>Does PassTunnel work on Windows?</b></summary>
+
+Not yet. A Windows version is in development and coming soon. Today PassTunnel runs on macOS 13 or
+later on Apple silicon.
+</details>
 
 <details>
 <summary><b>Why does PassTunnel need a privileged helper?</b></summary>
@@ -801,6 +812,8 @@ VPN, Cisco AnyConnect ve Palo Alto GlobalProtect bağlantılarını tek tıkla a
 ile oturum açılır, tarayıcıyla (SAML) oturum açma desteklenmez; GlobalProtect sizin için nasıl çalıştığını [bildirirseniz](https://github.com/PassTunnel/passtunnel/issues/new?template=globalprotect_report.md) sevinirim). TOTP anahtarınız Anahtar Zinciri'nde (Keychain) durur; PassTunnel
 bağlanırken o anki tek kullanımlık kodu ve parolanızı sizin yerinize gönderir. Telefondan kod bakıp
 yazmanız gerekmez.
+
+**Windows:** henüz yok. Windows sürümü geliştiriliyor, yakında çıkacak.
 
 Kodun nasıl gönderileceğini profil başına seçebilirsiniz: parolanın sonuna veya başına eklenmiş,
 `parola:kod` gibi ayraçlı, kendi şablonunuzla ya da ayrı bir alan olarak. Ana pencere bir

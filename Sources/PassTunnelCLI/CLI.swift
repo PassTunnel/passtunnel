@@ -107,7 +107,7 @@ enum CLIHelp {
         ("code", "passtunnel code [ID] [-c|--copy] [--json]"),
         ("list", "passtunnel list [--json] [-q|--quiet]"),
         ("show", "passtunnel show ID [--json]"),
-        ("set", "passtunnel set ID key=value… [--json]"),
+        ("set", "passtunnel set ID [key=value…] [--vpn-route ROUTE]… [--bypass-route ROUTE]… [--json]"),
         ("add", "passtunnel add NAME --type openvpn|forti|anyconnect|globalprotect|code [--server URL] [--json]"),
         ("import", "passtunnel import FILE [--name NAME] [--json]"),
         ("export", "passtunnel export ID [-o FILE] [--json]"),
@@ -117,6 +117,7 @@ enum CLIHelp {
         ("pin", "passtunnel pin ID [--json]"),
         ("unpin", "passtunnel unpin ID [--json]"),
         ("log", "passtunnel log ID [-f|--follow] [-n N] [--activity] [--json]"),
+        ("route", "passtunnel route TARGET [--json]"),
         ("diagnose", "passtunnel diagnose [--check-clock] [--json]"),
         ("helper", "passtunnel helper status|install|uninstall [--json]"),
         ("mcp", "passtunnel mcp [--allow-connect]"),
@@ -173,6 +174,7 @@ enum CLIHelp {
                 localized:
                     "Print the VPN log of a profile; -f keeps following it, -n prints only the last N lines. --activity prints what PassTunnel did instead: connecting, codes, sign-in, drops."
             )
+        case "route": return String(localized: "Check which interface and VPN profile carry traffic to an address, network or host name.")
         #if os(Linux)
         case "diagnose":
             return String(

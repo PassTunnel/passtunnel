@@ -269,7 +269,7 @@ jobs:
           cat mcp.jsonl
           jq -se 'INDEX(.id) as $r | length == 3
             and $r["1"].result.protocolVersion == "2025-06-18" and $r["1"].result.serverInfo.version == "0.0.0-dev"
-            and [$r["2"].result.tools[].name] == ["list_profiles", "get_status", "get_logs", "diagnose"]
+            and [$r["2"].result.tools[].name] == ["list_profiles", "get_status", "get_logs", "route_for", "diagnose"]
             and $r["3"].result.isError == false and $r["3"].result.structuredContent == {"profiles": []}' mcp.jsonl
           # Secrets end to end: no keyring and no systemd-creds here, so `auto` takes the file store,
           # with its passphrase from a file; the first secret saved records the store.
@@ -949,7 +949,7 @@ jobs:
           cat mcp.jsonl
           jq -se 'INDEX(.id) as $r | length == 3
             and $r["1"].result.protocolVersion == "2025-06-18" and $r["1"].result.serverInfo.version == "0.0.0-dev"
-            and [$r["2"].result.tools[].name] == ["list_profiles", "get_status", "get_logs", "diagnose"]
+            and [$r["2"].result.tools[].name] == ["list_profiles", "get_status", "get_logs", "route_for", "diagnose"]
             and $r["3"].result.isError == false and $r["3"].result.structuredContent == {"profiles": []}' mcp.jsonl
 
   # Cisco AnyConnect's sign-in against a real AnyConnect-compatible server: the image of Tests/ocserv,

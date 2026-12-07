@@ -542,9 +542,13 @@ last, Cisco AnyConnect and Palo Alto GlobalProtect disabled with their note belo
 15.4), Password: Save in Keychain / Ask each time / None — certificate only
 (OpenVPN only), One-time code: None / Generate / Ask each time, and for Generate the Secret field (a secret or an
 `otpauth://` link, typed or pasted; its errors show under it), digits, period, algorithm. Connection — the
-configuration file and its import date with Reveal in Finder (saved OpenVPN profiles), session limit, health
-check host with "Test". Menu bar — icon picker (SF Symbols grid ~24 curated), badge letter, menu-bar style (letter
-/ icon / both) with live preview, "Always show in the menu bar" (pin).
+configuration file and its import date with Reveal in Finder (saved OpenVPN profiles), session limit and health
+check host with "Test". OpenVPN also offers "Add the routes the server sends" (on by default), "Through the VPN"
+and "Outside the VPN". Enter one address, network or host name per line, up to 100 per list. The outside list uses
+the Mac's ordinary gateway for IPv4 destinations. Host names resolve at connect time. Turning off server routes
+also drops pushed DNS options. Routes already in the imported configuration still apply. Menu bar — icon picker
+(SF Symbols grid ~24 curated), badge letter, menu-bar style (letter / icon / both) with live preview,
+"Always show in the menu bar" (pin).
 
 Errors show in red under their field; Save scrolls to the first one and focuses it. Save of an existing profile
 first runs `vault.applyProtection(from: original, to: edited)`: turning the protection on encrypts without a
@@ -876,6 +880,7 @@ passtunnel secret ID password|totp           reads from TTY (no echo) or stdin; 
 passtunnel secret-store [STORE]              Linux only: the secret store in use; STORE sets it (below)
 passtunnel default ID / pin ID / unpin ID
 passtunnel log ID [-f] [-n N] [--activity]   --activity: the activity log, worded (no code digits)
+passtunnel route TARGET [--json]             route, interface and VPN profile for an address, network or host name
 passtunnel diagnose [--check-clock]          installation, helper, VPN tools, each profile's problems, last clock
                                              measurement and last known server address; --check-clock also asks the time server
 passtunnel helper status|install|uninstall
@@ -884,6 +889,11 @@ passtunnel completion zsh|bash|fish
 passtunnel version
 passtunnel debug drop ID                     debug builds only: test hook, not in help or completion (see below)
 ```
+
+For OpenVPN, `set ID --vpn-route 10.0.0.0/8 --vpn-route 2001:db8::/32 --bypass-route 203.0.113.10`
+replaces each list whose flag is given. Use `vpn_routes=` or `bypass_routes=` to clear a list.
+`show ID` shows both lists and `set_routes`.
+
 Options for every command, anywhere before `--` (`CLIOptions`, `CLIInvocation.parse`): `--no-input`
 (or `PASSTUNNEL_NO_INPUT=1`) never reads stdin or asks on the terminal — `connect` of a profile with
 `needs`, `secret`, and `rm` without `--yes` fail with `input_required` (`rm` without `--yes` also
@@ -1022,12 +1032,14 @@ requests it has, then exits 0.
 
 Tools (`MCPTools`): `list_profiles`, `get_status` (`profile_id`?), `get_logs` (`profile_id`,
 `lines` 1–500, default 50, `source` `raw` (default) or `activity`: `AutomationService.activity`, the
-worded lines plus `events`, without code digits), `diagnose` (`check_clock`, default false: also ask the
-time server, `AutomationService.diagnose(checkClock:)`); with `--allow-connect` also `connect` (`profile_id`, `wait`
+worded lines plus `events`, without code digits), `route_for` (`target`, read-only kernel route
+lookup), `diagnose` (`check_clock`, default false: also ask the time server,
+`AutomationService.diagnose(checkClock:)`); with `--allow-connect` also `connect` (`profile_id`, `wait`
 default true, `timeout_seconds` 1–600, default 60) and `disconnect` (`profile_id`, `wait`,
 `timeout_seconds`). Each has an `inputSchema` (closed objects) and, from 2025-06-18, an
 `outputSchema` and `structuredContent`; the text content is the same JSON. Results are the
-automation objects of `--json`. `connect` mirrors the CLI: refresh, already connected → status,
+automation objects of `--json`. `route_for` is available without `--allow-connect` or Touch ID.
+`connect` mirrors the CLI: refresh, already connected → status,
 already connecting → wait for it, `needs` → `input_required`, `checkCanStart`, `vault.unlock` (Touch
 ID on the Mac), then `AutomationService.connect`; `wait: false` returns once the attempt shows as
 connecting and lets it finish in the server. A failed `connect` is an error result whose error object

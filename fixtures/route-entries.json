@@ -1,0 +1,403 @@
+{
+  "about": "OpenVPN profile routes: validation, normalization and first-occurrence order.",
+  "parse_list": [
+    {
+      "name": "IPv4 and IPv6 hosts and networks",
+      "lines": [
+        "203.0.113.42",
+        "10.2.3.4/8",
+        "2001:DB8::1",
+        "2001:DB8:1234::1/32"
+      ],
+      "outside": false,
+      "entries": [
+        "203.0.113.42",
+        "10.0.0.0/8",
+        "2001:db8::1",
+        "2001:db8::/32"
+      ]
+    },
+    {
+      "name": "lowercase host names and discard duplicates in input order",
+      "lines": [
+        "VPN.Example.COM",
+        "203.0.113.42/32",
+        "10.2.3.4/8",
+        "203.0.113.42",
+        "10.0.0.0/8",
+        "vpn.example.com"
+      ],
+      "outside": true,
+      "entries": [
+        "vpn.example.com",
+        "203.0.113.42",
+        "10.0.0.0/8"
+      ]
+    },
+    {
+      "name": "default IPv4 route",
+      "lines": [
+        "10.0.0.0/0"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "default IPv6 route",
+      "lines": [
+        "2001:db8::/0"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "leading dash",
+      "lines": [
+        "-vpn.example.com"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "internal whitespace",
+      "lines": [
+        "vpn. example.com"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "IPv4 leading zero",
+      "lines": [
+        "010.0.0.1"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "single-label host",
+      "lines": [
+        "vpn"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "trailing dot",
+      "lines": [
+        "vpn.example.com."
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "underscore",
+      "lines": [
+        "_vpn.example.com"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not an address, network or host name"
+      }
+    },
+    {
+      "name": "invalid entry after a valid entry",
+      "lines": [
+        "10.0.0.0/8",
+        "-vpn.example.com"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 2: not an address, network or host name"
+      }
+    },
+    {
+      "name": "101 entries exceed the limit even when duplicated",
+      "lines": [
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24",
+        "203.0.113.0/24"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 101: use at most 100 entries"
+      }
+    },
+    {
+      "name": "IPv6 in the outside list",
+      "lines": [
+        "2001:db8::/32"
+      ],
+      "outside": true,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: IPv6 bypass routes are not supported"
+      }
+    },
+    {
+      "name": "IPv4 loopback host",
+      "lines": [
+        "127.0.0.1"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4 loopback bypass host",
+      "lines": [
+        "127.0.0.1"
+      ],
+      "outside": true,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4 zero network host",
+      "lines": [
+        "0.0.0.42"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4 zero network with host bits",
+      "lines": [
+        "0.0.0.42/8"
+      ],
+      "outside": true,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "masking IPv4 host bits gives a special network address",
+      "lines": [
+        "10.0.0.0/4"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4 multicast network",
+      "lines": [
+        "224.0.0.0/3"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4 broadcast",
+      "lines": [
+        "255.255.255.255"
+      ],
+      "outside": true,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv6 loopback",
+      "lines": [
+        "::1"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv6 unspecified",
+      "lines": [
+        "::"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv6 multicast network",
+      "lines": [
+        "ff00::/8"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4-mapped IPv6",
+      "lines": [
+        "::ffff:203.0.113.42"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4-compatible IPv6",
+      "lines": [
+        "::203.0.113.42"
+      ],
+      "outside": false,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    },
+    {
+      "name": "IPv4-mapped IPv6 in the outside list",
+      "lines": [
+        "::ffff:203.0.113.42"
+      ],
+      "outside": true,
+      "error": {
+        "kind": "invalid_route",
+        "detail": "line 1: not a routable address"
+      }
+    }
+  ]
+}

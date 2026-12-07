@@ -44,6 +44,7 @@ When the passtunnel MCP tools are available, use them for state, logs and diagno
 |---|---|
 | `list_profiles` | Profile ids, types, state, whether connecting asks for Touch ID (`protected`) |
 | `get_status` | Connected or not, tunnel IP, since when, a failure this server saw |
+| `route_for` | `target`: an address, network or host name (read-only route and interface lookup) |
 | `get_logs` | `profile_id`, `lines`, `source`: `raw` (the VPN tool's output) or `activity` (what PassTunnel did) |
 | `diagnose` | Installation, helper, network, per-profile problems; `check_clock: true` only when the user asks to check the clock |
 | `connect`, `disconnect` | Only present when the server runs with `--allow-connect` |
@@ -64,6 +65,7 @@ same arguments. Run the commands below with `--json` (the result on stdout, erro
 passtunnel status --json --no-input                      # every profile's state
 passtunnel status work --json --no-input                 # one profile; exit 3 unless connected
 passtunnel list --json --no-input                        # profiles: id, type, protected, …
+passtunnel route 203.0.113.10 --json                     # route, interface, and any matching VPN profile
 passtunnel connect work --wait --timeout 90 --json --no-input
 passtunnel disconnect work --json --no-input
 passtunnel log work -n 100 --json --no-input             # the VPN tool's log

@@ -290,7 +290,8 @@ public final class MCPServer {
     private var instructions: String {
         var text = """
             PassTunnel manages \(MCPWording.thisMachines) VPN connections (OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect). \
-            Profiles are identified by their id (from list_profiles). The tools never return passwords, TOTP secrets, \
+            Profiles are identified by their id (from list_profiles). Use route_for to inspect how traffic reaches a destination. \
+            The tools never return passwords, TOTP secrets, \
             one-time codes, keys or configuration files, and they cannot create, change or delete profiles.
             """
         text += " \(MCPWording.instructionsAnyConnect) \(MCPWording.instructionsGlobalProtect)"

@@ -15,7 +15,7 @@ the MCP server has no such tool.
 - [Options for scripts](#options-for-scripts)
 - [Exit codes](#exit-codes)
 - [Errors](#errors)
-- [Objects](#objects): [ProfileSummary](#profilesummary), [ProfileStatus](#profilestatus), [ConnectWarning](#connectwarning), [ConnectionFailure](#connectionfailure), [ClockOffset](#clockoffset), [HelperReport](#helperreport), [SecretStoreReport](#secretstorereport), [LogReport](#logreport), [ActivityEvent](#activityevent), [DiagnoseReport](#diagnosereport)
+- [Objects](#objects): [ProfileSummary](#profilesummary), [ProfileStatus](#profilestatus), [ConnectWarning](#connectwarning), [ConnectionFailure](#connectionfailure), [ClockOffset](#clockoffset), [HelperReport](#helperreport), [SecretStoreReport](#secretstorereport), [LogReport](#logreport), [RouteReport](#routereport), [ActivityEvent](#activityevent), [DiagnoseReport](#diagnosereport)
 - [Commands](#commands)
 
 ## Options for scripts
@@ -102,6 +102,7 @@ From `list`, `add`, `import`, `pin`, `unpin` and the MCP tool `list_profiles`.
 ```json
 {
   "auto_reconnect" : false,
+  "bypass_routes" : ["203.0.113.0/24"],
   "connect_at_login" : true,
   "id" : "work",
   "is_default" : true,
@@ -111,8 +112,10 @@ From `list`, `add`, `import`, `pin`, `unpin` and the MCP tool `list_profiles`.
   "pinned" : false,
   "protected" : true,
   "require_auth" : "connect",
+  "set_routes" : false,
   "type" : "openvpn",
-  "username" : "alice"
+  "username" : "alice",
+  "vpn_routes" : ["10.0.0.0/8"]
 }
 ```
 
@@ -121,7 +124,9 @@ From `list`, `add`, `import`, `pin`, `unpin` and the MCP tool `list_profiles`.
 `password_mode`: `keychain`, `ask` or `none`; `otp_mode`: `none`, `totp` or `ask`; `require_auth`:
 `off`, `connect` or `always`. `connect_at_login`: the app connects the profile when it opens at login
 (one that asks first gets a notification instead). The MCP tool adds `state` (as in ProfileStatus); `list` does not ask
-the helper and leaves it out.
+the helper and leaves it out. OpenVPN summaries include `set_routes`, `vpn_routes` and `bypass_routes`.
+The lists contain normalized entry strings and can be empty. `show ID --json` includes them in
+`profile`, and status objects include them while an OpenVPN profile is connected.
 
 A profile whose VPN type this version does not know (made by a newer PassTunnel) is listed with its stored `type` and
 `"needs_newer_version" : true` (left out otherwise); its settings read as empty. Commands and tools that use it fail with
@@ -431,6 +436,45 @@ secret was saved) or `auto` (detected, nothing recorded yet). `error` says why i
 `skipped` (only with `chosen_by` `auto`, and only when there are any): the stores detection tried
 before this one, each with `name` and the `error` that kept it from being used.
 
+### RouteReport
+
+From `route TARGET --json` and the MCP tool `route_for`. A network is looked up at its network address.
+Host names return up to eight unique addresses in resolver order.
+
+```json
+{
+  "target": "example.com",
+  "addresses": [
+    {
+      "address": "203.0.113.10",
+      "via": "outside",
+      "interface": "en0",
+      "gateway": "192.168.1.1",
+      "route": {"destination": "0.0.0.0", "prefix_length": 0},
+      "bypass_entry": "203.0.113.0/24",
+      "bypass_profile_id": "work"
+    },
+    {
+      "address": "2001:db8::1",
+      "via": "none"
+    }
+  ]
+}
+```
+
+`via` is `tunnel` when the route uses a recognized tunnel interface. When the interface belongs
+to a connected PassTunnel profile, the address also includes `profile_id` and `profile_name`.
+`via` is `outside` for routes outside the tunnels, and `none` when the address has no usable route.
+An address with `via: "none"` has only `address` and `via`; the other addresses are still reported.
+`gateway` appears when there is a next-hop gateway.
+
+For `outside` routes, `bypass_entry` and `bypass_profile_id` appear together when a connected
+OpenVPN profile has a configured bypass rule matching the address. Host-name matching uses current
+DNS, with a separate three-second budget for up to eight bypass names.
+A name that cannot be resolved returns an empty `addresses` with `resolve_error` set to
+`resolve_timeout` or `resolve_failed` (exit 0). An invalid target exits 2. Failure to launch the
+system route tool exits 1. On Linux the lookup uses iproute2.
+
 ### DiagnoseReport
 
 From `diagnose` and the MCP tool `diagnose`: the installation and what would stop each profile from
@@ -630,6 +674,7 @@ the ones you do not know.
 | `pin ID`, `unpin ID` | ProfileSummary |
 | `log ID [-n N]` | LogReport: `{"id": "work", "lines": […], "source": "raw", "truncated": false}`, the last N lines (at most 500) |
 | `log ID --activity [-n N]` | LogReport with `"source": "activity"` and `events`, the last N events (at most 500) |
+| `route TARGET` | [RouteReport](#routereport), also returned by `route_for` |
 | `diagnose [--check-clock]` | DiagnoseReport; `--check-clock` asks the time server too (exit 0 also when that fails: `clock_error`) |
 | `helper status` | HelperReport (exit 5 unless enabled, answering and current) |
 | `version` | `{"version": "1.1.0", "build": "12", "app_path": "/Applications/PassTunnel.app", "helper_protocol_version": 6}` |

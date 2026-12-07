@@ -115,7 +115,11 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var healthHost = ""  // "10.0.0.5" (ICMP) or "host:port" (TCP) or "[v6]:port"
     public var otpDelivery = OTPDelivery.combined
     public var otpTemplate = OTPTemplatePreset.append.rawValue
+    /// Whether to use routes sent by the VPN server.
+    public var setRoutes = true
     // OpenVPN
+    public var vpnRoutes: [String] = []
+    public var bypassRoutes: [String] = []
     public var mgmtPort = 0
     /// File name the configuration was imported from ("acme.ovpn"); nil for older profiles.
     public var configSourceName: String?
@@ -126,7 +130,6 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var port = 443
     public var trustedCert = ""
     public var setDNS = false
-    public var setRoutes = true
     // Cisco AnyConnect only (written to profile.json and share files only for that type)
     /// The URL path of the sign-in (`https://host/usergroup`); empty for none.
     public var usergroup = ""
@@ -282,7 +285,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         case id, name, type, order, badge, icon, badgeStyle, pinned
         case username, lastUsername, passwordMode, otpMode, totp, requireAuth
         case sessionLimitMin, autoReconnect, connectAtLogin, healthHost, otpDelivery, otpTemplate
-        case mgmtPort, host, port, trustedCert, setRoutes
+        case mgmtPort, host, port, trustedCert, setRoutes, vpnRoutes, bypassRoutes
         case usergroup, authgroup, serverCert, tlsOnly
         case gateway, skipPortal, gatewayServerCert
         case configSourceName, configImportedAt
@@ -328,6 +331,10 @@ public struct Profile: Codable, Identifiable, Equatable {
         trustedCert = c.lenient(String.self, .trustedCert) ?? ""
         setDNS = c.lenient(Bool.self, .setDNS) ?? false
         setRoutes = c.lenient(Bool.self, .setRoutes) ?? true
+        if type == .openvpn {
+            vpnRoutes = c.lenient([String].self, .vpnRoutes) ?? []
+            bypassRoutes = c.lenient([String].self, .bypassRoutes) ?? []
+        }
         usergroup = c.lenient(String.self, .usergroup) ?? ""
         authgroup = c.lenient(String.self, .authgroup) ?? ""
         serverCert = c.lenient(String.self, .serverCert) ?? ""
@@ -369,8 +376,8 @@ public struct Profile: Codable, Identifiable, Equatable {
         try put(healthHost, .healthHost); try put(otpDelivery, .otpDelivery); try put(otpTemplate, .otpTemplate)
         try put(mgmtPort, .mgmtPort); try put(host, .host); try put(port, .port)
         try put(trustedCert, .trustedCert); try put(setDNS, .setDNS); try put(setRoutes, .setRoutes)
-        // Only for the types that use them: OpenVPN, FortiGate and Cisco AnyConnect files stay as older versions
-        // write them.
+        // Write type-specific keys only for the types that use them.
+        if type == .openvpn { try put(vpnRoutes, .vpnRoutes); try put(bypassRoutes, .bypassRoutes) }
         if type == .anyconnect { try put(usergroup, .usergroup); try put(authgroup, .authgroup) }
         if type == .globalprotect {
             try put(gateway, .gateway); try put(skipPortal, .skipPortal); try put(gatewayServerCert, .gatewayServerCert)

@@ -26,7 +26,9 @@ public enum HostResolver {
         return box.value
     }
 
-    static func lookup(_ name: String) -> [IPAddress] {
+    /// Synchronous system lookup for callers that provide their own deadline. The limit counts unique addresses.
+    public static func lookup(_ name: String, limit: Int = .max) -> [IPAddress] {
+        guard limit > 0 else { return [] }
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         #if os(Linux)
@@ -38,8 +40,9 @@ public enum HostResolver {
         guard getaddrinfo(name, nil, &hints, &first) == 0 else { return [] }
         defer { freeaddrinfo(first) }
         var out: [IPAddress] = []
+        var seen = Set<IPAddress>()
         var cursor = first
-        while let entry = cursor?.pointee {
+        while out.count < limit, let entry = cursor?.pointee {
             defer { cursor = entry.ai_next }
             guard let sa = entry.ai_addr else { continue }
             let length = Int(entry.ai_addrlen)
@@ -50,7 +53,7 @@ public enum HostResolver {
             case AF_INET6 where bytes.count >= 24: address = IPAddress(bytes: Array(bytes[8..<24]))
             default: break
             }
-            if let address, !out.contains(address) { out.append(address) }
+            if let address, seen.insert(address).inserted { out.append(address) }
         }
         return out
     }
