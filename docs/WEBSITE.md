@@ -138,7 +138,9 @@ closes on Escape, on outside click and when a link is chosen).
    password on Connect, Apple silicon and macOS 13, CLI and MCP server). Then: free and open source
    (MIT, GitHub, no accounts or tracking, link to the privacy policy), which Macs and macOS versions
    (13 on Apple silicon, 15.4 for Cisco AnyConnect and Palo Alto GlobalProtect, 14 for scanning a QR
-   code on screen), which VPN types, how the one-time code is sent (the formats, waiting for a fresh
+   code on screen), "Does PassTunnel work on Windows?" ("Not yet. A Windows version is in development
+   and coming soon. Today PassTunnel runs on macOS 13 or later on Apple silicon."),
+   which VPN types, how the one-time code is sent (the formats, waiting for a fresh
    code, never twice), does it work without TOTP ("None" or "Ask each time"), where passwords and TOTP
    secrets are stored, why a privileged helper, the command line, the MCP server, the agent skill
    (which clients, its rules, the `npx skills add` install command), install, uninstall
@@ -191,7 +193,7 @@ a setting, a default, a limit) updates the guide in the same pull request.**
 
 `site/tr/index.html` is the main page in Turkish, at <https://passtunnel.github.io/tr/>, for people who
 search or ask in Turkish. It is a translation, not a different page: the same sections in the same
-order, the same element ids (so `/tr/#faq` works like `/#faq`), the same images, the same 14 FAQ
+order, the same element ids (so `/tr/#faq` works like `/#faq`), the same images, the same 15 FAQ
 items and the same structured data node types.
 
 - **Same change, both pages.** A change to the text of the English main page (`site/index.html`) is
