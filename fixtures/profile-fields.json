@@ -150,6 +150,13 @@
     },
     {
       "type": "forti",
+      "key": "group",
+      "value": " Work ",
+      "canonical_key": "group",
+      "stored": "Work"
+    },
+    {
+      "type": "forti",
       "key": "badge_style",
       "value": "both",
       "canonical_key": "badge_style",

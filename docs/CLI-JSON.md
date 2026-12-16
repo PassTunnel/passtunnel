@@ -120,7 +120,7 @@ From `list`, `add`, `import`, `pin`, `unpin` and the MCP tool `list_profiles`.
 ```
 
 `protected`: connecting asks for Touch ID or the Mac password. `type`: `openvpn`, `forti`, `anyconnect`,
-`globalprotect` or `code`.
+`globalprotect` or `code`. The optional string `group` names the sidebar group and is absent for ungrouped profiles.
 `password_mode`: `keychain`, `ask` or `none`; `otp_mode`: `none`, `totp` or `ask`; `require_auth`:
 `off`, `connect` or `always`. `connect_at_login`: the app connects the profile when it opens at login
 (one that asks first gets a notification instead). The MCP tool adds `state` (as in ProfileStatus); `list` does not ask
@@ -167,7 +167,7 @@ A code-only profile (`"type" : "code"`) has no VPN, only the one-time code of a 
 `none`, `otp_mode` `totp`, `state` always `disconnected`, and no `connect_refusal` (its code works). `code` prints its
 code; `connect`, `toggle` and the MCP server's `connect` refuse it with `invalid_argument` ("Profile “github” only shows
 a one-time code. It has no VPN to connect.") before anything is asked or read. `set` and `show` take only `name`,
-`badge`, `icon`, `badge_style`, `pinned`, `order`, `digits`, `period`, `algorithm` and `require_auth` (`off` or
+`badge`, `icon`, `badge_style`, `pinned`, `group`, `order`, `digits`, `period`, `algorithm` and `require_auth` (`off` or
 `always`); any other key is `wrong_profile_type`. `add --type code` creates one.
 
 The `experimental` key that Palo Alto GlobalProtect profile objects carried while the type was labelled experimental

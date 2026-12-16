@@ -1755,6 +1755,7 @@
         "type": "openvpn",
         "username": "alice",
         "last_username": "alice",
+        "group": "Work",
         "pinned": true,
         "order": 7,
         "otp_mode": "totp",

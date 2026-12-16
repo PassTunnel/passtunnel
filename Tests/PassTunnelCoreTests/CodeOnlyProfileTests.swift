@@ -85,7 +85,7 @@ final class CodeOnlyProfileTests: CoreTestCase {
         var p = try store.create(name: "GitHub", type: .code)
         XCTAssertEqual(
             ProfileFields.keys(for: .code),
-            ["name", "badge", "icon", "badge_style", "pinned", "order", "digits", "period", "algorithm", "require_auth"])
+            ["name", "badge", "icon", "badge_style", "pinned", "group", "order", "digits", "period", "algorithm", "require_auth"])
         try ProfileFields.set(&p, key: "digits", value: "8")
         try ProfileFields.set(&p, key: "totp.period", value: "60")
         try ProfileFields.set(&p, key: "algorithm", value: "SHA-256")

@@ -5,7 +5,7 @@
 # EXTRA adds the DNS backend's packages (openresolv, or systemd with systemd-resolved, which then runs
 # as the container's init); install-client-packages.sh is shared by both stages.
 
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS client-ubuntu
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS client-ubuntu
 ARG EXTRA=""
 COPY install-client-packages.sh /tmp/install-client-packages.sh
 RUN sh /tmp/install-client-packages.sh ${EXTRA} && rm /tmp/install-client-packages.sh

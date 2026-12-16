@@ -457,6 +457,34 @@
         }
       }
     },
+    "%lld profiles" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld profile"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld profiles"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld profil"
+          }
+        }
+      }
+    },
     "%lld s" : {
       "localizations" : {
         "tr" : {
@@ -2559,6 +2587,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Grup"
+          }
+        }
+      }
+    },
+    "Group name" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grup adı"
           }
         }
       }
@@ -7694,6 +7732,16 @@
         }
       }
     },
+    "Collapsed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daraltılmış"
+          }
+        }
+      }
+    },
     "Connect to %@" : {
       "localizations" : {
         "tr" : {
@@ -8544,6 +8592,16 @@
         }
       }
     },
+    "Expanded" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Genişletilmiş"
+          }
+        }
+      }
+    },
     "Export a profile as a .passtunnel file (no passwords or secrets)." : {
       "localizations" : {
         "tr" : {
@@ -9284,6 +9342,26 @@
         }
       }
     },
+    "Move Down" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aşağı Taşı"
+          }
+        }
+      }
+    },
+    "Move to Group" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruba Taşı"
+          }
+        }
+      }
+    },
     "New Cisco AnyConnect Profile" : {
       "localizations" : {
         "tr" : {
@@ -9320,6 +9398,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yeni FortiGate Profili…"
+          }
+        }
+      }
+    },
+    "Move Up" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yukarı Taşı"
+          }
+        }
+      }
+    },
+    "New Group" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni Grup"
+          }
+        }
+      }
+    },
+    "New Group…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni Grup…"
           }
         }
       }
@@ -9390,6 +9498,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Varsayılan profil ayarlanmamış. Bir profil kimliği verin ya da “passtunnel default KİMLİK” ile ayarlayın."
+          }
+        }
+      }
+    },
+    "No Group" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grup Yok"
           }
         }
       }
@@ -9648,6 +9766,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kapalı"
+          }
+        }
+      }
+    },
+    "OK" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamam"
           }
         }
       }
@@ -10178,6 +10306,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PassTunnel yardımcısı kaldırılsın mı?"
+          }
+        }
+      }
+    },
+    "Rename Group" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grubu Yeniden Adlandır"
+          }
+        }
+      }
+    },
+    "Rename Group…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grubu Yeniden Adlandır…"
           }
         }
       }
@@ -11652,6 +11800,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "bilinmeyen komut '%@'"
+          }
+        }
+      }
+    },
+    "Use 60 characters or fewer." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En fazla 60 karakter kullanın."
+          }
+        }
+      }
+    },
+    "Ungroup" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grubu Dağıt"
           }
         }
       }
