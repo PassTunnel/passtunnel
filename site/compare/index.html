@@ -62,6 +62,7 @@
         "url": "https://passtunnel.github.io/"
       },
       "articleSection": [
+        "At a glance",
         "When to keep the vendor’s client",
         "FortiClient",
         "GlobalProtect",
@@ -97,6 +98,10 @@
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 8h16"/><path d="M4 16h16"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="M18 6 6 18"/></symbol>
+  <symbol id="i-yes" viewBox="0 0 24 24"><circle class="icon-fill" cx="12" cy="12" r="11"/><path d="m7 12 3.5 3.5L17 9" stroke="var(--bg)" stroke-width="2.5"/></symbol>
+  <symbol id="i-depends" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path class="icon-fill" d="M12 2a10 10 0 0 0 0 20z"/></symbol>
+  <symbol id="i-no" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" stroke-width="2.5"/></symbol>
+  <symbol id="i-undocumented" viewBox="0 0 24 24"><path d="M6 12h12" stroke-width="2.5"/></symbol>
 </svg>
 
 <a class="skip-link" href="#main">Skip to content</a>
@@ -141,9 +146,126 @@
       <p class="doc-lead">PassTunnel is a free, open-source macOS client that signs in to FortiGate SSL VPN, GlobalProtect, Cisco AnyConnect and OpenVPN servers with a password and a one-time code. It isn’t a full replacement if your company requires single sign-on, host checks or client certificates outside OpenVPN.</p>
     </header>
 
+    <section id="glance" aria-labelledby="glance-title">
+      <h2 id="glance-title">At a glance</h2>
+      <p class="glance-legend">
+        <span><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg> Yes</span>
+        <span><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg> Depends</span>
+        <span><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg> No</span>
+        <span><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg> Not documented</span>
+      </p>
+      <div class="comparison" tabindex="0" role="region" aria-label="VPN client features at a glance">
+        <table>
+          <caption class="sr-only">Features of PassTunnel and four other Mac VPN clients</caption>
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col">PassTunnel</th>
+              <th scope="col"><a class="text-link" href="#forticlient">FortiClient</a></th>
+              <th scope="col"><a class="text-link" href="#globalprotect">GlobalProtect</a></th>
+              <th scope="col"><a class="text-link" href="#cisco">Cisco Secure Client</a></th>
+              <th scope="col"><a class="text-link" href="#tunnelblick">Tunnelblick</a></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Fills in the one-time code for you</th>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Reconnects after a drop</th>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Edition</small></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Set by admin</small></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Command line on the Mac</th>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>AppleScript</small></td>
+            </tr>
+            <tr>
+              <th scope="row">MCP server</th>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Open source</th>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Free</th>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>VPN-only edition</small></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Basic VPN</small></td>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Single sign-on (SAML)</th>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Edition</small></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Licence</small></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Host checks</th>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Licensed edition</small></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Gateway licence</small></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Licence</small></td>
+              <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Client certificates</th>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>OpenVPN only</small></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            </tr>
+            <tr>
+              <th scope="row">IPsec</th>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Windows version</th>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span> <small>Coming soon</small></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+              <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>These marks summarise the detailed tables below, and “Not documented” does not mean the feature is missing.</p>
+    </section>
+
     <nav class="card card-soft doc-toc" aria-labelledby="toc-title">
       <h2 class="doc-summary-title" id="toc-title">On this page</h2>
       <ol>
+        <li><a class="text-link" href="#glance">At a glance</a></li>
         <li><a class="text-link" href="#limits">When to keep the vendor’s client</a></li>
         <li><a class="text-link" href="#forticlient">FortiClient</a></li>
         <li><a class="text-link" href="#globalprotect">GlobalProtect</a></li>
