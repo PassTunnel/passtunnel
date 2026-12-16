@@ -240,6 +240,35 @@ final class GlobalProtectCLITests: CoreTestCase {
 
     // MARK: set / show
 
+    func testSetChangesSoleGroupSpellingAndRefusesInvalidName() async throws {
+        let first = try store.create(name: "Travel", type: .code)
+        try store.update(first.id) { $0.group = "work" }
+        let cli = runner(macOS: macOS154)
+        let renamed = await cli.run(.set(id: first.id, assignments: [.init(key: "group", value: "Work")]))
+        XCTAssertEqual(renamed, 0)
+        XCTAssertEqual(try store.get(first.id).group, "Work")
+        let invalid = await cli.run(.set(id: first.id, assignments: [.init(key: "group", value: "A\nB")]))
+        XCTAssertNotEqual(invalid, 0)
+        XCTAssertEqual(try store.get(first.id).group, "Work")
+    }
+
+    func testSidebarGroupSetShowAndList() async throws {
+        let first = try store.create(name: "Travel", type: .code)
+        try store.update(first.id) { $0.group = "Work" }
+        let p = try makeProfile()
+        let saved = try await run(.set(id: p.id, assignments: [.init(key: "group", value: "wórk")]))
+        XCTAssertEqual(saved.code, 0, saved.err)
+        let show = try await run(.show(id: p.id, json: false))
+        XCTAssertTrue(show.out.split(separator: "\n").contains { $0.hasPrefix("group ") && $0.hasSuffix("Work") })
+        let list = try await run(.list(json: true, quiet: false))
+        XCTAssertEqual(try XCTUnwrap(list.jsonArray).compactMap { $0["group"] as? String }, ["Work", "Work"])
+        let text = try await run(.list(json: false, quiet: false))
+        XCTAssertTrue(text.out.contains("Work"))
+        let cleared = try await run(.set(id: p.id, assignments: [.init(key: "group", value: "")], json: true))
+        XCTAssertEqual(cleared.code, 0, cleared.err)
+        XCTAssertNil((cleared.json?["profile"] as? [String: Any])?["group"])
+    }
+
     func testSetAndShowTheGlobalProtectKeys() async throws {
         try makeProfile()
         let assignments: [CLICommand.Assignment] = [

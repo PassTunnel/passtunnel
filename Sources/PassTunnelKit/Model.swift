@@ -99,6 +99,8 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var icon = ""  // SF Symbol name
     public var badgeStyle = BadgeStyle.letter
     public var pinned = false
+    /// The sidebar group, a per-user choice like `pinned`. Empty for none.
+    public var group = ""
     // authentication
     public var username = ""  // empty → ask each time (remember lastUsername)
     public var lastUsername = ""
@@ -282,7 +284,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     // MARK: coding
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, name, type, order, badge, icon, badgeStyle, pinned
+        case id, name, type, order, badge, icon, badgeStyle, pinned, group
         case username, lastUsername, passwordMode, otpMode, totp, requireAuth
         case sessionLimitMin, autoReconnect, connectAtLogin, healthHost, otpDelivery, otpTemplate
         case mgmtPort, host, port, trustedCert, setRoutes, vpnRoutes, bypassRoutes
@@ -298,7 +300,7 @@ public struct Profile: Codable, Identifiable, Equatable {
 
     /// Keys left out of share files.
     static let shareExcludedKeys: Set<CodingKeys> = [
-        .username, .lastUsername, .order, .mgmtPort, .pinned, .configImportedAt,
+        .username, .lastUsername, .order, .mgmtPort, .pinned, .group, .configImportedAt,
         .requireAuth, .connectAtLogin
     ]
 
@@ -315,6 +317,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         icon = c.lenient(String.self, .icon) ?? ""
         badgeStyle = c.lenientEnum(BadgeStyle.self, .badgeStyle) ?? .letter
         pinned = c.lenient(Bool.self, .pinned) ?? false
+        group = c.lenient(String.self, .group).flatMap(ProfileGroups.clean) ?? ""
         username = c.lenient(String.self, .username) ?? ""
         lastUsername = c.lenient(String.self, .lastUsername) ?? ""
         passwordMode = c.lenientEnum(PasswordMode.self, .passwordMode) ?? .keychain
@@ -368,6 +371,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         }
         try put(id, .id); try put(name, .name); try put(type, .type); try put(order, .order)
         try put(badge, .badge); try put(icon, .icon); try put(badgeStyle, .badgeStyle); try put(pinned, .pinned)
+        if !group.isEmpty { try put(group, .group) }
         try put(username, .username); try put(lastUsername, .lastUsername)
         try put(passwordMode, .passwordMode); try put(otpMode, .otpMode); try put(totp, .totp)
         try put(requireAuth, .requireAuth)

@@ -186,6 +186,20 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   rows. Drag to reorder (`order`), the context menu below, Return and double-click run the detail's main button. A
   bottom bar holds `+`, which opens the add view below (the File menu keeps the six add and import items), and a
   gear that opens Settings. Without profiles the section says "No profiles yet." / "Add one to get started."
+- **Sidebar groups** appear below "Profiles" in the order of their first member. "Profiles" holds ungrouped
+  profiles followed by unsupported ones. Its header stays visible even when every profile is grouped. Click a group
+  header to expand or collapse it. It shows the name and count, plus the most urgent status dot while collapsed.
+  Closing a group keeps its selected profile in the detail. Search includes group names, opens matching sections
+  temporarily and disables reordering and folding. Whitespace alone leaves search inactive. The header menu offers Rename Group… (an existing name merges
+  groups and keeps the destination’s expanded or collapsed state) and Ungroup. Both preserve profile order.
+  - Drag onto a group header or the middle of a grouped row to join it, or onto "Profiles" to leave a group.
+    These moves and the Move to Group menu append the profile after the destination’s last member.
+    Dropping onto the middle of an ungrouped row asks for a name for both profiles. A new group takes the
+    target’s place with the dragged profile second. Cancel keeps both where they were.
+  - The top and bottom quarters of a row show an insertion line for a move before or after it, adopting the
+    target group. A filled highlight indicates a drop onto a row or header. VoiceOver offers Move Up and
+    Move Down within a section. Files and images dropped over rows and headers still import. Unsupported
+    rows take no part in dragging. Groups are local to the sidebar and leave the menu bar panel unchanged.
 - **Detail** (`ProfileDetailView`): the name (28 bold), where it connects (`vpn.example.com:1194 · OpenVPN · UDP`
   from the first `remote` of `config.ovpn`, `OVPNAnalyzer.endpoint`, with "+N more" when there are several;
   `gw.example.net:443 · FortiGate`; `vpn.example.com:8443/engineering · Cisco AnyConnect` with the user group), the
@@ -194,7 +208,7 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   (also after a drop), Cancel while connecting or waiting for a fresh code, Disconnect once connected, Stop during
   an automatic reconnect, Try again after a failure; Connect, Disconnect and Try again are primary capsules, Cancel
   and Stop secondary, all as wide as the widest label. The toolbar has Edit and ⋯ (Copy Code, Copy Password +
-  Code, Share…, Show Log, Pin to Menu Bar / Unpin from Menu Bar, Default Profile, Delete…). The window shows the default profile (else the first) when
+  Code, Share…, Show Log, Pin to Menu Bar / Unpin from Menu Bar, Default Profile, Move to Group, Delete…). The window shows the default profile (else the first) when
   nothing is selected and the add view is closed.
 - **Code cards** (`Views/CodeCards.swift`; their rules are `CodeCard` and `ServerReceives` in Core): two hairline cards
   in equal columns of the same height, stacked at full width when a column is too narrow for them (`CardColumns`).
@@ -346,7 +360,10 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   alert. A profile that needs input (`needs`) opens a compact sheet on Connect (`CredentialSheet`) asking only those
   fields, with the TOTP pre-filled when available.
 - **Context menu** of a sidebar row (`ProfileMenuItems`): Edit…, Copy Code, Copy Password + Code, Share… (export
-  `.passtunnel`), Show Log, Pin to Menu Bar, Default Profile, Delete….
+  `.passtunnel`), Show Log, Pin to Menu Bar, Default Profile, Move to Group, Delete….
+  Move to Group lists the groups with a checkmark on the current one, New Group… and, for a grouped profile,
+  No Group. Names are trimmed, up to 60 characters, with no controls or line breaks. Typing an existing name with
+  different case or accents keeps its spelling.
 - **Cisco AnyConnect** (user-facing summary; the design is in
   [ARCHITECTURE.md](ARCHITECTURE.md#cisco-anyconnect-backend), the threat model in
   [SECURITY.md](../SECURITY.md#cisco-anyconnect)): a profile has a server (host, port, user group), an
@@ -874,7 +891,7 @@ passtunnel connect [ID] --force              even if another VPN already takes a
                                              the same routes or DNS names; the connect goes ahead)
 passtunnel connect|disconnect … --wait [--timeout S]   bound the wait (default 60 s; --timeout implies --wait)
 passtunnel code [ID] [-c|--copy]             live code + seconds left
-passtunnel list / show ID / set ID key=value…   (keys as in the editor)
+passtunnel list / show ID / set ID key=value…   (including group=Work or group= to clear)
 passtunnel add NAME --type openvpn|forti|anyconnect|globalprotect|code [--server URL] / import FILE [--name N] / export ID [-o FILE] / rm ID
 passtunnel secret ID password|totp           reads from TTY (no echo) or stdin; totp accepts base32 or otpauth://
 passtunnel secret-store [STORE]              Linux only: the secret store in use; STORE sets it (below)
@@ -1097,6 +1114,7 @@ are in `Editor/EditorComponents.swift`) use them; the credential sheet and the o
   `AppModel.displayStatus(_:)`; the main window and the menu bar panel show them (the status item's badges use
   `StatusKind`). On a selected row's accent color the words turn white (macOS 14 and later; macOS 13 keeps the
   state's color). The `profile-status` render shows every state.
+- `main-split-groups` shows ungrouped profiles, an open group and a collapsed group with a connected member, light and dark.
 - The `main-split` renders show the main window with the sample profiles, light and dark, once per state of
   the selected profile (`main-split`, `-waiting`, `-dropped`, `-off`, `-failed`), then the code cards with the code
   locked, hidden, just copied, in the smallest window and with a custom format (`-locked`, `-hidden`, `-copied`,
@@ -1134,7 +1152,7 @@ a label set inside a button's label with `children: .ignore` can leave the butto
 exposes it as `AXDescription` (read by VoiceOver and `AXUIElementCopyAttributeValue`), never as
 `AXTitle`, and does not list it in `AXAttributeNames`, so System Events shows `name` as missing value.
 For UI automation, key controls carry stable, unlocalized `.accessibilityIdentifier`s (`AXIdentifier`):
-`profile.<id>`, `profile.<id>.primary`, `profile.<id>.more`, `profile.<id>.code`, `main.add`, `profile.<id>.edit`,
+`group.name`, `group.<name>.toggle`, `profile.<id>`, `profile.<id>.primary`, `profile.<id>.more`, `profile.<id>.code`, `main.add`, `profile.<id>.edit`,
 `profile.<id>.copyCode`, `profile.<id>.copyPasswordCode`, `profile.<id>.serverReceives`, `main.settings`,
 `firstRun.chooseFile|scanScreen|qrImage|byHand|installHelper|autoInstallHelper|loginItems|cancelConnect|helperSettings|notNow|openAtLogin` (the sidebar rows read
 as name, status and code, the add view's tiles as buttons with the line under the title as their hint),

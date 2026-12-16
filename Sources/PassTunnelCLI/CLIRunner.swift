@@ -530,6 +530,7 @@ final class CLIRunner {
                 if !p.username.isEmpty { flags.append(p.username) }
                 if p.otpMode == .totp { flags.append("TOTP") }
                 if p.pinned { flags.append(String(localized: "pinned")) }
+                if !p.group.isEmpty { flags.append(p.group) }
                 CLITerminal.out(
                     (p.id == def ? "* " : "  ") + p.id.padding(toLength: idWidth + 2, withPad: " ", startingAt: 0)
                         + p.name.padding(toLength: nameWidth + 2, withPad: " ", startingAt: 0)
@@ -631,8 +632,11 @@ final class CLIRunner {
         // Mac password (the decrypt is the confirmation).
         try await manager.vault.applyProtection(from: original, to: p)
         // A prompt may have been open for a while: apply the same changes to the profile as stored now.
+        let changesGroup = assignments.contains { ProfileFields.canonicalKey($0.key) == "group" }
+        let group = changesGroup ? ProfileGroups.resolved(p.group, in: store.list().filter { $0.id != id }.map(\.group)) : nil
         _ = try store.update(id) { current in
             for a in assignments { try ProfileFields.set(&current, key: a.key, value: a.value) }
+            if let group { current.group = group }
         }
         if json { return try show(id, json: true) }
         CLITerminal.out(String(localized: "Saved."))

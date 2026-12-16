@@ -206,7 +206,7 @@ public enum PT {
 ## Storage
 
 - Support dir: `~/Library/Application Support/PassTunnel/` — override with env `PASSTUNNEL_HOME` (tests).
-  - `config.json` – preferences (`Preferences`), incl. `defaultProfile`
+  - `config.json` – preferences (`Preferences`), including `default_profile` and `collapsed_groups` (sidebar group names, omitted when empty)
   - `profiles/<id>/profile.json`, `profiles/<id>/config.ovpn`, `profiles/<id>/vpn.log`,
     `profiles/<id>/.last-otp` (TOTP window of the last code sent, so app and CLI never reuse a code),
     `profiles/<id>/.mgmt-state` (OpenVPN state shared by the app, which holds the management interface),
@@ -281,6 +281,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var icon = ""                  // SF Symbol name
     public var badgeStyle = BadgeStyle.letter
     public var pinned = false
+    public var group = ""  // sidebar group, omitted when empty
     // authentication
     public var username = ""              // empty → ask each time (remember lastUsername)
     public var lastUsername = ""
@@ -334,7 +335,7 @@ public enum CredentialField: String, Codable { case username, password, otp }
 ```
 Decoding must tolerate missing keys (defaults) so older/newer files load (no `require_auth` → `off`;
 unknown values → `off`; no `connect_at_login` → false). Share files leave `require_auth` and `connect_at_login` out
-(per-user choices, like `pinned`).
+(per-user choices, like `pinned` and `group`).
 
 An unknown `type` is the exception: a profile written by a newer version (a VPN type added later) is never read as
 OpenVPN, which would show it as something it is not and rewrite it without its new fields on the next save.
@@ -518,11 +519,11 @@ public enum OTPComposer {
     public static func parts(delivery: OTPDelivery, template: String) -> (secret: [Part], separateCode: Bool)
         // what compose sends, as .password / .code / .text in order: the editor's masked "Server receives"
 }
-public struct ShareFile: Codable              // {"passtunnel_profile":1, "profile":{…minus username,last_username,order,mgmt_port,pinned,require_auth,connect_at_login,config_imported_at}, "files":{"config.ovpn": base64}} (config without credential blocks)
+public struct ShareFile: Codable              // {"passtunnel_profile":1, "profile":{…minus username,last_username,order,mgmt_port,pinned,group,require_auth,connect_at_login,config_imported_at}, "files":{"config.ovpn": base64}} (config without credential blocks)
     // passtunnel_profile: the oldest version that reads the file (version(for: type): 1 for OpenVPN and FortiGate, 2 for
     // Cisco AnyConnect); a reader accepts 1…currentVersion (2) and refuses anything else as unsupportedShareFile
     // fileExtension "passtunnel", typeIdentifier "com.furkanprlk.passtunnel.profile" (exported by the app, conforms to public.json)
-public struct Preferences: Codable { defaultProfile, theme, notifyOnDrop, sessionWarnMin=30,
+public struct Preferences: Codable { defaultProfile, collapsedGroups, theme, notifyOnDrop, sessionWarnMin=30,
     sessionNotifyMin=10, hotkeys=false, autoType=false, launchAtLogin=true,
     authReuseMinutes=1 /* 1, 5 or 15; others → 1 */,
     waitForFreshCode=true /* wait when freshCodeSeconds (5) or less are left */,
@@ -3846,7 +3847,7 @@ deleted like the others.
   `none`, no user name, `require_auth` `connect` turned off (there is nothing to confirm before connecting; `always`
   stays), and no session limit, auto-reconnect, connect at login or health check. `ProfileStore.create`, `save` and
   `update` apply it, so a hand-edited file or an older editor cannot give it a password. `ProfileFields` takes only
-  `name`, `badge`, `icon`, `badge_style`, `pinned`, `order`, `digits`, `period`, `algorithm` and `require_auth` (not
+  `name`, `badge`, `icon`, `badge_style`, `pinned`, `group`, `order`, `digits`, `period`, `algorithm` and `require_auth` (not
   `connect`) for it; every other key is `wrong_profile_type`.
 - **Never connected.** `ConnectionManager.checkConnectable` throws `PTError.codeOnlyProfile` for it, on every system,
   before any secret is read, any confirmation is asked or the helper is asked anything: the app, the CLI and the MCP

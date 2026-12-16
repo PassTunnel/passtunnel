@@ -40,6 +40,15 @@ final class ModelTests: CoreTestCase {
         try JSONCoding.decode(Profile.self, from: Data(json.utf8))
     }
 
+    func testStoreRejectsInvalidGroupsButRecoversOnRead() throws {
+        var p = try store.create(name: "Acme", type: .code)
+        p.group = "A\nB"
+        assertThrows(.invalidField("group")) { try store.save(p) }
+        let recovered = try JSONCoding.decode(Profile.self, from: JSONCoding.encode(p))
+        XCTAssertTrue(recovered.group.isEmpty)
+        try store.save(recovered)
+    }
+
     func testMinimalFileDecodesWithDefaults() throws {
         let p = try decode(#"{"id":"acme","name":"Acme","type":"openvpn"}"#)
         var expected = Profile(id: "acme", name: "Acme", type: .openvpn)
@@ -174,6 +183,20 @@ final class JSONAndPreferencesTests: CoreTestCase {
         XCTAssertEqual(try mode(url), 0o644)
         XCTAssertEqual(try JSONCoding.read([String: Int].self, from: url), ["a_b": 2])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), ["file.json"])
+    }
+
+    func testCollapsedGroups() throws {
+        var prefs = Preferences()
+        try prefs.save()
+        let url = AppPaths.default.configURL
+        XCTAssertFalse(try String(contentsOf: url).contains("collapsed_groups"))
+        prefs.collapsedGroups = ["Work", "Travel"]
+        try prefs.save()
+        XCTAssertTrue(try String(contentsOf: url).contains("collapsed_groups"))
+        XCTAssertEqual(Preferences.load(), prefs)
+        try Data(#"{"collapsed_groups":42,"hotkeys":true}"#.utf8).write(to: url)
+        XCTAssertTrue(Preferences.load().collapsedGroups.isEmpty)
+        XCTAssertTrue(Preferences.load().hotkeys)
     }
 
     func testPreferencesDefaults() throws {
@@ -769,6 +792,7 @@ final class ProfileStoreTests: CoreTestCase {
     func testShareRoundTrip() throws {
         var p = try store.create(name: "Acme", type: .openvpn)
         p.username = "alice"; p.lastUsername = "alice"; p.pinned = true; p.order = 7
+        p.group = "Work"
         p.otpMode = .totp; p.totp = TOTPParams(digits: 8, period: 60, algorithm: .sha256)
         p.otpTemplate = "{password}:{otp}"; p.healthHost = "10.0.0.5"; p.badge = "AC"
         p.vpnRoutes = ["10.0.0.0/8"]
@@ -784,7 +808,7 @@ final class ProfileStoreTests: CoreTestCase {
         XCTAssertEqual(try mode(shareURL), 0o600)
         let text = try String(contentsOf: shareURL)
         XCTAssertTrue(text.contains(#""passtunnel_profile" : 1"#))
-        for key in ["\"username\"", "last_username", "\"order\"", "mgmt_port", "\"pinned\"", "alice", "hunter2"] {
+        for key in ["\"username\"", "last_username", "\"order\"", "mgmt_port", "\"pinned\"", "\"group\"", "alice", "hunter2"] {
             XCTAssertFalse(text.contains(key), key)
         }
         XCTAssertTrue(text.contains(Data(ovpn.utf8).base64EncodedString()))
@@ -794,6 +818,7 @@ final class ProfileStoreTests: CoreTestCase {
         XCTAssertEqual(q.name, "Acme")
         XCTAssertEqual(q.username, "")
         XCTAssertFalse(q.pinned)
+        XCTAssertEqual(q.group, "")
         XCTAssertEqual(q.mgmtPort, 0)
         XCTAssertEqual(q.totp, p.totp)
         XCTAssertEqual(q.otpTemplate, "{password}:{otp}")
