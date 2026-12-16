@@ -2,9 +2,11 @@
 
 The project website is a static site in [`site/`](../site), published with GitHub Pages at
 <https://passtunnel.github.io/>. Its main page explains what PassTunnel does, how to install it, the
-CLI and MCP setup and the security model; a second page is the step-by-step user guide
-(<https://passtunnel.github.io/guide/>), a third holds the privacy policy
-(<https://passtunnel.github.io/privacy/>), and the site serves `llms.txt` for tools that read it. The
+CLI and MCP setup and the security model. The [user guide](https://passtunnel.github.io/guide/)
+links to separate guides for [automatic reconnect](https://passtunnel.github.io/guide/reconnect/)
+and the [MCP server](https://passtunnel.github.io/guide/mcp/). The [comparison page](https://passtunnel.github.io/compare/)
+explains when to keep the vendor’s VPN client. The site also serves the
+[privacy policy](https://passtunnel.github.io/privacy/) and `llms.txt` for tools that read it. The
 main page also exists in Turkish (<https://passtunnel.github.io/tr/>, see [Turkish page](#turkish-page)).
 Every page describes itself to search engines and other tools with structured data (see
 [Structured data and search](#structured-data-and-search)).
@@ -25,7 +27,7 @@ maintained. The code in `site/` is the source of truth for the exact look.
   apply to it and the policy stays as it is.
 - **Facts only.** Every claim must match the app (`docs/APP.md`, `docs/ARCHITECTURE.md`,
   `SECURITY.md`). No testimonials, user counts, download numbers, ratings, logos or "trusted by".
-  No version numbers either, so the site never goes stale between releases.
+  No PassTunnel version numbers either, so the site never goes stale between releases.
 - **Generic examples only**: profile names like Work, Lab, Data Center; hosts like
   `vpn.example.com`, `203.0.113.10`.
 - **Real app visuals only.** Screenshots come from the app's own renderer (see
@@ -50,7 +52,7 @@ maintained. The code in `site/` is the source of truth for the exact look.
   everything for 10 minutes; neither can be changed here.
 - **Translatable.** Copy lives in the HTML; the strings scripts show live in `main.js`, one set per
   page language (`<html lang>`), English when a language has none. The main page has a Turkish
-  version (see [Turkish page](#turkish-page)); the guide, the privacy policy and the 404 page are
+  version (see [Turkish page](#turkish-page)); the guides, comparison, privacy policy and 404 page are
   English only.
 
 ## Files
@@ -60,6 +62,9 @@ maintained. The code in `site/` is the source of truth for the exact look.
 | `site/index.html` | The main page |
 | `site/tr/index.html` | The main page in Turkish (see [Turkish page](#turkish-page)) |
 | `site/guide/index.html` | The user guide (see [User guide](#user-guide)) |
+| `site/guide/reconnect/index.html` | [Automatic reconnect](#automatic-reconnect) |
+| `site/guide/mcp/index.html` | [MCP server](#mcp-server) |
+| `site/compare/index.html` | [Comparison page](#comparison-page) |
 | `site/privacy/index.html` | The privacy policy (see [Privacy policy](#privacy-policy)) |
 | `site/assets/style.css` | All styles; design tokens as custom properties on `:root` |
 | `site/assets/theme.js` | Loaded in `<head>` before the stylesheet paints: applies the saved theme (no flash) |
@@ -140,7 +145,8 @@ closes on Escape, on outside click and when a link is chosen).
    (13 on Apple silicon, 15.4 for Cisco AnyConnect and Palo Alto GlobalProtect, 14 for scanning a QR
    code on screen), "Does PassTunnel work on Windows?" ("Not yet. A Windows version is in development
    and coming soon. Today PassTunnel runs on macOS 13 or later on Apple silicon."),
-   which VPN types, how the one-time code is sent (the formats, waiting for a fresh
+   which VPN types, when PassTunnel can replace another client (link to `/compare/`),
+   how the one-time code is sent (the formats, waiting for a fresh
    code, never twice), does it work without TOTP ("None" or "Ask each time"), where passwords and TOTP
    secrets are stored, why a privileged helper, the command line, the MCP server, the agent skill
    (which clients, its rules, the `npx skills add` install command), install, uninstall
@@ -150,10 +156,10 @@ closes on Escape, on outside click and when a link is chosen).
    needs (macOS 15.4), and the same for Palo Alto GlobalProtect (no single sign-on or client
    certificates, the host information report is never sent so access may be limited; macOS 15.4).
    The FAQ is mirrored word for word in the page's `FAQPage` structured data (see below).
-8. **Call to action**, then **footer**: GitHub, Releases, Security, Guide, Privacy, License (MIT), Türkçe
+8. **Call to action**, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
    (the Turkish page, `hreflang="tr"`), and
    "PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco or Palo Alto Networks. OpenVPN, FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect
-   are trademarks of their respective owners." The privacy page and the 404 page carry the same footer.
+   are trademarks of their respective owners." The privacy page and the 404 page omit the topic and comparison links.
 
 ## Privacy policy
 
@@ -174,7 +180,7 @@ ask for updates this page and its date in the same pull request.
 ## User guide
 
 `site/guide/index.html`, linked from the header ("Guide") and the footer of every page. The same header
-(section links point to `/#…`) and footer as the privacy page, then one readable column (`.doc`):
+(section links point to `/#…`) as the privacy page and a footer with both topic links and Compare, then one readable column (`.doc`):
 eyebrow "Guide", `h1`, a one-sentence summary and a table of contents (`nav.doc-toc`) that links to every
 section. Each section is a `section` with an `id`, so it can be linked directly (`/guide/#helper`).
 Short paragraphs, numbered steps (`ol.steps`) and the exact labels the app uses. In order: Install, Approve the
@@ -189,11 +195,91 @@ its own. Every statement must match `README.md`, `docs/APP.md`, `docs/ARCHITECTU
 step that is not documented there stays out. **An app change that shows in the guide (a label, a menu path,
 a setting, a default, a limit) updates the guide in the same pull request.**
 
+The two English topic pages reuse the guide layout and navigation. Their footers link to the
+guide’s affiliation and trademark notice. Both home pages and the user guide link to each topic
+in the matching section and in the footer.
+
+### Automatic reconnect
+
+`site/guide/reconnect/index.html` expands “Stay connected”. It covers the profile switches,
+health checks, wake and login, the retry delays and stopping conditions, CLI settings, Activity,
+diagnosis and Touch ID. Keep ordinary drop retries distinct from the app’s unreachable-server retries.
+
+### MCP server
+
+`site/guide/mcp/index.html` expands “Use with AI assistants (MCP)”. It explains the read-only tools,
+optional connect and disconnect, privacy and confirmation, setup for each client, the agent skill
+and platform availability. Keep commands in sync with `README.md` and `site/llms.txt`.
+
+## Comparison page
+
+`site/compare/index.html` is English only. Both home pages link to it from the FAQ and footer,
+and the guide and both topic pages link from their footers. Start with the sign-in requirements
+and when to keep the vendor’s client. Give each product a separate three-column table with a
+caption, scoped headers and a labelled, keyboard-focusable scroll region. Show PassTunnel’s
+limits for the corresponding VPN type. Name every compared product in the trademark notice.
+
+Use only facts from the vendors’ public documentation. State the reading date above the tables
+(16 December 2026 for this review). “Not documented” means the pages read did not mention the
+feature. It may still be available. Keep edition, licence and platform distinctions explicit.
+Name the source pages in plain text beneath each table. Keep vendor URLs here as text only.
+No vendor logos, rankings, security or quality claims, or Product, Review or Rating markup.
+Recheck the comparison when a vendor releases a new major version and update the reading date.
+
+### FortiClient
+
+- `https://docs.fortinet.com/document/forticlient/7.4.3/administration-guide/269779/standalone-vpn-client`
+- `https://docs.fortinet.com/document/fortigate/7.6.3/fortios-release-notes/173430/ssl-vpn-tunnel-mode-no-longer-supported` (server release notes, excluded)
+- `https://docs.fortinet.com/document/forticlient/7.4.5/administration-guide/484723/connecting-vpn-with-fortitoken-mobile`
+- `https://docs.fortinet.com/document/forticlient/7.4.2/administration-guide/269675/forticlient-standalone-and-licensed-version-feature-comparison`
+- `https://docs.fortinet.com/document/forticlient/7.4.7/administration-guide/678449/ipsec-and-ssl-vpn-feature-comparison`
+- `https://docs.fortinet.com/document/forticlient/7.4.4/administration-guide/437773/save-password-auto-connect-and-always-up`
+- `https://docs.fortinet.com/document/forticlient/7.4.6/administration-guide/952200/forticlient-macos-cli-commands`
+- `https://docs.fortinet.com/document/fortiaiops/3.6.0/user-guide/406337/model-context-protocol-mcp-server` (search result for another product, excluded)
+- `https://www.fortinet.com/content/dam/fortinet/assets/legal/EULA.pdf` (generic agreement, no client-specific evidence)
+- `https://docs.fortinet.com/document/forticlient/7.4.0/licensing-guide/305570/windows-macos-and-linux-licenses`
+
+### GlobalProtect
+
+- `https://docs.paloaltonetworks.com/compatibility-matrix/reference/globalprotect/what-features-does-globalprotect-support`
+- `https://docs.paloaltonetworks.com/globalprotect/10-1/globalprotect-admin/globalprotect-user-authentication/set-up-two-factor-authentication/enable-two-factor-authentication-using-one-time-passwords-otps`
+- `https://docs.paloaltonetworks.com/ngfw/help/10-1/globalprotect/network-globalprotect-portals/globalprotect-portals-agent-configuration-tab/globalprotect-portals-agent-app-tab`
+- `https://docs.paloaltonetworks.com/globalprotect/user-guide/6-3/globalprotect-app-for-mac/use-the-globalprotect-app-for-mac`
+- `https://docs.paloaltonetworks.com/globalprotect/user-guide/6-0/globalprotect-app-for-linux/use-the-globalprotect-app-for-linux`
+- `https://www.paloaltonetworks.com/content/dam/pan/en_US/assets/pdf/legal/palo-alto-networks-end-user-license-agreement-eula.pdf` (generic agreement, no client-specific evidence)
+- `https://docs.paloaltonetworks.com/globalprotect/activation-and-onboarding/your-globalprotect-license`
+- `https://docs.paloaltonetworks.com/compatibility-matrix/reference/globalprotect/where-can-i-install-the-globalprotect-app`
+
+### Cisco Secure Client
+
+- `https://www.cisco.com/c/en/us/td/docs/security/vpn_client/anyconnect/Cisco-Secure-Client-5/feature/guide/cisco-secure-client-features-licenses-and-oss-release-5.html`
+- `https://www.cisco.com/c/en/us/td/docs/security/vpn_client/anyconnect/Cisco-Secure-Client-5/admin/guide/b-cisco-secure-client-admin-guide-5-1/anyconnect-profile-editor.html`
+- `https://www.cisco.com/c/en/us/support/docs/security/anyconnect-secure-mobility-client/213931-configure-anyconnect-secure-mobility-cli.html` (older client, no current macOS evidence)
+- `https://www.cisco.com/c/en/us/td/docs/security/vpn_client/anyconnect/Cisco-Secure-Client-5/admin/guide/b-cisco-secure-client-admin-guide-5-1/m_configure_vpn_access-noth.html`
+- `https://www.cisco.com/c/en/us/td/docs/security/vpn_client/anyconnect/Cisco-Secure-Client-5/admin/guide/b-cisco-secure-client-admin-guide-5-0/customize-localize-anyconnect.html`
+- `https://www.cisco.com/c/en/us/about/legal/cloud-and-software/end_user_license_agreement.html` (unreadable, excluded)
+- `https://www.cisco.com/c/en/us/products/collateral/security/anyconnect-secure-mobility-client/secure-client-og.html`
+
+### Tunnelblick
+
+- `https://tunnelblick.net/`
+- `https://tunnelblick.net/cMultiFactorAuthentication.html`
+- `https://tunnelblick.net/czUsing.html`
+- `https://tunnelblick.net/cUsingScripts.html`
+- `https://tunnelblick.net/cPreferences.html`
+- `https://tunnelblick.net/cAppleScriptSupport.html`
+- `https://github.com/Tunnelblick/Tunnelblick`
+- `https://github.com/Tunnelblick/Tunnelblick/issues/676` (issue history only)
+- `https://github.com/Tunnelblick/Tunnelblick/issues/896` (issue history only)
+- `https://tunnelblick.net/cFAQ.html`
+- `https://tunnelblick.net/cFileLocations.html`
+- `https://tunnelblick.net/downloads.html`
+
 ## Turkish page
 
 `site/tr/index.html` is the main page in Turkish, at <https://passtunnel.github.io/tr/>, for people who
 search or ask in Turkish. It is a translation, not a different page: the same sections in the same
-order, the same element ids (so `/tr/#faq` works like `/#faq`), the same images, the same 15 FAQ
+order, the same element ids (so `/tr/#faq` works like `/#faq`), the same images, the same 16 FAQ
 items and the same structured data node types.
 
 - **Same change, both pages.** A change to the text of the English main page (`site/index.html`) is
@@ -211,7 +297,7 @@ items and the same structured data node types.
   appears only in the MCP card and the MCP answer, like "AI assistants" on the English page. The
   screenshots stay the English renders; their `alt` text describes them in Turkish, with the app's
   Turkish names for what they show.
-- **Links to English pages.** The guide and the privacy policy are English only. Every link to them
+- **Links to English pages.** The guides, comparison and privacy policy are English only. Every link to them
   from the Turkish page carries `hreflang="en"` and says so in its text ("Kılavuz (İngilizce)",
   "İngilizce kullanım kılavuzu"); GitHub pages (README, SECURITY.md) are named as English where the
   text points to them. Paths are absolute (`/assets/…`, `/guide/…`), since the page lives one folder
@@ -241,10 +327,13 @@ the same reason.
 - **Titles and descriptions** name the category in the words people search with (macOS VPN client,
   TOTP, OpenVPN, FortiGate SSL VPN, Cisco AnyConnect, GlobalProtect) and stay natural: a title of
   about 60 characters, a description of about 155. The `og:` and `twitter:` copies are the same text.
-  - Home: "PassTunnel: macOS VPN client that fills in your TOTP code".
-  - Turkish home: "PassTunnel: TOTP kodunu otomatik giren Mac VPN istemcisi" (Turkish searches say
+  - Home: "PassTunnel – macOS VPN client with auto TOTP and reconnect".
+  - Turkish home: "PassTunnel – Otomatik TOTP ve yeniden bağlanma, Mac VPN istemcisi" (Turkish searches say
     "Mac" more than "macOS").
   - Guide: "PassTunnel user guide: set up a macOS VPN with TOTP codes".
+  - Automatic reconnect: "VPN keeps disconnecting on your Mac? Set up auto-reconnect".
+  - MCP server: "PassTunnel MCP server for AI assistants: VPN status and diagnosis".
+  - Comparison: "FortiClient, GlobalProtect, Cisco and Tunnelblick alternative for Mac".
   - Privacy: "Privacy policy · PassTunnel".
 - **JSON-LD**, one `<script type="application/ld+json">` block per page in `<head>`, a `@graph` of
   nodes that refer to each other by `@id` (`https://passtunnel.github.io/#organization`, `#website`,
@@ -258,6 +347,9 @@ the same reason.
   - Guide: `TechArticle` (the section titles as `articleSection`, the requirements as
     `dependencies`), two `HowTo`s that follow the numbered steps on the page (install and approve the
     helper; uninstall) and a `BreadcrumbList`.
+  - Automatic reconnect and MCP server: each has a `TechArticle` with its section headings and
+    a `BreadcrumbList` from Home through User guide to that page.
+  - Comparison: `TechArticle` with its section headings and a `BreadcrumbList` from Home to the comparison.
   - Privacy: `WebPage` with `dateModified` equal to its "Last updated" date, and a `BreadcrumbList`.
   - A change to the visible text that a block repeats (the FAQ, the guide's steps or section titles,
     the privacy date, a title or description) updates the block in the same pull request;
