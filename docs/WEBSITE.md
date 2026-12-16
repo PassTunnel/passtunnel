@@ -88,14 +88,19 @@ one-time codes.
 
 ## Sections
 
-Header (sticky, translucent): app icon + name, section links (the last one, "Guide", opens the user guide), GitHub, theme button, Download.
+Header (sticky, translucent): app icon + name, section links, "Compare" (the [comparison page](#comparison-page)), "Guide" (the user guide), GitHub, theme button, Download.
+Every page with the header has the same links; the comparison page and the user guide mark their own
+with `aria-current="page"`.
 Every Download button (header, hero, Install, call to action) links straight to the latest disk
 image, <https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg> (every
 release also uploads its DMG under that name without the version, see
 [RELEASING.md](RELEASING.md)); release notes and the footer's Releases link go to
 <https://github.com/PassTunnel/passtunnel/releases/latest>.
 Below 900 px the section links move into a menu button (disclosure pattern: `aria-expanded`,
-closes on Escape, on outside click and when a link is chosen).
+closes on Escape, on outside click and when a link is chosen). From 900 px up the links stay on one
+line: `style.css` tightens their spacing and hides the GitHub link below 1200 px, and tightens once more
+below 1024 px. A new or longer label has to fit at 900 px in both languages, with 15 px to spare for a
+visible scrollbar.
 
 1. **Hero.** Eyebrow "For OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect on macOS", the tagline as `h1`, one
    sentence of explanation, "Download for Mac" (the latest disk image) and the Homebrew one-liner
@@ -134,10 +139,16 @@ closes on Escape, on outside click and when a link is chosen).
    anywhere except your VPN server (no sudoers rule, no admin password at every connect).
    First-run screenshot (Add your first VPN, with the Install the helper card). Link: "Read the full security model" → SECURITY.md.
    Touch ID/Secure Enclave is covered in section 2 and the FAQ, not repeated here.
-6. **Install.** ("macOS 13 or later on Apple silicon (Cisco AnyConnect and Palo Alto GlobalProtect need macOS 15.4)".) Download ("Download the disk image, open it and drag PassTunnel to
+6. **Comparison** (`#compare`). Who PassTunnel is for and when to keep the vendor’s client, then a
+   short version of the comparison page’s “At a glance” table: the same five clients, the same legend
+   and marks, and six rows (fills in the one-time code, reconnects after a drop, free, single sign-on,
+   host checks, client certificates), so it shows PassTunnel’s limits as well as its strengths. Below it
+   the documentation reading date, what “Not documented” means and a link to the
+   [comparison page](#comparison-page), whose rules apply here too.
+7. **Install.** ("macOS 13 or later on Apple silicon (Cisco AnyConnect and Palo Alto GlobalProtect need macOS 15.4)".) Download ("Download the disk image, open it and drag PassTunnel to
    Applications", a "Release notes" link to the latest release, "Download for Mac"), Homebrew (the
    two commands, copyable), build from source (README). The lead points to the user guide.
-7. **FAQ** (`<details>`), questions phrased the way people ask them and answers that each read
+8. **FAQ** (`<details>`), questions phrased the way people ask them and answers that each read
    correctly when quoted alone. First, open by default, "What is PassTunnel?": the definition (free,
    open-source VPN client for macOS, the four types, TOTP secret in the Keychain, code sent with the
    password on Connect, Apple silicon and macOS 13, CLI and MCP server). Then: free and open source
@@ -156,10 +167,11 @@ closes on Escape, on outside click and when a link is chosen).
    needs (macOS 15.4), and the same for Palo Alto GlobalProtect (no single sign-on or client
    certificates, the host information report is never sent so access may be limited; macOS 15.4).
    The FAQ is mirrored word for word in the page's `FAQPage` structured data (see below).
-8. **Call to action**, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
+9. **Call to action**, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
    (the Turkish page, `hreflang="tr"`), and
-   "PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco or Palo Alto Networks. OpenVPN, FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect
-   are trademarks of their respective owners." The privacy page and the 404 page omit the topic and comparison links.
+   "PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco, Palo Alto Networks or the Tunnelblick project. OpenVPN, FortiGate,
+   FortiClient, Cisco AnyConnect, Cisco Secure Client, Palo Alto GlobalProtect and Tunnelblick
+   are trademarks of their respective owners." (the pages that do not compare clients name only the VPN types). In the footer, the privacy page and the 404 page omit the topic and comparison links.
 
 ## Privacy policy
 
@@ -213,8 +225,9 @@ and platform availability. Keep commands in sync with `README.md` and `site/llms
 
 ## Comparison page
 
-`site/compare/index.html` is English only. Both home pages link to it from the FAQ and footer,
-and the guide and both topic pages link from their footers. Start with the sign-in requirements
+`site/compare/index.html` is English only. Every page with the header links to it there ("Compare").
+Both home pages also link to it from their comparison section, the FAQ and the footer, and the guide
+and both topic pages from their footers. Start with the sign-in requirements
 and when to keep the vendor’s client. Give each product a separate three-column table with a
 caption, scoped headers and a labelled, keyboard-focusable scroll region. Show PassTunnel’s
 limits for the corresponding VPN type. Name every compared product in the trademark notice.
@@ -223,8 +236,10 @@ Immediately after the article header, before “On this page”, the “At a gla
 all five clients. Its legend pairs each mark with a label. A check in a filled circle means
 “Yes”, a half-filled circle means “Depends”, an × means “No” and a dash means “Not documented”.
 Each “Depends” cell names the condition below the mark. The four other clients’ names link to
-their detailed tables. **When a detailed table changes, update the corresponding marks and
-notes in the same pull request.**
+their detailed tables. The comparison section of both home pages repeats six of its rows; every
+mark and condition there means the same as here, and it adds no claim of its own. **When a detailed
+table changes, update the corresponding marks and notes in “At a glance” and in the tables of both
+home pages in the same pull request, and keep the reading date the same on all three pages.**
 
 Use only facts from the vendors’ public documentation. State the reading date above the tables
 (16 December 2026 for this review). “Not documented” means the pages read did not mention the
@@ -306,7 +321,8 @@ items and the same structured data node types.
   Turkish names for what they show.
 - **Links to English pages.** The guides, comparison and privacy policy are English only. Every link to them
   from the Turkish page carries `hreflang="en"` and says so in its text ("Kılavuz (İngilizce)",
-  "İngilizce kullanım kılavuzu"); GitHub pages (README, SECURITY.md) are named as English where the
+  "İngilizce kullanım kılavuzu"). In the header bar "(İngilizce)" does not fit, so from 900 px up it is
+  hidden visually and kept for screen readers (`.nav-lang`); the mobile menu shows it. GitHub pages (README, SECURITY.md) are named as English where the
   text points to them. Paths are absolute (`/assets/…`, `/guide/…`), since the page lives one folder
   down.
 - **Language links.** Both main pages carry `<link rel="alternate" hreflang="en">`,

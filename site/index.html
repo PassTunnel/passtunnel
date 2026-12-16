@@ -334,6 +334,10 @@
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12h12"/><path d="m12 6 6 6-6 6"/><path d="M20.5 5v14"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 8h16"/><path d="M4 16h16"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="M18 6 6 18"/></symbol>
+  <symbol id="i-yes" viewBox="0 0 24 24"><circle class="icon-fill" cx="12" cy="12" r="11"/><path d="m7 12 3.5 3.5L17 9" stroke="var(--bg)" stroke-width="2.5"/></symbol>
+  <symbol id="i-depends" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path class="icon-fill" d="M12 2a10 10 0 0 0 0 20z"/></symbol>
+  <symbol id="i-no" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" stroke-width="2.5"/></symbol>
+  <symbol id="i-undocumented" viewBox="0 0 24 24"><path d="M6 12h12" stroke-width="2.5"/></symbol>
 </svg>
 
 <a class="skip-link" href="#main">Skip to content</a>
@@ -351,6 +355,7 @@
       <li><a class="nav-link" href="#security">Security</a></li>
       <li><a class="nav-link" href="#install">Install</a></li>
       <li><a class="nav-link" href="#faq">FAQ</a></li>
+      <li><a class="nav-link" href="/compare/">Compare</a></li>
       <li><a class="nav-link" href="guide/">Guide</a></li>
       <li class="menu-only"><a class="nav-link" href="https://github.com/PassTunnel/passtunnel">GitHub</a></li>
     </ul>
@@ -713,6 +718,97 @@
   </div>
 </section>
 
+<section class="section glance" id="compare" aria-labelledby="compare-title">
+  <div class="wrap">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Comparison</p>
+        <h2 class="h2" id="compare-title">Is it the right client for you?</h2>
+      </div>
+      <p class="lead">Yes, if a password and a one-time code are enough to sign in. If your company requires single sign-on (SAML), host checks or client certificates outside OpenVPN, keep the vendor’s client.</p>
+    </div>
+
+    <p class="glance-legend">
+      <span><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg> Yes</span>
+      <span><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg> Depends</span>
+      <span><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg> No</span>
+      <span><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg> Not documented</span>
+    </p>
+    <div class="comparison" tabindex="0" role="region" aria-label="PassTunnel and four other Mac VPN clients in short">
+      <table>
+        <caption class="sr-only">Main differences between PassTunnel and four other Mac VPN clients</caption>
+        <thead>
+          <tr>
+            <th scope="col">Feature</th>
+            <th scope="col">PassTunnel</th>
+            <th scope="col">FortiClient</th>
+            <th scope="col">GlobalProtect</th>
+            <th scope="col">Cisco Secure Client</th>
+            <th scope="col">Tunnelblick</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Fills in the one-time code for you</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+            <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Reconnects after a drop</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Edition</small></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Set by admin</small></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Free</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>VPN-only edition</small></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Basic VPN</small></td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Single sign-on (SAML)</th>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Edition</small></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Licence</small></td>
+            <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Host checks</th>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">No</span></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Licensed edition</small></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Gateway licence</small></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>Licence</small></td>
+            <td><svg class="icon mark-undocumented" width="22" height="22" aria-hidden="true"><use href="#i-undocumented"/></svg><span class="sr-only">Not documented</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Client certificates</th>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>OpenVPN only</small></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="glance-foot">
+      <p>We read the vendors’ public documentation on <time datetime="2026-12-16">16 December 2026</time>. “Not documented” means we found no mention of the feature in those pages. The feature may still be available.</p>
+      <a class="btn btn-ghost btn-md" href="/compare/">
+        <span>See the full comparison</span>
+        <svg class="icon icon-bold" width="18" height="18" aria-hidden="true"><use href="#i-arrow"/></svg>
+      </a>
+    </div>
+  </div>
+</section>
+
 <section class="section" id="install" aria-labelledby="install-title">
   <div class="wrap">
     <div class="section-head">
@@ -888,7 +984,7 @@
         </ul>
       </nav>
     </div>
-    <p class="legal">PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco or Palo Alto Networks. OpenVPN, FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect are trademarks of their respective owners.</p>
+    <p class="legal">PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco, Palo Alto Networks or the Tunnelblick project. OpenVPN, FortiGate, FortiClient, Cisco AnyConnect, Cisco Secure Client, Palo Alto GlobalProtect and Tunnelblick are trademarks of their respective owners.</p>
   </div>
 </footer>
 
