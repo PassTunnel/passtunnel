@@ -423,9 +423,9 @@
 
     <section id="reconnect" aria-labelledby="reconnect-title">
       <h2 id="reconnect-title">Stay connected</h2>
-      <p>Some of these are switches in the profile editor; the rest are settings or things PassTunnel does by itself.</p>
+      <p>If your VPN keeps dropping, <a class="text-link" href="/guide/reconnect/">set up automatic reconnect and check the activity log</a>.</p>
       <ul>
-        <li><strong>Reconnect automatically if the link drops</strong> (editor switch). After a drop, PassTunnel reconnects with a fresh code, waiting 5, 15 and then 45 seconds between attempts. With it on, PassTunnel also reconnects right after the Mac wakes if the link dropped during sleep, unless the profile asks for Touch ID: then a notification says it disconnected while the Mac was asleep, and clicking it reconnects. The switch is unavailable when PassTunnel cannot connect without asking you (it needs a saved user name, the password in the Keychain and a generated code, or none); the editor says so. A rejected sign-in is never retried, so your account is not locked.</li>
+        <li><strong>Reconnect automatically if the link drops</strong> (editor switch). After a drop, PassTunnel reconnects with a fresh code, waiting 5, 15 and then 45 seconds between attempts. With it on, PassTunnel also reconnects right after the Mac wakes if the link dropped during sleep, unless the profile asks for Touch ID: then a notification says it disconnected while the Mac was asleep, and clicking it reconnects. The switch is unavailable when PassTunnel cannot connect without asking you (it needs a saved user name, the password in the Keychain and a generated code, or none); the editor says so. PassTunnel stops retrying if the server rejects the sign-in.</li>
         <li><strong>Health check</strong> (Advanced → Connection). Enter a host inside the VPN, such as <code>10.0.0.5</code> or <code>host:port</code>, and use <strong>Test</strong> to try it. While the profile is connected, PassTunnel checks it every 30 seconds. After two failures the profile shows as <strong>Connected · not responding</strong> and you get a notification; with automatic reconnect on, PassTunnel reconnects once per outage.</li>
         <li><strong>Session limit</strong> (Advanced → Connection), in minutes; 0 means no limit. PassTunnel reminds you before the server ends the session. How early is set in Settings → General → Notifications → Session limit.</li>
         <li><strong>Connect at login</strong> (editor switch). Profiles with this switch connect when PassTunnel opens at login. A profile that would ask for anything gets a notification to click instead.</li>
@@ -465,6 +465,7 @@
         <li>A profile with Touch ID turned on still shows the prompt on your Mac, and nothing happens until you confirm.</li>
         <li>No tool returns passwords, TOTP secrets, one-time codes or configuration files, and none creates, changes or deletes profiles.</li>
       </ul>
+      <p>See the <a class="text-link" href="/guide/mcp/">MCP server guide</a> for each tool’s results and setup instructions by client.</p>
       <h3>Claude Code</h3>
       <div class="code">
         <div class="code-head">
@@ -611,12 +612,15 @@
           <li><a class="nav-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">Releases</a></li>
           <li><a class="nav-link" href="https://github.com/PassTunnel/passtunnel/blob/main/SECURITY.md">Security</a></li>
           <li><a class="nav-link" href="/guide/" aria-current="page">Guide</a></li>
+          <li><a class="nav-link" href="/guide/reconnect/">Reconnect</a></li>
+          <li><a class="nav-link" href="/guide/mcp/">MCP server</a></li>
+          <li><a class="nav-link" href="/compare/">Compare</a></li>
           <li><a class="nav-link" href="/privacy/">Privacy</a></li>
           <li><a class="nav-link" href="https://github.com/PassTunnel/passtunnel/blob/main/LICENSE">License (MIT)</a></li>
         </ul>
       </nav>
     </div>
-    <p class="legal">PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco or Palo Alto Networks. OpenVPN, FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect are trademarks of their respective owners.</p>
+    <p class="legal" id="legal">PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco or Palo Alto Networks. OpenVPN, FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect are trademarks of their respective owners.</p>
   </div>
 </footer>
 
