@@ -2174,6 +2174,71 @@ kbd {
   border-top: 1px solid var(--line);
 }
 
+.glance-legend,
+.glance-legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#glance .glance-legend {
+  flex-wrap: wrap;
+  column-gap: 16px;
+  font-size: 14px;
+}
+
+.mark-yes { color: var(--live-text); }
+.mark-depends { color: var(--warn-text); }
+.mark-no { color: var(--fg-2); }
+.mark-undocumented { color: var(--fg-3); }
+
+#glance table {
+  min-width: 40rem;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+#glance :is(th, td) {
+  padding: 10px 4px;
+  vertical-align: middle;
+}
+
+#glance tbody :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+
+#glance th:first-child {
+  position: sticky;
+  left: 0;
+  width: 19%;
+  padding-left: 10px;
+  background: var(--bg-soft);
+  text-align: left;
+}
+
+#glance :is(th, td):nth-child(2) {
+  background: var(--ph-bg);
+}
+
+#glance a {
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+}
+
+#glance td .icon {
+  margin: 0 auto;
+}
+
+#glance small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 /* Guide: table of contents, numbered steps, code and figures inside a document. */
 
 .doc-toc {

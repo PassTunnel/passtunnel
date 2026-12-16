@@ -219,6 +219,13 @@ and when to keep the vendor’s client. Give each product a separate three-colum
 caption, scoped headers and a labelled, keyboard-focusable scroll region. Show PassTunnel’s
 limits for the corresponding VPN type. Name every compared product in the trademark notice.
 
+Immediately after the article header, before “On this page”, the “At a glance” table compares
+all five clients. Its legend pairs each mark with a label. A check in a filled circle means
+“Yes”, a half-filled circle means “Depends”, an × means “No” and a dash means “Not documented”.
+Each “Depends” cell names the condition below the mark. The four other clients’ names link to
+their detailed tables. **When a detailed table changes, update the corresponding marks and
+notes in the same pull request.**
+
 Use only facts from the vendors’ public documentation. State the reading date above the tables
 (16 December 2026 for this review). “Not documented” means the pages read did not mention the
 feature. It may still be available. Keep edition, licence and platform distinctions explicit.
