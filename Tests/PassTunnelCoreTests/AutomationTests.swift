@@ -689,6 +689,7 @@ final class MCPServerTests: XCTestCase {
         forti.host = "vpn.example.com"
         forti.autoReconnect = true
         forti.connectAtLogin = true
+        forti.group = "Work"
         try store.save(forti)
         try store.setDefault(p.id)
         let management = StubQuerier(.success(ManagementState(name: "CONNECTED", localIP: "10.8.0.6", since: t0)), shares: false)
@@ -699,6 +700,8 @@ final class MCPServerTests: XCTestCase {
         let list = try await callTool(server, "list_profiles")
         let profiles = try XCTUnwrap((list["structuredContent"] as? [String: Any])?["profiles"] as? [[String: Any]])
         XCTAssertEqual(profiles.map { $0["id"] as? String }, ["acme", "lab"])
+        XCTAssertNil(profiles[0]["group"])
+        XCTAssertEqual(profiles[1]["group"] as? String, "Work")
         XCTAssertEqual(profiles[0]["state"] as? String, "connected")
         XCTAssertEqual(profiles[0]["is_default"] as? Bool, true)
         XCTAssertEqual(profiles[0]["protected"] as? Bool, false)
@@ -858,6 +861,18 @@ final class MCPServerTests: XCTestCase {
         }
         let text = sent.map { String(decoding: $0, as: UTF8.self) }.joined()
         XCTAssertFalse(text.lowercased().contains("experimental"), text)
+    }
+
+    func testListProfilesGroupIsOptional() async throws {
+        let server = makeServer(allowConnect: true)
+        let list = try await reply(server, request(2, "tools/list"))
+        let tools = try XCTUnwrap((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        var schema = try XCTUnwrap(tools.first { $0["name"] as? String == "list_profiles" }?["outputSchema"] as? [String: Any])
+        for key in ["properties", "profiles", "items"] { schema = try XCTUnwrap(schema[key] as? [String: Any]) }
+        let group = try XCTUnwrap((schema["properties"] as? [String: Any])?["group"] as? [String: Any])
+        XCTAssertEqual(group["type"] as? String, "string")
+        XCTAssertNotNil(group["description"])
+        XCTAssertFalse(try XCTUnwrap(schema["required"] as? [String]).contains("group"))
     }
 
     func testOutputSchemasDescribeTheNoticesAndTheGlobalProtectFailure() async throws {

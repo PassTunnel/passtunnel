@@ -6,7 +6,7 @@ import PassTunnelVPNConfig
 public enum ProfileFields {
     /// Settable keys in editor order. Aliases are accepted by `set` (see `canonicalKey`).
     public static let keys = [
-        "name", "badge", "icon", "badge_style", "pinned", "order",
+        "name", "badge", "icon", "badge_style", "pinned", "group", "order",
         "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "otp_delivery", "otp_template",
         "require_auth", "session_limit_min", "auto_reconnect", "connect_at_login", "health_host",
         "host", "port", "usergroup", "authgroup", "gateway", "skip_portal", "trusted_cert", "server_cert",
@@ -26,7 +26,7 @@ public enum ProfileFields {
     /// The only keys of a code-only profile (`VPNType.code`): its name and look, its code and the confirmation
     /// before the code is shown. Everything about connecting is `.wrongProfileType` there.
     static let codeOnlyKeys: Set<String> = [
-        "name", "badge", "icon", "badge_style", "pinned", "order", "digits", "period", "algorithm", "require_auth"
+        "name", "badge", "icon", "badge_style", "pinned", "group", "order", "digits", "period", "algorithm", "require_auth"
     ]
 
     static let aliases = [
@@ -77,6 +77,9 @@ public enum ProfileFields {
         case "icon": p.icon = value
         case "badge_style": p.badgeStyle = try choice(BadgeStyle.self)
         case "pinned": p.pinned = try bool()
+        case "group":
+            guard raw.isEmpty || ProfileGroups.clean(raw) != nil else { throw bad() }
+            p.group = value
         case "order": p.order = try int()
         case "username":
             if p.type.usesOpenConnect { try Profile.checkUsername(value, type: p.type) }  // FortiGate's limit: in save
@@ -167,6 +170,7 @@ public enum ProfileFields {
         case "icon": return p.icon
         case "badge_style": return p.badgeStyle.rawValue
         case "pinned": return String(p.pinned)
+        case "group": return p.group
         case "order": return String(p.order)
         case "username": return p.username
         case "password_mode": return p.passwordMode.rawValue

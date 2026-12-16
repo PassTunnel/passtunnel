@@ -416,8 +416,9 @@ passtunnel diagnose --check-clock             # what would stop a connect; is th
 passtunnel completion zsh > ~/.zfunc/_passtunnel
 ```
 
-`passtunnel set ID key=value…` accepts the same settings as the editor; `passtunnel help set` lists
-the keys and `passtunnel help` lists all commands.
+`passtunnel set ID key=value…` accepts the editor settings and the sidebar group. Use
+`passtunnel set ID group=Work` to join or create a group and `passtunnel set ID group=` to leave it.
+`passtunnel help set` lists the keys and `passtunnel help` lists all commands.
 
 **For scripts:** every command takes `--json` (results on stdout, errors as
 `{"error":{"code":…,"message":…}}`), `--no-input` (never ask on the terminal; also

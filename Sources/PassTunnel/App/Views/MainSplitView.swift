@@ -21,7 +21,7 @@ struct MainSplitView: View {
             SplitDetail(previewLoginQuestion: previewLoginQuestion)
         }
         .modifier(HiddenWindowTitle())
-        .overlay { if dropTargeted { DropHighlight() } }
+        .overlay { if dropTargeted || model.sidebarHover?.isImport == true { DropHighlight() } }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { ImportActions.handleDrop($0) }
         .background {
             Color.clear.sheet(item: $model.editor) { request in
@@ -41,6 +41,11 @@ struct MainSplitView: View {
         .background {
             Color.clear.sheet(item: $model.overlapRequest) { request in
                 OverlapSheet(request: request).environmentObject(model)
+            }
+        }
+        .background {
+            Color.clear.sheet(item: $model.groupPrompt) { prompt in
+                GroupNameSheet(prompt: prompt).environmentObject(model)
             }
         }
         .alert(item: $model.alert) { alert in
@@ -173,16 +178,46 @@ struct ProfileSidebar: View {
     /// they draw it in its place themselves (RenderSnapshots).
     var previewWithoutSearch = false
 
-    var body: some View {
-        let items = model.filteredProfiles
-        let unsupportedItems = model.filteredUnsupported
-        List(selection: $model.selection) {
-            Section {
-                ForEach(items) { p in
-                    SidebarRow(profile: p)
-                        .tag(p.id)
+    private func rows(_ profiles: [Profile]) -> some View {
+        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, p in
+            SidebarRow(profile: p)
+                .modifier(ProfileDropTarget(rowID: p.id))
+                .listRowInsets(EdgeInsets())
+                .accessibilityActions {
+                    if !model.isSearching {
+                        if index > 0 {
+                            Button(String(localized: "Move Up")) {
+                                model.move(in: p.group, fromOffsets: IndexSet(integer: index), toOffset: index - 1)
+                            }
+                        }
+                        if index + 1 < profiles.count {
+                            Button(String(localized: "Move Down")) {
+                                model.move(in: p.group, fromOffsets: IndexSet(integer: index), toOffset: index + 2)
+                            }
+                        }
+                    }
                 }
-                .onMove(perform: model.searchText.isEmpty ? { model.move(fromOffsets: $0, toOffset: $1) } : nil)
+                .tag(p.id)
+        }
+    }
+
+    var body: some View {
+        let sections = model.sidebarSections
+        let items = sections.first(where: { $0.name == nil })?.profiles ?? []
+        let unsupportedItems = model.filteredUnsupported
+        let selection = Binding<String?>(
+            get: { model.selection },
+            set: { id in
+                if id == nil, let selected = model.selection.flatMap(model.profile),
+                    !selected.group.isEmpty, model.isCollapsed(selected.group)
+                {
+                    return
+                }
+                model.selection = id
+            })
+        List(selection: selection) {
+            Section {
+                rows(items)
                 ForEach(unsupportedItems) { p in
                     UnsupportedSidebarRow(profile: p)
                         .tag(p.id)
@@ -199,7 +234,7 @@ struct ProfileSidebar: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
                     .accessibilityElement(children: .combine)
-                } else if items.isEmpty && unsupportedItems.isEmpty && !model.searchText.isEmpty {
+                } else if sections.isEmpty && unsupportedItems.isEmpty && model.isSearching {
                     Text(String(localized: "No profiles match “\(model.searchText)”."))
                         .typography(.hint)
                         .foregroundStyle(Palette.fg2)
@@ -208,6 +243,18 @@ struct ProfileSidebar: View {
                 }
             } header: {
                 Text(String(localized: "Profiles"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .modifier(ProfileDropTarget())
+            }
+            ForEach(sections.filter { $0.name != nil }, id: \.name) { section in
+                if let name = section.name {
+                    Section {
+                        if !model.isCollapsed(name) { rows(section.profiles) }
+                    } header: {
+                        ProfileGroupHeader(name: name, profiles: section.profiles)
+                    }
+                }
             }
         }
         .listStyle(.sidebar)
@@ -270,6 +317,7 @@ struct ProfileMenuItems: View {
         Divider()
         Toggle(String(localized: "Pin to Menu Bar"), isOn: Binding(get: { p.pinned }, set: { _ in model.togglePin(p) }))
         Toggle(String(localized: "Default Profile"), isOn: Binding(get: { model.isDefault(p) }, set: { _ in model.makeDefault(p) }))
+        MoveToGroupMenu(profile: p)
         Divider()
         Button(String(localized: "Delete…"), role: .destructive) { model.pendingDelete = p }
     }
@@ -339,7 +387,8 @@ struct SidebarRow: View {
                 SidebarCode(profile: profile)
             }
         }
-        .padding(.vertical, 5)
+        // Keep the sidebar’s 4 pt insets inside the drop target alongside the row’s 5 pt padding.
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: profile.name))
@@ -399,10 +448,10 @@ struct SplitWindowCommands: View {
         let selected = model.selection.flatMap(model.profile)
         let blocked =
             model.editor != nil || model.credentialRequest != nil || model.importReview != nil
-            || model.overlapRequest != nil
+            || model.overlapRequest != nil || model.groupPrompt != nil
         Button(String(localized: "Connect or Disconnect")) { selected.map(model.runAction) }
             .keyboardShortcut(.return, modifiers: [.command])
-            .disabled(selected.map { !model.displayStatus($0).allowsAction } ?? true || blocked)
+            .disabled(blocked || (selected.map { !model.displayStatus($0).allowsAction } ?? true))
         Button(String(localized: "Copy Code")) {
             if let p = selected, !Self.textFieldHasKey { model.copyCode(p) }
         }

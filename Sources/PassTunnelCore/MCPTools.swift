@@ -432,6 +432,7 @@ enum Schema {
     static let profileSummary = result(
         [
             "id": string, "name": string, "type": vpnType, "is_default": bool, "pinned": bool, "username": string,
+            "group": described(string, "Sidebar group name. Omitted for ungrouped profiles."),
             "password_mode": oneOf(PasswordMode.allCases.map(\.rawValue)), "otp_mode": oneOf(OTPMode.allCases.map(\.rawValue)),
             "require_auth": oneOf(AuthRequirement.allCases.map(\.rawValue)), "protected": bool, "auto_reconnect": bool,
             "connect_at_login": bool, "state": state, "needs_newer_version": bool, "connect_refusal": connectRefusal,

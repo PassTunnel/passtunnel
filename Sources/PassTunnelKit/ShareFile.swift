@@ -2,7 +2,7 @@ import Foundation
 
 /// Portable profile file:
 /// `{"passtunnel_profile": 1, "profile": {…}, "files": {"config.ovpn": "<base64>"}}`.
-/// The profile omits the per-user fields (username, last_username, order, mgmt_port, pinned, require_auth,
+/// The profile omits the per-user fields (username, last_username, order, mgmt_port, pinned, group, require_auth,
 /// connect_at_login, config_imported_at). Secrets are never included, and neither are the keys of the profile this
 /// version does not know (`Profile.unknownKeys`); keys of an imported profile this version does not know are ignored.
 ///

@@ -205,7 +205,12 @@ final class AppModel: ObservableObject {
     /// Re-reads the profiles and their TOTP secrets. Cheap when nothing changed (no UI update),
     /// so it is safe to call after the app's own writes.
     func reload() {
-        let fresh = store.list()
+        if reloadProfiles() { pruneGroups(prefs.collapsedGroups) }
+    }
+
+    private func reloadProfiles() -> Bool {
+        guard let listing = try? store.listing() else { return false }
+        let fresh = listing.profiles
         // Nothing of a profile this Mac cannot connect (Cisco AnyConnect below macOS 15.4) is read or unlocked.
         let usable = connections.profilesWithUsableSecrets(fresh)
         // A "Confirm with Touch ID" setting edited by hand: encrypt what it protects (no prompt).
@@ -221,14 +226,21 @@ final class AppModel: ObservableObject {
         let unknown = store.listUnsupported()
         if unknown != unsupported { unsupported = unknown }
         if let sel = selection, !fresh.contains(where: { $0.id == sel }), !unknown.contains(where: { $0.id == sel }) { selection = nil }
+        return listing.complete
     }
 
     /// Picks up changes made by the CLI (profiles, Keychain items, preferences). Editor sheets keep
     /// their own copy, so in-app edits in progress are not discarded.
     func reloadFromDisk() {
-        reload()
-        let diskPrefs = Preferences.load(paths: paths)
-        if diskPrefs != prefs { prefs = diskPrefs }
+        let complete = reloadProfiles()
+        var diskPrefs = Preferences.load(paths: paths)
+        let original = diskPrefs.collapsedGroups
+        if complete { diskPrefs.collapsedGroups = existingGroups(in: original) }
+        if diskPrefs != prefs {
+            prefs = diskPrefs
+        } else if original != prefs.collapsedGroups {
+            do { try prefs.save(paths: paths) } catch { showError(error) }
+        }
         refreshHelperStatus()
     }
 
@@ -290,17 +302,20 @@ final class AppModel: ObservableObject {
     /// Nothing to show in the sidebar: the first-run view takes the window.
     var hasNoProfiles: Bool { profiles.isEmpty && unsupported.isEmpty }
 
+    private var searchQuery: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isSearching: Bool { !searchQuery.isEmpty }
+
     var filteredProfiles: [Profile] {
-        let q = searchText.trimmingCharacters(in: .whitespaces)
+        let q = searchQuery
         guard !q.isEmpty else { return profiles }
         return profiles.filter {
-            $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q)
+            $0.group.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q)
                 || $0.username.localizedCaseInsensitiveContains(q) || $0.host.localizedCaseInsensitiveContains(q)
         }
     }
 
     var filteredUnsupported: [UnsupportedProfile] {
-        let q = searchText.trimmingCharacters(in: .whitespaces)
+        let q = searchQuery
         guard !q.isEmpty else { return unsupported }
         return unsupported.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
     }
@@ -1140,11 +1155,109 @@ final class AppModel: ObservableObject {
         editor = EditorRequest(profileID: nil, newType: type)
     }
 
-    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var list = profiles
-        list.move(fromOffsets: source, toOffset: destination)
-        for (i, p) in list.enumerated() where p.order != i {
-            do { try store.update(p.id) { $0.order = i } } catch { showError(error) }
+    struct GroupPrompt: Identifiable {
+        let id = UUID()
+        var oldName: String?
+        var profileIDs: [String] = []
+    }
+
+    @Published var groupPrompt: GroupPrompt?
+    @Published var sidebarHover: SidebarHover?
+    var sidebarDrag: (id: String, session: UUID)?
+
+    var sidebarSections: [ProfileGroups.Section] { ProfileGroups.sections(filteredProfiles) }
+    var groupNames: [String] { ProfileGroups.sections(profiles).compactMap(\.name) }
+
+    func isCollapsed(_ name: String) -> Bool {
+        !isSearching && prefs.collapsedGroups.contains { ProfileGroups.matches($0, name) }
+    }
+
+    func toggleGroup(_ name: String) {
+        guard !isSearching else { return }
+        let closing = !isCollapsed(name)
+        prefs.collapsedGroups = groupNames.filter { $0 == name ? closing : isCollapsed($0) }
+    }
+
+    func moveToGroup(_ profile: Profile, _ name: String?) {
+        assignGroup([profile.id], name)
+    }
+
+    func renameGroup(_ old: String, _ new: String) {
+        changeGroup(old, to: new)
+    }
+
+    func ungroup(_ name: String) {
+        changeGroup(name, to: nil)
+    }
+
+    private func changeGroup(_ old: String, to new: String?) {
+        let current: [Profile]
+        do { current = try store.listing().profiles } catch { return showError(error) }
+        let others = current.map(\.group).filter { !ProfileGroups.matches($0, old) }
+        let group = new.flatMap { ProfileGroups.resolved($0, in: others) }
+        guard new == nil || group != nil else { return showError(PTError.invalidField("group")) }
+        var collapsed = prefs.collapsedGroups
+        if let group, !others.contains(group), collapsed.contains(where: { ProfileGroups.matches($0, old) }) {
+            collapsed.append(group)
+        }
+        for member in current where ProfileGroups.matches(member.group, old) {
+            do {
+                try store.update(member.id) {
+                    if ProfileGroups.matches($0.group, old) { $0.group = group ?? "" }
+                }
+            } catch PTError.profileNotFound { continue } catch { showError(error) }
+        }
+        if reloadProfiles() { pruneGroups(collapsed) }
+    }
+
+    func assignGroup(_ ids: [String], _ name: String?) {
+        let current = store.list()
+        let group = name.flatMap { ProfileGroups.resolved($0, in: current.map(\.group)) }
+        guard name == nil || group != nil else { return showError(PTError.invalidField("group")) }
+        saveOrder(ProfileGroups.assigning(ids, to: group ?? "", in: current), comparedTo: current)
+    }
+
+    private func existingGroups(in collapsed: [String]) -> [String] {
+        guard !collapsed.isEmpty else { return [] }
+        return groupNames.filter { name in collapsed.contains { ProfileGroups.matches(name, $0) } }
+    }
+
+    private func pruneGroups(_ collapsed: [String]) {
+        let names = existingGroups(in: collapsed)
+        if names != prefs.collapsedGroups { prefs.collapsedGroups = names }
+    }
+
+    func handleDrop(_ id: String, on target: ProfileGroups.Target) {
+        guard !isSearching else { return }
+        let current = store.list()
+        switch ProfileGroups.drop(id, on: target, in: current) {
+        case .none: return
+        case .join(let name):
+            let group = ProfileGroups.resolved(name ?? "", in: current.map(\.group)) ?? ""
+            saveOrder(ProfileGroups.assigning([id], to: group, in: current), comparedTo: current)
+        case .prompt(let other): groupPrompt = GroupPrompt(profileIDs: [other, id])
+        case .insert(let other, let after):
+            saveOrder(ProfileGroups.inserting(id, beside: other, after: after, in: current), comparedTo: current)
+        }
+    }
+
+    func move(in group: String?, fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard !isSearching else { return }
+        saveOrder(ProfileGroups.move(profiles, in: group, from: source, to: destination), comparedTo: profiles)
+    }
+
+    private func saveOrder(_ list: [Profile], comparedTo original: [Profile]) {
+        guard list != original else { return }
+        let groups = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0.group) })
+        for (i, p) in list.enumerated() {
+            let changed = groups[p.id] != p.group
+            guard changed || p.order != i else { continue }
+            do {
+                try store.update(p.id) {
+                    $0.order = i
+                    if changed { $0.group = p.group }
+                }
+            } catch PTError.profileNotFound { continue } catch { showError(error) }
         }
         reload()
     }

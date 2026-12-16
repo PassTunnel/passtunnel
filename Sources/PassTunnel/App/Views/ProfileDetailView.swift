@@ -171,6 +171,7 @@ private struct DetailMoreMenu: View {
                 model.togglePin(p)
             }
             Toggle(String(localized: "Default Profile"), isOn: Binding(get: { model.isDefault(p) }, set: { _ in model.makeDefault(p) }))
+            MoveToGroupMenu(profile: p)
             Divider()
             Button(String(localized: "Delete…"), role: .destructive) { model.pendingDelete = p }
         } label: {

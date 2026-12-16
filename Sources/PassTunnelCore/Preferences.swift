@@ -9,6 +9,7 @@ public enum AppAppearance: String, Codable, CaseIterable, Sendable { case system
 /// (e.g. `auto_update` from before Sparkle, which keeps its own setting, or `showLock` from the menu bar before
 /// the redesign).
 public struct Preferences: Codable, Equatable {
+    public var collapsedGroups: [String] = []
     public var defaultProfile: String? = nil
     // General
     public var appearance = AppAppearance.system
@@ -64,7 +65,7 @@ public struct Preferences: Codable, Equatable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case defaultProfile, appearance, badgePalette, hideCodes, clearClipboardAfter, showInDock
+        case collapsedGroups, defaultProfile, appearance, badgePalette, hideCodes, clearClipboardAfter, showInDock
         case launchAtLogin, waitForFreshCode, notifyOnDrop, notifyHealth, sessionNotifyMin, sessionWarnMin
         case hotkeys, autoType, authReuseMinutes
         case autoInstallHelper, helperRemoved
@@ -75,6 +76,7 @@ public struct Preferences: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Preferences()
+        collapsedGroups = c.lenient([String].self, .collapsedGroups) ?? []
         defaultProfile = c.lenient(String.self, .defaultProfile).flatMap { $0.isEmpty ? nil : $0 }
         appearance =
             c.lenientEnum(AppAppearance.self, .appearance)
@@ -102,6 +104,7 @@ public struct Preferences: Codable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        if !collapsedGroups.isEmpty { try c.encode(collapsedGroups, forKey: .collapsedGroups) }
         try c.encodeIfPresent(defaultProfile, forKey: .defaultProfile)
         try c.encode(appearance, forKey: .appearance)
         try c.encode(badgePalette, forKey: .badgePalette)

@@ -19,15 +19,26 @@ public struct ProfileStore {
 
     /// All readable profiles, sorted by (order, name). Damaged entries are skipped.
     public func list() -> [Profile] {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: paths.profilesDir.path) else { return [] }
-        let profiles = names.filter(Slug.isValid).compactMap { try? load($0) }
-        return profiles.sorted {
+        (try? listing().profiles) ?? []
+    }
+
+    /// Absence from a partial listing cannot establish that a group has disappeared.
+    public func listing() throws -> (profiles: [Profile], complete: Bool) {
+        let names = try FileManager.default.contentsOfDirectory(atPath: paths.profilesDir.path)
+        var complete = true
+        let profiles = names.filter(Slug.isValid).compactMap { id -> Profile? in
+            do { return try load(id) } catch {
+                if unsupportedProfile(id) == nil { complete = false }
+                return nil
+            }
+        }
+        let sorted = profiles.sorted {
             if $0.order != $1.order { return $0.order < $1.order }
             let byName = $0.name.localizedStandardCompare($1.name)
             if byName != .orderedSame { return byName == .orderedAscending }
             return $0.id < $1.id
         }
+        return (sorted, complete)
     }
 
     /// Profiles of a VPN type this version does not know (written by a newer PassTunnel), sorted like `list()`.
@@ -100,6 +111,7 @@ public struct ProfileStore {
         try checkID(p.id)
         try checkSupported(p.id)
         guard !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw PTError.emptyName }
+        guard p.group.isEmpty || ProfileGroups.clean(p.group) == p.group else { throw PTError.invalidField("group") }
         guard (6...8).contains(p.totp.digits) else { throw PTError.invalidField("totp.digits") }
         guard (1...600).contains(p.totp.period) else { throw PTError.invalidField("totp.period") }
         guard (1...65535).contains(p.port) else { throw PTError.invalidField("port") }

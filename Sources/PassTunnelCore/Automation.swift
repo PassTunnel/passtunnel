@@ -208,6 +208,7 @@ public struct ProfileSummary: Codable, Equatable {
     public var type: String
     public var isDefault: Bool
     public var pinned: Bool
+    public var group: String?
     public var username: String
     public var passwordMode: String
     public var otpMode: String
@@ -255,6 +256,7 @@ public struct ProfileSummary: Codable, Equatable {
         type = p.type.rawValue
         self.isDefault = isDefault
         pinned = p.pinned
+        group = p.group.isEmpty ? nil : p.group
         username = p.username
         passwordMode = p.passwordMode.rawValue
         otpMode = p.otpMode.rawValue

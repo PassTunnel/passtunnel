@@ -144,7 +144,7 @@ enum RenderSnapshots {
                 approval.frame(width: 540).environmentObject(model),
                 size: nil, dark: false, to: out, name: "settings-general-login-approval", window: true)
 
-            renderSplitWindow(model, sample: sample, store: store, now: now, to: out)
+            try renderSplitWindow(model, sample: sample, store: store, now: now, to: out)
             try renderImportReview(model, home: home, store: store, now: now, to: out)
             try renderAnyConnect(model, store: store, now: now, to: out)
             try renderGlobalProtect(model, store: store, now: now, to: out)
@@ -276,7 +276,7 @@ enum RenderSnapshots {
     /// code card's other states on the first profile: `-locked`, `-hidden`, `-copied`, `-narrow` (the smallest window,
     /// cards stacked) and `-template` (a custom code format). Sets its own overrides and leaves the model and the
     /// profiles as it found them.
-    private static func renderSplitWindow(_ model: AppModel, sample: Sample, store: ProfileStore, now: Date, to out: URL) {
+    private static func renderSplitWindow(_ model: AppModel, sample: Sample, store: ProfileStore, now: Date, to out: URL) throws {
         let ids = sample.ids  // work, lab, home, staging, client, travel
         let configs = [
             ids[0]: "client\nremote vpn.example.com 1194 udp\n",
@@ -307,6 +307,14 @@ enum RenderSnapshots {
         model.previewNow = now
 
         model.selection = ids[0]
+        let grouped = [ids[0]: "Acme", ids[2]: "Acme", ids[3]: "Work", ids[4]: "Work"]
+        for (id, name) in grouped { try store.update(id) { $0.group = name } }
+        model.reload()
+        model.prefs.collapsedGroups = ["Acme"]
+        render("-groups")
+        model.prefs.collapsedGroups = []
+        for id in grouped.keys { try store.update(id) { $0.group = "" } }
+        model.reload()
         model.previewLockedCodes = [ids[0]]
         render("-locked")
         model.previewLockedCodes = []
