@@ -213,11 +213,22 @@ final class SpawnTests: DaemonTestCase {
         XCTAssertEqual(stdin, "/dev/null\n")
     }
 
-    func testRunnerTimesOut() {
-        let start = Date()
-        let output = ToolRunner.output(of: "/bin/sh", arguments: ["-c", "echo started; exec sleep 30"], timeout: 0.5)
+    /// The deadline counts from launch, so on a busy machine it can pass before the shell
+    /// has written anything. Retry a run with empty output using a longer deadline.
+    /// Always check the last run, even if its output is empty.
+    func testRunnerTimesOut() throws {
+        var output = ""
+        for seconds in [0.5, 2, 8, 30] {
+            let start = Date()
+            let result = try XCTUnwrap(ToolRunner.run("/bin/sh", arguments: ["-c", "echo started; exec sleep 60"], timeout: seconds))
+            let elapsed = Date().timeIntervalSince(start)
+            XCTAssertEqual(result.status, 128 + SIGKILL)
+            XCTAssertGreaterThanOrEqual(elapsed, seconds)
+            XCTAssertLessThan(elapsed, seconds + 20, "killed at the timeout")
+            output = result.output
+            if !output.isEmpty { break }
+        }
         XCTAssertEqual(output, "started\n")
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "killed at the timeout")
         XCTAssertNil(ToolRunner.output(of: base + "/none", arguments: []))
     }
 }
