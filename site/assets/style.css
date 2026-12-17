@@ -767,6 +767,19 @@ kbd {
   background: var(--chip);
 }
 
+/* "(İngilizce)" after the Turkish page's links to English pages: shown in the mobile menu; in the bar,
+   where it does not fit, kept for screen readers. */
+@media (min-width: 900px) {
+  .nav-lang {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
 .nav-actions {
   margin-left: auto;
   display: flex;
@@ -828,6 +841,19 @@ kbd {
   }
 }
 
+/* The narrowest bar: eight links, with room left for a classic 15 px scrollbar. */
+@media (min-width: 900px) and (max-width: 1023.98px) {
+  .nav {
+    gap: 8px;
+    padding: 0 20px;
+  }
+
+  .nav-links .nav-link {
+    padding: 0 6px;
+    font-size: 13.5px;
+  }
+}
+
 @media (max-width: 899.98px) {
   .nav-links {
     display: none;
@@ -867,6 +893,48 @@ kbd {
 
   .nav-github {
     display: none;
+  }
+}
+
+@media (max-width: 399.98px) {
+  .nav,
+  .nav-actions {
+    gap: 4px;
+  }
+
+  .nav .brand {
+    gap: 6px;
+  }
+
+  .nav-actions .btn {
+    min-width: 44px;
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .nav .brand {
+    gap: 4px;
+    font-size: 14px;
+  }
+
+  .nav-actions .btn {
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 339.98px) {
+  .nav .brand {
+    min-width: 44px;
+  }
+
+  .nav .brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 }
 
@@ -2132,7 +2200,9 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+/* position: the hidden labels in the cells (.sr-only) scroll with the table instead of widening the page. */
 .comparison {
+  position: relative;
   margin-top: 16px;
   overflow-x: auto;
   border: 1px solid var(--line-strong);
@@ -2181,7 +2251,7 @@ kbd {
   gap: 6px;
 }
 
-#glance .glance-legend {
+.glance .glance-legend {
   flex-wrap: wrap;
   column-gap: 16px;
   font-size: 14px;
@@ -2192,7 +2262,7 @@ kbd {
 .mark-no { color: var(--fg-2); }
 .mark-undocumented { color: var(--fg-3); }
 
-#glance table {
+.glance table {
   min-width: 40rem;
   border-collapse: separate;
   border-spacing: 0;
@@ -2201,16 +2271,16 @@ kbd {
   text-align: center;
 }
 
-#glance :is(th, td) {
+.glance :is(th, td) {
   padding: 10px 4px;
   vertical-align: middle;
 }
 
-#glance tbody :is(th, td) {
+.glance tbody :is(th, td) {
   border-top: 1px solid var(--line);
 }
 
-#glance th:first-child {
+.glance .comparison th:first-child {
   position: sticky;
   left: 0;
   width: 19%;
@@ -2219,24 +2289,55 @@ kbd {
   text-align: left;
 }
 
-#glance :is(th, td):nth-child(2) {
+.glance :is(th, td):nth-child(2) {
   background: var(--ph-bg);
 }
 
-#glance a {
+.glance thead a {
   display: grid;
   align-items: center;
   min-height: 44px;
 }
 
-#glance td .icon {
+.glance td .icon {
   margin: 0 auto;
 }
 
-#glance small {
+.glance small {
   display: block;
   margin-top: 4px;
   font-size: 13px;
+}
+
+/* The short comparison on the home pages. */
+
+.section .glance-legend {
+  color: var(--fg-2);
+}
+
+.glance-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px 48px;
+  margin-top: 20px;
+}
+
+.glance-foot p {
+  flex: 1 1 320px;
+  max-width: 640px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg-2);
+  text-wrap: pretty;
+}
+
+@media (max-width: 399.98px) {
+  .glance-foot .btn {
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 /* Guide: table of contents, numbered steps, code and figures inside a document. */
