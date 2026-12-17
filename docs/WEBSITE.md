@@ -101,6 +101,9 @@ closes on Escape, on outside click and when a link is chosen). From 900 px up th
 line: `style.css` tightens their spacing and hides the GitHub link below 1200 px, and tightens once more
 below 1024 px. A new or longer label has to fit at 900 px in both languages, with 15 px to spare for a
 visible scrollbar.
+Below 400 px the header keeps the page gutters but uses tighter spacing. Below 360 px the text
+gets smaller. Below 340 px the app icon stays visible and the name "PassTunnel" remains
+available only to screen readers.
 
 1. **Hero.** Eyebrow "For OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect on macOS", the tagline as `h1`, one
    sentence of explanation, "Download for Mac" (the latest disk image) and the Homebrew one-liner
