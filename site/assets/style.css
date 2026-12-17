@@ -896,6 +896,48 @@ kbd {
   }
 }
 
+@media (max-width: 399.98px) {
+  .nav,
+  .nav-actions {
+    gap: 4px;
+  }
+
+  .nav .brand {
+    gap: 6px;
+  }
+
+  .nav-actions .btn {
+    min-width: 44px;
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .nav .brand {
+    gap: 4px;
+    font-size: 14px;
+  }
+
+  .nav-actions .btn {
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 339.98px) {
+  .nav .brand {
+    min-width: 44px;
+  }
+
+  .nav .brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
 /* ---------- Hero ---------- */
 
 .hero {
@@ -2289,6 +2331,13 @@ kbd {
   line-height: 1.6;
   color: var(--fg-2);
   text-wrap: pretty;
+}
+
+@media (max-width: 399.98px) {
+  .glance-foot .btn {
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 /* Guide: table of contents, numbered steps, code and figures inside a document. */
