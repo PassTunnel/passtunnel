@@ -960,6 +960,28 @@ final class FileSecretStoreTests: SecretStoreTestCase {
 final class ToolRunnerTests: XCTestCase {
     let runner = SystemToolRunner()
 
+    /// Runs `script` with `/bin/sh` until its deadline and returns the error. The deadline counts from the launch, so
+    /// on a busy machine it can pass before the script has done what the test is about. The script therefore writes
+    /// `ready` on standard error once it has, and a run whose deadline passed before the runner had read that is
+    /// repeated with a longer one. Only `ready` decides this; the last run's error is returned in any case. The script
+    /// must not depend on how long the deadline is, and must outlast the longest one.
+    func timeOut(_ runner: SystemToolRunner, _ script: String, ready: String) -> ToolTimeout? {
+        var timeout: ToolTimeout?
+        for seconds in [0.5, 2, 8, 30] {
+            var wasReady = false
+            let input = ToolInput([], second: { _ in false }) {
+                // Asked whenever standard error grew, before the runner looks at the deadline.
+                if $0.starts(with: Data(ready.utf8)) { wasReady = true }
+                return .wait
+            }
+            XCTAssertThrowsError(
+                try runner.run("/bin/sh", ["-c", script], environment: [:], input: input, timeout: seconds, cancellation: nil)
+            ) { timeout = $0 as? ToolTimeout }
+            if wasReady { break }
+        }
+        return timeout
+    }
+
     func testExactBytesInAndOut() throws {
         var input = Data("line\n\r\n trailing \u{0} Şğü 🔐".utf8)
         input.append(Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) }))
@@ -994,10 +1016,10 @@ final class ToolRunnerTests: XCTestCase {
     /// The gentle stop, as every runner but a sign-in's: SIGTERM, what standard error held at the deadline, no drain.
     func testTimeout() {
         let start = Date()
-        XCTAssertThrowsError(try runner.run("/bin/sleep", ["30"], environment: [:], input: Data(), timeout: 0.5)) {
+        XCTAssertThrowsError(try runner.run("/bin/sleep", ["60"], environment: [:], input: Data(), timeout: 0.5)) {
             XCTAssertEqual($0 as? ToolTimeout, ToolTimeout(seconds: 1))
         }
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 30, "stopped, not waited for")
     }
 
     /// The gentle stop reads nothing after the deadline, as before #292: what the tool writes once it is asked to stop
@@ -1006,49 +1028,49 @@ final class ToolRunnerTests: XCTestCase {
     /// it, so how long the stop takes depends on the tool's children (also on origin/dev).
     func testTheGentleStopDoesNotDrain() {
         let script = "trap 'echo late >&2; exit 0' TERM; echo early >&2; while :; do sleep 0.05; done"
-        XCTAssertThrowsError(try runner.run("/bin/sh", ["-c", script], environment: [:], input: Data(), timeout: 0.5)) {
-            let timeout = $0 as? ToolTimeout
-            XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\n", "nothing read after the deadline")
-            XCTAssertEqual(timeout?.errorOutputComplete, false)
-        }
+        let timeout = timeOut(runner, script, ready: "early\n")
+        XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\n", "nothing read after the deadline")
+        XCTAssertEqual(timeout?.errorOutputComplete, false)
     }
 
     /// #292: a sign-in's runner kills the tool's process group at the deadline (no trap runs, a process it started
     /// goes too), then reads standard error to its end of file.
     func testAKillingRunnerStopsTheGroupAtOnceAndReadsToTheEnd() {
         let killing = SystemToolRunner(timeoutStop: .kill)
-        let script = "trap 'echo late >&2; exit 0' TERM; echo early >&2; sleep 30 & exec sleep 30"
-        XCTAssertThrowsError(try killing.run("/bin/sh", ["-c", script], environment: [:], input: Data(), timeout: 0.5)) {
-            let timeout = $0 as? ToolTimeout
-            XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\n", "no progress after the deadline")
-            XCTAssertEqual(timeout?.errorOutputComplete, true, "the child in its group went too: end of file within the drain")
-        }
+        let script = "trap 'echo late >&2; exit 0' TERM; sleep 60 & echo early >&2; exec sleep 60"
+        let timeout = timeOut(killing, script, ready: "early\n")
+        XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\n", "no progress after the deadline")
+        XCTAssertEqual(timeout?.errorOutputComplete, true, "the child in its group went too: end of file within the drain")
     }
 
     /// What reaches standard error after the deadline, before its end of file, is read too (here from a process that
-    /// left the tool's group, which the kill does not reach).
+    /// left the tool's group, which the kill does not reach). That process says when it has left ("apart"), and writes
+    /// once the tool is gone (its parent is another then), so never before the deadline.
     func testAKillingRunnerReadsWhatCameAfterTheDeadline() throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/perl") else { throw XCTSkip("no perl") }
         let killing = SystemToolRunner(timeoutStop: .kill)
-        let script = "echo early >&2; /usr/bin/perl -e 'setpgrp(0,0); select(undef,undef,undef,0.8); print STDERR \"late\\n\"' & exec sleep 30"
-        XCTAssertThrowsError(try killing.run("/bin/sh", ["-c", script], environment: [:], input: Data(), timeout: 0.5)) {
-            let timeout = $0 as? ToolTimeout
-            XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\nlate\n")
-            XCTAssertEqual(timeout?.errorOutputComplete, true)
-        }
+        let perl =
+            "alarm 120; setpgrp(0,0); print STDERR \"apart\\n\"; "
+            + "select(undef,undef,undef,0.02) while getppid() == $ARGV[0]; print STDERR \"late\\n\""
+        let script = "echo early >&2; /usr/bin/perl -e '\(perl)' $$ & exec sleep 60"
+        let timeout = timeOut(killing, script, ready: "early\napart\n")
+        XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\napart\nlate\n")
+        XCTAssertEqual(timeout?.errorOutputComplete, true)
     }
 
     /// When standard error does not reach its end of file within the drain time (a process outside the tool's group
-    /// holds it open), the output is marked incomplete.
+    /// holds it open), the output is marked incomplete. That process keeps it open for as long as the run lasts: until
+    /// it can no longer write to the standard output it shares with the tool.
     func testAnOutputThatDoesNotEndIsIncomplete() throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/perl") else { throw XCTSkip("no perl") }
         let killing = SystemToolRunner(timeoutStop: .kill)
-        let script = "echo early >&2; /usr/bin/perl -e 'setpgrp(0,0); sleep 5' & exec sleep 30"
-        XCTAssertThrowsError(try killing.run("/bin/sh", ["-c", script], environment: [:], input: Data(), timeout: 0.5)) {
-            let timeout = $0 as? ToolTimeout
-            XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\n")
-            XCTAssertEqual(timeout?.errorOutputComplete, false)
-        }
+        let perl =
+            "alarm 120; $| = 1; setpgrp(0,0); print STDERR \"apart\\n\"; "
+            + "select(undef,undef,undef,0.1) while print \".\""
+        let script = "echo early >&2; /usr/bin/perl -e '\(perl)' & exec sleep 60"
+        let timeout = timeOut(killing, script, ready: "early\napart\n")
+        XCTAssertEqual(timeout.map { String(decoding: $0.errorOutput, as: UTF8.self) }, "early\napart\n")
+        XCTAssertEqual(timeout?.errorOutputComplete, false)
     }
 
     func testMissingTool() {

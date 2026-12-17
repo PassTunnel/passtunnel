@@ -1301,16 +1301,13 @@ extension ToolRunnerTests {
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { cancellation.cancel() }
         let start = Date()
         XCTAssertThrowsError(
-            try runner.run("/bin/sleep", ["30"], environment: [:], input: Data(), timeout: 20, cancellation: cancellation)
+            try runner.run("/bin/sleep", ["60"], environment: [:], input: Data(), timeout: 50, cancellation: cancellation)
         ) { XCTAssertTrue($0 is ToolCancelled, "\($0)") }
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 30, "stopped, not waited for")
     }
 
     func testATimeoutKeepsTheErrorOutputOnly() {
-        XCTAssertThrowsError(
-            try runner.run("/bin/sh", ["-c", "echo secret; echo progress >&2; sleep 30"], environment: [:], input: Data(), timeout: 1)
-        ) { error in
-            XCTAssertEqual((error as? ToolTimeout)?.errorOutput, Data("progress\n".utf8))
-        }
+        let timeout = timeOut(runner, "echo secret; echo progress >&2; exec sleep 60", ready: "progress\n")
+        XCTAssertEqual(timeout?.errorOutput, Data("progress\n".utf8))
     }
 }
