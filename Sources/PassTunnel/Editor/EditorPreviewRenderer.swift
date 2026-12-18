@@ -21,6 +21,18 @@ enum EditorPreviewRenderer {
     /// Well-known sample secret from authenticator documentation (not a real account).
     static let sampleSecret = "JBSWY3DPEHPK3PXP"
 
+    static let loginSecret = Data("sample-mail-code".utf8)
+
+    static var sampleLogin: Profile {
+        var mail = Profile(id: "mail", name: "Mail", type: .code)
+        mail.username = "sam"
+        mail.passwordMode = .keychain
+        mail.otpMode = .totp
+        mail.pinned = true
+        mail.order = 1
+        return mail
+    }
+
     /// Imported on 3 October of the current year, rendered 17 days later at 10:00:07 (fixed so screenshots,
     /// codes included, are stable).
     private static let imported: Date = {
@@ -32,6 +44,13 @@ enum EditorPreviewRenderer {
 
     @MainActor static func states() -> [State] {
         var out: [State] = []
+
+        for dark in [false, true] {
+            let login = EditorModel(
+                preview: sampleLogin, isNew: false, passwordStored: true,
+                storedTOTP: loginSecret, now: now)
+            out.append(State(name: "editor-credentials\(dark ? "-dark" : "")", model: login, dark: dark, height: 900))
+        }
 
         for dark in [false, true] {
             out.append(

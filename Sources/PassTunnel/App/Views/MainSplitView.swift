@@ -297,6 +297,37 @@ private struct SidebarSearch: ViewModifier {
     }
 }
 
+struct LoginCopyActions: View {
+    @EnvironmentObject private var model: AppModel
+    let profile: Profile
+
+    var body: some View {
+        if !profile.username.isEmpty {
+            Button(String(localized: "Copy User Name")) { model.copyUsername(profile) }
+        }
+        if profile.passwordMode == .keychain {
+            Button(String(localized: "Copy Password")) { model.copyPassword(profile) }
+        }
+    }
+}
+
+struct ProfileCopyActions: View {
+    @EnvironmentObject private var model: AppModel
+    let profile: Profile
+
+    var body: some View {
+        if profile.type.isCodeOnly { LoginCopyActions(profile: profile) }
+        if !profile.type.isCodeOnly || model.hasCode(profile) {
+            Button(String(localized: "Copy Code")) { model.copyCode(profile) }
+                .disabled(model.code(for: profile) == nil && !model.isCodeLocked(profile))
+        }
+        if !profile.type.isCodeOnly {
+            Button(String(localized: "Copy Password + Code")) { model.copyPasswordAndCode(profile) }
+                .disabled(!model.canCopyPasswordAndCode(profile))
+        }
+    }
+}
+
 /// The sidebar's context menu.
 struct ProfileMenuItems: View {
     @EnvironmentObject private var model: AppModel
@@ -307,10 +338,7 @@ struct ProfileMenuItems: View {
         Button(String(localized: "Edit…")) { model.edit(p) }
             .disabled(model.editRefusal(p) != nil)
         Divider()
-        Button(String(localized: "Copy Code")) { model.copyCode(p) }
-            .disabled(model.code(for: p) == nil && !model.isCodeLocked(p))
-        Button(String(localized: "Copy Password + Code")) { model.copyPasswordAndCode(p) }
-            .disabled(!model.canCopyPassword(p))
+        ProfileCopyActions(profile: p)
         Divider()
         Button(String(localized: "Share…")) { model.share(p) }
         Button(String(localized: "Show Log")) { model.showLog(p) }
@@ -459,7 +487,7 @@ struct SplitWindowCommands: View {
         .disabled(selected.map(model.hasCode) != true || blocked)
         Button(String(localized: "Copy Password + Code")) { selected.map(model.copyPasswordAndCode) }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(selected.map(model.canCopyPassword) != true || blocked)
+            .disabled(selected.map(model.canCopyPasswordAndCode) != true || blocked)
         Button(String(localized: "Edit…")) { selected.map(model.edit) }
             .keyboardShortcut("e")
             .disabled(selected.map { model.editRefusal($0) != nil } ?? true || blocked)

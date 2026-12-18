@@ -3,12 +3,12 @@ import PassTunnelVPNConfig
 
 /// `anyconnect`: Cisco AnyConnect through openconnect (docs/ARCHITECTURE.md, "Cisco AnyConnect backend").
 /// `globalprotect`: Palo Alto GlobalProtect through the same openconnect ("Palo Alto GlobalProtect backend").
-/// `code`: no VPN at all, only the one-time code of a TOTP secret, as an authenticator app shows it
+/// `code`: a login with optional credentials and a one-time code
 /// (docs/ARCHITECTURE.md, "Code-only profiles"). It never connects (`isCodeOnly`).
 public enum VPNType: String, Codable, CaseIterable, Sendable {
     case openvpn, forti, anyconnect, globalprotect, code
 
-    /// A profile that only shows its code: it has no server, no password and nothing to connect, and every
+    /// A login has no server and nothing to connect. Every
     /// path that connects refuses it (`PTError.codeOnlyProfile`) before any secret is read.
     public var isCodeOnly: Bool { self == .code }
 
@@ -160,6 +160,10 @@ public struct Profile: Codable, Identifiable, Equatable {
         self.id = id
         self.name = name
         self.type = type
+        if type.isCodeOnly {
+            passwordMode = .none
+            otpMode = .totp
+        }
     }
 
     // MARK: derived
@@ -250,7 +254,7 @@ public struct Profile: Codable, Identifiable, Equatable {
 
     /// What must be asked from the user before connecting. Empty for certificate-only profiles.
     public var needs: [CredentialField] {
-        if passwordMode == .none { return [] }
+        if type.isCodeOnly || passwordMode == .none { return [] }
         var out: [CredentialField] = []
         if username.trimmingCharacters(in: .whitespaces).isEmpty { out.append(.username) }
         if passwordMode == .ask { out.append(.password) }
@@ -258,15 +262,12 @@ public struct Profile: Codable, Identifiable, Equatable {
         return out
     }
 
-    /// Brings a code-only profile (`VPNType.code`) to the only settings it has: a TOTP secret's code
-    /// (`otpMode` totp), no password or user name, and nothing about connecting. A confirmation "before
-    /// connecting" (`requireAuth` connect) means nothing there and becomes off. Nothing for other types.
+    /// Logins never connect or ask for credentials at connection time.
     public mutating func normalizeCodeOnly() {
         guard type.isCodeOnly else { return }
-        username = ""
         lastUsername = ""
-        passwordMode = .none
-        otpMode = .totp
+        if passwordMode == .ask { passwordMode = .none }
+        if otpMode == .ask { otpMode = .totp }
         if requireAuth == .connect { requireAuth = .off }
         sessionLimitMin = 0
         autoReconnect = false
@@ -320,8 +321,8 @@ public struct Profile: Codable, Identifiable, Equatable {
         group = c.lenient(String.self, .group).flatMap(ProfileGroups.clean) ?? ""
         username = c.lenient(String.self, .username) ?? ""
         lastUsername = c.lenient(String.self, .lastUsername) ?? ""
-        passwordMode = c.lenientEnum(PasswordMode.self, .passwordMode) ?? .keychain
-        otpMode = c.lenientEnum(OTPMode.self, .otpMode) ?? .none
+        passwordMode = c.lenientEnum(PasswordMode.self, .passwordMode) ?? (type.isCodeOnly ? .none : .keychain)
+        otpMode = c.lenientEnum(OTPMode.self, .otpMode) ?? (type.isCodeOnly ? .totp : .none)
         totp = c.lenient(TOTPParams.self, .totp) ?? TOTPParams()
         requireAuth = c.lenientEnum(AuthRequirement.self, .requireAuth) ?? .off
         sessionLimitMin = c.lenient(Int.self, .sessionLimitMin) ?? 0

@@ -91,7 +91,7 @@ final class ServerReceivesTests: XCTestCase {
     }
 
     func testSentSeparately() {
-        for type in VPNType.allCases {
+        for type in VPNType.connectable {
             let r = receives(profile(type) { $0.otpDelivery = .separate })
             XCTAssertEqual(r.rows, [alice, password(.password), Row(field: .code, segments: [.code("482913")])], "\(type)")
             XCTAssertEqual(r.footer, "Format: Sent separately · preview with the current code")

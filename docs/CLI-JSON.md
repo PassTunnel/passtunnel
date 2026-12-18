@@ -4,13 +4,13 @@ Every `passtunnel` command that produces a result accepts `--json`. The result i
 **stdout** as one JSON document (snake_case keys, sorted, dates in ISO 8601 UTC); progress messages,
 hints and prompts go to stderr. Without `--json` the output is the human one, unchanged.
 
-The same objects are returned by the MCP server (`passtunnel mcp`, see the README section *Use with
-AI assistants*): `ProfileSummary`, `ProfileStatus`, `HelperReport`, `LogReport` and the error object
-below come from one implementation (`Sources/PassTunnelCore/Automation.swift`).
+The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`, `ProfileStatus`,
+`HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
+For logins, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
-`code --json` is the only command that prints a one-time code, and only because you asked for it;
-the MCP server has no such tool.
+Only `code --json` returns a one-time code in JSON. The MCP server has no such tool.
+[`copy`](#copying-to-the-clipboard) puts a value on the clipboard without printing it.
 
 - [Options for scripts](#options-for-scripts)
 - [Exit codes](#exit-codes)
@@ -46,7 +46,7 @@ human confirmation, and a script cannot answer it.
 | 3 | Not found; `status ID`: the profile is not connected | `profile_not_found`, `not_connected` |
 | 4 | A confirmation or input was needed but was cancelled or is not possible | `auth_cancelled`, `auth_unavailable`, `input_required`, `cancelled` |
 | 5 | The helper is not installed, not approved, outdated or not answering | `helper_not_installed`, `helper_outdated`, `helper_unavailable` |
-| 6 | Connecting failed | `connect_failed`, `server_unreachable`, `host_not_found`, `credentials_rejected`, `credentials_missing`, `other_vpn_active`, `destination_changed` |
+| 6 | Connection failed or a credential is missing | `connect_failed`, `server_unreachable`, `host_not_found`, `credentials_rejected`, `credentials_missing`, `other_vpn_active`, `destination_changed` |
 | 7 | Timeout | `timeout` |
 | 130 | Interrupted (Ctrl-C) | |
 
@@ -70,7 +70,7 @@ human confirmation, and a script cannot answer it.
 
 | Code | When |
 |---|---|
-| `invalid_argument` | Bad command line, invalid profile id or value, no default profile and no id given, `secret` with an empty value, `connect` or `toggle` of a code-only profile |
+| `invalid_argument` | Bad command line, invalid profile id or value, no default profile and no id given, `secret` with an empty value, `connect` or `toggle` of a login, invalid `copy` field or unavailable user name or code mode |
 | `profile_not_found` | No such profile, or no profiles at all |
 | `not_connected` | The profile is not connected (test hooks) |
 | `input_required` | No terminal or `--no-input`, and the profile asks for a user name, password or code on every connect, or `rm` without `--yes`; `secret` with `--no-input` |
@@ -163,12 +163,22 @@ newer PassTunnel. `set` and `show` take its keys (`gateway`, `skip_portal`, `ser
 `tls_only`, and the keys every type has), and `add --type globalprotect [--server URL]` creates one
 ([GlobalProtect profiles](#palo-alto-globalprotect-profiles)).
 
-A code-only profile (`"type" : "code"`) has no VPN, only the one-time code of a TOTP secret: `password_mode`
-`none`, `otp_mode` `totp`, `state` always `disconnected`, and no `connect_refusal` (its code works). `code` prints its
-code; `connect`, `toggle` and the MCP server's `connect` refuse it with `invalid_argument` ("Profile “github” only shows
-a one-time code. It has no VPN to connect.") before anything is asked or read. `set` and `show` take only `name`,
-`badge`, `icon`, `badge_style`, `pinned`, `group`, `order`, `digits`, `period`, `algorithm` and `require_auth` (`off` or
-`always`); any other key is `wrong_profile_type`. `add --type code` creates one.
+A login (`"type" : "code"`) can keep a user name, password and one-time code independently. Its
+`state` is always `disconnected` and it has no `connect_refusal`. CLI `connect` and `toggle` and MCP
+`connect` return `invalid_argument` (`Profile “personal” has no VPN to connect.`) before asking for
+confirmation or reading secrets.
+
+`passtunnel add Personal --type code` creates a login with an empty user name, `password_mode=none`
+and `otp_mode=totp`. It creates no secrets. Use `set personal username=user-1`, `secret personal password`
+and `secret personal totp` for the fields you need. Each `secret` command enables its corresponding mode.
+Use `set personal otp_mode=none` for a login without a code. **`set personal password_mode=none` deletes
+the saved password**, including an inactive password left by an older version. If one remains, setting
+`password_mode=keychain` fails with `invalid_argument` until you replace or remove it.
+
+The login keys for `set` and `show` are `name`, `badge`, `icon`, `badge_style`, `pinned`, `group`, `order`,
+`username`, `password_mode` (`none` or `keychain`), `otp_mode` (`none` or `totp`), `digits`, `period`,
+`algorithm` and `require_auth` (`off` or `always`). VPN settings and unsupported values such as `ask`
+return `invalid_argument`.
 
 The `experimental` key that Palo Alto GlobalProtect profile objects carried while the type was labelled experimental
 is no longer written.
@@ -652,6 +662,23 @@ the ones you do not know.
 
 ## Commands
 
+### Copying to the clipboard
+
+`passtunnel copy ID username|password|code` writes only to the clipboard. It has no `--json` option,
+prints no value and exits 0 on success. Errors go to stderr. `username` and `password` are available
+only for logins. `code` works for any profile using TOTP. The clipboard clears on the same timer as
+`code -c`. A login with `require_auth=always` requires confirmation for the password and code.
+
+- Exit 2 (`invalid_argument`) covers an unknown field, a VPN user name or password, an empty user name,
+  a profile without TOTP enabled, or a missing clipboard tool on Linux.
+- Exit 3 (`profile_not_found`) means the ID does not exist.
+- Exit 6 (`credentials_missing`) means the password is disabled or missing, or `otp_mode=totp` has no
+  saved secret. `passtunnel code ID` makes the same distinction between a disabled code and a missing secret.
+- Confirmation failures use exit 4 (`auth_cancelled` or `auth_unavailable`). Secret store failures use
+  exit 1 (`keychain_error`).
+
+### JSON results
+
 | Command | `--json` result |
 |---|---|
 | `status` | array of ProfileStatus |
@@ -664,7 +691,7 @@ the ones you do not know.
 | `list` | array of ProfileSummary |
 | `show ID` | `{"profile": {…settings…}, "is_default", "password_saved", "totp_saved", "password_encrypted", "totp_encrypted", "config_file", "remote", "connect_refusal"}` (a Cisco AnyConnect profile's settings also have `usergroup`, `authgroup`, `server_cert` and `tls_only`, a Palo Alto GlobalProtect profile's `gateway`, `skip_portal`, `server_cert`, `gateway_server_cert` and `tls_only`; `connect_refusal` only where this system cannot connect it) |
 | `set ID key=value…` | the `show` object after the change |
-| `add NAME --type T [--server URL]` | ProfileSummary of the new profile. `T`: `openvpn`, `forti`, `anyconnect`, `globalprotect` or `code` (a code-only profile: no VPN, only its one-time code); `--server https://vpn.example.com[:port][/usergroup]` (Cisco AnyConnect) sets `host`, `port` and `usergroup`, and `--server [https://]vpn.example.com[:port]` (Palo Alto GlobalProtect, no path) sets `host` and `port`; an address that is not one (another scheme, user info, a query or fragment, a bad port, a path that is not a user group, any path for GlobalProtect) is a usage error that never repeats the value. Where the type cannot connect (Cisco AnyConnect and Palo Alto GlobalProtect on a macOS older than 15.4) it fails with its `config_invalid` error and creates nothing. |
+| `add NAME --type T [--server URL]` | ProfileSummary of the new profile. `T`: `openvpn`, `forti`, `anyconnect`, `globalprotect` or `code` (a login with optional credentials and TOTP, no VPN); `--server https://vpn.example.com[:port][/usergroup]` (Cisco AnyConnect) sets `host`, `port` and `usergroup`, and `--server [https://]vpn.example.com[:port]` (Palo Alto GlobalProtect, no path) sets `host` and `port`; an address that is not one (another scheme, user info, a query or fragment, a bad port, a path that is not a user group, any path for GlobalProtect) is a usage error that never repeats the value. Where the type cannot connect (Cisco AnyConnect and Palo Alto GlobalProtect on a macOS older than 15.4) it fails with its `config_invalid` error and creates nothing. |
 | `import FILE` | ProfileSummary of the new profile with `skipped` (below) |
 | `export ID [-o FILE]` | `{"id": "work", "path": "/Users/alice/work.passtunnel"}` |
 | `rm ID --yes` | `{"id": "work", "deleted": true}` |

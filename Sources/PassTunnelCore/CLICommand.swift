@@ -33,6 +33,8 @@ public enum CLICommand: Equatable {
     case connect(id: String?, force: Bool = false, json: Bool = false, wait: Bool = false, timeout: Int? = nil, noApp: Bool = false)
     case disconnect(id: String?, all: Bool, json: Bool = false, wait: Bool = false, timeout: Int? = nil)
     case toggle(id: String?, json: Bool = false, noApp: Bool = false)
+    public enum CopyField: String { case username, password, code }
+    case copy(id: String, field: CopyField)
     case code(id: String?, copy: Bool, json: Bool)
     case list(json: Bool, quiet: Bool)  // quiet: ids only (used by shell completion)
     case show(id: String, json: Bool)
@@ -80,7 +82,7 @@ public enum CLICommand: Equatable {
     /// Every first word that selects CLI mode.
     public static let commandNames: [String] = {
         var names = [
-            "status", "connect", "disconnect", "toggle", "code", "list", "show", "set", "add", "import", "export",
+            "status", "connect", "disconnect", "toggle", "code", "copy", "list", "show", "set", "add", "import", "export",
             "rm", "secret", "default", "pin", "unpin", "log", "route", "diagnose", "helper", "mcp", "completion", "version",
             "help"
         ]
@@ -217,6 +219,14 @@ public enum CLICommand: Equatable {
             try a.finish()
             if all && id != nil { throw CLIUsageError(String(localized: "Use either a profile or --all, not both."), command: name) }
             return .disconnect(id: id, all: all, json: json, wait: wait, timeout: timeout)
+        case "copy":
+            let id = try a.positional(String(localized: "profile"))
+            let field = try a.positional("username|password|code")
+            try a.finish()
+            guard let value = CopyField(rawValue: field) else {
+                throw CLIUsageError("username|password|code", command: name)
+            }
+            return .copy(id: id, field: value)
         case "code":
             let copy = a.flag("--copy", "-c")
             let json = a.flag("--json")

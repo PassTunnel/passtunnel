@@ -273,7 +273,7 @@ enum ImportActions {
         return AppModel.editableTypes.indices.contains(index) ? AppModel.editableTypes[index] : nil
     }
 
-    /// "What kind of VPN is it?" with a button per type this version connects and edits (`AppModel.editableTypes`, in
+    /// "What would you like to add?" with a button per type this version edits (`AppModel.editableTypes`, in
     /// that order) and Cancel. A type this
     /// Mac cannot connect (`refusal`: Cisco AnyConnect and Palo Alto GlobalProtect below macOS 15.4) is shown, disabled,
     /// and the text says why.
@@ -281,11 +281,11 @@ enum ImportActions {
         let alert = NSAlert()
         var info: String
         if let uri {
-            alert.messageText = String(localized: "What kind of VPN is this code for?")
-            info = codeNote(uri) + "\n\n" + String(localized: "Choose Code Only to just show the code, without a VPN.")
+            alert.messageText = String(localized: "What is this code for?")
+            info = codeNote(uri) + "\n\n" + String(localized: "Choose Login to save the code without a VPN.")
         } else {
-            alert.messageText = String(localized: "What kind of VPN is it?")
-            info = String(localized: "You enter the server, user name, password and code secret next.")
+            alert.messageText = String(localized: "What would you like to add?")
+            info = String(localized: "Choose Login to save credentials without a VPN.")
         }
         for type in AppModel.editableTypes {
             let button = alert.addButton(withTitle: type.displayName)

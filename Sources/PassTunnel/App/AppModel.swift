@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
     /// Profiles whose TOTP secret is stored encrypted ("Confirm with Touch ID"): its code shows only while
     /// the vault has it unlocked.
     private var protectedTOTP: Set<String> = []
+    /// Sample secrets for offscreen rendering only. No Keychain item is needed for display.
+    var previewTOTP: [String: Data] = [:]
     /// Render override: profiles whose code is shown locked.
     var previewLockedCodes: Set<String> = []
     private var bag = Set<AnyCancellable>()
@@ -287,7 +289,7 @@ final class AppModel: ObservableObject {
     func connectRefusal(_ type: VPNType) -> PTError? { connections.connectRefusal(type) }
 
     /// "Copy Password + Code" can be offered: a password in the Keychain, of a profile this Mac can connect.
-    func canCopyPassword(_ p: Profile) -> Bool { p.passwordMode == .keychain && connectRefusal(p.type) == nil }
+    func canCopyPasswordAndCode(_ p: Profile) -> Bool { !p.type.isCodeOnly && p.passwordMode == .keychain && connectRefusal(p.type) == nil }
 
     /// Why the editor does not open on `p`: `connectRefusal` of its type, and for a type the editor has no fields
     /// for (`editableTypes`) that it needs a newer PassTunnel.
@@ -770,6 +772,7 @@ final class AppModel: ObservableObject {
 
     private func totpSecret(_ p: Profile) -> Data? {
         guard connectRefusal(p.type) == nil else { return nil }
+        if previewStates != nil, let sample = previewTOTP[p.id] { return sample }
         if protectedTOTP.contains(p.id) {
             return vault.available(p.id, .totp).flatMap { try? TOTP.decodeSecret($0) }
         }
@@ -1033,15 +1036,39 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Every code and password + code the app copies: cleared after the time chosen in Settings
+    var copyToClipboard: (String, TimeInterval) -> Void = { Pasteboard.copySecret($0, clearingAfter: $1) }
+
+    /// Copied credentials are cleared after the time chosen in Settings
     /// (`Preferences.clearClipboardAfter`) if the pasteboard still holds it.
     private func copySecret(_ text: String) {
-        Pasteboard.copySecret(text, clearingAfter: TimeInterval(prefs.clearClipboardAfter))
+        copyToClipboard(text, TimeInterval(prefs.clearClipboardAfter))
+    }
+
+    func copyUsername(_ profile: Profile) {
+        guard let p = storedProfile(profile), p.type.isCodeOnly, !p.username.isEmpty else { return }
+        copySecret(p.username)
+        showToast(String(localized: "User name copied"))
+    }
+
+    func copyPassword(_ profile: Profile) {
+        guard let p = storedProfile(profile), p.type.isCodeOnly, p.passwordMode == .keychain else { return }
+        Task {
+            do {
+                guard let value = try await vault.secret(p, .password, for: .password) else {
+                    return showToast(String(localized: "No password saved in Keychain"))
+                }
+                guard storedProfile(p)?.passwordMode == .keychain else { return }
+                copySecret(value)
+                showToast(String(localized: "Password copied"))
+            } catch {
+                handleConfirmationError(error)
+            }
+        }
     }
 
     func copyPasswordAndCode(_ p: Profile) {
         guard let p = storedProfile(p) else { return showError(PTError.profileNotFound(p.id)) }
-        if refusesSecrets(p) { return }
+        if refusesSecrets(p) || !canCopyPasswordAndCode(p) { return }
         whenUnlocked(p, [.password, .totp], .code) { [self] _ in
             guard let password = vault.available(p.id, .password) else {
                 showToast(String(localized: "No password saved in Keychain"))

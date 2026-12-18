@@ -48,6 +48,8 @@ final class EditorModel: ObservableObject {
     // Sign-in
     @Published var newPassword = ""
     let passwordStored: Bool
+    private var passwordReadError: String?
+    @Published var removePassword = false
 
     // One-time code
     @Published var totpInput = ""
@@ -100,6 +102,7 @@ final class EditorModel: ObservableObject {
     init(
         profileID: String?, newType: VPNType?, store: ProfileStore = ProfileStore(), vault: SecretVault,
         typeRefusal: @escaping (VPNType) -> PTError? = { ConnectionManager.connectRefusal($0) },
+        passwordExists: (String, SecretKind) throws -> Bool = Secrets.exists,
         gatewayChoice: GatewayChoice? = nil
     ) {
         self.store = store
@@ -114,9 +117,15 @@ final class EditorModel: ObservableObject {
         if let id = profileID, let existing = try? store.get(id) {
             isNew = false
             initial = existing
-            passwordStored = Secrets.has(id, .password)
-            storedTOTPSecret = Secrets.get(id, .totp).flatMap { try? TOTP.decodeSecret($0) }
-            storedTOTPProtected = Secrets.isProtected(id, .totp)
+            do {
+                passwordStored = try (!existing.type.isCodeOnly || existing.passwordMode == .keychain) && passwordExists(id, .password)
+            } catch {
+                passwordStored = false
+                passwordReadError = error.localizedDescription
+            }
+            let useTOTP = !existing.type.isCodeOnly || existing.otpMode == .totp
+            storedTOTPSecret = useTOTP ? Secrets.get(id, .totp).flatMap { try? TOTP.decodeSecret($0) } : nil
+            storedTOTPProtected = useTOTP && Secrets.isProtected(id, .totp)
         } else {
             isNew = true
             initial = Self.blank(newType ?? .openvpn)
@@ -176,12 +185,14 @@ final class EditorModel: ObservableObject {
         let wasCodeOnly = draft.type.isCodeOnly
         draft.type = type
         draft.otpDelivery = type.defaultOTPDelivery
-        if wasCodeOnly {
-            // Back to a VPN: it signs in with a password again (a code-only profile has none).
+        if type.isCodeOnly {
+            draft.passwordMode = .none
+            draft.otpMode = .totp
+        } else if wasCodeOnly {
             draft.passwordMode = .keychain
             draft.otpMode = .totp
         }
-        if type != .openvpn && draft.passwordMode == .none { draft.passwordMode = .keychain }
+        if !type.isCodeOnly && type != .openvpn && draft.passwordMode == .none { draft.passwordMode = .keychain }
         draft.normalizeCodeOnly()
         configURL = nil
         configError = nil
@@ -246,7 +257,7 @@ final class EditorModel: ObservableObject {
             case .forti: return String(localized: "New FortiGate Profile")
             case .anyconnect: return String(localized: "New Cisco AnyConnect Profile")
             case .globalprotect: return String(localized: "New Palo Alto GlobalProtect Profile")
-            case .code: return String(localized: "New Code-Only Profile")
+            case .code: return String(localized: "New Login")
             }
         }
         return String(localized: "Edit “\(draft.name)”")
@@ -264,7 +275,7 @@ final class EditorModel: ObservableObject {
     var usesCredentials: Bool { draft.passwordMode != .none }
 
     /// The profile has a one-time code to set up: one that signs in with a password, or a code-only profile
-    /// (`VPNType.code`), which has nothing else.
+    /// (`VPNType.code`), which can also store a password.
     var usesCode: Bool { usesCredentials || draft.type.isCodeOnly }
 
     /// The saved TOTP secret is encrypted: its code shows only after a confirmation (a secret entered in
@@ -297,7 +308,16 @@ final class EditorModel: ObservableObject {
     }
 
     /// The profile as it would be saved (used for `unattended`).
-    var normalized: Profile { Self.normalize(draft) }
+    var normalized: Profile {
+        var p = Self.normalize(draft)
+        if p.type.isCodeOnly {
+            p.passwordMode = (passwordStored && !removePassword) || !newPassword.isEmpty ? .keychain : .none
+            if effectiveTOTPSecret == nil && !storedTOTPProtected && totpInputError == nil && scanError == nil {
+                p.otpMode = .none
+            }
+        }
+        return p
+    }
 
     static func normalize(_ profile: Profile) -> Profile {
         var p = profile
@@ -318,7 +338,7 @@ final class EditorModel: ObservableObject {
             p.gateway = GlobalProtectEditing.normalizedGateway(p.gateway)
         }
         if p.type.isCodeOnly {
-            p.normalizeCodeOnly()  // its TOTP code alone
+            p.normalizeCodeOnly()
             return p
         }
         if p.type != .openvpn && p.passwordMode == .none { p.passwordMode = .keychain }
@@ -367,6 +387,7 @@ final class EditorModel: ObservableObject {
     /// Inline errors. Format errors show while typing; "required" errors after the first Save attempt.
     var errors: [Field: String] {
         var e: [Field: String] = [:]
+        e[.general] = passwordReadError
         let p = normalized
 
         if attemptedSave && p.name.isEmpty { e[.name] = PTError.emptyName.localizedDescription }
@@ -411,7 +432,7 @@ final class EditorModel: ObservableObject {
             if let message = AnyConnectEditing.pinProblem(p.serverCert) { e[.serverCert] = message }
             if let message = AnyConnectEditing.pinProblem(p.gatewayServerCert) { e[.gatewayServerCert] = message }
         case .code:
-            break  // a name and the TOTP secret, below
+            break
         }
 
         if p.sessionLimitMin < 0 { e[.sessionLimit] = String(localized: "The session limit cannot be negative.") }
@@ -438,7 +459,7 @@ final class EditorModel: ObservableObject {
                 e[.totpSecret] = String(localized: "Scan the QR code or paste the secret to generate codes.")
             }
         }
-        if p.otpMode != .none && p.otpDelivery == .combined {
+        if !p.type.isCodeOnly && p.otpMode != .none && p.otpDelivery == .combined {
             do { try OTPComposer.validate(template: p.otpTemplate) } catch {
                 e[.template] = error.localizedDescription
             }
@@ -778,11 +799,17 @@ final class EditorModel: ObservableObject {
                 // other fields while it was open.
                 let base = Self.normalize(original ?? p)
                 let edited = p
+                let activatingPassword = p.type.isCodeOnly && base.passwordMode != .keychain && !newPassword.isEmpty
                 p = try store.update(p.id) { current in
                     current = try ProfileMerge.merge(original: base, edited: edited, current: current)
+                    // Replace a leftover password before publishing the mode that makes it readable.
+                    if activatingPassword { try writeSecrets(current) }
+                    if current.type.isCodeOnly, removePassword, current.passwordMode == .none {
+                        try vault.removePassword(current.id)
+                    }
                 }
                 if let url = configURL { try store.setOVPN(p.id, from: url) }
-                try writeSecrets(p)
+                if !activatingPassword { try writeSecrets(p) }
             }
         } catch {
             saveErrors[Self.field(for: error)] = error.localizedDescription
@@ -797,7 +824,7 @@ final class EditorModel: ObservableObject {
         var values: [SecretKind: String] = [:]
         if p.passwordMode == .keychain {
             if !newPassword.isEmpty { values[.password] = newPassword }
-        } else if passwordStored {
+        } else if passwordStored && !p.type.isCodeOnly {
             Secrets.delete(p.id, .password)
         }
         if p.otpMode == .totp {

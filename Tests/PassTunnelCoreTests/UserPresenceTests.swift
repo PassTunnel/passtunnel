@@ -406,6 +406,45 @@ final class SecretVaultTests: CoreTestCase {
         return new
     }
 
+    @MainActor func testInactiveLoginPasswordDoesNotBlockKeyReplacement() async throws {
+        let vault = makeVault()
+        var p = try store.create(name: "Personal", type: .code)
+        p.passwordMode = .keychain
+        p.requireAuth = .always
+        try vault.store(p, [.password: "unused", .totp: totp])
+        p.passwordMode = .none
+        let leftover = Secrets.raw(p.id, .password)
+        var record = try XCTUnwrap(Secrets.protectionKey(p.id).flatMap(ProtectionKeyRecord.decode))
+        record.key = Data("unusable".utf8)
+        try Secrets.setProtectionKey(p.id, try record.encoded())
+
+        try vault.store(p, .totp, totp)
+        XCTAssertEqual(Secrets.raw(p.id, .password), leftover)
+        let value = try await vault.secret(p, .totp, for: .code)
+        XCTAssertEqual(value, totp)
+        XCTAssertFalse(vault.isUnlocked(p.id, .password))
+        p.passwordMode = .keychain
+        try vault.store(p, .password, "replacement")
+        let password = try await vault.secret(p, .password, for: .password)
+        XCTAssertEqual(password, "replacement")
+    }
+
+    @MainActor func testLoweringLoginProtectionLeavesInactivePasswordEncrypted() async throws {
+        let vault = makeVault()
+        var p = try store.create(name: "Personal", type: .code)
+        p.requireAuth = .always
+        p.passwordMode = .keychain
+        try vault.store(p, [.password: "unused", .totp: totp])
+        let leftover = Secrets.raw(p.id, .password)
+        p.passwordMode = .none
+        _ = try await change(p, to: .off, in: vault)
+        XCTAssertEqual(auth.calls, 1)
+        XCTAssertEqual(Secrets.get(p.id, .totp), totp)
+        XCTAssertTrue(Secrets.isProtected(p.id, .password))
+        XCTAssertEqual(Secrets.raw(p.id, .password), leftover)
+        XCTAssertFalse(vault.isUnlocked(p.id, .password))
+    }
+
     // MARK: envelope
 
     func testEnvelopeRoundTripAndBinding() throws {
@@ -759,6 +798,7 @@ final class SecretVaultTests: CoreTestCase {
         defer { Secrets.readOverride = nil }
 
         Secrets.readOverride = { $0 == "\(p.id)/totp" ? errSecInteractionNotAllowed : nil }
+        XCTAssertThrowsError(try Secrets.exists(p.id, .totp))
         XCTAssertThrowsError(try vault.store(p, .password, "pw2")) { error in
             XCTAssertEqual(error as? PTError, .keychain(errSecInteractionNotAllowed))
         }

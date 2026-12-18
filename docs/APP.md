@@ -308,10 +308,10 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   - one tile per other way in, as wide as each other (`AddOption`): "Scan a QR code on screen" / "Select the
     authenticator QR open in your browser." (macOS 14 and later, hidden on macOS 13; the editor's Scan QR on screen,
     `ScreenQRScanner`, then like a QR image, `ImportActions.newProfileFromScreen`), "Use a QR image" (an image file;
-    its code is read as everywhere, then "What kind of VPN is this code for?" asks OpenVPN, FortiGate or Cisco
-    AnyConnect (`ImportActions.typeAlert`) and a new
+    its code is read as everywhere, then "What is this code for?" offers Login and the VPN types
+    (`ImportActions.typeAlert`) and a new
     profile's editor opens with the code filled in and the issuer as its name, `ImportActions.startProfile`) and
-    "Enter details by hand" (the same question, then the editor). No footnote about Screen Recording: the picker
+    "Enter details by hand" ("What would you like to add?", then the editor). No footnote about Screen Recording: the picker
     needs no permission, and the fallback that does explains itself first;
   - while the helper is not installed, a card that says what it is for, with Install Helper
     (`AppModel.installHelper` → `HelperInstaller.registerRetrying`, as Settings → Helper; Login Items open when macOS
@@ -389,20 +389,20 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   code in the window, the menu bar or the copy items, Copy Code and Copy Password + Code disabled and refused); an imported one is selected instead of opened in the editor, and scanned
   codes never go to it. The type question of the add view shows Cisco AnyConnect disabled, with the sentence under
   the question, and File → New Cisco AnyConnect Profile… is disabled with the note as its tooltip.
-- **Code-only profiles** (`VPNType.code`, "Code only"; the design is in
-  [ARCHITECTURE.md](ARCHITECTURE.md#code-only-profiles)): a profile with no VPN, only the one-time code of a TOTP
-  secret, as an authenticator app shows it. Made with File → New Code-Only Profile…, **Code only** in the type
-  question of the add view and of a scanned QR code ("Choose Code Only to just show the code, without a VPN."), or
-  `passtunnel add NAME --type code`. The editor has the name, the code card (scan, image, paste) and, under Advanced,
-  the secret, digits, period and algorithm, the menu bar settings and "Require Touch ID before showing the code"
-  (`always`; there is nothing to confirm before connecting); no server, user name, password, code format, Connect
-  at login, auto-reconnect, session limit or health check. The detail shows the code card alone (no Connect
-  button, no "Server receives"; without a secret, a card that says to edit the profile), the status line "Code only ·
-  no VPN to connect" (`DisplayStatus.codeOnly`), and its row "Code only". In the menu bar panel its row has the
-  live code and no switch: a click copies the code. Copy Code, Type Code, the default profile's copy target and
-  `passtunnel code` work as for any profile; connecting it from anywhere (⌘↩, the default profile's shortcut, the
-  CLI, the MCP server) is refused with `PTError.codeOnlyProfile` ("Profile “github” only shows a one-time code. It has
-  no VPN to connect.", `invalid_argument`) before Touch ID, the Keychain or the helper is asked anything.
+- **Logins** ([design](ARCHITECTURE.md#code-only-profiles)). Choose File → New Login…, select Login
+  when adding a profile or scanning a QR code, or run `passtunnel add NAME --type code`. Enter a user
+  name and password, scan or paste a TOTP secret, or do both. Advanced offers None and Generate for the
+  one-time code, plus its secret, digits, period and algorithm. Require Touch ID protects both the password
+  and the code. The user name remains ordinary profile data. Leave a saved password blank to keep it.
+  Select **Remove saved password** and save to delete it from the Keychain.
+  The sidebar row says “Login”. The detail shows the user name when present and “Login · no VPN to connect”.
+  It omits the VPN activity card. Copy User Name and
+  Copy Password are available from the detail, its toolbar menu and the row’s context menu. A saved
+  TOTP secret adds the code card, Copy Code and support for Type Code. Without one there is no card
+  or setup hint. The menu bar row has no switch. Clicking it copies the code when available or opens
+  the login otherwise. There is no server, connection setting, Connect button or Server receives card.
+  Connection attempts from the CLI or MCP fail with `PTError.codeOnlyProfile` (`invalid_argument`)
+  before a confirmation, secret read or helper request.
 - **Palo Alto GlobalProtect** (user-facing summary; the design is in
   [ARCHITECTURE.md](ARCHITECTURE.md#palo-alto-globalprotect-backend), the threat model in
   [SECURITY.md](../SECURITY.md#palo-alto-globalprotect)): a profile has a portal (or, with Skip portal, one
@@ -554,7 +554,7 @@ the sheet closes and `AppModel.delete` runs), Cancel, Save (Add Profile for a ne
    drops" (`autoReconnect`), disabled with the reason when the profile is not `unattended`.
 
 **Advanced** (closed when the sheet opens; Save opens it when the first problem is there), in three cards:
-Sign-in (One-time code for a code-only profile) — type (read-only after creation; a menu of the five, Code only
+Sign-in (One-time code for a login) — type (read-only after creation; a menu of the five, Login
 last, Cisco AnyConnect and Palo Alto GlobalProtect disabled with their note below macOS
 15.4), Password: Save in Keychain / Ask each time / None — certificate only
 (OpenVPN only), One-time code: None / Generate / Ask each time, and for Generate the Secret field (a secret or an
@@ -1120,6 +1120,9 @@ are in `Editor/EditorComponents.swift`) use them; the credential sheet and the o
   locked, hidden, just copied, in the smallest window and with a custom format (`-locked`, `-hidden`, `-copied`,
   `-narrow`, `-template`); they are not on the website. Every profile there has sample activity
   (`AppModel.previewActivity`); `activity-log`, `-errors` and `-empty` show the log window.
+  For logins, `main-split-credentials-code` and `main-split-credentials-no-code` show a user name and saved
+  password with and without a one-time code. `editor/editor-credentials` shows “Remove saved password” and
+  `menubar-panel-credentials` shows both logins between two VPNs. All four have light and dark (`-dark`) versions.
   The `import-review` renders show the import review in that window: as designed (two lines skipped, the code
   secret missing), `-ready` with the secret added, `-certificate` (a certificate-only file whose keys come from
   files next to it) and `-narrow` at the window's smallest size.

@@ -53,11 +53,13 @@ private struct DetailPage: View {
                             .foregroundStyle(Palette.fg)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
-                        Text(verbatim: server.subtitle)
-                            .typography(.body)
-                            .foregroundStyle(Palette.fg2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
+                        if !server.subtitle.isEmpty {
+                            Text(verbatim: server.subtitle)
+                                .typography(.body)
+                                .foregroundStyle(Palette.fg2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // A code-only profile has nothing to connect: no button.
@@ -70,9 +72,17 @@ private struct DetailPage: View {
                 } else if model.showsFailureCard(profile, status) {
                     FailureCard(profile: profile, status: status, server: server.address)
                 } else {
-                    DetailCodeCards(profile: profile, sentAt: sentAt)
+                    if profile.type.isCodeOnly {
+                        HStack {
+                            LoginCopyActions(profile: profile)
+                        }
+                        .buttonStyle(.secondaryCapsule(.compact))
+                    }
+                    if !profile.type.isCodeOnly || model.hasCode(profile) {
+                        DetailCodeCards(profile: profile, sentAt: sentAt)
+                    }
                 }
-                ActivityCard(profile: profile, feed: activity)
+                if !profile.type.isCodeOnly { ActivityCard(profile: profile, feed: activity) }
             }
             .padding(.horizontal, Spacing.xl)
             .padding(.top, Spacing.s)
@@ -82,7 +92,7 @@ private struct DetailPage: View {
         .onReceive(model.connections.activity) { record in
             if record.profileID == profile.id { activity.refresh(force: true) }
         }
-        .task { await activity.follow() }
+        .task { if !profile.type.isCodeOnly { await activity.follow() } }
     }
 }
 
@@ -159,10 +169,7 @@ private struct DetailMoreMenu: View {
     var body: some View {
         let p = profile
         Menu {
-            Button(String(localized: "Copy Code")) { model.copyCode(p) }
-                .disabled(model.code(for: p) == nil && !model.isCodeLocked(p))
-            Button(String(localized: "Copy Password + Code")) { model.copyPasswordAndCode(p) }
-                .disabled(!model.canCopyPassword(p))
+            ProfileCopyActions(profile: p)
             Divider()
             Button(String(localized: "Share…")) { model.share(p) }
             Button(String(localized: "Show Log")) { model.showLog(p) }
@@ -212,7 +219,7 @@ extension AppModel {
     func serverSummary(_ p: Profile) -> (address: String, subtitle: String) {
         switch p.type {
         case .code:
-            return ("", p.type.displayName)  // no server
+            return ("", p.username)  // The status line already identifies this as a login.
         case .openvpn:
             guard let e = ConfigEndpoints.endpoint(store.ovpnURL(p.id)) else { return ("", p.type.displayName) }
             // Protocol names stay untranslated.

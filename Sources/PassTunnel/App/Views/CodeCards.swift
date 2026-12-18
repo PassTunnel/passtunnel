@@ -27,15 +27,6 @@ struct DetailCodeCards: View {
                         receives: ServerReceives(
                             profile, codes: codes.receives, waitingForCode: codes.waiting,
                             sentAt: sentAt))
-                } else if !codes.hasSecret {
-                    // A code-only profile is its code: without a secret there is nothing else to show.
-                    Card(style: .compact) {
-                        Text(String(localized: "No TOTP secret is saved for this profile yet. Edit it to scan the QR code or paste the secret."))
-                            .typography(.body)
-                            .foregroundStyle(Palette.fg)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityIdentifier("profile.\(profile.id).noSecret")
                 }
             }
         }
@@ -138,7 +129,7 @@ struct CurrentCodeCard: View {
                     title: String(localized: "Copy code"), copied: copied(.code), minWidth: 104,
                     identifier: "profile.\(p.id).copyCode"
                 ) { model.copyCode(p) }
-                if p.passwordMode == .keychain {
+                if model.canCopyPasswordAndCode(p) {
                     CopyButton(
                         title: String(localized: "Copy password + code"), copied: copied(.passwordAndCode),
                         minWidth: 176, identifier: "profile.\(p.id).copyPasswordCode"

@@ -904,11 +904,14 @@ the masked log, the compiled-in paths); this is what differs. The details are in
   should be shared like the original `.ovpn`. On import, only `config.ovpn` is taken from the file,
   it must already be self-contained, and an `<auth-user-pass>` block (the sender's sign-in, in a file
   exported by an earlier version) is dropped.
-- **Clipboard.** A copied code, or password + code, is put on the clipboard for this Mac only (not
-  Universal Clipboard), marked concealed and transient so clipboard managers skip it, and cleared
-  after 1 minute (30 seconds or 2 minutes in Settings → General → Clear copied code) unless
-  something else was copied meanwhile. `passtunnel code -c` does the same: it leaves a small
-  detached process behind that clears the clipboard.
+- **Clipboard.** `passtunnel copy ID password` copies a login’s saved password **without a prompt
+  when `require_auth=off`**. Any process running as you can invoke it and read the clipboard.
+  Use `require_auth=always` to require confirmation for the password and code. Only logins allow
+  `passtunnel copy` to copy a user name or password. Copied credentials stay on this Mac (no
+  Universal Clipboard). PassTunnel marks them concealed and transient so clipboard managers skip them,
+  and clears them after 1 minute (30 seconds or 2 minutes in Settings → General → Clear copied code) unless
+  something else was copied meanwhile. Both `passtunnel copy` and `passtunnel code -c` leave a small
+  detached process behind to clear the clipboard.
 - **Auto-type** (off by default) needs Accessibility permission, which is requested only when you
   enable it. Global shortcuts use Carbon hotkeys and do not need any permission.
 - **Scan QR on screen** (macOS 14 and later) uses the system's content picker: you pick the window or
@@ -952,12 +955,13 @@ profile only needs the public key (no prompt). Before PassTunnel encrypts to the
 `<profile-id>/sekey`, and again before and after it unlocks the key, it checks that the record's public
 key belongs to the Secure Enclave key in the same record: a record replaced by another app (to have new
 secrets encrypted to its own key) is never used, and PassTunnel stops with an error asking you to set
-the profile up again. Saving every encrypted secret of the profile again at once encrypts them to a
+the profile up again. Saving every active encrypted secret of the profile again at once encrypts them to a
 new Secure Enclave key, whose record replaces the old one; only if no new key can be made is the stored
 key used, and then only when its record passes that check. Turning
 the option off, or lowering `always` to
-`connect`, needs a successful decrypt; the encrypted items are then rewritten in plain text and the key
-item is deleted. Deleting the profile deletes its key item.
+`connect`, needs a successful decrypt; the items that lose protection are rewritten in plain text.
+An inactive login password left by an older version stays encrypted. PassTunnel removes the key
+when protection is off and no encrypted items remain. Deleting the profile deletes its key item.
 
 **Reuse.** After one confirmation, the decrypted values of that profile stay in the app's memory for
 the "Ask again after" time (Settings → General → Security: 1, 5 or 15 minutes). Sleep and screen lock

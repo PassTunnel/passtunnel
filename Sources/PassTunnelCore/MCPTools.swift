@@ -115,7 +115,7 @@ final class MCPTools {
         Tool(
             name: "list_profiles", title: "List VPN profiles",
             description:
-                "Lists the VPN profiles configured in PassTunnel with their current state. Call it first: the id of each profile is the profile_id the other tools take. Use get_status instead for the tunnel address of a connected profile or why its last connect failed, and diagnose to check a profile's configuration and saved credentials. A profile with connect_refusal cannot be connected on this system, such as Cisco AnyConnect or Palo Alto GlobalProtect on an older macOS. connect would fail with that same code and message, so tell the user the message instead. needs_newer_version=true marks a profile saved by a newer PassTunnel: get_status leaves it out, and the tools that take a profile_id refuse it with config_invalid. type code marks a code-only profile: it has no VPN and only shows a one-time code in PassTunnel (these tools never return codes), and connect refuses it with invalid_argument. \(MCPWording.listProtected)",
+                "Lists the VPN profiles configured in PassTunnel with their current state. Call it first: the id of each profile is the profile_id the other tools take. Use get_status instead for the tunnel address of a connected profile or why its last connect failed, and diagnose to check a profile's configuration and saved credentials. A profile with connect_refusal cannot be connected on this system, such as Cisco AnyConnect or Palo Alto GlobalProtect on an older macOS. connect would fail with that same code and message, so tell the user the message instead. needs_newer_version=true marks a profile saved by a newer PassTunnel: get_status leaves it out, and the tools that take a profile_id refuse it with config_invalid. type code marks a login without a VPN that can store credentials and an optional one-time code (these tools never return codes), and connect refuses it with invalid_argument. \(MCPWording.listProtected)",
             input: Schema.object([:]), output: Schema.object(["profiles": Schema.array(Schema.profileSummary)], required: ["profiles"]),
             readOnly: true),
         Tool(
@@ -225,7 +225,11 @@ final class MCPTools {
         switch name {
         case "list_profiles":
             try args.finish()
-            return ProfileList(profiles: await service.summaries(withState: true))
+            var profiles = await service.summaries(withState: true)
+            for index in profiles.indices where profiles[index].type == VPNType.code.rawValue {
+                profiles[index].username = ""
+            }
+            return ProfileList(profiles: profiles)
         case "get_status":
             let id = try args.profileID(required: false)
             try args.finish()

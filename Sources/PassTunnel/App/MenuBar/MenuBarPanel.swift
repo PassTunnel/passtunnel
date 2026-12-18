@@ -23,20 +23,22 @@ extension AppModel {
 
 /// What the panel does with a profile's code.
 private enum PanelAction: Hashable {
-    case copyCode, copyPasswordAndCode, typeCode
+    case copyCode, copyPasswordAndCode, copyUsername, copyPassword, typeCode
 
     /// The shortcut, shown beside the copy target's actions.
     var shortcut: String? {
         switch self {
         case .copyCode: return "⌘C"
         case .copyPasswordAndCode: return "⇧⌘C"
-        case .typeCode: return nil
+        case .copyUsername, .copyPassword, .typeCode: return nil
         }
     }
 
     /// The title under a profile's name, which says whose code it is.
     var title: String {
         switch self {
+        case .copyUsername: return String(localized: "Copy User Name")
+        case .copyPassword: return String(localized: "Copy Password")
         case .copyCode: return String(localized: "Copy code")
         case .copyPasswordAndCode: return String(localized: "Copy password + code")
         case .typeCode: return String(localized: "Type code")
@@ -46,6 +48,8 @@ private enum PanelAction: Hashable {
     /// The title with the profile's name: for VoiceOver and the tooltip.
     func label(_ name: String) -> String {
         switch self {
+        case .copyUsername: return String(localized: "Copy user name for \(name)")
+        case .copyPassword: return String(localized: "Copy password for \(name)")
         case .copyCode: return String(localized: "Copy code for \(name)")
         case .copyPasswordAndCode: return String(localized: "Copy password and code for \(name)")
         case .typeCode: return String(localized: "Type code for \(name)")
@@ -54,6 +58,8 @@ private enum PanelAction: Hashable {
 
     var identifier: String {
         switch self {
+        case .copyUsername: return "copyUsername"
+        case .copyPassword: return "copyPassword"
         case .copyCode: return "copyCode"
         case .copyPasswordAndCode: return "copyPasswordCode"
         case .typeCode: return "typeCode"
@@ -234,7 +240,7 @@ struct MenuBarPanel: View {
                         .truncationMode(.middle)
                         .help(p.name)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if on || status.allowsAction || p.type.isCodeOnly {
+                    if on || status.allowsAction || (p.type.isCodeOnly && model.hasCode(p)) {
                         PanelCode(profile: p, now: now)
                             .fixedSize()
                             .layoutPriority(1)
@@ -254,7 +260,7 @@ struct MenuBarPanel: View {
         .accessibilityRepresentation {
             if p.type.isCodeOnly {
                 Button(action: { toggle(p) }) {
-                    Text(String(localized: "Copy code of \(p.name)"))
+                    Text(model.hasCode(p) ? String(localized: "Copy code of \(p.name)") : p.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(p.name)
@@ -385,13 +391,20 @@ struct MenuBarPanel: View {
     // MARK: actions
 
     private func copyActions(_ p: Profile) -> [PanelAction] {
+        if p.type.isCodeOnly {
+            var actions: [PanelAction] = []
+            if !p.username.isEmpty { actions.append(.copyUsername) }
+            if p.passwordMode == .keychain { actions.append(.copyPassword) }
+            if model.hasCode(p) { actions.append(.copyCode) }
+            return actions
+        }
         guard model.hasCode(p) else { return [] }
-        return model.canCopyPassword(p) ? [.copyCode, .copyPasswordAndCode] : [.copyCode]
+        return model.canCopyPasswordAndCode(p) ? [.copyCode, .copyPasswordAndCode] : [.copyCode]
     }
 
     private func shownActions(_ p: Profile, target: Profile?) -> [PanelAction] {
         let isTarget = p.id == target?.id
-        guard model.state(p.id).isConnected || isTarget else { return [] }
+        guard p.type.isCodeOnly || model.state(p.id).isConnected || isTarget else { return [] }
         let actions = copyActions(p)
         return isTarget && model.prefs.autoType ? actions + [.typeCode] : actions
     }
@@ -415,7 +428,12 @@ struct MenuBarPanel: View {
     private func toggle(_ p: Profile) {
         if p.type.isCodeOnly {
             window.dismiss()
-            model.copyCode(p)
+            if model.hasCode(p) {
+                model.copyCode(p)
+            } else {
+                model.selection = p.id
+                AppDelegate.shared?.showMainWindow()
+            }
             return
         }
         if isOn(p) {
@@ -456,6 +474,8 @@ struct MenuBarPanel: View {
     private func perform(_ action: PanelAction, _ p: Profile) {
         window.dismiss()
         switch action {
+        case .copyUsername: model.copyUsername(p)
+        case .copyPassword: model.copyPassword(p)
         case .copyCode: model.copyCode(p)
         case .copyPasswordAndCode: model.copyPasswordAndCode(p)
         case .typeCode:

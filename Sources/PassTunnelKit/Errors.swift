@@ -95,7 +95,7 @@ public enum PTError: Error, Equatable, LocalizedError {
                     "This profile uses the VPN type “\(type)”, which needs a newer PassTunnel. Update PassTunnel to use it. It can still be deleted."
             )
         case .codeOnlyProfile(let id):
-            return String(localized: "Profile “\(id)” only shows a one-time code. It has no VPN to connect.")
+            return String(localized: "Profile “\(id)” has no VPN to connect.")
         case .fileError(let detail):
             return String(localized: "A file operation failed: \(detail)")
         case .fileTooLarge(let name):
