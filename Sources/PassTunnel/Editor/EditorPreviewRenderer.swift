@@ -21,9 +21,9 @@ enum EditorPreviewRenderer {
     /// Well-known sample secret from authenticator documentation (not a real account).
     static let sampleSecret = "JBSWY3DPEHPK3PXP"
 
-    static let loginSecret = Data("sample-mail-code".utf8)
+    static let accountSecret = Data("sample-mail-code".utf8)
 
-    static var sampleLogin: Profile {
+    static var sampleAccount: Profile {
         var mail = Profile(id: "mail", name: "Mail", type: .code)
         mail.username = "sam"
         mail.passwordMode = .keychain
@@ -46,10 +46,10 @@ enum EditorPreviewRenderer {
         var out: [State] = []
 
         for dark in [false, true] {
-            let login = EditorModel(
-                preview: sampleLogin, isNew: false, passwordStored: true,
-                storedTOTP: loginSecret, now: now)
-            out.append(State(name: "editor-credentials\(dark ? "-dark" : "")", model: login, dark: dark, height: 900))
+            let account = EditorModel(
+                preview: sampleAccount, isNew: false, passwordStored: true,
+                storedTOTP: accountSecret, now: now)
+            out.append(State(name: "editor-credentials\(dark ? "-dark" : "")", model: account, dark: dark, height: 900))
         }
 
         for dark in [false, true] {

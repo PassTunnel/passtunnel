@@ -282,10 +282,10 @@ enum ImportActions {
         var info: String
         if let uri {
             alert.messageText = String(localized: "What is this code for?")
-            info = codeNote(uri) + "\n\n" + String(localized: "Choose Login to save the code without a VPN.")
+            info = codeNote(uri) + "\n\n" + String(localized: "Choose Account to save the code without a VPN.")
         } else {
             alert.messageText = String(localized: "What would you like to add?")
-            info = String(localized: "Choose Login to save credentials without a VPN.")
+            info = String(localized: "Choose Account to save credentials without a VPN.")
         }
         for type in AppModel.editableTypes {
             let button = alert.addButton(withTitle: type.displayName)

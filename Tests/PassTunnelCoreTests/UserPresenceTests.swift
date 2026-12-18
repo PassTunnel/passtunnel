@@ -406,7 +406,7 @@ final class SecretVaultTests: CoreTestCase {
         return new
     }
 
-    @MainActor func testInactiveLoginPasswordDoesNotBlockKeyReplacement() async throws {
+    @MainActor func testInactiveAccountPasswordDoesNotBlockKeyReplacement() async throws {
         let vault = makeVault()
         var p = try store.create(name: "Personal", type: .code)
         p.passwordMode = .keychain
@@ -429,7 +429,7 @@ final class SecretVaultTests: CoreTestCase {
         XCTAssertEqual(password, "replacement")
     }
 
-    @MainActor func testLoweringLoginProtectionLeavesInactivePasswordEncrypted() async throws {
+    @MainActor func testLoweringAccountProtectionLeavesInactivePasswordEncrypted() async throws {
         let vault = makeVault()
         var p = try store.create(name: "Personal", type: .code)
         p.requireAuth = .always

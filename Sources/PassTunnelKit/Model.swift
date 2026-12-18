@@ -3,12 +3,12 @@ import PassTunnelVPNConfig
 
 /// `anyconnect`: Cisco AnyConnect through openconnect (docs/ARCHITECTURE.md, "Cisco AnyConnect backend").
 /// `globalprotect`: Palo Alto GlobalProtect through the same openconnect ("Palo Alto GlobalProtect backend").
-/// `code`: a login with optional credentials and a one-time code
+/// `code`: an account with optional credentials and a one-time code
 /// (docs/ARCHITECTURE.md, "Code-only profiles"). It never connects (`isCodeOnly`).
 public enum VPNType: String, Codable, CaseIterable, Sendable {
     case openvpn, forti, anyconnect, globalprotect, code
 
-    /// A login has no server and nothing to connect. Every
+    /// An account has no server and nothing to connect. Every
     /// path that connects refuses it (`PTError.codeOnlyProfile`) before any secret is read.
     public var isCodeOnly: Bool { self == .code }
 
@@ -262,7 +262,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         return out
     }
 
-    /// Logins never connect or ask for credentials at connection time.
+    /// Accounts never connect or ask for credentials at connection time.
     public mutating func normalizeCodeOnly() {
         guard type.isCodeOnly else { return }
         lastUsername = ""

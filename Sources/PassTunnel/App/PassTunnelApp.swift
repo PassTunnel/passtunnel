@@ -68,7 +68,7 @@ struct AppCommands: Commands {
             Button(String(localized: "New \(VPNType.globalprotect.displayName) Profile…")) { model.newProfile(.globalprotect) }
                 .disabled(model.connectRefusal(.globalprotect) != nil)
                 .help(model.connectRefusal(.globalprotect)?.unavailableNote ?? "")
-            Button(String(localized: "New Login…")) { model.newProfile(.code) }
+            Button(String(localized: "New Account…")) { model.newProfile(.code) }
             Divider()
             Button(String(localized: "Import .ovpn…")) { ImportActions.importOVPN() }
                 .keyboardShortcut("i")

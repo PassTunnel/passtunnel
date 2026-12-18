@@ -3836,7 +3836,7 @@ In dependency order, mirroring Phase 1's #179–#189; nothing replaces #179 (the
 
 ## Code-only profiles
 
-A **Login** (`VPNType.code`) has no VPN. It can hold a user name in `profile.json`, a password in
+An **Account** (`VPNType.code`) has no VPN. It can hold a user name in `profile.json`, a password in
 `<id>/password` and a TOTP secret in `<id>/totp`. Both Keychain items use the usual envelopes when
 `require_auth` is `always`. The user name is ordinary profile data. Share files keep type `code`
 and version 2 and omit the user name and both secrets. Readers that do not recognize the type refuse it.
@@ -3851,7 +3851,7 @@ and version 2 and omit the user name and both secrets. Readers that do not recog
   mode to `none` and the code mode to `totp` on save. A password item may remain. Its presence alone
   never enables copying, reports a saved password or unlocks it with the code. Enter a new password
   in the editor or with `passtunnel secret ID password` to replace it. Key replacement considers only
-  active login secrets. Lowering protection leaves inactive passwords encrypted. Explicitly setting
+  active account secrets. Lowering protection leaves inactive passwords encrypted. Explicitly setting
   `password_mode=none` deletes the password item, as does **Remove saved password** in the editor.
 - **Never connected.** `ConnectionManager.checkConnectable` throws `PTError.codeOnlyProfile` for it, on every system,
   before any secret is read, any confirmation is asked or the helper is asked anything: the app, the CLI and the MCP
@@ -3860,7 +3860,7 @@ and version 2 and omit the user name and both secrets. Readers that do not recog
   `editableTypes` is every type. The switches over `VPNType` in the connect path (`resolveCredentials`, the start
   request, the wait, `observe`) throw the same error or report it disconnected, as a second guard;
   `ProfileDestination` has no host and `ProfileNetwork` no claims for it.
-- **Status.** `DisplayStatus.codeOnly` ("Login" in the sidebar and "Login · no VPN to connect" in the detail) wins over every
+- **Status.** `DisplayStatus.codeOnly` ("Account" in the sidebar and "Account · no VPN to connect" in the detail) wins over every
   other fact; `allowsAction` is false, so ⌘↩ and a double click do nothing, and the detail has no Connect button.
 
 ## Rules for all code

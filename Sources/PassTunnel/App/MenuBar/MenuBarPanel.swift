@@ -99,8 +99,8 @@ private enum PanelItem: Hashable {
     }
 }
 
-/// The 330 pt panel under the status item, with switches for the listed profiles and code actions for
-/// connected profiles and the copy target. More than four profiles scroll.
+/// The 330 pt panel under the status item, with switches for VPNs and copy actions for
+/// connected VPNs and the copy target. More than four profiles scroll.
 struct MenuBarPanel: View {
     @EnvironmentObject private var model: AppModel
     /// Pins the time and leaves out the keyboard handling (renders).
@@ -404,7 +404,7 @@ struct MenuBarPanel: View {
 
     private func shownActions(_ p: Profile, target: Profile?) -> [PanelAction] {
         let isTarget = p.id == target?.id
-        guard p.type.isCodeOnly || model.state(p.id).isConnected || isTarget else { return [] }
+        guard isTarget || (!p.type.isCodeOnly && model.state(p.id).isConnected) else { return [] }
         let actions = copyActions(p)
         return isTarget && model.prefs.autoType ? actions + [.typeCode] : actions
     }

@@ -72,7 +72,7 @@ public final class SecretVault: ObservableObject {
         }
     }
 
-    // An older save can leave a password behind after clearing the login's password mode.
+    // An older save can leave a password behind after clearing the account's password mode.
     private nonisolated static func activeKinds(_ p: Profile) -> [SecretKind] {
         guard p.type.isCodeOnly else { return SecretKind.allCases }
         let used = usedKinds(p)
@@ -372,7 +372,7 @@ public final class SecretVault: ObservableObject {
         var toDecrypt: [SecretKind] = []
         var toEncrypt: [SecretKind] = []
         for kind in Self.activeKinds(new) {
-            // A newly entered login password replaces any orphan via store, without unlocking it first.
+            // A newly entered account password replaces any orphan via store, without unlocking it first.
             if new.type.isCodeOnly, kind == .password, let old, old.passwordMode != .keychain { continue }
             guard let raw = Secrets.raw(id, kind) else { continue }
             if SecretEnvelope.isEnvelope(raw) {

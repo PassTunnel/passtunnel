@@ -24,7 +24,7 @@ final class SidebarGroupTests: XCTestCase {
         try await test(AppModel(paths: paths, connections: ConnectionManager(store: store), live: false), store)
     }
 
-    @MainActor func testCopyAndRemoveLoginPassword() async throws {
+    @MainActor func testCopyAndRemoveAccountPassword() async throws {
         try await withModel { model, store in
             var p = try store.create(name: "Personal", type: .code)
             p.username = "user-1"
@@ -52,7 +52,7 @@ final class SidebarGroupTests: XCTestCase {
         }
     }
 
-    @MainActor func testUnreadableLoginPasswordBlocksSave() async throws {
+    @MainActor func testUnreadableAccountPasswordBlocksSave() async throws {
         try await withModel { _, store in
             var p = try store.create(name: "Personal", type: .code)
             p.passwordMode = .keychain
@@ -71,21 +71,21 @@ final class SidebarGroupTests: XCTestCase {
         }
     }
 
-    @MainActor func testLoginInSidebarWithAndWithoutCode() async throws {
+    @MainActor func testAccountInSidebarWithAndWithoutCode() async throws {
         try await withModel { model, store in
             let editor = EditorModel(profileID: nil, newType: .code, store: store, vault: SecretVault())
             editor.draft.name = "Personal"
             editor.draft.username = "user-1"
             editor.newPassword = "sample-value"
             let id = try XCTUnwrap(editor.save(), String(describing: editor.errors))
-            let login = try store.get(id)
-            XCTAssertEqual(login.username, "user-1")
-            XCTAssertEqual(login.passwordMode, .keychain)
+            let account = try store.get(id)
+            XCTAssertEqual(account.username, "user-1")
+            XCTAssertEqual(account.passwordMode, .keychain)
             XCTAssertEqual(Secrets.get(id, .password), "sample-value")
-            XCTAssertEqual(login.otpMode, .none)
+            XCTAssertEqual(account.otpMode, .none)
             model.reload()
-            XCTAssertFalse(model.hasCode(login))
-            XCTAssertFalse(model.displayStatus(login).allowsAction)
+            XCTAssertFalse(model.hasCode(account))
+            XCTAssertFalse(model.displayStatus(account).allowsAction)
 
             let reopened = EditorModel(profileID: id, newType: nil, store: store, vault: SecretVault())
             XCTAssertTrue(reopened.passwordStored)

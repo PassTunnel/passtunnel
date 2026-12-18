@@ -74,7 +74,7 @@ private struct DetailPage: View {
                 } else {
                     if profile.type.isCodeOnly {
                         HStack {
-                            LoginCopyActions(profile: profile)
+                            AccountCopyActions(profile: profile)
                         }
                         .buttonStyle(.secondaryCapsule(.compact))
                     }
@@ -219,7 +219,7 @@ extension AppModel {
     func serverSummary(_ p: Profile) -> (address: String, subtitle: String) {
         switch p.type {
         case .code:
-            return ("", p.username)  // The status line already identifies this as a login.
+            return ("", p.username)  // The status line already identifies this as an account.
         case .openvpn:
             guard let e = ConfigEndpoints.endpoint(store.ovpnURL(p.id)) else { return ("", p.type.displayName) }
             // Protocol names stay untranslated.

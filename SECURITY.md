@@ -904,9 +904,9 @@ the masked log, the compiled-in paths); this is what differs. The details are in
   should be shared like the original `.ovpn`. On import, only `config.ovpn` is taken from the file,
   it must already be self-contained, and an `<auth-user-pass>` block (the sender's sign-in, in a file
   exported by an earlier version) is dropped.
-- **Clipboard.** `passtunnel copy ID password` copies a login’s saved password **without a prompt
+- **Clipboard.** `passtunnel copy ID password` copies an account’s saved password **without a prompt
   when `require_auth=off`**. Any process running as you can invoke it and read the clipboard.
-  Use `require_auth=always` to require confirmation for the password and code. Only logins allow
+  Use `require_auth=always` to require confirmation for the password and code. Only accounts allow
   `passtunnel copy` to copy a user name or password. Copied credentials stay on this Mac (no
   Universal Clipboard). PassTunnel marks them concealed and transient so clipboard managers skip them,
   and clears them after 1 minute (30 seconds or 2 minutes in Settings → General → Clear copied code) unless
@@ -960,7 +960,7 @@ new Secure Enclave key, whose record replaces the old one; only if no new key ca
 key used, and then only when its record passes that check. Turning
 the option off, or lowering `always` to
 `connect`, needs a successful decrypt; the items that lose protection are rewritten in plain text.
-An inactive login password left by an older version stays encrypted. PassTunnel removes the key
+An inactive account password left by an older version stays encrypted. PassTunnel removes the key
 when protection is off and no encrypted items remain. Deleting the profile deletes its key item.
 
 **Reuse.** After one confirmation, the decrypted values of that profile stay in the app's memory for

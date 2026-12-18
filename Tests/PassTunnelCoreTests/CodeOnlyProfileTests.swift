@@ -8,7 +8,7 @@ import XCTest
 private let macOS154 = OperatingSystemVersion(majorVersion: 15, minorVersion: 4, patchVersion: 0)
 private let secret = "JBSWY3DPEHPK3PXP"
 
-/// Code-only profiles (`VPNType.code`): logins with optional credentials and codes. They are stored with
+/// Code-only profiles (`VPNType.code`): accounts with optional credentials and codes. They are stored with
 /// their type's settings, edited with the keys they have, shared, listed, and refused before anything when
 /// connecting, while their code is shown and printed like any other profile's.
 final class CodeOnlyProfileTests: CoreTestCase {
@@ -21,15 +21,15 @@ final class CodeOnlyProfileTests: CoreTestCase {
         XCTAssertEqual(VPNType.connectable, [.openvpn, .forti, .anyconnect, .globalprotect], "a code-only profile never connects")
         XCTAssertFalse(VPNType.code.isConnectable)
         XCTAssertEqual(ShareFile.version(for: .code), 2, "older readers refuse the type instead of misreading it")
-        XCTAssertEqual(CLIRunner.typeName(.code), "Login")
+        XCTAssertEqual(CLIRunner.typeName(.code), "Account")
     }
 
-    func testLegacyLoginWithoutModeKeys() throws {
+    func testLegacyAccountWithoutModeKeys() throws {
         let data = Data(#"{"id":"personal","name":"Personal","type":"code"}"#.utf8)
-        let login = try JSONCoding.decode(Profile.self, from: data)
-        XCTAssertEqual(login.type, .code)
-        XCTAssertEqual(login.passwordMode, .none)
-        XCTAssertEqual(login.otpMode, .totp)
+        let account = try JSONCoding.decode(Profile.self, from: data)
+        XCTAssertEqual(account.type, .code)
+        XCTAssertEqual(account.passwordMode, .none)
+        XCTAssertEqual(account.otpMode, .totp)
     }
 
     func testANewProfileHasOnlyItsCode() throws {
@@ -42,7 +42,7 @@ final class CodeOnlyProfileTests: CoreTestCase {
         XCTAssertEqual(try store.get(p.id), p)
     }
 
-    /// A login keeps credentials while discarding connection settings.
+    /// An account keeps credentials while discarding connection settings.
     func testSaveKeepsTheTypesSettings() throws {
         var p = try store.create(name: "Personal", type: .code)
         p.username = "user-1"
@@ -177,8 +177,8 @@ final class CodeOnlyProfileTests: CoreTestCase {
         let status = DisplayStatus(DisplayStatus.Facts(p, state: .disconnected, lastError: "old", droppedUnseen: true))
         XCTAssertEqual(status, .codeOnly)
         XCTAssertFalse(status.allowsAction, "no Connect")
-        XCTAssertEqual(status.summary(at: Date()), "Login")
-        XCTAssertEqual(status.line(at: Date()), "Login · no VPN to connect")
+        XCTAssertEqual(status.summary(at: Date()), "Account")
+        XCTAssertEqual(status.line(at: Date()), "Account · no VPN to connect")
         // Other profiles are as before.
         let forti = try store.create(name: "Lab", type: .forti)
         XCTAssertEqual(DisplayStatus(DisplayStatus.Facts(forti, state: .disconnected)), .off)
@@ -262,16 +262,16 @@ extension AnyConnectCLITests {
         XCTAssertThrowsError(try CLICommand.parse(["copy", "personal", "bogus"])) {
             XCTAssertEqual(($0 as? CLIUsageError)?.command, "copy")
         }
-        let login = try store.create(name: "Personal", type: .code)
+        let account = try store.create(name: "Personal", type: .code)
         let client = runner(macOS: macOS154)
         client.copyToClipboard = { _ in XCTFail("Unexpected clipboard write") }
-        let empty = await client.run(.copy(id: login.id, field: .username))
+        let empty = await client.run(.copy(id: account.id, field: .username))
         XCTAssertEqual(empty, AutomationExit.usage)
-        let missing = try await run(.code(id: login.id, copy: false, json: true), macOS: macOS154)
+        let missing = try await run(.code(id: account.id, copy: false, json: true), macOS: macOS154)
         let error = try XCTUnwrap(missing.json?["error"] as? [String: Any])
         XCTAssertEqual(error["code"] as? String, "credentials_missing")
-        XCTAssertEqual(error["message"] as? String, PTError.missingTOTPSecret(login.id).localizedDescription)
-        let missingCopy = await client.run(.copy(id: login.id, field: .code))
+        XCTAssertEqual(error["message"] as? String, PTError.missingTOTPSecret(account.id).localizedDescription)
+        let missingCopy = await client.run(.copy(id: account.id, field: .code))
         XCTAssertEqual(missingCopy, AutomationErrorCode.credentialsMissing.exitCode)
     }
 
@@ -297,7 +297,7 @@ extension AnyConnectCLITests {
         }
     }
 
-    func testClearingLoginPasswordDeletesOnlyPassword() async throws {
+    func testClearingAccountPasswordDeletesOnlyPassword() async throws {
         var p = try store.create(name: "Personal", type: .code)
         p.passwordMode = .keychain
         try store.save(p)
@@ -313,7 +313,7 @@ extension AnyConnectCLITests {
         }
     }
 
-    func testLoginCopiesWithAndWithoutCode() async throws {
+    func testAccountCopiesWithAndWithoutCode() async throws {
         var p = try store.create(name: "Personal", type: .code)
         let client = runner(macOS: macOS154)
         var clipboard = ""

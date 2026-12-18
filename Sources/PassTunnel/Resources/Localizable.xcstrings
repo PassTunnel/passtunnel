@@ -921,12 +921,12 @@
         }
       }
     },
-    "Choose Login to save the code without a VPN." : {
+    "Choose Account to save the code without a VPN." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kodu VPN olmadan kaydetmek için Giriş Bilgileri’ni seçin."
+            "value" : "Kodu VPN olmadan kaydetmek için Hesap’ı seçin."
           }
         }
       }
@@ -1051,52 +1051,52 @@
         }
       }
     },
-    "Only logins support copying a user name or password." : {
+    "Only accounts support copying a user name or password." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yalnızca giriş bilgilerinin kullanıcı adı veya parolası kopyalanabilir."
+            "value" : "Yalnızca hesapların kullanıcı adı veya parolası kopyalanabilir."
           }
         }
       }
     },
-    "Copy a login’s user name or password, or any profile’s one-time code, without printing it." : {
+    "Copy an account’s user name or password, or any profile’s one-time code, without printing it." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Giriş bilgilerinin kullanıcı adını veya parolasını ya da herhangi bir profilin tek kullanımlık kodunu ekrana yazdırmadan kopyalar."
+            "value" : "Bir hesabın kullanıcı adını veya parolasını ya da herhangi bir profilin tek kullanımlık kodunu ekrana yazdırmadan kopyalar."
           }
         }
       }
     },
-    "For logins, use username, password_mode=none|keychain and otp_mode=none|totp. Save secrets with passtunnel secret ID password|totp." : {
+    "For accounts, use username, password_mode=none|keychain and otp_mode=none|totp. Save secrets with passtunnel secret ID password|totp." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Giriş bilgileri için username, password_mode=none|keychain ve otp_mode=none|totp kullanın. Parolayı veya TOTP gizli anahtarını passtunnel secret ID password|totp ile kaydedin."
+            "value" : "Hesaplar için username, password_mode=none|keychain ve otp_mode=none|totp kullanın. Parolayı veya TOTP gizli anahtarını passtunnel secret ID password|totp ile kaydedin."
           }
         }
       }
     },
-    "Login" : {
+    "Account" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Giriş Bilgileri"
+            "value" : "Hesap"
           }
         }
       }
     },
-    "Login · no VPN to connect" : {
+    "Account · no VPN to connect" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Giriş Bilgileri · bağlanılacak VPN yok"
+            "value" : "Hesap · bağlanılacak VPN yok"
           }
         }
       }
@@ -1111,12 +1111,12 @@
         }
       }
     },
-    "Create an empty profile. --type code creates a login without a VPN. Its user name, password and one-time code are optional. --server https://vpn.example.com[:port][/group] fills in the server of a Cisco AnyConnect or Palo Alto GlobalProtect profile (no /group for GlobalProtect)." : {
+    "Create an empty profile. --type code creates an account without a VPN. Its user name, password and one-time code are optional. --server https://vpn.example.com[:port][/group] fills in the server of a Cisco AnyConnect or Palo Alto GlobalProtect profile (no /group for GlobalProtect)." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Boş bir profil oluşturur. --type code, VPN olmadan giriş bilgilerini kaydeder. Kullanıcı adı, parola ve tek kullanımlık kod isteğe bağlıdır. --server https://vpn.example.com[:port][/grup] bir Cisco AnyConnect veya Palo Alto GlobalProtect profilinin sunucusunu doldurur (GlobalProtect için /grup yok)."
+            "value" : "Boş bir profil oluşturur. --type code, VPN olmadan bir hesap oluşturur. Kullanıcı adı, parola ve tek kullanımlık kod isteğe bağlıdır. --server https://vpn.example.com[:port][/grup] bir Cisco AnyConnect veya Palo Alto GlobalProtect profilinin sunucusunu doldurur (GlobalProtect için /grup yok)."
           }
         }
       }
@@ -1171,22 +1171,22 @@
         }
       }
     },
-    "New Login" : {
+    "New Account" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeni Giriş Bilgileri"
+            "value" : "Yeni Hesap"
           }
         }
       }
     },
-    "New Login…" : {
+    "New Account…" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeni Giriş Bilgileri…"
+            "value" : "Yeni Hesap…"
           }
         }
       }
@@ -12325,12 +12325,12 @@
         }
       }
     },
-    "Choose Login to save credentials without a VPN." : {
+    "Choose Account to save credentials without a VPN." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "VPN olmadan kullanıcı adı ve parola kaydetmek için Giriş Bilgileri’ni seçin."
+            "value" : "VPN olmadan kullanıcı adı ve parola kaydetmek için Hesap’ı seçin."
           }
         }
       }

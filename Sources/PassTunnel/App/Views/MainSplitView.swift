@@ -297,7 +297,7 @@ private struct SidebarSearch: ViewModifier {
     }
 }
 
-struct LoginCopyActions: View {
+struct AccountCopyActions: View {
     @EnvironmentObject private var model: AppModel
     let profile: Profile
 
@@ -316,7 +316,7 @@ struct ProfileCopyActions: View {
     let profile: Profile
 
     var body: some View {
-        if profile.type.isCodeOnly { LoginCopyActions(profile: profile) }
+        if profile.type.isCodeOnly { AccountCopyActions(profile: profile) }
         if !profile.type.isCodeOnly || model.hasCode(profile) {
             Button(String(localized: "Copy Code")) { model.copyCode(profile) }
                 .disabled(model.code(for: profile) == nil && !model.isCodeLocked(profile))

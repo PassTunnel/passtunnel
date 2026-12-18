@@ -152,7 +152,7 @@ enum RenderSnapshots {
             // and dropped ones (four of six listed, badges for them); Home Lab dropped without being pinned; nothing
             // pinned or active (all listed, the shield); nothing pinned but some connected (all six, so the list
             // scrolls); then three (connected, Touch ID to connect with the code locked, dropped) with auto-type on.
-            // This removes profiles until only the two VPNs for the hero and login renders remain.
+            // This removes profiles until only the two VPNs for the hero and account renders remain.
             let panel = AppModel(
                 paths: paths, connections: ConnectionManager(authenticator: UnavailableAuthenticator()),
                 live: false)
@@ -260,7 +260,7 @@ enum RenderSnapshots {
                     SplitWindowRender().environmentObject(model), size: CGSize(width: 800, height: 580), dark: dark,
                     to: out, name: "main-split-hero", window: true)
             }
-            try renderLogins(model, store: store, now: now, to: out)
+            try renderAccounts(model, store: store, now: now, to: out)
         } catch {
             FileHandle.standardError.write(Data("render failed: \(error.localizedDescription)\n".utf8))
             return 1
@@ -271,9 +271,9 @@ enum RenderSnapshots {
         return 0
     }
 
-    /// Work and Travel are still pinned, with room for both logins before the panel scrolls.
-    private static func renderLogins(_ model: AppModel, store: ProfileStore, now: Date, to out: URL) throws {
-        let mail = EditorPreviewRenderer.sampleLogin
+    /// Work and Travel are still pinned, with room for both accounts before the panel scrolls.
+    private static func renderAccounts(_ model: AppModel, store: ProfileStore, now: Date, to out: URL) throws {
+        let mail = EditorPreviewRenderer.sampleAccount
         var notes = Profile(id: "notes", name: "Notes", type: .code)
         notes.username = "sam"
         notes.passwordMode = .keychain
@@ -282,7 +282,7 @@ enum RenderSnapshots {
         notes.order = 2
         try store.save(mail)
         try store.save(notes)
-        model.previewTOTP[mail.id] = EditorPreviewRenderer.loginSecret
+        model.previewTOTP[mail.id] = EditorPreviewRenderer.accountSecret
         model.reload()
 
         for (id, name) in [(mail.id, "main-split-credentials-code"), (notes.id, "main-split-credentials-no-code")] {
@@ -293,6 +293,8 @@ enum RenderSnapshots {
                     dark: dark, to: out, name: name, window: true)
             }
         }
+        model.prefs.defaultProfile = mail.id
+        model.prefs.autoType = false
         for dark in [false, true] {
             snapshot(
                 MenuBarPanelPreview(now: now).environmentObject(model), size: nil, dark: dark, to: out,

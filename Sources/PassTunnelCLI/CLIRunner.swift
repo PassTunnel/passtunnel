@@ -476,7 +476,7 @@ final class CLIRunner {
 
     private func copyField(_ p: Profile, _ field: CLICommand.CopyField) async throws -> Int32 {
         guard field == .code || p.type.isCodeOnly else {
-            throw AutomationError(.invalidArgument, String(localized: "Only logins support copying a user name or password."))
+            throw AutomationError(.invalidArgument, String(localized: "Only accounts support copying a user name or password."))
         }
         switch field {
         case .username:
@@ -583,7 +583,7 @@ final class CLIRunner {
         case .forti: return "FortiGate"
         case .anyconnect: return "Cisco AnyConnect"  // as the helper names it (`OpenConnectProtocol.displayName`)
         case .globalprotect: return "Palo Alto GlobalProtect"
-        case .code: return String(localized: "Login")
+        case .code: return String(localized: "Account")
         }
     }
 

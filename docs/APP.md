@@ -308,7 +308,7 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   - one tile per other way in, as wide as each other (`AddOption`): "Scan a QR code on screen" / "Select the
     authenticator QR open in your browser." (macOS 14 and later, hidden on macOS 13; the editor's Scan QR on screen,
     `ScreenQRScanner`, then like a QR image, `ImportActions.newProfileFromScreen`), "Use a QR image" (an image file;
-    its code is read as everywhere, then "What is this code for?" offers Login and the VPN types
+    its code is read as everywhere, then "What is this code for?" offers Account and the VPN types
     (`ImportActions.typeAlert`) and a new
     profile's editor opens with the code filled in and the issuer as its name, `ImportActions.startProfile`) and
     "Enter details by hand" ("What would you like to add?", then the editor). No footnote about Screen Recording: the picker
@@ -389,18 +389,18 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   code in the window, the menu bar or the copy items, Copy Code and Copy Password + Code disabled and refused); an imported one is selected instead of opened in the editor, and scanned
   codes never go to it. The type question of the add view shows Cisco AnyConnect disabled, with the sentence under
   the question, and File → New Cisco AnyConnect Profile… is disabled with the note as its tooltip.
-- **Logins** ([design](ARCHITECTURE.md#code-only-profiles)). Choose File → New Login…, select Login
+- **Accounts** ([design](ARCHITECTURE.md#code-only-profiles)). Choose File → New Account…, select Account
   when adding a profile or scanning a QR code, or run `passtunnel add NAME --type code`. Enter a user
   name and password, scan or paste a TOTP secret, or do both. Advanced offers None and Generate for the
   one-time code, plus its secret, digits, period and algorithm. Require Touch ID protects both the password
   and the code. The user name remains ordinary profile data. Leave a saved password blank to keep it.
   Select **Remove saved password** and save to delete it from the Keychain.
-  The sidebar row says “Login”. The detail shows the user name when present and “Login · no VPN to connect”.
+  The sidebar row says “Account”. The detail shows the user name when present and “Account · no VPN to connect”.
   It omits the VPN activity card. Copy User Name and
   Copy Password are available from the detail, its toolbar menu and the row’s context menu. A saved
   TOTP secret adds the code card, Copy Code and support for Type Code. Without one there is no card
   or setup hint. The menu bar row has no switch. Clicking it copies the code when available or opens
-  the login otherwise. There is no server, connection setting, Connect button or Server receives card.
+  the account otherwise. There is no server, connection setting, Connect button or Server receives card.
   Connection attempts from the CLI or MCP fail with `PTError.codeOnlyProfile` (`invalid_argument`)
   before a confirmation, secret read or helper request.
 - **Palo Alto GlobalProtect** (user-facing summary; the design is in
@@ -554,7 +554,7 @@ the sheet closes and `AppModel.delete` runs), Cancel, Save (Add Profile for a ne
    drops" (`autoReconnect`), disabled with the reason when the profile is not `unattended`.
 
 **Advanced** (closed when the sheet opens; Save opens it when the first problem is there), in three cards:
-Sign-in (One-time code for a login) — type (read-only after creation; a menu of the five, Login
+Sign-in (One-time code for an account) — type (read-only after creation; a menu of the five, Account
 last, Cisco AnyConnect and Palo Alto GlobalProtect disabled with their note below macOS
 15.4), Password: Save in Keychain / Ask each time / None — certificate only
 (OpenVPN only), One-time code: None / Generate / Ask each time, and for Generate the Secret field (a secret or an
@@ -598,22 +598,25 @@ The menu bar item (decision D-23) is a status item and a panel under it (`MenuBa
 - Profiles listed (`AppModel.panelProfiles`, `MenuBarProfiles` in Core): those pinned to the menu bar ("Pin to Menu
   Bar" in the context menu and the ⋯ menu, "Always show in the menu bar" in the editor), plus any that is connecting,
   connected, reconnecting or dropped and not seen yet; while none is pinned, all of them. A profile switched off in
-  the panel stays listed until the panel closes. The copy items and ⌘C keep `CopyTarget`, which looks at all profiles
-  and may name one that is not listed.
+  the panel stays listed until the panel closes. The panel also includes the copy target, even when unpinned.
 - Panel, 330 pt wide, on the system's window material: header "PassTunnel · 2 connected" (just "PassTunnel" while
   nothing is connected); one row per listed profile (at least 44 pt): 8 pt dot, name and the short `DisplayStatus` in its
   color — for a connected profile followed by the tunnel's bytes sent and received,
   "Connected · 2 min · ↑ 276 KB ↓ 481 KB" (`TunnelTraffic`, monospaced digits, read from the tunnel interface once a
   second while the panel is open; VoiceOver "sent 276 KB, received 481 KB") —
-  the code in SF Mono 13 ("••• •••" while locked or hidden; `hideCodes` is never revealed here) and a switch,
+  the code in SF Mono 13 ("••• •••" while locked or hidden; `hideCodes` is never revealed here) and, for VPNs, a switch,
   on while the profile is connected, connecting or reconnecting (turning it off disconnects or cancels). A profile
   this Mac cannot connect (Cisco AnyConnect below macOS 15.4) shows its note, no code and a dimmed switch that
-  beeps. More than
-  four rows scroll. Then, for `AppModel.copyTarget` (`CopyTarget`, Core: the default profile when it has a code, else
-  the one that sent a code last, `ConnectionManager.lastCodeSent` from `.last-otp`, else the first with a code):
-  "Copy Work code ⌘C", "Copy Work password + code ⇧⌘C" (with a password in the Keychain) and, while auto-type is on,
-  "Type Work code" (decision D-10; typed 0.3 s after the panel closed, into the field that had the focus). Last
-  "Open PassTunnel", "Settings… ⌘," and "Quit ⌘Q". Without profiles: "No VPN profiles yet" and "Add a VPN…".
+  beeps. More than four rows scroll. The footer offers "Open PassTunnel", "Settings… ⌘," and "Quit ⌘Q".
+  Without profiles the panel shows "No VPN profiles yet" and "Add a VPN…".
+- `AppModel.copyTarget` uses `CopyTarget` to choose among all profiles with a code. It prefers the default,
+  then the one that sent a code most recently (`ConnectionManager.lastCodeSent` from `.last-otp`), then the
+  first with a code. Only the target shows shortcuts and, when auto-type is on, "Type code" (decision D-10,
+  typed 0.3 s after the panel closes into the field that had focus).
+  When an account is the target, it shows "Copy code ⌘C" plus "Copy User Name" and "Copy Password" for
+  saved fields. Other accounts stay one row. Clicking an account row copies its code or, if it has none,
+  opens the account in the main window. VPNs with a code show copy buttons when connected or selected as
+  the target. They offer "Copy code" and, when available, "Copy password + code" (⌘C and ⇧⌘C on the target).
 - A switch leaves the panel open; a profile that needs input opens the credential sheet in the main window, and
   Touch ID asks as it does from the window. Every other item closes the panel first, through the status item's
   button (SwiftUI's `toggleWindow:`) as a click on the shield does: closing the window itself would leave SwiftUI
@@ -621,8 +624,9 @@ The menu bar item (decision D-23) is a status item and a panel under it (`MenuBa
 - Keyboard (decision D-8): a window-style extra has none of a menu's, so a local event monitor handles the keys while
   the panel is the key window. ↑ and ↓ move between the rows and items (Tab too), Return or Space uses the focused
   one, Escape closes the panel, and ⌘C, ⇧⌘C, ⌘, and ⌘Q run their items whatever has the focus (a shortcut whose item
-  is not offered beeps instead of reaching the main menu). Focus shows the system focus ring. VoiceOver: each row is a
-  switch named "Connect Work" or "Disconnect Work", with the status and the code as its hint; the items are buttons.
+  is not offered beeps instead of reaching the main menu). Focus shows the system focus ring. VoiceOver presents
+  VPN rows as switches named "Connect Work" or "Disconnect Work" with the status and code as hints.
+  Account rows and actions are buttons.
 
 ## Notifications (`Notifier`)
 
@@ -1120,9 +1124,10 @@ are in `Editor/EditorComponents.swift`) use them; the credential sheet and the o
   locked, hidden, just copied, in the smallest window and with a custom format (`-locked`, `-hidden`, `-copied`,
   `-narrow`, `-template`); they are not on the website. Every profile there has sample activity
   (`AppModel.previewActivity`); `activity-log`, `-errors` and `-empty` show the log window.
-  For logins, `main-split-credentials-code` and `main-split-credentials-no-code` show a user name and saved
+  For accounts, `main-split-credentials-code` and `main-split-credentials-no-code` show a user name and saved
   password with and without a one-time code. `editor/editor-credentials` shows “Remove saved password” and
-  `menubar-panel-credentials` shows both logins between two VPNs. All four have light and dark (`-dark`) versions.
+  `menubar-panel-credentials` shows both accounts between two VPNs. Mail is the copy target with all three
+  copy buttons. Notes stays one row. All four have light and dark (`-dark`) versions.
   The `import-review` renders show the import review in that window: as designed (two lines skipped, the code
   secret missing), `-ready` with the secret added, `-certificate` (a certificate-only file whose keys come from
   files next to it) and `-narrow` at the window's smallest size.

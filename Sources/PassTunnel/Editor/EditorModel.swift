@@ -257,7 +257,7 @@ final class EditorModel: ObservableObject {
             case .forti: return String(localized: "New FortiGate Profile")
             case .anyconnect: return String(localized: "New Cisco AnyConnect Profile")
             case .globalprotect: return String(localized: "New Palo Alto GlobalProtect Profile")
-            case .code: return String(localized: "New Login")
+            case .code: return String(localized: "New Account")
             }
         }
         return String(localized: "Edit “\(draft.name)”")
