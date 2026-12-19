@@ -37,13 +37,21 @@ private enum PanelAction: Hashable {
     /// The title under a profile's name, which says whose code it is.
     var title: String {
         switch self {
-        case .copyUsername: return String(localized: "Copy User Name")
-        case .copyPassword: return String(localized: "Copy Password")
+        case .copyUsername: return String(localized: "User name")
+        case .copyPassword: return String(localized: "Password")
         case .copyCode: return String(localized: "Copy code")
         case .copyPasswordAndCode: return String(localized: "Copy password + code")
         case .typeCode: return String(localized: "Type code")
         }
     }
+
+    /// The title after an account's "Copy" ("User name", "Password", "Code"), which keeps its row to one line.
+    var accountTitle: String {
+        self == .copyCode ? String(localized: "Code") : title
+    }
+
+    /// Copies something (as opposed to typing the code).
+    var copies: Bool { self != .typeCode }
 
     /// The title with the profile's name: for VoiceOver and the tooltip.
     func label(_ name: String) -> String {
@@ -304,11 +312,31 @@ struct MenuBarPanel: View {
     }
 
     /// A profile's code actions, under its name and grouped with it: small buttons in a line, or one under the other
-    /// when they do not fit (a longer translation). The shortcuts show beside the copy target's only.
+    /// when they do not fit (a longer translation). The shortcuts show beside the copy target's only. An account's
+    /// copy actions follow one "Copy" in `fg3` ("Copy  User name  Password  Code ⌘C"), with Type code after them or,
+    /// when the line is too short, under them.
     private func actionBar(_ p: Profile, _ actions: [PanelAction], isTarget: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) { chips(p, actions, isTarget: isTarget) }
-            VStack(alignment: .leading, spacing: 3) { chips(p, actions, isTarget: isTarget) }
+        Group {
+            if p.type.isCodeOnly {
+                let copies = actions.filter(\.copies)
+                let others = actions.filter { !$0.copies }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        accountCopies(p, copies, isTarget: isTarget)
+                        chips(p, others, isTarget: isTarget).padding(.leading, 6)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 4) { accountCopies(p, copies, isTarget: isTarget) }
+                        chips(p, others, isTarget: isTarget)
+                    }
+                    VStack(alignment: .leading, spacing: 3) { chips(p, actions, isTarget: isTarget) }
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { chips(p, actions, isTarget: isTarget) }
+                    VStack(alignment: .leading, spacing: 3) { chips(p, actions, isTarget: isTarget) }
+                }
+            }
         }
         // The buttons' text lines up with the name: the row's inset, the dot and its spacing, less their own inset.
         .padding(.leading, 10 + 8 + 10 - 7)
@@ -321,16 +349,33 @@ struct MenuBarPanel: View {
         ForEach(actions, id: \.self) { chip($0, p, isTarget: isTarget) }
     }
 
+    /// "Copy", then an account's copy actions by their short titles.
+    @ViewBuilder
+    private func accountCopies(_ p: Profile, _ actions: [PanelAction], isTarget: Bool) -> some View {
+        if !actions.isEmpty {
+            Text(String(localized: "Copy"))
+                .typography(.rowStatus)
+                .foregroundStyle(Palette.fg3)
+                .lineLimit(1)
+                .fixedSize()
+                // In line with the name, like the chips' text; a little apart from the first chip.
+                .padding(.leading, 7)
+                .padding(.trailing, 2)
+                .accessibilityHidden(true)
+            ForEach(actions, id: \.self) { chip($0, p, isTarget: isTarget, title: $0.accountTitle) }
+        }
+    }
+
     /// One code action: its title in `fg2` on `fill`, the shortcut in `fg3`. VoiceOver and the tooltip name the
     /// profile ("Copy code for Work").
-    private func chip(_ action: PanelAction, _ p: Profile, isTarget: Bool) -> some View {
+    private func chip(_ action: PanelAction, _ p: Profile, isTarget: Bool, title: String? = nil) -> some View {
         let item = PanelItem.action(action, p.id)
         let label = action.label(p.name)
         return interactive(
             item, shape: RoundedRectangle(cornerRadius: 6, style: .continuous), rest: Palette.fill, hover: Palette.fill2
         ) {
             HStack(spacing: 5) {
-                Text(action.title).foregroundStyle(Palette.fg2)
+                Text(title ?? action.title).foregroundStyle(Palette.fg2)
                 if isTarget, let shortcut = action.shortcut {
                     Text(verbatim: shortcut).foregroundStyle(Palette.fg3)
                 }
@@ -509,6 +554,7 @@ struct MenuBarPanel: View {
     private func hint(_ p: Profile, _ status: DisplayStatus) -> String {
         let date = now ?? Date()
         var summary = status.summary(at: date)
+        if p.type.isCodeOnly, !p.username.isEmpty { summary += ", " + p.username }
         if let t = model.traffic(p) { summary += ", " + t.spoken }
         if model.isCodeLocked(p) { return String(localized: "\(summary), code hidden") }
         guard let c = model.code(for: p, at: date) else { return summary }
@@ -536,7 +582,8 @@ private struct PanelStatusText: View {
     }
 
     @ViewBuilder private func text(at date: Date) -> some View {
-        let words = Text(status.summary(at: date))
+        // An account has no state: its user name, else "Account".
+        let words = Text(profile.type.isCodeOnly ? profile.accountSummary : status.summary(at: date))
             .typography(.rowStatus)
             .foregroundStyle(status.textColor)
             .lineLimit(1)

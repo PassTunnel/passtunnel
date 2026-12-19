@@ -1091,16 +1091,6 @@
         }
       }
     },
-    "Account · no VPN to connect" : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hesap · bağlanılacak VPN yok"
-          }
-        }
-      }
-    },
     "Copy code of %@" : {
       "localizations" : {
         "tr" : {
@@ -12791,6 +12781,96 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir adrese, ağa veya ana makine adına giden trafiğin hangi arayüzden ve VPN profilinden geçtiğini gösterir."
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopyala"
+          }
+        }
+      }
+    },
+    "Code" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod"
+          }
+        }
+      }
+    },
+    "Not saved" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydedilmedi"
+          }
+        }
+      }
+    },
+    "No one-time code" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tek kullanımlık kod yok"
+          }
+        }
+      }
+    },
+    "Add the QR code or the secret the service gave you to see its codes here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kodları burada görmek için hizmetin verdiği QR kodunu ya da gizli anahtarı ekleyin."
+          }
+        }
+      }
+    },
+    "Add code…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod ekle…"
+          }
+        }
+      }
+    },
+    "The password is kept in the Keychain." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola Anahtar Zinciri’nde saklanır."
+          }
+        }
+      }
+    },
+    "The password is encrypted. Copying it asks for Touch ID." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola şifrelenir. Kopyalamadan önce Touch ID ile onay istenir."
+          }
+        }
+      }
+    },
+    "The password is encrypted. Copying it asks for your Mac password." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola şifrelenir. Kopyalamadan önce Mac parolanızla onay istenir."
           }
         }
       }

@@ -215,7 +215,12 @@ enum CLIHelp {
         if let command, let line = (synopsis + hiddenSynopsis).first(where: { $0.0 == command }) {
             var text = String(localized: "Usage:") + " " + line.1 + "\n  " + summary(command)
             if command == "set" {
-                text += "\n  " + String(localized: "For accounts, use username, password_mode=none|keychain and otp_mode=none|totp. Save secrets with passtunnel secret ID password|totp.")
+                text +=
+                    "\n  "
+                    + String(
+                        localized:
+                            "For accounts, use username, password_mode=none|keychain and otp_mode=none|totp. Save secrets with passtunnel secret ID password|totp."
+                    )
                 text += "\n" + String(localized: "Keys:") + " " + ProfileFields.keys.joined(separator: ", ")
             }
             if command == "connect" || command == "toggle" {

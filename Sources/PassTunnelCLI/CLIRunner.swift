@@ -717,7 +717,10 @@ final class CLIRunner {
         case .code:
             CLITerminal.err(
                 CLITerminal.dim(
-                    String(localized: "Optional: “passtunnel secret \(p.id) password” saves a password and “passtunnel secret \(p.id) totp” adds a one-time code.")))
+                    String(
+                        localized:
+                            "Optional: “passtunnel secret \(p.id) password” saves a password and “passtunnel secret \(p.id) totp” adds a one-time code."
+                    )))
         }
         return Exit.ok
     }

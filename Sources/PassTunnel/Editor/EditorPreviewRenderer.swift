@@ -49,7 +49,12 @@ enum EditorPreviewRenderer {
             let account = EditorModel(
                 preview: sampleAccount, isNew: false, passwordStored: true,
                 storedTOTP: accountSecret, now: now)
-            out.append(State(name: "editor-credentials\(dark ? "-dark" : "")", model: account, dark: dark, height: 900))
+            out.append(State(name: "editor-credentials\(dark ? "-dark" : "")", model: account, dark: dark))
+            // A new account: nothing entered yet, the code optional.
+            out.append(
+                State(
+                    name: "editor-new-account\(dark ? "-dark" : "")",
+                    model: EditorModel(preview: EditorModel.blank(.code), isNew: true, now: now), dark: dark))
         }
 
         for dark in [false, true] {

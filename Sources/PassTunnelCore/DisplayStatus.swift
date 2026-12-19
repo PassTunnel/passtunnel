@@ -325,7 +325,7 @@ public enum DisplayStatus: Equatable, Sendable {
         case .failed(.gatewayRequired): return String(localized: "The portal lists more than one gateway")
         case .failed(.notGlobalProtectServer): return VPNLog.notGlobalProtectServer
         case .unavailable(_, let reason): return reason
-        case .codeOnly: return String(localized: "Account · no VPN to connect")
+        case .codeOnly: return summary(at: now)  // the app shows no status line for an account
         case .failed(.unreachable(let retry)):
             let words = String(localized: "Can’t reach the server")
             guard let retry else { return words }

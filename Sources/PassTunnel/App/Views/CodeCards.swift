@@ -6,8 +6,8 @@ import SwiftUI
 // code, and what the server receives (ServerReceivesCard.swift). When codes show, "Copied ✓" and the next window are
 // `CodeCard` in Core.
 
-/// The current code card and the card about what the server receives; a profile without a TOTP secret gets only the
-/// second. Both follow one clock, so their codes change together. `sentAt`: when the sign-in of the connection that is
+/// The current code card and the card about what the server receives, for a VPN; a profile without a TOTP secret gets
+/// only the second (an account has AccountCards instead). Both follow one clock, so their codes change together. `sentAt`: when the sign-in of the connection that is
 /// up was sent (the activity log), which the second card says.
 struct DetailCodeCards: View {
     @EnvironmentObject private var model: AppModel
@@ -21,13 +21,11 @@ struct DetailCodeCards: View {
                 if codes.hasSecret {
                     CurrentCodeCard(profile: profile, codes: codes, date: date)
                 }
-                if !profile.type.isCodeOnly {
-                    ServerReceivesCard(
-                        profile: profile,
-                        receives: ServerReceives(
-                            profile, codes: codes.receives, waitingForCode: codes.waiting,
-                            sentAt: sentAt))
-                }
+                ServerReceivesCard(
+                    profile: profile,
+                    receives: ServerReceives(
+                        profile, codes: codes.receives, waitingForCode: codes.waiting,
+                        sentAt: sentAt))
             }
         }
     }

@@ -297,6 +297,7 @@ private struct SidebarSearch: ViewModifier {
     }
 }
 
+/// Copy User Name and Copy Password, as menu items, for the user name and password an account keeps.
 struct AccountCopyActions: View {
     @EnvironmentObject private var model: AppModel
     let profile: Profile
@@ -311,6 +312,7 @@ struct AccountCopyActions: View {
     }
 }
 
+/// The copy items of the sidebar's context menu and the detail's ⋯ menu.
 struct ProfileCopyActions: View {
     @EnvironmentObject private var model: AppModel
     let profile: Profile
@@ -341,7 +343,7 @@ struct ProfileMenuItems: View {
         ProfileCopyActions(profile: p)
         Divider()
         Button(String(localized: "Share…")) { model.share(p) }
-        Button(String(localized: "Show Log")) { model.showLog(p) }
+        if !p.type.isCodeOnly { Button(String(localized: "Show Log")) { model.showLog(p) } }
         Divider()
         Toggle(String(localized: "Pin to Menu Bar"), isOn: Binding(get: { p.pinned }, set: { _ in model.togglePin(p) }))
         Toggle(String(localized: "Default Profile"), isOn: Binding(get: { model.isDefault(p) }, set: { _ in model.makeDefault(p) }))
@@ -392,8 +394,8 @@ private struct SettingsGear: View {
     }
 }
 
-/// Name, the status in the state's color with its dot, and the live code on the right. No icon and no buttons:
-/// actions are in the detail, the context menu and the Profile menu.
+/// Name, the status in the state's color with its dot (an account: its mark and user name), and the live code on the
+/// right. No icon and no buttons: actions are in the detail, the context menu and the Profile menu.
 struct SidebarRow: View {
     @EnvironmentObject private var model: AppModel
     let profile: Profile
@@ -407,11 +409,15 @@ struct SidebarRow: View {
                     .typography(.bodyEmphasized)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                ProfileStatusRow(status: status, now: model.previewNow)
+                if profile.type.isCodeOnly {
+                    AccountSummaryRow(profile: profile)
+                } else {
+                    ProfileStatusRow(status: status, now: model.previewNow)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Not for a profile this Mac cannot connect: its row is the note ("Requires macOS 15.4 or later").
-            if model.hasCode(profile), status.allowsAction {
+            if model.hasCode(profile), status.allowsAction || profile.type.isCodeOnly {
                 SidebarCode(profile: profile)
             }
         }
@@ -424,9 +430,10 @@ struct SidebarRow: View {
         .accessibilityIdentifier("profile.\(profile.id)")
     }
 
-    /// "Connected · 1h 12m, 4 8 2, 9 1 3".
+    /// "Connected · 1h 12m, 4 8 2, 9 1 3"; "Account, sam, 4 8 2, 9 1 3".
     private func accessibilityValue(_ status: DisplayStatus) -> String {
         var parts = [status.summary(at: model.now)]
+        if profile.type.isCodeOnly, !profile.username.isEmpty { parts.append(profile.username) }
         if model.hasCode(profile) {
             if model.codesMasked(profile, at: model.now) {
                 parts.append(String(localized: "Code hidden"))

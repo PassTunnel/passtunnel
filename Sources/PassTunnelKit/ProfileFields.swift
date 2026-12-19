@@ -26,7 +26,8 @@ public enum ProfileFields {
     /// The only keys of a code-only profile (`VPNType.code`): its name and look, its credentials and the confirmation
     /// before using secrets. Everything about connecting is `.wrongProfileType` there.
     static let codeOnlyKeys: Set<String> = [
-        "name", "badge", "icon", "badge_style", "pinned", "group", "order", "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "require_auth"
+        "name", "badge", "icon", "badge_style", "pinned", "group", "order", "username", "password_mode", "otp_mode",
+        "digits", "period", "algorithm", "require_auth"
     ]
 
     static let aliases = [

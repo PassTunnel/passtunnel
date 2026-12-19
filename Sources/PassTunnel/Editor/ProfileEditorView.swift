@@ -64,7 +64,8 @@ struct ProfileEditorView: View {
                         signInCard
                         codeCard
                         if !p.type.isCodeOnly && model.usesCredentials && p.otpMode != .none { formatCard }
-                        switchCard
+                        // An account's only switch is the confirmation, offered once it keeps a secret.
+                        if !p.type.isCodeOnly || model.normalized.usesStoredSecrets { switchCard }
                         advanced
                     }
                     .padding(.horizontal, 26)
@@ -192,7 +193,7 @@ struct ProfileEditorView: View {
     private var signInCard: some View {
         EditorCard {
             EditorRow(Text("Name")) {
-                TextField("Name", text: $model.draft.name, prompt: Text(verbatim: "Acme VPN"))
+                TextField("Name", text: $model.draft.name, prompt: Text(verbatim: p.type.isCodeOnly ? "Acme" : "Acme VPN"))
                     .focused($focus, equals: .name)
                     .editorField(focused: focus == .name)
                 EditorInlineError(message: model.error(.name))
@@ -642,7 +643,8 @@ struct ProfileEditorView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 1) {
-                switch p.otpMode {
+                // An account saves "None" without a secret: it is offered the scan again, not told to generate.
+                switch p.type.isCodeOnly ? .totp : p.otpMode {
                 case .totp:
                     if p.type.isCodeOnly {
                         Text("Optional — scan the QR code the service gave you").typography(.body).foregroundStyle(Palette.fg)

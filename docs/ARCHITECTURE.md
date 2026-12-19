@@ -3860,8 +3860,9 @@ and version 2 and omit the user name and both secrets. Readers that do not recog
   `editableTypes` is every type. The switches over `VPNType` in the connect path (`resolveCredentials`, the start
   request, the wait, `observe`) throw the same error or report it disconnected, as a second guard;
   `ProfileDestination` has no host and `ProfileNetwork` no claims for it.
-- **Status.** `DisplayStatus.codeOnly` ("Account" in the sidebar and "Account · no VPN to connect" in the detail) wins over every
-  other fact; `allowsAction` is false, so ⌘↩ and a double click do nothing, and the detail has no Connect button.
+- **Status.** `DisplayStatus.codeOnly` ("Account", its summary and its line) wins over every other fact; `allowsAction`
+  is false, so ⌘↩ and a double click do nothing, and the detail has no Connect button. The app shows no status for it:
+  rows show a person mark and the user name, and the detail has no status line (APP.md, Accounts).
 
 ## Rules for all code
 

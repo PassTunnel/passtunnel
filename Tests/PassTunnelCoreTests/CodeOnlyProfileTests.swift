@@ -92,7 +92,10 @@ final class CodeOnlyProfileTests: CoreTestCase {
         var p = try store.create(name: "Personal", type: .code)
         XCTAssertEqual(
             ProfileFields.keys(for: .code),
-            ["name", "badge", "icon", "badge_style", "pinned", "group", "order", "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "require_auth"])
+            [
+                "name", "badge", "icon", "badge_style", "pinned", "group", "order", "username", "password_mode", "otp_mode",
+                "digits", "period", "algorithm", "require_auth"
+            ])
         for key in ["password_mode", "otp_mode"] {
             XCTAssertThrowsError(try ProfileFields.set(&p, key: key, value: "ask"))
             try ProfileFields.set(&p, key: key, value: "none")
@@ -178,7 +181,7 @@ final class CodeOnlyProfileTests: CoreTestCase {
         XCTAssertEqual(status, .codeOnly)
         XCTAssertFalse(status.allowsAction, "no Connect")
         XCTAssertEqual(status.summary(at: Date()), "Account")
-        XCTAssertEqual(status.line(at: Date()), "Account · no VPN to connect")
+        XCTAssertEqual(status.line(at: Date()), "Account")
         // Other profiles are as before.
         let forti = try store.create(name: "Lab", type: .forti)
         XCTAssertEqual(DisplayStatus(DisplayStatus.Facts(forti, state: .disconnected)), .off)

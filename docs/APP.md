@@ -360,7 +360,8 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   alert. A profile that needs input (`needs`) opens a compact sheet on Connect (`CredentialSheet`) asking only those
   fields, with the TOTP pre-filled when available.
 - **Context menu** of a sidebar row (`ProfileMenuItems`): Edit…, Copy Code, Copy Password + Code, Share… (export
-  `.passtunnel`), Show Log, Pin to Menu Bar, Default Profile, Move to Group, Delete….
+  `.passtunnel`), Show Log, Pin to Menu Bar, Default Profile, Move to Group, Delete…. An account has Copy User Name and
+  Copy Password instead of Copy Password + Code, and no Show Log (Accounts, below).
   Move to Group lists the groups with a checkmark on the current one, New Group… and, for a grouped profile,
   No Group. Names are trimmed, up to 60 characters, with no controls or line breaks. Typing an existing name with
   different case or accents keeps its spelling.
@@ -395,12 +396,20 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   one-time code, plus its secret, digits, period and algorithm. Require Touch ID protects both the password
   and the code. The user name remains ordinary profile data. Leave a saved password blank to keep it.
   Select **Remove saved password** and save to delete it from the Keychain.
-  The sidebar row says “Account”. The detail shows the user name when present and “Account · no VPN to connect”.
-  It omits the VPN activity card. Copy User Name and
-  Copy Password are available from the detail, its toolbar menu and the row’s context menu. A saved
-  TOTP secret adds the code card, Copy Code and support for Type Code. Without one there is no card
-  or setup hint. The menu bar row has no switch. Clicking it copies the code when available or opens
-  the account otherwise. There is no server, connection setting, Connect button or Server receives card.
+  An account has no connection, so nothing about it looks connected or disconnected. Its sidebar row has a small
+  person mark (`AccountMark`, `fg3`) in the status dot's place and the user name (“Account” without one) instead of a
+  status, and the current code on the right when it has one. The detail shows the name, “Account” under it, no status
+  line, and two cards in the code cards' columns (`AccountCards`): **Sign-in** (“User name” and “Password”, one row
+  each with a small Copy capsule that says “Copied ✓” for a moment; the password is eight bullets and is never read for
+  display; a field the account does not keep says “Not saved” and has no button; a hairline between the rows; at the
+  bottom “The password is kept in the Keychain.”, or with Require Touch ID “The password is encrypted. Copying it asks
+  for Touch ID.”), and the **current code** card as for a VPN, without Copy password + code. Without a TOTP secret
+  a **One-time code** card takes the code card's place: “No one-time code”, a hint, and Add code…, which opens the
+  editor. An account with a code but no user name or password shows the code card alone. There is no activity card.
+  Copy User Name, Copy Password and Copy Code (when it has a code) are in its toolbar ⋯ menu and the row's context
+  menu, which leave out Show Log. A saved TOTP secret also adds support for Type Code. The menu bar row has the same
+  mark and user name and no switch. Clicking it copies the code when available or opens the account otherwise. There
+  is no server, connection setting, Connect button or Server receives card.
   Connection attempts from the CLI or MCP fail with `PTError.codeOnlyProfile` (`invalid_argument`)
   before a confirmation, secret read or helper request.
 - **Palo Alto GlobalProtect** (user-facing summary; the design is in
@@ -613,8 +622,9 @@ The menu bar item (decision D-23) is a status item and a panel under it (`MenuBa
   then the one that sent a code most recently (`ConnectionManager.lastCodeSent` from `.last-otp`), then the
   first with a code. Only the target shows shortcuts and, when auto-type is on, "Type code" (decision D-10,
   typed 0.3 s after the panel closes into the field that had focus).
-  When an account is the target, it shows "Copy code ⌘C" plus "Copy User Name" and "Copy Password" for
-  saved fields. Other accounts stay one row. Clicking an account row copies its code or, if it has none,
+  When an account is the target, its actions are one line: "Copy" in `fg3`, then "User name", "Password" (for the
+  fields it keeps) and "Code ⌘C"; with auto-type, "Type code" follows a little apart, or goes under them when the line
+  is too short. VoiceOver and the tooltips say "Copy user name for Mail". Other accounts show no actions. Clicking an account row copies its code or, if it has none,
   opens the account in the main window. VPNs with a code show copy buttons when connected or selected as
   the target. They offer "Copy code" and, when available, "Copy password + code" (⌘C and ⇧⌘C on the target).
 - A switch leaves the panel open; a profile that needs input opens the credential sheet in the main window, and
@@ -1125,9 +1135,10 @@ are in `Editor/EditorComponents.swift`) use them; the credential sheet and the o
   `-narrow`, `-template`); they are not on the website. Every profile there has sample activity
   (`AppModel.previewActivity`); `activity-log`, `-errors` and `-empty` show the log window.
   For accounts, `main-split-credentials-code` and `main-split-credentials-no-code` show a user name and saved
-  password with and without a one-time code. `editor/editor-credentials` shows “Remove saved password” and
-  `menubar-panel-credentials` shows both accounts between two VPNs. Mail is the copy target with all three
-  copy buttons. Notes stays one row. All four have light and dark (`-dark`) versions.
+  password with and without a one-time code (the Sign-in card beside the code card, and beside the One-time code card).
+  `editor/editor-credentials` shows “Remove saved password”, `editor/editor-new-account` a new account, and
+  `menubar-panel-credentials` shows both accounts between two VPNs. Mail is the copy target with its three
+  copy actions on one line. Notes has none. All five have light and dark (`-dark`) versions.
   The `import-review` renders show the import review in that window: as designed (two lines skipped, the code
   secret missing), `-ready` with the secret added, `-certificate` (a certificate-only file whose keys come from
   files next to it) and `-narrow` at the window's smallest size.

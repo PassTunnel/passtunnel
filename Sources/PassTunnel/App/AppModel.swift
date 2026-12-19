@@ -1044,9 +1044,13 @@ final class AppModel: ObservableObject {
         copyToClipboard(text, TimeInterval(prefs.clearClipboardAfter))
     }
 
+    /// The last user name or password an account copied, for the "Copied ✓" of its sign-in card.
+    @Published private(set) var lastAccountCopy: AccountCopy?
+
     func copyUsername(_ profile: Profile) {
         guard let p = storedProfile(profile), p.type.isCodeOnly, !p.username.isEmpty else { return }
         copySecret(p.username)
+        lastAccountCopy = AccountCopy(profileID: p.id, field: .username, at: Date())
         showToast(String(localized: "User name copied"))
     }
 
@@ -1059,6 +1063,7 @@ final class AppModel: ObservableObject {
                 }
                 guard storedProfile(p)?.passwordMode == .keychain else { return }
                 copySecret(value)
+                lastAccountCopy = AccountCopy(profileID: p.id, field: .password, at: Date())
                 showToast(String(localized: "Password copied"))
             } catch {
                 handleConfirmationError(error)
