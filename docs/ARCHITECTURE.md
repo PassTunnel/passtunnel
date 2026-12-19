@@ -3836,19 +3836,23 @@ In dependency order, mirroring Phase 1's #179–#189; nothing replaces #179 (the
 
 ## Code-only profiles
 
-A profile of type `code` (`VPNType.code`, "Code only") has no VPN: it only shows the one-time code of its TOTP
-secret, as an authenticator app does, in the window, the menu bar panel, Copy Code and Type Code, and with
-`passtunnel code`. It is an ordinary profile in every other way: stored in `profile.json`, its secret in the Keychain
-item `<id>/totp` (encrypted with "Require Touch ID before showing the code", `require_auth` `always`), listed,
-shared (`.passtunnel` version 2, so a reader that does not know the type refuses it instead of misreading it) and
-deleted like the others.
+An **Account** (`VPNType.code`) has no VPN. It can hold a user name in `profile.json`, a password in
+`<id>/password` and a TOTP secret in `<id>/totp`. Both Keychain items use the usual envelopes when
+`require_auth` is `always`. The user name is ordinary profile data. Share files keep type `code`
+and version 2 and omit the user name and both secrets. Readers that do not recognize the type refuse it.
 
-- **Settings.** `Profile.normalizeCodeOnly` gives it the only settings it has: `otp_mode` `totp`, `password_mode`
-  `none`, no user name, `require_auth` `connect` turned off (there is nothing to confirm before connecting; `always`
-  stays), and no session limit, auto-reconnect, connect at login or health check. `ProfileStore.create`, `save` and
-  `update` apply it, so a hand-edited file or an older editor cannot give it a password. `ProfileFields` takes only
-  `name`, `badge`, `icon`, `badge_style`, `pinned`, `group`, `order`, `digits`, `period`, `algorithm` and `require_auth` (not
-  `connect`) for it; every other key is `wrong_profile_type`.
+- **Settings.** New profiles start with `password_mode=none` and `otp_mode=totp` for existing code workflows.
+  The editor saves `otp_mode=none` without a secret. `ProfileFields` also accepts `username`,
+  `password_mode=keychain`, `otp_mode=none`, the appearance, order and group fields, TOTP parameters
+  and `require_auth=off|always`. Neither credential mode supports `ask`. `Profile.normalizeCodeOnly`
+  clears the last connection user name, session limit, auto-reconnect, connect at login and health
+  check, and changes `require_auth=connect` to `off`. Create, save and update all apply it.
+- **Older versions.** An older writer that knows `code` clears the user name and sets the password
+  mode to `none` and the code mode to `totp` on save. A password item may remain. Its presence alone
+  never enables copying, reports a saved password or unlocks it with the code. Enter a new password
+  in the editor or with `passtunnel secret ID password` to replace it. Key replacement considers only
+  active account secrets. Lowering protection leaves inactive passwords encrypted. Explicitly setting
+  `password_mode=none` deletes the password item, as does **Remove saved password** in the editor.
 - **Never connected.** `ConnectionManager.checkConnectable` throws `PTError.codeOnlyProfile` for it, on every system,
   before any secret is read, any confirmation is asked or the helper is asked anything: the app, the CLI and the MCP
   server all go through it. `connectRefusal(.code)` is nil on purpose, because the front ends read a refusal as "this
@@ -3856,8 +3860,9 @@ deleted like the others.
   `editableTypes` is every type. The switches over `VPNType` in the connect path (`resolveCredentials`, the start
   request, the wait, `observe`) throw the same error or report it disconnected, as a second guard;
   `ProfileDestination` has no host and `ProfileNetwork` no claims for it.
-- **Status.** `DisplayStatus.codeOnly` ("Code only"; the detail's line "Code only · no VPN to connect") wins over every
-  other fact; `allowsAction` is false, so ⌘↩ and a double click do nothing, and the detail has no Connect button.
+- **Status.** `DisplayStatus.codeOnly` ("Account", its summary and its line) wins over every other fact; `allowsAction`
+  is false, so ⌘↩ and a double click do nothing, and the detail has no Connect button. The app shows no status for it:
+  rows show a person mark and the user name, and the detail has no status line (APP.md, Accounts).
 
 ## Rules for all code
 

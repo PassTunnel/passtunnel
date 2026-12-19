@@ -24,6 +24,89 @@ final class SidebarGroupTests: XCTestCase {
         try await test(AppModel(paths: paths, connections: ConnectionManager(store: store), live: false), store)
     }
 
+    @MainActor func testCopyAndRemoveAccountPassword() async throws {
+        try await withModel { model, store in
+            var p = try store.create(name: "Personal", type: .code)
+            p.username = "user-1"
+            p.passwordMode = .keychain
+            p.otpMode = .none
+            try store.save(p)
+            try Secrets.set(p.id, .password, "sample-value")
+            model.reload()
+            var copied: [String] = []
+            let passwordCopied = expectation(description: "Password copied")
+            model.copyToClipboard = { value, _ in
+                copied.append(value)
+                if copied.count == 2 { passwordCopied.fulfill() }
+            }
+            model.copyUsername(p)
+            model.copyPassword(p)
+            await fulfillment(of: [passwordCopied], timeout: 2)
+            XCTAssertEqual(copied, ["user-1", "sample-value"])
+
+            let editor = EditorModel(profileID: p.id, newType: nil, store: store, vault: SecretVault())
+            editor.removePassword = true
+            XCTAssertEqual(editor.save(), p.id)
+            XCTAssertEqual(try store.get(p.id).passwordMode, .none)
+            XCTAssertFalse(try Secrets.exists(p.id, .password))
+        }
+    }
+
+    @MainActor func testUnreadableAccountPasswordBlocksSave() async throws {
+        try await withModel { _, store in
+            var p = try store.create(name: "Personal", type: .code)
+            p.passwordMode = .keychain
+            p.otpMode = .none
+            try store.save(p)
+            try Secrets.set(p.id, .password, "sample-value")
+            let editor = EditorModel(
+                profileID: p.id, newType: nil, store: store, vault: SecretVault(),
+                passwordExists: { _, _ in throw CocoaError(.fileReadNoPermission) })
+            editor.draft.name = "Edited"
+            XCTAssertFalse(editor.validateForSave())
+            XCTAssertNil(editor.save())
+            XCTAssertNotNil(editor.errors[.general])
+            XCTAssertEqual(try store.get(p.id), p)
+            XCTAssertEqual(Secrets.get(p.id, .password), "sample-value")
+        }
+    }
+
+    @MainActor func testAccountInSidebarWithAndWithoutCode() async throws {
+        try await withModel { model, store in
+            let editor = EditorModel(profileID: nil, newType: .code, store: store, vault: SecretVault())
+            editor.draft.name = "Personal"
+            editor.draft.username = "user-1"
+            editor.newPassword = "sample-value"
+            let id = try XCTUnwrap(editor.save(), String(describing: editor.errors))
+            let account = try store.get(id)
+            XCTAssertEqual(account.username, "user-1")
+            XCTAssertEqual(account.passwordMode, .keychain)
+            XCTAssertEqual(Secrets.get(id, .password), "sample-value")
+            XCTAssertEqual(account.otpMode, .none)
+            model.reload()
+            XCTAssertFalse(model.hasCode(account))
+            XCTAssertFalse(model.displayStatus(account).allowsAction)
+
+            let reopened = EditorModel(profileID: id, newType: nil, store: store, vault: SecretVault())
+            XCTAssertTrue(reopened.passwordStored)
+            reopened.totpInput = "JBSWY3DPEHPK3PXP"
+            reopened.applyTOTPInput()
+            XCTAssertEqual(reopened.save(), id)
+            model.reload()
+            XCTAssertTrue(model.hasCode(try store.get(id)))
+            XCTAssertEqual(Secrets.get(id, .password), "sample-value")
+
+            _ = try store.update(id) { $0.passwordMode = .none }
+            let older = EditorModel(profileID: id, newType: nil, store: store, vault: SecretVault())
+            XCTAssertFalse(older.passwordStored)
+            XCTAssertEqual(older.normalized.passwordMode, .none)
+            older.newPassword = "replacement"
+            XCTAssertEqual(older.save(), id)
+            XCTAssertEqual(try store.get(id).passwordMode, .keychain)
+            XCTAssertEqual(Secrets.get(id, .password), "replacement")
+        }
+    }
+
     @MainActor func testSelectionSearchDropsAndRename() async throws {
         try await withModel { model, store in
             let paths = store.paths

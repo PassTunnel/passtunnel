@@ -47,9 +47,9 @@ public enum Secrets {
         raw(profileID, kind) != nil
     }
 
-    /// `has`, but a store that cannot be read throws instead of answering no (`SecretStoreUnavailable`).
-    static func exists(_ profileID: String, _ kind: SecretKind) throws -> Bool {
-        try read(account(profileID, kind)) != nil
+    /// Like `has`, but propagates read errors so callers can distinguish them from missing items.
+    package static func exists(_ profileID: String, _ kind: SecretKind) throws -> Bool {
+        try store.readChecked(account(profileID, kind)) != nil
     }
 
     /// The item is stored encrypted to the profile's protection key.
@@ -69,7 +69,11 @@ public enum Secrets {
     }
 
     public static func delete(_ profileID: String, _ kind: SecretKind) {
-        try? store.remove(account(profileID, kind))
+        try? deleteChecked(profileID, kind)
+    }
+
+    static func deleteChecked(_ profileID: String, _ kind: SecretKind) throws {
+        try store.remove(account(profileID, kind))
     }
 
     /// Removes every item of the profile (secrets and protection key). Used before a new profile takes

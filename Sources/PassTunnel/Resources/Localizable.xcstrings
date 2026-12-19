@@ -921,32 +921,172 @@
         }
       }
     },
-    "Choose Code Only to just show the code, without a VPN." : {
+    "Choose Account to save the code without a VPN." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "VPN olmadan yalnızca kodu göstermek için Yalnızca kod’u seçin."
+            "value" : "Kodu VPN olmadan kaydetmek için Hesap’ı seçin."
           }
         }
       }
     },
-    "Code only" : {
+    "Optional" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yalnızca kod"
+            "value" : "İsteğe bağlı"
           }
         }
       }
     },
-    "Code only · no VPN to connect" : {
+    "Copy User Name" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yalnızca kod · bağlanacak VPN yok"
+            "value" : "Kullanıcı Adını Kopyala"
+          }
+        }
+      }
+    },
+    "Copy Password" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parolayı Kopyala"
+          }
+        }
+      }
+    },
+    "User name copied" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kullanıcı adı kopyalandı"
+          }
+        }
+      }
+    },
+    "Password copied" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola kopyalandı"
+          }
+        }
+      }
+    },
+    "Copy user name for %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ için kullanıcı adını kopyala"
+          }
+        }
+      }
+    },
+    "Copy password for %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ için parolayı kopyala"
+          }
+        }
+      }
+    },
+    "copy the password for “%@”" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” için parolayı kopyalamak"
+          }
+        }
+      }
+    },
+    "Profile “%@” has no user name." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” profilinde kullanıcı adı yok."
+          }
+        }
+      }
+    },
+    "Profile “%@” has no one-time code." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” profilinde tek kullanımlık kod yok."
+          }
+        }
+      }
+    },
+    "Save a new password with “passtunnel secret %@ password”." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“passtunnel secret %@ password” ile yeni bir parola kaydedin."
+          }
+        }
+      }
+    },
+    "Remove saved password" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıtlı parolayı sil"
+          }
+        }
+      }
+    },
+    "Only accounts support copying a user name or password." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca hesapların kullanıcı adı veya parolası kopyalanabilir."
+          }
+        }
+      }
+    },
+    "Copy an account’s user name or password, or any profile’s one-time code, without printing it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir hesabın kullanıcı adını veya parolasını ya da herhangi bir profilin tek kullanımlık kodunu ekrana yazdırmadan kopyalar."
+          }
+        }
+      }
+    },
+    "For accounts, use username, password_mode=none|keychain and otp_mode=none|totp. Save secrets with passtunnel secret ID password|totp." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hesaplar için username, password_mode=none|keychain ve otp_mode=none|totp kullanın. Parolayı veya TOTP gizli anahtarını passtunnel secret ID password|totp ile kaydedin."
+          }
+        }
+      }
+    },
+    "Account" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hesap"
           }
         }
       }
@@ -961,12 +1101,12 @@
         }
       }
     },
-    "Create an empty profile. --type code makes one that only shows a one-time code, without a VPN. --server https://vpn.example.com[:port][/group] fills in the server of a Cisco AnyConnect or Palo Alto GlobalProtect profile (no /group for GlobalProtect)." : {
+    "Create an empty profile. --type code creates an account without a VPN. Its user name, password and one-time code are optional. --server https://vpn.example.com[:port][/group] fills in the server of a Cisco AnyConnect or Palo Alto GlobalProtect profile (no /group for GlobalProtect)." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Boş bir profil oluşturur. --type code, VPN olmadan yalnızca tek kullanımlık kod gösteren bir profil oluşturur. --server https://vpn.example.com[:port][/grup] bir Cisco AnyConnect veya Palo Alto GlobalProtect profilinin sunucusunu doldurur (GlobalProtect için /grup yok)."
+            "value" : "Boş bir profil oluşturur. --type code, VPN olmadan bir hesap oluşturur. Kullanıcı adı, parola ve tek kullanımlık kod isteğe bağlıdır. --server https://vpn.example.com[:port][/grup] bir Cisco AnyConnect veya Palo Alto GlobalProtect profilinin sunucusunu doldurur (GlobalProtect için /grup yok)."
           }
         }
       }
@@ -1021,42 +1161,32 @@
         }
       }
     },
-    "New Code-Only Profile" : {
+    "New Account" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeni Yalnızca Kod Profili"
+            "value" : "Yeni Hesap"
           }
         }
       }
     },
-    "New Code-Only Profile…" : {
+    "New Account…" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeni Yalnızca Kod Profili…"
+            "value" : "Yeni Hesap…"
           }
         }
       }
     },
-    "Next: save the TOTP secret with “passtunnel secret %@ totp”, then “passtunnel code %@”." : {
+    "Optional: “passtunnel secret %@ password” saves a password and “passtunnel secret %@ totp” adds a one-time code." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sonraki adım: TOTP gizli anahtarını “passtunnel secret %@ totp” ile kaydedin, ardından “passtunnel code %@” kullanın."
-          }
-        }
-      }
-    },
-    "No TOTP secret is saved for this profile yet. Edit it to scan the QR code or paste the secret." : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu profil için henüz kayıtlı bir TOTP gizli anahtarı yok. QR kodunu taramak veya gizli anahtarı yapıştırmak için profili düzenleyin."
+            "value" : "İsterseniz “passtunnel secret %@ password” ile parola kaydedebilir, “passtunnel secret %@ totp” ile tek kullanımlık kod ekleyebilirsiniz."
           }
         }
       }
@@ -1201,12 +1331,12 @@
         }
       }
     },
-    "Profile “%@” only shows a one-time code. It has no VPN to connect." : {
+    "Profile “%@” has no VPN to connect." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@” profili yalnızca tek kullanımlık kod gösterir. Bağlanacak bir VPN’i yok."
+            "value" : "“%@” profilinde bağlanılacak bir VPN yok."
           }
         }
       }
@@ -1231,22 +1361,22 @@
         }
       }
     },
-    "Require Touch ID before showing the code" : {
+    "Require Touch ID for password and code" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kodu göstermeden önce Touch ID iste"
+            "value" : "Parola ve kod için Touch ID iste"
           }
         }
       }
     },
-    "Require your Mac password before showing the code" : {
+    "Require your Mac password for password and code" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kodu göstermeden önce Mac parolanızı iste"
+            "value" : "Parola ve kod için Mac parolanızı iste"
           }
         }
       }
@@ -1281,12 +1411,12 @@
         }
       }
     },
-    "Scan the QR code the service gave you" : {
+    "Optional — scan the QR code the service gave you" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Servisin verdiği QR kodunu tarayın"
+            "value" : "İsteğe bağlı — hizmetin verdiği QR kodunu tarayın"
           }
         }
       }
@@ -1331,12 +1461,12 @@
         }
       }
     },
-    "The TOTP secret is encrypted. PassTunnel asks for Touch ID or your Mac password before it shows, copies or types the code; codes stay hidden until you confirm." : {
+    "Saved passwords and TOTP secrets are encrypted. Confirm before copying the password or using the code." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TOTP gizli anahtarı şifrelenir. PassTunnel kodu göstermeden, kopyalamadan veya yazmadan önce Touch ID ya da Mac parolanızla onay ister; siz onaylayana kadar kodlar gizli kalır."
+            "value" : "Kayıtlı parolalar ve TOTP gizli anahtarları şifrelenir. Parolayı kopyalamadan veya kodu kullanmadan önce onay verin."
           }
         }
       }
@@ -7041,22 +7171,22 @@
         }
       }
     },
-    "What kind of VPN is it?" : {
+    "What would you like to add?" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu ne tür bir VPN?"
+            "value" : "Ne eklemek istersiniz?"
           }
         }
       }
     },
-    "What kind of VPN is this code for?" : {
+    "What is this code for?" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu kod ne tür bir VPN için?"
+            "value" : "Bu kod ne için?"
           }
         }
       }
@@ -12185,12 +12315,12 @@
         }
       }
     },
-    "You enter the server, user name, password and code secret next." : {
+    "Choose Account to save credentials without a VPN." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sonra sunucuyu, kullanıcı adını, parolayı ve kodun gizli anahtarını girersiniz."
+            "value" : "VPN olmadan kullanıcı adı ve parola kaydetmek için Hesap’ı seçin."
           }
         }
       }
@@ -12651,6 +12781,96 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir adrese, ağa veya ana makine adına giden trafiğin hangi arayüzden ve VPN profilinden geçtiğini gösterir."
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopyala"
+          }
+        }
+      }
+    },
+    "Code" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod"
+          }
+        }
+      }
+    },
+    "Not saved" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydedilmedi"
+          }
+        }
+      }
+    },
+    "No one-time code" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tek kullanımlık kod yok"
+          }
+        }
+      }
+    },
+    "Add the QR code or the secret the service gave you to see its codes here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kodları burada görmek için hizmetin verdiği QR kodunu ya da gizli anahtarı ekleyin."
+          }
+        }
+      }
+    },
+    "Add code…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod ekle…"
+          }
+        }
+      }
+    },
+    "The password is kept in the Keychain." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola Anahtar Zinciri’nde saklanır."
+          }
+        }
+      }
+    },
+    "The password is encrypted. Copying it asks for Touch ID." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola şifrelenir. Kopyalamadan önce Touch ID ile onay istenir."
+          }
+        }
+      }
+    },
+    "The password is encrypted. Copying it asks for your Mac password." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola şifrelenir. Kopyalamadan önce Mac parolanızla onay istenir."
           }
         }
       }
