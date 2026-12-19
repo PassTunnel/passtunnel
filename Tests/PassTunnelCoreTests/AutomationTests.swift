@@ -832,6 +832,20 @@ final class MCPServerTests: XCTestCase {
         return p
     }
 
+    func testAccountUsernameIsPrivateInMCP() async throws {
+        var account = try store.create(name: "Personal", type: .code)
+        account.username = "private-user"
+        try store.save(account)
+        let server = makeServer()
+        for tool in ["list_profiles", "get_status"] {
+            let result = try await structured(server, tool)
+            let profiles = try XCTUnwrap(result["profiles"] as? [[String: Any]])
+            let entry = try XCTUnwrap(profiles.first { $0["id"] as? String == account.id })
+            if tool == "list_profiles" { XCTAssertEqual(entry["username"] as? String, "") }
+            XCTAssertFalse(String(describing: result).contains(account.username))
+        }
+    }
+
     func testNoProfileIsLabelledExperimental() async throws {
         macOS = Self.macOS154
         try makeGlobalProtect()

@@ -72,7 +72,14 @@ public final class SecretVault: ObservableObject {
         }
     }
 
-    /// The stored secrets connecting uses.
+    // An older save can leave a password behind after clearing the account's password mode.
+    private nonisolated static func activeKinds(_ p: Profile) -> [SecretKind] {
+        guard p.type.isCodeOnly else { return SecretKind.allCases }
+        let used = usedKinds(p)
+        return SecretKind.allCases.filter(used.contains)
+    }
+
+    /// The stored secrets this profile uses.
     public nonisolated static func usedKinds(_ p: Profile) -> Set<SecretKind> {
         var kinds: Set<SecretKind> = []
         if p.passwordMode == .keychain { kinds.insert(.password) }
@@ -84,6 +91,7 @@ public final class SecretVault: ObservableObject {
         switch action {
         case .connect: return usedKinds(p)
         case .code: return [.totp]
+        case .password: return [.password]
         case .lowerProtection: return Set(SecretKind.allCases)
         }
     }
@@ -148,6 +156,7 @@ public final class SecretVault: ObservableObject {
     /// The secret, decrypting (and asking) when needed. Nil when no item exists. Without `prompt`, a
     /// locked secret throws `PTError.confirmationRequired` instead of asking.
     public func secret(_ p: Profile, _ kind: SecretKind, for action: UserPresenceAction, prompt: Bool = true) async throws -> String? {
+        guard Self.activeKinds(p).contains(kind) else { return nil }
         try refuseUnconfirmable(p, [kind])
         reconcile(p)
         guard try Secrets.exists(p.id, kind) else { return nil }
@@ -174,12 +183,12 @@ public final class SecretVault: ObservableObject {
         try await unlock(p, Self.kinds(for: action, p), for: action)
     }
 
-    /// One prompt, then every encrypted item of `p` is decrypted into the cache. With no encrypted item
+    /// One prompt, then every active encrypted item of `p` is decrypted into the cache. With no encrypted item
     /// and `requireKey`, the key is still used once (a confirmation with nothing to decrypt).
     private func decryptAll(_ p: Profile, action: UserPresenceAction, requireKey: Bool) async throws {
         prune()
         let id = p.id
-        let encrypted = SecretKind.allCases.compactMap { kind in Secrets.raw(id, kind).flatMap { SecretEnvelope.isEnvelope($0) ? (kind, $0) : nil } }
+        let encrypted = Self.activeKinds(p).compactMap { kind in Secrets.raw(id, kind).flatMap { SecretEnvelope.isEnvelope($0) ? (kind, $0) : nil } }
         guard !encrypted.isEmpty || requireKey else { return }
         guard let record = Secrets.protectionKey(id).flatMap(ProtectionKeyRecord.decode), let recipient = record.publicKey else {
             if let first = encrypted.first { throw PTError.protectedSecretUnreadable(first.0) }
@@ -254,7 +263,8 @@ public final class SecretVault: ObservableObject {
     public func reconcile(_ p: Profile) -> Bool {
         guard p.requireAuth != .off else { return false }
         var changed = false
-        for kind in Self.protectedKinds(p).sorted(by: { $0.rawValue < $1.rawValue }) {
+        let protected = Self.protectedKinds(p).intersection(Self.activeKinds(p))
+        for kind in protected.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard let raw = Secrets.raw(p.id, kind), !SecretEnvelope.isEnvelope(raw) else { continue }
             do { try store(p, kind, SecretEnvelope.decodePlain(raw)) } catch { return changed }
             changed = true
@@ -268,7 +278,7 @@ public final class SecretVault: ObservableObject {
         try store(p, [kind: value])
     }
 
-    /// Stores new secrets as `store(_:_:_:)` does, together. When they replace every encrypted item of
+    /// Stores new secrets as `store(_:_:_:)` does, together. When they replace every active encrypted item of
     /// the profile, they are encrypted to a new key, as nothing left needs the old one: that is how the
     /// user enters the secrets of a profile whose key cannot be used (from another Mac) again. The new
     /// key record is written last; when a write fails, the items already written are put back as they
@@ -307,7 +317,7 @@ public final class SecretVault: ObservableObject {
     }
 
     /// The key `store` encrypts to when it is not the stored one (nil: the stored key, or a first key,
-    /// through `ensureKey`). A new key when `kinds` replace every encrypted item of the profile (at least
+    /// through `ensureKey`). A new key when `kinds` replace every active encrypted item of the profile (at least
     /// one), or when nothing is encrypted and the stored key data cannot be loaded: nothing needs the old
     /// key then; if none can be made, the stored key when its data loads and matches the record, as
     /// before. Throws `ProtectionKeyUnusable` when the key data cannot be loaded and other encrypted
@@ -316,7 +326,7 @@ public final class SecretVault: ObservableObject {
     /// leaving it behind with a key it does not have.
     private func replacementKey(_ p: Profile, replacing kinds: Set<SecretKind>) throws -> ProtectionKey? {
         guard let record = try Secrets.protectionKeyChecked(p.id).flatMap(ProtectionKeyRecord.decode) else { return nil }
-        let encrypted = try SecretKind.allCases.filter { try Secrets.isProtectedChecked(p.id, $0) }
+        let encrypted = try Self.activeKinds(p).filter { try Secrets.isProtectedChecked(p.id, $0) }
         func newKey() throws -> ProtectionKey {
             guard authenticator.isAvailable else { throw PTError.protectionUnavailable }
             return try authenticator.createKey()
@@ -361,7 +371,9 @@ public final class SecretVault: ObservableObject {
 
         var toDecrypt: [SecretKind] = []
         var toEncrypt: [SecretKind] = []
-        for kind in SecretKind.allCases {
+        for kind in Self.activeKinds(new) {
+            // A newly entered account password replaces any orphan via store, without unlocking it first.
+            if new.type.isCodeOnly, kind == .password, let old, old.passwordMode != .keychain { continue }
             guard let raw = Secrets.raw(id, kind) else { continue }
             if SecretEnvelope.isEnvelope(raw) {
                 if !wanted.contains(kind) && (used.contains(kind) || new.requireAuth == .off) { toDecrypt.append(kind) }
@@ -445,6 +457,11 @@ public final class SecretVault: ObservableObject {
     /// Forgets the decrypted values of one profile.
     public func reset(_ id: String) {
         for kind in SecretKind.allCases { forget(id, kind) }
+    }
+
+    package func removePassword(_ id: String) throws {
+        try Secrets.deleteChecked(id, .password)
+        forget(id, .password)
     }
 
     private func forget(_ id: String, _ kind: SecretKind) {

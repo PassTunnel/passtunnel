@@ -277,6 +277,7 @@ public enum UserPresenceAction: String, CaseIterable, Sendable {
     case connect
     /// Showing, copying or typing the live code (or password + code); CLI `code`.
     case code
+    case password
     /// Lowering `requireAuth` (editor or `passtunnel set`).
     case lowerProtection
 
@@ -289,6 +290,7 @@ public enum UserPresenceAction: String, CaseIterable, Sendable {
             if host.isEmpty { return String(localized: "connect to “\(name)”") }
             return String(localized: "connect to “\(name)” (\(host))")
         case .code: return String(localized: "show the code for “\(name)”")
+        case .password: return String(localized: "copy the password for “\(name)”")
         case .lowerProtection: return String(localized: "change the confirmation setting for “\(name)”")
         }
     }

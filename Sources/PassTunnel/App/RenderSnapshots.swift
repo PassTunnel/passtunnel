@@ -4,8 +4,8 @@ import PassTunnelKit
 import SwiftUI
 
 /// `PASSTUNNEL_RENDER=<dir> PassTunnel` renders the main screens to PNGs offscreen and exits.
-/// Uses a throwaway support directory and Keychain service; nothing is shown on screen and no
-/// VPN, helper or system setting is touched. Handy for README screenshots and design checks.
+/// Uses in-memory codes, a temporary support directory and an empty, isolated Keychain service.
+/// Nothing is shown on screen and no VPN, helper or system setting is touched. Handy for README screenshots and design checks.
 /// `PASSTUNNEL_RENDER_SCALE=4` renders at that backing scale instead of 2 (the website uses 4).
 @MainActor
 enum RenderSnapshots {
@@ -39,13 +39,12 @@ enum RenderSnapshots {
         // Isolated storage: a temp support dir and a throwaway Keychain service.
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("PassTunnelRender-\(UUID().uuidString)")
         let service = "PassTunnelRender-\(UUID().uuidString)"
-        setenv("PASSTUNNEL_HOME", home.path, 1)
-        setenv("PASSTUNNEL_KEYCHAIN_SERVICE", service, 1)
+        guard setenv("PASSTUNNEL_HOME", home.path, 1) == 0,
+            setenv("PASSTUNNEL_KEYCHAIN_SERVICE", service, 1) == 0
+        else { return 1 }
         let paths = AppPaths.default
         let store = ProfileStore(paths: paths)
-        var created: [String] = []
         defer {
-            for id in created { for kind in SecretKind.allCases { Secrets.delete(id, kind) } }
             try? FileManager.default.removeItem(at: home)
         }
 
@@ -80,7 +79,6 @@ enum RenderSnapshots {
             }
 
             let sample = try makeSampleProfiles(store)
-            created = sample.ids
             var prefs = Preferences.load(paths: paths)
             prefs.defaultProfile = sample.ids.first
             try prefs.save(paths: paths)
@@ -88,6 +86,7 @@ enum RenderSnapshots {
             let model = AppModel(paths: paths, connections: ConnectionManager(), live: false)
             let now = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 30).rounded(.down) * 30 + 7)
             model.previewNow = now
+            model.previewTOTP = sample.codes
             model.previewStates = sample.states(now)
             model.previewErrors = sample.errors
             model.previewUnreachable = sample.unreachable
@@ -153,11 +152,11 @@ enum RenderSnapshots {
             // and dropped ones (four of six listed, badges for them); Home Lab dropped without being pinned; nothing
             // pinned or active (all listed, the shield); nothing pinned but some connected (all six, so the list
             // scrolls); then three (connected, Touch ID to connect with the code locked, dropped) with auto-type on.
-            // Last, as it deletes sample profiles. Without an authenticator, turning on "Confirm with Touch ID"
-            // encrypts nothing and makes no Secure Enclave key.
+            // This removes profiles until only the two VPNs for the hero and account renders remain.
             let panel = AppModel(
                 paths: paths, connections: ConnectionManager(authenticator: UnavailableAuthenticator()),
                 live: false)
+            panel.previewTOTP = sample.codes
             panel.previewNow = now
             let traffic: [(sent: Int64, received: Int64)] = [
                 (276_000, 481_000), (1_200_000, 8_400_000), (64_000, 92_000), (3_100_000, 12_600_000),
@@ -261,6 +260,7 @@ enum RenderSnapshots {
                     SplitWindowRender().environmentObject(model), size: CGSize(width: 800, height: 580), dark: dark,
                     to: out, name: "main-split-hero", window: true)
             }
+            try renderAccounts(model, store: store, now: now, to: out)
         } catch {
             FileHandle.standardError.write(Data("render failed: \(error.localizedDescription)\n".utf8))
             return 1
@@ -269,6 +269,37 @@ enum RenderSnapshots {
         _ = EditorPreviewRenderer.renderAll(to: out.appendingPathComponent("editor", isDirectory: true))
         print(out.path)
         return 0
+    }
+
+    /// Work and Travel are still pinned, with room for both accounts before the panel scrolls.
+    private static func renderAccounts(_ model: AppModel, store: ProfileStore, now: Date, to out: URL) throws {
+        let mail = EditorPreviewRenderer.sampleAccount
+        var notes = Profile(id: "notes", name: "Notes", type: .code)
+        notes.username = "sam"
+        notes.passwordMode = .keychain
+        notes.otpMode = .none
+        notes.pinned = true
+        notes.order = 2
+        try store.save(mail)
+        try store.save(notes)
+        model.previewTOTP[mail.id] = EditorPreviewRenderer.accountSecret
+        model.reload()
+
+        for (id, name) in [(mail.id, "main-split-credentials-code"), (notes.id, "main-split-credentials-no-code")] {
+            model.selection = id
+            for dark in [false, true] {
+                snapshot(
+                    SplitWindowRender().environmentObject(model), size: CGSize(width: 1080, height: 700),
+                    dark: dark, to: out, name: name, window: true)
+            }
+        }
+        model.prefs.defaultProfile = mail.id
+        model.prefs.autoType = false
+        for dark in [false, true] {
+            snapshot(
+                MenuBarPanelPreview(now: now).environmentObject(model), size: nil, dark: dark, to: out,
+                name: "menubar-panel-credentials")
+        }
     }
 
     /// The main window, once per state of the selected profile:
@@ -547,8 +578,7 @@ enum RenderSnapshots {
         p.otpDelivery = .separate
         p.setDNS = true
         try store.save(p)
-        try Secrets.set(p.id, .totp, "MZXW6YTBOI3DEMBZGQ2TMNZYHE4DCMRR")
-        try Secrets.set(p.id, .password, "sample-password")
+        model.previewTOTP[p.id] = try TOTP.decodeSecret("MZXW6YTBOI3DEMBZGQ2TMNZYHE4DCMRR")
         let id = p.id
         let olderMac = OperatingSystemVersion(majorVersion: 14, minorVersion: 7, patchVersion: 0)
         let (states, errors, activity, selection, version) = (
@@ -561,7 +591,7 @@ enum RenderSnapshots {
             model.previewFailures = FailurePreview()
             model.selection = selection
             model.connections.systemVersion = version
-            for kind in SecretKind.allCases { Secrets.delete(id, kind) }
+            model.previewTOTP[id] = nil
             try? store.delete(id)
             model.reload()
         }
@@ -679,8 +709,7 @@ enum RenderSnapshots {
         p.otpDelivery = .separate
         p.setDNS = true
         try store.save(p)
-        try Secrets.set(p.id, .totp, "MZXW6YTBOI3DEMBZGQ2TMNZYHE4DCMRR")
-        try Secrets.set(p.id, .password, "sample-password")
+        model.previewTOTP[p.id] = try TOTP.decodeSecret("MZXW6YTBOI3DEMBZGQ2TMNZYHE4DCMRR")
         let id = p.id
         let olderMac = OperatingSystemVersion(majorVersion: 14, minorVersion: 7, patchVersion: 0)
         let (states, errors, activity, selection, version) = (
@@ -694,7 +723,7 @@ enum RenderSnapshots {
             model.previewNotices = [:]
             model.selection = selection
             model.connections.systemVersion = version
-            for kind in SecretKind.allCases { Secrets.delete(id, kind) }
+            model.previewTOTP[id] = nil
             try? store.delete(id)
             model.reload()
         }
@@ -994,6 +1023,7 @@ enum RenderSnapshots {
 
     struct Sample {
         var ids: [String]
+        var codes: [String: Data]
         var states: (Date) -> [String: ConnectionState]
         var errors: [String: String]
         var unreachable: Set<String>
@@ -1007,7 +1037,7 @@ enum RenderSnapshots {
             try store.save(p)
             return p
         }
-        let secret = "JBSWY3DPEHPK3PXP"
+        var codes: [String: Data] = [:]
         let work = try make("Work", .openvpn) {
             $0.username = "sam"
             $0.otpMode = .totp
@@ -1015,8 +1045,7 @@ enum RenderSnapshots {
             $0.icon = "briefcase.fill"
             $0.badgeStyle = .letter
         }
-        try Secrets.set(work.id, .totp, secret)
-        try Secrets.set(work.id, .password, "sample-password")
+        codes[work.id] = try TOTP.decodeSecret(EditorPreviewRenderer.sampleSecret)
         let lab = try make("Data Center", .forti) {
             $0.username = "sam.ops"
             $0.otpMode = .totp
@@ -1025,7 +1054,7 @@ enum RenderSnapshots {
             $0.badgeStyle = .icon
             $0.healthHost = "10.20.0.1"
         }
-        try Secrets.set(lab.id, .totp, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+        codes[lab.id] = try TOTP.decodeSecret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
         let home = try make("Home Lab", .openvpn) {
             $0.passwordMode = .none
             $0.icon = "house.fill"
@@ -1036,14 +1065,14 @@ enum RenderSnapshots {
             $0.otpMode = .totp
             $0.host = "staging.example.net"
         }
-        try Secrets.set(staging.id, .totp, "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")
+        codes[staging.id] = try TOTP.decodeSecret("MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")
         let client = try make("Partner Network", .openvpn) {
             $0.username = ""
             $0.lastUsername = "s.guest"
             $0.passwordMode = .ask
             $0.otpMode = .ask
         }
-        try Secrets.set(client.id, .totp, "KRUGS4ZANFZSAYJAORSXG5A")
+        codes[client.id] = try TOTP.decodeSecret("KRUGS4ZANFZSAYJAORSXG5A")
         let travel = try make("Travel", .openvpn) {
             $0.username = "sam"
             $0.otpMode = .totp
@@ -1051,10 +1080,11 @@ enum RenderSnapshots {
             $0.badgeStyle = .icon
             $0.pinned = true
         }
-        try Secrets.set(travel.id, .totp, "ONSWG4TFORZWK5DUMVZXIIDTMVRXEZLU")
+        codes[travel.id] = try TOTP.decodeSecret("ONSWG4TFORZWK5DUMVZXIIDTMVRXEZLU")
 
         return Sample(
             ids: [work.id, lab.id, home.id, staging.id, client.id, travel.id],
+            codes: codes,
             states: { now in
                 [
                     work.id: .connected(ip: "10.8.0.6", since: now.addingTimeInterval(-(72 * 60 + 14))),

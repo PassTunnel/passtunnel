@@ -1246,31 +1246,26 @@
       "stored": "GitHub"
     },
     {
-      "note": "a code-only profile has no user name, password or server",
       "type": "code",
       "key": "username",
       "value": "alice",
-      "error": {
-        "kind": "wrong_profile_type",
-        "detail": "acme"
-      }
+      "canonical_key": "username",
+      "stored": "alice"
     },
     {
       "type": "code",
       "key": "password_mode",
       "value": "keychain",
-      "error": {
-        "kind": "wrong_profile_type",
-        "detail": "acme"
-      }
+      "canonical_key": "password_mode",
+      "stored": "keychain"
     },
     {
       "type": "code",
       "key": "otp_mode",
       "value": "ask",
       "error": {
-        "kind": "wrong_profile_type",
-        "detail": "acme"
+        "kind": "invalid_field",
+        "detail": "otp_mode"
       }
     },
     {

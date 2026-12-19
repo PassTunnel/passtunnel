@@ -63,8 +63,9 @@ struct ProfileEditorView: View {
                     VStack(alignment: .leading, spacing: Spacing.s) {
                         signInCard
                         codeCard
-                        if model.usesCredentials && p.otpMode != .none { formatCard }
-                        switchCard
+                        if !p.type.isCodeOnly && model.usesCredentials && p.otpMode != .none { formatCard }
+                        // An account's only switch is the confirmation, offered once it keeps a secret.
+                        if !p.type.isCodeOnly || model.normalized.usesStoredSecrets { switchCard }
                         advanced
                     }
                     .padding(.horizontal, 26)
@@ -192,7 +193,7 @@ struct ProfileEditorView: View {
     private var signInCard: some View {
         EditorCard {
             EditorRow(Text("Name")) {
-                TextField("Name", text: $model.draft.name, prompt: Text(verbatim: "Acme VPN"))
+                TextField("Name", text: $model.draft.name, prompt: Text(verbatim: p.type.isCodeOnly ? "Acme" : "Acme VPN"))
                     .focused($focus, equals: .name)
                     .editorField(focused: focus == .name)
                 EditorInlineError(message: model.error(.name))
@@ -204,26 +205,24 @@ struct ProfileEditorView: View {
             case .forti: fortiRows
             case .anyconnect: anyConnectRows
             case .globalprotect: globalProtectRows
-            case .code: EmptyView()  // no server: the code card below is the whole profile
+            case .code: EmptyView()
             }
 
-            if model.usesCredentials {
+            if p.type.isCodeOnly || model.usesCredentials {
                 EditorRow(Text("User name")) {
-                    TextField("User name", text: $model.draft.username, prompt: Text("Ask each time"))
+                    TextField("User name", text: $model.draft.username, prompt: p.type.isCodeOnly ? Text("Optional") : Text("Ask each time"))
                         .focused($focus, equals: .username)
                         .editorField(focused: focus == .username)
                     EditorInlineError(message: model.error(.username))
-                    if p.username.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if !p.type.isCodeOnly && p.username.trimmingCharacters(in: .whitespaces).isEmpty {
                         EditorHint("Leave empty to be asked each time you connect.")
                     }
                 }
                 .id(Self.anchor(.username))
             }
 
-            if !p.type.isCodeOnly {
-                EditorRow(Text("Password")) { passwordContent }
-                    .id(Self.anchor(.password))
-            }
+            EditorRow(Text("Password")) { passwordContent }
+                .id(Self.anchor(.password))
         }
     }
 
@@ -502,14 +501,18 @@ struct ProfileEditorView: View {
     /// One secure field for a password kept in the Keychain (no confirm field); otherwise what happens instead.
     /// The mode itself is under Advanced.
     @ViewBuilder private var passwordContent: some View {
-        switch p.passwordMode {
+        switch p.type.isCodeOnly ? .keychain : p.passwordMode {
         case .keychain:
             SecureField(
                 "Password", text: $model.newPassword,
-                prompt: model.passwordStored ? Text("Saved in Keychain") : Text("Required")
+                prompt: model.passwordStored ? Text("Saved in Keychain") : (p.type.isCodeOnly ? Text("Optional") : Text("Required"))
             )
             .focused($focus, equals: .password)
             .editorField(focused: focus == .password)
+            .disabled(model.removePassword)
+            if p.type.isCodeOnly && model.passwordStored && model.newPassword.isEmpty {
+                Toggle("Remove saved password", isOn: $model.removePassword)
+            }
             EditorInlineError(message: model.error(.password))
         case .ask:
             VStack(alignment: .leading, spacing: 1) {
@@ -640,10 +643,11 @@ struct ProfileEditorView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 1) {
-                switch p.otpMode {
+                // An account saves "None" without a secret: it is offered the scan again, not told to generate.
+                switch p.type.isCodeOnly ? .totp : p.otpMode {
                 case .totp:
                     if p.type.isCodeOnly {
-                        Text("Scan the QR code the service gave you").typography(.body).foregroundStyle(Palette.fg)
+                        Text("Optional — scan the QR code the service gave you").typography(.body).foregroundStyle(Palette.fg)
                     } else {
                         Text("Scan the QR code your VPN provider gave you").typography(.body).foregroundStyle(Palette.fg)
                     }
@@ -805,8 +809,8 @@ struct ProfileEditorView: View {
     private var requireAuthTitle: String {
         if p.type.isCodeOnly {
             return ConfirmationWording.hasTouchID
-                ? String(localized: "Require Touch ID before showing the code")
-                : String(localized: "Require your Mac password before showing the code")
+                ? String(localized: "Require Touch ID for password and code")
+                : String(localized: "Require your Mac password for password and code")
         }
         return ConfirmationWording.hasTouchID
             ? String(localized: "Require Touch ID before connecting")
@@ -833,7 +837,7 @@ struct ProfileEditorView: View {
         case .always where p.type.isCodeOnly:
             return String(
                 localized:
-                    "The TOTP secret is encrypted. PassTunnel asks for Touch ID or your Mac password before it shows, copies or types the code; codes stay hidden until you confirm."
+                    "Saved passwords and TOTP secrets are encrypted. Confirm before copying the password or using the code."
             )
         case .always:
             return String(
@@ -907,12 +911,12 @@ struct ProfileEditorView: View {
             }
         }
 
-        if model.usesCredentials {
+        if model.usesCode {
             EditorRow(Text("One-time code")) {
                 Picker("One-time code", selection: $model.draft.otpMode) {
                     Text("None").tag(OTPMode.none)
                     Text("Generate").tag(OTPMode.totp)
-                    Text("Ask each time").tag(OTPMode.ask)
+                    if !p.type.isCodeOnly { Text("Ask each time").tag(OTPMode.ask) }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()

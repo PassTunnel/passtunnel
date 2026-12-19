@@ -23,10 +23,11 @@ public enum ProfileFields {
         "gateway": [.globalprotect], "skip_portal": [.globalprotect], "gateway_server_cert": [.globalprotect]
     ]
 
-    /// The only keys of a code-only profile (`VPNType.code`): its name and look, its code and the confirmation
-    /// before the code is shown. Everything about connecting is `.wrongProfileType` there.
+    /// The only keys of a code-only profile (`VPNType.code`): its name and look, its credentials and the confirmation
+    /// before using secrets. Everything about connecting is `.wrongProfileType` there.
     static let codeOnlyKeys: Set<String> = [
-        "name", "badge", "icon", "badge_style", "pinned", "group", "order", "digits", "period", "algorithm", "require_auth"
+        "name", "badge", "icon", "badge_style", "pinned", "group", "order", "username", "password_mode", "otp_mode",
+        "digits", "period", "algorithm", "require_auth"
     ]
 
     static let aliases = [
@@ -86,9 +87,12 @@ public enum ProfileFields {
             p.username = value
         case "password_mode":
             let mode = try choice(PasswordMode.self)
-            if mode == .none && p.type != .openvpn { throw bad() }
+            if p.type.isCodeOnly ? mode == .ask : (mode == .none && p.type != .openvpn) { throw bad() }
             p.passwordMode = mode
-        case "otp_mode": p.otpMode = try choice(OTPMode.self)
+        case "otp_mode":
+            let mode = try choice(OTPMode.self)
+            if p.type.isCodeOnly && mode == .ask { throw bad() }
+            p.otpMode = mode
         case "digits":
             let v = try int()
             guard (6...8).contains(v) else { throw bad() }
@@ -109,7 +113,7 @@ public enum ProfileFields {
             p.otpTemplate = template
         case "require_auth":
             let requirement = try choice(AuthRequirement.self)
-            // A code-only profile never connects: only off or always (before showing the code).
+            // A code-only profile never connects: only off or always.
             if p.type.isCodeOnly && requirement == .connect { throw bad() }
             p.requireAuth = requirement
         case "session_limit_min":

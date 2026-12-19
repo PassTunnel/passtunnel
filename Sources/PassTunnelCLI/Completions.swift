@@ -5,7 +5,7 @@ import PassTunnelKit
 /// `passtunnel list --quiet`.
 enum CLICompletions {
     static let profileCommands = [
-        "status", "connect", "disconnect", "toggle", "code", "show", "set", "export",
+        "status", "connect", "disconnect", "toggle", "code", "copy", "show", "set", "export",
         "rm", "secret", "default", "pin", "unpin", "log", "on", "up"
     ]
 
@@ -56,6 +56,8 @@ enum CLICompletions {
                 _describe 'profile' ids
               elif [[ $cmd == secret ]]; then
                 _values 'secret' password totp
+              elif [[ $cmd == copy ]]; then
+                _values 'field' username password code
               elif [[ $cmd == set ]]; then
                 _values -S = 'key' \(ProfileFields.keys.joined(separator: " "))
               elif [[ $cmd == connect || $cmd == toggle || $cmd == on || $cmd == up ]]; then
@@ -96,6 +98,8 @@ enum CLICompletions {
                 COMPREPLY=($(compgen -W "$(passtunnel list --quiet 2>/dev/null)" -- "$cur"))
               elif [[ $cmd == secret ]]; then
                 COMPREPLY=($(compgen -W "password totp" -- "$cur"))
+              elif [[ $cmd == copy ]]; then
+                COMPREPLY=($(compgen -W "username password code" -- "$cur"))
               elif [[ $cmd == set ]]; then
                 compopt -o nospace 2>/dev/null
                 COMPREPLY=($(compgen -S = -W "\(ProfileFields.keys.joined(separator: " "))" -- "$cur"))
@@ -128,6 +132,7 @@ enum CLICompletions {
             "complete -c passtunnel -n '__fish_use_subcommand' -a '\(commands)'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from \(profileCommands.joined(separator: " "))' "
                 + "-a '(passtunnel list --quiet 2>/dev/null)'",
+            "complete -c passtunnel -n '__fish_seen_subcommand_from copy' -a 'username password code'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from secret' -a 'password totp'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from set' -a '\(ProfileFields.keys.map { $0 + "=" }.joined(separator: " "))'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from add' -l type -xa 'openvpn forti anyconnect globalprotect code'",

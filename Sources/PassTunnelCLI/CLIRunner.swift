@@ -22,6 +22,9 @@ final class CLIRunner {
     /// The macOS this runs on (nil on Linux): what decides whether a Cisco AnyConnect profile can connect
     /// (`ConnectionManager.connectRefusal`). Replaced in tests.
     let macOS: OperatingSystemVersion?
+    var copyToClipboard: (String) throws -> Void = {
+        try CLIClipboard.copyConcealed($0, clearingAfter: Preferences.load().clearClipboardAfter)
+    }
     private var json = false
     private var managerStorage: ConnectionManager?
     private var automationStorage: AutomationService?
@@ -147,6 +150,7 @@ final class CLIRunner {
         case let .disconnect(id, all, _, wait, timeout):
             return try await disconnect(id, all: all, wait: wait, timeout: timeout ?? CLICommand.defaultTimeout)
         case let .toggle(id, _, noApp): return try await toggle(id, noApp: noApp)
+        case let .copy(id, field): return try await copyField(store.get(id), field)
         case let .code(id, copy, json): return try await code(id, copy: copy, json: json)
         case let .list(json, quiet): return try list(json: json, quiet: quiet)
         case let .show(id, json): return try show(id, json: json)
@@ -470,18 +474,44 @@ final class CLIRunner {
         var period: Int
     }
 
-    private func code(_ id: String?, copy: Bool, json: Bool) async throws -> Int32 {
-        let p = try resolveTOTPProfile(id)
+    private func copyField(_ p: Profile, _ field: CLICommand.CopyField) async throws -> Int32 {
+        guard field == .code || p.type.isCodeOnly else {
+            throw AutomationError(.invalidArgument, String(localized: "Only accounts support copying a user name or password."))
+        }
+        switch field {
+        case .username:
+            guard !p.username.isEmpty else {
+                throw AutomationError(.invalidArgument, String(localized: "Profile “\(p.id)” has no user name."))
+            }
+            try copyToClipboard(p.username)
+        case .password:
+            guard p.passwordMode == .keychain,
+                let password = try await manager.vault.secret(p, .password, for: .password)
+            else { throw PTError.missingPassword(p.id) }
+            try copyToClipboard(password)
+        case .code:
+            try copyToClipboard(try await codeValue(p).code)
+        }
+        return Exit.ok
+    }
+
+    private func codeValue(_ p: Profile) async throws -> (code: String, left: Int) {
         guard p.otpMode == .totp else {
+            if p.type.isCodeOnly && p.otpMode == .none {
+                throw AutomationError(.invalidArgument, String(localized: "Profile “\(p.id)” has no one-time code."))
+            }
             throw AutomationError(.invalidArgument, String(localized: "Profile “\(p.id)” does not use a TOTP secret."))
         }
-        // Encrypted ("Confirm with Touch ID"): decrypting asks for Touch ID or the Mac password.
         guard let text = try await manager.vault.secret(p, .totp, for: .code) else { throw PTError.missingTOTPSecret(p.id) }
         let secret = try TOTP.decodeSecret(text)
         let now = Date()
-        let code = TOTP.code(secret: secret, params: p.totp, at: now)
-        let left = TOTP.remaining(params: p.totp, at: now)
-        if copy { try CLIClipboard.copyConcealed(code, clearingAfter: Preferences.load().clearClipboardAfter) }
+        return (TOTP.code(secret: secret, params: p.totp, at: now), TOTP.remaining(params: p.totp, at: now))
+    }
+
+    private func code(_ id: String?, copy: Bool, json: Bool) async throws -> Int32 {
+        let p = try resolveTOTPProfile(id)
+        let (code, left) = try await codeValue(p)
+        if copy { try copyToClipboard(code) }
         if json {
             try printJSON(CodeJSON(profile: p.id, code: code, remaining: left, period: p.totp.period))
         } else if CLITerminal.stdoutIsTTY {
@@ -553,7 +583,7 @@ final class CLIRunner {
         case .forti: return "FortiGate"
         case .anyconnect: return "Cisco AnyConnect"  // as the helper names it (`OpenConnectProtocol.displayName`)
         case .globalprotect: return "Palo Alto GlobalProtect"
-        case .code: return String(localized: "Code only")
+        case .code: return String(localized: "Account")
         }
     }
 
@@ -574,6 +604,8 @@ final class CLIRunner {
         let p = try store.get(id)
         let hasConfig = p.type == .openvpn && FileManager.default.fileExists(atPath: store.ovpnURL(id).path)
         let remotes = hasConfig ? (try? String(contentsOf: store.ovpnURL(id), encoding: .utf8)).map { OVPNAnalyzer.analyze($0).remotes } : nil
+        let usesPassword = !p.type.isCodeOnly || p.passwordMode == .keychain
+        let usesTOTP = !p.type.isCodeOnly || p.otpMode == .totp
         if json {
             var profile = p
             if let routes = OpenVPNRouteSettings(p) {
@@ -582,9 +614,9 @@ final class CLIRunner {
             }
             try printJSON(
                 ShowJSON(
-                    profile: profile, isDefault: store.defaultID == id, passwordSaved: Secrets.has(id, .password),
-                    totpSaved: Secrets.has(id, .totp), passwordEncrypted: Secrets.isProtected(id, .password),
-                    totpEncrypted: Secrets.isProtected(id, .totp),
+                    profile: profile, isDefault: store.defaultID == id, passwordSaved: usesPassword && Secrets.has(id, .password),
+                    totpSaved: usesTOTP && Secrets.has(id, .totp), passwordEncrypted: usesPassword && Secrets.isProtected(id, .password),
+                    totpEncrypted: usesTOTP && Secrets.isProtected(id, .totp),
                     configFile: hasConfig ? store.ovpnURL(id).path : nil,
                     remote: remotes.map { $0.first ?? "" }, connectRefusal: refusal(p.type).map { ErrorReport($0) }))
             return Exit.ok
@@ -604,7 +636,7 @@ final class CLIRunner {
         }
         var rows: [(String, String)] = [("id", p.id), ("type", p.type.rawValue)]
         rows += ProfileFields.keys(for: p.type).map { ($0, ProfileFields.value(p, key: $0)) }
-        if !p.type.isCodeOnly { rows.append(("password", saved(.password))) }
+        if usesPassword { rows.append(("password", saved(.password))) }
         if p.otpMode == .totp { rows.append(("totp_secret", saved(.totp))) }
         if p.type == .openvpn {
             rows.append(("config", hasConfig ? store.ovpnURL(id).path : missing))
@@ -628,6 +660,11 @@ final class CLIRunner {
             }
             try ProfileFields.set(&p, key: a.key, value: a.value)
         }
+        if p.type.isCodeOnly, original.passwordMode != .keychain, p.passwordMode == .keychain,
+            try Secrets.exists(id, .password)
+        {
+            throw AutomationError(.invalidArgument, String(localized: "Save a new password with “passtunnel secret \(id) password”."))
+        }
         // Encrypts or decrypts the saved secrets for require_auth; weakening it asks for Touch ID or the
         // Mac password (the decrypt is the confirmation).
         try await manager.vault.applyProtection(from: original, to: p)
@@ -637,6 +674,11 @@ final class CLIRunner {
         _ = try store.update(id) { current in
             for a in assignments { try ProfileFields.set(&current, key: a.key, value: a.value) }
             if let group { current.group = group }
+            if current.type.isCodeOnly, current.passwordMode == .none,
+                assignments.contains(where: { ProfileFields.canonicalKey($0.key) == "password_mode" })
+            {
+                try manager.vault.removePassword(id)
+            }
         }
         if json { return try show(id, json: true) }
         CLITerminal.out(String(localized: "Saved."))
@@ -675,7 +717,10 @@ final class CLIRunner {
         case .code:
             CLITerminal.err(
                 CLITerminal.dim(
-                    String(localized: "Next: save the TOTP secret with “passtunnel secret \(p.id) totp”, then “passtunnel code \(p.id)”.")))
+                    String(
+                        localized:
+                            "Optional: “passtunnel secret \(p.id) password” saves a password and “passtunnel secret \(p.id) totp” adds a one-time code."
+                    )))
         }
         return Exit.ok
     }

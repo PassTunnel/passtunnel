@@ -33,7 +33,7 @@ public enum DisplayStatus: Equatable, Sendable {
     /// macOS 15.4). `note`: the short form ("Requires macOS 15.4 or later", `PTError.unavailableNote`); `reason`:
     /// the error's sentence. Connect is not offered.
     case unavailable(note: String, reason: String)
-    /// A code-only profile (`VPNType.code`): no VPN, only its one-time code. Never connects; no action is offered.
+    /// A code-only profile (`VPNType.code`): an account without a VPN. No connection action is offered.
     case codeOnly
 
     /// A connection that is up.
@@ -288,7 +288,7 @@ public enum DisplayStatus: Equatable, Sendable {
         case .failed(.gatewayRequired): return String(localized: "Choose a gateway")
         case .failed(.notGlobalProtectServer): return String(localized: "Not a GlobalProtect server")
         case .unavailable(let note, _): return note
-        case .codeOnly: return String(localized: "Code only")
+        case .codeOnly: return String(localized: "Account")
         }
     }
 
@@ -325,7 +325,7 @@ public enum DisplayStatus: Equatable, Sendable {
         case .failed(.gatewayRequired): return String(localized: "The portal lists more than one gateway")
         case .failed(.notGlobalProtectServer): return VPNLog.notGlobalProtectServer
         case .unavailable(_, let reason): return reason
-        case .codeOnly: return String(localized: "Code only · no VPN to connect")
+        case .codeOnly: return summary(at: now)  // the app shows no status line for an account
         case .failed(.unreachable(let retry)):
             let words = String(localized: "Can’t reach the server")
             guard let retry else { return words }

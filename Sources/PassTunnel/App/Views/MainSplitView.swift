@@ -297,6 +297,39 @@ private struct SidebarSearch: ViewModifier {
     }
 }
 
+/// Copy User Name and Copy Password, as menu items, for the user name and password an account keeps.
+struct AccountCopyActions: View {
+    @EnvironmentObject private var model: AppModel
+    let profile: Profile
+
+    var body: some View {
+        if !profile.username.isEmpty {
+            Button(String(localized: "Copy User Name")) { model.copyUsername(profile) }
+        }
+        if profile.passwordMode == .keychain {
+            Button(String(localized: "Copy Password")) { model.copyPassword(profile) }
+        }
+    }
+}
+
+/// The copy items of the sidebar's context menu and the detail's ⋯ menu.
+struct ProfileCopyActions: View {
+    @EnvironmentObject private var model: AppModel
+    let profile: Profile
+
+    var body: some View {
+        if profile.type.isCodeOnly { AccountCopyActions(profile: profile) }
+        if !profile.type.isCodeOnly || model.hasCode(profile) {
+            Button(String(localized: "Copy Code")) { model.copyCode(profile) }
+                .disabled(model.code(for: profile) == nil && !model.isCodeLocked(profile))
+        }
+        if !profile.type.isCodeOnly {
+            Button(String(localized: "Copy Password + Code")) { model.copyPasswordAndCode(profile) }
+                .disabled(!model.canCopyPasswordAndCode(profile))
+        }
+    }
+}
+
 /// The sidebar's context menu.
 struct ProfileMenuItems: View {
     @EnvironmentObject private var model: AppModel
@@ -307,13 +340,10 @@ struct ProfileMenuItems: View {
         Button(String(localized: "Edit…")) { model.edit(p) }
             .disabled(model.editRefusal(p) != nil)
         Divider()
-        Button(String(localized: "Copy Code")) { model.copyCode(p) }
-            .disabled(model.code(for: p) == nil && !model.isCodeLocked(p))
-        Button(String(localized: "Copy Password + Code")) { model.copyPasswordAndCode(p) }
-            .disabled(!model.canCopyPassword(p))
+        ProfileCopyActions(profile: p)
         Divider()
         Button(String(localized: "Share…")) { model.share(p) }
-        Button(String(localized: "Show Log")) { model.showLog(p) }
+        if !p.type.isCodeOnly { Button(String(localized: "Show Log")) { model.showLog(p) } }
         Divider()
         Toggle(String(localized: "Pin to Menu Bar"), isOn: Binding(get: { p.pinned }, set: { _ in model.togglePin(p) }))
         Toggle(String(localized: "Default Profile"), isOn: Binding(get: { model.isDefault(p) }, set: { _ in model.makeDefault(p) }))
@@ -364,8 +394,8 @@ private struct SettingsGear: View {
     }
 }
 
-/// Name, the status in the state's color with its dot, and the live code on the right. No icon and no buttons:
-/// actions are in the detail, the context menu and the Profile menu.
+/// Name, the status in the state's color with its dot (an account: its mark and user name), and the live code on the
+/// right. No icon and no buttons: actions are in the detail, the context menu and the Profile menu.
 struct SidebarRow: View {
     @EnvironmentObject private var model: AppModel
     let profile: Profile
@@ -379,11 +409,15 @@ struct SidebarRow: View {
                     .typography(.bodyEmphasized)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                ProfileStatusRow(status: status, now: model.previewNow)
+                if profile.type.isCodeOnly {
+                    AccountSummaryRow(profile: profile)
+                } else {
+                    ProfileStatusRow(status: status, now: model.previewNow)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Not for a profile this Mac cannot connect: its row is the note ("Requires macOS 15.4 or later").
-            if model.hasCode(profile), status.allowsAction {
+            if model.hasCode(profile), status.allowsAction || profile.type.isCodeOnly {
                 SidebarCode(profile: profile)
             }
         }
@@ -396,9 +430,10 @@ struct SidebarRow: View {
         .accessibilityIdentifier("profile.\(profile.id)")
     }
 
-    /// "Connected · 1h 12m, 4 8 2, 9 1 3".
+    /// "Connected · 1h 12m, 4 8 2, 9 1 3"; "Account, sam, 4 8 2, 9 1 3".
     private func accessibilityValue(_ status: DisplayStatus) -> String {
         var parts = [status.summary(at: model.now)]
+        if profile.type.isCodeOnly, !profile.username.isEmpty { parts.append(profile.username) }
         if model.hasCode(profile) {
             if model.codesMasked(profile, at: model.now) {
                 parts.append(String(localized: "Code hidden"))
@@ -459,7 +494,7 @@ struct SplitWindowCommands: View {
         .disabled(selected.map(model.hasCode) != true || blocked)
         Button(String(localized: "Copy Password + Code")) { selected.map(model.copyPasswordAndCode) }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(selected.map(model.canCopyPassword) != true || blocked)
+            .disabled(selected.map(model.canCopyPasswordAndCode) != true || blocked)
         Button(String(localized: "Edit…")) { selected.map(model.edit) }
             .keyboardShortcut("e")
             .disabled(selected.map { model.editRefusal($0) != nil } ?? true || blocked)

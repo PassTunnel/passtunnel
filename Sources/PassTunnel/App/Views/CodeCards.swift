@@ -6,8 +6,8 @@ import SwiftUI
 // code, and what the server receives (ServerReceivesCard.swift). When codes show, "Copied ✓" and the next window are
 // `CodeCard` in Core.
 
-/// The current code card and the card about what the server receives; a profile without a TOTP secret gets only the
-/// second. Both follow one clock, so their codes change together. `sentAt`: when the sign-in of the connection that is
+/// The current code card and the card about what the server receives, for a VPN; a profile without a TOTP secret gets
+/// only the second (an account has AccountCards instead). Both follow one clock, so their codes change together. `sentAt`: when the sign-in of the connection that is
 /// up was sent (the activity log), which the second card says.
 struct DetailCodeCards: View {
     @EnvironmentObject private var model: AppModel
@@ -21,22 +21,11 @@ struct DetailCodeCards: View {
                 if codes.hasSecret {
                     CurrentCodeCard(profile: profile, codes: codes, date: date)
                 }
-                if !profile.type.isCodeOnly {
-                    ServerReceivesCard(
-                        profile: profile,
-                        receives: ServerReceives(
-                            profile, codes: codes.receives, waitingForCode: codes.waiting,
-                            sentAt: sentAt))
-                } else if !codes.hasSecret {
-                    // A code-only profile is its code: without a secret there is nothing else to show.
-                    Card(style: .compact) {
-                        Text(String(localized: "No TOTP secret is saved for this profile yet. Edit it to scan the QR code or paste the secret."))
-                            .typography(.body)
-                            .foregroundStyle(Palette.fg)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityIdentifier("profile.\(profile.id).noSecret")
-                }
+                ServerReceivesCard(
+                    profile: profile,
+                    receives: ServerReceives(
+                        profile, codes: codes.receives, waitingForCode: codes.waiting,
+                        sentAt: sentAt))
             }
         }
     }
@@ -138,7 +127,7 @@ struct CurrentCodeCard: View {
                     title: String(localized: "Copy code"), copied: copied(.code), minWidth: 104,
                     identifier: "profile.\(p.id).copyCode"
                 ) { model.copyCode(p) }
-                if p.passwordMode == .keychain {
+                if model.canCopyPasswordAndCode(p) {
                     CopyButton(
                         title: String(localized: "Copy password + code"), copied: copied(.passwordAndCode),
                         minWidth: 176, identifier: "profile.\(p.id).copyPasswordCode"

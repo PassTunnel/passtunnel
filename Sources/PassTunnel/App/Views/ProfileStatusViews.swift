@@ -125,13 +125,50 @@ struct ProfileStatusRow: View {
     }
 }
 
-/// The 7 pt dot of a row: filled in the state's color, an empty circle when off. Hidden from VoiceOver.
+/// The 7 pt dot of a row: filled in the state's color, an empty circle when off; an account, which has no state, has
+/// `AccountMark` instead. Hidden from VoiceOver.
 struct ProfileStatusDot: View {
     let status: DisplayStatus
     var size: CGFloat = 7
 
     var body: some View {
-        StatusDot(status.symbol, size: size, tint: status.isError ? Palette.redDot : nil)
+        if status == .codeOnly {
+            AccountMark(size: size)
+        } else {
+            StatusDot(status.symbol, size: size, tint: status.isError ? Palette.redDot : nil)
+        }
+    }
+}
+
+/// An account's mark in a row, in a VPN's status dot place: a small person in `fg3`, so an account never looks
+/// disconnected. Hidden from VoiceOver.
+struct AccountMark: View {
+    var size: CGFloat = 7
+
+    var body: some View {
+        Image(systemName: "person.fill")
+            .font(.system(size: size + 3, weight: .regular))
+            .foregroundStyle(Palette.fg3)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// An account's line under its name in a sidebar row: the mark and the user name ("Account" without one), in `fg2`.
+struct AccountSummaryRow: View {
+    let profile: Profile
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            AccountMark()
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            Text(verbatim: profile.accountSummary)
+                .typography(.rowStatus)
+                .rowForeground(Palette.fg2)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

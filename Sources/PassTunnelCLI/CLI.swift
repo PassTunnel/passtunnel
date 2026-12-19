@@ -104,6 +104,7 @@ enum CLIHelp {
         ("connect", "passtunnel connect [ID] [--force] [--wait] [--timeout S] [--no-app] [--json]"),
         ("disconnect", "passtunnel disconnect [ID] | --all [--wait] [--timeout S] [--json]"),
         ("toggle", "passtunnel toggle [ID] [--no-app] [--json]"),
+        ("copy", "passtunnel copy ID username|password|code"),
         ("code", "passtunnel code [ID] [-c|--copy] [--json]"),
         ("list", "passtunnel list [--json] [-q|--quiet]"),
         ("show", "passtunnel show ID [--json]"),
@@ -135,6 +136,7 @@ enum CLIHelp {
             )
         case "disconnect": return String(localized: "Disconnect a profile, or every profile with --all.")
         case "toggle": return String(localized: "Connect when disconnected, disconnect otherwise.")
+        case "copy": return String(localized: "Copy an account’s user name or password, or any profile’s one-time code, without printing it.")
         case "code": return String(localized: "Print the current one-time code and the seconds left; -c copies it.")
         case "list": return String(localized: "List profiles.")
         case "show": return String(localized: "Show the settings of a profile.")
@@ -142,7 +144,7 @@ enum CLIHelp {
         case "add":
             return String(
                 localized:
-                    "Create an empty profile. --type code makes one that only shows a one-time code, without a VPN. --server https://vpn.example.com[:port][/group] fills in the server of a Cisco AnyConnect or Palo Alto GlobalProtect profile (no /group for GlobalProtect)."
+                    "Create an empty profile. --type code creates an account without a VPN. Its user name, password and one-time code are optional. --server https://vpn.example.com[:port][/group] fills in the server of a Cisco AnyConnect or Palo Alto GlobalProtect profile (no /group for GlobalProtect)."
             )
         case "import": return String(localized: "Import an .ovpn/.conf file or a shared .passtunnel profile.")
         case "export": return String(localized: "Export a profile as a .passtunnel file (no passwords or secrets).")
@@ -213,6 +215,12 @@ enum CLIHelp {
         if let command, let line = (synopsis + hiddenSynopsis).first(where: { $0.0 == command }) {
             var text = String(localized: "Usage:") + " " + line.1 + "\n  " + summary(command)
             if command == "set" {
+                text +=
+                    "\n  "
+                    + String(
+                        localized:
+                            "For accounts, use username, password_mode=none|keychain and otp_mode=none|totp. Save secrets with passtunnel secret ID password|totp."
+                    )
                 text += "\n" + String(localized: "Keys:") + " " + ProfileFields.keys.joined(separator: ", ")
             }
             if command == "connect" || command == "toggle" {

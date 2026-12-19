@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The selected profile in the main window: its name, where it connects, the main button and the status
 /// line, then the current code and what the server receives (CodeCards.swift) and the activity (ActivityViews.swift).
+/// An account has its name, "Account" and its cards (AccountCards.swift) only.
 /// After a failure a card says what happened instead of the code cards (FailureCards.swift), and a clock that is off has
 /// a banner above it all (ClockBanner.swift). Edit and ⋯ are in the toolbar.
 struct ProfileDetailView: View {
@@ -53,26 +54,34 @@ private struct DetailPage: View {
                             .foregroundStyle(Palette.fg)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
-                        Text(verbatim: server.subtitle)
-                            .typography(.body)
-                            .foregroundStyle(Palette.fg2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
+                        if !server.subtitle.isEmpty {
+                            Text(verbatim: server.subtitle)
+                                .typography(.body)
+                                .foregroundStyle(Palette.fg2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // A code-only profile has nothing to connect: no button.
                     if !profile.type.isCodeOnly { DetailActionButton(profile: profile, action: status.action) }
                 }
-                ProfileStatusLine(status: status, server: server.address, now: model.previewNow)
+                // An account has no connection, so no status line: the subtitle says what it is.
+                if !profile.type.isCodeOnly {
+                    ProfileStatusLine(status: status, server: server.address, now: model.previewNow)
+                }
                 ForEach(model.notices(profile), id: \.self) { StatusNoticeRow(notice: $0) }
-                if case .unavailable = status {
+                if profile.type.isCodeOnly {
+                    AccountCards(profile: profile)
+                        .padding(.top, Spacing.xs)
+                } else if case .unavailable = status {
                     UnavailableCard(profile: profile)
                 } else if model.showsFailureCard(profile, status) {
                     FailureCard(profile: profile, status: status, server: server.address)
                 } else {
                     DetailCodeCards(profile: profile, sentAt: sentAt)
                 }
-                ActivityCard(profile: profile, feed: activity)
+                if !profile.type.isCodeOnly { ActivityCard(profile: profile, feed: activity) }
             }
             .padding(.horizontal, Spacing.xl)
             .padding(.top, Spacing.s)
@@ -82,7 +91,7 @@ private struct DetailPage: View {
         .onReceive(model.connections.activity) { record in
             if record.profileID == profile.id { activity.refresh(force: true) }
         }
-        .task { await activity.follow() }
+        .task { if !profile.type.isCodeOnly { await activity.follow() } }
     }
 }
 
@@ -159,13 +168,11 @@ private struct DetailMoreMenu: View {
     var body: some View {
         let p = profile
         Menu {
-            Button(String(localized: "Copy Code")) { model.copyCode(p) }
-                .disabled(model.code(for: p) == nil && !model.isCodeLocked(p))
-            Button(String(localized: "Copy Password + Code")) { model.copyPasswordAndCode(p) }
-                .disabled(!model.canCopyPassword(p))
+            ProfileCopyActions(profile: p)
             Divider()
             Button(String(localized: "Share…")) { model.share(p) }
-            Button(String(localized: "Show Log")) { model.showLog(p) }
+            // An account never connects, so it has no log.
+            if !p.type.isCodeOnly { Button(String(localized: "Show Log")) { model.showLog(p) } }
             Divider()
             Button(p.pinned ? String(localized: "Unpin from Menu Bar") : String(localized: "Pin to Menu Bar")) {
                 model.togglePin(p)
@@ -212,7 +219,7 @@ extension AppModel {
     func serverSummary(_ p: Profile) -> (address: String, subtitle: String) {
         switch p.type {
         case .code:
-            return ("", p.type.displayName)  // no server
+            return ("", p.type.displayName)  // "Account": no server; the sign-in card shows the user name
         case .openvpn:
             guard let e = ConfigEndpoints.endpoint(store.ovpnURL(p.id)) else { return ("", p.type.displayName) }
             // Protocol names stay untranslated.
