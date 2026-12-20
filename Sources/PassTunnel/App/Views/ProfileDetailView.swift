@@ -71,6 +71,7 @@ private struct DetailPage: View {
                     ProfileStatusLine(status: status, server: server.address, now: model.previewNow)
                 }
                 ForEach(model.notices(profile), id: \.self) { StatusNoticeRow(notice: $0) }
+                CertificateNotice(profile: profile)
                 if profile.type.isCodeOnly {
                     AccountCards(profile: profile)
                         .padding(.top, Spacing.xs)

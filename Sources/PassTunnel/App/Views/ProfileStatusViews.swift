@@ -11,13 +11,14 @@ extension AppModel {
         let id = p.id
         let dropped = droppedUnseen.contains(id)
         guard previewStates != nil else {
-            return DisplayStatus(DisplayStatus.Facts(p, in: connections, droppedUnseen: dropped))
+            return certificateWords(p, DisplayStatus(DisplayStatus.Facts(p, in: connections, droppedUnseen: dropped)))
         }
-        return DisplayStatus(
+        let status = DisplayStatus(
             DisplayStatus.Facts(
                 p, state: state(id), reconnect: reconnectInfo(id), codeWaitUntil: previewCodeWaits[id], lastError: error(id),
                 notResponding: isUnreachable(id), droppedUnseen: dropped, failure: failure(id), retry: unreachableRetry(id),
                 refusal: connectRefusal(p.type)))  // a code-only profile's `codeOnly` comes from `p`
+        return certificateWords(p, status)
     }
 }
 
