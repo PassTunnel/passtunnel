@@ -1,6 +1,7 @@
 import AppKit
 import PassTunnelCore
 import PassTunnelKit
+import PassTunnelVPNConfig
 import SwiftUI
 
 /// Renders editor states to PNG files offscreen (debug / screenshot path; the window is never shown).
@@ -66,17 +67,17 @@ enum EditorPreviewRenderer {
         out.append(
             State(
                 name: "editor-new-forti", model: EditorModel(preview: EditorModel.blank(.forti), isNew: true, now: now),
-                height: 920))
+                height: 1020))
 
         let forti = EditorModel(preview: EditorModel.blank(.forti), isNew: true, now: now)
         forti.draft.host = "https://vpn.example.com"
         forti.draft.trustedCert = "12:34"
         _ = forti.save()  // preview models only validate
-        out.append(State(name: "editor-new-forti-errors", model: forti, height: 1000))
+        out.append(State(name: "editor-new-forti-errors", model: forti, height: 1100))
 
         // A saved FortiGate profile.
         for dark in [false, true] {
-            out.append(State(name: "editor-forti\(dark ? "-dark" : "")", model: fortiModel(), dark: dark, height: 960))
+            out.append(State(name: "editor-forti\(dark ? "-dark" : "")", model: fortiModel(), dark: dark, height: 1060))
         }
 
         // Cisco AnyConnect: a new profile, a saved one (server with a port and a group path, a group, the key pinned,
@@ -87,8 +88,8 @@ enum EditorPreviewRenderer {
                 State(
                     name: "editor-new-anyconnect\(dark ? "-dark" : "")",
                     model: EditorModel(preview: EditorModel.blank(.anyconnect), isNew: true, now: now), dark: dark,
-                    height: 1000))
-            out.append(State(name: "editor-anyconnect\(dark ? "-dark" : "")", model: anyConnectModel(), dark: dark, height: 1020))
+                    height: 1100))
+            out.append(State(name: "editor-anyconnect\(dark ? "-dark" : "")", model: anyConnectModel(), dark: dark, height: 1120))
             let errors = EditorModel(preview: EditorModel.blank(.anyconnect), isNew: true, now: now)
             errors.draft.name = "Corp"
             errors.setServerText("http://vpn.example.com/engineering")
@@ -96,7 +97,7 @@ enum EditorPreviewRenderer {
             errors.draft.serverCert = "sha256:12ab"
             errors.newPassword = "sample-password"
             _ = errors.save()  // preview models only validate
-            out.append(State(name: "editor-anyconnect-errors\(dark ? "-dark" : "")", model: errors, dark: dark, height: 1060))
+            out.append(State(name: "editor-anyconnect-errors\(dark ? "-dark" : "")", model: errors, dark: dark, height: 1160))
         }
 
         // Palo Alto GlobalProtect: a new profile; a saved one (the portal's key pinned, a gateway named, the portal's
@@ -108,8 +109,8 @@ enum EditorPreviewRenderer {
             out.append(
                 State(
                     name: "editor-new-globalprotect\(suffix)",
-                    model: EditorModel(preview: EditorModel.blank(.globalprotect), isNew: true, now: now), dark: dark, height: 1180))
-            out.append(State(name: "editor-globalprotect\(suffix)", model: globalProtectModel(), dark: dark, height: 1200))
+                    model: EditorModel(preview: EditorModel.blank(.globalprotect), isNew: true, now: now), dark: dark, height: 1280))
+            out.append(State(name: "editor-globalprotect\(suffix)", model: globalProtectModel(), dark: dark, height: 1300))
             let errors = EditorModel(preview: EditorModel.blank(.globalprotect), isNew: true, now: now)
             errors.draft.name = "Corp"
             errors.setServerText("https://vpn.example.com/global-protect/login.esp")
@@ -118,16 +119,18 @@ enum EditorPreviewRenderer {
             errors.draft.gatewayServerCert = "pin-sha256:short"
             errors.newPassword = "sample-password"
             _ = errors.save()  // preview models only validate
-            out.append(State(name: "editor-globalprotect-errors\(suffix)", model: errors, dark: dark, height: 1260))
+            out.append(State(name: "editor-globalprotect-errors\(suffix)", model: errors, dark: dark, height: 1360))
             let skip = globalProtectModel()
             skip.draft.skipPortal = true
             skip.setServerText("gw1.example.com")
-            out.append(State(name: "editor-globalprotect-skip-portal\(suffix)", model: skip, dark: dark, height: 1200))
+            out.append(State(name: "editor-globalprotect-skip-portal\(suffix)", model: skip, dark: dark, height: 1300))
             let gatewayOnly = globalProtectModel()
             gatewayOnly.draft.serverCert = ""
             gatewayOnly.draft.gatewayServerCert = "pin-sha256:E86EpKhiszwwyqu937GB+mox53WHxoGiVhwY7ZXxrwQ="
-            out.append(State(name: "editor-globalprotect-gateway-key-only\(suffix)", model: gatewayOnly, dark: dark, height: 1200))
+            out.append(State(name: "editor-globalprotect-gateway-key-only\(suffix)", model: gatewayOnly, dark: dark, height: 1300))
         }
+
+        out += certificateStates()
 
         // A saved OpenVPN profile with a secret just scanned from a QR code.
         for dark in [false, true] {
@@ -213,6 +216,50 @@ enum EditorPreviewRenderer {
         return out
     }
 
+    /// The client certificate row of a saved FortiGate profile, and of a GlobalProtect one for its note. Without a
+    /// certificate the row is in every FortiGate, Cisco AnyConnect and GlobalProtect render above.
+    @MainActor private static func certificateStates() -> [State] {
+        func details(_ days: Double) -> ClientCertificateDetails {
+            ClientCertificateDetails(subject: "alice", expires: now.addingTimeInterval(days * 86_400))
+        }
+        func saved(_ stored: StoredClientCertificate, _ edit: (EditorModel) -> Void = { _ in }) -> EditorModel {
+            let model = fortiModel(certificate: stored)
+            edit(model)
+            return model
+        }
+        func chosen(_ input: CertificateInput) -> EditorModel {
+            let model = fortiModel()
+            model.certificate = input
+            return model
+        }
+        var out: [State] = []
+        for dark in [false, true] {
+            func add(_ name: String, _ model: EditorModel, height: CGFloat = 1080) {
+                out.append(State(name: "editor-certificate-\(name)\(dark ? "-dark" : "")", model: model, dark: dark, height: height))
+            }
+            add("stored", saved(.details(details(400))))
+            add("expires-soon", saved(.details(details(12))))
+            add("expired", saved(.details(details(-17))))
+            add("missing", saved(.missing))
+            add("removed", saved(.details(details(400))) { $0.removeCertificate() })
+            let locked = fortiModel(certificate: .locked, protected: true)
+            add("locked", locked, height: 1140)
+            add("passphrase", chosen(.preview(file: "alice.p12", locked: true, passphrase: "sample")), height: 1100)
+            add(
+                "wrong-passphrase",
+                chosen(
+                    .preview(
+                        file: "alice.p12", locked: true, passphrase: "sample",
+                        error: CertificateInput.message(for: ClientIdentity.Failure.passphrase))), height: 1120)
+            add("key-needed", chosen(.preview(file: "alice.pem", needsKeyFile: true)), height: 1100)
+            add("file-expired", chosen(.preview(file: "alice.p12", error: CertificateInput.message(for: ClientIdentity.Failure.expired))))
+            add("opened", chosen(.preview(file: "alice.p12", opened: details(400))))
+            let gateway = globalProtectModel(certificate: .details(details(400)))
+            add("globalprotect", gateway, height: 1350)
+        }
+        return out
+    }
+
     @MainActor private static func totpModel() -> EditorModel {
         var p = Profile(id: "acme", name: "Acme VPN", type: .openvpn)
         p.icon = "building.2"
@@ -270,7 +317,7 @@ enum EditorPreviewRenderer {
             preview: p, isNew: false, passwordStored: true, storedTOTP: try? TOTP.decodeSecret(sampleSecret), now: now)
     }
 
-    @MainActor private static func globalProtectModel() -> EditorModel {
+    @MainActor private static func globalProtectModel(certificate: StoredClientCertificate = .none) -> EditorModel {
         var p = Profile(id: "corp", name: "Corp", type: .globalprotect)
         p.host = "vpn.example.com"
         p.port = 443
@@ -281,12 +328,17 @@ enum EditorPreviewRenderer {
         p.username = "alice"
         p.otpMode = .totp
         p.otpDelivery = .separate
-        return EditorModel(
+        if certificate != .none { p.clientIdentity = UUID() }
+        let model = EditorModel(
             preview: p, isNew: false, passwordStored: true, storedTOTP: try? TOTP.decodeSecret(sampleSecret), now: now,
             gatewayChoice: GatewayChoice(p, labels: ["US East", "US West", "Europe"]))
+        model.previewCertificate = certificate
+        return model
     }
 
-    @MainActor private static func fortiModel() -> EditorModel {
+    @MainActor private static func fortiModel(
+        certificate: StoredClientCertificate = .none, protected: Bool = false
+    ) -> EditorModel {
         var p = Profile(id: "office", name: "Office", type: .forti)
         p.host = "vpn.example.com"
         p.port = 443
@@ -294,9 +346,13 @@ enum EditorPreviewRenderer {
         p.username = "alice"
         p.otpMode = .totp
         p.otpDelivery = .separate
-        return EditorModel(
-            preview: p, isNew: false, passwordStored: true, storedTOTP: try? TOTP.decodeSecret(sampleSecret),
-            now: now)
+        if certificate != .none { p.clientIdentity = UUID() }
+        if protected { p.requireAuth = .always }
+        let model = EditorModel(
+            preview: p, isNew: false, passwordStored: true, storedTOTP: protected ? nil : try? TOTP.decodeSecret(sampleSecret),
+            storedTOTPProtected: protected, now: now)
+        model.previewCertificate = certificate
+        return model
     }
 
     /// A saved profile protected by "Confirm with Touch ID" at `level`.

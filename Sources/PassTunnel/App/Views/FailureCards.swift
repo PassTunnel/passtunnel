@@ -54,6 +54,7 @@ extension AppModel {
         case .signInRejected, .serverNotTrusted: return failure(p.id) != nil
         case .unreachable, .hostNotFound, .hostScanRequired, .ssoRequired, .gatewayRequired, .notGlobalProtectServer: return true
         case .message:
+            if certificateProblem(p) != nil { return true }
             return failure(p.id).map { !MessageCard.lines($0, shown: status.line(at: now)).isEmpty } ?? false
         }
     }
@@ -142,7 +143,11 @@ struct FailureCard: View {
         case .failed(.notGlobalProtectServer):
             MessageCard(profile: profile, failure: failure, shown: status.line(at: model.now), editsAddress: true)
         case .failed(.message):
-            MessageCard(profile: profile, failure: failure, shown: status.line(at: model.now))
+            if let problem = model.certificateProblem(profile) {
+                CertificateFailureCard(profile: profile, problem: problem, credentialsSent: failure?.credentialsSent == true)
+            } else {
+                MessageCard(profile: profile, failure: failure, shown: status.line(at: model.now))
+            }
         default:
             EmptyView()
         }
@@ -203,7 +208,7 @@ extension Text {
 }
 
 /// A card's first paragraph.
-private struct Lead: View {
+struct Lead: View {
     let text: Text
 
     var body: some View {
@@ -437,7 +442,7 @@ struct MessageCard: View {
 // MARK: - Cisco AnyConnect
 
 /// "Copy details" (`AppModel.copyFailureDetails`), with "Copied ✓" for a moment.
-private struct CopyDetailsButton: View {
+struct CopyDetailsButton: View {
     @EnvironmentObject private var model: AppModel
     let profile: Profile
     @State private var copied = false

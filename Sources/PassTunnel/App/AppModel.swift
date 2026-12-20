@@ -10,6 +10,8 @@ struct EditorRequest: Identifiable {
     let id = UUID()
     var profileID: String?
     var newType: VPNType?
+    /// The field the editor opens at.
+    var field: EditorModel.Field?
 }
 
 struct CredentialRequest: Identifiable {
@@ -117,6 +119,8 @@ final class AppModel: ObservableObject {
     var previewFailures = FailurePreview()
     /// Render override: the notices of connected profiles (`notices`).
     var previewNotices: [String: [StatusNotice]] = [:]
+    /// Render override: the client certificates profiles have (`storedCertificate`).
+    var previewCertificates: [String: StoredClientCertificate] = [:]
     /// Render override: the tunnel traffic of connected profiles (`traffic`).
     var previewTraffic: [String: TunnelTraffic] = [:]
     /// A connect that waits for the answer to "Lab overlaps with Work" (`OverlapSheet`).
@@ -1177,9 +1181,9 @@ final class AppModel: ObservableObject {
 
     func share(_ p: Profile) { ShareActions.export(profileID: p.id) }
 
-    func edit(_ p: Profile) {
+    func edit(_ p: Profile, at field: EditorModel.Field? = nil) {
         if let refusal = editRefusal(p) { return showRefusal(refusal) }
-        editor = EditorRequest(profileID: p.id, newType: nil)
+        editor = EditorRequest(profileID: p.id, newType: nil, field: field)
     }
 
     func newProfile(_ type: VPNType) {
