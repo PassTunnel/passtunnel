@@ -76,7 +76,7 @@ your TOTP secret in the Keychain and fills in the current code (and your passwor
 
 - **OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect**, using
   bundled, signed copies of `openvpn`, `openfortivpn` and `openconnect`. Nothing else to install. Cisco
-  AnyConnect and Palo Alto GlobalProtect (password and one-time code) need macOS 15.4 or later; see
+  AnyConnect and Palo Alto GlobalProtect need macOS 15.4 or later; see
   [Cisco AnyConnect](#cisco-anyconnect) and [Palo Alto GlobalProtect](#palo-alto-globalprotect).
 - **Menu bar panel.** Every pinned or active profile with its state, live code and a switch to
   connect or disconnect, plus copy and type for the current code. A colored badge (five palettes)
@@ -217,6 +217,13 @@ Then open the profile editor (**Edit** in the toolbar):
 
 - **First card (no heading):** name, user name (leave empty to be asked each time) and password, saved in the Keychain.
   Under **Advanced** the password can be asked each time instead, or not used (certificate-only OpenVPN).
+- **Client certificate:** All four VPN types support `.p12`, `.pfx` and PEM files. For OpenVPN, include
+  the certificate and key in the configuration you import. For FortiGate SSL VPN, Cisco AnyConnect
+  and GlobalProtect, use **Choose…** in the editor to add a certificate alongside your usual sign-in
+  details. If the PEM key is separate, select it under **Private key**. For a locked file, enter the
+  passphrase and choose **Unlock**. PassTunnel cannot use smart cards, tokens or private keys that
+  cannot be exported from the macOS Keychain. GlobalProtect gateways that request the certificate
+  again during tunnel setup are unsupported.
 - **One-time code:** **Scan QR on screen** (macOS 14 and later), choose the QR code image or paste the
   secret (or drop the screenshot on the card),
   and compare the live code with your phone before saving. **Code format** sets how the code is sent;
@@ -286,8 +293,8 @@ name and the live code; the password is always masked.
 ## Cisco AnyConnect
 
 PassTunnel connects to servers that speak the Cisco AnyConnect protocol through the bundled
-`openconnect`, with a user name, a password and, if the server asks for one, a one-time code. It needs
-**macOS 15.4 or later**; the rest of the app still runs on macOS 13.
+`openconnect`, with a user name, a password and, if the server asks for one, a one-time code. You can also
+add a client certificate from a file. It needs **macOS 15.4 or later**; the rest of the app still runs on macOS 13.
 
 **Add a profile.** Click **+**, choose **Enter details by hand**, then **Cisco AnyConnect** (or File →
 **New Cisco AnyConnect Profile…**). In **Server**, paste the address as your IT team gave it,
@@ -314,7 +321,7 @@ different one, it warns instead of connecting.
 - Host scan: Cisco Secure Desktop, HIP and TNCC. PassTunnel never runs it; the connect stops at **Host
   scan required**. Ask your IT team whether your account can
   sign in without it.
-- Client certificates and RSA SecurID tokens.
+- RSA SecurID tokens.
 - A server that sends you to a different host after the sign-in.
 
 **On the network.** The server's routes and DNS servers are applied when the tunnel comes up and removed
@@ -333,8 +340,8 @@ The command line has the same: [`passtunnel add --type anyconnect`](#command-lin
 ## Palo Alto GlobalProtect
 
 PassTunnel connects to Palo Alto GlobalProtect through the bundled `openconnect`, with a user name, a
-password and, if the portal or gateway asks for one, a one-time code. It needs **macOS 15.4 or later**; the
-rest of the app still runs on macOS 13.
+password and, if the portal or gateway asks for one, a one-time code. You can also add a client
+certificate from a file for sign-in. It needs **macOS 15.4 or later**; the rest of the app still runs on macOS 13.
 
 **Add a profile.** Click **+**, choose **Enter details by hand**, then **Palo Alto GlobalProtect** (or File →
 **New Palo Alto GlobalProtect Profile…**). In **Server**, enter the portal's address as your IT
@@ -362,7 +369,7 @@ none is pinned yet, and asks first). Compare the fingerprints with the ones your
 - Host information profile (HIP). PassTunnel never runs a HIP script. The connection goes on without a
   report, and the gateway may limit what you can reach or end the session; PassTunnel shows a notice that
   access may be limited. Ask your IT team if that happens.
-- Client certificates.
+- Gateways that ask for the client certificate again during tunnel setup.
 - Pulse/Ivanti and other types (see the [roadmap](ROADMAP.md)).
 
 **On the network.** The gateway's routes and DNS are applied when the tunnel comes up and removed when it
@@ -575,8 +582,9 @@ the connection settings, appearance, code format and, for OpenVPN, the configura
 
 It never contains your password, your TOTP secret or your user name; a user name and password or
 proxy credentials embedded in the OpenVPN configuration are removed too. The recipient double-clicks
-it (or opens it from AirDrop) and adds their own. The embedded OpenVPN configuration can contain
-certificates and keys, so the file is written with `0600` permissions; share it the way you would
+it (or opens it from AirDrop) and adds their own. The share excludes client certificates and keys added
+in the profile editor. The embedded OpenVPN configuration can contain certificates and keys,
+so the file is written with `0600` permissions; share it the way you would
 share the `.ovpn` itself.
 
 ## FAQ
@@ -618,6 +626,9 @@ OpenVPN (OpenVPN 2.x client configurations: user/password, certificate-only and 
 setups), FortiGate SSL VPN (through openfortivpn) and Cisco AnyConnect (through openconnect, with a
 password and a one-time code; macOS 15.4 or later) and Palo Alto GlobalProtect (also through
 openconnect, with a password and a one-time code; macOS 15.4 or later).
+All four support client certificates from `.p12`, `.pfx` or PEM files. Smart cards, tokens and keys
+that cannot be exported from the macOS Keychain are unsupported. GlobalProtect gateways must not
+ask for the certificate again during tunnel setup.
 Pulse/Ivanti is on the [roadmap](ROADMAP.md). Other types can be added as new backends; see [Contributing](#contributing).
 </details>
 
@@ -632,7 +643,8 @@ deleted but not connected or edited. PassTunnel itself still runs on macOS 13, w
 <details>
 <summary><b>My Cisco AnyConnect server asks me to sign in in a browser, or reports a host scan.</b></summary>
 
-PassTunnel signs in with a user name, password and one-time code only. Sign-in through a web page
+PassTunnel can use a file-based client certificate alongside your user name, password and one-time code.
+Sign-in through a web page
 (SAML / single sign-on) is not supported, and neither is the server's host scan (Cisco Secure Desktop,
 HIP, TNCC): PassTunnel never downloads or runs it, stops the connection and shows **Host scan required**. Ask
 your IT team whether your account can sign in with a password and code, or whether another group on the
@@ -642,7 +654,8 @@ server skips the host scan (the profile's **Group**).
 <details>
 <summary><b>My GlobalProtect portal asks for a browser sign-in, or the connection says access may be limited.</b></summary>
 
-PassTunnel signs in with a user name, password and one-time code only. A portal or gateway that signs in
+PassTunnel can use a file-based client certificate alongside your user name, password and one-time code.
+A portal or gateway that signs in
 through a web page (SAML / single sign-on) is refused before anything is sent (**Single sign-on required**).
 When the gateway asks for a host information report (HIP), PassTunnel never sends one: the connection goes
 on, the gateway may limit what you can reach, and the window says so. Ask your IT team whether your account
@@ -664,7 +677,7 @@ import time are embedded automatically. The complete lists are in
 </details>
 
 <details>
-<summary><b>My .p12 certificate does not load ("unsupported", "RC2-40-CBC"). Why?</b></summary>
+<summary><b>My OpenVPN .p12 certificate does not load ("unsupported", "RC2-40-CBC"). Why?</b></summary>
 
 Older PKCS#12 files are encrypted with RC2, which OpenSSL 3 and 4 only read through their legacy
 provider. PassTunnel's OpenVPN loads no OpenSSL providers or modules (they would come from paths
@@ -819,6 +832,10 @@ VPN, Cisco AnyConnect ve Palo Alto GlobalProtect bağlantılarını tek tıkla a
 ile oturum açılır, tarayıcıyla (SAML) oturum açma desteklenmez; GlobalProtect sizin için nasıl çalıştığını [bildirirseniz](https://github.com/PassTunnel/passtunnel/issues/new?template=globalprotect_report.md) sevinirim). TOTP anahtarınız Anahtar Zinciri'nde (Keychain) durur; PassTunnel
 bağlanırken o anki tek kullanımlık kodu ve parolanızı sizin yerinize gönderir. Telefondan kod bakıp
 yazmanız gerekmez.
+
+Dört VPN türü de `.p12`, `.pfx` veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kartlar,
+token’lar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel
+kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleriyle bağlantı kurulamaz.
 
 **Windows:** henüz yok. Windows sürümü geliştiriliyor, yakında çıkacak.
 

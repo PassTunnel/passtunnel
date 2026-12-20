@@ -343,8 +343,12 @@
         <li><strong>A <code>.passtunnel</code> file from a colleague.</strong> See <a class="text-link" href="#share">Share profiles</a>.</li>
       </ul>
       <p>Then open the profile editor (<strong>Edit</strong> in the toolbar). In the first card, enter the <strong>User name</strong> (leave it empty to be asked each time) and the <strong>Password</strong>. Under <strong>Advanced → Sign-in</strong>, the password can also be asked each time, or not used (certificate-only OpenVPN). Secrets are written to the Keychain only when you press <strong>Save</strong> (<strong>Add Profile</strong> for a new profile).</p>
+      <h3>Client certificates</h3>
+      <p>All four VPN types support client certificates from .p12, .pfx or PEM files. For OpenVPN, include the certificate and private key in the configuration you import.</p>
+      <p>For FortiGate SSL VPN, Cisco AnyConnect and GlobalProtect, select <strong>Choose…</strong> under <strong>Client certificate</strong> in the profile editor. If the PEM file contains only the certificate, select the matching <strong>Private key</strong> file too. For a locked file, enter the passphrase and select <strong>Unlock</strong>. Save the profile. The certificate supplements your usual sign-in details.</p>
+      <p>You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported.</p>
       <h3>Limits of Cisco AnyConnect and GlobalProtect</h3>
-      <p>Both sign in with a user name, a password and, if the server asks for one, a one-time code. Neither supports sign-in through a web browser (SAML or single sign-on) or client certificates. Cisco AnyConnect also does not support host scan (Cisco Secure Desktop, HIP, TNCC) or RSA SecurID, and does not follow a server that sends you to another host after sign-in. For GlobalProtect, the host information report (HIP) is never sent: the connection goes on, and PassTunnel says access may be limited.</p>
+      <p>Both sign in with a user name, a password and, if the server asks for one, a one-time code. Neither supports sign-in through a web browser (SAML or single sign-on). Cisco AnyConnect also does not support host scan (Cisco Secure Desktop, HIP, TNCC) or RSA SecurID, and does not follow a server that sends you to another host after sign-in. For GlobalProtect, the host information report (HIP) is never sent: the connection goes on, and PassTunnel says access may be limited.</p>
       <p>If the server’s certificate is signed by an authority your Mac trusts, there is nothing more to do. Otherwise, <strong>Fetch Fingerprint</strong> in the editor reads the server’s key and asks whether to trust it. Compare the fingerprint with the one your IT team published first.</p>
     </section>
 
@@ -418,7 +422,7 @@
         <li>Touch ID (or your Mac password) is asked before connecting and before showing, copying or typing codes. Disconnecting never asks.</li>
         <li><strong>Settings → General → Security → Ask again after</strong> (1, 5 or 15 minutes) sets how long one confirmation unlocks a profile.</li>
         <li>Turning the switch off needs a successful Touch ID (or Mac password) confirmation when you press <strong>Save</strong>.</li>
-        <li>From the command line, <code>passtunnel set ID require_auth=connect</code> encrypts only the saved password, so connecting asks but live codes show without a prompt. If the profile has no saved password, the TOTP secret is encrypted instead and showing the code asks too.</li>
+        <li>From the command line, <code>passtunnel set ID require_auth=connect</code> encrypts the saved password and any client certificate and key added in the editor, so connecting asks but live codes show without a prompt. If the profile has no saved password, the TOTP secret is encrypted instead and showing the code asks too.</li>
       </ul>
     </section>
 
@@ -437,7 +441,7 @@
     <section id="share" aria-labelledby="share-title">
       <h2 id="share-title">Share profiles</h2>
       <p>To share a profile, choose <strong>⋯ → Share…</strong> (or run <code>passtunnel export work -o work.passtunnel</code>). The <code>.passtunnel</code> file holds the connection settings, appearance, code format and, for OpenVPN, the configuration file.</p>
-      <p>It never contains your password, your TOTP secret or your user name. A user name, password or proxy credentials embedded in the OpenVPN configuration are removed too. The embedded configuration can contain certificates and keys, so the file is written with <code>0600</code> permissions; share it the way you would share the <code>.ovpn</code> itself.</p>
+      <p>It never contains your password, your TOTP secret or your user name. A user name, password or proxy credentials embedded in the OpenVPN configuration are removed too. Client certificates and keys added in the editor are excluded. The embedded OpenVPN configuration can contain certificates and keys, so the file is written with <code>0600</code> permissions; share it the way you would share the <code>.ovpn</code> itself.</p>
       <p>To import one, double-click it, open it from AirDrop or drop it on the window (File → <strong>Import Shared Profile…</strong> also works). Then add your own user name, password and TOTP secret in the editor.</p>
     </section>
 

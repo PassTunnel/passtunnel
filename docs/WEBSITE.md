@@ -166,9 +166,10 @@ available only to screen readers.
    (which clients, its rules, the `npx skills add` install command), install, uninstall
    and where to get help (troubleshooting, `passtunnel diagnose`, issues, the security policy). Most
    answers link to the matching guide section (`class="text-link"`). The VPN types answer names the four types and
-   what Cisco AnyConnect does not do (browser/SAML sign-in, host scan, client certificates, RSA SecurID) and
-   needs (macOS 15.4), and the same for Palo Alto GlobalProtect (no single sign-on or client
-   certificates, the host information report is never sent so access may be limited; macOS 15.4).
+   what Cisco AnyConnect does not do (browser/SAML sign-in, host scan, RSA SecurID) and
+   needs (macOS 15.4), and the same for Palo Alto GlobalProtect (no single sign-on,
+   the host information report is never sent so access may be limited; macOS 15.4).
+   The FAQ covers file-based client certificates and the limits described below.
    The FAQ is mirrored word for word in the page's `FAQPage` structured data (see below).
 9. **Call to action**, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
    (the Turkish page, `hreflang="tr"`), and
@@ -243,6 +244,12 @@ their detailed tables. The comparison section of both home pages repeats six of 
 mark and condition there means the same as here, and it adds no claim of its own. **When a detailed
 table changes, update the corresponding marks and notes in “At a glance” and in the tables of both
 home pages in the same pull request, and keep the reading date the same on all three pages.**
+
+For client certificates, mark PassTunnel “Depends” in all three summary tables. OpenVPN,
+FortiGate SSL VPN, Cisco AnyConnect and GlobalProtect accept `.p12`, `.pfx` or PEM files only.
+Smart cards, tokens and private keys that cannot be exported from the macOS Keychain are
+unsupported. GlobalProtect gateways must not ask for the certificate again during tunnel setup.
+Keep that condition visible alongside the file requirement in the summaries and the GlobalProtect row.
 
 Use only facts from the vendors’ public documentation. State the reading date above the tables
 (16 December 2026 for this review). “Not documented” means the pages read did not mention the
