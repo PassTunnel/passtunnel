@@ -301,6 +301,10 @@ the hidden prompt. Press Return for none. With `--no-input` only an empty passph
    TLS alerts before falling back to password diagnostics. Only fixed reasons come from
    this check on unredacted output. A fatal socket alert alone identifies no specific cause.
    These failures and their tunnel equivalents use `signInUnusable` and stop automatic retry.
+   ocserv sends no alert: without a certificate it takes the form with the user name, then answers
+   “401 No certificate”, which counts as one required. A certificate of a CA it does not know ends
+   the connection before any form without a word, so that failure stays the general `connectFailed`,
+   with nothing sent.
 
 ## Model (`PassTunnelKit/Model.swift`)
 

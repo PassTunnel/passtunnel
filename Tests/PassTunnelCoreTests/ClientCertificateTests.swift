@@ -58,7 +58,7 @@ final class ClientCertificateTests: CoreTestCase {
             "Client certificate missing or incorrect (Certificate Validation Failure)",
             "SSL connection failure due to fatal alert: Certificate is bad",
             "SSL connection failure due to fatal alert: Certificate is required",
-            "SSL connection failure due to fatal alert: CA is unknown", alert
+            "SSL connection failure due to fatal alert: CA is unknown", "Got HTTP response: HTTP/1.1 401 No certificate", alert
         ] {
             let log = message + "\n"
             let errors = [
