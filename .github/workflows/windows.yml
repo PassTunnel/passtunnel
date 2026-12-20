@@ -49,6 +49,8 @@ jobs:
   probes:
     name: Probe Shared, Core and CLI
     runs-on: windows-2025
+    env:
+      PASSTUNNEL_WINDOWS_PROBES: "1"
     continue-on-error: true
     # Leave time for setup and artifact upload even if all three probes time out.
     timeout-minutes: 135

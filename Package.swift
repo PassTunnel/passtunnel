@@ -92,15 +92,14 @@ package.targets.append(
 #endif
 
 #if os(Windows)
-// Windows builds the portable targets and the shared/core/CLI layers used by the exploratory
-// probes. The macOS app, helper, and their tests are excluded because they depend on Apple-only
-// frameworks and resources such as Sparkle.
-let windowsTargets: Set = [
-    "PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelShared", "PassTunnelCore", "PassTunnelCLI",
-    "PassTunnelKitTests"
-]
+// swift test --filter still builds every target. Only the exploratory probes need the
+// layers that don't yet build on Windows.
+var windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
+if Context.environment["PASSTUNNEL_WINDOWS_PROBES"] == "1" {
+    windowsTargets.formUnion(["PassTunnelShared", "PassTunnelCore", "PassTunnelCLI"])
+}
 package.targets.removeAll { !windowsTargets.contains($0.name) }
-package.products.removeAll { !["PassTunnelKit", "PassTunnelShared", "PassTunnelCore"].contains($0.name) }
+package.products.removeAll { !windowsTargets.contains($0.name) }
 #endif
 
 // CI builds our own targets with warnings as errors (PASSTUNNEL_STRICT_WARNINGS=1, see
