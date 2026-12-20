@@ -33,6 +33,10 @@ jobs:
       - name: Install Swift 6.4.1
         run: ./scripts/install-swift-windows.ps1
 
+      - name: Select an MSVC toolset supported by Swift clang
+        shell: pwsh
+        run: ./scripts/select-msvc-toolset.ps1
+
       - name: Build PassTunnelVPNConfig
         run: swift build --target PassTunnelVPNConfig
 
@@ -54,6 +58,10 @@ jobs:
 
       - name: Install Swift 6.4.1
         run: ./scripts/install-swift-windows.ps1
+
+      - name: Select an MSVC toolset supported by Swift clang
+        shell: pwsh
+        run: ./scripts/select-msvc-toolset.ps1
 
       - name: Build PassTunnelShared
         continue-on-error: true

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WinSDK)
+import WinSDK
+#endif
 
 /// openfortivpn configuration rendered from typed fields. openfortivpn's format is one `key = value`
 /// per line with no quoting or escaping, so every value is validated to stay on its own line.

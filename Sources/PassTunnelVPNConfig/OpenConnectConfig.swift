@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WinSDK)
+import WinSDK
+#endif
 
 /// The openconnect protocols PassTunnel renders files for, by openconnect's names (`protocol`).
 public enum OpenConnectProtocol: String, Codable, CaseIterable, Equatable, Sendable {
