@@ -91,6 +91,18 @@ package.targets.append(
         dependencies: ["PassTunnelDaemon", "PassTunnelShared", "PassTunnelCore", "PassTunnelVPNConfig"]))
 #endif
 
+#if os(Windows)
+// Windows builds the portable targets and the shared/core/CLI layers used by the exploratory
+// probes. The macOS app, helper, and their tests are excluded because they depend on Apple-only
+// frameworks and resources such as Sparkle.
+let windowsTargets: Set = [
+    "PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelShared", "PassTunnelCore", "PassTunnelCLI",
+    "PassTunnelKitTests"
+]
+package.targets.removeAll { !windowsTargets.contains($0.name) }
+package.products.removeAll { !["PassTunnelKit", "PassTunnelShared", "PassTunnelCore"].contains($0.name) }
+#endif
+
 // CI builds our own targets with warnings as errors (PASSTUNNEL_STRICT_WARNINGS=1, see
 // .github/workflows/ci.yml). It is a per-target flag, not `swift build -Xswiftc -warnings-as-errors`,
 // which would also apply to swift-crypto on Linux, whose warnings are not ours to fix. Off by default:
