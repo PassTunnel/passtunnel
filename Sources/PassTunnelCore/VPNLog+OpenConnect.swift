@@ -70,19 +70,27 @@ extension VPNLog {
     /// Every request openconnect makes while signing in is logged before it is sent, as
     /// `POST https://<host>[:<port>]/<path>` (http.c 894). The first is the initial request
     /// (`<config-auth type="init">`), which carries no credentials; a form is only submitted, with the
-    /// password and the code, in a later one. So the credentials can have left this computer only when there
-    /// is a second (a redirect or a retried request counts too: on the safe side, the code is then treated as
-    /// spent). Counted wherever it stands, since a prompt for a text field (printed without a line break,
-    /// main.c 2706) can come first on the line. A server's own text can add such text after its first answer
-    /// but never remove any, so it can only make this say "sent". Count it over the whole output: a caller
-    /// that has only part of it must take the credentials as sent.
+    /// password and the code, in a later one. Count even after a prompt without a line break.
+    /// A caller that has only part of the output must take the credentials as sent.
     public static func openConnectPosts(_ text: String) -> Int {
         text.components(separatedBy: openConnectPost).count - 1
     }
 
     static let openConnectPost = "POST https://"
 
-    public static func openConnectCredentialsSent(_ text: String) -> Bool { openConnectPosts(text) >= 2 }
+    static let noClientCertificate = "Server requested SSL client certificate; none was configured"
+    static let repeatedClientCertificate = "Server requested SSL client certificate after one was provided"
+
+    /// auth.c 1403–1426 repeats the XML init after a certificate request. Only
+    /// discount an exact, marked repeat. A silent retry looks like a form submission.
+    public static func openConnectCredentialsSent(_ text: String) -> Bool {
+        let parts = text.components(separatedBy: openConnectPost)
+        guard parts.count == 3 else { return parts.count > 3 }
+        guard parts[1].hasSuffix("\n"), let first = parts[1].firstIndex(of: "\n"),
+            let second = parts[2].firstIndex(of: "\n"), parts[1][..<first] == parts[2][..<second]
+        else { return true }
+        return !openConnectLines(parts[1]).contains { $0 == noClientCertificate || $0 == repeatedClientCertificate }
+    }
 
     /// The lines up to the first TLS session with the server ("Connected to HTTPS on …", gnutls.c): only
     /// openconnect's own words, since nothing of the server's has been read yet. Certificate and network
@@ -219,15 +227,18 @@ extension VPNLog {
     /// 7. anything else: `connectFailed`.
     /// Steps 3–7 come before any form was submitted: nothing was sent.
     static func openConnectSignInError(
-        _ text: String, status: Int32, credentialsSent: Bool, authgroup: String, server: String
+        _ text: String, status: Int32, credentialsSent: Bool, authgroup: String, server: String, possibleCertificateRetry: Bool = false
     ) -> PTError {
         let tail = tail(text)
         if status > 128, let reason = toolLoadFailure(text) { return .toolUnsupported(reason: reason, log: tail) }
-        if let error = clientCertificateError(text) { return error }
+        if let error = openConnectTLSFailure(text) { return error }
         let lines = openConnectLines(text)
         if credentialsSent {
             // A name that could not be found after the sign-in went out (a server that sends it on): a name problem.
             if let host = openConnectLookupFailure(lines) { return .hostNotFoundAfterSignIn(server: server, host: host, log: tail) }
+            if possibleCertificateRetry {
+                return .signInUnusable("Sign-in failed during client certificate or password authentication.")
+            }
             return .authFailed(tail)
         }
         if openConnectAskedForHostScan(lines) { return .hostScanRequired(log: tail) }
@@ -250,18 +261,37 @@ extension VPNLog {
 }
 
 extension VPNLog {
+    static func openConnectTLSFailure(_ text: String, tunnel: Bool = false) -> PTError? {
+        if let error = clientCertificateError(text) {
+            if tunnel {
+                return .signInUnusable(
+                    "The gateway requested or refused a client certificate during tunnel setup. Only sign-in supports client certificates.")
+            }
+            return error
+        }
+        if text.contains("Failed to read from TLS/DTLS socket: A TLS fatal alert has been received.") {
+            return .signInUnusable("The peer sent a fatal TLS alert. The reason is unknown.")
+        }
+        return nil
+    }
+
     /// Only explicit client-authentication messages. A local failure to verify the server
     /// certificate or a generic handshake failure must retain its original diagnosis.
     static func clientCertificateError(_ text: String) -> PTError? {
         let lower = text.lowercased()
+        if text.contains(repeatedClientCertificate) || lower.contains("client certificate missing or incorrect") {
+            return .signInUnusable("The server did not accept client authentication. Check the certificate and its issuer.")
+        }
         if [
+            noClientCertificate.lowercased(), "fatal alert: certificate is required",
             "client certificate required", "client certificate is required", "requires a client certificate",
             "alert certificate required", "alert 'certificate is required'", "no client certificate provided"
         ]
         .contains(where: lower.contains) {
-            return .signInUnusable("The server requires a client certificate. Import one for this profile.")
+            return .signInUnusable("The server requested a client certificate. Check the certificate configured for this profile.")
         }
         if [
+            "fatal alert: certificate is bad", "fatal alert: ca is unknown",
             "client certificate rejected", "client certificate authentication failed", "invalid client certificate",
             "alert bad certificate", "alert certificate expired", "alert certificate revoked", "alert unknown ca",
             "alert 'certificate is bad'", "alert 'certificate has expired'", "alert 'certificate has been revoked'"

@@ -12,6 +12,7 @@ error codes and the MCP tools. Background and the decisions behind this spec: is
 |---|---|
 | First release | `passtunnel` (the CLI and the stdio MCP server) and `passtunneld` (the root daemon). No GUI |
 | Later | A desktop app with tray, notifications and live codes, built from the macOS app's design for macOS, Windows and Linux; a password prompt for protected profiles |
+| Client certificates | Install the distribution’s `openssl` package for `/usr/bin/openssl`. The CLI runs it as the user during import and before connecting with an identity. On OpenSSL 3 and later, old RC2 bundles need the legacy provider for import. |
 | VPN types | OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect, with the distribution's `openvpn` (2.6 or later), `openfortivpn` (1.21 or later) and `openconnect` (9.01 or later, not Ubuntu 22.04's 8.20; GlobalProtect 9.11 or later, not Debian 12's or EPEL 9's 9.01) |
 | Targets | systemd distributions on x86_64 and aarch64. Tested: Ubuntu 24.04 and 26.04, Debian 13, the current two Fedora releases. Best effort: Ubuntu 22.04, Debian 12, RHEL 9 and 10 |
 | Language | Swift (6.4 toolchain, language mode 5), the same packages as the Mac; English only at first |
@@ -583,7 +584,7 @@ and fakes for the system tools; the Mac's tests a Keychain service of their own)
     there when the repository moves to another Swift version. Glama builds the head of the default
     branch (`dev`) unless a commit is pinned; a release there is cut by hand with PassTunnel's
     version as its label ("Auto-Release" is off), after the GitHub release of that version.
-- **Phase 3:** `.deb` and `.rpm` built with nfpm, holding the binaries, `passtunnel.service` and
+- **Phase 3:** `.deb` and `.rpm` built with nfpm, depending on `openssl`, holding the binaries, `passtunnel.service` and
   `passtunnel.socket`, the polkit policy and the `passtunnel` group; a signed apt and dnf repository
   on GitHub Pages; updates through the package manager (the daemon is restarted only when no session
   is active). Release assets get the same checksums and provenance attestations as the Mac's, plus an

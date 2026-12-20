@@ -145,7 +145,8 @@ final class OutputCopierTests: DaemonTestCase {
     func bytes(_ s: String) -> [UInt8] { Array(s.utf8) }
 
     func testMaskBeforeLoggingAcrossPipeReads() throws {
-        let result = try copy([bytes("hidden"), bytes("value\n" + fortiOutput + "\n")], secrets: ["hiddenvalue"])
+        let result = try copy([bytes("hidden"), bytes("value\n" + fortiOutput + "\n")], secrets: ["hiddenvalue", "tunnel", "Run"])
+        XCTAssertTrue(VPNLog.fortiIsUp(String(decoding: result.log, as: UTF8.self)))
         XCTAssertFalse(String(decoding: result.log, as: UTF8.self).contains("hiddenvalue"))
         XCTAssertTrue(result.lines.contains(where: { FortiOutput.addresses($0) != nil }))
     }

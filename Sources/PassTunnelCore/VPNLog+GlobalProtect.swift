@@ -366,7 +366,7 @@ extension VPNLog {
     ) -> PTError {
         let tail = tail(text)
         if status > 128, let reason = toolLoadFailure(text) { return .toolUnsupported(reason: reason, log: tail) }
-        if let error = clientCertificateError(text) { return error }
+        if let error = openConnectTLSFailure(text) { return error }
         let lines = openConnectLines(text)
         if lines.contains(where: { globalProtectSAMLLines.contains(String($0)) }) { return .ssoRequired(log: tail) }
         if credentialsSent {

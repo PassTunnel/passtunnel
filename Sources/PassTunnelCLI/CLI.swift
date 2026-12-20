@@ -56,6 +56,30 @@ public enum PassTunnelCLI {
         #if os(Linux)
         SecretStores.interaction = secretStoreInteraction(invocation)
         #endif
+        // Import can block the main thread. Dispatch cleanup outside the signal handler
+        // and the main queue. Connect installs its own Ctrl-C handler to stop the session.
+        let signals: [Int32]
+        switch invocation.command {
+        case .connect, .toggle: signals = [SIGTERM, SIGHUP]
+        case .certificate, .mcp: signals = [SIGINT, SIGTERM, SIGHUP]
+        default: signals = []
+        }
+        let sources = signals.map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler {
+                PrivateToolFiles.shared.shutdown()
+                _exit(128 + number)
+            }
+            source.resume()
+            return source
+        }
+        defer {
+            if !signals.isEmpty { PrivateToolFiles.shared.shutdown() }
+            for source in sources { source.cancel() }
+            for number in signals { signal(number, SIG_DFL) }
+        }
+        PrivateToolFiles.sweep()
         return runOnMainRunLoop { await CLIRunner(options: invocation.options).run(invocation.command) }
     }
 

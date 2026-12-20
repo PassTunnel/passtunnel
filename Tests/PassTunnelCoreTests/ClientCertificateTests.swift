@@ -16,10 +16,89 @@ final class ClientCertificateTests: CoreTestCase {
             .certificate(id: "test", file: nil, key: nil))
         XCTAssertThrowsError(try CLICommand.parse(["secret", "test", "certificate", "bundle", "--passphrase", "value"]))
         XCTAssertThrowsError(try CLICommand.parse(["secret", "test", "identity"]))
+        XCTAssertThrowsError(try CLICommand.parse(["secret", "test", "password", "--remove"]))
+        XCTAssertThrowsError(try CLICommand.parse(["secret", "test", "totp", "--key", "file"]))
+        XCTAssertThrowsError(try CLICommand.parse(["secret", "test", "certificate", "--remove", "--key", "file"]))
         XCTAssertNotNil(VPNLog.clientCertificateError("Valid client certificate is required"))
         XCTAssertNotNil(VPNLog.clientCertificateError("TLS alert bad certificate"))
         XCTAssertNil(VPNLog.clientCertificateError("Gateway certificate validation failed"))
         XCTAssertFalse(ConnectionManager.isRetryable(ClientIdentity.Failure.expired))
+    }
+
+    func testInterruptedFilesAndSweep() throws {
+        let files = PrivateToolFiles()
+        defer { files.shutdown() }
+        let fm = FileManager.default
+        for purpose in PrivateToolFiles.Purpose.allCases {
+            let path = try files.create(purpose, in: home.path)
+            for file in purpose.files { try files.write(Data([1]), in: path, file: file) }
+            let stale = home.appendingPathComponent(purpose.prefix + "123ABC")
+            try fm.createDirectory(at: stale, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            for file in purpose.files { try Data([2]).write(to: stale.appendingPathComponent(file)) }
+            let other = home.appendingPathComponent("other-" + purpose.rawValue)
+            try fm.createDirectory(at: other, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let keep = other.appendingPathComponent(purpose.files[0])
+            try Data([3]).write(to: keep)
+            try fm.createSymbolicLink(at: home.appendingPathComponent(purpose.prefix + "ZZZZZZ"), withDestinationURL: other)
+            PrivateToolFiles.sweep(in: home.path, purpose: purpose)
+            XCTAssertFalse(fm.fileExists(atPath: stale.path))
+            XCTAssertTrue(fm.fileExists(atPath: keep.path))
+            XCTAssertTrue(fm.fileExists(atPath: path + "/" + purpose.files[0]))
+        }
+        files.shutdown()
+        XCTAssertThrowsError(try files.create(.import, in: home.path))
+        XCTAssertFalse(try fm.contentsOfDirectory(atPath: home.path).contains { $0.hasPrefix("passtunnel-") && !$0.hasSuffix("ZZZZZZ") })
+    }
+
+    @MainActor func testOpenConnectFailuresDoNotRetry() async throws {
+        let alert = "Failed to read from TLS/DTLS socket: A TLS fatal alert has been received."
+        for message in [
+            "Server requested SSL client certificate; none was configured",
+            "Server requested SSL client certificate after one was provided",
+            "Client certificate missing or incorrect (Certificate Validation Failure)",
+            "SSL connection failure due to fatal alert: Certificate is bad",
+            "SSL connection failure due to fatal alert: Certificate is required",
+            "SSL connection failure due to fatal alert: CA is unknown", alert
+        ] {
+            let log = message + "\n"
+            let errors = [
+                VPNLog.openConnectSignInError(log, status: 1, credentialsSent: true, authgroup: "", server: ""),
+                VPNLog.globalProtectSignInError(log, status: 1, credentialsSent: false, gateway: "", host: "", port: 443, server: ""),
+                try XCTUnwrap(VPNLog.openConnectTLSFailure(log, tunnel: true))
+            ]
+            for error in errors {
+                guard case .signInUnusable(let reason) = error else { return XCTFail(message) }
+                XCTAssertFalse(ConnectionManager.isRetryable(error))
+                XCTAssertFalse(reason.lowercased().contains("import one"))
+                XCTAssertEqual(reason.lowercased().contains("certificate"), message != alert)
+            }
+        }
+    }
+
+    func testCertificateRequestRepeatsInit() {
+        let post = "POST https://192.0.2.1/\n"
+        for request in [VPNLog.noClientCertificate, VPNLog.repeatedClientCertificate] {
+            let repeatInit = post + request + "\n" + post
+            XCTAssertFalse(VPNLog.openConnectCredentialsSent(repeatInit))
+            XCTAssertTrue(VPNLog.openConnectCredentialsSent(repeatInit + post))
+            XCTAssertTrue(VPNLog.openConnectCredentialsSent(post + post + request + "\n"))
+            XCTAssertTrue(VPNLog.openConnectCredentialsSent(post + "prompt: " + request + "\n" + post))
+        }
+        XCTAssertTrue(VPNLog.openConnectCredentialsSent(post + post))
+        guard
+            case .signInUnusable = VPNLog.openConnectSignInError(
+                post + post, status: 1, credentialsSent: true, authgroup: "", server: "", possibleCertificateRetry: true)
+        else { return XCTFail("A silent retry cannot establish a password rejection") }
+    }
+
+    func testFortiStatusSurvivesMasking() {
+        let up = "INFO:   Tunnel is up and running."
+        for password in ["Run", "tunnel"] {
+            let copier = MaskingCopier(readFD: -1, logFD: -1, secrets: [password], forti: true)
+            XCTAssertTrue(VPNLog.fortiIsUp(copier.masked(Array(up.utf8))))
+            XCTAssertFalse(copier.masked(Array((up + " " + password).utf8)).lowercased().contains(password.lowercased()))
+            XCTAssertFalse(VPNLog.fortiIsUp(OutputMask.apply(up, secrets: [password])))
+        }
     }
 
     func testChecksRequireBothExactPaths() throws {
@@ -47,7 +126,7 @@ final class ClientCertificateTests: CoreTestCase {
     }
 
     /// Make a fresh identity locally. The generated key never enters the test log.
-    private func generate() throws -> ClientIdentity {
+    private func generate(checkFormats: Bool = false) throws -> ClientIdentity {
         guard geteuid() != 0, FileManager.default.isExecutableFile(atPath: "/usr/bin/openssl") else {
             throw XCTSkip("Needs a regular user and the system certificate tool")
         }
@@ -71,6 +150,30 @@ final class ClientCertificateTests: CoreTestCase {
         }
         let identity = try ClientCertificate.load(bundle, passphrase: password)
         XCTAssertEqual(try ClientCertificate.load(cert, keyFile: key, passphrase: ""), identity)
+        if checkFormats {
+            let export = ["pkcs12", "-export", "-in", cert.path, "-inkey", key.path, "-passout", "stdin", "-out", bundle.path]
+            try run(export + ["-name", "Müşteri"])
+            XCTAssertEqual(try ClientCertificate.load(bundle, passphrase: password), identity)
+            #if os(Linux)
+            let version = try SystemToolRunner().run("/usr/bin/openssl", ["version"], environment: [:], input: Data(), timeout: 5)
+            if let major = Int(String(decoding: version.output, as: UTF8.self).split(separator: " ").dropFirst().first?.prefix(1) ?? ""),
+                major >= 3
+            {
+                try run(export + ["-legacy", "-certpbe", "PBE-SHA1-RC2-40"])
+                XCTAssertEqual(try ClientCertificate.load(bundle, passphrase: password), identity)
+            }
+            #endif
+            let other = home.appendingPathComponent("other.pem")
+            try run([
+                "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "2", "-subj", "/CN=other",
+                "-keyout", home.appendingPathComponent("other.key").path, "-out", other.path
+            ])
+            let ca = try String(contentsOf: other, encoding: .utf8)
+            let chain = try write(ca + identity.certificates, name: "chain.pem")
+            let reordered = try ClientCertificate.load(chain, keyFile: key, passphrase: "")
+            XCTAssertTrue(reordered.certificates == identity.certificates + ca)
+            XCTAssertTrue(reordered.key == identity.key)
+        }
         let combined = try write(identity.certificates + identity.key, name: "combined.pem")
         XCTAssertEqual(try ClientCertificate.load(combined, passphrase: ""), identity)
         try run(["pkcs8", "-topk8", "-in", key.path, "-passout", "stdin", "-out", combined.path])
@@ -83,7 +186,7 @@ final class ClientCertificateTests: CoreTestCase {
     }
 
     @MainActor func testImportStorageAndRemoval() async throws {
-        let identity = try generate()
+        let identity = try generate(checkFormats: true)
         let vault = SecretVault()
         for type in [VPNType.forti, .anyconnect, .globalprotect] {
             let id = try store.create(name: type.rawValue, type: type).id

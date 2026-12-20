@@ -540,6 +540,8 @@ public final class ConnectionManager: ObservableObject {
     /// Killed at its deadline, then its standard error read to the end, so a sign-in stopped there makes no progress
     /// afterwards and the whole of what it did is known (`SystemToolRunner.TimeoutStop.kill`).
     var toolRunner: ToolRunning = SystemToolRunner(timeoutStop: .kill)
+    /// Resolves one revision on a worker. The system certificate tool can block for seconds.
+    var resolveIdentity: @Sendable (UUID, String?) throws -> ClientIdentity = { try ClientCertificate.resolve($0, stored: $1) }
     /// The openconnect the sign-in runs: the app bundle's (`AnyConnectSignIn.bundledTool`); nil outside one and
     /// on Linux, where `locateOpenConnect` finds the distribution's.
     var openConnectPath: String? = AnyConnectSignIn.bundledTool()
@@ -655,6 +657,7 @@ public final class ConnectionManager: ObservableObject {
     public func start() {
         guard !isRunning else { return }
         isRunning = true
+        DispatchQueue.global(qos: .utility).async { PrivateToolFiles.sweep() }
         network.start { [weak self] in self?.networkChanged($0) }
         loops.append(
             Task { [weak self] in
@@ -1112,7 +1115,8 @@ public final class ConnectionManager: ObservableObject {
             if p.type == .openvpn && destination.configSHA256 == nil { throw PTError.missingConfig(id) }
             let stored = try await storedSecrets(p, destination: destination, interactive: interactive)
             try checkToken(id, token)
-            let creds = try resolveCredentials(p, given: given, stored: stored)
+            let creds = try await resolveCredentials(p, given: given, stored: stored)
+            try checkToken(id, token)
             // A helper left running from another app version would misplace or reject the session.
             try await helper.ensureCompatible()
             // The last session's log, before the start makes it anew: what a retry of the helper added after it ended.
@@ -1391,6 +1395,9 @@ public final class ConnectionManager: ObservableObject {
         switch outcome {
         case .failure(let failure):
             progress.credentialsSent = failure.credentialsSent
+            // A server can echo a certificate request in a form. Never release
+            // a code solely on the strength of that marker.
+            if failure.ambiguousRepeat { progress.usedCode = nil }
             if !failure.log.isEmpty { writeSignInLog(id, failure.log) }
             progress.toolRan = !failure.log.isEmpty
             if actionToken[id] != token { throw PTError.connectCancelled }
@@ -1811,7 +1818,7 @@ public final class ConnectionManager: ObservableObject {
     }
 
     /// `stored`: the Keychain secrets `p` uses, already decrypted (`storedSecrets`).
-    func resolveCredentials(_ p: Profile, given: [CredentialField: String], stored: [SecretKind: String]) throws -> Credentials {
+    func resolveCredentials(_ p: Profile, given: [CredentialField: String], stored: [SecretKind: String]) async throws -> Credentials {
         let id = p.id
         switch p.type {
         case .code: throw PTError.codeOnlyProfile(id)
@@ -1842,7 +1849,9 @@ public final class ConnectionManager: ObservableObject {
         var c = Credentials()
         if let revision = p.clientIdentity {
             guard p.type == .forti || p.type.usesOpenConnect else { throw PTError.invalidField("client_identity") }
-            c.identity = try ClientCertificate.resolve(revision, stored: stored[.identity])
+            let value = stored[.identity]
+            let resolve = resolveIdentity
+            c.identity = try await Task.detached { try resolve(revision, value) }.value
         }
         if p.type == .openvpn && p.passwordMode == .none { return c }
 
@@ -2601,7 +2610,10 @@ public final class ConnectionManager: ObservableObject {
             if clock.now().timeIntervalSince(started) >= timeout {
                 if owned { await stopQuietly(id) }
                 // Cisco AnyConnect, Palo Alto GlobalProtect: the sign-in reached the server already.
-                if p.type.usesOpenConnect { throw PTError.connectTimeout(Int(timeout)) }
+                if p.type.usesOpenConnect {
+                    if let error = VPNLog.openConnectTLSFailure(VPNLog.read(logURL), tunnel: true) { throw error }
+                    throw PTError.connectTimeout(Int(timeout))
+                }
                 throw unreached(p, log: VPNLog.read(logURL), timeout: timeout) ?? PTError.connectTimeout(Int(timeout))
             }
             notifyConnecting?()
@@ -2615,10 +2627,7 @@ public final class ConnectionManager: ObservableObject {
     /// with the log's tail (the server ended the session, the cookie was refused, the helper stopped a set-up
     /// that failed or took too long).
     private func anyConnectEnded(_ log: String) -> PTError {
-        if VPNLog.clientCertificateError(log) != nil {
-            return .signInUnusable(
-                "The gateway requested or refused a client certificate during tunnel setup. Only sign-in supports client certificates.")
-        }
+        if let error = VPNLog.openConnectTLSFailure(log, tunnel: true) { return error }
         if let reason = VPNLog.toolLoadFailure(log) { return .toolUnsupported(reason: reason, log: VPNLog.tail(log)) }
         return .connectFailed(VPNLog.tail(log))
     }

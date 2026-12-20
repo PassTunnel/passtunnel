@@ -250,7 +250,8 @@ final class Supervisor {
             if let output, let secrets = plan.maskedSecrets {
                 let logFD = fcntl(plan.logFD, F_DUPFD_CLOEXEC, 0)
                 if logFD >= 0 {
-                    MaskingCopier(readFD: output.read, logFD: logFD, secrets: secrets).start(name: "output \(plan.profileID)")
+                    let copier = MaskingCopier(readFD: output.read, logFD: logFD, secrets: secrets, forti: plan.tool == .openfortivpn)
+                    copier.start(name: "output \(plan.profileID)")
                 } else {
                     close(output.read)  // the tool's output is lost, never the tool (it ignores SIGPIPE)
                 }

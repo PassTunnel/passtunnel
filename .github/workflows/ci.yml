@@ -245,7 +245,9 @@ jobs:
       # PassTunnelKitTests and the Core tests that build on Linux (the Apple-only ones are left out
       # with #if); their secrets are kept in memory.
       - name: Test
-        run: scripts/swift-retry.sh swift test
+        run: |
+          scripts/apt-install.sh openssl
+          scripts/swift-retry.sh swift test
 
       # The `passtunnel` binary against an empty temporary support directory: the version, an empty
       # list, and an MCP session over stdin (the replies are checked with jq).

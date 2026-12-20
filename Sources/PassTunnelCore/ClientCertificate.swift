@@ -32,6 +32,15 @@ public enum ClientCertificate {
                 "/usr/bin/openssl", args, environment: ["LC_ALL": "C", "OPENSSL_CONF": "/dev/null"], input: input, timeout: 10)
         else { throw Failure.unavailable }
         defer { run.wipe() }
+        #if os(Linux)
+        // OpenSSL 3 moved RC2 to the legacy provider. Retry only an unsupported
+        // algorithm, never a MAC failure, and never expose the diagnostic.
+        if run.status != 0, args.first == "pkcs12", !args.contains("-legacy"),
+            run.errorOutput.range(of: Data(":unsupported:".utf8)) != nil
+        {
+            return try convert(args + ["-legacy"], input: input, failure: .unavailable)
+        }
+        #endif
         guard run.status == 0, run.output.count < SystemToolRunner.maxOutput else { throw failure }
         return run.output
     }
@@ -44,31 +53,27 @@ public enum ClientCertificate {
         defer { input.wipe() }
         var password = Data((passphrase + "\n").utf8)
         defer { password.wipe() }
-        var template = Array("/tmp/passtunnel-import-XXXXXX".utf8CString)
-        guard let made = mkdtemp(&template) else { throw Failure.unavailable }
-        let dir = String(cString: made)
+        guard let dir = try? PrivateToolFiles.shared.create(.import, in: "/tmp") else { throw Failure.unavailable }
+        defer { PrivateToolFiles.shared.remove(dir) }
         let source = dir + "/input"
-        defer {
-            unlink(source)
-            rmdir(dir)
-        }
 
         // Pass only the private copy's generated path. The passphrase travels on stdin.
         let bundle = input.first == 0x30
         if bundle {
             guard keyFile == nil else { throw Failure.malformed }
-            try AnyConnectSignIn.writeNewFile(source, input)
+            try PrivateToolFiles.shared.write(input, in: dir, file: "input")
             let args = ["pkcs12", "-nodes", "-in", source, "-passin", "stdin"]
             input = try convert(args, input: password, failure: .passphrase)
         } else if let keyFile {
             input.append(10)
             input.append(try read(keyFile))
         }
-        guard let pem = String(data: input, encoding: .utf8) else { throw Failure.malformed }
+        // Bag metadata may contain arbitrary bytes. Only ASCII PEM blocks are retained.
+        let pem = String(decoding: input, as: UTF8.self)
         let lines = pem.components(separatedBy: .newlines)
         let keys = lines.filter { $0.hasPrefix("-----BEGIN ") && $0.hasSuffix("PRIVATE KEY-----") }
         guard keys.count == 1 else { throw Failure.malformed }
-        var certificates = ""
+        var certificates: [String] = []
         var block: String?
         for line in lines {
             if line == "-----BEGIN CERTIFICATE-----" {
@@ -77,8 +82,9 @@ public enum ClientCertificate {
             } else if block != nil && !line.isEmpty {
                 block?.append(line + "\n")
                 if line == "-----END CERTIFICATE-----", let cert = block {
+                    guard certificates.count < 8 else { throw Failure.malformed }
                     let canonical = try convert(["x509", "-outform", "PEM"], input: Data(cert.utf8))
-                    certificates += String(decoding: canonical, as: UTF8.self)
+                    certificates.append(String(decoding: canonical, as: UTF8.self))
                     block = nil
                 }
             }
@@ -88,19 +94,32 @@ public enum ClientCertificate {
         if bundle {
             key = try convert(["pkcs8", "-topk8", "-nocrypt", "-passin", "pass:"], input: input)
         } else {
-            try AnyConnectSignIn.writeNewFile(source, input)
+            try PrivateToolFiles.shared.write(input, in: dir, file: "input")
             key = try convert(["pkcs8", "-topk8", "-nocrypt", "-in", source, "-passin", "stdin"], input: password, failure: .passphrase)
         }
-        let identity = try ClientIdentity(certificates: certificates, key: String(decoding: key, as: UTF8.self))
-        try check(identity)
-        return identity
+        let pub = try publicKey(key)
+        guard let index = try certificates.firstIndex(where: { try matches(Data($0.utf8), pub) }) else { throw Failure.mismatch }
+        let leaf = certificates.remove(at: index)
+        try checkExpiry(Data(leaf.utf8))
+        return try ClientIdentity(certificates: leaf + certificates.joined(), key: String(decoding: key, as: UTF8.self))
     }
 
     static func check(_ identity: ClientIdentity) throws {
         let chain = Data(identity.certificates.utf8)
+        guard try matches(chain, publicKey(Data(identity.key.utf8))) else { throw Failure.mismatch }
+        try checkExpiry(chain)
+    }
+
+    private static func publicKey(_ key: Data) throws -> Data {
+        try convert(["pkey", "-pubout", "-passin", "pass:"], input: key)
+    }
+
+    private static func matches(_ chain: Data, _ pub: Data) throws -> Bool {
         let leaf = try convert(["x509", "-noout", "-pubkey"], input: chain)
-        let pub = try convert(["pkey", "-pubout", "-passin", "pass:"], input: Data(identity.key.utf8))
-        guard !leaf.isEmpty, leaf == pub else { throw Failure.mismatch }
+        return !leaf.isEmpty && leaf == pub
+    }
+
+    private static func checkExpiry(_ chain: Data) throws {
         _ = try convert(["x509", "-noout", "-checkend", "0"], input: chain, failure: .expired)
     }
 

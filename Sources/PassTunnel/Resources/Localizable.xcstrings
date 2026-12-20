@@ -1,6 +1,150 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Client certificate saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client certificate saved."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası kaydedildi."
+          }
+        }
+      }
+    },
+    "Client certificate removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client certificate removed."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası kaldırıldı."
+          }
+        }
+      }
+    },
+    "Certificate passphrase (empty for none): " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate passphrase (empty for none): "
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifika parolası (yoksa boş bırakın): "
+          }
+        }
+      }
+    },
+    "Only certificate accepts --key or --remove." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only certificate accepts --key or --remove."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--key ve --remove yalnızca certificate ile kullanılabilir."
+          }
+        }
+      }
+    },
+    "Cannot combine --key and --remove." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot combine --key and --remove."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--key ve --remove birlikte kullanılamaz."
+          }
+        }
+      }
+    },
+    "Import PKCS #12 or PEM. Enter the passphrase at the prompt or on standard input. Leave it empty for an unlocked key." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import PKCS #12 or PEM. Enter the passphrase at the prompt or on standard input. Leave it empty for an unlocked key."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PKCS #12 veya PEM içe aktarın. Parolayı istendiğinde veya standart girdiden girin. Şifresiz anahtar için boş bırakın."
+          }
+        }
+      }
+    },
+    "The saved client certificate cannot be decrypted. Import it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The saved client certificate cannot be decrypted. Import it again."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıtlı istemci sertifikasının şifresi çözülemiyor. Sertifikayı yeniden içe aktarın."
+          }
+        }
+      }
+    },
+    "Import the client certificate again and replace any other protected credentials." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import the client certificate again and replace any other protected credentials."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasını yeniden içe aktarın ve korunan diğer kimlik bilgilerini değiştirin."
+          }
+        }
+      }
+    },
+    "Unknown secret “%@” (use password, totp or certificate)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown secret “%@” (use password, totp or certificate)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilinmeyen gizli bilgi “%@” (password, totp veya certificate kullanın)."
+          }
+        }
+      }
+    },
     "%@ +%lld more" : {
       "localizations" : {
         "tr" : {

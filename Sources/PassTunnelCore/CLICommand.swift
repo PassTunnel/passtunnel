@@ -344,17 +344,18 @@ public enum CLICommand: Equatable {
             return .remove(id: id, yes: yes, json: json)
         case "secret":
             let json = a.flag("--json")
+            let remove = a.flag("--remove")
+            let key = try a.option("--key")
             let id = try a.positional(String(localized: "profile"))
             let kindText = try a.positional("password|totp|certificate")
             if kindText == "certificate" {
-                let remove = a.flag("--remove")
-                let key = try a.option("--key")
                 let file = remove ? nil : try a.positional("file")
                 try a.finish()
-                guard !remove || key == nil else { throw CLIUsageError("Cannot combine --key and --remove.", command: name) }
+                guard !remove || key == nil else { throw CLIUsageError(String(localized: "Cannot combine --key and --remove."), command: name) }
                 return .certificate(id: id, file: file, key: key, json: json)
             }
             try a.finish()
+            guard !remove, key == nil else { throw CLIUsageError(String(localized: "Only certificate accepts --key or --remove."), command: name) }
             guard let kind = SecretKind(rawValue: kindText.lowercased()), kind != .identity else {
                 throw CLIUsageError(String(localized: "Unknown secret “\(kindText)” (use password, totp or certificate)."), command: name)
             }

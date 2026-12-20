@@ -159,6 +159,7 @@ struct AnyConnectSignIn: @unchecked Sendable {
         var error: Error
         var log: String
         var credentialsSent: Bool
+        var ambiguousRepeat = false
     }
 
     /// Runs the sign-in for `config` with `answers` on standard input (overwritten by the caller), and checks
@@ -198,6 +199,9 @@ struct AnyConnectSignIn: @unchecked Sendable {
             return failed(PTError.connectCancelled)
         } catch let timedOut as ToolTimeout {
             let log = Self.log(Self.redacted(timedOut.errorOutput, secrets: sensitive))
+            if let error = VPNLog.openConnectTLSFailure(String(decoding: timedOut.errorOutput, as: UTF8.self)) {
+                return failed(error, log: log, sent: true)
+            }
             // At the last known address only: all of standard error, read to its end after the kill, shows nothing
             // sent and no TLS session, so nothing answered there; the code goes back.
             if Self.unanswered(timedOut, atKnownAddress: config.resolveAddress != nil, sent: VPNLog.openConnectCredentialsSent) {
@@ -212,7 +216,8 @@ struct AnyConnectSignIn: @unchecked Sendable {
 
         // Over the whole of standard error as it came, before redaction and the log's limit; output beyond what
         // was kept is evidence missing, so the code counts as sent.
-        let sent = output.errorOutputCut || VPNLog.openConnectCredentialsSent(String(decoding: output.errorOutput, as: UTF8.self))
+        let stderr = String(decoding: output.errorOutput, as: UTF8.self)
+        let sent = output.errorOutputCut || VPNLog.openConnectCredentialsSent(stderr)
         var stdout = [UInt8](output.output)
         defer { stdout.wipe() }
         // Whatever COOKIE holds, read apart from the parser, so a cookie it refuses is masked too when the server
@@ -220,9 +225,15 @@ struct AnyConnectSignIn: @unchecked Sendable {
         let secrets = sensitive + Self.printedCookieSecrets(stdout)
         guard output.status == 0 else {
             let text = Self.redacted(output.errorOutput, secrets: secrets)
-            let error = VPNLog.openConnectSignInError(
-                text, status: output.status, credentialsSent: sent, authgroup: config.authgroup, server: server)
-            return failed(error, log: Self.log(text), sent: sent)
+            let error =
+                VPNLog.openConnectTLSFailure(stderr)
+                ?? VPNLog.openConnectSignInError(
+                    text, status: output.status, credentialsSent: sent, authgroup: config.authgroup, server: server,
+                    possibleCertificateRetry: identity != nil && VPNLog.openConnectPosts(stderr) == 2)
+            return .failure(
+                Failure(
+                    error: error, log: Self.log(text), credentialsSent: sent,
+                    ambiguousRepeat: !sent && VPNLog.openConnectPosts(stderr) == 2))
         }
         // A cookie was handed out: the credentials reached the server whatever happens next.
         let result: OpenConnectAuthResult
@@ -364,19 +375,19 @@ struct SignInFiles {
         _ config: OpenConnectAuthConfig, temporaryDirectory: String, caFile: String,
         noExternalAuth: Bool, disableIPv6: Bool, identity: ClientIdentity?
     ) throws {
-        let base = temporaryDirectory.hasSuffix("/") ? temporaryDirectory : temporaryDirectory + "/"
-        var template = Array((base + "passtunnel-signin-XXXXXX").utf8CString)
-        guard let made = mkdtemp(&template) else { throw PTError.fileError(temporaryDirectory) }
-        directory = String(cString: made)
+        guard let path = try? PrivateToolFiles.shared.create(.signin, in: temporaryDirectory) else {
+            throw PTError.fileError(temporaryDirectory)
+        }
+        directory = path
         do {
             let text = try config.render(
                 caFile: caFile, noExternalAuth: noExternalAuth, disableIPv6: disableIPv6,
                 identityDirectory: identity == nil ? nil : directory)
             if let identity {
-                try AnyConnectSignIn.writeNewFile(directory + ClientIdentity.certificateFile, Data(identity.certificates.utf8))
-                try AnyConnectSignIn.writeNewFile(directory + ClientIdentity.keyFile, Data(identity.key.utf8))
+                try PrivateToolFiles.shared.write(Data(identity.certificates.utf8), in: directory, file: "client.pem")
+                try PrivateToolFiles.shared.write(Data(identity.key.utf8), in: directory, file: "client.key")
             }
-            try AnyConnectSignIn.writeNewFile(configPath, Data(text.utf8))
+            try PrivateToolFiles.shared.write(Data(text.utf8), in: directory, file: "openconnect.conf")
         } catch {
             remove()
             throw error
@@ -384,9 +395,6 @@ struct SignInFiles {
     }
 
     func remove() {
-        unlink(directory + ClientIdentity.keyFile)
-        unlink(directory + ClientIdentity.certificateFile)
-        unlink(configPath)
-        rmdir(directory)
+        PrivateToolFiles.shared.remove(directory)
     }
 }

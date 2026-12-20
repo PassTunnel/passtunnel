@@ -273,7 +273,8 @@ final class Supervisor {
                 // The copier takes both descriptors over; the tool's output is lost, never the tool, without a log.
                 let logFD = fcntl(plan.logFD, F_DUPFD_CLOEXEC, 0)
                 if logFD >= 0 {
-                    MaskingCopier(readFD: fds.read, logFD: logFD, secrets: secrets).start(name: "passtunneld.output.\(pid)")
+                    let copier = MaskingCopier(readFD: fds.read, logFD: logFD, secrets: secrets, forti: plan.tool == .openfortivpn)
+                    copier.start(name: "passtunneld.output.\(pid)")
                 } else {
                     close(fds.read)
                 }

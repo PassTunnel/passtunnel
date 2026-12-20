@@ -253,14 +253,17 @@ For `forti`, `anyconnect` and `globalprotect`, a client identity supplements the
 answers. The application entry points are `ClientCertificate.load` and `ClientCertificate.save`.
 The CLI accepts `passtunnel secret ID certificate FILE [--key PEM] [--json]` and
 `passtunnel secret ID certificate --remove [--json]`. Give a PKCS #12 bundle, a combined PEM, or a
-leaf-first PEM chain and a separate PEM key. Put the passphrase on standard input or enter it at
+PEM chain and a separate PEM key. Put the passphrase on standard input or enter it at
 the hidden prompt. Press Return for none. With `--no-input` only an empty passphrase is tried.
 
 1. The user process opens regular files up to 256 KiB each, refusing symbolic links at the final
    component. It runs `/usr/bin/openssl` with a fixed environment and time limit. A generated
    private copy supplies file input when stdin carries the passphrase. PKCS #12 bag attributes
-   are discarded. The importer converts the key to unencrypted PKCS #8, compares the public
-   keys and checks leaf expiry. The latter two checks run again before connecting. Only install
+   can contain non-UTF-8 bytes and are discarded. On Linux an unsupported algorithm triggers
+   one PKCS #12 retry with `-legacy`. The importer converts the key to unencrypted PKCS #8,
+   moves the first certificate with the matching public key to the front, keeps the remaining
+   chain in input order and checks leaf expiry. The public key and expiry checks run again
+   off the main actor before connecting. Only install
    a single identity. The passphrase unlocks the original file once and is discarded.
 2. The vault holds one UTF-8 item under `identity`, a revision UUID followed by a newline and
    JSON containing the PEM chain and key. Store size limits still apply, including 8,191 bytes
@@ -283,8 +286,21 @@ the hidden prompt. Press Return for none. With `--no-input` only an empty passph
    bounded DER framing, up to eight certificates (24 KiB total) and one key (8 KiB).
    The TLS library parses the inner structures. Only the helper chooses paths beneath its
    session directory. The final check requires both exact `user-cert` and `user-key` values.
-   The Linux output copier masks complete lines for the log while feeding the original lines
-   to its DNS parser. Session teardown also removes the files when only recovery records remain.
+   Both supervisors preserve the exact fixed openfortivpn success line when masking output.
+   The Linux output copier feeds the original lines to its DNS parser. Session teardown
+   also removes the files when only recovery records remain.
+5. `PrivateToolFiles` registers and locks each temporary directory before writing. Shutdown
+   serializes with writes and blocks new ones. CLI signal sources handle SIGTERM and SIGHUP,
+   plus SIGINT during import and MCP. The connect Ctrl-C handler and app termination also
+   clean active directories. At CLI startup and when the app starts connection monitoring,
+   a non-root sweep tries a nonblocking exclusive lock on each matching user-owned 0700
+   directory in the current sign-in temp location and import location (`/tmp`). It opens
+   directories without following final symlinks and unlinks only the expected files by
+   descriptor. Crashes can leave files until a later sweep.
+6. Both openconnect sign-ins check failed runs for client authentication errors and fatal
+   TLS alerts before falling back to password diagnostics. Only fixed reasons come from
+   this check on unredacted output. A fatal socket alert alone identifies no specific cause.
+   These failures and their tunnel equivalents use `signInUnusable` and stop automatic retry.
 
 ## Model (`PassTunnelKit/Model.swift`)
 
@@ -340,7 +356,8 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var vpnRoutes: [String] = []
     public var bypassRoutes: [String] = []
     public var mgmtPort = 0               // legacy, unused: kept only so older profile.json files decode
-    // FortiGate and Cisco AnyConnect (trustedCert FortiGate only)
+    public var clientIdentity: UUID?      // local revision only, omitted from shares
+    // FortiGate, Cisco AnyConnect and GlobalProtect (trustedCert FortiGate only)
     public var host = ""
     public var port = 443
     public var trustedCert = ""
@@ -362,7 +379,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var displayBadge: String
     public var needs: [CredentialField]   // what must be asked before connecting (none if password == .none)
     public var unattended: Bool           // can connect without asking (required for auto-reconnect)
-    public var usesStoredSecrets: Bool    // keychain password or TOTP: only then is requireAuth offered
+    public var usesStoredSecrets: Bool    // stored password, TOTP secret or client identity
     // checks (PTError), used by ProfileStore.save, ProfileFields.set and connecting
     public static func checkUsername(_: String, type: VPNType) throws   // Forti: usernameTooLong; AnyConnect: invalidField
     public func checkHosts() throws                                     // host (by type), health_host
@@ -2300,7 +2317,7 @@ code, nor parses the server's login forms (the most complex server-controlled pa
 
 `.last-otp` is recorded when the sign-in run starts and given back when its output shows that no
 form was submitted after the initial request (each submission logs `POST https://…`, `http.c` 894),
-i.e. no credentials left the machine; a failure after that is `ConnectionFailure.Kind.authRejected`.
+except that an apparent certificate retry still reserves the code (see below).
 
 **As built (#184).** `ConnectionManager.signIn` and `AnyConnectSignIn` (Core):
 - **Program and argv:** the app bundle's `Contents/Resources/bin/openconnect` (`AnyConnectSignIn.bundledTool`;
@@ -2333,16 +2350,20 @@ i.e. no credentials left the machine; a failure after that is `ConnectionFailure
   with a fixed text naming no value; the cookie goes nowhere); the activity records the sign-in accepted.
 - **Credentials sent** (`VPNLog.openConnectCredentialsSent`): two or more `POST https://` in the standard
   error, wherever they stand (a text field's prompt is printed without a line break), counted over the whole
-  of it as it came, before redaction and the log's limit. A redirect counts as well, so a code is never given
-  back that may have reached a server; the server's own text can only add. Evidence that is not complete
+  of it as it came, before redaction and the log's limit. With exactly two complete POSTs to the same
+  URL and an exact certificate request line between them, the second is treated as a repeated init
+  (`auth.c` 1403–1426). A server could echo that line, so the code stays reserved. With an identity
+  the first retry can be silent. Two POSTs then count as possibly sent, with a neutral authentication
+  failure instead of a password diagnosis. Redirects count too. Evidence that is not complete
   counts as sent: a run stopped at the deadline (`connectTimeout`, kind `timeout`) and standard error past
   what is kept. The manager passes it to `ConnectionFailure.of(credentialsSent:)`; a cookie means sent.
 - **Failure** (`VPNLog.openConnectSignInError`, from the whole redacted standard error and the exit status).
   The server's text is printed among openconnect's lines (form errors and messages, after the first TLS
   session) and a CR in it could make part of a line look like another, so only whole LF lines of printable
-  ASCII in openconnect's exact 9.21 wording count (`VPNLog.openConnectLines`). In this order: dyld
-  (`toolUnsupported`; it never ran); once a form may have been submitted (above), `authFailed` whatever the
-  rest says: nothing is reported as unsent or retried that may have used the code (a host scan asked for only
+  ASCII in openconnect's exact 9.21 wording count for form and server trust errors (`VPNLog.openConnectLines`). In this order: dyld
+  (`toolUnsupported`; it never ran), then, subject to the TLS and certificate exceptions above,
+  once a form may have been submitted, `authFailed`. A code that may have been used stays reserved
+  (a host scan asked for only
   then, a rejection that quotes "Failed to open HTTPS connection to", a lost connection all count as a
   refused sign-in); a CSD host scan asked for (`hostScanRequired`, owner decision 10: openconnect refuses it
   itself without `csd-wrapper`, as the two lines "Error: Server asked us to run CSD hostscan." / "You need to
@@ -2986,7 +3007,7 @@ openconnect runs the script with `fork`, `setpgid(0, 0)`, its environment on top
 
   | Line | Meaning |
   |---|---|
-  | `POST https://vpn.example.com/` (`http.c` 894) | sign-in run: a form was submitted |
+  | `POST https://vpn.example.com/` (`http.c` 894) | sign-in request, including init and retries |
   | `Failed to complete authentication` (stderr, `main.c` 2399) | sign-in run failed |
   | `User input required in non-interactive mode` | the server asked for more than was answered |
   | `Server certificate verify failed: …`, `None of the 1 fingerprint(s) specified via --servercert match …` | trust failure; nothing was sent |
@@ -3509,7 +3530,7 @@ replaces Phase 1's line that HIP would be refused like CSD: a HIP request is no 
 of printable ASCII in openconnect's 9.21 wording, `openConnectLines`), in this order:
 
 1. dyld stopped openconnect: `toolUnsupported`.
-2. the SAML line: `ssoRequired` (counted as sent or not by the next rule).
+2. the TLS and client certificate failures described under file-based client identities, then the SAML line: `ssoRequired` (counted as sent or not by the next rule).
 3. **Credentials sent** (`VPNLog.globalProtectCredentialsSent`): any `POST https://…` that is not a prelogin
    (`…/global-protect/prelogin.esp?tmp=tmp&clientVer=4100&clientos=<Mac|Linux>`, `…/ssl-vpn/prelogin.esp?…`, the only
    requests without credentials; a portal and a gateway prelogin of the no-portal fallback are two requests and still

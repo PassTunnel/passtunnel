@@ -20,6 +20,8 @@ THIRD_PARTY_NOTICES.md, licenses/       what is linked into the binaries, and it
   and later).
   The Swift runtime is linked into the binaries; from the system they need only glibc, libstdc++
   and libgcc_s.
+- Client certificate import and connection checks require the `openssl` package
+  (`/usr/bin/openssl`). Legacy PKCS #12 bundles may need the OpenSSL legacy provider.
 - OpenVPN profiles: `openvpn` 2.6 or later, the distribution's (`/usr/sbin/openvpn` or
   `/usr/bin/openvpn`).
 - FortiGate profiles: `openfortivpn` 1.21 or later (`/usr/bin/openfortivpn`) and `pppd` 2.4.7 or

@@ -97,7 +97,7 @@ final class OutputCopier: @unchecked Sendable {
             if let secrets {
                 // Mask complete lines before logging. Keep the original DNS parser and its size limit.
                 for text in splitter.feed(chunk) {
-                    let masked = OutputMask.apply(text, secrets: secrets)
+                    let masked = OutputMask.apply(text, secrets: secrets, forti: true)
                     lock.lock()
                     Self.writeAll(logFD, Array((masked + "\n").utf8)[...])
                     lock.unlock()

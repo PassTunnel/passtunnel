@@ -374,6 +374,7 @@ final class CLIRunner {
         let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         source.setEventHandler { [weak self] in
             Task { @MainActor in
+                PrivateToolFiles.shared.shutdown()
                 if !started.value { exit(130) }
                 CLITerminal.err(String(localized: "Cancelling…"))
                 _ = try? await self?.manager.disconnect(p.id)
@@ -862,7 +863,7 @@ final class CLIRunner {
             if options.noInput {
                 password = ""
             } else if CLITerminal.stdinIsTTY {
-                guard let answer = CLITerminal.askSecret("Certificate passphrase (empty for none): ") else {
+                guard let answer = CLITerminal.askSecret(String(localized: "Certificate passphrase (empty for none): ")) else {
                     throw PTError.userConfirmationCancelled
                 }
                 password = answer
@@ -878,7 +879,7 @@ final class CLIRunner {
         if json {
             try printJSON(SecretJSON(id: id, secret: "certificate", saved: file != nil, encrypted: Secrets.isProtected(id, .identity)))
         } else {
-            CLITerminal.out(file == nil ? "Client certificate removed." : "Client certificate saved.")
+            CLITerminal.out(file == nil ? String(localized: "Client certificate removed.") : String(localized: "Client certificate saved."))
         }
         return 0
     }

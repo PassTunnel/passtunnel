@@ -216,6 +216,9 @@ struct GlobalProtectSignIn: @unchecked Sendable {
             return failed(PTError.connectCancelled)
         } catch let timedOut as ToolTimeout {
             let log = AnyConnectSignIn.log(AnyConnectSignIn.redacted(timedOut.errorOutput, secrets: sensitive + written.secrets))
+            if let error = VPNLog.openConnectTLSFailure(String(decoding: timedOut.errorOutput, as: UTF8.self)) {
+                return failed(error, log: log, sent: true)
+            }
             if Self.unanswered(timedOut, atKnownAddress: config.resolveAddress != nil, secondPartWritten: written.at != nil) {
                 return failed(AnyConnectSignIn.noAnswer(timedOut, server: server, log: log), log: log, sent: false)
             }
@@ -236,9 +239,10 @@ struct GlobalProtectSignIn: @unchecked Sendable {
             let error =
                 written.windowTaken
                 ? PTError.signInUnusable(Self.codeInUseReason)
-                : VPNLog.globalProtectSignInError(
-                    redacted, status: output.status, credentialsSent: sent, gateway: config.gateway, host: config.host,
-                    port: config.port, server: server)
+                : VPNLog.openConnectTLSFailure(stderr)
+                    ?? VPNLog.globalProtectSignInError(
+                        redacted, status: output.status, credentialsSent: sent, gateway: config.gateway, host: config.host,
+                        port: config.port, server: server)
             var gateways: [String]?
             var reason: String?
             var detail: ConnectionFailure.Detail?

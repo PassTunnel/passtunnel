@@ -363,8 +363,17 @@ nor the revision goes into a share file.
 During sign-in the VPN tool can read an unencrypted key. The temporary files are created
 exclusively with mode 0600, inside a private user directory for import and openconnect sign-in
 or inside the root-owned session directory for openfortivpn. PassTunnel removes them on normal
-completion, failure and cancellation. Forced termination or a power loss can leave private
-files behind. Unlinking a file does not guarantee erasure from storage or snapshots.
+completion, failure and cancellation. CLI interruption (Ctrl-C, SIGTERM or SIGHUP) and normal
+app quit also trigger cleanup of the user process’s temporary files. A crash, SIGKILL or a
+power loss can leave private files behind. On the next CLI invocation or app connection
+manager startup, PassTunnel checks the current temporary locations for abandoned import
+and sign-in directories. It checks ownership and mode, skips locked directories and unlinks
+only known file names. Cleanup is best effort. Unlinking does not guarantee erasure from
+storage or snapshots.
+
+On Linux, an unsupported PKCS #12 algorithm can trigger a second import attempt with
+OpenSSL’s legacy provider. This applies only to decoding the input bundle. It does not
+change the VPN’s TLS settings.
 
 Only openfortivpn receives the identity as root. The helper accepts a bounded PEM chain and
 one PKCS #8 key through a separate request type, checks their framing and generates both file
@@ -609,12 +618,13 @@ server and tunnel show is checked against an ocserv test server (#188).
   fresh code). It is given back only when the run's messages, all of them, show that no form was
   submitted: only one request, the first, which carries no credentials. A redirect counts as a second
   request, and a run stopped at its time limit or with more messages than are kept counts as sent, so a
-  code that may have reached any server is never reused. After a form may have been sent, a failure is
-  always a refused sign-in, never retried, whatever the server's text says.
-- **What the server writes into the log decides nothing.** Its text appears among openconnect's
-  messages. Whether the tunnel is up, or its network set-up failed, comes from the helper, which reads
-  the hook's root-owned record; openconnect's messages are read only as whole lines in its exact wording,
-  and certificate and network failures only from before the server's first answer.
+  code that may have reached any server is never reused. A certificate request can repeat the
+  initial request before password submission. Even when the log identifies that repeat, PassTunnel
+  reserves the code because the server can echo the same message.
+- **Server text can affect the diagnosis.** The helper determines tunnel state from the hook's
+  root-owned record. Sign-in checks for server trust and network failures use whole lines before
+  the server's first answer. Client certificate messages and fatal TLS alerts can also appear
+  later. They stop automatic retries and produce fixed explanations without quoting server text.
 - **Where the sign-in may go.** A server may send the sign-in to another server (load balancing).
   PassTunnel refuses to build a tunnel when the sign-in **ended** on another host or port than the
   profile's (Phase 1), or when the sign-in's log shows a form sent to one; the tunnel run is pinned
@@ -624,7 +634,7 @@ server and tunnel show is checked against an ocserv test server (#188).
   server the profile's server redirects to (even one that redirects back) before PassTunnel can
   object. With a pinned key only a server holding that key can receive them; without a pin, any
   server with a certificate the system trusts for its own name.
-- **No single sign-on.** Phase 1 signs in with a password and code only. openconnect is told not to
+- **No single sign-on.** A client certificate can supplement the password and code. openconnect is told not to
   offer browser sign-in (from openconnect 9.10, which the Mac bundles; older Linux versions always
   offer it), but a server that asks for it anyway can still make the sign-in run open a page in your
   browser, as you; that run then fails. The root run never signs in.
