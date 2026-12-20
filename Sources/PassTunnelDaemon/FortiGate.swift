@@ -66,16 +66,18 @@ final class OutputCopier: @unchecked Sendable {
 
     private let readFD: Int32
     private let logFD: Int32
+    private let secrets: [String]?
     private let line: (String) -> Void
     private let lock = NSLock()
     private var atLineStart = true
     private var closed = false
     private var splitter = LineSplitter(maxBytes: OutputCopier.maxLineBytes)
 
-    init(readFD: Int32, logFD: Int32, line: @escaping (String) -> Void) {
+    init(readFD: Int32, logFD: Int32, secrets: [String]? = nil, line: @escaping (String) -> Void) {
         self.readFD = readFD
         self.logFD = logFD
         self.line = line
+        self.secrets = secrets
     }
 
     func start(name: String) {
@@ -92,6 +94,17 @@ final class OutputCopier: @unchecked Sendable {
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { break }
             let chunk = buffer[0..<n]
+            if let secrets {
+                // Mask complete lines before logging. Keep the original DNS parser and its size limit.
+                for text in splitter.feed(chunk) {
+                    let masked = OutputMask.apply(text, secrets: secrets, forti: true)
+                    lock.lock()
+                    Self.writeAll(logFD, Array((masked + "\n").utf8)[...])
+                    lock.unlock()
+                    line(text)
+                }
+                continue
+            }
             lock.lock()
             Self.writeAll(logFD, chunk)
             atLineStart = chunk.last == 0x0A

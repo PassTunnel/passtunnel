@@ -252,6 +252,10 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
     "••• •••" for the current and the next code, as bullets in "What the server receives" and in the sidebar row.
     A click on the code shows them for 20 s (`AppModel.revealCodes`), after the confirmation when they are locked;
     copying never shows them. The menu bar panel keeps hidden codes hidden.
+- **Client certificate** (`Views/CertificateViews.swift`): "What the server receives" starts with who the certificate is
+  issued to ("saved", dimmed, while it is encrypted and locked). From 30 days before its end
+  (`ClientCertificateDetails.warningDays`) a notice under the status line says so and links to the editor; not while it
+  is locked, as reading it would ask.
 - **Error states** (`Views/FailureCards.swift`, `ClockBanner.swift`, `OverlapSheet.swift`; the facts are Core's:
   `ConnectionManager.failures`, `unreachableRetries`, `networkStatus`, `clockOffsets`, `overlaps(for:)`). After a
   failure the detail shows a card instead of the code cards, above the activity; `DisplayStatus` words the status
@@ -290,6 +294,13 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   - **Host scan required** (`HostScanCard`, Cisco AnyConnect, status "Host scan required"): the server asked for a host
     scan (Cisco Secure Desktop), which PassTunnel never runs; the line "Your password and code were not sent." appears only when the sign-in form had not been sent yet (a server can ask for the scan after it); "Ask your IT team"
     and Copy details.
+  - **Client certificate** (`CertificateFailureCard`; FortiGate, Cisco AnyConnect, Palo Alto GlobalProtect): the server
+    requires or refused one, the gateway asked for it again while the tunnel was set up, or the saved one has expired, is
+    missing or cannot be used (`ClientCertificateProblem`, told from Core's fixed reasons). The status line says which,
+    the card names the certificate and its end when they show without asking, and **Add Certificate…** / **Change
+    Certificate…** (primary) opens the editor at the certificate (`EditorRequest.field`); not for a gateway that asks
+    twice, where another certificate would not help. After a certificate was added: "This profile has a valid
+    certificate now".
   - **Host not found and other failures** (`MessageCard`): the tool's reason, and that the password and code were not
     sent; a name that was not found also points to the profile's address.
   - **Overlapping tunnels** (`OverlapSheet`): connecting a profile whose routes or DNS names overlap with a connected
@@ -519,6 +530,16 @@ the sheet closes and `AppModel.delete` runs), Cancel, Save (Add Profile for a ne
    `tls_only`), DNS and Routes; `checkGlobalProtectFields` on save. Password: one secure field when it is kept in the Keychain (no
    confirm field; placeholder "Saved in Keychain" when one is saved, and empty keeps it), else the words for "Ask
    each time" or "None — certificate only".
+   Client certificate (`CertificateRows`, `CertificateInput`; FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect,
+   optional; OpenVPN's is in its configuration): "None" with **Choose…** (`editor.certificate.choose`), else who it is
+   issued to and "Valid until 3 Oct 2027" (amber from 30 days before, red once expired) with **Remove** and
+   **Replace…**. A chosen .p12, .pfx or PEM file is tried without a passphrase first; a locked one adds the Passphrase
+   row with **Unlock**, a PEM file without a key the Private key row. `ClientCertificate.load` checks it off the main
+   thread; a wrong passphrase, a key that does not belong to it, an expired certificate and an unusable file show under
+   the field they are about. Save (or Return in the field) opens it too. Remove marks the saved one, with **Undo**.
+   Nothing is stored before Save, which writes it together with the other new secrets; the passphrase is never stored.
+   With "Confirm with Touch ID" it is encrypted like them, so its name and end show only once unlocked (Show in the
+   One-time code card). GlobalProtect adds that gateways asking for it again while the tunnel is set up are not supported.
 2. **One-time code** (the hero card): with a secret, "Secret added · 6 digits · 30 s" (the issuer · account of a
    scanned link under it) and the live code with a small countdown ring, so the user can compare it with their
    phone; an encrypted saved secret shows "••• •••" with **Show** (`editor.revealCode`) instead. Without one, what
@@ -1153,7 +1174,11 @@ are in `Editor/EditorComponents.swift`) use them; the credential sheet and the o
   `globalprotect-sidebar` (its row unselected), `error-gateway-required`, `error-gateway-unreadable`,
   `error-sso-required`, `error-not-globalprotect`, `error-gateway-not-trusted`, `trust-gateway-sheet` (and
   `-reading`) and `globalprotect-unavailable`; the editor renders `editor-new-globalprotect`, `editor-globalprotect`,
-  `-errors`, `-skip-portal` and `-gateway-key-only`.
+  `-errors`, `-skip-portal` and `-gateway-key-only`. Client certificates, on a profile made for them:
+  `certificate-detail`, `certificate-expiring`, `error-certificate-required`, `-added`, `-refused`, `-expired` and
+  `-asked-again`; the editor renders `editor-certificate-stored`, `-expires-soon`, `-expired`, `-missing`, `-removed`,
+  `-locked`, `-passphrase`, `-wrong-passphrase`, `-key-needed`, `-file-expired`, `-opened` and `-globalprotect`
+  (the row without one is in every FortiGate, Cisco AnyConnect and GlobalProtect render).
   Offscreen, the glass sidebar of macOS 26 draws without its rows, so there the render lays the window's sidebar
   and detail out side by side, the sidebar on its flat list background. `first-run` (with the helper card, light and
   dark), `first-run-approval`, `add-vpn` and `main-split-login` show the first run, the add view and the question

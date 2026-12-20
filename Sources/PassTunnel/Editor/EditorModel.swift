@@ -11,7 +11,7 @@ final class EditorModel: ObservableObject {
     /// (`serverText`); `gateway` and `gatewayServerCert` are GlobalProtect's.
     enum Field: Hashable {
         case name, config, host, port, trustedCert, authgroup, gateway, serverCert, gatewayServerCert, sessionLimit, healthHost
-        case username, password, totpSecret, template, badge, general
+        case username, password, certificate, totpSecret, template, badge, general
         case vpnRoutes, bypassRoutes
     }
 
@@ -67,6 +67,11 @@ final class EditorModel: ObservableObject {
     /// A TOTP secret is saved, encrypted: its code shows only after a confirmation.
     let storedTOTPProtected: Bool
     @Published var customTemplate: Bool
+
+    /// FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect: the client certificate chosen in this sheet.
+    @Published var certificate = CertificateInput()
+    /// What a preview model shows as saved.
+    var previewCertificate = StoredClientCertificate.none
 
     // Cisco AnyConnect: the server address as typed or pasted (`https://vpn.example.com[:port][/group]`), which
     // sets `host`, `port` and `usergroup` whenever it is one (`AnyConnectServer.parse`); Palo Alto GlobalProtect:
@@ -198,6 +203,7 @@ final class EditorModel: ObservableObject {
         configError = nil
         configServer = ""
         serverText = Self.serverText(draft)
+        if !takesCertificate { certificate = CertificateInput() }
     }
 
     /// The address a Cisco AnyConnect or Palo Alto GlobalProtect profile's server is shown as
@@ -310,6 +316,9 @@ final class EditorModel: ObservableObject {
     /// The profile as it would be saved (used for `unattended`).
     var normalized: Profile {
         var p = Self.normalize(draft)
+        if takesCertificate {
+            if let opened = certificate.opened { p.clientIdentity = opened.revision } else if certificate.removesStored { p.clientIdentity = nil }
+        }
         if p.type.isCodeOnly {
             p.passwordMode = (passwordStored && !removePassword) || !newPassword.isEmpty ? .keychain : .none
             if effectiveTOTPSecret == nil && !storedTOTPProtected && totpInputError == nil && scanError == nil {
@@ -452,6 +461,10 @@ final class EditorModel: ObservableObject {
             e[.password] = String(localized: "Enter the password to save it in the Keychain, or choose “Ask each time” under Advanced.")
         }
 
+        if takesCertificate {
+            if let message = certificate.error { e[.certificate] = message } else if attemptedSave { e[.certificate] = certificate.missingStep }
+        }
+
         if p.otpMode == .totp {
             if let message = totpInputError ?? scanError {
                 e[.totpSecret] = message
@@ -477,7 +490,7 @@ final class EditorModel: ObservableObject {
     /// Order used to scroll to the first problem: the cards from the top, then Advanced.
     static let fieldOrder: [Field] = [
         .name, .config, .host, .port, .trustedCert, .authgroup, .gateway, .serverCert, .gatewayServerCert, .username, .password,
-        .totpSecret, .template, .general, .vpnRoutes, .bypassRoutes, .sessionLimit, .healthHost
+        .certificate, .totpSecret, .template, .general, .vpnRoutes, .bypassRoutes, .sessionLimit, .healthHost
     ]
 
     var firstErrorField: Field? {
@@ -799,20 +812,23 @@ final class EditorModel: ObservableObject {
                 // other fields while it was open.
                 let base = Self.normalize(original ?? p)
                 let edited = p
+                // A certificate is stored before the profile that names it, so a failure leaves the saved pair as it was.
+                let changesCertificate = p.clientIdentity != base.clientIdentity
                 let activatingPassword = p.type.isCodeOnly && base.passwordMode != .keychain && !newPassword.isEmpty
                 p = try store.update(p.id) { current in
                     current = try ProfileMerge.merge(original: base, edited: edited, current: current)
                     // Replace a leftover password before publishing the mode that makes it readable.
-                    if activatingPassword { try writeSecrets(current) }
+                    if activatingPassword || changesCertificate { try writeSecrets(current) }
+                    if changesCertificate, current.clientIdentity == nil { try vault.removeIdentity(current.id) }
                     if current.type.isCodeOnly, removePassword, current.passwordMode == .none {
                         try vault.removePassword(current.id)
                     }
                 }
                 if let url = configURL { try store.setOVPN(p.id, from: url) }
-                if !activatingPassword { try writeSecrets(p) }
+                if !activatingPassword && !changesCertificate { try writeSecrets(p) }
             }
         } catch {
-            saveErrors[Self.field(for: error)] = error.localizedDescription
+            saveErrors[Self.field(for: error)] = Self.message(for: error)
             return nil
         }
         return p.id
@@ -832,13 +848,27 @@ final class EditorModel: ObservableObject {
         } else if storedTOTPSecret != nil || storedTOTPProtected {
             Secrets.delete(p.id, .totp)
         }
+        if let opened = certificate.opened, p.clientIdentity == opened.revision {
+            values[.identity] = try ClientCertificate.storedValue(opened.identity, revision: opened.revision)
+        }
         if !values.isEmpty { try vault.store(p, values) }
     }
 
-    static func field(for error: Error) -> Field {
-        if let e = error as? ProtectionKeyUnusable, let kind = e.kinds.first {
-            return kind == .password ? .password : .totpSecret
+    static func field(_ kind: SecretKind) -> Field {
+        switch kind {
+        case .password: return .password
+        case .totp: return .totpSecret
+        case .identity: return .certificate
         }
+    }
+
+    static func message(for error: Error) -> String {
+        error is ClientIdentity.Failure ? CertificateInput.message(for: error) : error.localizedDescription
+    }
+
+    static func field(for error: Error) -> Field {
+        if let e = error as? ProtectionKeyUnusable, let kind = e.kinds.first { return field(kind) }
+        if error is ClientIdentity.Failure { return .certificate }
         guard let e = error as? PTError else { return .general }
         switch e {
         case .emptyName, .invalidProfileID: return .name
@@ -846,7 +876,7 @@ final class EditorModel: ObservableObject {
         case .usernameTooLong: return .username
         case .ovpnNotAllowed, .ovpnReferencedFile, .fileTooLarge, .invalidFile: return .config
         case .invalidSecret, .invalidOTPAuthURI, .hotpNotSupported: return .totpSecret
-        case .protectedSecretUnreadable(let kind): return kind == .password ? .password : .totpSecret
+        case .protectedSecretUnreadable(let kind): return field(kind)
         case .invalidField(let name):
             switch name {
             case "port": return .port
@@ -855,6 +885,7 @@ final class EditorModel: ObservableObject {
             case "gateway": return .gateway
             case "server_cert": return .serverCert
             case "gateway_server_cert": return .gatewayServerCert
+            case "client_identity": return .certificate
             case "username": return .username
             case "otp_template": return .template
             case "health_host": return .healthHost

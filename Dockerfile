@@ -23,6 +23,8 @@ RUN scripts/swift-retry.sh swift build -c release --static-swift-stdlib --produc
 # with it: Dependabot only updates the digest (.github/dependabot.yml). The Swift runtime is linked
 # into the binary.
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+RUN apt-get update && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 mcp \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin mcp
 COPY --from=build /out/passtunnel /usr/local/bin/passtunnel

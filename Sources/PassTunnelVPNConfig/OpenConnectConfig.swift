@@ -342,7 +342,7 @@ public struct OpenConnectAuthConfig: Equatable, Sendable {
         }
     }
 
-    /// Every key `render` can write, in its order (`resolve` only with `resolveAddress`, `servercert` twice and
+    /// Baseline keys without a client identity, in order (`resolve` only with `resolveAddress`, `servercert` twice and
     /// `disable-ipv6` only for GlobalProtect).
     public static let renderedKeys = [
         "protocol", "server", "resolve", "user", "authgroup", "servercert", "no-system-trust", "cafile", "non-inter", "passwd-on-stdin",
@@ -362,7 +362,10 @@ public struct OpenConnectAuthConfig: Equatable, Sendable {
     /// for a Linux openconnect older than 9.20). `resolveAddress` renders `resolve <host>:<address>` right after
     /// `server`, with the same lowercased host (openconnect compares the two byte for byte); the trust lines are
     /// the same with it or without it.
-    public func render(caFile: String = OpenConnectConfig.systemCAFile, noExternalAuth: Bool, disableIPv6: Bool = false) throws -> String {
+    public func render(
+        caFile: String = OpenConnectConfig.systemCAFile, noExternalAuth: Bool, disableIPv6: Bool = false,
+        identityDirectory: String? = nil
+    ) throws -> String {
         try validate()
         guard OpenConnectSyntax.isSafePath(caFile) else {
             throw OpenConnectConfig.ValidationError.invalidValue(
@@ -390,11 +393,15 @@ public struct OpenConnectAuthConfig: Equatable, Sendable {
             lines += pins.map { "servercert \($0)" }
         }
         lines.append("non-inter")
+        if let dir = identityDirectory {
+            lines.append("certificate \(dir + ClientIdentity.certificateFile)")
+            lines.append("sslkey \(dir + ClientIdentity.keyFile)")
+        }
         lines.append("passwd-on-stdin")
         if noExternalAuth { lines.append("no-external-auth") }
         if disableIPv6 { lines.append("disable-ipv6") }
         let text = lines.joined(separator: "\n") + "\n"
-        try Self.checkRendered(text, lineCount: lines.count, caFile: caFile)
+        try Self.checkRendered(text, lineCount: lines.count, caFile: caFile, identityDirectory: identityDirectory)
         return text
     }
 
@@ -403,7 +410,7 @@ public struct OpenConnectAuthConfig: Equatable, Sendable {
     /// the rest is checked by that protocol's rules: for GlobalProtect the path is empty or `gateway`,
     /// `servercert` may appear twice (once in every other file) and `disable-ipv6` may follow. A `resolve` line
     /// must name the host of `server`, which must be a name.
-    public static func checkRendered(_ text: String, lineCount: Int, caFile: String) throws {
+    public static func checkRendered(_ text: String, lineCount: Int, caFile: String, identityDirectory: String? = nil) throws {
         let gp = OpenConnectSyntax.protocolLine(text) == .gp
         var specs: [OpenConnectSyntax.Spec] = [
             .init("protocol", required: true) { $0 == (gp ? OpenConnectProtocol.gp : .anyconnect).rawValue },
@@ -421,7 +428,13 @@ public struct OpenConnectAuthConfig: Equatable, Sendable {
         specs += [
             .init("no-system-trust", required: false, value: nil),
             .init("cafile", required: false) { $0 == caFile && OpenConnectSyntax.isSafePath($0) },
-            .init("non-inter", required: true, value: nil),
+            .init("non-inter", required: true, value: nil)
+        ]
+        if let dir = identityDirectory {
+            specs.append(.init("certificate", required: true) { $0 == dir + ClientIdentity.certificateFile && OpenConnectSyntax.isSafePath($0) })
+            specs.append(.init("sslkey", required: true) { $0 == dir + ClientIdentity.keyFile && OpenConnectSyntax.isSafePath($0) })
+        }
+        specs += [
             .init("passwd-on-stdin", required: true, value: nil),
             .init("no-external-auth", required: false, value: nil)
         ]

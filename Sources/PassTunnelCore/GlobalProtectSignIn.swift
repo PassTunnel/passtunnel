@@ -71,6 +71,7 @@ struct GlobalProtectSignIn: @unchecked Sendable {
     var noExternalAuth = true
     /// `disable-ipv6`: a Linux openconnect older than 9.20 (#234); never on the Mac.
     var disableIPv6 = false
+    var identity: ClientIdentity?
 
     /// The second part of standard input (`GlobalProtectAnswers`).
     ///
@@ -188,29 +189,20 @@ struct GlobalProtectSignIn: @unchecked Sendable {
                     secondPartAt: written.at))
         }
         guard config.protocol == .gp else { return failed(PTError.invalidField("type")) }
-        let text: String
+        let files: SignInFiles
         do {
-            text = try config.render(caFile: caFile, noExternalAuth: noExternalAuth, disableIPv6: disableIPv6)
-        } catch {
+            files = try SignInFiles(
+                config, temporaryDirectory: temporaryDirectory, caFile: caFile, noExternalAuth: noExternalAuth,
+                disableIPv6: disableIPv6, identity: identity)
+        } catch let error as OpenConnectConfig.ValidationError {
             return failed(PTError.invalidField(Self.field(of: error)))
-        }
-        guard FileManager.default.isExecutableFile(atPath: toolPath) else { return failed(PTError.fileError(toolPath)) }
-
-        var template = Array((temporaryDirectory.hasSuffix("/") ? temporaryDirectory : temporaryDirectory + "/").utf8CString)
-        template.removeLast()
-        template += Array("passtunnel-signin-XXXXXX".utf8CString)
-        guard let made = mkdtemp(&template) else { return failed(PTError.fileError(temporaryDirectory)) }
-        let directory = String(cString: made)
-        let configPath = directory + "/openconnect.conf"
-        defer {
-            unlink(configPath)
-            rmdir(directory)
-        }
-        do {
-            try AnyConnectSignIn.writeNewFile(configPath, Data(text.utf8))
         } catch {
             return failed(error)
         }
+        defer { files.remove() }
+        let configPath = files.configPath
+        guard FileManager.default.isExecutableFile(atPath: toolPath) else { return failed(PTError.fileError(toolPath)) }
+        let sensitive = secrets + (identity?.logSecrets ?? [])
 
         let input = Self.input(
             answers, second: second, config: config, written: written, deadline: second.map { $0.now().addingTimeInterval(timeout) })
@@ -223,7 +215,10 @@ struct GlobalProtectSignIn: @unchecked Sendable {
         } catch is ToolCancelled {
             return failed(PTError.connectCancelled)
         } catch let timedOut as ToolTimeout {
-            let log = AnyConnectSignIn.log(AnyConnectSignIn.redacted(timedOut.errorOutput, secrets: secrets + written.secrets))
+            let log = AnyConnectSignIn.log(AnyConnectSignIn.redacted(timedOut.errorOutput, secrets: sensitive + written.secrets))
+            if let error = VPNLog.openConnectTLSFailure(String(decoding: timedOut.errorOutput, as: UTF8.self)) {
+                return failed(error, log: log, sent: true)
+            }
             if Self.unanswered(timedOut, atKnownAddress: config.resolveAddress != nil, secondPartWritten: written.at != nil) {
                 return failed(AnyConnectSignIn.noAnswer(timedOut, server: server, log: log), log: log, sent: false)
             }
@@ -237,16 +232,17 @@ struct GlobalProtectSignIn: @unchecked Sendable {
         let sent = output.errorOutputCut || VPNLog.globalProtectCredentialsSent(stderr)
         var stdout = [UInt8](output.output)
         defer { stdout.wipe() }
-        let secrets = secrets + written.secrets + AnyConnectSignIn.printedCookieSecrets(stdout) + Self.printedCookieParts(stdout)
+        let secrets = sensitive + written.secrets + AnyConnectSignIn.printedCookieSecrets(stdout) + Self.printedCookieParts(stdout)
         guard output.status == 0 else {
             let redacted = AnyConnectSignIn.redacted(output.errorOutput, secrets: secrets)
             // Standard input closed for want of an unused window: say so, not that the server refused the sign-in.
             let error =
                 written.windowTaken
                 ? PTError.signInUnusable(Self.codeInUseReason)
-                : VPNLog.globalProtectSignInError(
-                    redacted, status: output.status, credentialsSent: sent, gateway: config.gateway, host: config.host,
-                    port: config.port, server: server)
+                : VPNLog.openConnectTLSFailure(stderr)
+                    ?? VPNLog.globalProtectSignInError(
+                        redacted, status: output.status, credentialsSent: sent, gateway: config.gateway, host: config.host,
+                        port: config.port, server: server)
             var gateways: [String]?
             var reason: String?
             var detail: ConnectionFailure.Detail?

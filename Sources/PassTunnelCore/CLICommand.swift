@@ -46,6 +46,7 @@ public enum CLICommand: Equatable {
     case importFile(path: String, name: String?, json: Bool = false)
     case export(id: String, output: String?, json: Bool = false)
     case remove(id: String, yes: Bool, json: Bool = false)
+    case certificate(id: String, file: String?, key: String?, json: Bool = false)
     case secret(id: String, kind: SecretKind, json: Bool = false)
     #if os(Linux)
     case secretStore(choice: SecretStoreChoice?, json: Bool = false)  // nil: show the store in use
@@ -343,11 +344,20 @@ public enum CLICommand: Equatable {
             return .remove(id: id, yes: yes, json: json)
         case "secret":
             let json = a.flag("--json")
+            let remove = a.flag("--remove")
+            let key = try a.option("--key")
             let id = try a.positional(String(localized: "profile"))
-            let kindText = try a.positional("password|totp")
+            let kindText = try a.positional("password|totp|certificate")
+            if kindText == "certificate" {
+                let file = remove ? nil : try a.positional("file")
+                try a.finish()
+                guard !remove || key == nil else { throw CLIUsageError(String(localized: "Cannot combine --key and --remove."), command: name) }
+                return .certificate(id: id, file: file, key: key, json: json)
+            }
             try a.finish()
-            guard let kind = SecretKind(rawValue: kindText.lowercased()) else {
-                throw CLIUsageError(String(localized: "Unknown secret “\(kindText)” (use password or totp)."), command: name)
+            guard !remove, key == nil else { throw CLIUsageError(String(localized: "Only certificate accepts --key or --remove."), command: name) }
+            guard let kind = SecretKind(rawValue: kindText.lowercased()), kind != .identity else {
+                throw CLIUsageError(String(localized: "Unknown secret “\(kindText)” (use password, totp or certificate)."), command: name)
             }
             return .secret(id: id, kind: kind, json: json)
         #if os(Linux)

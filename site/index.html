@@ -212,7 +212,7 @@
           "name": "Which VPN types does PassTunnel support?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect. Signed openvpn, openfortivpn and openconnect are bundled, so there is nothing else to install, and you can connect several VPNs at once. Cisco AnyConnect signs in with a password and a one-time code and needs macOS 15.4 or later; sign-in through a web browser (SAML), host scan, client certificates and RSA SecurID are not supported. Palo Alto GlobalProtect signs in to the portal and the gateway with a password and a one-time code and needs macOS 15.4 or later; single sign-on and client certificates are not supported, and the host information report (HIP) is never sent, so the gateway may limit access."
+            "text": "OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect. All four VPN types support client certificates from .p12, .pfx or PEM files. Signed openvpn, openfortivpn and openconnect are bundled, so there is nothing else to install, and you can connect several VPNs at once. Cisco AnyConnect signs in with a password and a one-time code and needs macOS 15.4 or later; sign-in through a web browser (SAML), host scan and RSA SecurID are not supported. Palo Alto GlobalProtect signs in to the portal and the gateway with a password and a one-time code and needs macOS 15.4 or later; single sign-on is not supported, and the host information report (HIP) is never sent, so the gateway may limit access."
           }
         },
         {
@@ -220,7 +220,7 @@
           "name": "Is PassTunnel an alternative to FortiClient, GlobalProtect, Cisco Secure Client or Tunnelblick?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes, if a password and a one-time code are enough to sign in. No, if you need single sign-on (SAML), host checks or client certificates outside OpenVPN. Compare VPN clients."
+            "text": "PassTunnel supports passwords and one-time codes. All four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks. Compare VPN clients."
           }
         },
         {
@@ -725,7 +725,7 @@
         <p class="eyebrow">Comparison</p>
         <h2 class="h2" id="compare-title">Is it the right client for you?</h2>
       </div>
-      <p class="lead">Yes, if a password and a one-time code are enough to sign in. If your company requires single sign-on (SAML), host checks or client certificates outside OpenVPN, keep the vendor’s client.</p>
+      <p class="lead">PassTunnel supports passwords and one-time codes. All four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks.</p>
     </div>
 
     <p class="glance-legend">
@@ -790,7 +790,7 @@
           </tr>
           <tr>
             <th scope="row">Client certificates</th>
-            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>OpenVPN only</small></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>From a file</small></td>
             <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
             <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
             <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
@@ -886,11 +886,11 @@
       </details>
       <details class="faq-item">
         <summary><span>Which VPN types does PassTunnel support?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect. Signed <code>openvpn</code>, <code>openfortivpn</code> and <code>openconnect</code> are bundled, so there is nothing else to install, and you can connect several VPNs at once. Cisco AnyConnect signs in with a password and a one-time code and needs macOS 15.4 or later; sign-in through a web browser (SAML), host scan, client certificates and RSA SecurID are not supported. Palo Alto GlobalProtect signs in to the portal and the gateway with a password and a one-time code and needs macOS 15.4 or later; single sign-on and client certificates are not supported, and the host information report (HIP) is never sent, so the gateway may limit access.</p>
+        <p class="faq-body">OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect. All four VPN types support client certificates from .p12, .pfx or PEM files. Signed <code>openvpn</code>, <code>openfortivpn</code> and <code>openconnect</code> are bundled, so there is nothing else to install, and you can connect several VPNs at once. Cisco AnyConnect signs in with a password and a one-time code and needs macOS 15.4 or later; sign-in through a web browser (SAML), host scan and RSA SecurID are not supported. Palo Alto GlobalProtect signs in to the portal and the gateway with a password and a one-time code and needs macOS 15.4 or later; single sign-on is not supported, and the host information report (HIP) is never sent, so the gateway may limit access.</p>
       </details>
       <details class="faq-item">
         <summary><span>Is PassTunnel an alternative to FortiClient, GlobalProtect, Cisco Secure Client or Tunnelblick?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Yes, if a password and a one-time code are enough to sign in. No, if you need single sign-on (SAML), host checks or client certificates outside OpenVPN. <a class="text-link" href="/compare/">Compare VPN clients</a>.</p>
+        <p class="faq-body">PassTunnel supports passwords and one-time codes. All four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks. <a class="text-link" href="/compare/">Compare VPN clients</a>.</p>
       </details>
       <details class="faq-item">
         <summary><span>How does PassTunnel send the one-time code?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>

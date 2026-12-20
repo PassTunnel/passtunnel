@@ -1,5 +1,6 @@
 import Foundation
 import PassTunnelKit
+import PassTunnelVPNConfig
 
 /// Why a connect failed, typed: `ConnectionManager.failures`, the `failure` object of `status --json`, of a
 /// failed `connect --json` (`ErrorReport`) and of the MCP tools. Worked out from the error and, once the
@@ -155,6 +156,9 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
         // The connection failed on this computer (#325): told as such, whatever `verdict` (and so the retries) says.
         if let local = log.flatMap({ VPNLog.localReason($0) }) { f.reason = local }
         switch error {
+        case let failure as ClientIdentity.Failure:
+            f.kind = .configuration
+            f.reason = failure.description
         case PTError.authFailed:
             f.kind = .authRejected
             f.reason = nil

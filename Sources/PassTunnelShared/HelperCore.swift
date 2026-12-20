@@ -421,12 +421,18 @@ public struct HelperCore {
     }
 
     public func prepareForti(_ s: FortiStart, uid: uid_t) throws -> LaunchPlan {
-        let text = try FortiConfig(s).render(caFile: caFile, handlesDNS: fortiHandlesDNS)
+        try FortiConfig(s).validate()
         let dir = try openProfileDir(s.profileDir, profileID: s.profileID, uid: uid)
         let logName = try logFileName(s.logPath, in: dir)
         let session = try makeRunDir(profileID: s.profileID, uid: uid)
         let runDir = session.path
         do {
+            let text = try FortiConfig(s).render(
+                caFile: caFile, handlesDNS: fortiHandlesDNS, identityDirectory: s.identity == nil ? nil : runDir)
+            if let identity = s.identity {
+                try Self.writeNewFile(runDir + ClientIdentity.certificateFile, Data(identity.certificates.utf8), mode: 0o600)
+                try Self.writeNewFile(runDir + ClientIdentity.keyFile, Data(identity.key.utf8), mode: 0o600)
+            }
             let configPath = runDir + "/openfortivpn.conf"
             try Self.writeNewFile(configPath, Data(text.utf8), mode: 0o600)
             let logFD = try dir.createLogFile(logName)
@@ -434,7 +440,7 @@ public struct HelperCore {
                 profileID: s.profileID, ownerUID: uid, tool: .openfortivpn,
                 arguments: Self.fortiArguments(configPath: configPath),
                 runDir: runDir, sessionDir: session, logFD: logFD, dnsUpdownPath: nil,
-                profileDir: dir, mgmtSocket: nil)
+                profileDir: dir, mgmtSocket: nil, maskedSecrets: s.identity.map { $0.logSecrets + [s.password, s.otp ?? ""] })
         } catch {
             removeRunDir(profileID: s.profileID, uid: uid)
             throw error

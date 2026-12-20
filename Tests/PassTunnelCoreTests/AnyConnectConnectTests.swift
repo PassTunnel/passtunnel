@@ -502,6 +502,31 @@ extension ConnectionManagerTests {
         }
     }
 
+    func testCertificateRetryDoesNotBlameThePasswordOrReleaseTheCode() async throws {
+        let log = Out.post + Out.tls + VPNLog.noClientCertificate + "\n" + Out.post + Out.failed
+        let result = try await signInFailure(Out.output(status: 1, stderr: log))
+        XCTAssertFalse(result.failure.credentialsSent)
+        XCTAssertNotEqual(result.failure.kind, .authRejected)
+        XCTAssertFalse(ConnectionManager.isRetryable(result.error))
+        XCTAssertNotNil(result.manager.usedCode(result.profile.id))
+    }
+
+    func testClientIdentityResolutionRunsOffMainThread() async throws {
+        let manager = makeManager()
+        var profile = try makeAnyConnect("test", otp: .none)
+        let revision = UUID()
+        profile.clientIdentity = revision
+        manager.resolveIdentity = { requested, _ in
+            XCTAssertEqual(requested, revision)
+            XCTAssertFalse(Thread.isMainThread)
+            throw PTError.invalidField("client_identity")
+        }
+        do {
+            _ = try await manager.resolveCredentials(profile, given: [:], stored: [:])
+            XCTFail("Expected the resolver to refuse the identity")
+        } catch PTError.invalidField("client_identity") {}
+    }
+
     func testUnreachableServerGivesTheCodeBack() async throws {
         let r = try await signInFailure(Out.output(status: 1, stderr: Out.refused))
         XCTAssertEqual(

@@ -378,7 +378,7 @@ public final class AutomationService {
             break  // no server or configuration: only its TOTP secret, below
         }
         /// Whether `kind` is saved; nil, and the store's error once, when the store cannot be read.
-        func saved(_ kind: SecretKind, missing: PTError) -> Bool? {
+        func saved(_ kind: SecretKind, missing: Error) -> Bool? {
             do {
                 let saved = try Secrets.exists(p.id, kind)
                 if !saved { problems.append(missing) }
@@ -388,8 +388,9 @@ public final class AutomationService {
                 return nil
             }
         }
-        let passwordSaved = p.passwordMode == .keychain ? saved(.password, missing: .missingPassword(p.id)) : nil
-        let totpSaved = p.otpMode == .totp ? saved(.totp, missing: .missingTOTPSecret(p.id)) : nil
+        if p.clientIdentity != nil { _ = saved(.identity, missing: ClientIdentity.Failure.missing) }
+        let passwordSaved = p.passwordMode == .keychain ? saved(.password, missing: PTError.missingPassword(p.id)) : nil
+        let totpSaved = p.otpMode == .totp ? saved(.totp, missing: PTError.missingTOTPSecret(p.id)) : nil
         return ProfileCheck(
             id: p.id, name: p.name, type: p.type.rawValue, ok: problems.isEmpty,
             server: ProfileDestination.of(p, store: store).host, protected: ProfileSummary.isProtected(p),

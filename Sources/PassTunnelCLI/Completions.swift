@@ -55,7 +55,7 @@ enum CLICompletions {
                 ids=(${(f)"$(passtunnel list --quiet 2>/dev/null)"})
                 _describe 'profile' ids
               elif [[ $cmd == secret ]]; then
-                _values 'secret' password totp
+                _values 'secret' password totp certificate
               elif [[ $cmd == copy ]]; then
                 _values 'field' username password code
               elif [[ $cmd == set ]]; then
@@ -97,7 +97,7 @@ enum CLICompletions {
               if [[ $COMP_CWORD -eq 2 ]]; then
                 COMPREPLY=($(compgen -W "$(passtunnel list --quiet 2>/dev/null)" -- "$cur"))
               elif [[ $cmd == secret ]]; then
-                COMPREPLY=($(compgen -W "password totp" -- "$cur"))
+                COMPREPLY=($(compgen -W "password totp certificate" -- "$cur"))
               elif [[ $cmd == copy ]]; then
                 COMPREPLY=($(compgen -W "username password code" -- "$cur"))
               elif [[ $cmd == set ]]; then
@@ -133,7 +133,7 @@ enum CLICompletions {
             "complete -c passtunnel -n '__fish_seen_subcommand_from \(profileCommands.joined(separator: " "))' "
                 + "-a '(passtunnel list --quiet 2>/dev/null)'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from copy' -a 'username password code'",
-            "complete -c passtunnel -n '__fish_seen_subcommand_from secret' -a 'password totp'",
+            "complete -c passtunnel -n '__fish_seen_subcommand_from secret' -a 'password totp certificate'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from set' -a '\(ProfileFields.keys.map { $0 + "=" }.joined(separator: " "))'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from add' -l type -xa 'openvpn forti anyconnect globalprotect code'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from add' -l server -x -d 'Cisco AnyConnect or Palo Alto GlobalProtect server address'",

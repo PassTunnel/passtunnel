@@ -77,6 +77,8 @@ public struct ProtectionKeyUnusable: Error, Equatable, LocalizedError {
                     localized:
                         "If the profile comes from another Mac, first enter its secrets again and save without changing “\(setting)”, then change that setting."
                 )
+        } else if kinds.contains(.identity) {
+            text += " " + String(localized: "Import the client certificate again and replace any other protected credentials.")
         } else if kinds == [.password] {
             text += " " + String(localized: "If the profile comes from another Mac, first enter its password again in the profile editor and save.")
         } else if kinds == [.totp] {
