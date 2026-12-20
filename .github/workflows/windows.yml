@@ -38,13 +38,13 @@ jobs:
         run: ./scripts/select-msvc-toolset.ps1
 
       - name: Build PassTunnelVPNConfig
-        run: swift build --target PassTunnelVPNConfig
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelVPNConfig
 
       - name: Build PassTunnelKit
-        run: swift build --target PassTunnelKit
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelKit
 
       - name: Test PassTunnelKitTests
-        run: swift test --filter PassTunnelKitTests
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 test --filter PassTunnelKitTests
 
   probes:
     name: Probe Shared, Core and CLI
@@ -67,7 +67,7 @@ jobs:
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelShared.log'
-          & swift build --target PassTunnelShared *> $log
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelShared *> $log
           $status = $LASTEXITCODE
           Get-Content -Path $log
           exit $status
@@ -76,7 +76,7 @@ jobs:
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCore.log'
-          & swift build --target PassTunnelCore *> $log
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelCore *> $log
           $status = $LASTEXITCODE
           Get-Content -Path $log
           exit $status
@@ -85,7 +85,7 @@ jobs:
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCLI.log'
-          & swift build --target PassTunnelCLI *> $log
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelCLI *> $log
           $status = $LASTEXITCODE
           Get-Content -Path $log
           exit $status
