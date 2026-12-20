@@ -1,8 +1,8 @@
 // swift-tools-version:5.10
 import PackageDescription
 
-/// swift-crypto's `Crypto` (CryptoKit's API), for the targets that hash or encrypt; Linux only.
-let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
+/// swift-crypto's `Crypto` (CryptoKit's API), for the targets that hash or encrypt outside Apple platforms.
+let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))
 /// swift-crypto's `CryptoExtras` (scrypt, for the Linux file secret store); Linux only.
 let cryptoExtras: Target.Dependency = .product(name: "CryptoExtras", package: "swift-crypto", condition: .when(platforms: [.linux]))
 
