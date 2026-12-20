@@ -961,7 +961,11 @@ jobs:
   # the distribution's openconnect through ConnectionManager with a fake helper: the password and code
   # accepted with the pin and with the test CA, a spent code refused by ocserv and never sent twice by
   # PassTunnel, a wrong code, a wrong password and ocserv's retry form, the wrong delivery, the system's
-  # CAs, another pin, and a cookie ocserv does not know.
+  # CAs, another pin, and a cookie ocserv does not know. A second container of the image, at
+  # 172.31.211.11, asks for a client certificate too (its keys are made in the image and copied out): the
+  # right one with an unencrypted and with a passphrase-protected key, none, another CA's, a wrong
+  # passphrase, a wrong code, and a cancelled sign-in, with the key files gone after each. As a regular
+  # user, since root never imports a certificate.
   ocserv:
     name: Cisco AnyConnect against ocserv
     runs-on: ubuntu-24.04
@@ -985,7 +989,9 @@ jobs:
           docker build -t passtunnel-ocserv Tests/ocserv
           docker network create --subnet 172.31.211.0/24 ocserv
           docker run -d --name ocserv --network ocserv --ip 172.31.211.10 passtunnel-ocserv
+          docker run -d --name ocserv-certificate --network ocserv --ip 172.31.211.11 passtunnel-ocserv certificate
           mkdir -p "$RUNNER_TEMP/ocserv"
+          docker cp ocserv-certificate:/etc/ocserv/client "$RUNNER_TEMP/ocserv/client"
           docker cp ocserv:/etc/ocserv/ca.pem "$RUNNER_TEMP/ocserv/ca.pem"
           docker exec ocserv cat /etc/ocserv/pin.txt | tee "$RUNNER_TEMP/ocserv/pin.txt"
 
@@ -999,15 +1005,22 @@ jobs:
             scripts/apt-install.sh openconnect ca-certificates
             openconnect --version | head -n 1
             scripts/swift-retry.sh swift build --build-tests
-            PASSTUNNEL_TEST_OCSERV_SERVER=vpn.example.com:443 PASSTUNNEL_TEST_OCSERV_CA=/ocserv/ca.pem \
+            # A temporary directory of its own: the one in /tmp holds a lock file of the build, which root owns.
+            useradd --create-home alice
+            chown -R alice .build
+            runuser -u alice -- env HOME=/home/alice TMPDIR=/home/alice \
+              PASSTUNNEL_TEST_OCSERV_SERVER=vpn.example.com:443 PASSTUNNEL_TEST_OCSERV_CA=/ocserv/ca.pem \
               PASSTUNNEL_TEST_OCSERV_PIN="$(cat /ocserv/pin.txt)" \
+              PASSTUNNEL_TEST_OCSERV_CERT_SERVER=172.31.211.11:443 PASSTUNNEL_TEST_OCSERV_CERT_DIR=/ocserv/client \
               swift test --skip-build --filter OcservSignInTests 2>&1 | tee signin.txt
             if grep -qE "^Test Case .* skipped" signin.txt; then echo "a test was skipped"; exit 1; fi
-            test "$(grep -c "^Test Case .OcservSignInTests\..* passed" signin.txt)" = 9'
+            test "$(grep -c "^Test Case .OcservSignInTests\..* passed" signin.txt)" = 16'
 
       - name: The server's log
         if: always()
-        run: docker logs ocserv 2>&1 | tail -n 200
+        run: |
+          docker logs ocserv 2>&1 | tail -n 200
+          docker logs ocserv-certificate 2>&1 | tail -n 200
 
   # Palo Alto GlobalProtect's sign-in against openconnect's own test portal and gateway,
   # tests/fake-gp-server.py, run unchanged with Debian's Python and Flask in the image of

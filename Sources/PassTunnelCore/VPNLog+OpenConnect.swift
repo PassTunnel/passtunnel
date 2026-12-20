@@ -285,7 +285,9 @@ extension VPNLog {
         if [
             noClientCertificate.lowercased(), "fatal alert: certificate is required",
             "client certificate required", "client certificate is required", "requires a client certificate",
-            "alert certificate required", "alert 'certificate is required'", "no client certificate provided"
+            "alert certificate required", "alert 'certificate is required'", "no client certificate provided",
+            // ocserv's answer to the first form, once it has the user name (it only asks for a certificate in TLS).
+            "got http response: http/1.1 401 no certificate"
         ]
         .contains(where: lower.contains) {
             return .signInUnusable("The server requested a client certificate. Check the certificate configured for this profile.")

@@ -2,8 +2,8 @@
 
 TEST ONLY. A container with Debian's [ocserv](https://ocserv.openconnect-vpn.net/) (an AnyConnect-compatible
 server) for PassTunnel's end-to-end tests of Cisco AnyConnect (issue #188; docs/ARCHITECTURE.md, "Tests (#188)").
-Every secret in it is a throwaway: the CA and server keys are made when the image is built (never committed),
-and the password and the TOTP secret below protect nothing. Never publish it beyond the machine that runs the
+Every secret in it is a throwaway: the CA, server and client keys are made when the image is built (never
+committed), and the password, the TOTP secret and the passphrase below protect nothing. Never publish it beyond the machine that runs the
 tests.
 
 ## What it offers
@@ -14,6 +14,7 @@ tests.
 | Users | `alice` and `bob`, password `example-password`, TOTP secret `GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ` (RFC 6238's test key "12345678901234567890"; 30 s, 6 digits, SHA-1) |
 | Codes | ocserv records each user's last accepted code in the oath users file and refuses it and anything older, as real servers do |
 | Server | `vpn.example.com`, `127.0.0.1` and `172.31.211.10` in the certificate, signed by a test CA: `/etc/ocserv/ca.pem`; the key's pin: `/etc/ocserv/pin.txt` |
+| Client certificate | Only when started with the argument `certificate` (`certificate.conf`): a certificate of the image's client CA, then the password and the code, all three. In `/etc/ocserv/client`: `alice.pem` with `alice-key.pem` (unencrypted), `bob.pem` with `bob-key.pem` (passphrase `example-passphrase`), and `other.pem` with `other-key.pem`, alice's name signed by another CA. Without a certificate ocserv takes the user name and answers "401 No certificate"; on one of another CA it closes the connection without a TLS alert |
 | Tunnel | IPv4 `10.211.0.0/24`, IPv6 `fd42:211::/48` (a /64 each); routes into the tunnel `10.212.0.0/16`, `fd42:212::/48`; around it `10.212.99.0/24`; DNS `10.212.0.53`, split DNS and default domain `corp.example.com` |
 | Inside | `10.212.0.80` / `fd42:212::80` answer ping; `intranet.corp.example.com` resolves to them (dnsmasq, only for `corp.example.com`) |
 | Not here | A host scan (CSD) or group list: ocserv asks for neither, so those paths stay with the unit tests (`AnyConnectConnectTests`) |
@@ -33,6 +34,13 @@ tunnel (CSTP CONNECT), which `openconnect --authenticate` never does.
   retry form (refused, the code counted as sent); `combined` delivery against these separate forms; the system
   CAs refusing the test CA (with the pin to offer); another pin; and a tunnel run with a cookie ocserv does not
   know, which ends at the CSTP CONNECT.
+  Against a second container started with `certificate`, only with `PASSTUNNEL_TEST_OCSERV_CERT_SERVER` set
+  (`OcservCertificateSignInTests.swift`): the right certificate with an unencrypted key and with a
+  passphrase-protected one; a wrong passphrase, refused by the import before openconnect runs; no certificate,
+  told as one the server requires; a certificate of another CA, refused with nothing sent; the right
+  certificate with a wrong code; and a sign-in cancelled at the form for the code. While openconnect runs, the
+  key and certificate files exist for the user alone (0600 in a 0700 directory), and they are gone after each of
+  these. The job runs the tests as a regular user, since root never imports a certificate.
 - **Tunnel, opt-in** (workflow `.github/workflows/ocserv-tunnel.yml`, not a required check):
   `run-tunnel-tests.sh` starts the image with `NET_ADMIN` and `/dev/net/tun`, and for each Linux DNS backend
   a client container of its own (`client.Dockerfile`: Ubuntu with a plain `/etc/resolv.conf`, Debian with
@@ -51,15 +59,18 @@ Locally, with Docker (Linux, or Docker Desktop on a Mac):
 ```sh
 docker build -t passtunnel-ocserv Tests/ocserv
 docker run -d --name ocserv -p 127.0.0.1:8443:443 passtunnel-ocserv
+docker run -d --name ocserv-certificate -p 127.0.0.1:8444:443 passtunnel-ocserv certificate
 docker cp ocserv:/etc/ocserv/ca.pem /tmp/ocserv-ca.pem
+docker cp ocserv-certificate:/etc/ocserv/client /tmp/ocserv-client
 PASSTUNNEL_TEST_OCSERV_SERVER=127.0.0.1:8443 PASSTUNNEL_TEST_OCSERV_CA=/tmp/ocserv-ca.pem \
   PASSTUNNEL_TEST_OCSERV_PIN="$(docker exec ocserv cat /etc/ocserv/pin.txt)" \
+  PASSTUNNEL_TEST_OCSERV_CERT_SERVER=127.0.0.1:8444 PASSTUNNEL_TEST_OCSERV_CERT_DIR=/tmp/ocserv-client \
   PASSTUNNEL_TEST_OCSERV_OPENCONNECT=/opt/homebrew/bin/openconnect \
   swift test --filter OcservSignInTests       # PASSTUNNEL_TEST_OCSERV_OPENCONNECT: on a Mac only
-docker rm -f ocserv
+docker rm -f ocserv ocserv-certificate; rm -r /tmp/ocserv-ca.pem /tmp/ocserv-client
 ```
 
-A successful sign-in takes a TOTP window of its own per user, so the tests take about a minute.
+A successful sign-in takes a TOTP window of its own per user and server, so the tests take about a minute.
 
 The tunnels (Linux or Docker Desktop; the binaries for Linux with the Swift standard library linked in):
 

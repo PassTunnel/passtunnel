@@ -7,6 +7,8 @@
 #   docker run -d --name ocserv -p 127.0.0.1:8443:443 passtunnel-ocserv                 # sign-in only
 #   docker run -d --name ocserv --cap-add NET_ADMIN --device /dev/net/tun \
 #     --sysctl net.ipv6.conf.all.disable_ipv6=0 -p 8443:443 passtunnel-ocserv          # with tunnels
+#   docker run -d --name ocserv-certificate -p 127.0.0.1:8444:443 passtunnel-ocserv certificate
+#                                                          # sign-in only, with a client certificate as well
 
 # debian:trixie-slim (Debian 13: ocserv 1.3.0 built with liboath, openconnect 9.12), pinned by the
 # digest of its multi-arch index; Dependabot updates the digest (.github/dependabot.yml).
@@ -20,7 +22,7 @@ RUN for try in 1 2 3; do \
     done; \
     rm -rf /var/lib/apt/lists/*
 
-COPY ocserv.conf /etc/ocserv/ocserv.conf
+COPY ocserv.conf certificate.conf /etc/ocserv/
 COPY users.oath /var/lib/ocserv/users.oath
 COPY dnsmasq.conf /etc/ocserv/dnsmasq.conf
 COPY entrypoint.sh /usr/local/sbin/ocserv-test
@@ -48,6 +50,28 @@ RUN set -eu; cd /etc/ocserv; \
         printf '%s\n%s\n' 'example-password' 'example-password' | ocpasswd -c /etc/ocserv/ocpasswd "$user"; \
     done; \
     chmod 0755 /usr/local/sbin/ocserv-test /usr/local/sbin/ocserv-test-cut; chmod 0600 /var/lib/ocserv/users.oath
+
+# The client certificates, also fresh for each build (Tests/ocserv/README.md): alice's, with an unencrypted
+# key; bob's, with a key protected by the passphrase "example-passphrase"; and other.pem, alice's name signed
+# by a CA of its own, which the server does not know. World-readable: the tests read copies as another user.
+RUN set -eu; mkdir /etc/ocserv/client; cd /etc/ocserv/client; \
+    for ca in ca other-ca; do \
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+            -subj "/CN=PassTunnel test client $ca (test only)" -keyout "$ca-key.pem" -out "$ca.pem" \
+            -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null; \
+    done; \
+    printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' \
+        'extendedKeyUsage=clientAuth' >client.ext; \
+    client() { \
+        openssl req -newkey rsa:2048 -nodes -subj "/CN=$2" -keyout "$1-key.pem" -out client.csr 2>/dev/null; \
+        openssl x509 -req -in client.csr -CA "$3.pem" -CAkey "$3-key.pem" -CAcreateserial -days 30 \
+            -extfile client.ext -out "$1.pem" 2>/dev/null; \
+    }; \
+    client alice alice ca; client bob bob ca; client other alice other-ca; \
+    openssl pkcs8 -topk8 -in bob-key.pem -passout pass:example-passphrase -out bob-encrypted.pem; \
+    mv bob-encrypted.pem bob-key.pem; \
+    rm ca-key.pem other-ca-key.pem other-ca.pem client.csr client.ext ./*.srl; chmod 0644 ./*.pem; \
+    cat /etc/ocserv/ocserv.conf /etc/ocserv/certificate.conf >/etc/ocserv/ocserv-certificate.conf
 
 EXPOSE 443/tcp 443/udp
 ENTRYPOINT ["/usr/local/sbin/ocserv-test"]

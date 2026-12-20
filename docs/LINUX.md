@@ -811,7 +811,9 @@ when asked.
   and code with the pin and in CA mode (the test CA handed to the sign-in by the test alone), the next
   window waited for instead of a spent code, which ocserv refuses; a wrong code; a wrong password, whose
   retry form gets the code (refused, the code counted as sent); `combined` delivery against separate
-  forms; the system's CAs; another pin; a cookie ocserv does not know. The workflow
+  forms; the system's CAs; another pin; a cookie ocserv does not know; and, against a second
+  container that asks for a client certificate too, the right one, none, another CA's, a wrong passphrase
+  and a cancelled sign-in. The workflow
   `ocserv-tunnel.yml` (not a required check; pull requests that touch the code it runs, weekly, by hand)
   connects real tunnels through passtunneld in containers with `NET_ADMIN` and `/dev/net/tun`, one per
   DNS backend (systemd-resolved, openresolv, the plain file): address, routes into and around the
