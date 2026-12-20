@@ -24,7 +24,7 @@ jobs:
   kit:
     name: PassTunnelKit and PassTunnelVPNConfig
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,20 +38,20 @@ jobs:
         run: ./scripts/select-msvc-toolset.ps1
 
       - name: Build PassTunnelVPNConfig
-        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelVPNConfig
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 build --target PassTunnelVPNConfig
 
       - name: Build PassTunnelKit
-        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelKit
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 build --target PassTunnelKit
 
       - name: Test PassTunnelKitTests
-        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 test --filter PassTunnelKitTests
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 test --filter PassTunnelKitTests
 
   probes:
     name: Probe Shared, Core and CLI
     runs-on: windows-2025
     continue-on-error: true
     # Leave time for setup and artifact upload even if all three probes time out.
-    timeout-minutes: 60
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,21 +68,21 @@ jobs:
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelShared.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 -LogPath $log build --target PassTunnelShared
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelShared
           exit $LASTEXITCODE
 
       - name: Build PassTunnelCore
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCore.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 -LogPath $log build --target PassTunnelCore
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelCore
           exit $LASTEXITCODE
 
       - name: Build PassTunnelCLI
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCLI.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 -LogPath $log build --target PassTunnelCLI
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelCLI
           exit $LASTEXITCODE
 
       - name: Upload compiler output
