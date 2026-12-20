@@ -52,6 +52,7 @@ struct AnyConnectSignIn: @unchecked Sendable {
     var caFile: String = OpenConnectConfig.systemCAFile
     /// `no-external-auth`: the Mac's bundled openconnect 9.21 has it (9.10 and later).
     var noExternalAuth = true
+    var identity: ClientIdentity?
 
     /// The tool's arguments: the config file and the mode, nothing else.
     static func arguments(configPath: String) -> [String] { ["--config=" + configPath, "--authenticate"] }
@@ -171,30 +172,20 @@ struct AnyConnectSignIn: @unchecked Sendable {
         func failed(_ error: Error, log: String = "", sent: Bool = false) -> Result<Success, Failure> {
             .failure(Failure(error: error, log: log, credentialsSent: sent))
         }
-        let text: String
+        let files: SignInFiles
         do {
-            text = try config.render(caFile: caFile, noExternalAuth: noExternalAuth)
-        } catch {
+            files = try SignInFiles(
+                config, temporaryDirectory: temporaryDirectory, caFile: caFile, noExternalAuth: noExternalAuth,
+                disableIPv6: false, identity: identity)
+        } catch let error as OpenConnectConfig.ValidationError {
             return failed(PTError.invalidField(Self.field(of: error)))
-        }
-        guard FileManager.default.isExecutableFile(atPath: toolPath) else { return failed(PTError.fileError(toolPath)) }
-
-        // A directory only this user can enter, for the file only this user can read.
-        var template = Array((temporaryDirectory.hasSuffix("/") ? temporaryDirectory : temporaryDirectory + "/").utf8CString)
-        template.removeLast()
-        template += Array("passtunnel-signin-XXXXXX".utf8CString)
-        guard let made = mkdtemp(&template) else { return failed(PTError.fileError(temporaryDirectory)) }
-        let directory = String(cString: made)
-        let configPath = directory + "/openconnect.conf"
-        defer {
-            unlink(configPath)
-            rmdir(directory)
-        }
-        do {
-            try Self.writeNewFile(configPath, Data(text.utf8))
         } catch {
             return failed(error)
         }
+        defer { files.remove() }
+        let configPath = files.configPath
+        guard FileManager.default.isExecutableFile(atPath: toolPath) else { return failed(PTError.fileError(toolPath)) }
+        let sensitive = secrets + (identity?.logSecrets ?? [])
 
         var input = Data(answers)
         defer { input.wipe() }
@@ -206,7 +197,7 @@ struct AnyConnectSignIn: @unchecked Sendable {
         } catch is ToolCancelled {
             return failed(PTError.connectCancelled)
         } catch let timedOut as ToolTimeout {
-            let log = Self.log(Self.redacted(timedOut.errorOutput, secrets: secrets))
+            let log = Self.log(Self.redacted(timedOut.errorOutput, secrets: sensitive))
             // At the last known address only: all of standard error, read to its end after the kill, shows nothing
             // sent and no TLS session, so nothing answered there; the code goes back.
             if Self.unanswered(timedOut, atKnownAddress: config.resolveAddress != nil, sent: VPNLog.openConnectCredentialsSent) {
@@ -226,7 +217,7 @@ struct AnyConnectSignIn: @unchecked Sendable {
         defer { stdout.wipe() }
         // Whatever COOKIE holds, read apart from the parser, so a cookie it refuses is masked too when the server
         // repeats it on standard error.
-        let secrets = secrets + Self.printedCookieSecrets(stdout)
+        let secrets = sensitive + Self.printedCookieSecrets(stdout)
         guard output.status == 0 else {
             let text = Self.redacted(output.errorOutput, secrets: secrets)
             let error = VPNLog.openConnectSignInError(
@@ -362,4 +353,40 @@ final class SecretBytes: @unchecked Sendable {
     /// Overwrites them with zeros (best effort: copies made earlier, such as the tool's input buffer, are
     /// overwritten by their owners).
     func wipe() { bytes.wipe() }
+}
+
+/// A single owner for the entire sign-in, including redirects, the second code and cancellation.
+struct SignInFiles {
+    let directory: String
+    var configPath: String { directory + "/openconnect.conf" }
+
+    init(
+        _ config: OpenConnectAuthConfig, temporaryDirectory: String, caFile: String,
+        noExternalAuth: Bool, disableIPv6: Bool, identity: ClientIdentity?
+    ) throws {
+        let base = temporaryDirectory.hasSuffix("/") ? temporaryDirectory : temporaryDirectory + "/"
+        var template = Array((base + "passtunnel-signin-XXXXXX").utf8CString)
+        guard let made = mkdtemp(&template) else { throw PTError.fileError(temporaryDirectory) }
+        directory = String(cString: made)
+        do {
+            let text = try config.render(
+                caFile: caFile, noExternalAuth: noExternalAuth, disableIPv6: disableIPv6,
+                identityDirectory: identity == nil ? nil : directory)
+            if let identity {
+                try AnyConnectSignIn.writeNewFile(directory + ClientIdentity.certificateFile, Data(identity.certificates.utf8))
+                try AnyConnectSignIn.writeNewFile(directory + ClientIdentity.keyFile, Data(identity.key.utf8))
+            }
+            try AnyConnectSignIn.writeNewFile(configPath, Data(text.utf8))
+        } catch {
+            remove()
+            throw error
+        }
+    }
+
+    func remove() {
+        unlink(directory + ClientIdentity.keyFile)
+        unlink(directory + ClientIdentity.certificateFile)
+        unlink(configPath)
+        rmdir(directory)
+    }
 }

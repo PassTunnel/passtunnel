@@ -136,6 +136,7 @@ public struct ProfileDestination: Equatable, Sendable {
         }
         field("passtunnel-destination-1")
         field(p.type.rawValue)
+        if let revision = p.clientIdentity { field(revision.uuidString) }
         let host: String
         var configSHA256: String?
         switch p.type {
@@ -1170,16 +1171,18 @@ public final class ConnectionManager: ObservableObject {
                                     profileID: id, profileDir: store.dir(id).path, host: p.host, port: p.port,
                                     username: creds.username ?? "", password: composed.secret, otp: composed.separateOTP,
                                     trustedCert: p.trustedCert, setDNS: p.setDNS, setRoutes: p.setRoutes,
-                                    logPath: store.logURL(id).path))
+                                    logPath: store.logURL(id).path, identity: creds.identity))
                         case .anyconnect:
                             // The user's own sign-in first; only its cookie goes to the helper.
                             started = try await signIn(
-                                p, username: creds.username ?? "", password: creds.password ?? "", composed: composed, otp: otp,
+                                p, identity: creds.identity, username: creds.username ?? "", password: creds.password ?? "", composed: composed,
+                                otp: otp,
                                 codeTime: codeTime, token: token, progress: &progress)
                         case .globalprotect:
                             // The portal's and the gateway's sign-in first; only the gateway's cookie goes to the helper.
                             started = try await globalProtectSignIn(
-                                p, username: creds.username ?? "", password: creds.password ?? "", otp: otp, totpSecret: creds.totpSecret,
+                                p, identity: creds.identity, username: creds.username ?? "", password: creds.password ?? "", otp: otp,
+                                totpSecret: creds.totpSecret,
                                 codeTime: codeTime, token: token, progress: &progress)
                         case .code:
                             throw PTError.codeOnlyProfile(id)  // refused before any secret was read (`checkConnectable`)
@@ -1208,6 +1211,9 @@ public final class ConnectionManager: ObservableObject {
                         progress.owned = false
                         progress.toolRan = true
                         return try await follow(p, token: token, session: session, onConnecting: accepted)
+                    }
+                    if p.type == .forti, creds.identity != nil, response.error?.contains("start_forti_identity") == true {
+                        throw PTError.helperFailed("Update the helper or daemon to use client certificates.")
                     }
                     throw PTError.helperFailed(response.error ?? "")
                 }
@@ -1331,7 +1337,7 @@ public final class ConnectionManager: ObservableObject {
     /// server's last known address (`progress.lastKnownAddress`) hands openconnect that address for the
     /// profile's host (`resolve`); everything else, the trust included, is the same.
     private func signIn(
-        _ p: Profile, username: String, password: String, composed: (secret: String, separateOTP: String?), otp: String?,
+        _ p: Profile, identity: ClientIdentity?, username: String, password: String, composed: (secret: String, separateOTP: String?), otp: String?,
         codeTime: Date?, token: Int, progress: inout AttemptProgress
     ) async throws -> HelperRequest {
         let id = p.id
@@ -1360,7 +1366,8 @@ public final class ConnectionManager: ObservableObject {
         setState(id, .connecting(Phase.signingIn))
 
         let run = AnyConnectSignIn(
-            toolPath: tool.path, runner: toolRunner, timeout: timing.signInTimeout, caFile: tool.caFile, noExternalAuth: tool.noExternalAuth)
+            toolPath: tool.path, runner: toolRunner, timeout: timing.signInTimeout, caFile: tool.caFile, noExternalAuth: tool.noExternalAuth,
+            identity: identity)
         let cancellation = ToolCancellation()
         signIns[id] = cancellation
         defer { if signIns[id] === cancellation { signIns[id] = nil } }
@@ -1441,7 +1448,7 @@ public final class ConnectionManager: ObservableObject {
     /// TOTP period when a second part may wait for the next window. The rest as `signIn`; the last known address is
     /// the portal's (or, with `skip_portal`, the gateway's) host's, and learned only when the gateway is on that host.
     private func globalProtectSignIn(
-        _ p: Profile, username: String, password: String, otp: String?, totpSecret: Data?, codeTime: Date?, token: Int,
+        _ p: Profile, identity: ClientIdentity?, username: String, password: String, otp: String?, totpSecret: Data?, codeTime: Date?, token: Int,
         progress: inout AttemptProgress
     ) async throws -> HelperRequest {
         let id = p.id
@@ -1501,7 +1508,7 @@ public final class ConnectionManager: ObservableObject {
         let run = GlobalProtectSignIn(
             toolPath: tool.path, runner: toolRunner,
             timeout: GlobalProtectSignIn.timeout(base: timing.signInTimeout, secondPartPeriod: second == nil ? nil : p.totp.period),
-            caFile: tool.caFile, noExternalAuth: tool.noExternalAuth, disableIPv6: tool.disableIPv6)
+            caFile: tool.caFile, noExternalAuth: tool.noExternalAuth, disableIPv6: tool.disableIPv6, identity: identity)
         let cancellation = ToolCancellation()
         signIns[id] = cancellation
         defer { if signIns[id] === cancellation { signIns[id] = nil } }
@@ -1730,6 +1737,7 @@ public final class ConnectionManager: ObservableObject {
         var username: String?
         var password: String?  // nil: certificate only
         var otp: String?  // `.ask` code
+        var identity: ClientIdentity?
         var totpSecret: Data?
     }
 
@@ -1747,6 +1755,13 @@ public final class ConnectionManager: ObservableObject {
         }
         try vault.refuseUnconfirmable(p, SecretVault.usedKinds(p))
         var out: [SecretKind: String] = [:]
+        if p.clientIdentity != nil {
+            guard try Secrets.exists(p.id, .identity) else { throw ClientIdentity.Failure.missing }
+            if p.requireAuth != .off {
+                vault.reconcile(p)
+                guard try Secrets.isProtectedChecked(p.id, .identity) else { throw PTError.protectionUnavailable }
+            }
+        }
         for kind in SecretVault.usedKinds(p) {
             if let value = vault.available(p.id, kind) {
                 out[kind] = value
@@ -1825,6 +1840,10 @@ public final class ConnectionManager: ObservableObject {
             return v.isEmpty ? nil : v
         }
         var c = Credentials()
+        if let revision = p.clientIdentity {
+            guard p.type == .forti || p.type.usesOpenConnect else { throw PTError.invalidField("client_identity") }
+            c.identity = try ClientCertificate.resolve(revision, stored: stored[.identity])
+        }
         if p.type == .openvpn && p.passwordMode == .none { return c }
 
         let fixed = p.username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2519,6 +2538,10 @@ public final class ConnectionManager: ObservableObject {
                     }
                 }
             } else {
+                if p.type == .forti, let error = VPNLog.clientCertificateError(log) {
+                    if owned { await stopQuietly(id) }
+                    throw error
+                }
                 if VPNLog.isAuthFailure(log) {
                     if owned { await stopQuietly(id) }
                     throw PTError.authFailed(VPNLog.tail(log))
@@ -2570,6 +2593,7 @@ public final class ConnectionManager: ObservableObject {
                     if hasUserStoppedMarker(id) { throw PTError.connectCancelled }
                     let final = VPNLog.read(logURL)
                     if p.type.usesOpenConnect { throw anyConnectEnded(final) }
+                    if p.type == .forti, let error = VPNLog.clientCertificateError(final) { throw error }
                     if VPNLog.isAuthFailure(final) { throw PTError.authFailed(VPNLog.tail(final)) }
                     throw ended(p, log: final, exited: true)
                 }
@@ -2591,6 +2615,10 @@ public final class ConnectionManager: ObservableObject {
     /// with the log's tail (the server ended the session, the cookie was refused, the helper stopped a set-up
     /// that failed or took too long).
     private func anyConnectEnded(_ log: String) -> PTError {
+        if VPNLog.clientCertificateError(log) != nil {
+            return .signInUnusable(
+                "The gateway requested or refused a client certificate during tunnel setup. Only sign-in supports client certificates.")
+        }
         if let reason = VPNLog.toolLoadFailure(log) { return .toolUnsupported(reason: reason, log: VPNLog.tail(log)) }
         return .connectFailed(VPNLog.tail(log))
     }
@@ -2636,6 +2664,7 @@ public final class ConnectionManager: ObservableObject {
     /// True when the profile may be reconnected without asking: enabled, unattended, secrets present.
     public func canAutoReconnect(_ p: Profile) -> Bool {
         guard p.autoReconnect, p.unattended else { return false }
+        if p.clientIdentity != nil && !Secrets.has(p.id, .identity) { return false }
         if p.passwordMode == .keychain && !Secrets.has(p.id, .password) { return false }
         if p.otpMode == .totp && !Secrets.has(p.id, .totp) { return false }
         return true
@@ -2748,7 +2777,7 @@ public final class ConnectionManager: ObservableObject {
 
     /// Wrong credentials or missing secrets will not fix themselves; retrying could lock the account.
     static func isRetryable(_ error: Error) -> Bool {
-        if error is DestinationChangedError || error is ProtectionKeyMismatch || error is ProtectionKeyUnusable
+        if error is ClientIdentity.Failure || error is DestinationChangedError || error is ProtectionKeyMismatch || error is ProtectionKeyUnusable
             || error is KeychainItemNotReplaced || error is SecretStoreUnavailable
         {
             return false

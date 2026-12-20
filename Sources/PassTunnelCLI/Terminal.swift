@@ -56,11 +56,14 @@ enum CLITerminal {
     static func askSecret(_ prompt: String) -> String? {
         FileHandle.standardError.write(Data(prompt.utf8))
         var original = termios()
-        guard tcgetattr(STDIN_FILENO, &original) == 0 else { return readLine(strippingNewline: true) }
+        guard tcgetattr(STDIN_FILENO, &original) == 0 else { return nil }
         savedTermios = original
         var silent = original
         silent.c_lflag &= ~tcflag_t(ECHO)
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &silent)
+        guard tcsetattr(STDIN_FILENO, TCSAFLUSH, &silent) == 0 else {
+            savedTermios = nil
+            return nil
+        }
         let previous = signal(SIGINT, restoreAndExit)
         defer {
             tcsetattr(STDIN_FILENO, TCSAFLUSH, &original)

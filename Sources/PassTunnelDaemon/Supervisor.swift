@@ -269,7 +269,7 @@ final class Supervisor {
             var job = Job(
                 profileID: plan.profileID, ownerUID: plan.ownerUID, pid: pid, executable: tool.path, tool: plan.tool,
                 sessionDir: plan.sessionDir, mgmtSocket: plan.mgmtSocket, logFD: logCopy)
-            if let fds = pipeFDs, let secrets = plan.maskedSecrets {
+            if let fds = pipeFDs, case .log = output, let secrets = plan.maskedSecrets {
                 // The copier takes both descriptors over; the tool's output is lost, never the tool, without a log.
                 let logFD = fcntl(plan.logFD, F_DUPFD_CLOEXEC, 0)
                 if logFD >= 0 {
@@ -280,7 +280,8 @@ final class Supervisor {
                 pipeFDs = (-1, fds.write)
             } else if let fds = pipeFDs, case .copied(let setDNS) = output {
                 let key = job.key
-                let copier = OutputCopier(readFD: fds.read, logFD: fcntl(plan.logFD, F_DUPFD_CLOEXEC, 0)) { [weak self] line in
+                let copier = OutputCopier(readFD: fds.read, logFD: fcntl(plan.logFD, F_DUPFD_CLOEXEC, 0), secrets: plan.maskedSecrets) {
+                    [weak self] line in
                     guard let self else { return }
                     self.queue.async { [weak self] in self?.received(line, key: key, pid: pid) }
                 }

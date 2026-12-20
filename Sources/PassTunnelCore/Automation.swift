@@ -76,6 +76,7 @@ public enum AutomationErrorCode: String, Codable, CaseIterable, Sendable {
         switch error {
         case let e as AutomationError: return e.code
         case let e as ConnectFailedError: return of(e.error)
+        case is ClientIdentity.Failure: return .configInvalid
         case is CLIUsageError: return .invalidArgument
         case is DestinationChangedError: return .destinationChanged
         case is ProtectionKeyMismatch, is ProtectionKeyUnusable, is SecretStoreUnavailable: return .keychainError

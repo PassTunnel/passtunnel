@@ -223,6 +223,7 @@ extension VPNLog {
     ) -> PTError {
         let tail = tail(text)
         if status > 128, let reason = toolLoadFailure(text) { return .toolUnsupported(reason: reason, log: tail) }
+        if let error = clientCertificateError(text) { return error }
         let lines = openConnectLines(text)
         if credentialsSent {
             // A name that could not be found after the sign-in went out (a server that sends it on): a name problem.
@@ -245,5 +246,29 @@ extension VPNLog {
             return .signInNeedsMoreAnswers(log: tail)
         }
         return .connectFailed(tail)
+    }
+}
+
+extension VPNLog {
+    /// Only explicit client-authentication messages. A local failure to verify the server
+    /// certificate or a generic handshake failure must retain its original diagnosis.
+    static func clientCertificateError(_ text: String) -> PTError? {
+        let lower = text.lowercased()
+        if [
+            "client certificate required", "client certificate is required", "requires a client certificate",
+            "alert certificate required", "alert 'certificate is required'", "no client certificate provided"
+        ]
+        .contains(where: lower.contains) {
+            return .signInUnusable("The server requires a client certificate. Import one for this profile.")
+        }
+        if [
+            "client certificate rejected", "client certificate authentication failed", "invalid client certificate",
+            "alert bad certificate", "alert certificate expired", "alert certificate revoked", "alert unknown ca",
+            "alert 'certificate is bad'", "alert 'certificate has expired'", "alert 'certificate has been revoked'"
+        ]
+        .contains(where: lower.contains) {
+            return .signInUnusable("The server refused the client certificate. Check its validity and issuer.")
+        }
+        return nil
     }
 }

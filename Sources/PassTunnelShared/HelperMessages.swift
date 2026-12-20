@@ -93,6 +93,7 @@ public struct FortiStart: Codable, Equatable, CustomStringConvertible, CustomDeb
     public var host: String
     public var port: Int
     public var username: String
+    public var identity: ClientIdentity?
     public var password: String
     public var otp: String?
     public var trustedCert: String
@@ -103,7 +104,7 @@ public struct FortiStart: Codable, Equatable, CustomStringConvertible, CustomDeb
     public init(
         profileID: String, profileDir: String, host: String, port: Int = 443,
         username: String, password: String, otp: String? = nil, trustedCert: String = "",
-        setDNS: Bool = false, setRoutes: Bool = true, logPath: String
+        setDNS: Bool = false, setRoutes: Bool = true, logPath: String, identity: ClientIdentity? = nil
     ) {
         self.profileID = profileID
         self.profileDir = profileDir
@@ -111,6 +112,7 @@ public struct FortiStart: Codable, Equatable, CustomStringConvertible, CustomDeb
         self.port = port
         self.username = username
         self.password = password
+        self.identity = identity
         self.otp = otp
         self.trustedCert = trustedCert
         self.setDNS = setDNS
@@ -120,6 +122,7 @@ public struct FortiStart: Codable, Equatable, CustomStringConvertible, CustomDeb
 
     enum CodingKeys: String, CodingKey {
         case profileID = "profile_id", profileDir = "profile_dir", host, port, username, password, otp
+        case identity
         case trustedCert = "trusted_cert", setDNS = "set_dns", setRoutes = "set_routes", logPath = "log_path"
     }
 
@@ -270,6 +273,7 @@ public enum HelperRequest: Codable, Equatable {
     public static let maxRouteRepairTimeout: TimeInterval = 4
 
     enum Kind: String, Codable {
+        case startFortiIdentity = "start_forti_identity"
         case startOpenVPN = "start_openvpn", startForti = "start_forti", startOpenConnect = "start_openconnect", stop, status
         case removeSessionRoutes = "remove_session_routes"
     }
@@ -282,7 +286,11 @@ public enum HelperRequest: Codable, Equatable {
         let c = try decoder.container(keyedBy: TypeKey.self)
         switch try c.decode(Kind.self, forKey: .type) {
         case .startOpenVPN: self = .startOpenVPN(try OpenVPNStart(from: decoder))
-        case .startForti: self = .startForti(try FortiStart(from: decoder))
+        case .startForti, .startFortiIdentity:
+            let start = try FortiStart(from: decoder)
+            let kind = try c.decode(Kind.self, forKey: .type)
+            guard (start.identity != nil) == (kind == .startFortiIdentity) else { throw HelperCore.RequestError.invalidField("identity") }
+            self = .startForti(start)
         case .startOpenConnect: self = .startOpenConnect(try OpenConnectStart(from: decoder))
         case .stop:
             let s = try decoder.container(keyedBy: StopKeys.self)
@@ -306,7 +314,7 @@ public enum HelperRequest: Codable, Equatable {
             try c.encode(Kind.startOpenVPN, forKey: .type)
             try s.encode(to: encoder)
         case .startForti(let s):
-            try c.encode(Kind.startForti, forKey: .type)
+            try c.encode(s.identity == nil ? Kind.startForti : .startFortiIdentity, forKey: .type)
             try s.encode(to: encoder)
         case .startOpenConnect(let s):
             try c.encode(Kind.startOpenConnect, forKey: .type)

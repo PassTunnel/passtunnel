@@ -19,7 +19,7 @@ import AppKit
 /// - `connect`: the saved password is encrypted; the TOTP secret stays readable so live codes need no
 ///   prompt. Without a saved password, the TOTP secret is encrypted instead (otherwise the setting
 ///   would protect nothing), and its code is hidden until confirmed, as with `always`.
-/// - `always`: both are encrypted.
+/// - `always`: both are encrypted. Both settings also encrypt an imported client identity.
 ///
 /// Decrypted values are kept in memory for the reuse window (`Preferences.authReuseMinutes`) per
 /// profile, so a credential sheet or an immediate retry does not ask twice; sleep and screen lock end
@@ -65,16 +65,17 @@ public final class SecretVault: ObservableObject {
 
     /// The secrets the profile's setting encrypts.
     public nonisolated static func protectedKinds(_ p: Profile) -> Set<SecretKind> {
+        let identity: Set<SecretKind> = p.clientIdentity == nil ? [] : [.identity]
         switch p.requireAuth {
         case .off: return []
-        case .connect: return p.passwordMode == .keychain ? [.password] : [.totp]
-        case .always: return [.password, .totp]
+        case .connect: return identity.union(p.passwordMode == .keychain ? [.password] : [.totp])
+        case .always: return identity.union([.password, .totp])
         }
     }
 
     // An older save can leave a password behind after clearing the account's password mode.
     private nonisolated static func activeKinds(_ p: Profile) -> [SecretKind] {
-        guard p.type.isCodeOnly else { return SecretKind.allCases }
+        guard p.type.isCodeOnly else { return SecretKind.allCases.filter { $0 != .identity || p.clientIdentity != nil } }
         let used = usedKinds(p)
         return SecretKind.allCases.filter(used.contains)
     }
@@ -82,6 +83,7 @@ public final class SecretVault: ObservableObject {
     /// The stored secrets this profile uses.
     public nonisolated static func usedKinds(_ p: Profile) -> Set<SecretKind> {
         var kinds: Set<SecretKind> = []
+        if p.clientIdentity != nil { kinds.insert(.identity) }
         if p.passwordMode == .keychain { kinds.insert(.password) }
         if p.otpMode == .totp { kinds.insert(.totp) }
         return kinds

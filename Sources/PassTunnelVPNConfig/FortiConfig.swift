@@ -85,7 +85,7 @@ public struct FortiConfig: Equatable, CustomStringConvertible, CustomDebugString
         }
     }
 
-    /// Every key `render` can write, in its order.
+    /// Every standard key `render` can write, in its order.
     public static let renderedKeys = [
         "host", "port", "username", "password", "otp", "ca-file", "trusted-cert",
         "set-routes", "set-dns", "pppd-use-peerdns"
@@ -97,7 +97,7 @@ public struct FortiConfig: Equatable, CustomStringConvertible, CustomDebugString
     /// the distribution's that the Linux daemon found. With `handlesDNS` false, openfortivpn and pppd
     /// leave DNS alone whatever `setDNS` says (`set-dns` and `pppd-use-peerdns` 0): the Linux daemon
     /// applies it itself.
-    public func render(caFile: String = FortiConfig.systemCAFile, handlesDNS: Bool = true) throws -> String {
+    public func render(caFile: String = FortiConfig.systemCAFile, handlesDNS: Bool = true, identityDirectory: String? = nil) throws -> String {
         try validate()
         guard Self.isValidPath(caFile) else {
             throw ValidationError.invalidValue(field: "CA file", reason: "not an absolute path without spaces or control characters")
@@ -113,12 +113,16 @@ public struct FortiConfig: Equatable, CustomStringConvertible, CustomDebugString
         // Explicit, so openfortivpn never falls back to OpenSSL's default store (a Homebrew prefix).
         lines.append("ca-file = \(caFile)")
         if !trustedCert.isEmpty { lines.append("trusted-cert = \(trustedCert.lowercased())") }
+        if let dir = identityDirectory {
+            lines.append("user-cert = \(dir + ClientIdentity.certificateFile)")
+            lines.append("user-key = \(dir + ClientIdentity.keyFile)")
+        }
         lines.append("set-routes = \(setRoutes ? 1 : 0)")
         let dns = setDNS && handlesDNS
         lines.append("set-dns = \(dns ? 1 : 0)")
         lines.append("pppd-use-peerdns = \(dns ? 1 : 0)")
         let text = lines.joined(separator: "\n") + "\n"
-        try Self.checkRendered(text, lineCount: lines.count)
+        try Self.checkRendered(text, lineCount: lines.count, identityDirectory: identityDirectory)
         return text
     }
 
@@ -132,8 +136,15 @@ public struct FortiConfig: Equatable, CustomStringConvertible, CustomDebugString
     /// Defense in depth for the file a root process reads: `text` must be exactly `lineCount` lines, each
     /// ending in "\n", with no NUL, CR or other control byte, and every line either a `#` comment or
     /// `key = value` with a key from `renderedKeys`, each key at most once and in that order.
-    static func checkRendered(_ text: String, lineCount: Int) throws {
+    static func checkRendered(_ text: String, lineCount: Int, identityDirectory: String? = nil) throws {
         func fail(_ reason: String) -> ValidationError { .unsafeOutput(reason) }
+        var renderedKeys = Self.renderedKeys
+        var expected: [String: String] = [:]
+        if let dir = identityDirectory {
+            expected = ["user-cert": dir + ClientIdentity.certificateFile, "user-key": dir + ClientIdentity.keyFile]
+            guard expected.values.allSatisfy({ OpenConnectSyntax.isSafePath($0) }) else { throw fail("invalid identity path") }
+            renderedKeys.insert(contentsOf: ["user-cert", "user-key"], at: renderedKeys.firstIndex(of: "set-routes")!)
+        }
         let bytes = Array(text.utf8)
         guard !bytes.contains(0) else { throw fail("NUL byte") }
         guard !bytes.contains(0x0D) else { throw fail("carriage return") }
@@ -154,8 +165,12 @@ public struct FortiConfig: Equatable, CustomStringConvertible, CustomDebugString
             guard let k = renderedKeys[next...].firstIndex(of: key) else {
                 throw fail("line \(n + 1) has an unexpected or repeated key")
             }
+            if let path = expected.removeValue(forKey: key), !line[(eq + 2)...].elementsEqual(path.utf8) {
+                throw fail("unexpected identity path")
+            }
             next = k + 1
         }
+        guard expected.isEmpty else { throw fail("missing client identity") }
     }
 
     // MARK: - Validation helpers

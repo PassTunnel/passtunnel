@@ -243,6 +243,7 @@ public enum PTError: Error, Equatable, LocalizedError {
             #endif
         case .protectedSecretUnreadable(let kind):
             switch kind {
+            case .identity: return String(localized: "The saved client certificate cannot be decrypted. Import it again.")
             case .password:
                 return String(
                     localized:

@@ -113,7 +113,7 @@ enum CLIHelp {
         ("import", "passtunnel import FILE [--name NAME] [--json]"),
         ("export", "passtunnel export ID [-o FILE] [--json]"),
         ("rm", "passtunnel rm ID [-y|--yes] [--json]"),
-        ("secret", "passtunnel secret ID password|totp [--json]"),
+        ("secret", "passtunnel secret ID password|totp|certificate [options] [--json]"),
         ("default", "passtunnel default [ID] [--json]"),
         ("pin", "passtunnel pin ID [--json]"),
         ("unpin", "passtunnel unpin ID [--json]"),
@@ -214,6 +214,15 @@ enum CLIHelp {
     static func usage(for command: String?) -> String {
         if let command, let line = (synopsis + hiddenSynopsis).first(where: { $0.0 == command }) {
             var text = String(localized: "Usage:") + " " + line.1 + "\n  " + summary(command)
+            if command == "secret" {
+                text += "\n  passtunnel secret ID certificate FILE [--key PEM] [--json]"
+                text += "\n  passtunnel secret ID certificate --remove [--json]"
+                text +=
+                    "\n  "
+                    + String(
+                        localized:
+                            "Import PKCS #12 or PEM. Enter the passphrase at the prompt or on standard input. Leave it empty for an unlocked key.")
+            }
             if command == "set" {
                 text +=
                     "\n  "

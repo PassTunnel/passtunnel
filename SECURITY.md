@@ -351,6 +351,29 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   this cannot be redirected to another file (the helper still checks it is a socket and never
   follows links). The socket is removed with the run directory when OpenVPN exits.
 
+### Imported client certificates
+
+The original file stays with you. Protect it separately. Import runs as your user. It uses the
+system certificate tool with the passphrase on stdin. The tool sees only a generated path for
+the private input copy. PassTunnel discards the passphrase and tool diagnostics. It saves the
+unlocked key and certificate chain together in the profile's secret store. Both confirmation
+settings protect this item. A local revision number links it to the profile. Neither the item
+nor the revision goes into a share file.
+
+During sign-in the VPN tool can read an unencrypted key. The temporary files are created
+exclusively with mode 0600, inside a private user directory for import and openconnect sign-in
+or inside the root-owned session directory for openfortivpn. PassTunnel removes them on normal
+completion, failure and cancellation. Forced termination or a power loss can leave private
+files behind. Unlinking a file does not guarantee erasure from storage or snapshots.
+
+Only openfortivpn receives the identity as root. The helper accepts a bounded PEM chain and
+one PKCS #8 key through a separate request type, checks their framing and generates both file
+names itself. Older helpers reject the new request. The openconnect tunnel receives only the
+usual cookie and connection settings. Servers requiring another client certificate handshake
+during tunnel setup are unsupported. During sign-in a server can direct openconnect to another
+server, including a gateway, which can also request the client certificate. Choose trusted
+servers and check the configured pins before importing an identity.
+
 ### How FortiGate is started
 
 - The openfortivpn configuration is **rendered by the helper from typed fields** (host, port, user
@@ -750,7 +773,7 @@ your Mac may exist and belong to whoever installed Homebrew. Each is kept out of
   the bundled p11-kit reads no file of the Homebrew prefix. The build fails when any Homebrew path is
   left in it, and CI checks with module files in the runner's Homebrew prefix that Homebrew's
   openconnect runs them and the bundled one does not. PassTunnel also passes no option that uses
-  PKCS#11 (no client certificate, key or token) and sets `P11_KIT_NO_USER_CONFIG=1`.
+  PKCS#11 (only generated file paths for imported identities) and sets `P11_KIT_NO_USER_CONFIG=1`.
 - **GnuTLS's configuration file** (`/opt/homebrew/etc/gnutls/config`, which may also name a PKCS#11
   provider library to load) and **its CA store** (`/opt/homebrew/etc/gnutls/cert.pem`): overwritten
   with `/var/empty/none` in the bundled `libgnutls` the same way. On top of that the helper starts the
@@ -864,8 +887,8 @@ the masked log, the compiled-in paths); this is what differs. The details are in
 
 ## Secrets and files
 
-- **Keychain.** Passwords and TOTP secrets are stored only in the macOS Keychain as generic
-  passwords (service `PassTunnel`, accounts `<profile-id>/password` and `<profile-id>/totp`) in
+- **Keychain.** Passwords, imported client identities and TOTP secrets are stored only in the macOS Keychain as generic
+  passwords (service `PassTunnel`, accounts `<profile-id>/password`, `<profile-id>/identity` and `<profile-id>/totp`) in
   your login keychain. They are not synced to iCloud Keychain, but Migration Assistant and backups
   carry them to another Mac together with the rest of the login keychain (items encrypted with
   [Confirm with Touch ID](#confirm-with-touch-id-secure-enclave) move too, but cannot be decrypted
@@ -946,6 +969,7 @@ account name as authenticated data, so an envelope cannot be moved to another it
 - `connect`: the saved password is encrypted; the TOTP secret stays readable so live codes show
   without a prompt. A profile without a saved password gets its TOTP secret encrypted instead
   (otherwise the option would protect nothing), and its code is hidden until you confirm.
+- Both settings encrypt an imported client identity.
 - `always`: the password and the TOTP secret are encrypted; codes are hidden until you confirm.
 
 **Decrypting is the confirmation.** There is no separate yes/no check that could be skipped: without

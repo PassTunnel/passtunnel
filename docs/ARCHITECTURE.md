@@ -229,7 +229,7 @@ public enum PT {
   - Linux only (`~/.local/share/passtunnel/`, LINUX.md): `secrets/<account>.cred` (systemd-creds
     store), `secrets.enc` and `.secrets.lock` (file store)
 - Keychain: generic password, service `PT.keychainService` (env `PASSTUNNEL_KEYCHAIN_SERVICE` overrides
-  for tests), account `"<profileID>/password"` and `"<profileID>/totp"`. Use the Security framework
+  for tests), accounts `<profileID>/password`, `<profileID>/totp` and `<profileID>/identity`. Use the Security framework
   (`SecItemAdd/CopyMatching/Delete`), never the `security` CLI. App and CLI are the same binary,
   so Keychain ACLs never prompt between them. Items live in the file-based login keychain (no
   `kSecUseDataProtectionKeychain`): not synced to iCloud Keychain, but carried by Migration Assistant and
@@ -240,12 +240,51 @@ public enum PT {
   times); when the old item cannot be removed nothing is written (`KeychainItemNotReplaced`, not retried
   by reconnects). The previous value is read before the delete; when `SecItemAdd` of the new value fails,
   it is added back as a new item (best effort) and `PTError.keychain(status)` is thrown. `ProfileStore.create` first removes every item under the new id (`Secrets.deleteAll`:
-  password, totp, sekey), so a new profile never inherits orphaned items. A value is plain text, or, for profiles with
+  password, totp, identity, sekey), so a new profile never inherits orphaned items. A value is plain text, or, for profiles with
   `requireAuth` ("Confirm with Touch ID"), an envelope `ptse1:…` (`SecretEnvelope`); plain values that start
   with `ptse`/`ptpl` are stored as `ptpl1:<value>`. `"<profileID>/sekey"` holds the profile's protection
   key (`ProtectionKeyRecord`, JSON: Secure Enclave `dataRepresentation` + X9.63 public key); it is never a
-  `SecretKind` (the CLI's `secret` command cannot name it). `ProfileStore.delete` removes all three.
+  `SecretKind` (the CLI's `secret` command cannot name it). `ProfileStore.delete` removes all four.
 - JSON uses snake_case keys (`JSONEncoder.keyEncodingStrategy = .convertToSnakeCase`), pretty, sorted.
+
+### File-based client identities (#378)
+
+For `forti`, `anyconnect` and `globalprotect`, a client identity supplements the profile's usual
+answers. The application entry points are `ClientCertificate.load` and `ClientCertificate.save`.
+The CLI accepts `passtunnel secret ID certificate FILE [--key PEM] [--json]` and
+`passtunnel secret ID certificate --remove [--json]`. Give a PKCS #12 bundle, a combined PEM, or a
+leaf-first PEM chain and a separate PEM key. Put the passphrase on standard input or enter it at
+the hidden prompt. Press Return for none. With `--no-input` only an empty passphrase is tried.
+
+1. The user process opens regular files up to 256 KiB each, refusing symbolic links at the final
+   component. It runs `/usr/bin/openssl` with a fixed environment and time limit. A generated
+   private copy supplies file input when stdin carries the passphrase. PKCS #12 bag attributes
+   are discarded. The importer converts the key to unencrypted PKCS #8, compares the public
+   keys and checks leaf expiry. The latter two checks run again before connecting. Only install
+   a single identity. The passphrase unlocks the original file once and is discarded.
+2. The vault holds one UTF-8 item under `identity`, a revision UUID followed by a newline and
+   JSON containing the PEM chain and key. Store size limits still apply, including 8,191 bytes
+   for the secret service. Only the revision (`client_identity`) enters local profile JSON.
+   It participates in `ProfileDestination` and is omitted from shares. Changing it invalidates
+   cached confirmations. Missing or mismatched revisions stop the connection, including after
+   an interrupted update. Both confirmation settings encrypt this item. Old profiles have no
+   revision and need no new item.
+3. `SignInFiles` writes `client.pem` and `client.key` with mode 0600 in the user sign-in directory.
+   Only with that directory supplied does the final check require `certificate` and `sslkey`
+   with the two exact paths. The existing stdin answers, pins and cookie checks stay in force.
+   In 9.21, `main.c` skips `openconnect_obtain_cookie` with a supplied cookie. `cstp.c` sends
+   the webvpn cookie and `gpst.c` uses the gateway cookie for getconfig and tunnel requests.
+   This supports servers that accept the cookie alone. A gateway can still return “Valid client
+   certificate is required” during getconfig (`gpst.c`, status 513). That deployment is unsupported.
+   No identity goes into the root openconnect request, even on retry.
+4. For `forti`, protocol 6 uses the distinct wire type `start_forti_identity`. The old
+   `start_forti` stays unchanged. A helper that ignores unknown fields must still reject an
+   unknown type. Both supervisors use `prepareForti`. Decoding requires canonical PEM with
+   bounded DER framing, up to eight certificates (24 KiB total) and one key (8 KiB).
+   The TLS library parses the inner structures. Only the helper chooses paths beneath its
+   session directory. The final check requires both exact `user-cert` and `user-key` values.
+   The Linux output copier masks complete lines for the log while feeding the original lines
+   to its DNS parser. Session teardown also removes the files when only recovery records remain.
 
 ## Model (`PassTunnelKit/Model.swift`)
 
@@ -2144,7 +2183,7 @@ code, nor parses the server's login forms (the most complex server-controlled pa
    can read, removed after the run, rendered and checked like the root file (below;
    `OpenConnectAuthConfig`, VPNConfig): `protocol anyconnect`,
    `server https://<host>[:<port>][/<usergroup>]`, `user <name>` (the user name never goes in argv),
-   `authgroup <group>` when set, the trust lines, `non-inter`, `passwd-on-stdin`, and
+   `authgroup <group>` when set, the trust lines, `non-inter`, the optional identity pair, `passwd-on-stdin`, and
    `no-external-auth` where the tool has it (below). Standard input holds the answers, one per line
    (`OpenConnectAnswers`): `.combined` → line 1 the composed secret; `.separate` (this type's
    default) → line 1 the password, line 2 the code. openconnect gives line 1 to the first password
@@ -2419,13 +2458,13 @@ no-dtls                                       (only with tls_only)
 - DTLS (UDP) is on by default; the per-profile `tls_only` renders `no-dtls`.
 - Not rendered: `useragent` (openconnect's default string; no field in Phase 1) and `-v` (INFO is
   the default; higher levels and `dump-http-traffic` would log the cookie).
-- Refused, never rendered (there is no raw option input at all). `OpenConnectOptions` lists every
-  long option of openconnect 9.21 (`long_options`, `main.c` 235–326) and gives each one neither file
-  renders a reason (`OpenConnectOptions.refused`); the tests check that table covers all 81 and that
-  both final checks refuse each refused option in every form openconnect would read. Among them:
+- Refused in the baseline files (there is no raw option input). `OpenConnectOptions` lists every
+  long option of openconnect 9.21 (`long_options`, `main.c` 235–326) and gives each refused option
+  a reason (`OpenConnectOptions.refused`); the tests check that table covers all 81 and that
+  both baseline checks refuse each refused option in every form openconnect would read. Among them:
   `script-tun`, `csd-wrapper`, `csd-user`, `external-browser`, `setuid`, `background`, `pid-file`,
   `syslog`, `interface` (a named device could attach to another user's persistent tun on Linux, as
-  OpenVPN's `dev`), `certificate`, `sslkey`, `mca-*`, `key-password*`, `token-*`, `config`, `xmlconfig`
+  OpenVPN's `dev`), `mca-*`, `key-password*`, `token-*`, `config`, `xmlconfig`
   (openconnect writes the server's XML profile to that path, as root), `proxy*`, `libproxy`,
   `dump-http-traffic`, `gnutls-debug`, `gnutls-priority`, `dtls*-ciphers`, `allow-insecure-crypto`,
   `no-cert-check`, `force-*`, `cafile` other than the system bundle, `os`, `version-string`,
@@ -2461,7 +2500,7 @@ and how each is kept out of the root run:
 | `/opt/homebrew/etc/vpnc/vpnc-script` (`DEFAULT_VPNCSCRIPT`) | no `script` given (`main.c` 2439), run with `/bin/sh -c` | `script` always rendered, `checkRendered` |
 | `/opt/homebrew/etc/gnutls/config` (system priority file; may name a PKCS#11 provider to load) | GnuTLS initialization | overwritten with `/var/empty/none` in the bundled `libgnutls` (#179, below); also `GNUTLS_SYSTEM_PRIORITY_FILE=/dev/null` in the spawn environment |
 | `/opt/homebrew/etc/gnutls/cert.pem` (`--with-default-trust-store-file`) | system trust (`gnutls.c` 2277) unless turned off | overwritten with `/var/empty/none` (#179), so system trust is empty; and always `no-system-trust` + `cafile /etc/ssl/cert.pem`, or `servercert` |
-| `/opt/homebrew/etc/pkcs11.conf` (system configuration), `/opt/homebrew/etc/modules` (system modules), `/opt/homebrew/etc/pkcs11/modules` (package modules), `/opt/homebrew/Cellar/p11-kit/<version>/lib/pkcs11` (module path); `~/.config/pkcs11/…` | at every start: openconnect calls `gnutls_pkcs11_init(GNUTLS_PKCS11_FLAG_AUTO)` in `openconnect_init_ssl` (`gnutls.c` 2586–2603) before parsing options, also for `--version`, and p11-kit loads every registered module then. A module file names a library (`module:`) or a command p11-kit runs itself (`remote: \|command`) | the system paths overwritten with `/var/empty/none` in the bundled `libp11-kit` (#179, below); library validation does not cover `remote:` commands, and p11-kit has no variable for its system paths (`P11_ENV_OVERRIDE_PATHS` is not built in). `P11_KIT_NO_USER_CONFIG=1` for the user's files; no `certificate`, `sslkey`, `mca-*`, `token-*` |
+| `/opt/homebrew/etc/pkcs11.conf` (system configuration), `/opt/homebrew/etc/modules` (system modules), `/opt/homebrew/etc/pkcs11/modules` (package modules), `/opt/homebrew/Cellar/p11-kit/<version>/lib/pkcs11` (module path); `~/.config/pkcs11/…` | at every start: openconnect calls `gnutls_pkcs11_init(GNUTLS_PKCS11_FLAG_AUTO)` in `openconnect_init_ssl` (`gnutls.c` 2586–2603) before parsing options, also for `--version`, and p11-kit loads every registered module then. A module file names a library (`module:`) or a command p11-kit runs itself (`remote: \|command`) | the system paths overwritten with `/var/empty/none` in the bundled `libp11-kit` (#179, below); library validation does not cover `remote:` commands, and p11-kit has no variable for its system paths (`P11_ENV_OVERRIDE_PATHS` is not built in). `P11_KIT_NO_USER_CONFIG=1` for the user's files; no provider URIs, `mca-*` or `token-*` |
 | `/etc/gnutls/pkcs11.conf` (fixed in GnuTLS 3.8.13, not under the prefix; may name PKCS#11 provider libraries) | PKCS#11 initialization (`compat_load(NULL)`) | left as it is: root-owned `/etc` (only root can create it), and library validation refuses a provider library not signed by Apple or with our Team ID |
 | `…/share/locale` of openconnect and GnuTLS | message lookup | `LC_ALL=C` |
 | `/usr/bin/open` (`DEFAULT_EXTERNAL_BROWSER`, spawned by `hpke.c` 63–71) | a server sends an "external browser" sign-in form | the root run never signs in (it has the cookie); in the sign-in run, as the user, `no-external-auth` stops offering it but does not prevent it (above) |
@@ -3053,7 +3092,7 @@ and fixed reasons, never values (tested with every refused field). The request s
 | `tls_only` | boolean, default false: `no-dtls` |
 | `set_dns`, `set_routes` | as for FortiGate |
 | `username` | empty (asked each time) or, trimmed as it is sent, 1–255 bytes, no control characters, no leading `=` (a config file value) |
-| `password_mode` | `keychain` or `ask` (no certificate sign-in) |
+| `password_mode` | `keychain` or `ask` (a password is still required) |
 | TOTP, `otp_delivery`, `otp_template` | as today; `otp_delivery` defaults to `.separate` (`VPNType.defaultOTPDelivery`, also for a file without the key); with `.combined` and a code, the template is at most 4,095 bytes without LF, CR or NUL (`Profile.isValidAnyConnectTemplate`) |
 | password, composed answers | 1–4,095 bytes, no LF, CR or NUL (`OpenConnectAnswers`), checked when they are sent (#184): the password is no profile field |
 

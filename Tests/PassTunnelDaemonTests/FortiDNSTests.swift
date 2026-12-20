@@ -117,7 +117,7 @@ final class FortiOutputTests: XCTestCase {
 final class OutputCopierTests: DaemonTestCase {
     /// Runs a copier over `chunks` written into its pipe one after the other; the log file it wrote and
     /// the lines it handed over.
-    func copy(_ chunks: [[UInt8]], logPath: String? = nil, between: (Int) -> Void = { _ in }) throws
+    func copy(_ chunks: [[UInt8]], logPath: String? = nil, secrets: [String]? = nil, between: (Int) -> Void = { _ in }) throws
         -> (log: [UInt8], lines: [String], copier: OutputCopier)
     {
         let path = logPath ?? base + "/copy.log"
@@ -125,7 +125,7 @@ final class OutputCopierTests: DaemonTestCase {
         XCTAssertGreaterThanOrEqual(log, 0)
         let fds = try Sys.makePipe()
         let lines = LinesBox()
-        let copier = OutputCopier(readFD: fds.read, logFD: log) { lines.append($0) }
+        let copier = OutputCopier(readFD: fds.read, logFD: log, secrets: secrets) { lines.append($0) }
         let done = DispatchSemaphore(value: 0)
         let thread = Thread {
             copier.run()
@@ -143,6 +143,12 @@ final class OutputCopierTests: DaemonTestCase {
     }
 
     func bytes(_ s: String) -> [UInt8] { Array(s.utf8) }
+
+    func testMaskBeforeLoggingAcrossPipeReads() throws {
+        let result = try copy([bytes("hidden"), bytes("value\n" + fortiOutput + "\n")], secrets: ["hiddenvalue"])
+        XCTAssertFalse(String(decoding: result.log, as: UTF8.self).contains("hiddenvalue"))
+        XCTAssertTrue(result.lines.contains(where: { FortiOutput.addresses($0) != nil }))
+    }
 
     func testCopiesEverythingAndSplitsLines() throws {
         let text = fortiOutput + "ERROR:  Could not authenticate to gateway.\r\nlast line without a break"

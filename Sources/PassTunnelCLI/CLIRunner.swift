@@ -111,7 +111,7 @@ final class CLIRunner {
         switch command {
         case let .status(_, json), let .code(_, _, json), let .list(json, _), let .show(_, json), let .toggle(_, json, _),
             let .set(_, _, json), let .add(_, _, json, _), let .importFile(_, _, json), let .export(_, _, json),
-            let .remove(_, _, json), let .secret(_, _, json), let .setDefault(_, json), let .pin(_, json),
+            let .remove(_, _, json), let .secret(_, _, json), let .certificate(_, _, _, json), let .setDefault(_, json), let .pin(_, json),
             let .unpin(_, json), let .route(_, json), let .diagnose(_, json), let .helper(_, json), let .version(json):
             return json
         case let .connect(_, _, json, _, _, _), let .disconnect(_, _, json, _, _), let .log(_, _, json, _, _):
@@ -129,7 +129,7 @@ final class CLIRunner {
     /// the app's file watcher; Keychain items (`secret`, `rm`) only through this signal.
     static func changesProfiles(_ command: CLICommand) -> Bool {
         switch command {
-        case .set, .add, .importFile, .remove, .secret, .setDefault, .pin, .unpin: return true
+        case .set, .add, .importFile, .remove, .secret, .certificate, .setDefault, .pin, .unpin: return true
         default: return false
         }
     }
@@ -159,6 +159,8 @@ final class CLIRunner {
         case let .importFile(path, name, _): return try importFile(path, name: name)
         case let .export(id, output, _): return try export(id, output: output)
         case let .remove(id, yes, _): return try await remove(id, yes: yes)
+        case let .certificate(id, file, key, _):
+            return try certificate(id, file: file, key: key)
         case let .secret(id, kind, _): return try await secret(id, kind: kind)
         #if os(Linux)
         case let .secretStore(choice, _): return try secretStore(choice)
@@ -637,6 +639,7 @@ final class CLIRunner {
         var rows: [(String, String)] = [("id", p.id), ("type", p.type.rawValue)]
         rows += ProfileFields.keys(for: p.type).map { ($0, ProfileFields.value(p, key: $0)) }
         if usesPassword { rows.append(("password", saved(.password))) }
+        if p.clientIdentity != nil { rows.append(("client_identity", saved(.identity))) }
         if p.otpMode == .totp { rows.append(("totp_secret", saved(.totp))) }
         if p.type == .openvpn {
             rows.append(("config", hasConfig ? store.ovpnURL(id).path : missing))
@@ -851,6 +854,35 @@ final class CLIRunner {
         var encrypted: Bool
     }
 
+    private func certificate(_ id: String, file: String?, key: String?) throws -> Int32 {
+        let p = try store.get(id)
+        guard p.type == .forti || p.type.usesOpenConnect else { throw PTError.invalidField("client_identity") }
+        if let file {
+            let password: String
+            if options.noInput {
+                password = ""
+            } else if CLITerminal.stdinIsTTY {
+                guard let answer = CLITerminal.askSecret("Certificate passphrase (empty for none): ") else {
+                    throw PTError.userConfirmationCancelled
+                }
+                password = answer
+            } else {
+                password = CLITerminal.readAllStdin()
+            }
+            let identity = try ClientCertificate.load(
+                URL(fileURLWithPath: file), keyFile: key.map { URL(fileURLWithPath: $0) }, passphrase: password)
+            try ClientCertificate.save(identity, id: id, store: store, vault: manager.vault)
+        } else {
+            try ClientCertificate.save(nil, id: id, store: store, vault: manager.vault)
+        }
+        if json {
+            try printJSON(SecretJSON(id: id, secret: "certificate", saved: file != nil, encrypted: Secrets.isProtected(id, .identity)))
+        } else {
+            CLITerminal.out(file == nil ? "Client certificate removed." : "Client certificate saved.")
+        }
+        return 0
+    }
+
     private func secret(_ id: String, kind: SecretKind) async throws -> Int32 {
         let original = try store.get(id)
         var p = original
@@ -871,6 +903,7 @@ final class CLIRunner {
         guard !value.isEmpty else { throw AutomationError(.invalidArgument, String(localized: "Nothing was entered.")) }
 
         switch kind {
+        case .identity: throw PTError.invalidField("client_identity")
         case .password:
             p.passwordMode = .keychain
             // Encrypted with the profile's public key when require_auth protects it: no prompt.
