@@ -3162,7 +3162,9 @@ developer machine (GitHub's macOS runners have no Docker; the procedure is in
 `PASSTUNNEL_TEST_OCSERV_SERVER`) sign in against that image (`plain` with an OTP file: a form for the
 user name, one for the password, then a separate one for the code) through `ConnectionManager` with a
 real openconnect and a fake helper: on every CI run in the job "Cisco AnyConnect against ocserv" with
-Ubuntu's openconnect, and on a Mac with Homebrew's against Docker Desktop. The workflow
+Ubuntu's openconnect, and on a Mac with Homebrew's against Docker Desktop. A second container of the image
+asks for a client certificate too (#380): the import, both kinds of key, the refusals, and the key files
+written for openconnect, there while it runs and gone after a success, a failure and a cancelled sign-in. The workflow
 `ocserv-tunnel.yml` (`PASSTUNNEL_TEST_OCSERV=1`, not a required check) connects real tunnels through
 passtunneld in containers, one per Linux DNS backend, sets and reverts routes and DNS, follows
 openconnect's own reconnect, and kills openconnect to check the daemon's revert — an exception to
