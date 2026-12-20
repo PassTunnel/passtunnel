@@ -50,7 +50,8 @@ jobs:
     name: Probe Shared, Core and CLI
     runs-on: windows-2025
     continue-on-error: true
-    timeout-minutes: 45
+    # Leave time for setup and artifact upload even if all three probes time out.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,34 +68,28 @@ jobs:
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelShared.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelShared *> $log
-          $status = $LASTEXITCODE
-          Get-Content -Path $log
-          exit $status
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 -LogPath $log build --target PassTunnelShared
+          exit $LASTEXITCODE
 
       - name: Build PassTunnelCore
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCore.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelCore *> $log
-          $status = $LASTEXITCODE
-          Get-Content -Path $log
-          exit $status
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 -LogPath $log build --target PassTunnelCore
+          exit $LASTEXITCODE
 
       - name: Build PassTunnelCLI
         continue-on-error: true
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCLI.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 build --target PassTunnelCLI *> $log
-          $status = $LASTEXITCODE
-          Get-Content -Path $log
-          exit $status
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 900 -LogPath $log build --target PassTunnelCLI
+          exit $LASTEXITCODE
 
       - name: Upload compiler output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-compiler-output
-          path: ${{ runner.temp }}/*.log
+          path: ${{ runner.temp }}/PassTunnel*.log
           if-no-files-found: warn
           retention-days: 7

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
   [int]$TimeoutSeconds = 900,
+  [string]$LogPath,
   [Parameter(Mandatory = $true, Position = 0)]
   [ValidateSet('build', 'test', 'package')]
   [string]$SwiftCommand,
@@ -19,9 +20,9 @@ $arguments.Add($SwiftCommand)
 # SwiftPM does not consume CFLAGS/CXXFLAGS from the Actions environment. Pass the
 # MSVC STL compatibility define to both C and C++ compiler invocations explicitly.
 $arguments.Add('-Xcc')
-$arguments.Add('/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
+$arguments.Add('-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
 $arguments.Add('-Xcxx')
-$arguments.Add('/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
+$arguments.Add('-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
 foreach ($argument in $SwiftArguments) {
   $arguments.Add($argument)
 }
@@ -37,26 +38,68 @@ foreach ($argument in $arguments) {
 
 $process = [System.Diagnostics.Process]::new()
 $process.StartInfo = $startInfo
-if (-not $process.Start()) {
-  throw "Unable to start $swift."
-}
-$stdout = $process.StandardOutput.ReadToEndAsync()
-$stderr = $process.StandardError.ReadToEndAsync()
-
-if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-  try {
-    $process.Kill($true)
-  } catch {
-    # The process may have exited between the timeout check and Kill.
+try {
+  $log = $null
+  if ($LogPath) {
+    $log = [System.IO.StreamWriter]::new($LogPath, $false)
+    $log.AutoFlush = $true
   }
-  $process.WaitForExit()
-  $timedOutMessage = "swift $SwiftCommand exceeded the $TimeoutSeconds second Windows CI timeout."
-  [Console]::Out.Write($stdout.GetAwaiter().GetResult())
-  [Console]::Error.Write($stderr.GetAwaiter().GetResult())
-  [Console]::Error.WriteLine($timedOutMessage)
-  exit 124
-}
+  if (-not $process.Start()) {
+    throw "Unable to start $swift."
+  }
 
-[Console]::Out.Write($stdout.GetAwaiter().GetResult())
-[Console]::Error.Write($stderr.GetAwaiter().GetResult())
-exit $process.ExitCode
+  # Keep one read pending per pipe. Write on this thread so the two streams
+  # share a single log safely, including output without a trailing newline.
+  $timer = [System.Diagnostics.Stopwatch]::StartNew()
+  $timedOut = $false
+  $streams = @(
+    @{ Reader = $process.StandardOutput; Writer = [Console]::Out }
+    @{ Reader = $process.StandardError; Writer = [Console]::Error }
+  )
+  foreach ($stream in $streams) {
+    $stream.Buffer = [char[]]::new(4096)
+    $stream.Read = $stream.Reader.ReadAsync($stream.Buffer, 0, $stream.Buffer.Length)
+  }
+
+  while ($streams.Count -or -not $process.HasExited) {
+    if (-not $timedOut -and $timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+      $timedOut = $true
+      try {
+        $process.Kill($true)
+      } catch {
+        if (-not $process.HasExited) { throw }
+      }
+      $timer.Restart()
+    }
+    # A descendant may still hold a pipe open after the tree was killed.
+    if ($timedOut -and $timer.Elapsed.TotalSeconds -ge 5) { break }
+
+    if (-not $streams.Count) {
+      [void]$process.WaitForExit(100)
+      continue
+    }
+    [void][System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]$streams.Read, 100)
+    foreach ($stream in $streams) {
+      if (-not $stream.Read.IsCompleted) { continue }
+      $count = $stream.Read.GetAwaiter().GetResult()
+      if ($count -eq 0) {
+        $streams = @($streams | Where-Object { $_ -ne $stream })
+        continue
+      }
+      $stream.Writer.Write($stream.Buffer, 0, $count)
+      if ($log) { $log.Write($stream.Buffer, 0, $count) }
+      $stream.Read = $stream.Reader.ReadAsync($stream.Buffer, 0, $stream.Buffer.Length)
+    }
+  }
+
+  if ($timedOut) {
+    $message = "swift $SwiftCommand exceeded the $TimeoutSeconds second Windows CI timeout."
+    [Console]::Error.WriteLine($message)
+    if ($log) { $log.WriteLine($message) }
+    exit 124
+  }
+  exit $process.ExitCode
+} finally {
+  if ($log) { $log.Dispose() }
+  $process.Dispose()
+}

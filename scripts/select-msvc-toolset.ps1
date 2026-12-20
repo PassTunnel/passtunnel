@@ -19,7 +19,7 @@ if (-not $choice) {
   # predates the STL guard. This switch disables only that diagnostic. It does
   # not alter code generation or ABI and is the documented MSVC escape hatch.
   '_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH=1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-  'CXXFLAGS=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+  'CXXFLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
   'No older MSVC toolset found. Allowing the known clang-cl/MSVC STL version guard.'
   exit 0
 }
