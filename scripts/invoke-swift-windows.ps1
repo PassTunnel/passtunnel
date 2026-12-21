@@ -17,8 +17,10 @@ if ($TimeoutSeconds -lt 1) {
 $swift = (Get-Command swift.exe -ErrorAction Stop).Source
 $arguments = [System.Collections.Generic.List[string]]::new()
 $arguments.Add($SwiftCommand)
-# SwiftPM does not consume CFLAGS/CXXFLAGS from the Actions environment. Pass the
-# MSVC STL compatibility define to both C and C++ compiler invocations explicitly.
+# Swift 6.4.1's clang is older than the version expected by the runner's MSVC STL.
+# SwiftPM does not consume CFLAGS/CXXFLAGS from the Actions environment, so pass
+# this define to both C and C++ compiler invocations explicitly. It turns off only
+# the version check. Drop it when Swift's clang catches up.
 $arguments.Add('-Xcc')
 $arguments.Add('-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
 $arguments.Add('-Xcxx')
