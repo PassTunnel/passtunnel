@@ -214,7 +214,9 @@ static unsafe partial class HostileChecks
                 "link", "./link", $"links/{pipe}", $"links/../links/{pipe}", $"{folder}/link", $"{folder}/links/{pipe}",
                 "junction/link", $"junction/links/{pipe}", $"{folder}/junction/link", "../config/junction/link"
             };
-            var paths = new List<string>(links) { "links", "junction", "junction/ca.crt", $"{folder}/junction/ca.crt" };
+            var linked = new List<string>(links) { "links", "junction", "junction/ca.crt", $"{folder}/junction/ca.crt" };
+            var plain = new[] { $@"\\localhost\pipe\{pipe}", $@"\\?\UNC\localhost\pipe\{pipe}" };
+            var paths = linked.Concat(plain).ToList();
             foreach (var host in new[] { "localhost", "127.0.0.1", "localhost@80", "localhost@SSL", "LOCALHOST@SSL@445" })
                 foreach (var start in new[]
                 {
@@ -228,34 +230,48 @@ static unsafe partial class HostileChecks
 
             // First which of these paths lead to the pipe when Windows opens them as they are: for the others the check below
             // proves nothing. An "@" asks for a web server, which has no pipes and is slow to look for.
-            Environment.CurrentDirectory = folder;
+            string Shown(string path) => path.Replace(pipe, "PIPE").Replace(root, "ROOT");
+            var server = Listen(out var connected);
             var reaching = new List<string>();
-            foreach (var path in paths.Where(p => !p.Contains('@')))
+            try
             {
-                using var server = Listen(out var connected);
-                var file = CreateFile(path, 0x80000000, 7, 0, 3, 0, 0);
-                if (file == -1) continue;
-                CloseHandle(file);
-                if (connected.Wait(1000)) reaching.Add(path);
-            }
-            Environment.CurrentDirectory = current;
-            foreach (var path in links.Append($@"\\localhost\pipe\{pipe}").Append($@"\\?\UNC\localhost\pipe\{pipe}"))
-                Check.That(reaching.Contains(path), $"no connection through {path}");
-            Check.Equal("certificate", File.ReadAllText(Path.Combine(folder, "junction", "ca.crt")), "the junction");
+                Environment.CurrentDirectory = folder;
+                foreach (var path in paths.Where(p => !p.Contains('@')))
+                {
+                    Program.Log?.WriteLine($"without the library: {path}");
+                    var file = CreateFile(path, 0x80000000, 7, 0, 3, 0, 0);
+                    if (file != -1) CloseHandle(file);
+                    if (!connected.Wait(file == -1 ? 0 : 1000)) continue;
+                    reaching.Add(path);
+                    server.Dispose();
+                    server = Listen(out connected);
+                }
+                Environment.CurrentDirectory = current;
+                Console.WriteLine($"  {reaching.Count} of {paths.Count} paths reach the pipe when Windows opens them (not tried with an @):");
+                foreach (var path in reaching) Console.WriteLine($"    {Shown(path)}");
+                var missing = links.Concat(plain).Except(reaching).Select(Shown).ToList();
+                Check.That(missing.Count == 0, $"no connection through {string.Join(", ", missing)}");
+                Check.Equal("certificate", File.ReadAllText(Path.Combine(folder, "junction", "ca.crt")), "the junction");
 
-            using var listening = Listen(out var reached);
-            foreach (var path in paths)
-                foreach (var directive in new[] { "ca", "pkcs12", "http-proxy-user-pass" })
-                    foreach (var operation in new[] { "ovpn-inliner/inline", "ovpn-inliner/prepare", "ovpn-import/review" })
-                    {
-                        var request = new JsonObject { ["config"] = $"{directive} \"{path.Replace(@"\", @"\\")}\"", ["base_dir"] = folder };
-                        Check.Equal(CoreStatus.Ok, Call(app, operation, Bytes(request), $"{directive} {path}", out var reply), path);
-                        Check.Equal("ovpn_referenced_file", (string?)JsonNode.Parse(reply)!["error"]?["kind"], path);
-                        Check.That(!reached.IsCompleted, $"{operation} opened {path}");
-                    }
-            Check.That(!reached.Wait(500), "a path was opened");
-            Console.WriteLine($"  {paths.Count} paths refused. {reaching.Count} of them reach the pipe when Windows opens them, none did here:");
-            foreach (var path in reaching) Console.WriteLine($"    {path.Replace(pipe, "PIPE").Replace(root, "ROOT")}");
+                foreach (var path in paths)
+                {
+                    foreach (var directive in new[] { "ca", "pkcs12", "http-proxy-user-pass" })
+                        foreach (var operation in new[] { "ovpn-inliner/inline", "ovpn-inliner/prepare", "ovpn-import/review" })
+                        {
+                            var request = new JsonObject { ["config"] = $"{directive} \"{path.Replace(@"\", @"\\")}\"", ["base_dir"] = folder };
+                            Check.Equal(CoreStatus.Ok, Call(app, operation, Bytes(request), $"{directive} {path}", out var reply), path);
+                            Check.Equal("ovpn_referenced_file", (string?)JsonNode.Parse(reply)!["error"]?["kind"], $"{operation}: {directive} {path}");
+                            Check.That(!connected.IsCompleted, $"{operation} opened {path}");
+                        }
+                    if (linked.Contains(path)) Console.WriteLine($"  refused for every directive: {Shown(path)}");
+                }
+                Check.That(!connected.Wait(500), "a path was opened");
+                Console.WriteLine($"  all {paths.Count} paths refused, none reached the pipe");
+            }
+            finally
+            {
+                server.Dispose();
+            }
 
             // The links in the folder that the user chose are the user's.
             Junction(Path.Combine(root, "by-junction"), folder);
@@ -268,12 +284,13 @@ static unsafe partial class HostileChecks
                     var request = new JsonObject { ["config"] = $"{directive} ca.crt", ["base_dir"] = chosen };
                     Check.Equal(CoreStatus.Ok, Call(app, "ovpn-inliner/inline", Bytes(request), $"{directive} in {chosen}", out var reply), chosen);
                     Check.Equal($"<{directive}>\ncertificate\n</{directive}>", (string?)JsonNode.Parse(reply)!["output"], chosen);
+                    Console.WriteLine($"  embedded: {directive} with the base_dir {Shown(chosen)}");
                 }
         }
         finally
         {
             Environment.CurrentDirectory = current;
-            Directory.Delete(root, recursive: true);
+            Check.Delete(root, Path.Combine(root, "by-junction"), Path.Combine(folder, "junction"));
         }
     }
 
@@ -356,7 +373,7 @@ static unsafe partial class HostileChecks
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            Check.Delete(folder);
         }
     }
 

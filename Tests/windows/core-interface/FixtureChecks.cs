@@ -161,7 +161,7 @@ static class FixtureChecks
 
         public void Dispose()
         {
-            if (root != null) Directory.Delete(root, recursive: true);
+            if (root != null) Check.Delete(root);
         }
     }
 }

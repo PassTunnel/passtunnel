@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 
 namespace PassTunnel.CoreInterface;
 
@@ -13,6 +14,23 @@ static class Check
 
     public static void Equal<T>(T expected, T actual, string what) =>
         That(EqualityComparer<T>.Default.Equals(expected, actual), $"{what}: expected {expected}, got {actual}");
+
+    /// <summary>
+    /// Deletes a folder after a check. Only reports what goes wrong: an exception here would hide the one of a failed check.
+    /// Junctions go first, because .NET takes them for mounted volumes when it deletes what is in a folder.
+    /// </summary>
+    public static void Delete(string folder, params string[] junctions)
+    {
+        try
+        {
+            foreach (var junction in junctions.Where(Directory.Exists)) Directory.Delete(junction);
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"  not deleted: {folder}: {e.Message}");
+        }
+    }
 }
 
 static class Program
@@ -60,7 +78,7 @@ static class Program
         }, stack);
         thread.Start();
         thread.Join();
-        if (failure != null) throw failure;
+        if (failure != null) ExceptionDispatchInfo.Throw(failure);  // keeps its stack
     }
 
     static void Everything(string fixtures, PassTunnelCore library)
