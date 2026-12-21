@@ -77,7 +77,7 @@ internal static class SignInChecks
         var routes = result.Routes;
         var shown = routes == null || result.Pushed.HaveRoutesFailed ? "unreadable" : routes.RedirectIpv4 == 2 ? "block-local"
             : routes.Routes.Length > 10 ? $"{routes.Routes.Length} routes"
-            : $"{routes.RedirectIpv4}; {string.Join(", ", routes.Routes.Select(route => $"{route.Network} {route.Netmask} {(route.Gateway == $"{routes.NetGateway}" ? "net" : route.Gateway)}"))}; {string.Join(" | ", result.Pushed.Take())}";
+            : $"{routes.RedirectIpv4}; {string.Join(", ", routes.Routes.Select(route => $"{route.Network} {route.Netmask} {(route.Gateway == $"{routes.NetGateway}" ? "net" : route.Gateway)}"))}; {string.Join(" | ", result.Pushed.Take(true))}";
         // The way to the server depends on where OpenVPN is connected to.
         var isComplete = result is { Code: "connected", Pushed.IsCompleted: true } && routes?.Server?.Address.Equals(IPAddress.Loopback) == true;
         if (shown != expected || !isComplete) failures++;

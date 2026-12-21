@@ -10,6 +10,9 @@ internal sealed record CheckedConfig(byte[] Text, string[] TlsVersionMin)
 {
     public PullFilter[] PullFilters { get; init; } = [];
 
+    /// `client` or `pull`: the server sends options.
+    public bool PullsOptions { get; init; } = true;
+
     /// `route-nopull`: the server's routes and DNS do not count. OpenVPN drops the routes itself.
     public bool IgnoresPushedRoutes { get; init; }
 
@@ -29,7 +32,7 @@ internal static class ConfigPolicy
     private sealed record Violation(int Line, string Directive, string Reason);
 
     private sealed record WindowsOptions(
-        int[] WithoutEffect, Violation[] Refused, PullFilter[] PullFilters, bool IgnoresPushedRoutes, string[][] DnsOptions);
+        int[] WithoutEffect, Violation[] Refused, PullFilter[] PullFilters, bool PullsOptions, bool IgnoresPushedRoutes, string[][] DnsOptions);
 
     private static readonly JsonSerializerOptions Json =
         new(JsonSerializerDefaults.Web)
@@ -85,7 +88,8 @@ internal static class ConfigPolicy
             LeaveOut(windows.WithoutEffect, output);
             var config = new CheckedConfig(output, tlsVersionMin)
             {
-                PullFilters = windows.PullFilters, IgnoresPushedRoutes = windows.IgnoresPushedRoutes, DnsOptions = windows.DnsOptions
+                PullFilters = windows.PullFilters, PullsOptions = windows.PullsOptions, IgnoresPushedRoutes = windows.IgnoresPushedRoutes,
+                DnsOptions = windows.DnsOptions
             };
             output = null;
             return config;

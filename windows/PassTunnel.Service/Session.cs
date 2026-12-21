@@ -220,7 +220,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         var toServer = routes.Server is { AddressFamily: System.Net.Sockets.AddressFamily.InterNetwork } server
             ? IpHelper.BestRoute(server.Address) : null;
         var setup = TunnelSetup.Make(
-            address, adapter, config, routes, pushed.Take(), RoutesOfOthers(adapter), toServer, NameResolution.NewRule);
+            address, adapter, config, routes, pushed.Take(config.PullsOptions), RoutesOfOthers(adapter), toServer, NameResolution.Windows);
         if (setup.Filters.Length > 0) filter = new TunnelFilter(setup.Filters);
         state.Journal.Make(setup.Changes);
         return setup;
@@ -232,6 +232,6 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         if (filter is { IsInPlace: false }) return "filter_lost";
         var routes = IpHelper.Routes().ToHashSet();
         if (!setup.Changes.OfType<RouteChange>().All(change => routes.Contains(change.ToRoute()))) return "route_lost";
-        return setup.Changes.OfType<NameRuleChange>().All(NameResolution.HasRule) ? null : "dns_lost";
+        return setup.Changes.OfType<NameRuleChange>().All(NameResolution.Windows.HasRule) ? null : "dns_lost";
     }
 }

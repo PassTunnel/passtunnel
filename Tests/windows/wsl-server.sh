@@ -137,12 +137,27 @@ route 10.99.0.0 255.255.255.0
 dhcp-option DNS 127.0.0.1
 EOF2
 pushing_server narrow 11947 tun7 10.85.0.0 <<'EOF2'
-route 10.90.0.0 255.255.255.128
+route 10.90.0.0 255.255.255.0
 EOF2
 echo 'local 10.90.0.1' >> narrow-server.conf
-touch dns-queries
+touch dns-queries first-packets links
+# When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
+# down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`). What comes in still arrives, but no
+# answer leaves, through the tunnel or not. So a check that needs an answer waits until eth0 has been up without a change for longer than that.
+cat > steady_link.py <<'PY'
+import pathlib, sys, time
+links = pathlib.Path('/tmp/passtunnel-openvpn-proof/links')
+start = time.time()
+while time.time() - start < 30:
+    changed, carrier = links.read_text().splitlines()[-1].split()[:2]
+    if carrier == '1' and time.time() - float(changed) > 2.5:
+        print(f'{time.time() - start:.1f}')
+        sys.exit()
+    time.sleep(0.05)
+sys.exit('eth0 does not stay up')
+PY
 cat > proof_server.py <<'PY'
-import os, pathlib, socket, threading
+import os, pathlib, socket, threading, time
 root = pathlib.Path('/tmp/passtunnel-openvpn-proof')
 token = (root / 'token').read_text().strip()
 
@@ -168,6 +183,30 @@ def serve(device, own_address):
                 print(address[0], file=log)
             body = f'token={token};source={address[0]}\n'.encode()
             connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+
+def note_first_packets(device, own_address):
+    """Writes down each datagram. Nothing is answered: what counts is that it arrives."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device)
+        listener.bind((own_address, 18080))
+        ready.release()
+        while True:
+            text, address = listener.recvfrom(100)
+            with (root / 'first-packets').open('a') as log:
+                print(address[0], text.decode('ascii', 'replace'), file=log)
+
+def watch_link():
+    device = pathlib.Path('/sys/class/net/eth0')
+    before = None
+    while True:
+        now = (device / 'carrier').read_text().strip(), (device / 'carrier_changes').read_text().strip()
+        if now != before:
+            with (root / 'links').open('a') as log:
+                print(f'{time.time():.3f}', *now, time.strftime('%H:%M:%S'), file=log)
+            if before is None:
+                ready.release()
+            before = now
+        time.sleep(0.02)
 
 def serve_plain(family, address, port):
     """A page that is reached without a tunnel."""
@@ -231,9 +270,10 @@ def resolve(place, device, own_address, inside, outside):
 
 own = (root / 'own-address').read_text().strip()
 ready = threading.Semaphore(0)
-threads = [threading.Thread(target=serve, args=where)
-           for where in ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'),
-                         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'))]
+pages = ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'),
+         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'))
+threads = [threading.Thread(target=target, args=where) for target in (serve, note_first_packets) for where in pages]
+threads.append(threading.Thread(target=watch_link))
 threads += [threading.Thread(target=resolve, args=where)
             for where in (('split', b'tun3\0', '10.81.0.1', '10.99.0.1', '192.0.2.98'), ('full', b'tun4\0', '10.82.0.1', '198.51.100.7', '198.51.100.7'),
                           ('hostile', b'tun5\0', '10.83.0.1', '10.99.0.1', '192.0.2.98'),
@@ -247,7 +287,7 @@ for thread in threads:
     ready.acquire()
 (root / 'ready').touch()
 PY
-tcpdump -i any -nn -tttt -l 'udp portrange 11940-11947 or port 53 or tcp portrange 18080-18082' > "$root/packets.log" 2>&1 &
+tcpdump -i any -nn -tttt -l 'udp portrange 11940-11947 or port 53 or portrange 18080-18082 or arp' > "$root/packets.log" 2>&1 &
 capture=$!
 trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &

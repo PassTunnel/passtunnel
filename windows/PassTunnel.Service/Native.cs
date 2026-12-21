@@ -204,6 +204,9 @@ internal static class Native
     public static extern uint ConvertInterfaceGuidToLuid(ref Guid guid, out ulong luid);
 
     [DllImport("iphlpapi")]
+    public static extern uint ConvertInterfaceLuidToGuid(ref ulong luid, out Guid guid);
+
+    [DllImport("iphlpapi")]
     public static extern void InitializeUnicastIpAddressEntry(out UnicastAddressRow row);
 
     [DllImport("iphlpapi")]
@@ -253,8 +256,8 @@ internal static class Native
     [DllImport("iphlpapi")]
     public static extern uint SetInterfaceDnsSettings(Guid adapter, ref DnsInterfaceSettings settings);
 
-    [DllImport("userenv", SetLastError = true)]
-    public static extern bool RefreshPolicyEx(bool machine, uint options);
+    [DllImport("advapi32")]
+    public static extern int RegFlushKey(SafeRegistryHandle key);
 
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);

@@ -469,7 +469,7 @@ internal static class PolicyChecks
             && received.Username!.SequenceEqual(sent.Username!) && received.Secret!.SequenceEqual(sent.Secret!));
         Check("no copies of a request are left behind", IsPinned(received.Config!) && IsPinned(received.Username!) && IsPinned(received.Secret!));
         Check("nor of a config", IsPinned(ConfigPolicy.Read(
-            "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[],\"pull_filters\":[],\"ignores_pushed_routes\":false,\"dns_options\":[]}}"u8).Text) && !IsPinned(new byte[6]));
+            "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[],\"pull_filters\":[],\"pulls_options\":true,\"ignores_pushed_routes\":false,\"dns_options\":[]}}"u8).Text) && !IsPinned(new byte[6]));
         Check("the largest allowed request fits",
             Code(() => ReadBack(new Request("connect", new byte[ConfigPolicy.MaxBytes], new byte[512], new byte[4095], true))) == "ok");
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");

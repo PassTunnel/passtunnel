@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using Microsoft.Win32;
 using PassTunnel.ServiceClient;
@@ -20,7 +21,7 @@ internal sealed class WindowsNetwork : INetwork
                 NameResolution.SetAdapter(dns.Adapter, dns.Servers, dns.Search);
                 return true;
             case NameRuleChange rule:
-                NameResolution.AddRule(rule);
+                NameResolution.Windows.AddRule(rule);
                 return true;
             default:
                 throw new InvalidOperationException();
@@ -36,85 +37,173 @@ internal sealed class WindowsNetwork : INetwork
             case RouteChange route: IpHelper.RemoveRoute(route.ToRoute()); break;
             // The adapter is the service's own, so it had none before.
             case AdapterDnsChange dns: NameResolution.ClearAdapter(dns.Adapter); break;
-            case NameRuleChange rule: NameResolution.RemoveRule(rule); break;
+            case NameRuleChange rule: NameResolution.Windows.RemoveRule(rule.Key); break;
             default: throw new InvalidOperationException();
         }
     }
 }
 
-/// Who Windows asks for which name. A rule of the Name Resolution Policy Table (NRPT) sends names to the VPN's servers and to no
-/// others, whatever servers the adapters have; the servers of an adapter alone would only be asked next to the others.
+/// The rules of the Name Resolution Policy Table (NRPT), so that the checks can use something else.
+internal interface INameRules
+{
+    /// Whether group policy has a table. Then Windows reads only that one.
+    bool HasPolicy { get; }
+
+    /// The names of each rule in the table that programs can add to, by the rule's key.
+    Dictionary<string, string[]> Read();
+
+    string? ServersOf(string key);
+    void Write(NameRuleChange rule);
+
+    /// A rule that is gone already is fine.
+    void Delete(string key);
+
+    /// Puts it on disk.
+    void Flush();
+
+    /// Tells the DNS client to read the rules again.
+    void Announce();
+}
+
+/// Who Windows asks for which name. A rule of the NRPT sends names to the VPN's servers and to no others, whatever servers the adapters
+/// have; the servers of an adapter alone would only be asked next to the others.
 ///
 /// The rules are values in the registry ([MS-GPNRPT] 2.2.2) and survive a restart of Windows, so the journal has them. OpenVPN's own
-/// service for Windows sets them in the same way (interactive.c, `SetNrptRule`).
-internal static class NameResolution
+/// service for Windows sets them in the same way (interactive.c, `SetNrptRule`). Unlike it, this one never writes to the table of group
+/// policy: that belongs to the administrator, and Windows did not use a rule that was added there.
+internal sealed class NameResolution(INameRules rules)
 {
-    private const string OwnRules = @"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
+    /// Tells the service's rules from those of others.
+    public const string KeyPrefix = "PassTunnel-";
 
-    /// Where this key exists, Windows reads only the rules below it.
-    private const string PolicyRules = @"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig";
+    public static readonly NameResolution Windows = new(new RegistryNameRules());
+
+    public bool HasPolicy => rules.HasPolicy;
 
     /// Its own key, so that no rule of somebody else is ever replaced.
-    public static NameRuleChange NewRule(string[] names, string servers)
+    public static NameRuleChange NewRule(string[] names, string servers) => new($"{KeyPrefix}{Guid.NewGuid()}", names, servers);
+
+    /// The names other programs have rules for.
+    public string[] NamesOfOthers() => [.. rules.Read().Where(rule => !IsOwn(rule.Key)).SelectMany(rule => rule.Value)];
+
+    /// Whether `rule`, a name of somebody else's rule, decides about `name` too. "." stands for every name, a dot in front for everything
+    /// below. It counts for the name itself as well: who has all of a domain does not expect to share it.
+    public static bool IsCovered(string name, string rule)
     {
-        using var policy = Registry.LocalMachine.OpenSubKey(PolicyRules);
-        return new NameRuleChange(policy != null, $"PassTunnel-{Guid.NewGuid()}", names, servers);
+        if (rule == ".") return true;
+        if (!rule.StartsWith('.')) return name.Equals(rule, StringComparison.OrdinalIgnoreCase);
+        return ("." + name.TrimStart('.')).EndsWith(rule, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static void AddRule(NameRuleChange rule)
+    public void AddRule(NameRuleChange rule)
     {
-        const int version = 2, genericServers = 8;
-        using (var rules = Registry.LocalMachine.CreateSubKey(PathOf(rule)))
-        using (var key = rules.CreateSubKey(rule.Key))
-        {
-            key.SetValue("Version", version, RegistryValueKind.DWord);
-            key.SetValue("ConfigOptions", genericServers, RegistryValueKind.DWord);
-            key.SetValue("GenericDNSServers", rule.Servers, RegistryValueKind.String);
-            key.SetValue("Name", rule.Names, RegistryValueKind.MultiString);
-        }
-        Announce(rule.IsPolicy);
+        rules.Write(rule);
+        rules.Announce();
     }
 
-    public static bool HasRule(NameRuleChange rule)
-    {
-        using var policy = Registry.LocalMachine.OpenSubKey(PolicyRules);
+    public bool HasRule(NameRuleChange rule) =>
         // Rules that came with group policy meanwhile put ours out of use.
-        if (policy != null != rule.IsPolicy) return false;
-        using var key = Registry.LocalMachine.OpenSubKey($@"{PathOf(rule)}\{rule.Key}");
-        return key?.GetValue("GenericDNSServers") as string == rule.Servers
-            && key.GetValue("Name") is string[] names && names.SequenceEqual(rule.Names);
+        !rules.HasPolicy && rules.ServersOf(rule.Key) == rule.Servers
+        && rules.Read().TryGetValue(rule.Key, out var names) && names.SequenceEqual(rule.Names);
+
+    /// Without its key the rule is gone, whether or not the DNS client can be told now: it reads the rules when it starts, too.
+    public void RemoveRule(string key)
+    {
+        rules.Delete(key);
+        try
+        {
+            // Before the journal forgets it: after a power failure the rule could be back otherwise.
+            rules.Flush();
+            // Also when the rule was gone: the last try may have ended in between.
+            rules.Announce();
+        }
+        catch (Win32Exception e) { Log.Write($"name rule {key} is deleted, but error {e.NativeErrorCode} came after that"); }
     }
 
-    public static void RemoveRule(NameRuleChange rule)
+    /// Removes the service's rules that the journal does not know. There should be none.
+    public void RemoveStrays(IReadOnlyCollection<string> known)
     {
-        using (var rules = Registry.LocalMachine.OpenSubKey(PathOf(rule), writable: true))
-            rules?.DeleteSubKeyTree(rule.Key, throwOnMissingSubKey: false);
-        // Also when the rule was gone: the last try may have ended in between.
-        Announce(rule.IsPolicy);
+        foreach (var key in rules.Read().Keys.Where(key => IsOwn(key) && !known.Contains(key)))
+        {
+            Log.Write($"name rule {key} is not in the journal");
+            RemoveRule(key);
+        }
     }
+
+    private static bool IsOwn(string key) => key.StartsWith(KeyPrefix, StringComparison.OrdinalIgnoreCase);
 
     /// Lists with commas; an empty one takes the setting away.
-    public static void SetAdapter(Guid adapter, string servers, string search)
+    public static void SetAdapter(Guid adapter, string servers, string search) => Win32.Check(TrySetAdapter(adapter, servers, search));
+
+    public static void ClearAdapter(Guid adapter) => IpHelper.CheckUndone(TrySetAdapter(adapter, "", ""), () => IpHelper.Exists(adapter));
+
+    private static uint TrySetAdapter(Guid adapter, string servers, string search)
     {
         const uint nameServer = 0x2, searchList = 0x4;
         var settings = new Native.DnsInterfaceSettings { Version = 1, Flags = nameServer | searchList, NameServer = servers, SearchList = search };
-        Win32.Check(Native.SetInterfaceDnsSettings(adapter, ref settings));
+        return Native.SetInterfaceDnsSettings(adapter, ref settings);
+    }
+}
+
+internal sealed class RegistryNameRules : INameRules
+{
+    private const string Rules = @"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
+    private const string PolicyRules = @"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig";
+
+    public bool HasPolicy
+    {
+        get
+        {
+            using var policy = Registry.LocalMachine.OpenSubKey(PolicyRules);
+            return policy != null;
+        }
     }
 
-    public static void ClearAdapter(Guid adapter)
+    public Dictionary<string, string[]> Read()
     {
-        const int errorFileNotFound = 2, errorNotFound = 1168;
-        try { SetAdapter(adapter, "", ""); }
-        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode is errorFileNotFound or errorNotFound) { /* No such adapter any more. */ }
+        var found = new Dictionary<string, string[]>();
+        using var rules = Registry.LocalMachine.OpenSubKey(Rules);
+        foreach (var name in rules?.GetSubKeyNames() ?? [])
+        {
+            using var key = rules!.OpenSubKey(name);
+            found[name] = key?.GetValue("Name") switch { string[] names => names, string single => [single], _ => [] };
+        }
+        return found;
     }
 
-    private static string PathOf(NameRuleChange rule) => rule.IsPolicy ? PolicyRules : OwnRules;
-
-    /// Tells the DNS client to read its settings again.
-    private static void Announce(bool isPolicy)
+    public string? ServersOf(string key)
     {
-        const uint connect = 1, pauseContinue = 0x40, paramChange = 6, force = 1;
-        if (isPolicy) Win32.Check(Native.RefreshPolicyEx(true, force));
+        using var rule = Registry.LocalMachine.OpenSubKey($@"{Rules}\{key}");
+        return rule?.GetValue("GenericDNSServers") as string;
+    }
+
+    public void Write(NameRuleChange rule)
+    {
+        const int version = 2, genericServers = 8;
+        using var rules = Registry.LocalMachine.CreateSubKey(Rules);
+        using var key = rules.CreateSubKey(rule.Key);
+        key.SetValue("Version", version, RegistryValueKind.DWord);
+        key.SetValue("ConfigOptions", genericServers, RegistryValueKind.DWord);
+        key.SetValue("GenericDNSServers", rule.Servers, RegistryValueKind.String);
+        key.SetValue("Name", rule.Names, RegistryValueKind.MultiString);
+    }
+
+    public void Delete(string key)
+    {
+        using var rules = Registry.LocalMachine.OpenSubKey(Rules, writable: true);
+        rules?.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+    }
+
+    /// `RegistryKey.Flush` would hide an error.
+    public void Flush()
+    {
+        using var system = Registry.LocalMachine.OpenSubKey("SYSTEM");
+        Win32.Check((uint)Native.RegFlushKey(system!.Handle));
+    }
+
+    public void Announce()
+    {
+        const uint connect = 1, pauseContinue = 0x40, paramChange = 6;
         var manager = Native.OpenSCManagerW(null, null, connect);
         Win32.Check(manager != IntPtr.Zero);
         try

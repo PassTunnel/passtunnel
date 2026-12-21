@@ -32,6 +32,7 @@ internal static class NetworkChecks
         Dns();
         Setup();
         Filters();
+        NameRules();
         PushedLines();
         PullFilterRules();
         Environment();
@@ -72,7 +73,9 @@ internal static class NetworkChecks
         LeftOut("this computer's network", "192.168.1.0 255.255.255.0", "192.168.1.0/24 (this computer is in that network)");
         LeftOut("a part of it", "192.168.1.128 255.255.255.128", "this computer is in that network");
         LeftOut("one address in it", "192.168.1.1 255.255.255.255", "this computer is in that network");
-        LeftOut("the same route as another adapter's", "10.200.0.0 255.255.0.0", "another adapter has that route");
+        LeftOut("the same route as another adapter's", "10.200.0.0 255.255.0.0", "another adapter has the route 10.200.0.0/16");
+        LeftOut("a part of another VPN's network", "10.200.5.0 255.255.255.0", "another adapter has the route 10.200.0.0/16");
+        LeftOut("the same past the VPN", "10.200.5.0 255.255.255.0 192.168.1.1", "another adapter has the route 10.200.0.0/16");
         LeftOut("another VPN's networks, which Windows lists without a next hop", "10.50.1.0 255.255.255.0", "this computer is in that network",
             [.. Home, Way(Other, "10.50.0.0/16")]);
         LeftOut("the VPN server", "192.0.2.10 255.255.255.255", "the VPN server itself");
@@ -86,6 +89,8 @@ internal static class NetworkChecks
         LeftOut("control characters", "10.98.0.0\u001B[2J 255.255.255.0", "10.98.0.0?[2J");
         LeftOut("a gateway elsewhere", "10.98.0.0 255.255.0.0 192.168.1.77", "unknown gateway");
         LeftOut("everything past the VPN", "0.0.0.0 0.0.0.0 192.168.1.1", "not allowed");
+        Check("two halves of another VPN's network do not get through either",
+            Plan(Reported("172.16.0.0 255.248.0.0", "172.24.0.0 255.248.0.0"), [.. Home, Way(Other, "172.16.0.0/12", "10.200.0.1")]) is { Routes: [], LeftOut.Length: 2 });
         Check("a wider route is fine, the narrower one of the other adapter wins", Shown(Plan(Reported("192.168.0.0 255.255.0.0"))) == "192.168.0.0/16");
         Check("a route past the VPN", Shown(Plan(Reported("10.98.0.0 255.255.0.0 192.168.1.1"))) == "[1] 10.98.0.0/16 192.168.1.1");
         Check("a gateway outside the tunnel's network carries nothing",
@@ -113,11 +118,24 @@ internal static class NetworkChecks
         Check("a half twice is added once", Shown(Plan(Reported("0.0.0.0 128.0.0.0") with { RedirectIpv4 = 1 })) == full);
         Check("block-local is refused", Code(() => Plan(Reported() with { RedirectIpv4 = 2 })) == "route_not_allowed");
         Check("another VPN has the halves", Code(() => Plan(redirect, [.. Home, Way(Other, "128.0.0.0/1", "10.200.0.1")])) == "route_conflict");
+        Check("or a quarter", Code(() => Plan(redirect, [.. Home, Way(Other, "64.0.0.0/2", "10.200.0.1")])) == "route_conflict");
+        Check("or everything in parts", Code(() => Plan(redirect, [.. Home, .. Enumerable.Range(1, 223).Select(i => Way(Other, $"{i}.0.0.0/8", "10.200.0.1"))])) == "route_conflict"
+            && Plan(redirect, [.. Home, Way(Other, "10.0.0.0/8", "10.200.0.1")]).IsFull);
+        Check("pushed halves and quarters do not become half a tunnel", new[] { "128.0.0.0/1", "192.0.0.0/2" }.All(prefix =>
+            Code(() => Plan(Reported("0.0.0.0 128.0.0.0", "128.0.0.0 128.0.0.0"), [.. Home, Way(Other, prefix, "10.200.0.1")])) == "route_conflict"
+            && Code(() => Plan(Reported("0.0.0.0 192.0.0.0", "64.0.0.0 192.0.0.0", "128.0.0.0 192.0.0.0", "192.0.0.0 192.0.0.0"), [.. Home, Way(Other, prefix, "10.200.0.1")])) == "route_conflict"));
+        Check("a part that is left out does not make a split tunnel of it",
+            Plan(Reported("0.0.0.0 128.0.0.0", "128.0.0.0 192.0.0.0", "192.0.0.0 255.0.0.0", "193.0.0.0 255.0.0.0", "194.0.0.0 254.0.0.0", "196.0.0.0 252.0.0.0", "200.0.0.0 248.0.0.0",
+                "208.0.0.0 240.0.0.0"), [.. Home, Way(Other, "193.0.0.0/8", "10.200.0.1")]) is { IsFull: true, BlocksIpv6: true, LeftOut.Length: 1 });
+        Check("half of it past the VPN is not", Plan(Reported("0.0.0.0 128.0.0.0 192.168.1.1") with { RedirectIpv4 = 1 }) is { LeftOut: ["route 0.0.0.0/1 (not allowed)"] } half
+            && Shown(half) == full);
         Check("a full tunnel without a gateway", Code(() => Plan(redirect with { VpnGateway = null })) == "route_not_allowed");
         Check("a route past a full tunnel stays",
             Shown(Plan(Reported("10.98.0.0 255.255.0.0 192.168.1.1") with { RedirectIpv4 = 1 })).Contains("[1] 10.98.0.0/16 192.168.1.1"));
         Check("all IPv6 that cannot be carried is blocked", Plan(Reported() with { RedirectIpv6 = true }) is { IsFull: false, BlocksIpv6: true }
             && Plan(Reported() with { Ipv6Routes = ["2000::/3"] }).BlocksIpv6 && Plan(Reported() with { Ipv6Routes = ["::/0"] }).BlocksIpv6);
+        Check("also in parts", Plan(Reported() with { Ipv6Routes = ["2000::/4", "3000::/4"] }).BlocksIpv6 && Plan(Reported() with { Ipv6Routes = ["2000::1/4", "3000::/5", "3800::/5"] }).BlocksIpv6
+            && !Plan(Reported() with { Ipv6Routes = ["2000::/4", "fc00::/7"] }).BlocksIpv6 && !Plan(Reported() with { Ipv6Routes = ["x/3", "::/200", "10.0.0.0/3"] }).BlocksIpv6);
         Check("one IPv6 network is only left out", Plan(Reported() with { Ipv6Routes = ["2001:db8::/32"] }) is { BlocksIpv6: false, LeftOut: ["route 2001:db8::/32 (IPv6)"] });
     }
 
@@ -191,9 +209,8 @@ internal static class NetworkChecks
         Check("one search domain more", Read([.. Many(17, i => $"dns search-domains d{i}"), "dns server 1 address 10.77.0.1"]) == "dns_not_allowed");
     }
 
-    private static TunnelSetup SetUp(ReportedRoutes reported, string[] pushed, CheckedConfig? config = null, Route[]? others = null) => TunnelSetup.Make(
-        Address, Adapter, config ?? new CheckedConfig([], ["1.2"]), reported, pushed, others ?? Home, Default,
-        (names, servers) => new NameRuleChange(false, "rule", names, servers));
+    private static TunnelSetup SetUp(ReportedRoutes reported, string[] pushed, CheckedConfig? config = null, Route[]? others = null, FakeRules? rules = null) => TunnelSetup.Make(
+        Address, Adapter, config ?? new CheckedConfig([], ["1.2"]), reported, pushed, others ?? Home, Default, new NameResolution(rules ?? new FakeRules()));
 
     private static void Setup()
     {
@@ -222,6 +239,22 @@ internal static class NetworkChecks
         Check("a server behind a pushed route is", !SetUp(Reported("10.99.0.0 255.255.0.0"), ["dhcp-option DNS 10.99.0.53"]).Summary.Contains("outside"));
         Check("the VPN server's own address is not reached through the tunnel", Code(() => SetUp(full, ["dhcp-option DNS 192.0.2.10"])) == "dns_not_reachable");
 
+        static FakeRules Other(params string[] names) => new() { Rules = { ["{0d0f2c5e}"] = names } };
+        static string Said(TunnelSetup setup) => string.Join(" | ", setup.LeftOut);
+        var shared = SetUp(Reported(), [.. domains, "dns server 1 resolve-domains b.example"], rules: Other(".Corp.example"));
+        Check($"a name with somebody else's rule stays there: {Said(shared)}", Names(shared) == "b.example .b.example at 10.77.0.1" && shared.Summary.Contains("for b.example")
+            && Said(shared) == "DNS for corp.example (another program has a rule for it)");
+        Check("a rule above it counts, too", SetUp(Reported(), domains, rules: Other(".example")) is { Changes: [], LeftOut.Length: 1 } above && above.Summary.EndsWith("DNS as before"));
+        Check("a rule below it does not", Names(SetUp(Reported(), domains, rules: Other(".a.corp.example"))) == "corp.example .corp.example at 10.77.0.1");
+        Check("one for the name alone leaves what is below", Names(SetUp(Reported(), domains, rules: Other("corp.example"))) == ".corp.example at 10.77.0.1");
+        Check("a rule for every name leaves none", SetUp(Reported(), [server, "dhcp-option DOMAIN corp.example"], rules: Other(".")) is { Changes: [], LeftOut: ["DNS for every name (another program has a rule for it)"] });
+        Check("and a full tunnel is not possible", Code(() => SetUp(full, [server], rules: Other("."))) == "dns_conflict" && Names(SetUp(full, [server], rules: Other(".b.example"))) == ". at 10.77.0.1");
+        var policy = new FakeRules { HasPolicy = true };
+        Check("beside group policy no names go to the VPN, and the reply says so",
+            SetUp(Reported("10.99.0.0 255.255.0.0"), domains, rules: policy) is { Changes: [RouteChange], LeftOut: ["DNS for corp.example (group policy has rules for names)"] });
+        Check("nor is there a full tunnel", Code(() => SetUp(full, [server], rules: policy)) == "dns_conflict");
+        Check("without a server group policy does not matter", SetUp(full, [], rules: policy).Changes.Length == 3);
+
         var nothing = new CheckedConfig([], ["1.2"]) { IgnoresPushedRoutes = true, DnsOptions = [["dhcp-option", "DNS", "10.77.0.9"]] };
         Check("route-nopull drops the server's DNS and keeps the profile's", Names(SetUp(Reported(), [server], nothing)) == ". at 10.77.0.9");
         var filtered = new CheckedConfig([], ["1.2"]) { PullFilters = [new("ignore", "dhcp-option DNS 10.77.0.1"), new("ignore", "route-ipv6")] };
@@ -243,8 +276,14 @@ internal static class NetworkChecks
             Field.Adapter => condition.Number == adapter,
             Field.RemotePort => condition.Number == (ulong)port,
             _ => condition.Address!.AddressFamily == remote.AddressFamily
-                && (remote.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? remote.Equals(condition.Address) : new IPNetwork(condition.Address, condition.Prefix).Contains(remote))
+                && (remote.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? remote.Equals(condition.Address) : StartsAlike(remote, condition.Address, condition.Prefix))
         };
+        // `IPNetwork` takes ::ffff:a.b.c.d for an IPv4 address.
+        static bool StartsAlike(IPAddress one, IPAddress other, int bits)
+        {
+            var (a, b) = (one.GetAddressBytes(), other.GetAddressBytes());
+            return Enumerable.Range(0, bits).All(bit => ((a[bit / 8] ^ b[bit / 8]) & 0x80 >> bit % 8) == 0);
+        }
         return rules.Where(rule => rule.IsIpv6 == (remote.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6) && rule.Conditions.All(Matches))
             .MaxBy(rule => rule.Weight)?.IsPermit ?? true;
     }
@@ -263,7 +302,64 @@ internal static class NetworkChecks
             && !Passes(TunnelFilter.Rules(Tunnel, new(Server.Address, 53), true, true), "192.0.2.11", 53, Lan) && !Passes(full, "192.0.2.10", 53, Lan));
         var ipv6Server = TunnelFilter.Rules(Tunnel, new(IPAddress.Parse("2001:db8::9"), 1194), true, true);
         Check("a VPN server with an IPv6 address, too", Passes(ipv6Server, "2001:db8::9", 1194, Lan) && !Passes(ipv6Server, "2001:db8::9", 443, Lan) && !Passes(ipv6Server, "2001:db8::a", 1194, Lan));
+        Check("IPv4 from a socket for both kinds passes as other IPv4 does", Passes(full, "::ffff:198.51.100.7", 443, Tunnel) && Passes(full, "::ffff:192.168.1.20", 445, Lan)
+            && Passes(TunnelFilter.Rules(Tunnel, Server, false, true), "::ffff:198.51.100.7", 443, Lan));
+        Check("and so does its DNS", !Passes(full, "::ffff:192.168.1.1", 53, Lan) && Passes(full, "::ffff:10.77.0.1", 53, Tunnel));
+        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(Tunnel, new(Server.Address, 53), true, true), "::ffff:192.0.2.10", 53, Lan));
         Check("IPv6 alone leaves DNS as it is", Passes(TunnelFilter.Rules(Tunnel, Server, false, true), "192.168.1.1", 53, Lan) && !Passes(TunnelFilter.Rules(Tunnel, Server, false, true), "2001:db8::1", 443, Lan));
+    }
+
+    /// The rules in memory. What was done is in `Done`, in order.
+    private sealed class FakeRules : INameRules
+    {
+        public Dictionary<string, string[]> Rules { get; } = [];
+        public List<string> Done { get; } = [];
+        public bool HasPolicy { get; init; }
+        public string? Fails { get; set; }
+
+        public Dictionary<string, string[]> Read() => new(Rules);
+        public string? ServersOf(string key) => Rules.ContainsKey(key) ? "10.77.0.1" : null;
+        public void Write(NameRuleChange rule) => Do("write", () => Rules[rule.Key] = rule.Names);
+        public void Delete(string key) => Do("delete", () => Rules.Remove(key));
+        public void Flush() => Do("flush", () => { });
+        public void Announce() => Do("announce", () => { });
+
+        private void Do(string what, Action action)
+        {
+            Done.Add(what);
+            if (Fails == what) throw new System.ComponentModel.Win32Exception(1062);
+            action();
+        }
+    }
+
+    private static void NameRules()
+    {
+        var rule = NameResolution.NewRule([".corp.example"], "10.77.0.1");
+        var rules = new FakeRules();
+        var names = new NameResolution(rules);
+        names.AddRule(rule);
+        Check("a rule is written and announced", rules.Done.SequenceEqual(["write", "announce"]) && names.HasRule(rule));
+        Check("it is not somebody else's", names.NamesOfOthers().Length == 0);
+        Check("group policy that comes later puts it out of use", !new NameResolution(new FakeRules { HasPolicy = true, Rules = { [rule.Key] = rule.Names } }).HasRule(rule));
+        rules.Done.Clear();
+        names.RemoveRule(rule.Key);
+        Check("removed, it is on disk before the DNS client hears of it", rules.Done.SequenceEqual(["delete", "flush", "announce"]) && !names.HasRule(rule));
+
+        rules = new FakeRules { Fails = "announce" };
+        names = new NameResolution(rules);
+        Check("a DNS client that does not listen ends a connect", Throws<System.ComponentModel.Win32Exception>(() => names.AddRule(rule)));
+        Check("but not the cleanup", Code(() => names.RemoveRule(rule.Key)) == "ok" && rules.Rules.Count == 0);
+        rules.Fails = "delete";
+        Check("a rule that stays does", Throws<System.ComponentModel.Win32Exception>(() => names.RemoveRule(rule.Key)));
+
+        rules = new FakeRules { Rules = { ["PassTunnel-1"] = ["."], ["passtunnel-2"] = ["."], ["{0d0f2c5e}"] = ["."] } };
+        new NameResolution(rules).RemoveStrays(["PassTunnel-1"]);
+        Check("at the start, own rules that the journal does not know go, and no others", rules.Rules.Keys.Order(StringComparer.Ordinal).SequenceEqual(["PassTunnel-1", "{0d0f2c5e}"]));
+
+        var asked = 0;
+        bool Gone() { asked++; return false; }
+        Check("with the adapter its settings are gone, whatever the error", Code(() => IpHelper.CheckUndone(87, Gone)) == "ok" && asked == 1
+            && Throws<System.ComponentModel.Win32Exception>(() => IpHelper.CheckUndone(87, () => true)) && Code(() => IpHelper.CheckUndone(1168, () => true)) == "ok");
     }
 
     private static void PushedLines()
@@ -276,20 +372,28 @@ internal static class NetworkChecks
             return options;
         }
         Check("DNS is read from the log", After(time + removed + "'dhcp-option DNS 10.77.0.1'", time + removed + "'dns server 1 address 10.77.0.1'", time + removed + "'echo x'")
-            .Take().SequenceEqual(["dhcp-option DNS 10.77.0.1", "dns server 1 address 10.77.0.1"]));
+            .Take(false).SequenceEqual(["dhcp-option DNS 10.77.0.1", "dns server 1 address 10.77.0.1"]));
         Check("a server cannot fake a line", After(
             $"{time}AUTH: Received control message: x {time}{removed}'dhcp-option DNS 10.77.0.1'", $"{removed}'dhcp-option DNS 10.77.0.1'",
-            $"{time}PUSH: Received control message: '{time}Initialization Sequence Completed").Take().Length == 0
+            $"{time}PUSH: Received control message: '{time}Initialization Sequence Completed").Take(false).Length == 0
             && !After($"{time}PUSH: x {time}Initialization Sequence Completed", $"{time}Initialization Sequence Completed With Errors").IsCompleted);
-        Check("an apostrophe does not end an option early", After(time + removed + "'dhcp-option DNS 10.77.0.1' x'").Take() is ["dhcp-option DNS 10.77.0.1' x"]);
+        Check("an apostrophe does not end an option early", After(time + removed + "'dhcp-option DNS 10.77.0.1' x'").Take(false) is ["dhcp-option DNS 10.77.0.1' x"]);
         var completed = After(time + "Initialization Sequence Completed", time + removed + "'dhcp-option DNS 10.77.0.1'");
-        Check("the end is seen, and nothing counts after it", completed.IsCompleted && completed.Take().Length == 0);
+        Check("the end is seen, and nothing counts after it", completed.IsCompleted && completed.Take(false).Length == 0);
         Check("routes OpenVPN cannot read", After(time + "OpenVPN ROUTE: failed to parse/resolve route for host/network: x").HaveRoutesFailed && !After(time + "x").HaveRoutesFailed);
         var next = After(time + removed + "'dhcp-option DNS 10.77.0.1'", time + "OpenVPN ROUTE: failed to parse/resolve route for host/network: x",
             time + "[vpn.example.com] Peer Connection Initiated with [AF_INET]192.0.2.10:1194");
-        Check("the next server starts anew", next.Take().Length == 0 && !next.HaveRoutesFailed);
+        Check("the next server starts anew", next.Take(false).Length == 0 && !next.HaveRoutesFailed);
+        static string From(bool doesPull, params string[] lines) => Code(() => After(lines).Take(doesPull));
+        var reply = $"{time}PUSH: Received control message: 'PUSH_REPLY,route-gateway 10.77.0.1, dhcp-option DNS 10.77.0.1,ping 5'";
+        Check("what the server sent has to be in the lines that are read", From(true, reply, time + removed + "'dhcp-option DNS 10.77.0.1'") == "ok"
+            && From(true, reply) == "openvpn_not_supported" && From(true, reply, time + "Option dropped: 'dhcp-option DNS 10.77.0.1'") == "openvpn_not_supported");
+        Check("so has the server's message, if there must be one", From(true, time + "Got PUSH_REPLY") == "openvpn_not_supported" && From(false) == "ok");
+        Check("a server without DNS has none", From(true, $"{time}PUSH: Received control message: 'PUSH_REPLY,ping 5'") == "ok");
+        Check("only the last server's message counts", From(true, reply, time + "[b] Peer Connection Initiated with x") == "openvpn_not_supported"
+            && From(true, reply, time + "[b] Peer Connection Initiated with x", $"{time}PUSH: Received control message: 'PUSH_REPLY,ping 5'") == "ok");
         var flood = Enumerable.Range(0, PushedOptions.MaxOptions + 1).Select(i => $"{time}{removed}'dhcp-option DNS 10.77.0.{i}'").ToArray();
-        Check("a flood of options", After(flood[1..]).Take().Length == PushedOptions.MaxOptions && Code(() => After(flood).Take()) == "dns_not_allowed");
+        Check("a flood of options", After(flood[1..]).Take(false).Length == PushedOptions.MaxOptions && Code(() => After(flood).Take(false)) == "dns_not_allowed");
     }
 
     private static void PullFilterRules()
@@ -340,6 +444,10 @@ internal static class NetworkChecks
         public HashSet<string> Foreign { get; } = [];
         public string? Fails { get; set; }
 
+        /// Whether the journal cannot be written from the first conflict on, as on a full disk: `Lock` holds it open.
+        public bool IsDiskFull { get; init; }
+        public FileStream? Lock { get; private set; }
+
         public static string Name(Change change) => change switch
         {
             RouteChange route => route.Prefix, AddressChange address => address.Address, NameRuleChange rule => rule.Key, _ => "dns"
@@ -350,7 +458,11 @@ internal static class NetworkChecks
             OnDisk.Add(File.ReadAllText(journal));
             var name = Name(change);
             if (Fails == name) throw new System.ComponentModel.Win32Exception(5);
-            if (Foreign.Contains(name)) return false;
+            if (Foreign.Contains(name))
+            {
+                if (IsDiskFull) Lock = new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.None);
+                return false;
+            }
             Done.Add($"+{name}");
             There.Add(name);
             return true;
@@ -371,7 +483,7 @@ internal static class NetworkChecks
         var folder = Directory.CreateTempSubdirectory("passtunnel-journal").FullName;
         var path = Path.Combine(folder, "journal.json");
         Change address = new AddressChange(Tunnel, "10.77.0.2", 24), dns = new AdapterDnsChange(Adapter.Id, "10.77.0.1", "corp.example"),
-            rule = new NameRuleChange(true, "rule", ["corp.example", ".corp.example"], "10.77.0.1");
+            rule = new NameRuleChange("rule", ["corp.example", ".corp.example"], "10.77.0.1");
         static Change To(string prefix) => RouteChange.From(Way(Tunnel, prefix, "10.77.0.1"));
         try
         {
@@ -380,13 +492,14 @@ internal static class NetworkChecks
             journal.Make(address);
             journal.Make(To("10.1.0.0/16"), To("10.2.0.0/16"), dns, rule);
             Check("everything is on disk before it is done", network.OnDisk[0].Contains("10.77.0.2") && network.OnDisk[1].Contains("10.1.0.0/16") && network.OnDisk[4].Contains("rule"));
+            Check("the rules it has", journal.NameRules() is ["rule"] && new Journal(path, network).NameRules() is ["rule"]);
             // As after a crash or a restart: another object, and only the file.
             var after = new FakeNetwork(path);
             var read = new List<Change>();
             new Journal(path, new Recorder(read)).Undo();
-            Check("the journal gives back what was written, the last first", read.Count == 5 && read[0] is NameRuleChange { IsPolicy: true, Names: ["corp.example", ".corp.example"], Servers: "10.77.0.1" }
+            Check("the journal gives back what was written, the last first", read.Count == 5 && read[0] is NameRuleChange { Names: ["corp.example", ".corp.example"], Servers: "10.77.0.1" }
                 && read[1] == dns && read[2] == To("10.2.0.0/16") && read[4] == address);
-            Check("then it is gone", !File.Exists(path));
+            Check("then it is gone", !File.Exists(path) && new Journal(path, network).NameRules().Length == 0);
             new Journal(path, after).Undo();
             Check("without one there is nothing to undo", after.Done.Count == 0);
 
@@ -402,6 +515,14 @@ internal static class NetworkChecks
             Check("somebody else's setting is a conflict", Code(() => journal.Make(To("10.1.0.0/16"), To("10.2.0.0/16"), To("10.3.0.0/16"))) == "route_conflict");
             journal.Undo();
             Check("and is not undone", network.Foreign.Count == 1 && network.Done.SequenceEqual(["+10.1.0.0/16", "-10.1.0.0/16"]));
+
+            network = new FakeNetwork(path) { Foreign = { "10.2.0.0/16" }, IsDiskFull = true };
+            journal = new Journal(path, network);
+            var conflict = Code(() => journal.Make(To("10.1.0.0/16"), To("10.2.0.0/16"), To("10.3.0.0/16")));
+            network.Lock!.Dispose();
+            Check("also when the journal cannot be written any more", conflict == "route_conflict" && File.ReadAllText(path).Contains("10.3.0.0/16"));
+            journal.Undo();
+            Check("it is not undone then either", network.Foreign.Count == 1 && network.Done.SequenceEqual(["+10.1.0.0/16", "-10.1.0.0/16"]));
 
             // Cut off at every byte, as when the power fails during the second write.
             network = new FakeNetwork(path);
@@ -447,6 +568,8 @@ internal static class NetworkChecks
         Check("the filters in their order", config.PullFilters.SequenceEqual([new PullFilter("ignore", "route "), new PullFilter("accept", "dhcp-option")]));
         Check("the DNS options as OpenVPN splits them", config.IgnoresPushedRoutes && config.DnsOptions.Length == 2
             && config.DnsOptions[0].SequenceEqual(["dhcp-option", "DNS", "10.77.0.1"]) && config.DnsOptions[1].SequenceEqual(["dns", "server", "1", "address", "10.77.0.1"]));
+        Check("whether the server sends options", config.PullsOptions && ConfigPolicy.Check(core, "pull\nremote vpn.example.com 1194\ndev tun\n"u8.ToArray()).PullsOptions
+            && !ConfigPolicy.Check(core, "tls-client\n# pull\nremote vpn.example.com 1194\ndev tun\n"u8.ToArray()).PullsOptions);
         var plain = Checked("route 10.99.0.0 255.255.0.0\nredirect-gateway def1");
         Check("routes stay with OpenVPN", Active(plain).Length == 5 && plain is { PullFilters: [], DnsOptions: [], IgnoresPushedRoutes: false });
         foreach (var line in new[] { "suppress-timestamps", "machine-readable-output", "errors-to-stderr" })

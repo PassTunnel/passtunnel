@@ -28,6 +28,9 @@ internal sealed class TunnelFilter : IDisposable
 
     /// With `blocksDns`, port 53 is reachable through the tunnel alone. The VPN server stays reachable, whatever its port and
     /// address, and so do programs on this computer.
+    ///
+    /// Many programs, .NET's among them, use one socket for both kinds of addresses. Windows may ask the IPv6 filters about it even when
+    /// it goes to an IPv4 address, which is ::ffff:a.b.c.d then. So these filters let IPv4 through as those for IPv4 do.
     public static FilterRule[] Rules(ulong adapter, IPEndPoint? server, bool blocksDns, bool blocksIpv6)
     {
         const ulong dns = 53;
@@ -35,8 +38,9 @@ internal sealed class TunnelFilter : IDisposable
         foreach (var isIpv6 in new[] { false, true })
         {
             rules.Add(new(isIpv6, 5, true, new Condition(Field.IsLoopback)));
-            if (server != null && server.AddressFamily == AddressFamily.InterNetworkV6 == isIpv6)
-                rules.Add(new(isIpv6, 4, true, new Condition(Field.RemoteAddress, Address: server.Address), new Condition(Field.RemotePort, (ulong)server.Port)));
+            if (server != null && (isIpv6 || server.AddressFamily == AddressFamily.InterNetwork))
+                rules.Add(new(isIpv6, 4, true,
+                    new Condition(Field.RemoteAddress, Address: isIpv6 ? server.Address.MapToIPv6() : server.Address), new Condition(Field.RemotePort, (ulong)server.Port)));
             if (!blocksDns) continue;
             rules.Add(new(isIpv6, 3, true, new Condition(Field.RemotePort, dns), new Condition(Field.Adapter, adapter)));
             rules.Add(new(isIpv6, 2, false, new Condition(Field.RemotePort, dns)));
@@ -46,6 +50,7 @@ internal sealed class TunnelFilter : IDisposable
             // Without these two, Windows cannot find its neighbours, and they never leave the network this computer is in.
             rules.Add(new(true, 1, true, new Condition(Field.RemoteAddress, Address: IPAddress.Parse("fe80::"), Prefix: 10)));
             rules.Add(new(true, 1, true, new Condition(Field.RemoteAddress, Address: IPAddress.Parse("ff00::"), Prefix: 8)));
+            rules.Add(new(true, 1, true, new Condition(Field.RemoteAddress, Address: IPAddress.Parse("::ffff:0:0"), Prefix: 96)));
             rules.Add(new(true, 0, false));
         }
         return [.. rules];

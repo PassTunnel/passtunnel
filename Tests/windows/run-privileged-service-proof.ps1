@@ -36,8 +36,13 @@ $adapterCreated = $false
 $oldDnsServers = [ordered]@{}
 $testRoute = $null
 $testAddress = $null
+$nameRules = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig'
 $policyRules = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
 $policyCreated = $null
+$ruleCreated = $null
+# If the service fails to, so that Windows does not go on asking a server that is gone. It should never find anything.
+$removeNameRules = "Get-ChildItem -LiteralPath '$nameRules', '$policyRules' -ErrorAction SilentlyContinue | Where-Object PSChildName -like 'PassTunnel-*' | " +
+    "Remove-Item -Recurse -Force; & '$system32\sc.exe' control Dnscache paramchange | Out-Null; Clear-DnsClientCache"
 
 # What the service and OpenVPN said last, so that the evidence alone explains a failure.
 function Write-LogTail {
@@ -120,9 +125,31 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
     "$($Reply.code) $($Reply.detail)".Trim()
 }
 
-# One try and no retry: "connected" has to mean that the tunnel carries traffic. 10.79.0 and 10.80.0 are the servers that want a sign-in.
-# The others push routes, and have their page at another address.
+# The server's machine cannot answer for a moment whenever Windows' network has changed, and that is not the tunnel's doing (wsl-server.sh).
+function Wait-ServerLink {
+    $waited = [double](Invoke-Linux python3 "$linuxRoot/steady_link.py")
+    if ($waited -gt 0.1) { "server's link steady after $waited s" }
+}
+
+# "connected" has to mean that the tunnel carries traffic: the very first packet, sent at once and only once, arrives at the server. That
+# needs no answer, so the state of the server's own link does not matter.
+function Assert-FirstPacket([string]$Network, [string]$Address) {
+    $label = New-Label
+    $data = [Text.Encoding]::ASCII.GetBytes($label)
+    $socket = [Net.Sockets.UdpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+    try { $null = $socket.Send($data, $data.Length, $Address, 18080) } finally { $socket.Dispose() }
+    for ($i = 0; $i -lt 4; $i++) {
+        if (@(Invoke-Linux cat "$linuxRoot/first-packets") -ccontains "$Network.2 $label") { return 'the first packet arrived' }
+        Start-Sleep -Milliseconds 250
+    }
+    throw 'The first packet did not arrive at the server.'
+}
+
+# One try and no retry. 10.79.0 and 10.80.0 are the servers that want a sign-in. The others push routes, and have their page at another
+# address. A name as the address is asked for by curl itself.
 function Assert-Traffic($User, [string]$Network = '10.77.0', [string]$Address = "$Network.1") {
+    if ($Address -match '^[0-9.]+$') { Assert-FirstPacket $Network $Address }
+    Wait-ServerLink
     $curl = Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', "http://${Address}:18080/")
     $body = Wait-Output $curl
     if ($curl.ExitCode -ne 0 -or $body -cne "token=$Token;source=$Network.2") {
@@ -173,6 +200,17 @@ function Get-ServiceOpenVpn {
 # Everything but what Windows itself does to the unused tunnel adapter: its status and 169.254 address.
 function Get-ComparableState {
     @(Get-NetworkSnapshot | Where-Object { $_ -notmatch "^(adapter $adapterIndex |(address|route) $adapterIndex 169\.254\.)" })
+}
+
+# A new adapter needs a moment until Windows has given it its addresses.
+function Get-SettledState {
+    for ($i = 0; $i -lt 10; $i++) {
+        $before = Get-ComparableState
+        Start-Sleep 3
+        $state = Get-ComparableState
+        if (!@(Compare-Object $before $state).Count) { break }
+    }
+    $state
 }
 
 function Wait-Clean {
@@ -238,6 +276,21 @@ function Test-DnsServerByTcp([string]$Server, [string]$From) {
     } catch { return $false } finally { $socket.Dispose() }
 }
 
+# As many programs do it: one socket for IPv4 and IPv6, which has an IPv4 address as ::ffff:a.b.c.d. `$Request` is sent if there is one.
+function Test-DualSocket([string]$Server, [int]$Port, [string]$From, [string]$Request) {
+    $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetworkV6, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+    try {
+        $socket.DualMode = $true
+        if ($From) { $socket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Parse($From).MapToIPv6(), 0)) }
+        if (!$socket.ConnectAsync([Net.IPAddress]::Parse($Server).MapToIPv6(), $Port).Wait(3000)) { return $false }
+        if (!$Request) { return $true }
+        $socket.ReceiveTimeout = 3000
+        $null = $socket.Send([Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: $Server`r`n`r`n"))
+        $answer = [byte[]]::new(4096)
+        return [Text.Encoding]::ASCII.GetString($answer, 0, $socket.Receive($answer)).Contains($Request)
+    } catch { return $false } finally { $socket.Dispose() }
+}
+
 # The servers in WSL write down every question. The decoy has the place of the DNS servers Windows had before, so what does not go
 # through the tunnel is seen there.
 function Get-DnsQueries { @(Invoke-Linux cat "$linuxRoot/dns-queries") }
@@ -258,8 +311,20 @@ function Assert-Name([string]$Name, [string]$Address, [string]$Place) {
     "$Name is $answer by $asked"
 }
 
+# A rule for names of somebody else. Its place is returned.
+function Add-NameRule([string]$Place, [string]$Name) {
+    $path = "$Place\{0d0f2c5e-6f0b-4b4e-8a38-4d1f3f6b7a11}"
+    $null = New-Item -Path $path -Force
+    $null = New-ItemProperty -LiteralPath $path -Name Version -PropertyType DWord -Value 2
+    $null = New-ItemProperty -LiteralPath $path -Name ConfigOptions -PropertyType DWord -Value 8
+    $null = New-ItemProperty -LiteralPath $path -Name GenericDNSServers -PropertyType String -Value $serverAddress
+    $null = New-ItemProperty -LiteralPath $path -Name Name -PropertyType MultiString -Value @($Name)
+    $path
+}
+
 # The page of the server in WSL that is reached without a tunnel.
 function Get-PlainPage([string]$Address) {
+    $null = Wait-ServerLink
     $curl = Start-As $alice "$system32\curl.exe" @('-q', '-g', '--noproxy', '*', '--connect-timeout', '2', '--max-time', '4', '--silent', "http://$Address/")
     $body = Wait-Output $curl
     if ($curl.ExitCode -eq 0) { $body } else { "curl exit $($curl.ExitCode)" }
@@ -291,7 +356,7 @@ function Assert-AllUndone {
 # first with the service, whose next start cleans up, then by removing the adapter with all its routes.
 $fullTunnelSeconds = 60
 function Invoke-WithFullTunnel([scriptblock]$Body) {
-    $command = "Start-Sleep $fullTunnelSeconds; Stop-Process -Name PassTunnel.Service -Force; Start-Sleep 15; & '$openvpnBin\tapctl.exe' delete $adapterName"
+    $command = "Start-Sleep $fullTunnelSeconds; Stop-Process -Name PassTunnel.Service -Force; Start-Sleep 15; & '$openvpnBin\tapctl.exe' delete $adapterName; $removeNameRules"
     $watchdog = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -NonInteractive -Command `"$command`"" -PassThru -WindowStyle Hidden
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try { & $Body } finally {
@@ -468,8 +533,8 @@ try {
     $uplinkAddress = @(Get-NetIPAddress -InterfaceIndex $uplink.ifIndex -AddressFamily IPv4)[0].IPAddress
     $defaultRoutes = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" }) -join ', '
     $wslIndex = @(Find-NetRoute -RemoteIPAddress $serverAddress)[0].InterfaceIndex
-    $null = New-NetRoute -DestinationPrefix '10.90.0.0/24' -InterfaceIndex $wslIndex -NextHop $serverAddress -PolicyStore ActiveStore
-    $testRoute = '10.90.0.0/24'
+    $testRoute = '10.90.0.0/25'
+    $null = New-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -NextHop $serverAddress -PolicyStore ActiveStore
     $null = New-NetIPAddress -InterfaceIndex $wslIndex -IPAddress 'fd77:77::2' -PrefixLength 64 -PolicyStore ActiveStore
     $testAddress = 'fd77:77::2'
     # The decoy becomes the DNS server of every adapter that has one. It passes the runner's own questions on to the old one.
@@ -485,13 +550,7 @@ try {
     }
     Write-Evidence "service: uplink $($uplink.ifIndex) $uplinkAddress, WSL $wslIndex, DNS server $oldServer replaced on $($oldDnsServers.Count) adapters"
 
-    # A new adapter needs a moment until Windows has given it its addresses.
-    for ($i = 0; $i -lt 10; $i++) {
-        $before = Get-ComparableState
-        Start-Sleep 3
-        $baseline = Get-ComparableState
-        if (!@(Compare-Object $before $baseline).Count) { break }
-    }
+    $baseline = Get-SettledState
 
     # Names and folders somebody else has taken
     # The folder first: the service creates it at its first start that gets that far.
@@ -596,7 +655,7 @@ try {
         $cases['too large'] = @(($validText + ("# filler`n" * 15000)), 'config_too_large', '*')
 
         # One client per profile: Windows allows 1024 characters to start a program as another user.
-        $file = Join-Path $profileDir 'hostile.ovpn'
+        $file = Join-Path $profileDir 'refused.ovpn'
         $wrong = @(); $checked = 0
         foreach ($name in $cases.Keys) {
             $text, $code, $detail = $cases[$name]
@@ -819,9 +878,11 @@ try {
     # Routes and DNS. First what the checks below rest on: without a tunnel, each of these works.
     Step 'without a tunnel, DNS and IPv6 go their usual way' {
         Assert-AllUndone
+        Wait-ServerLink
         if (!(Test-DnsServer $serverAddress)) { throw 'The decoy does not answer.' }
         if (!(Test-DnsServer $oldServer $uplinkAddress)) { throw "The runner's DNS server does not answer." }
         if (!(Test-DnsServerByTcp $oldServer $uplinkAddress)) { throw "The runner's DNS server does not answer by TCP." }
+        if (!(Test-DualSocket $oldServer 53 $uplinkAddress)) { throw "The runner's DNS server does not answer a socket for both kinds of addresses." }
         foreach ($page in '10.90.0.1:18081', '[fd77:77::1]:18082') {
             $body = Get-PlainPage $page
             if ($body -cne 'plain') { throw "${page}: $body" }
@@ -861,11 +922,15 @@ try {
         Connect-Alice (Join-Path $profileDir 'narrow.ovpn') '10.85.0.2/24, *; 1 routes; DNS as before'
         $way = @(Get-NetRoute -DestinationPrefix '10.90.0.1/32')
         if ($way.Count -ne 1 -or $way[0].InterfaceIndex -ne $wslIndex -or $way[0].NextHop -ne $serverAddress) { throw 'The way to the server is missing.' }
-        if (!@(Get-NetRoute -DestinationPrefix '10.90.0.0/25' -InterfaceIndex $adapterIndex).Count) { throw 'The pushed route is missing.' }
-        # Long enough for the server's pings to be missed, had the tunnel lost its way (keepalive 5 30).
-        Start-Sleep 35
-        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
-        Assert-Traffic $alice '10.85.0'
+        if (!@(Get-NetRoute -DestinationPrefix '10.90.0.0/24' -InterfaceIndex $adapterIndex).Count) { throw 'The pushed route is missing.' }
+        # Now only the service's route to the server keeps the server out of the tunnel. Long enough for its pings to be missed, had the
+        # tunnel lost its way (keepalive 5 30).
+        Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false
+        try {
+            Start-Sleep 35
+            Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            Assert-Traffic $alice '10.85.0'
+        } finally { $null = New-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -NextHop $serverAddress -PolicyStore ActiveStore }
         $null = Invoke-Client $alice @('disconnect')
         Assert-AllUndone
     }
@@ -896,7 +961,11 @@ try {
         Invoke-WithFullTunnel {
             Assert-FullTunnel
             "$(Get-FilterCount) filters"
+            if (!(Test-DualSocket '198.51.100.7' 18080 '' "token=$Token")) { throw 'A socket for both kinds of addresses does not get through the tunnel.' }
+            if (Test-DualSocket $oldServer 53 $uplinkAddress) { throw "Such a socket can still ask the runner's DNS server past the tunnel." }
             $before = @(Get-DnsQueries).Count
+            # Otherwise a missing answer would say nothing about the filter.
+            Wait-ServerLink
             if (Test-DnsServer $serverAddress) { throw 'A program can still ask the DNS server of another adapter.' }
             if (Test-DnsServer $oldServer $uplinkAddress) { throw "A program can still ask the runner's DNS server past the tunnel." }
             if (Test-DnsServerByTcp $oldServer $uplinkAddress) { throw "A program can still ask the runner's DNS server by TCP." }
@@ -939,12 +1008,13 @@ try {
         }
     }
     Step 'another VPN that has all traffic is left alone' {
-        # The way everything takes anyway, so the runner notices nothing.
-        $null = New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $uplink.ifIndex -NextHop $uplink.NextHop -PolicyStore ActiveStore
-        try { Invoke-WithFullTunnel { Assert-Reply (Invoke-Client $alice @('connect', $fullProfile)) 'route_conflict' } }
+        # The way everything takes anyway, so the runner notices nothing. Not the lower half: the tunnel's own address is in it, and the
+        # service would refuse that before it looks at any route.
+        $null = New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $uplink.ifIndex -NextHop $uplink.NextHop -PolicyStore ActiveStore
+        try { Invoke-WithFullTunnel { Assert-Reply (Invoke-Client $alice @('connect', $fullProfile)) 'route_conflict' 'another adapter has the route 128.0.0.0/1' } }
         finally {
             Save-ServiceLogs
-            Remove-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $uplink.ifIndex -PolicyStore ActiveStore -Confirm:$false
+            Remove-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $uplink.ifIndex -PolicyStore ActiveStore -Confirm:$false
         }
         Assert-AllUndone
     }
@@ -976,31 +1046,86 @@ try {
             if ((Get-ServiceEntry).State -ne 'Running') { Start-OurService }
         }
     }
+    Step 'the adapter is deleted while the service is dead' {
+        Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= ''
+        try {
+            $null = Connect-Alice $splitProfile $splitDetail
+            Invoke-Tool "$system32\taskkill.exe" /F /PID (Get-ServiceEntry).ProcessId
+            $null = Wait-Service Stopped
+            for ($i = 0; $i -lt 50 -and @(Get-ServiceOpenVpn).Count; $i++) { Start-Sleep -Milliseconds 200 }
+            Invoke-Tool "$openvpnBin\tapctl.exe" delete $adapterName
+            $script:adapterCreated = $false
+            if (!(Test-Path -LiteralPath (Join-Path $stateDir 'journal.json'))) { throw 'There is no journal, so this shows nothing.' }
+            Start-OurService
+            if (Test-Path -LiteralPath (Join-Path $stateDir 'journal.json')) { throw 'The journal is still there.' }
+            if (@(Get-ChildItem -LiteralPath $nameRules -ErrorAction SilentlyContinue | Where-Object PSChildName -like 'PassTunnel-*').Count) { throw 'The name rule is still there.' }
+            if (@(Get-NetRoute -DestinationPrefix '10.99.0.0/24' -ErrorAction SilentlyContinue).Count) { throw 'The route is still there.' }
+            Assert-NoFilter
+            Assert-Name "$(New-Label).corp.example" '192.0.2.99' 'decoy'
+            Assert-Reply (Invoke-Client $alice @('connect', $splitProfile)) 'adapter_missing'
+        } finally {
+            if (!$adapterCreated) {
+                Invoke-Tool "$openvpnBin\tapctl.exe" create --name $adapterName --hwid ovpn-dco
+                $script:adapterCreated = $true
+                $script:adapterIndex = (Get-NetAdapter -Name $adapterName).ifIndex
+                $script:baseline = Get-SettledState
+            }
+            Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= restart/1000
+            if ((Get-ServiceEntry).State -ne 'Running') { Start-OurService }
+        }
+        # With a new adapter it goes on.
+        $null = Connect-Alice $splitProfile $splitDetail
+        Assert-Traffic $alice '10.81.0' '10.99.0.1'
+        $null = Invoke-Client $alice @('disconnect')
+        Assert-AllUndone
+    }
     Step 'a session that loses a route or its DNS rule ends' {
         foreach ($loss in @(
                 @{ Reason = 'route_lost'; Do = { Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -InterfaceIndex $adapterIndex -Confirm:$false } },
-                @{ Reason = 'dns_lost'; Do = { Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig' | Where-Object PSChildName -like 'PassTunnel-*' | Remove-Item } })) {
+                @{ Reason = 'dns_lost'; Do = { Get-ChildItem -LiteralPath $nameRules | Where-Object PSChildName -like 'PassTunnel-*' | Remove-Item } })) {
             $null = Connect-Alice $splitProfile $splitDetail
             & $loss.Do
             $null = Assert-AllUndone
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' $loss.Reason
         }
     }
+    Step 'a name another program has a rule for stays there' {
+        $script:ruleCreated = Add-NameRule $nameRules '.corp.example'
+        $clean = $baseline
+        $baseline = Get-ComparableState
+        try {
+            $said = Connect-Alice $splitProfile '10.81.0.2/24, *; 1 routes; DNS as before'
+            $said
+            if ($said -cnotcontains 'left out: DNS for corp.example (another program has a rule for it)') { throw 'The reply does not say so.' }
+            Assert-Name "$(New-Label).corp.example" '192.0.2.99' 'decoy'
+            $null = Invoke-Client $alice @('disconnect')
+            Assert-AllUndone
+        } finally {
+            $baseline = $clean
+            Remove-Item -LiteralPath $ruleCreated -Recurse
+            $script:ruleCreated = $null
+        }
+        Wait-Clean
+    }
     # Last, because Windows then reads its rules for names from another place.
     Step 'next to rules for names from group policy' {
         if (Test-Path -LiteralPath $policyRules) { throw 'The runner has such rules already.' }
         $script:policyCreated = $policyRules
-        $key = New-Item -Path "$policyRules\{0d0f2c5e-6f0b-4b4e-8a38-4d1f3f6b7a11}" -Force
-        $null = New-ItemProperty -LiteralPath $key.PSPath -Name Version -PropertyType DWord -Value 2
-        $null = New-ItemProperty -LiteralPath $key.PSPath -Name ConfigOptions -PropertyType DWord -Value 8
-        $null = New-ItemProperty -LiteralPath $key.PSPath -Name GenericDNSServers -PropertyType String -Value $serverAddress
-        $null = New-ItemProperty -LiteralPath $key.PSPath -Name Name -PropertyType MultiString -Value @('.other.example')
+        $null = Add-NameRule $policyRules '.other.example'
         $clean = $baseline
         $baseline = Get-ComparableState
         try {
-            Connect-Alice $splitProfile $splitDetail
-            Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'split'
+            # Windows would not use a rule of the service now, so names stay as they were, and the reply says so.
+            $said = Connect-Alice $splitProfile '10.81.0.2/24, *; 1 routes; DNS as before'
+            $said
+            if ($said -cnotcontains 'left out: DNS for corp.example (group policy has rules for names)') { throw 'The reply does not say so.' }
+            Assert-Traffic $alice '10.81.0' '10.99.0.1'
+            Assert-Name "$(New-Label).corp.example" '192.0.2.99' 'decoy'
+            if (@(Get-ChildItem -LiteralPath $policyRules).Count -ne 1) { throw 'The service has changed the rules of group policy.' }
             $null = Invoke-Client $alice @('disconnect')
+            Assert-AllUndone
+            # All traffic without the names would be half a tunnel.
+            Invoke-WithFullTunnel { Assert-Reply (Invoke-Client $alice @('connect', $fullProfile)) 'dns_conflict' 'group policy has rules for names' }
             Assert-AllUndone
         } finally { $baseline = $clean }
     }
@@ -1023,6 +1148,8 @@ try {
                 else { Set-DnsClientServerAddress -InterfaceIndex $index -ResetServerAddresses }
             }
         }
+        { if ($ruleCreated) { Remove-Item -LiteralPath $ruleCreated -Recurse } }
+        { & ([scriptblock]::Create($removeNameRules)) }
         { if ($policyCreated -and (Test-Path -LiteralPath $policyCreated)) { Remove-Item -LiteralPath $policyCreated -Recurse } }
         { if ($testRoute) { Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($testAddress) { Remove-NetIPAddress -IPAddress $testAddress -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }

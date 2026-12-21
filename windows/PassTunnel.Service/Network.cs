@@ -106,12 +106,21 @@ internal static class IpHelper
         static int Port(uint value) => (int)((value & 0xFF) << 8 | value >> 8 & 0xFF);
     }
 
+    /// For a setting that was taken away: with its adapter it is gone too, whatever error Windows has for that.
+    internal static void CheckUndone(uint error, Func<bool> doesAdapterExist)
+    {
+        if (error is not (0 or ErrorNotFound or ErrorFileNotFound) && doesAdapterExist()) Win32.Check(error);
+    }
+
+    internal static bool Exists(Guid adapter) => Native.ConvertInterfaceGuidToLuid(ref adapter, out _) == 0;
+    private static bool Exists(ulong luid) => Native.ConvertInterfaceLuidToGuid(ref luid, out _) == 0;
+
     /// Takes the address's routes with it. An address or adapter that is gone already is fine.
     public static void RemoveAddress(ulong luid, IPAddress address)
     {
         var row = new Native.UnicastAddressRow { Address = ToSockAddr(address), InterfaceLuid = luid };
         var error = Native.DeleteUnicastIpAddressEntry(ref row);
-        if (error is not (ErrorNotFound or ErrorFileNotFound)) Win32.Check(error);
+        CheckUndone(error, () => Exists(luid));
     }
 
     /// Whether the address can be used now, and Windows would send to the tunnel's network through it.
@@ -177,7 +186,7 @@ internal static class IpHelper
             NextHop = ToSockAddr(route.NextHop)
         };
         var error = Native.DeleteIpForwardEntry2(ref row);
-        if (error is not (ErrorNotFound or ErrorFileNotFound)) Win32.Check(error);
+        CheckUndone(error, () => Exists(route.Adapter));
     }
 
     private static Route ToRoute(Native.ForwardRow row) => new(

@@ -11,7 +11,7 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
     /// `others` and `toServer` are as for `RoutePolicy.Plan`, `pushed` is what `PushedOptions` found.
     public static TunnelSetup Make(
         TunnelAddress tunnel, TunnelAdapter adapter, CheckedConfig config, ReportedRoutes reported, string[] pushed,
-        IReadOnlyCollection<Route> others, Route? toServer, Func<string[], string, NameRuleChange> newRule)
+        IReadOnlyCollection<Route> others, Route? toServer, NameResolution resolution)
     {
         // OpenVPN would have dropped these itself, had the service not been first.
         pushed = config.IgnoresPushedRoutes ? [] : [.. pushed.Where(option => PullFilters.LetThrough(config.PullFilters, option))];
@@ -44,13 +44,26 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
 
             // With a full tunnel, the servers of other adapters cannot be asked for the other names.
             var isForAll = plan.IsFull || dns.Domains.Length == 0;
-            if (isForAll || dns.Search.Length > 0)
-                // Windows may ask the servers of an adapter for any name, so with split DNS the adapter gets none.
-                changes.Add(new AdapterDnsChange(adapter.Id, isForAll ? string.Join(',', servers.AsEnumerable()) : "", string.Join(',', dns.Search)));
             // With the dot a name stands for everything below it, without it for itself.
-            string[] names = isForAll ? ["."] : [.. dns.Domains.SelectMany(domain => new[] { domain, "." + domain })];
-            changes.Add(newRule(names, string.Join(';', servers.AsEnumerable())));
-            summary += $"; DNS {string.Join(", ", servers.AsEnumerable())} for {(isForAll ? "every name" : string.Join(", ", dns.Domains))}";
+            string[] wanted = isForAll ? ["."] : [.. dns.Domains.SelectMany(domain => new[] { domain, "." + domain })];
+            // Names that somebody else has a rule for stay with them. Group policy leaves none.
+            var hasPolicy = resolution.HasPolicy;
+            var taken = hasPolicy ? ["."] : resolution.NamesOfOthers();
+            string[] names = [.. wanted.Where(name => !taken.Any(rule => NameResolution.IsCovered(name, rule)))];
+            var reason = hasPolicy ? "group policy has rules for names" : "another program has a rule for it";
+            if (plan.IsFull && names.Length == 0) throw new RefusedException("dns_conflict", hasPolicy ? reason : "another program has a rule for every name");
+            leftOut.AddRange(wanted.Except(names).Select(name => name.TrimStart('.')).Distinct()
+                .Select(name => $"DNS for {(name == "" ? "every name" : name)} ({reason})"));
+            if (names.Length == 0) summary += "; DNS as before";
+            else
+            {
+                if (isForAll || dns.Search.Length > 0)
+                    // Windows may ask the servers of an adapter for any name, so with split DNS the adapter gets none.
+                    changes.Add(new AdapterDnsChange(adapter.Id, isForAll ? string.Join(',', servers.AsEnumerable()) : "", string.Join(',', dns.Search)));
+                changes.Add(NameResolution.NewRule(names, string.Join(';', servers.AsEnumerable())));
+                summary += $"; DNS {string.Join(", ", servers.AsEnumerable())} for "
+                    + (isForAll ? "every name" : string.Join(", ", names.Select(name => name.TrimStart('.')).Distinct()));
+            }
         }
 
         if (leftOut.Count > MaxLeftOut) leftOut = [.. leftOut.Take(MaxLeftOut), $"{leftOut.Count - MaxLeftOut} more"];

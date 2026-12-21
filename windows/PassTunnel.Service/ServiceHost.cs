@@ -76,6 +76,8 @@ internal static class ServiceHost
         // What a crashed service left. If it cannot be removed now, every connect tries again and is refused.
         try { state.Journal.Undo(); }
         catch (Exception e) { Log.Write(e.Message); }
+        try { NameResolution.Windows.RemoveStrays(state.Journal.NameRules()); }
+        catch (Exception e) { Log.Write(e.Message); }
 
         var sessions = new SessionManager(state, core);
         PipeServer server;

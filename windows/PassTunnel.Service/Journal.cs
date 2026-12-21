@@ -24,9 +24,8 @@ internal sealed record RouteChange(ulong Adapter, string Prefix, string NextHop)
 /// DNS servers and search domains of the service's own adapter.
 internal sealed record AdapterDnsChange(Guid Adapter, string Servers, string Search) : Change;
 
-/// A rule of the Name Resolution Policy Table: these names are asked at these servers. `IsPolicy`: in the part of the registry that
-/// belongs to group policy.
-internal sealed record NameRuleChange(bool IsPolicy, string Key, string[] Names, string Servers) : Change;
+/// A rule of the Name Resolution Policy Table: these names are asked at these servers.
+internal sealed record NameRuleChange(string Key, string[] Names, string Servers) : Change;
 
 /// The settings of Windows, so that the checks can use something else.
 internal interface INetwork
@@ -46,18 +45,27 @@ internal sealed class Journal(string path, INetwork network)
 
     private int written;
 
+    /// Changes in the file that were not made, so that this does not depend on the disk alone, which can be full.
+    private readonly HashSet<int> notMade = [];
+
     public bool IsEmpty => !File.Exists(path);
 
     /// Several at once cost only one wait for the disk.
     public void Make(params IReadOnlyList<Change> changes)
     {
         var first = written;
-        Append([.. changes.Select(change => new Line(written++, change))]);
+        written += changes.Count;
+        notMade.UnionWith(Enumerable.Range(first, changes.Count));
+        Append([.. changes.Select((change, i) => new Line(first + i, change))]);
         for (var i = 0; i < changes.Count; i++)
         {
+            // An error does not say whether anything was changed.
+            notMade.Remove(first + i);
             if (network.Apply(changes[i])) continue;
             // Not the service's to undo. The rest of `changes` was not made either.
-            Append([.. Enumerable.Range(first + i, changes.Count - i).Select(number => new Line(number))]);
+            notMade.Add(first + i);
+            try { Append([.. Enumerable.Range(first + i, changes.Count - i).Select(number => new Line(number))]); }
+            catch (IOException e) { Log.Write($"the journal cannot be written: {e.Message}"); }
             throw new RefusedException("route_conflict", $"{Describe(changes[i])} is there already");
         }
     }
@@ -68,7 +76,7 @@ internal sealed class Journal(string path, INetwork network)
         if (IsEmpty) return;
         var changes = Read();
         string? problem = null;
-        foreach (var change in changes.AsEnumerable().Reverse())
+        foreach (var change in changes.Where(change => !notMade.Contains(change.Key)).Select(change => change.Value).Reverse())
         {
             try
             {
@@ -85,11 +93,15 @@ internal sealed class Journal(string path, INetwork network)
         if (problem != null) throw new RefusedException("cleanup_failed", problem);
         File.Delete(path);
         written = 0;
+        notMade.Clear();
     }
+
+    /// The keys of the name rules that are still to be undone.
+    public string[] NameRules() => IsEmpty ? [] : [.. Read().Values.OfType<NameRuleChange>().Select(rule => rule.Key)];
 
     private static string Describe(Change change) => change is NameRuleChange rule ? $"name rule {rule.Key}" : change.ToString();
 
-    private List<Change> Read()
+    private SortedDictionary<int, Change> Read()
     {
         var changes = new SortedDictionary<int, Change>();
         foreach (var text in File.ReadAllText(path).Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -101,7 +113,7 @@ internal sealed class Journal(string path, INetwork network)
             if (line.Change != null) changes[line.Number] = line.Change;
             else changes.Remove(line.Number);
         }
-        return [.. changes.Values];
+        return changes;
     }
 
     private void Append(Line[] lines)

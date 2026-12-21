@@ -44,6 +44,9 @@ internal static class PullFilters
 /// What only OpenVPN's log tells. On Windows OpenVPN puts the DNS settings in no `up` environment (options.c, `setenv_foreign_option`),
 /// so the service lets its pull filter drop them, and OpenVPN logs each on a line of its own (level 3).
 ///
+/// These words are not promised to anybody. So the server's message, which OpenVPN logs as well, is read next to them: what it has and the
+/// other lines do not have ends the session, where a change of OpenVPN's words would otherwise mean that the server has no DNS.
+///
 /// Called on the thread that reads the log. OpenVPN writes a line out before it goes on, so once "Initialization Sequence Completed" is
 /// here, everything before it is, too.
 internal sealed partial class PushedOptions
@@ -57,6 +60,9 @@ internal sealed partial class PushedOptions
     [GeneratedRegex(Time + @"Pushed option removed by filter: '(.*)'\z")]
     private static partial Regex RemovedPattern();
 
+    [GeneratedRegex(Time + @"PUSH: Received control message: 'PUSH_REPLY,(.*)'\z")]
+    private static partial Regex ReplyPattern();
+
     [GeneratedRegex(Time + @"Initialization Sequence Completed\z")]
     private static partial Regex CompletedPattern();
 
@@ -69,8 +75,8 @@ internal sealed partial class PushedOptions
     private static partial Regex NewServerPattern();
 
     private readonly object gate = new();
-    private readonly List<string> options = [];
-    private bool isCompleted, haveRoutesFailed, areTooMany;
+    private readonly List<string> options = [], announced = [];
+    private bool isCompleted, haveRoutesFailed, areTooMany, hasReply;
 
     public bool IsCompleted { get { lock (gate) return isCompleted; } }
     public bool HaveRoutesFailed { get { lock (gate) return haveRoutesFailed; } }
@@ -87,22 +93,33 @@ internal sealed partial class PushedOptions
                 if (options.Count == MaxOptions) areTooMany = true;
                 else options.Add(option);
             }
+            else if (ReplyPattern().Match(line) is { Success: true } reply)
+            {
+                hasReply = true;
+                // As OpenVPN splits it (options_parse.c, `apply_push_options`).
+                foreach (var option in reply.Groups[1].Value.Split(',').Select(option => option.TrimStart(' ')).Where(IsWanted))
+                    if (announced.Count == MaxOptions) areTooMany = true;
+                    else announced.Add(option);
+            }
             else if (CompletedPattern().IsMatch(line)) isCompleted = true;
             else if (RoutesFailedPattern().IsMatch(line)) haveRoutesFailed = true;
             else if (NewServerPattern().IsMatch(line))
             {
                 options.Clear();
-                haveRoutesFailed = areTooMany = false;
+                announced.Clear();
+                haveRoutesFailed = areTooMany = hasReply = false;
             }
         }
     }
 
-    /// The options that mean something to the service, in the server's order.
-    public string[] Take()
+    /// The options that mean something to the service, in the server's order. `doesPull`: the profile has the server send some.
+    public string[] Take(bool doesPull)
     {
         lock (gate)
         {
             if (areTooMany) throw new PassTunnel.ServiceClient.RefusedException("dns_not_allowed", "the server sent too many options");
+            if (doesPull && !hasReply || announced.Except(options).Any())
+                throw new PassTunnel.ServiceClient.RefusedException("openvpn_not_supported", "its log does not show what the server sent");
             return [.. options];
         }
     }

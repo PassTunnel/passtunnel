@@ -63,21 +63,37 @@ internal static class RoutePolicy
 
         // Also the driver's peer: anything else could not be reached through the tunnel.
         var gateway = reported.VpnGateway is { } peer && tunnel.Network.Contains(peer) && !peer.Equals(tunnel.Address) ? peer : null;
-        var isFull = reported.RedirectIpv4 == 1;
+        var networks = reported.Routes.Select(route => Network(route.Network, route.Netmask)).ToArray();
+        bool GoesToGateway(string? to) => gateway != null && gateway.Equals(Ipv4.Parse(to));
+        // What the server means counts here, before anything is left out: otherwise a route less would make a full tunnel a split one.
+        var isFull = reported.RedirectIpv4 == 1 || Covers(
+            [.. networks.Where((network, i) => network != null && GoesToGateway(reported.Routes[i].Gateway)).Select(network => network!.Value), .. Ipv4.Reserved],
+            IPNetwork.Parse("0.0.0.0/0"));
+        if (isFull)
+        {
+            if (gateway == null) throw new RefusedException("route_not_allowed", "the server names no gateway in the tunnel's network");
+            // A network of another adapter stays there. But one that has a large part of the internet, or all in parts, is a full tunnel too.
+            var ofOthers = others.Select(other => other.Prefix).Where(prefix => prefix.PrefixLength > 0 && !Ipv4.IsReserved(prefix)).ToArray();
+            foreach (var wide in ofOthers.Where(prefix => prefix.PrefixLength < 8))
+                throw new RefusedException("route_conflict", $"another adapter has the route {wide}");
+            if (Covers([.. ofOthers, .. Ipv4.Reserved], IPNetwork.Parse("0.0.0.0/0")))
+                throw new RefusedException("route_conflict", "another adapter has routes for all traffic");
+        }
+
         var routes = new List<Route>();
         var leftOut = new List<string>();
-        foreach (var route in reported.Routes)
+        foreach (var (route, parsed) in reported.Routes.Zip(networks))
         {
-            if (Network(route.Network, route.Netmask) is not { } network)
+            if (parsed is not { } network)
             {
                 leftOut.Add($"route {OpenVpnControl.Clean($"{route.Network} {route.Netmask}")} (not a network)");
                 continue;
             }
-            var isThroughTunnel = gateway != null && gateway.Equals(Ipv4.Parse(route.Gateway));
+            var isThroughTunnel = GoesToGateway(route.Gateway);
             var uplink = isThroughTunnel || reported.NetGateway == null || !reported.NetGateway.Equals(Ipv4.Parse(route.Gateway)) ? null
                 : others.FirstOrDefault(other => other.Prefix.PrefixLength == 0 && other.NextHop.Equals(reported.NetGateway));
-            // Windows never gets a default route from here: a full tunnel is the two halves.
-            if (network.PrefixLength == 0 && isThroughTunnel) isFull = true;
+            // Windows never gets a default route from here: a full tunnel is the two halves, added below.
+            if (isFull && isThroughTunnel && network.PrefixLength <= 1) { }
             else if (isThroughTunnel && network.IsInside(tunnel.Network)) { /* Comes with the address. */ }
             else if (WhyNot(network) is { } reason) leftOut.Add($"route {network} ({reason})");
             else if (routes.All(added => added.Prefix != network))
@@ -86,25 +102,17 @@ internal static class RoutePolicy
             string? WhyNot(IPNetwork network)
             {
                 if (!isThroughTunnel && uplink == null) return "unknown gateway";
-                if (network.PrefixLength == 0 || Ipv4.IsReserved(network)) return "not allowed";
+                if (network.PrefixLength == 0 || isFull && network.PrefixLength == 1 || Ipv4.IsReserved(network)) return "not allowed";
                 if (network.PrefixLength == 32 && network.BaseAddress.Equals(reported.Server?.Address)) return "the VPN server itself";
-                // A wider route is fine: the more specific one of the other adapter wins.
-                if (others.Any(other => other.IsOnLink && other.Prefix.PrefixLength > 0 && network.IsInside(other.Prefix)))
-                    return "this computer is in that network";
-                return others.Any(other => other.Prefix == network) ? "another adapter has that route" : null;
+                // A wider route is fine: the more specific one of the other adapter wins. A default route is there to be narrowed.
+                var around = others.Where(other => other.Prefix.PrefixLength > 0 && network.IsInside(other.Prefix)).ToArray();
+                if (around.Any(other => other.IsOnLink)) return "this computer is in that network";
+                return around.Length > 0 ? $"another adapter has the route {around[0].Prefix}" : null;
             }
         }
 
-        if (isFull)
-        {
-            if (gateway == null) throw new RefusedException("route_not_allowed", "the server names no gateway in the tunnel's network");
-            routes.RemoveAll(route => Halves.Contains(route.Prefix));
-            // Last, so that everything else is in place when they take over.
-            routes.AddRange(Halves.Select(half => new Route(adapter, half, gateway)));
-            foreach (var half in Halves)
-                if (others.Any(other => other.Prefix == half)) throw new RefusedException("route_conflict", $"another adapter has the route {half}");
-        }
-        else isFull = Covers([.. routes.Where(route => route.Adapter == adapter).Select(route => route.Prefix), .. Ipv4.Reserved], IPNetwork.Parse("0.0.0.0/0"));
+        // Last, so that everything else is in place when they take over.
+        if (isFull) routes.AddRange(Halves.Select(half => new Route(adapter, half, gateway!)));
 
         if (reported.Server?.Address is { AddressFamily: System.Net.Sockets.AddressFamily.InterNetwork } server
             && routes.Where(route => route.Prefix.Contains(server)).Select(route => route.Prefix.PrefixLength).DefaultIfEmpty(-1).Max() is >= 0 and var longest)
@@ -118,7 +126,7 @@ internal static class RoutePolicy
         // IPv6 is not carried yet. Where all of it was meant to go into the tunnel, it must not go around it.
         var ipv6 = reported.Ipv6Routes.Select(OpenVpnControl.Clean).ToArray();
         leftOut.AddRange(ipv6.Select(route => $"route {route} (IPv6)"));
-        return new RoutePlan([.. routes], isFull, isFull || reported.RedirectIpv6 || ipv6.Any(IsMostOfIpv6), [.. leftOut]);
+        return new RoutePlan([.. routes], isFull, isFull || reported.RedirectIpv6 || IsAllIpv6(ipv6), [.. leftOut]);
     }
 
     /// Whether Windows will send to `address` through the tunnel: the longest prefix wins.
@@ -144,11 +152,23 @@ internal static class RoutePolicy
         var inside = routes.Where(route => route.IsInside(network)).ToArray();
         if (inside.Length == 0) return false;
         var length = network.PrefixLength + 1;
-        return Covers(inside, new IPNetwork(network.BaseAddress, length))
-            && Covers(inside, new IPNetwork(Ipv4.FromBits(Ipv4.Bits(network.BaseAddress) | 1u << (32 - length)), length));
+        var upper = network.BaseAddress.GetAddressBytes();
+        upper[network.PrefixLength / 8] |= (byte)(0x80 >> network.PrefixLength % 8);
+        return Covers(inside, new IPNetwork(network.BaseAddress, length)) && Covers(inside, new IPNetwork(new IPAddress(upper), length));
     }
 
-    /// `::/0`, its halves, and `2000::/3`, which is all of the public internet.
-    private static bool IsMostOfIpv6(string route) =>
-        route.Split('/') is [_, var length] && int.TryParse(length, out var bits) && bits <= 3;
+    /// 2000::/3 is all of the public internet.
+    private static bool IsAllIpv6(string[] routes)
+    {
+        var networks = new List<IPNetwork>();
+        foreach (var route in routes)
+        {
+            if (route.Split('/') is not [var text, var number] || !int.TryParse(number, out var length) || length is < 0 or > 128
+                || !IPAddress.TryParse(text, out var address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) continue;
+            var bytes = address.GetAddressBytes();
+            for (var bit = length; bit < 128; bit++) bytes[bit / 8] &= (byte)~(0x80 >> bit % 8);
+            networks.Add(new IPNetwork(new IPAddress(bytes), length));
+        }
+        return Covers([.. networks], IPNetwork.Parse("2000::/3"));
+    }
 }

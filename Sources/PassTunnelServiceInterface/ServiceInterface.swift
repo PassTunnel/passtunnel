@@ -56,6 +56,8 @@ private struct WindowsOptions: Encodable {
     /// `pull-filter` in the order of the profile. The service's own filters come first on the command line, so it has to
     /// put these before them.
     var pullFilters: [PullFilter] = []
+    /// `client` or `pull`: the server sends options, and OpenVPN's log has to show them.
+    var pullsOptions = false
     /// `route-nopull`: neither routes nor DNS from the server.
     var ignoresPushedRoutes = false
     /// The words of each `dns` and `dhcp-option`: the service sets DNS, not OpenVPN.
@@ -75,6 +77,8 @@ private struct WindowsOptions: Encodable {
                 reason = "block-local is not supported"
             } else if isIgnored {
                 withoutEffect.append(directive.line)
+            } else if directive.name == "client" || directive.name == "pull" {
+                pullsOptions = true
             } else if directive.name == "route-nopull" {
                 ignoresPushedRoutes = true
             } else if directive.name == "pull-filter" {
