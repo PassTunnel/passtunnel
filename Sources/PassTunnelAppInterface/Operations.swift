@@ -41,10 +41,10 @@ enum Operations {
         "ovpn-analyzer/analyze": operation(analyze),
         "ovpn-inliner/inline": operation { (r: ConfigRequest) in
             guard let baseDir = try r.baseURL() else { throw CBoundary.Status.invalidRequest }
-            return ["output": .string(try OVPNInliner.inline(r.config.text, baseDir: baseDir, maxFileBytes: maxFileBytes))]
+            return ["output": .string(try OVPNInliner.inline(r.config.text, baseDir: baseDir, maxFileBytes: maxFileBytes, maxFiles: maxFiles))]
         },
         "ovpn-inliner/prepare": operation { (r: ConfigRequest) in
-            ["output": .string(try OVPNInliner.prepare(r.config.text, baseDir: r.baseURL(), maxFileBytes: maxFileBytes))]
+            ["output": .string(try OVPNInliner.prepare(r.config.text, baseDir: r.baseURL(), maxFileBytes: maxFileBytes, maxFiles: maxFiles))]
         },
         "ovpn-inliner/strip_credentials": operation(stripCredentials),
         "ovpn-import/review": operation(review),
@@ -183,6 +183,8 @@ enum Operations {
 
     /// All files a config refers to, together.
     static let maxFileBytes = 8 << 20
+    /// How often a config may refer to a file. Real ones do so a handful of times; every time takes a while, even for an empty file.
+    static let maxFiles = 256
     /// The longest secret a template may expand to.
     static let maxSecretBytes = 8 << 20
 
@@ -218,7 +220,7 @@ enum Operations {
     }
 
     static func review(_ r: ConfigRequest) throws -> Reply {
-        let report = try OVPNImportReport.make(r.config.text, baseDir: r.baseURL(), maxFileBytes: maxFileBytes)
+        let report = try OVPNImportReport.make(r.config.text, baseDir: r.baseURL(), maxFileBytes: maxFileBytes, maxFiles: maxFiles)
         func line(_ number: Int, _ directive: String, _ text: String, _ reason: String) -> Output {
             .object(["line": .integer(number), "directive": .string(directive), "text": .string(text), "reason": .string(reason)])
         }

@@ -21,9 +21,10 @@ public enum OVPNInliner {
 
     /// Inlines every referenced file, resolving relative paths against `baseDir`.
     /// `auth-user-pass <file>` loses its path (PassTunnel supplies credentials) and `askpass` is dropped.
-    /// Line endings are normalised to "\n". More than `maxFileBytes` of files in all is `PTError.fileTooLarge`.
-    public static func inline(_ text: String, baseDir: URL, maxFileBytes: Int = .max) throws -> String {
-        try inlineMapped(text, baseDir: baseDir, maxFileBytes: maxFileBytes).text
+    /// Line endings are normalised to "\n". More than `maxFileBytes` of files in all is `PTError.fileTooLarge`,
+    /// and more than `maxFiles` references to files `PTError.ovpnNotAllowed`.
+    public static func inline(_ text: String, baseDir: URL, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> String {
+        try inlineMapped(text, baseDir: baseDir, maxFileBytes: maxFileBytes, maxFiles: maxFiles).text
     }
 
     /// `inline`'s result with where each of its lines came from, so a report on the inlined text can name
@@ -37,7 +38,7 @@ public enum OVPNInliner {
         var embedded: [(line: Int, directive: String, path: String)]
     }
 
-    static func inlineMapped(_ text: String, baseDir: URL, maxFileBytes: Int = .max) throws -> Inlined {
+    static func inlineMapped(_ text: String, baseDir: URL, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> Inlined {
         var fileBytes = 0
         var out: [String] = []
         var origins: [Int] = []
@@ -93,6 +94,10 @@ public enum OVPNInliner {
                 throw PTError.ovpnReferencedFile(path)  // a CRL directory cannot be embedded
             }
 
+            guard embedded.count < maxFiles else {
+                let violation = OVPNSanitizer.Violation(line: lineNo, directive: name, reason: "more than \(maxFiles) files")
+                throw PTError.ovpnNotAllowed([violation.description])
+            }
             let data = try readReferenced(path, baseDir: baseDir, insideBaseDir: credentialFiles.contains(name))
             fileBytes += data.count
             guard fileBytes <= maxFileBytes else { throw PTError.fileTooLarge(path) }
@@ -125,8 +130,8 @@ public enum OVPNInliner {
 
     /// Inlines, then runs the helper's sanitizer so a config that would be refused at connect time
     /// is refused now. Returns the inlined (not stripped) text to store.
-    public static func prepare(_ text: String, baseDir: URL?, maxFileBytes: Int = .max) throws -> String {
-        let inlined = try baseDir.map { try inline(text, baseDir: $0, maxFileBytes: maxFileBytes) } ?? text
+    public static func prepare(_ text: String, baseDir: URL?, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> String {
+        let inlined = try baseDir.map { try inline(text, baseDir: $0, maxFileBytes: maxFileBytes, maxFiles: maxFiles) } ?? text
         try check(inlined)
         return inlined
     }
@@ -261,31 +266,6 @@ public enum OVPNInliner {
         return try FileIO.read(resolved, maxSize: maxReferencedFileSize)
         #endif
     }
-
-    #if os(Windows)
-    private static func readReferencedOnWindows(_ path: String, baseDir: URL, insideBaseDir: Bool) throws -> Data {
-        guard let folder = WindowsPath(folder: baseDir.path), let file = WindowsPath(path, in: folder),
-            !insideBaseDir || file.isInside(folder)
-        else { throw PTError.ovpnReferencedFile(path) }
-        // A symbolic link can lead to a server too. Reading the attributes opens the link itself, not what it leads to,
-        // as long as nothing before it is a link. The links in `baseDir` are the user's.
-        var attrs: [FileAttributeKey: Any] = [:]
-        for step in file.steps(from: folder) {
-            guard let found = try? FileManager.default.attributesOfItem(atPath: step),
-                found[.type] as? FileAttributeType != .typeSymbolicLink,
-                // This one also knows junctions, which lead to another folder of this computer.
-                !insideBaseDir || (try? FileManager.default.destinationOfSymbolicLink(atPath: step)) == nil
-            else { throw PTError.ovpnReferencedFile(path) }
-            attrs = found
-        }
-        guard attrs[.type] as? FileAttributeType == .typeRegular else { throw PTError.ovpnReferencedFile(path) }
-        if let size = attrs[.size] as? NSNumber, size.intValue > maxReferencedFileSize {
-            throw PTError.fileTooLarge(path)
-        }
-        guard let data = FileManager.default.contents(atPath: file.text) else { throw PTError.fileError(path) }
-        return data
-    }
-    #endif
 
     // MARK: parsing (`OVPNSanitizer`'s, so the two never read a line differently)
 

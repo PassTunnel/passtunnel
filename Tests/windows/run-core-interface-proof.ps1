@@ -1,6 +1,6 @@
 # Builds the two C libraries (docs/WINDOWS_C_INTERFACE.md) on a Windows runner as they are shipped, with the Swift
 # runtime linked in, checks each from C# with Swift off the PATH, and measures them. -Variants also builds them with
-# the Swift DLLs and tries ARM64, which takes several minutes more and never fails the run. A failed check does not stop the rest:
+# the Swift DLLs and for ARM64, which takes several minutes more and never fails the run. A failed check does not stop the rest:
 # the run fails at the end.
 [CmdletBinding()]
 param(

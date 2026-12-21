@@ -90,14 +90,20 @@ What differs from the fixtures:
   config may name stay in one place. Without `base_dir`, `prepare` and `review` embed no files.
 - On Windows, a config may name a file by a path from `base_dir`, from the root of its drive or share (`/keys/ca.crt`), or
   with a drive letter (`C:\keys\ca.crt`). Everything else is `ovpn_referenced_file`, before any file is opened: network and
-  device paths however they are written, names that Windows would read as another name, and paths of more than 32,000 UTF-16
-  units. So is a symbolic link that is not already part of `base_dir`. Otherwise a config could name a server, and opening
-  that would offer it the user's Windows sign-in. A plain device name (`COM1`) is opened and then refused.
+  device paths however they are written, names with characters that Windows does not allow or with a space or dot at the end,
+  which it would drop, and paths of more than 32,000 UTF-16 units. Otherwise a config could name a server, and opening that
+  would offer it the user's Windows sign-in. A short name (`PROGRA~1`) is accepted: it names a file of the same folder. A
+  device name (`COM1`) is a file name like any other.
+- Symbolic links, junctions and mounted volumes are refused in the same way, for every directive, unless they are already part of
+  `base_dir`. Files that OneDrive has yet to download are none of these. Type, size and content are read from the file that was
+  checked. But every folder on the way is opened by its path: someone who can replace one with a link during the import can
+  still lead it elsewhere.
 - `base_dir` itself may be on a network share, because the user chose it. A config there can name files on that share, but
   on no other. A drive letter that the user has connected to a server works too.
 - `share-files/decode` takes and `share-files/encode` gives `file` as a string, the exact text of the `.passtunnel` file.
 - There are three more kinds of `error`: `file_too_large` (one file over 1 MiB, or 8 MiB for all files of a config),
-  `file_error` and `invalid_file`; `detail` is the name.
+  `file_error` and `invalid_file`; `detail` is the name. A config that refers to files more than 256 times is
+  `ovpn_not_allowed`, with the first line over the limit.
 
 Not here: Cisco AnyConnect and Palo Alto GlobalProtect addresses (`anyconnect-servers.json`,
 `globalprotect-servers.json`) and everything FortiGate and openconnect need to connect, because the first Windows version
@@ -121,12 +127,15 @@ reused. That covers passwords, TOTP secrets and private keys in the app, and pri
 - hostile input: null pointers for the input and the result, negative and too large lengths, invalid UTF-8, NUL,
   JSON that is malformed, huge or nested up to a million levels, paths around the limits of Windows, every field missing, of
   another type or with an extreme number, and over 100,000 changed copies of real inputs. The input ends at a page that cannot be read, so reading past it would end the process;
-- on Windows, paths to a server in every spelling we know, with a named pipe that would notice a connection;
+- on Windows, paths to a server in every spelling we know. All must be refused. A named pipe takes the place of the server and
+  would notice a connection. The run first opens the paths without the library and lists those that reach the pipe: for
+  these it proves that the library opens nothing, for the others (such as `\\server@SSL\share`) only that the rule for the text
+  refuses them;
 - calls from 8 threads at once, and enough calls to see memory grow.
 
 `Tests/windows/run-core-interface-proof.ps1` runs it on Windows with the DLLs as they are shipped and Swift off the PATH,
 and measures them (the job "C interface from C#" in the workflow "Windows"). Started by hand, the job also builds
-them with the Swift DLLs, and tries an ARM64 build. On a Mac:
+them with the Swift DLLs and for ARM64. On a Mac:
 
 ```sh
 PASSTUNNEL_C_INTERFACE=1 swift build -c release --product PassTunnelAppCore
@@ -159,5 +168,6 @@ Both ways pass all checks. The slowest call took 2.1 seconds in the service and 
   Windows.
 - **The service has less in it.** On Windows, `PassTunnelVPNConfig` and the service's interface use only
   `FoundationEssentials`. The job fails if the rest of Foundation or ICU gets into the service's DLL.
-- **ARM64.** There is no ARM64 build yet. On the x64 runner Swift 6.4.1 ignored `--triple aarch64-unknown-windows-msvc`
-  and built x64 DLLs. The check now tries `--arch aarch64` and fails that variant unless the DLL is for ARM64.
+- **ARM64.** With `--arch aarch64` the x64 runner builds both DLLs for ARM64, with the Swift runtime linked in: 13.3 MB for the
+  service and 76.6 MB for the app. The service has no more of Foundation in it than on x64. Nothing has run on an ARM64
+  machine yet. `--triple aarch64-unknown-windows-msvc` does not work: Swift 6.4.1 ignored it and built x64 DLLs.

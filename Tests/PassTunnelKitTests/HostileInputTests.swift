@@ -40,6 +40,23 @@ final class HostileInputTests: XCTestCase {
         }
     }
 
+    func testReferencesToFilesCanBeLimited() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("passtunnel-inline-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data().write(to: dir.appendingPathComponent("ca.crt"))
+        let config = "remote vpn.example.com\nca ca.crt\nca [inline]\nextra-certs ca.crt"
+
+        XCTAssertNoThrow(try OVPNInliner.inline(config, baseDir: dir, maxFiles: 2))
+        for run in [
+            { _ = try OVPNInliner.inline(config, baseDir: dir, maxFiles: 1) },
+            { _ = try OVPNInliner.prepare(config, baseDir: dir, maxFiles: 1) },
+            { _ = try OVPNImportReport.make(config, baseDir: dir, maxFiles: 1) }
+        ] {
+            XCTAssertThrowsError(try run()) { XCTAssertEqual($0 as? PTError, .ovpnNotAllowed(["line 4: extra-certs (more than 1 files)"])) }
+        }
+    }
+
     /// Spellings that reach, or could reach, a server or a device on Windows.
     static let networkPaths = [
         #"\\server\share\x"#, "//server/share/x", #"/\server\share\x"#, #"\/server/share/x"#, "///server/share/x", "////server/share/x",

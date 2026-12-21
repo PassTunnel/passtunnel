@@ -11,7 +11,7 @@ namespace PassTunnel.CoreInterface;
 /// Input that no honest caller sends. Every call has to come back in time with a status, and with valid JSON when
 /// the status is Ok. A crash ends this process, so the name of a case is printed before it runs.
 /// </summary>
-static unsafe class HostileChecks
+static unsafe partial class HostileChecks
 {
     const int ServiceLimit = 1 << 20, AppLimit = 8 << 20;
     static readonly TimeSpan CallLimit = TimeSpan.FromSeconds(60);
@@ -182,7 +182,6 @@ static unsafe class HostileChecks
         Check.Equal(CoreStatus.Ok, Save("brackets in a string", $"\"badge\":\"\\\"{new string('[', 1000)}\"", out _), "brackets");
     }
 
-    /// <summary>What a config can make the import open.</summary>
     /// <summary>
     /// No config may make the library talk to another computer, in whatever way it writes the path. The server here is a
     /// named pipe of this computer, which notices a connection.
@@ -196,22 +195,26 @@ static unsafe class HostileChecks
             connected = server.WaitForConnectionAsync();
             return server;
         }
-        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"passtunnel-core-{Guid.NewGuid()}")).FullName;
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"passtunnel-core-{Guid.NewGuid()}")).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(root, "config")).FullName;
+        var elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere")).FullName;
+        var current = Environment.CurrentDirectory;
         try
         {
-            File.CreateSymbolicLink(Path.Combine(folder, "link"), $@"\\localhost\pipe\{pipe}");
-            Directory.CreateSymbolicLink(Path.Combine(folder, "links"), @"\\localhost\pipe");
-
-            // First that these paths do lead to the pipe, or the check would prove nothing.
-            foreach (var path in new[] { $@"\\localhost\pipe\{pipe}", $@"\\?\UNC\localhost\pipe\{pipe}", Path.Combine(folder, "link"), Path.Combine(folder, "links", pipe) })
+            foreach (var place in new[] { folder, elsewhere })
             {
-                using var server = Listen(out var connected);
-                using (new FileStream(path, FileMode.Open, FileAccess.Read)) { }
-                Check.That(connected.Wait(5000), $"no connection through {path}");
+                File.WriteAllText(Path.Combine(place, "ca.crt"), "certificate");
+                File.CreateSymbolicLink(Path.Combine(place, "link"), $@"\\localhost\pipe\{pipe}");
+                Directory.CreateSymbolicLink(Path.Combine(place, "links"), @"\\localhost\pipe");
             }
+            Junction(Path.Combine(folder, "junction"), elsewhere);
 
-            using var listening = Listen(out var reached);
-            var paths = new List<string> { "link", "links", "./link", $"links/{pipe}", $"links/../links/{pipe}", $"{folder}/link", $"{folder}/links/{pipe}" };
+            var links = new List<string>
+            {
+                "link", "./link", $"links/{pipe}", $"links/../links/{pipe}", $"{folder}/link", $"{folder}/links/{pipe}",
+                "junction/link", $"junction/links/{pipe}", $"{folder}/junction/link", "../config/junction/link"
+            };
+            var paths = new List<string>(links) { "links", "junction", "junction/ca.crt", $"{folder}/junction/ca.crt" };
             foreach (var host in new[] { "localhost", "127.0.0.1", "localhost@80", "localhost@SSL", "LOCALHOST@SSL@445" })
                 foreach (var start in new[]
                 {
@@ -223,6 +226,24 @@ static unsafe class HostileChecks
                     paths.Add($"{start}{host}/pipe/{pipe}");
             paths.AddRange([$"//./pipe/{pipe}", $"//?/pipe/{pipe}", $"/??/pipe/{pipe}", $"//?/GLOBALROOT/Device/NamedPipe/{pipe}", $"/Device/NamedPipe/{pipe}"]);
 
+            // First which of these paths lead to the pipe when Windows opens them as they are: for the others the check below
+            // proves nothing. An "@" asks for a web server, which has no pipes and is slow to look for.
+            Environment.CurrentDirectory = folder;
+            var reaching = new List<string>();
+            foreach (var path in paths.Where(p => !p.Contains('@')))
+            {
+                using var server = Listen(out var connected);
+                var file = CreateFile(path, 0x80000000, 7, 0, 3, 0, 0);
+                if (file == -1) continue;
+                CloseHandle(file);
+                if (connected.Wait(1000)) reaching.Add(path);
+            }
+            Environment.CurrentDirectory = current;
+            foreach (var path in links.Append($@"\\localhost\pipe\{pipe}").Append($@"\\?\UNC\localhost\pipe\{pipe}"))
+                Check.That(reaching.Contains(path), $"no connection through {path}");
+            Check.Equal("certificate", File.ReadAllText(Path.Combine(folder, "junction", "ca.crt")), "the junction");
+
+            using var listening = Listen(out var reached);
             foreach (var path in paths)
                 foreach (var directive in new[] { "ca", "pkcs12", "http-proxy-user-pass" })
                     foreach (var operation in new[] { "ovpn-inliner/inline", "ovpn-inliner/prepare", "ovpn-import/review" })
@@ -233,13 +254,43 @@ static unsafe class HostileChecks
                         Check.That(!reached.IsCompleted, $"{operation} opened {path}");
                     }
             Check.That(!reached.Wait(500), "a path was opened");
-            Console.WriteLine($"  {paths.Count} paths to another computer or a link to one: none opened");
+            Console.WriteLine($"  {paths.Count} paths refused. {reaching.Count} of them reach the pipe when Windows opens them, none did here:");
+            foreach (var path in reaching) Console.WriteLine($"    {path.Replace(pipe, "PIPE").Replace(root, "ROOT")}");
+
+            // The links in the folder that the user chose are the user's.
+            Junction(Path.Combine(root, "by-junction"), folder);
+            Directory.CreateSymbolicLink(Path.Combine(root, "by-link"), folder);
+            Directory.CreateDirectory(Path.Combine(elsewhere, "below"));
+            File.WriteAllText(Path.Combine(elsewhere, "below", "ca.crt"), "certificate");
+            foreach (var chosen in new[] { Path.Combine(root, "by-junction"), Path.Combine(root, "by-link"), Path.Combine(folder, "junction", "below") })
+                foreach (var directive in new[] { "ca", "http-proxy-user-pass" })
+                {
+                    var request = new JsonObject { ["config"] = $"{directive} ca.crt", ["base_dir"] = chosen };
+                    Check.Equal(CoreStatus.Ok, Call(app, "ovpn-inliner/inline", Bytes(request), $"{directive} in {chosen}", out var reply), chosen);
+                    Check.Equal($"<{directive}>\ncertificate\n</{directive}>", (string?)JsonNode.Parse(reply)!["output"], chosen);
+                }
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            Environment.CurrentDirectory = current;
+            Directory.Delete(root, recursive: true);
         }
     }
+
+    /// <summary>.NET makes symbolic links, but no junctions.</summary>
+    static void Junction(string path, string target)
+    {
+        using var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{path}\" \"{target}\"") { RedirectStandardOutput = true })!;
+        mklink.StandardOutput.ReadToEnd();
+        mklink.WaitForExit();
+        Check.Equal(0, mklink.ExitCode, "mklink");
+    }
+
+    [LibraryImport("kernel32", EntryPoint = "CreateFileW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint CreateFile(string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+    [LibraryImport("kernel32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(nint handle);
 
     static string Fill(string unit, int length) => string.Concat(Enumerable.Repeat(unit, length / unit.Length));
 
@@ -250,12 +301,15 @@ static unsafe class HostileChecks
         foreach (var length in new nint[] { 0, 5, -1, nint.MaxValue }) library.FreeNull(length);
     }
 
+    /// <summary>What a config can make the import open.</summary>
     static void Files(PassTunnelCore app)
     {
         var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"passtunnel-core-{Guid.NewGuid()}")).FullName;
         try
         {
             File.WriteAllBytes(Path.Combine(folder, "large.crt"), Enumerable.Repeat((byte)'a', 1 << 20).ToArray());
+            File.WriteAllBytes(Path.Combine(folder, "larger.crt"), Enumerable.Repeat((byte)'a', (1 << 20) + 1).ToArray());
+            File.WriteAllText(Path.Combine(folder, "empty.crt"), "");
             string? Error(string config, string? baseDir)
             {
                 var request = new JsonObject { ["config"] = config, ["base_dir"] = baseDir };
@@ -263,16 +317,20 @@ static unsafe class HostileChecks
                 var output = (string?)JsonNode.Parse(reply)!["output"];
                 return output == null ? (string?)JsonNode.Parse(reply)!["error"]?["kind"] : output.StartsWith("<ca>") ? "embedded" : "left alone";
             }
-            Check.Equal("file_too_large", Error(string.Concat(Enumerable.Repeat("ca large.crt\n", 1000)), folder), "files together");
+            Check.Equal("embedded", Error("ca large.crt", folder), "1 MiB");
+            Check.Equal("file_too_large", Error("ca larger.crt", folder), "1 MiB and a byte");
+            Check.Equal("file_too_large", Error(string.Concat(Enumerable.Repeat("ca large.crt\n", 200)), folder), "files together");
+            foreach (var (count, expected) in new[] { (256, "embedded"), (257, "ovpn_not_allowed"), (80_000, "ovpn_not_allowed") })
+                Check.Equal(expected, Error(string.Concat(Enumerable.Repeat("ca empty.crt\n", count)), folder), $"{count} files");
             foreach (var path in new[]
             {
                 "", ".", "..", "/", "//", "/dev/zero", "//192.0.2.1/share/ca.crt", @"\\\\192.0.2.1\\share\\ca.crt", @"\\\\.\\PhysicalDrive0",
                 @"\\\\?\\C:\\Windows\\win.ini", "large.crt:stream", "a\0b", "large.crt/x", new string('a', 5000),
-                string.Concat(Enumerable.Repeat("../", 5000)), "\u202E", "%2e%2e", "large.crt\u0301"
+                string.Concat(Enumerable.Repeat("../", 5000)), "\u202E", "%2e%2e", "large.crt\u0301",
+                // Devices on some versions of Windows, when a path is not taken as it is.
+                "NUL", "CON", "COM1", "C:/NUL", "/CON"
             })
                 Check.Equal("ovpn_referenced_file", Error($"ca \"{path}\"", folder), $"ca '{path}'");
-            // Devices on some versions of Windows, files that do not exist on others. Neither may block.
-            foreach (var path in new[] { "NUL", "CON", "COM1", "C:/NUL", "/CON" }) Error($"ca {path}", folder);
             // Around the limits of Windows: a name of 255, a path of 260 with and 32767 without its old limit.
             foreach (var length in new[] { 254, 255, 256, 258, 259, 260, 261, 4096, 31990, 32000, 32001, 32760, 32766, 32767, 32768, 32769, 65535, 65536, 70000, 500000 })
                 foreach (var (name, path) in new[]
