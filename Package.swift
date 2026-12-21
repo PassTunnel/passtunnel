@@ -1,8 +1,8 @@
 // swift-tools-version:5.10
 import PackageDescription
 
-/// swift-crypto's `Crypto` (CryptoKit's API), for the targets that hash or encrypt; Linux only.
-let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
+/// swift-crypto's `Crypto` (CryptoKit's API), for the targets that hash or encrypt outside Apple platforms.
+let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))
 /// swift-crypto's `CryptoExtras` (scrypt, for the Linux file secret store); Linux only.
 let cryptoExtras: Target.Dependency = .product(name: "CryptoExtras", package: "swift-crypto", condition: .when(platforms: [.linux]))
 
@@ -89,6 +89,17 @@ package.targets.append(
     .testTarget(
         name: "PassTunnelDaemonTests",
         dependencies: ["PassTunnelDaemon", "PassTunnelShared", "PassTunnelCore", "PassTunnelVPNConfig"]))
+#endif
+
+#if os(Windows)
+// swift test --filter still builds every target. Only the exploratory probes need the
+// layers that don't yet build on Windows.
+var windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
+if Context.environment["PASSTUNNEL_WINDOWS_PROBES"] == "1" {
+    windowsTargets.formUnion(["PassTunnelShared", "PassTunnelCore", "PassTunnelCLI"])
+}
+package.targets.removeAll { !windowsTargets.contains($0.name) }
+package.products.removeAll { !windowsTargets.contains($0.name) }
 #endif
 
 // CI builds our own targets with warnings as errors (PASSTUNNEL_STRICT_WARNINGS=1, see

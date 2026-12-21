@@ -1,0 +1,87 @@
+# Exploratory Windows coverage. This is deliberately not a required check while the portable
+# targets are being brought up on the Windows Swift toolchain.
+name: Windows
+
+on:
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  kit:
+    name: PassTunnelKit and PassTunnelVPNConfig
+    runs-on: windows-2025
+    timeout-minutes: 135
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Swift 6.4.1
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build PassTunnelVPNConfig
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 build --target PassTunnelVPNConfig
+
+      - name: Build PassTunnelKit
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 build --target PassTunnelKit
+
+      - name: Test PassTunnelKitTests
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 test --filter PassTunnelKitTests
+
+  probes:
+    name: Probe Shared, Core and CLI
+    runs-on: windows-2025
+    env:
+      PASSTUNNEL_WINDOWS_PROBES: "1"
+    continue-on-error: true
+    # Leave time for setup and artifact upload even if all three probes time out.
+    timeout-minutes: 135
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Swift 6.4.1
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build PassTunnelShared
+        continue-on-error: true
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'PassTunnelShared.log'
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelShared
+          exit $LASTEXITCODE
+
+      - name: Build PassTunnelCore
+        continue-on-error: true
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCore.log'
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelCore
+          exit $LASTEXITCODE
+
+      - name: Build PassTunnelCLI
+        continue-on-error: true
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCLI.log'
+          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelCLI
+          exit $LASTEXITCODE
+
+      - name: Upload compiler output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-compiler-output
+          path: ${{ runner.temp }}/PassTunnel*.log
+          if-no-files-found: warn
+          retention-days: 7
