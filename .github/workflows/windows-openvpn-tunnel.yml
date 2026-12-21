@@ -47,8 +47,10 @@ jobs:
           $out = Join-Path $root 'sanitized'
           $null = New-Item -ItemType Directory -Force -Path $out
           $files = @(
-            'server.log', 'server.log.err', 'session.log', 'client-graceful.log',
-            'client-kill.log', 'evidence.log', 'openvpn-version.txt', 'install.json'
+            'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
+            'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
+            'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
+            'openvpn-version.txt', 'install.json'
           )
           foreach ($file in $files) {
             $path = Join-Path $root $file

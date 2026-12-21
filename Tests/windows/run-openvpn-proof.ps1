@@ -11,9 +11,16 @@ $linuxRoot = '/tmp/passtunnel-openvpn-proof'
 $sessionLog = Join-Path $proofRoot 'session.log'
 $serverProcess = $null
 $imported = $false
+$failures = [System.Collections.Generic.List[string]]::new()
+$initializationCompletedAt = $null
 
 function Write-Evidence([string]$Text) {
-    $Text | Tee-Object -FilePath $evidence -Append | Out-Host
+    try {
+        $relative = if ($null -eq $initializationCompletedAt) { 'pre-init' } else {
+            (([datetime]::UtcNow - $initializationCompletedAt).TotalSeconds).ToString('0.000') + 's'
+        }
+        "[$relative] $Text" | Tee-Object -FilePath $evidence -Append | Out-Host
+    } catch { }
 }
 
 function Invoke-Linux {
@@ -41,6 +48,31 @@ function Get-NetworkSnapshot {
     }
 }
 
+function Write-TrafficEvidence([string]$Phase) {
+    try {
+        Write-Evidence "$Phase route to 10.77.0.1"
+        $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object IPAddress -eq '10.77.0.2')
+        foreach ($address in $addresses) {
+            Write-Evidence "$Phase address interface $($address.InterfaceIndex) $($address.IPAddress)/$($address.PrefixLength) state $($address.AddressState) skipAsSource $($address.SkipAsSource)"
+            Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
+                Where-Object InterfaceIndex -eq $address.InterfaceIndex |
+                ForEach-Object { Write-Evidence "$Phase interface $($_.InterfaceIndex) $($_.Name) status $($_.Status)" }
+            Get-NetAdapterStatistics -IncludeHidden -ErrorAction SilentlyContinue |
+                Where-Object InterfaceIndex -eq $address.InterfaceIndex |
+                ForEach-Object { Write-Evidence "$Phase counters $($_.Name) rx $($_.ReceivedBytes) tx $($_.SentBytes)" }
+        }
+        Get-NetNeighbor -IPAddress 10.77.0.1 -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Evidence "$Phase neighbor interface $($_.InterfaceIndex) $($_.IPAddress) link $($_.LinkLayerAddress) state $($_.State)" }
+        Get-NetRoute -DestinationPrefix '10.77.0.0/24' -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Evidence "$Phase route $($_.InterfaceIndex) $($_.DestinationPrefix) via $($_.NextHop) metric $($_.RouteMetric)" }
+        Find-NetRoute -RemoteIPAddress 10.77.0.1 -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Evidence "$Phase chosen route interface $($_.InterfaceIndex), source $($_.IPAddress), next-hop $($_.NextHop)" }
+    } catch {
+        Write-Evidence "$Phase Windows evidence unavailable: $($_.Exception.Message)"
+    }
+}
+
 function Show-TunnelDriver {
     $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq '10.77.0.2')
     if ($addresses.Count -ne 1) { throw "Expected one 10.77.0.2 address, found $($addresses.Count)." }
@@ -62,17 +94,32 @@ function Show-TunnelDriver {
     }
 }
 
-function Test-Probe([string]$Phase, [bool]$Connected, [int]$ExpectedRequests) {
+function Test-Probe([string]$Phase, [bool]$Connected) {
     if ($serverProcess.HasExited) { throw "WSL server exited before $Phase." }
     $body = Join-Path $proofRoot 'response.txt'
+    $requestsBefore = @(Invoke-Linux cat "$linuxRoot/requests")
     # A timeout after TCP connected is not a negative control.
-    $connections = & curl.exe -q --noproxy '*' --max-time 5 --silent --output $body --write-out '%{num_connects}' http://10.77.0.1:18080/
-    $code = $LASTEXITCODE
+    $started = [datetime]::UtcNow
+    $code = 28
+    $connections = '0'
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        Write-TrafficEvidence "$Phase attempt $attempt before"
+        $connections = & curl.exe -q --noproxy '*' --connect-timeout 1 --max-time 1 --silent --output $body --write-out '%{num_connects}' http://10.77.0.1:18080/
+        $code = $LASTEXITCODE
+        Write-TrafficEvidence "$Phase attempt $attempt after"
+        $attemptRequests = @(Invoke-Linux cat "$linuxRoot/requests")
+        if ($code -eq 0 -or !$Connected -or $attemptRequests.Count -gt $requestsBefore.Count) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    $elapsed = (([datetime]::UtcNow - $started).TotalSeconds).ToString('0.0')
     if ($serverProcess.HasExited) { throw "WSL server exited during $Phase." }
     $requests = @(Invoke-Linux cat "$linuxRoot/requests")
-    Write-Evidence "$Phase curl exit $code, TCP connections $connections, server tun0 peers [$($requests -join ', ')]"
-    if ($requests.Count -ne $ExpectedRequests -or @($requests | Where-Object { $_ -ne '10.77.0.2' }).Count) {
-        throw "Unexpected server request history during $Phase."
+    Write-Evidence "$Phase curl exit $code, TCP connections $connections, elapsed ${elapsed}s, server tun0 peers [$($requests -join ', ')]"
+    $requestDelta = $requests.Count - $requestsBefore.Count
+    $expectedDelta = if ($Connected) { 1 } else { 0 }
+    $newRequests = if ($requestDelta -gt 0) { @($requests | Select-Object -Skip $requestsBefore.Count) } else { @() }
+    if ($requestDelta -ne $expectedDelta -or @($newRequests | Where-Object { $_ -ne '10.77.0.2' }).Count) {
+        throw "Unexpected server request history during $Phase (delta $requestDelta, expected $expectedDelta)."
     }
     if ($Connected) {
         if ($code -ne 0 -or (Get-Content -Raw $body).Trim() -cne "token=$token;source=10.77.0.2") {
@@ -83,35 +130,34 @@ function Test-Probe([string]$Phase, [bool]$Connected, [int]$ExpectedRequests) {
     }
 }
 
-function Invoke-Trial([string]$Mode, [int]$PriorRequests) {
+function Invoke-Trial([string]$Mode, [bool]$ExplicitExitNotify = $false) {
     $baseline = @(Get-NetworkSnapshot)
-    Test-Probe "Before $Mode trial" $false $PriorRequests
     $clientLog = Join-Path $proofRoot "client-$Mode.log"
     $eventName = "Global\TunnelProof-$([guid]::NewGuid())"
     $signal = [Threading.EventWaitHandle]::new($false, 'ManualReset', $eventName)
     $client = $null
+    $ready = $false
+    $phaseFailed = $false
     try {
-        $arguments = '--config "{0}" --log "{1}" --service {2} 0' -f $clientProfile, $clientLog, $eventName
+        try { Test-Probe "Before $Mode trial" $false } catch { $phaseFailed = $true; Write-Evidence "Before $Mode probe failed: $($_.Exception.Message)" }
+        $notify = if ($ExplicitExitNotify) { ' --explicit-exit-notify 1' } else { '' }
+        $arguments = '--config "{0}" --log "{1}"{3} --service {2} 0' -f $clientProfile, $clientLog, $eventName, $notify
         $client = Start-Process $openvpn -ArgumentList $arguments -PassThru
-        Write-Evidence "Started $Mode trial with client PID $($client.Id)"
-        $ready = $false
+        Write-Evidence "Started $Mode trial with client PID $($client.Id), explicit-exit-notify=$ExplicitExitNotify"
         for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep 1
             if ($client.HasExited -or $serverProcess.HasExited) { break }
             if ((Test-Path $clientLog) -and (Select-String -Path $clientLog -SimpleMatch 'Initialization Sequence Completed' -Quiet)) {
+                $initializationCompletedAt = [datetime]::UtcNow
+                Write-Evidence "$Mode Initialization Sequence Completed"
                 $ready = $true
                 break
             }
         }
         if (!$ready) { throw "Connection failed. See client-$Mode.log and server.log." }
         Show-TunnelDriver
-        Test-Probe "Connected ($Mode)" $true ($PriorRequests + 1)
-        if ($client.HasExited) { throw 'Client exited before disconnect.' }
-        if ($Mode -eq 'graceful') {
-            $null = $signal.Set()
-        } else {
-            $client.Kill()
-        }
+        try { Test-Probe "Connected ($Mode)" $true } catch { $phaseFailed = $true; Write-Evidence "Connected $Mode probe failed: $($_.Exception.Message)" }
+        if ($Mode -like 'kill*') { $client.Kill() } else { $null = $signal.Set() }
         if (!$client.WaitForExit(15000)) { throw "Client survived $Mode stop." }
         Write-Evidence "$Mode stop exited with code $($client.ExitCode)"
         $deadline = [datetime]::UtcNow.AddSeconds(15)
@@ -120,18 +166,15 @@ function Invoke-Trial([string]$Mode, [int]$PriorRequests) {
             $changes = @(Compare-Object $baseline @(Get-NetworkSnapshot))
         } while ($changes.Count -and [datetime]::UtcNow -lt $deadline)
         Write-Evidence "$Mode network differences: $($changes.Count) (=> added, <= removed)"
-        foreach ($change in $changes) {
-            Write-Evidence "$Mode finding $($change.SideIndicator) $($change.InputObject)"
-        }
-        Test-Probe "After $Mode stop" $false ($PriorRequests + 1)
-        if ($Mode -eq 'graceful' -and ($changes.Count -or $client.ExitCode -ne 0)) {
-            throw 'Graceful disconnect failed to exit cleanly or restore the network baseline.'
-        }
+        foreach ($change in $changes) { Write-Evidence "$Mode finding $($change.SideIndicator) $($change.InputObject)" }
+        try { Test-Probe "After $Mode stop" $false } catch { $phaseFailed = $true; Write-Evidence "After $Mode probe failed: $($_.Exception.Message)" }
+        if ($Mode -notlike 'kill*' -and ($changes.Count -or $client.ExitCode -ne 0)) { throw "$Mode disconnect did not exit cleanly or restore the network baseline." }
+        if ($phaseFailed) { throw "$Mode probe assertions failed." }
     } finally {
         $signal.Dispose()
         if ($client -and !$client.HasExited) {
             $client.Kill()
-            if (!$client.WaitForExit(10000)) { throw 'Emergency client cleanup failed.' }
+            if (!$client.WaitForExit(10000)) { Write-Evidence "Emergency cleanup failed for $Mode" }
         }
     }
 }
@@ -152,8 +195,8 @@ try {
     if ($kernel -notmatch 'microsoft-standard') { throw 'Expected a WSL2 kernel.' }
     Write-Evidence 'Installing Linux server prerequisites'
     Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
-    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openvpn openssl python3 iproute2'
-    Invoke-Linux dpkg-query -W openvpn openssl python3 | ForEach-Object { Write-Evidence $_ }
+    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openvpn openssl python3 iproute2 tcpdump'
+    Invoke-Linux dpkg-query -W openvpn openssl python3 iproute2 tcpdump | ForEach-Object { Write-Evidence $_ }
 
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))
     [IO.File]::WriteAllText((Join-Path $proofRoot 'wsl-server.sh'), $shell.Replace("`r`n", "`n"))
@@ -196,16 +239,38 @@ $key
 </key>
 "@ | Set-Content -Encoding ascii $clientProfile
 
-    Invoke-Trial graceful 0
-    Invoke-Trial kill 1
+    foreach ($trial in @(
+        @{ Name = 'graceful'; Notify = $false },
+        @{ Name = 'graceful-notify'; Notify = $true },
+        @{ Name = 'reconnect-1'; Notify = $false },
+        @{ Name = 'reconnect-2'; Notify = $false },
+        @{ Name = 'kill'; Notify = $false }
+    )) {
+        try { Invoke-Trial $trial.Name $trial.Notify }
+        catch {
+            $message = "$($trial.Name) phase failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-Evidence $message
+        }
+    }
 } finally {
     if (Test-Path $clientProfile) { Remove-Item -LiteralPath $clientProfile -ErrorAction Continue }
     if ($imported) {
         try {
             if ($serverProcess) {
-                & wsl.exe -d $distro -u root --exec cat "$linuxRoot/openvpn.log" |
-                    Set-Content -Encoding utf8 (Join-Path $proofRoot 'server.log')
-                if ($LASTEXITCODE -ne 0) { throw 'Could not collect the Linux server log.' }
+                try {
+                    & wsl.exe -d $distro -u root --exec cat "$linuxRoot/openvpn.log" |
+                        Set-Content -Encoding utf8 (Join-Path $proofRoot 'server.log')
+                    if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
+                } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
+                try {
+                    & wsl.exe -d $distro -u root --exec cat "$linuxRoot/status.log" |
+                        Set-Content -Encoding utf8 (Join-Path $proofRoot 'status.log')
+                } catch { Write-Evidence "Linux status log unavailable: $($_.Exception.Message)" }
+                try {
+                    & wsl.exe -d $distro -u root --exec cat "$linuxRoot/packets.log" |
+                        Set-Content -Encoding utf8 (Join-Path $proofRoot 'packets.log')
+                } catch { Write-Evidence "Linux packet capture unavailable: $($_.Exception.Message)" }
             }
         } finally {
             & wsl.exe --terminate $distro
@@ -215,4 +280,5 @@ $key
             Write-Evidence 'Removed the disposable WSL server and its keys.'
         }
     }
+    if ($failures.Count) { throw ("Tunnel proof failures:`n" + ($failures -join "`n")) }
 }

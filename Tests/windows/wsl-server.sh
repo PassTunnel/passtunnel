@@ -34,7 +34,8 @@ keepalive 5 30
 persist-key
 persist-tun
 verb 4
-status $root/status.log
+status $root/status.log 1
+status-version 2
 log $root/openvpn.log
 EOF2
 cat > proof_server.py <<'PY'
@@ -57,6 +58,9 @@ while True:
         body = f'token={token};source={address[0]}\n'.encode()
         connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
 PY
+tcpdump -i any -nn -tttt -l 'udp port 11940 or tcp port 18080' > "$root/packets.log" 2>&1 &
+capture=$!
+trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &
 server=$!
 for ((i=0; i<30; i++)); do
