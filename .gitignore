@@ -1,5 +1,10 @@
 .build/
 .swiftpm/
+# The C# projects.
+/windows/*/bin/
+/windows/*/obj/
+/Tests/windows/*/bin/
+/Tests/windows/*/obj/
 /build/
 /dist/
 # passtunnel and passtunneld for the tunnel tests (Tests/ocserv/README.md).

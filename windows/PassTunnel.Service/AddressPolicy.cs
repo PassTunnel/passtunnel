@@ -1,8 +1,9 @@
 using System.Buffers.Binary;
 using System.Net;
-using System.Text.RegularExpressions;
+using System.Net.Sockets;
+using PassTunnel.ServiceClient;
 
-namespace PassTunnel.WindowsPrototype;
+namespace PassTunnel.Service;
 
 internal sealed record TunnelAddress(IPAddress Address, int PrefixLength)
 {
@@ -53,30 +54,22 @@ internal static class AddressPolicy
                 && (route.Contains(tunnel.Network.BaseAddress) || tunnel.Network.Contains(route.BaseAddress)))
                 throw new RefusedException("route_conflict", $"{tunnel} overlaps {route}");
     }
-}
 
-/// The two lines of OpenVPN's log the service acts on.
-internal static partial class OpenVpnLog
-{
-    /// With `ifconfig-noexec`, OpenVPN 2.7 on Windows opens the adapter and then asks for the address this way.
-    [GeneratedRegex(@"\A\S+ \S+ \*{8} NOTE:  Please manually set the IP/netmask of '[^']*' to ([0-9.]+)/([0-9.]+) \(")]
-    private static partial Regex AddressPattern();
-
-    [GeneratedRegex(@"\A\S+ \S+ Initialization Sequence Completed\z")]
-    private static partial Regex CompletedPattern();
-
-    public static bool IsCompleted(string line) => CompletedPattern().IsMatch(line);
-
-    public static TunnelAddress? Address(string line)
+    /// What OpenVPN reports as `ifconfig_local` and `ifconfig_netmask`.
+    public static TunnelAddress Parse(string? local, string? netmask)
     {
-        var match = AddressPattern().Match(line);
-        if (!match.Success) return null;
-        if (!IPAddress.TryParse(match.Groups[1].Value, out var address)
-            || !IPAddress.TryParse(match.Groups[2].Value, out var mask))
+        // The older topologies give the address of the other end instead of a netmask.
+        if (netmask == null) throw new RefusedException("topology_not_supported", "the server must use topology subnet");
+        if (!IPAddress.TryParse(local, out var address) || !IPAddress.TryParse(netmask, out var mask)
+            || address.AddressFamily != AddressFamily.InterNetwork || mask.AddressFamily != AddressFamily.InterNetwork)
             throw new RefusedException("address_not_allowed", "unreadable");
         var bits = BinaryPrimitives.ReadUInt32BigEndian(mask.GetAddressBytes());
         var length = uint.LeadingZeroCount(~bits);
         if (length < 32 && bits << (int)length != 0) throw new RefusedException("address_not_allowed", $"mask {mask}");
         return new TunnelAddress(address, (int)length);
     }
+
+    /// 576 is the least every IPv4 network carries, 1500 the most the driver does.
+    public static int ParseMtu(string? value) =>
+        int.TryParse(value, out var mtu) && mtu is >= 576 and <= 1500 ? mtu : throw new RefusedException("mtu_not_allowed");
 }

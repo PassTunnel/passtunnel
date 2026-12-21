@@ -1,14 +1,18 @@
 using System.ComponentModel;
 using System.Security.Principal;
+using PassTunnel.CoreInterface;
+using PassTunnel.ServiceClient;
 
-namespace PassTunnel.WindowsPrototype;
+namespace PassTunnel.Service;
 
 /// The Windows service. When it refuses to start, its service-specific exit code says why.
 internal static class ServiceHost
 {
-    public const string Name = "PassTunnelPrototype";
+    public const string Name = "PassTunnel";
 
-    private enum ExitCode : uint { Ok = 0, NotSystem = 1, UntrustedPath = 2, NoGroup = 3, PipeNameTaken = 4, Failed = 5 }
+    private const string CoreName = "PassTunnelServiceCore.dll";
+
+    private enum ExitCode : uint { Ok = 0, NotSystem = 1, UntrustedPath = 2, NoGroup = 3, PipeNameTaken = 4, Failed = 5, NoCore = 6 }
 
     private const uint StartPending = 2, StopPending = 3, Running = 4, Stopped = 1;
 
@@ -61,11 +65,19 @@ internal static class ServiceHost
         }
         catch (IdentityNotMappedException) { return ExitCode.NoGroup; }
 
+        PassTunnelCore core;
+        try { core = LoadCore(); }
+        catch (Exception e)
+        {
+            Log.Write($"{CoreName}: {e.Message}");
+            return ExitCode.NoCore;
+        }
+
         // What a crashed service left. If it cannot be removed now, every connect tries again and is refused.
         try { state.RemoveLeftovers(); }
         catch (Exception e) { Log.Write(e.Message); }
 
-        var sessions = new SessionManager(state);
+        var sessions = new SessionManager(state, core);
         PipeServer server;
         try { server = new PipeServer(sessions, Pipe.SecurityFor(group)); }
         catch (Win32Exception e)
@@ -80,6 +92,18 @@ internal static class ServiceHost
             finally { sessions.Shutdown(); }
         }
         return ExitCode.Ok;
+    }
+
+    /// Its folder is the service's own, which was checked. Windows may look for the Visual C++ runtime there and in System32,
+    /// but not in PATH, where it would go on by default. Once loaded, the library is found by its path.
+    private static PassTunnelCore LoadCore()
+    {
+        const uint searchLibraryFolder = 0x100, searchSystem32 = 0x800;
+        var path = Path.Combine(AppContext.BaseDirectory, CoreName);
+        TrustedPath.Check(new FileInfo(path));
+        Win32.Check(Native.LoadLibraryExW(path, IntPtr.Zero, searchLibraryFolder | searchSystem32) != IntPtr.Zero);
+        var core = new PassTunnelCore(path);
+        return core.IsForService ? core : throw new InvalidOperationException("not the service's library");
     }
 
     private static uint Control(uint control, uint type, IntPtr data, IntPtr context)

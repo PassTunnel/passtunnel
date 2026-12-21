@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param()
+param(
+    # PassTunnelServiceCore.dll for the privileged service.
+    [Parameter(Mandatory)] [string]$Core
+)
 
 $ErrorActionPreference = 'Stop'
 $proofRoot = Join-Path $env:RUNNER_TEMP 'passtunnel-openvpn-proof'
@@ -239,9 +242,9 @@ $key
 </key>
 "@ | Set-Content -Encoding ascii $clientProfile
 
-    # The prototype of the privileged service, against the same server. It must leave the network as it was.
+    # The privileged service, against the same server. It must leave the network as it was.
     try {
-        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token
+        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core
     } catch {
         $failures.Add("privileged service phase failed: $($_.Exception.Message)")
         Write-Evidence "privileged service phase failed: $($_.Exception.Message)"
@@ -271,6 +274,10 @@ $key
                         Set-Content -Encoding utf8 (Join-Path $proofRoot 'server.log')
                     if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
                 } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
+                foreach ($name in 'sign-in-server.log', 'token-server.log', 'sign-ins') {
+                    & wsl.exe -d $distro -u root --exec cat "$linuxRoot/$name" |
+                        Set-Content -Encoding utf8 (Join-Path $proofRoot "$($name -replace '\.log$', '').log")
+                }
                 try {
                     & wsl.exe -d $distro -u root --exec cat "$linuxRoot/status.log" |
                         Set-Content -Encoding utf8 (Join-Path $proofRoot 'status.log')

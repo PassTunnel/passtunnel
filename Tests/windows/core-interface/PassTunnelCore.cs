@@ -79,7 +79,8 @@ public sealed unsafe class PassTunnelCore
     /// <returns>
     /// JSON with either <c>output</c>, the config to run, or <c>violations</c> (<c>line</c>, <c>directive</c>,
     /// <c>reason</c>); <c>verb</c>, when the config sets it; and <c>tls_version_min</c>, the arguments of the
-    /// <c>--tls-version-min</c> to pass to OpenVPN after the config.
+    /// <c>--tls-version-min</c> to pass to OpenVPN after the config. With <c>output</c> also <c>windows</c>: what OpenVPN
+    /// for Windows must not get of it.
     /// </returns>
     public byte[] Sanitize(ReadOnlySpan<byte> config)
     {
@@ -143,7 +144,9 @@ public sealed unsafe class PassTunnelCore
     {
         try
         {
-            result = new ReadOnlySpan<byte>(buffer, checked((int)size)).ToArray();
+            // Pinned: the garbage collector must not leave copies of it behind.
+            result = GC.AllocateUninitializedArray<byte>(checked((int)size), pinned: true);
+            new ReadOnlySpan<byte>(buffer, result.Length).CopyTo(result);
         }
         finally
         {

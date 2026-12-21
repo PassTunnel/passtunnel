@@ -1,0 +1,51 @@
+namespace PassTunnel.Service;
+
+/// The command line of openvpn.exe. Everything the service relies on is here, not in the config.
+internal static class OpenVpnArguments
+{
+    /// Pushed options the tunnel needs, as prefixes. Everything else the server pushes is dropped: routes, DNS,
+    /// IPv6, `verb` and whatever a later OpenVPN adds.
+    private static readonly string[] AcceptedPushes =
+    [
+        "ifconfig ", "topology ", "route-gateway ", "ping ", "ping-restart ", "ping-exit ", "inactive ",
+        "session-timeout ", "explicit-exit-notify", "peer-id ", "cipher ", "protocol-flags ", "key-derivation ", "tun-mtu ",
+        // Large pushes come in parts, and each says whether there is more.
+        "push-continuation ",
+        // Signs in again after an hour in place of the password or code.
+        "auth-token ", "auth-token-user ",
+        // Not supported by the driver. OpenVPN has to know, or it would connect and garble everything.
+        "compress", "comp-lzo"
+    ];
+
+    /// `adapter` is null only in the checks that run without Windows.
+    public static string[] For(CheckedConfig config, string? adapter, int managementPort, bool signsIn)
+    {
+        List<string> arguments = [];
+        void Add(params string[] some) => arguments.AddRange(some);
+
+        // Before the config: the first filter that matches decides, so the config's own never do.
+        foreach (var prefix in AcceptedPushes) Add("--pull-filter", "accept", prefix);
+        Add("--pull-filter", "ignore", "");
+        // A default that the config may change, as on the Mac.
+        Add("--server-poll-timeout", "10");
+
+        // Through a pipe: the config holds the private key and is never written to disk.
+        Add("--config", "stdin");
+
+        // After the config, so that these win.
+        if (adapter != null) Add("--dev-node", adapter);
+        // OpenVPN changes no network setting and starts no program.
+        Add("--ifconfig-noexec", "--route-noexec", "--script-security", "0");
+        Add("--management", "127.0.0.1", managementPort.ToString());
+        Add("--management-client", "--management-hold", "--management-query-passwords", "--management-up-down");
+        // Forgets the sign-in once it is sent, and tries each server of the profile once. Between two servers OpenVPN waits
+        // for the service (`OpenVpnControl.Hold`).
+        Add("--auth-nocache", "--auth-retry", "none", "--connect-retry-max", "1");
+        // From 4 on, the log has the server's session token.
+        Add("--verb", Math.Clamp(config.Verb, 0, 3).ToString());
+        Add(["--tls-version-min", .. config.TlsVersionMin]);
+        // Without a file name, OpenVPN asks on the management interface.
+        if (signsIn) Add("--auth-user-pass");
+        return [.. arguments];
+    }
+}

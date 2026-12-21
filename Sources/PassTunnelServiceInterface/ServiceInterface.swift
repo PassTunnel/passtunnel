@@ -29,6 +29,40 @@ private struct Sanitized: Encodable {
     var violations: [Violation]?
     var verb: Int?
     var tlsVersionMin: [String]
+    var windows: WindowsOptions?
+}
+
+/// What the sanitizer lets through because it means nothing on the Mac and Linux.
+private struct WindowsOptions: Encodable {
+    /// Options that change something outside the tunnel, or choose how OpenVPN sets what the service sets itself. They
+    /// are common in profiles for Windows, above all `block-outside-dns`, so the service leaves them out instead of
+    /// refusing the profile. `show-net-up` is one too, but the sanitizer refuses it.
+    static let ignored: Set<String> = [
+        "block-outside-dns", "register-dns", "dhcp-renew", "dhcp-release", "dhcp-pre-release", "dhcp-internal",
+        "rdns-internal", "ip-win32", "route-method", "tap-sleep", "pause-exit", "windows-driver", "disable-dco"
+    ]
+
+    /// Lines of `output` that must not reach OpenVPN.
+    var withoutEffect: [Int] = []
+    var refused: [Sanitized.Violation] = []
+
+    init(_ config: String) {
+        OVPNSanitizer.forEachDirective(in: config) { directive in
+            let isIgnored = Self.ignored.contains(directive.name)
+            let isRedirect = directive.name == "redirect-gateway" || directive.name == "redirect-private"
+            var reason: String?
+            if directive.name == "cryptoapicert" {
+                reason = "the service must not use the machine's certificates"
+            } else if directive.isBlock, isIgnored || isRedirect {
+                reason = "not allowed as a block"
+            } else if isRedirect, directive.args.contains("block-local") {
+                reason = "block-local is not supported"
+            } else if isIgnored {
+                withoutEffect.append(directive.line)
+            }
+            if let reason { refused.append(.init(line: directive.line, directive: directive.name, reason: reason)) }
+        }
+    }
 }
 
 @_cdecl("passtunnel_sanitize")
@@ -50,6 +84,6 @@ public func passtunnelSanitize(
         return try encoder.encode(
             Sanitized(
                 output: output, violations: violations, verb: OVPNSanitizer.verbosity(of: output ?? text),
-                tlsVersionMin: OVPNSanitizer.tlsVersionFloor(of: output ?? text)))
+                tlsVersionMin: OVPNSanitizer.tlsVersionFloor(of: output ?? text), windows: output.map(WindowsOptions.init)))
     }
 }

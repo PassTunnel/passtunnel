@@ -1,26 +1,37 @@
 using System.ComponentModel;
-using PassTunnel.WindowsPrototype;
+using System.Text;
+using PassTunnel.Service.Tests;
+using PassTunnel.ServiceClient;
 
-// Prototype for issue #384, not shipped. One executable holds the service, the client the app would
-// contain, and the hostile clients of the proof (a product would leave HostileClient and PolicyChecks out).
+// The checks of the service that need no Windows, a client as the app contains one, and the hostile clients of
+// Tests/windows/run-privileged-service-proof.ps1.
 switch (args)
 {
-    case ["service"]:
-        return ServiceHost.Run();
     case ["status"] or ["disconnect"]:
         await Print(() => PipeClient.Send(new Request(args[0])));
         return 0;
-    case ["connect", _, ..]:
-        foreach (var profile in args.Skip(1))
-            await Print(async () => await PipeClient.Send(new Request("connect", await File.ReadAllTextAsync(profile))));
+    case ["connect", var profile]:
+        await Print(async () => await PipeClient.Send(new Request("connect", await File.ReadAllBytesAsync(profile))));
         return 0;
-    case ["policy-checks"]:
-        return PolicyChecks.Run();
+    // The secret comes on standard input: a command line is visible to others.
+    case ["connect", var profile, var user, "one-time" or "password"]:
+        var secret = Console.In.ReadLine() ?? "";
+        await Print(async () => await PipeClient.Send(new Request(
+            "connect", await File.ReadAllBytesAsync(profile), Encoding.UTF8.GetBytes(user), Encoding.UTF8.GetBytes(secret),
+            args[3] == "one-time")));
+        return 0;
+    case ["policy-checks", ..] when args.Length <= 2:
+        return PolicyChecks.Run(args.ElementAtOrDefault(1));
+    case ["sign-in-checks", var openvpn, var library]:
+        return SignInChecks.Run(openvpn, library);
     case ["hostile", ..]:
         await Print(() => HostileClient.Run(args[1..]));
         return 0;
     default:
-        Console.Error.WriteLine("usage: service | status | connect PROFILE... | disconnect | policy-checks | hostile ...");
+        Console.Error.WriteLine("""
+            usage: status | disconnect | connect PROFILE [USER one-time|password] | hostile ...
+                   policy-checks [SERVICE_CORE_LIBRARY] | sign-in-checks OPENVPN SERVICE_CORE_LIBRARY
+            """);
         return 2;
 }
 

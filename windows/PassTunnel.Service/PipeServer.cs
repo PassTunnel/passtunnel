@@ -1,34 +1,26 @@
-using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
+using PassTunnel.ServiceClient;
 
-namespace PassTunnel.WindowsPrototype;
+namespace PassTunnel.Service;
 
 internal static class Pipe
 {
-    /// Windows lets only administrators and SYSTEM create names below this prefix.
-    public const string Name = @"ProtectedPrefix\Administrators\PassTunnelPrototype";
-
     /// Members of this local group may use the service. Only an administrator can change it.
-    public const string Group = "PassTunnel Prototype Users";
+    public const string Group = "PassTunnel Users";
 
     public const uint RejectRemoteClients = 0x8;
 
-    /// Read and write, but not FILE_CREATE_PIPE_INSTANCE, which GENERIC_WRITE would include.
-    private const uint ClientAccess = 0x0012019B;
-
-    private const int ErrorPipeBusy = 231;
-
     /// Owner SYSTEM, which a standard user cannot give to a pipe of their own: the client checks it.
     public static string SecurityFor(SecurityIdentifier group) =>
-        $"O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;SY)(A;;0x{ClientAccess:X};;;{group.Value})";
+        $"O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;SY)(A;;0x{PipeClient.Access:X};;;{group.Value})";
 
     public static NamedPipeServerStream CreateInstance(string name, string sddl, uint mode, bool first)
     {
         const uint duplex = 0x3, overlapped = 0x40000000, firstInstance = 0x00080000;
-        Native.Check(Native.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var descriptor, IntPtr.Zero));
+        Win32.Check(Native.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var descriptor, IntPtr.Zero));
         try
         {
             var security = new Native.SecurityAttributes
@@ -37,29 +29,12 @@ internal static class Pipe
             };
             var handle = Native.CreateNamedPipeW(
                 $@"\\.\pipe\{name}", duplex | overlapped | (first ? firstInstance : 0), mode, 255, 65536, 65536, 0, ref security);
-            Native.Check(!handle.IsInvalid);
+            Win32.Check(!handle.IsInvalid);
             return new NamedPipeServerStream(PipeDirection.InOut, isAsync: true, isConnected: false, handle);
         }
         finally
         {
             Native.LocalFree(descriptor);
-        }
-    }
-
-    /// The server may learn who the client is, but not act as the client.
-    public static NamedPipeClientStream Open(
-        string name, string server = ".", TokenImpersonationLevel level = TokenImpersonationLevel.Identification)
-    {
-        const uint openExisting = 3, overlapped = 0x40000000, qosPresent = 0x00100000;
-        var flags = overlapped | qosPresent | ((uint)level - 1) << 16;
-        for (var attempt = 0; ; attempt++)
-        {
-            var handle = Native.CreateFileW($@"\\{server}\pipe\{name}", ClientAccess, 0, IntPtr.Zero, openExisting, flags, IntPtr.Zero);
-            var error = Marshal.GetLastPInvokeError();
-            if (!handle.IsInvalid)
-                return new NamedPipeClientStream(PipeDirection.InOut, isAsync: true, isConnected: true, handle);
-            if (error != ErrorPipeBusy || attempt == 100) throw new Win32Exception(error);
-            Thread.Sleep(20);
         }
     }
 
@@ -74,7 +49,6 @@ internal static class Pipe
     /// The user at the other end of the pipe. Only valid once a message was read from it.
     public static string ClientSid(NamedPipeServerStream pipe)
     {
-        const uint tokenQuery = 0x8;
         _ = Prelinked.Value;
         var thread = Native.GetCurrentThread();
         if (!Native.ImpersonateNamedPipeClient(pipe.SafePipeHandle)) throw new RefusedException("unidentified_client");
@@ -82,7 +56,7 @@ internal static class Pipe
         SafeAccessTokenHandle token;
         try
         {
-            opened = Native.OpenThreadToken(thread, tokenQuery, true, out token);
+            opened = Native.OpenThreadToken(thread, Native.TokenQuery, true, out token);
         }
         finally
         {
@@ -97,18 +71,53 @@ internal static class Pipe
             return identity.User.Value;
         }
     }
+
+    /// The user of the process that opened the pipe, known before it says anything. Good enough to count connections
+    /// and for nothing else: Windows can have given the process id to another process since. Null if it is gone.
+    public static string? ProcessUser(NamedPipeServerStream pipe)
+    {
+        const uint queryLimitedInformation = 0x1000;
+        if (!Native.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var id)) return null;
+        using var process = Native.OpenProcess(queryLimitedInformation, false, id);
+        if (process.IsInvalid || !Native.OpenProcessToken(process, Native.TokenQuery, out var token)) return null;
+        using (token)
+        using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
+            return identity.User?.Value;
+    }
+}
+
+/// Counts what each user has open, so that one user cannot take everybody's share.
+internal sealed class Quota(int perUser, int total)
+{
+    private readonly Dictionary<string, int> open = [];
+
+    public bool TryTake(string user)
+    {
+        lock (open)
+        {
+            var count = open.GetValueOrDefault(user);
+            if (count >= perUser || open.Values.Sum() >= total) return false;
+            open[user] = count + 1;
+            return true;
+        }
+    }
+
+    public void Return(string user)
+    {
+        lock (open)
+            if (--open[user] == 0) open.Remove(user);
+    }
 }
 
 /// Accepts clients until the service stops. Clients are handled side by side, each with its own deadline.
 internal sealed class PipeServer(SessionManager sessions, string sddl) : IDisposable
 {
-    private const int MaxClients = 64;
     private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(5);
 
-    private int clients;
+    private readonly Quota clients = new(perUser: 8, total: 64);
 
     /// Created with the server, so that a name somebody else already has stops the service from starting.
-    private NamedPipeServerStream listener = Pipe.CreateInstance(Pipe.Name, sddl, Pipe.RejectRemoteClients, first: true);
+    private NamedPipeServerStream listener = Pipe.CreateInstance(PipeClient.PipeName, sddl, Pipe.RejectRemoteClients, first: true);
 
     public async Task Run(CancellationToken stop)
     {
@@ -120,7 +129,7 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
             catch (IOException) { hasLeft = true; }
             var client = listener;
             // The next instance exists before this one can close: the name is never free.
-            listener = Pipe.CreateInstance(Pipe.Name, sddl, Pipe.RejectRemoteClients, first: false);
+            listener = Pipe.CreateInstance(PipeClient.PipeName, sddl, Pipe.RejectRemoteClients, first: false);
             if (hasLeft) await client.DisposeAsync();
             else _ = Task.Run(() => Handle(client, stop), CancellationToken.None);
         }
@@ -131,17 +140,24 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
     private async Task Handle(NamedPipeServerStream pipe, CancellationToken stop)
     {
         await using var _ = pipe;
+        string? user = null;
         try
         {
-            if (Interlocked.Increment(ref clients) > MaxClients) return;
+            user = Pipe.ProcessUser(pipe);
+            if (user == null || !clients.TryTake(user))
+            {
+                user = null;
+                return;
+            }
             Reply reply;
+            Request? request = null;
             try
             {
-                Request request;
                 using (var deadline = Deadline(stop)) request = await Frame.Read<Request>(pipe, deadline.Token);
                 reply = await sessions.Handle(Pipe.ClientSid(pipe), request);
             }
             catch (RefusedException e) { reply = e.Reply; }
+            finally { request?.Wipe(); }
             using (var deadline = Deadline(CancellationToken.None))
             {
                 await Frame.Write(pipe, reply, deadline.Token);
@@ -159,7 +175,7 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
         }
         finally
         {
-            Interlocked.Decrement(ref clients);
+            if (user != null) clients.Return(user);
         }
     }
 
@@ -168,20 +184,5 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
         var source = CancellationTokenSource.CreateLinkedTokenSource(stop);
         source.CancelAfter(IoTimeout);
         return source;
-    }
-}
-
-internal static class PipeClient
-{
-    public static async Task<Reply> Send(Request request, TokenImpersonationLevel level = TokenImpersonationLevel.Identification)
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        await using var pipe = Pipe.Open(Pipe.Name, level: level);
-        // Before anything is sent: a profile holds a private key.
-        var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
-        if (owner is not SecurityIdentifier sid || !sid.IsWellKnown(WellKnownSidType.LocalSystemSid))
-            throw new RefusedException("server_not_trusted", $"the pipe belongs to {owner}");
-        await Frame.Write(pipe, request, deadline.Token);
-        return await Frame.Read<Reply>(pipe, deadline.Token);
     }
 }

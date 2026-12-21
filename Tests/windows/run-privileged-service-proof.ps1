@@ -1,32 +1,48 @@
-# Proves the prototype in privileged-service/ (issue #384) on a disposable Windows runner. Called by
-# run-openvpn-proof.ps1, whose Write-Evidence, Get-NetworkSnapshot and $proofRoot it uses.
+# Proves the privileged service in windows/PassTunnel.Service (docs/WINDOWS_PRIVILEGED_SERVICE.md) on a disposable Windows
+# runner, with the clients in privileged-service/. Called by run-openvpn-proof.ps1, whose Write-Evidence, Get-NetworkSnapshot,
+# Invoke-Linux, $linuxRoot and $proofRoot it uses. No password or code is ever written to the evidence.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$ProfilePath,
-    [Parameter(Mandatory)] [string]$Token
+    [Parameter(Mandatory)] [string]$Token,
+    # PassTunnelServiceCore.dll with the Swift runtime linked in.
+    [Parameter(Mandatory)] [string]$Core
 )
 $ErrorActionPreference = 'Stop'
 
-$serviceName = 'PassTunnelPrototype'
-$groupName = 'PassTunnel Prototype Users'
-$adapterName = 'PassTunnel Prototype'
-$pipeName = 'ProtectedPrefix\Administrators\PassTunnelPrototype'
+$serviceName = 'PassTunnel'
+$groupName = 'PassTunnel Users'
+$adapterName = 'PassTunnel'
+$pipeName = 'ProtectedPrefix\Administrators\PassTunnel'
 $controlPipe = 'ProtectedPrefix\Administrators\PassTunnelControl'
-$installDir = Join-Path $env:ProgramFiles 'PassTunnelPrototype'
+$installDir = Join-Path $env:ProgramFiles 'PassTunnel'
+$toolDir = Join-Path $env:ProgramFiles 'PassTunnelProofTools'
 $stateDir = Join-Path $installDir 'state'
-$exe = Join-Path $installDir 'PassTunnel.WindowsPrototype.exe'
+$serviceExe = Join-Path $installDir 'PassTunnel.Service.exe'
+$installedCore = Join-Path $installDir 'PassTunnelServiceCore.dll'
+$exe = Join-Path $toolDir 'PassTunnel.Service.Tests.exe'
 $openvpnBin = Join-Path $env:ProgramFiles 'OpenVPN\bin'
 $system32 = [Environment]::SystemDirectory
 $profileDir = Join-Path $proofRoot 'service-profiles'
 $junctionTarget = Join-Path $proofRoot 'service-junction-target'
 $otherProfile = Join-Path $proofRoot 'service-other.ovpn'
 $otherLog = Join-Path $proofRoot 'service-other-current.log'
-$plantedElsewhere = Join-Path $env:ProgramData 'PassTunnelPrototype'
+$plantedElsewhere = Join-Path $env:ProgramData 'PassTunnel'
 $computer = [ADSI]"WinNT://$env:COMPUTERNAME,computer"
 $users = [System.Collections.Generic.List[object]]::new()
 $problems = [System.Collections.Generic.List[string]]::new()
 $unrelated = $null
 $adapterCreated = $false
+
+# What the service and OpenVPN said last, so that the evidence alone explains a failure.
+function Write-LogTail {
+    foreach ($name in 'service.log', 'openvpn.log') {
+        $path = Join-Path $stateDir $name
+        if (!(Test-Path -LiteralPath $path)) { Write-Evidence "  no $name"; continue }
+        try { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
+        catch { Write-Evidence "  ${name}: $($_.Exception.Message)" }
+    }
+}
 
 function Step([string]$Title, [scriptblock]$Body) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -36,6 +52,7 @@ function Step([string]$Title, [scriptblock]$Body) {
     } catch {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "service FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+        Write-LogTail
     }
 }
 
@@ -60,19 +77,22 @@ function New-ProofUser([string]$Prefix) {
 }
 
 # Without a user, the process runs as the administrator this script runs as.
-function Start-As($User, [string]$File, [string[]]$Arguments) {
+function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
-    $info.WorkingDirectory = $installDir
+    $info.RedirectStandardInput = [bool]$InputLine
+    $info.WorkingDirectory = $toolDir
     if ($User) {
         $info.UserName = $User.Name
         $info.Domain = $env:COMPUTERNAME
         $info.Password = $User.Password
     }
-    [Diagnostics.Process]::Start($info)
+    $process = [Diagnostics.Process]::Start($info)
+    if ($InputLine) { $process.StandardInput.WriteLine($InputLine); $process.StandardInput.Close() }
+    $process
 }
 
 function Wait-Output($Process) {
@@ -81,9 +101,9 @@ function Wait-Output($Process) {
     $output.Result.Trim()
 }
 
-# The replies of the prototype's client, one per request.
-function Invoke-Client($User, [string[]]$Arguments) {
-    $text = Wait-Output (Start-As $User $exe $Arguments)
+# The reply to one request.
+function Invoke-Client($User, [string[]]$Arguments, [string]$InputLine) {
+    $text = Wait-Output (Start-As $User $exe $Arguments $InputLine)
     if (!$text) { throw "The client printed nothing for '$Arguments'." }
     $text -split '\r?\n' | Where-Object { $_.StartsWith('{') } | ForEach-Object { ConvertFrom-Json $_ }
 }
@@ -95,14 +115,14 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
     "$($Reply.code) $($Reply.detail)".Trim()
 }
 
-# One try and no retry: "connected" has to mean that the tunnel carries traffic.
-function Assert-Traffic($User) {
-    $curl = Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', 'http://10.77.0.1:18080/')
+# One try and no retry: "connected" has to mean that the tunnel carries traffic. 10.79.0 and 10.80.0 are the servers that want a sign-in.
+function Assert-Traffic($User, [string]$Network = '10.77.0') {
+    $curl = Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', "http://$Network.1:18080/")
     $body = Wait-Output $curl
-    if ($curl.ExitCode -ne 0 -or $body -cne "token=$Token;source=10.77.0.2") {
+    if ($curl.ExitCode -ne 0 -or $body -cne "token=$Token;source=$Network.2") {
         throw "No token through the tunnel at the first try (curl exit $($curl.ExitCode))."
     }
-    'token received from 10.77.0.2 at the first try'
+    "token received from $Network.2 at the first try"
 }
 
 function Assert-NoTraffic($User) {
@@ -113,18 +133,18 @@ function Assert-NoTraffic($User) {
 
 # The service and what it leaves
 
-function Get-PrototypeService { Get-CimInstance Win32_Service -Filter "Name='$serviceName'" }
+function Get-ServiceEntry { Get-CimInstance Win32_Service -Filter "Name='$serviceName'" }
 
 function Wait-Service([string]$State, [int]$NotProcess = 0) {
     for ($i = 0; $i -lt 150; $i++) {
-        $service = Get-PrototypeService
+        $service = Get-ServiceEntry
         if ($service.State -eq $State -and ($State -ne 'Running' -or $service.ProcessId -ne $NotProcess)) { return $service }
         Start-Sleep -Milliseconds 200
     }
     throw "The service is $($service.State) with exit code $($service.ExitCode)/$($service.ServiceSpecificExitCode), not $State."
 }
 
-function Start-Prototype {
+function Start-OurService {
     Invoke-Tool "$system32\sc.exe" start $serviceName
     $null = Wait-Service Running
 }
@@ -138,10 +158,10 @@ function Assert-StartRefused([int]$SpecificCode) {
     "service exit code $SpecificCode"
 }
 
-# Found by the config in the state directory, which no other OpenVPN has.
+# Found by an option no other OpenVPN here has.
 function Get-ServiceOpenVpn {
     @(Get-CimInstance Win32_Process -Filter "Name='openvpn.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($stateDir) })
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains('--management-client') })
 }
 
 # Everything but what Windows itself does to the unused tunnel adapter: its status and 169.254 address.
@@ -181,6 +201,63 @@ function Connect-Alice {
     $text
 }
 
+# The sign-in server (wsl-server.sh) writes down every sign-in it gets, without the secret.
+function Get-SignIns { @(Invoke-Linux cat "$linuxRoot/sign-ins") }
+
+function New-Code { [Random]::Shared.Next(100000, 1000000).ToString() }
+
+function Connect-WithSignIn([string]$Secret, [string]$Kind = 'one-time', [string]$Path = $signInProfile) {
+    $null = Invoke-Client $alice @('disconnect')
+    $null = Wait-Clean
+    $reply = Invoke-Client $alice @('connect', $Path, 'alice', $Kind) $Secret
+    Save-ServiceLogs
+    $reply
+}
+
+function Assert-SignInSent($Reply, [bool]$Expected) {
+    if ($Reply.signInSent -ne $Expected) { throw "signInSent is $($Reply.signInSent), expected $Expected." }
+    "signInSent $Expected"
+}
+
+# Exactly the expected lines since $Before.
+function Assert-SignIns([string[]]$Before, [string[]]$Expected) {
+    $new = @(Get-SignIns | Select-Object -Skip $Before.Count)
+    if (($new -join ', ') -cne ($Expected -join ', ')) { throw "The server got [$($new -join ', ')], expected [$($Expected -join ', ')]." }
+    "server got: $($new -join ', ')"
+}
+
+function Get-Base64([string]$Text) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Text)) }
+
+# Looks for secrets on every command line and in everything the service wrote.
+function Assert-NoTrace([string[]]$Secrets) {
+    $texts = @(Get-CimInstance Win32_Process | Where-Object CommandLine | ForEach-Object { @{ Name = "command line of $($_.Name)"; Text = $_.CommandLine } })
+    $files = @(Get-ChildItem -LiteralPath $stateDir -File -Force)
+    foreach ($file in $files) {
+        $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+        try { $texts += @{ Name = $file.Name; Text = [IO.StreamReader]::new($stream).ReadToEnd() } } finally { $stream.Dispose() }
+    }
+    # Session tokens and challenges, but not where only their names are.
+    $tokens = '(?:SESS_ID_|auth-token(?:-user)? |CRV1:)[^\s"''\[,]'
+    $wanted = @($Secrets) + @($Secrets | ForEach-Object { Get-Base64 $_ }) + 'PRIVATE KEY'
+    foreach ($text in $texts) {
+        if ($text.Text -cmatch $tokens) { throw "A session token or challenge is in: $($text.Name)." }
+        foreach ($value in $wanted) { if ($text.Text.Contains($value)) { throw "A secret is in: $($text.Name)." } }
+    }
+    $names = @($files.Name | Sort-Object)
+    $unexpected = @($names | Where-Object { $_ -notin 'journal.json', 'openvpn.log', 'service.log' })
+    if ($unexpected.Count) { throw "Unexpected files: $($unexpected -join ', ')." }
+    "no secret on $($texts.Count - $files.Count) command lines and in $($names -join ', ')"
+}
+
+# The server asks again after about 20 seconds. Each time, OpenVPN logs the new connection's encryption.
+function Wait-NewSignIn {
+    for ($i = 0; $i -lt 45; $i++) {
+        if (@(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'Control Channel: TLS').Count -gt 1) { return }
+        Start-Sleep 1
+    }
+    throw 'The server did not ask again.'
+}
+
 function Start-OtherOpenVpn {
     if (Test-Path -LiteralPath $otherLog) { Remove-Item -LiteralPath $otherLog }
     Start-Process "$openvpnBin\openvpn.exe" -ArgumentList "--config `"$otherProfile`" --log `"$otherLog`"" -PassThru
@@ -208,10 +285,15 @@ try {
     $null = New-Item -ItemType Directory -Force -Path $installDir
     Invoke-Tool "$system32\icacls.exe" $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544'
-    & dotnet publish (Join-Path $PSScriptRoot 'privileged-service') -c Release --artifacts-path (Join-Path $proofRoot 'service-build') -o $installDir --nologo | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with $LASTEXITCODE." }
-    Step 'hostile profiles and addresses, without Windows' {
-        $output = & $exe policy-checks
+    foreach ($target in @{ Project = "$PSScriptRoot/../../windows/PassTunnel.Service"; Folder = $installDir },
+                        @{ Project = "$PSScriptRoot/privileged-service"; Folder = $toolDir }) {
+        & dotnet publish $target.Project -c Release --artifacts-path (Join-Path $proofRoot 'service-build') -o $target.Folder --nologo | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish of $($target.Project) failed with $LASTEXITCODE." }
+    }
+    Copy-Item -LiteralPath $Core -Destination $installedCore
+    Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544' /T
+    Step 'hostile inputs, without the service' {
+        $output = & $exe policy-checks $installedCore
         if ($LASTEXITCODE -ne 0) { throw ($output -join '; ') }
         $output
     }
@@ -225,7 +307,7 @@ try {
     $bob = New-ProofUser 'ptbob'
     $mallory = New-ProofUser 'ptmallory'
     foreach ($member in $alice, $bob) { $group.Add("WinNT://$env:COMPUTERNAME/$($member.Name),user") }
-    $null = New-Service -Name $serviceName -BinaryPathName "`"$exe`" service" -StartupType Manual
+    $null = New-Service -Name $serviceName -BinaryPathName "`"$serviceExe`"" -StartupType Manual
     Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= restart/1000
 
     $null = New-Item -ItemType Directory -Force -Path $profileDir
@@ -233,6 +315,20 @@ try {
     $validText = [IO.File]::ReadAllText($ProfilePath).Replace("`r`n", "`n")
     $validProfile = Join-Path $profileDir 'valid.ovpn'
     [IO.File]::WriteAllText($validProfile, $validText)
+
+    $signInProfile = Join-Path $profileDir 'sign-in.ovpn'
+    $tokenProfile = Join-Path $profileDir 'token.ovpn'
+    $deadProfile = Join-Path $profileDir 'dead.ovpn'
+    $secondProfile = Join-Path $profileDir 'second.ovpn'
+    # OpenVPN 2.7.10 does not let a server ask again in the first `hand-window` seconds of a connection, 60 by default.
+    $signInText = ($validText -replace '(?m)^(remote \S+) 11940$', '$1 11941') + "auth-user-pass`nhand-window 10`nsetenv opt block-outside-dns`n"
+    if (!$signInText.Contains(' 11941')) { throw 'The sign-in profile has the wrong port.' }
+    [IO.File]::WriteAllText($signInProfile, $signInText)
+    [IO.File]::WriteAllText($tokenProfile, $signInText.Replace(' 11941', ' 11942'))
+    # 192.0.2.1 is a documentation address: nobody answers.
+    [IO.File]::WriteAllText($deadProfile, ($signInText -replace '(?m)^remote .*$', 'remote 192.0.2.1 1194'))
+    [IO.File]::WriteAllText($secondProfile, ($signInText -replace '(?m)^(remote .*)$', "remote 192.0.2.1 1194`n`$1"))
+    $password = Invoke-Linux cat "$linuxRoot/password"
 
     # Somebody else's OpenVPN: it never gets an answer and keeps trying.
     $unrelatedProfile = Join-Path $proofRoot 'service-unrelated.ovpn'
@@ -283,7 +379,11 @@ try {
             Assert-StartRefused 4
         } finally { $squatter.Kill(); $null = $squatter.WaitForExit(5000) }
     }
-    Step 'the service starts once the names are free' { Start-Prototype }
+    Step 'without its library the service does not start' {
+        Rename-Item -LiteralPath $installedCore 'elsewhere.dll'
+        try { Assert-StartRefused 6 } finally { Rename-Item -LiteralPath (Join-Path $installDir 'elsewhere.dll') (Split-Path $installedCore -Leaf) }
+    }
+    Step 'the service starts once the names are free' { Start-OurService }
 
     # Who may talk to the service
     Step 'a member of the group is accepted' {
@@ -323,7 +423,7 @@ try {
         $null = Assert-Reply (Invoke-Client $bob @('status')) 'disconnected'
         if ($silent.HasExited) { throw 'The silent connections were already gone.' }
         "another user was answered in $($clock.Elapsed.TotalSeconds.ToString('0.0')) s"
-        Assert-Reply (Wait-Output $silent | ConvertFrom-Json) 'hung_up'
+        Assert-Reply (Wait-Output $silent | ConvertFrom-Json) 'hung_up' '32 at once, 8 after *'
     }
 
     # Dangerous profiles: each is the valid profile with one change
@@ -331,20 +431,24 @@ try {
         $cases = [ordered]@{}
         foreach ($name in 'up', 'route-up', 'tls-verify', 'auth-user-pass-verify', 'dns-updown', 'script-security', 'plugin',
             'providers', 'pkcs11-providers', 'engine', 'management', 'log', 'log-append', 'status', 'writepid',
-            'replay-persist', 'tls-export-cert', 'config', 'cd', 'setenv', 'dev-node', 'route', 'dhcp-option') {
-            $cases[$name] = @(($validText + "$name x`n"), 'directive_not_allowed', "line *: $name")
+            'replay-persist', 'tls-export-cert', 'config', 'cd', 'dev-node', 'service', 'cryptoapicert') {
+            $cases[$name] = @(($validText + "$name x`n"), 'config_not_allowed', "*${name}: *")
         }
-        $cases['double quotes'] = @(($validText + "`"plugin`" x`n"), 'directive_not_allowed', 'line *: plugin')
-        $cases['single quotes'] = @(($validText + "'plugin' x`n"), 'directive_not_allowed', 'line *: plugin')
-        $cases['escaped'] = @(($validText + "\plugin x`n"), 'invalid_syntax', '*')
-        $cases['dashes'] = @(($validText + "--plugin x`n"), 'directive_not_allowed', 'line *: --plugin')
-        $cases['setenv opt'] = @(($validText + "setenv opt plugin x`n"), 'directive_not_allowed', 'line *: setenv')
-        $cases['connection block'] = @(($validText + "<connection>`nplugin x`n</connection>`n"), 'directive_not_allowed', 'line *: <connection>')
-        $cases['plugin block'] = @(($validText + "<plugin>`nx`n</plugin>`n"), 'directive_not_allowed', 'line *: <plugin>')
-        $cases['after an end tag'] = @($validText.Replace("</ca>`n", "</ca>`nplugin x`n"), 'directive_not_allowed', 'line *: plugin')
-        $cases['on an end tag'] = @($validText.Replace("</ca>`n", "</ca> plugin x`n"), 'invalid_block', '*')
-        $cases['wrong end tag'] = @($validText.Replace("</ca>`n", "</cert>`nplugin x`n</ca>`n"), 'invalid_block', '*')
-        $cases['file argument'] = @(($validText + "ca C:/x`n"), 'directive_not_allowed', 'line *: ca')
+        $cases['double quotes'] = @(($validText + "`"plugin`" x`n"), 'config_not_allowed', '*plugin*')
+        $cases['single quotes'] = @(($validText + "'plugin' x`n"), 'config_not_allowed', '*plugin*')
+        $cases['escaped'] = @(($validText + "\plugin x`n"), 'config_not_allowed', '*')
+        $cases['dashes'] = @(($validText + "--plugin x`n"), 'config_not_allowed', '*plugin*')
+        $cases['setenv opt'] = @(($validText + "setenv opt plugin x`n"), 'config_not_allowed', '*plugin*')
+        $cases['connection block'] = @(($validText + "<connection>`nplugin x`n</connection>`n"), 'config_not_allowed', '*plugin*')
+        $cases['plugin block'] = @(($validText + "<plugin>`nx`n</plugin>`n"), 'config_not_allowed', '*plugin*')
+        $cases['after an end tag'] = @($validText.Replace("</ca>`n", "</ca>`nplugin x`n"), 'config_not_allowed', '*plugin*')
+        $cases['file argument'] = @(($validText + "ca C:/x`n"), 'config_not_allowed', '*ca*')
+        $cases['block-local'] = @(($validText + "redirect-gateway block-local`n"), 'config_not_allowed', '*block-local*')
+        # OpenVPN splits a line at these too, and skips a byte order mark.
+        $cases['vertical tab'] = @(($validText + "`vcryptoapicert x`n"), 'config_not_allowed', '*cryptoapicert: *')
+        $cases['form feed'] = @(($validText + "redirect-gateway def1`fblock-local`n"), 'config_not_allowed', '*block-local*')
+        $cases['byte order mark'] = @(("`u{FEFF}cryptoapicert x`n" + $validText), 'config_not_allowed', 'line 1: cryptoapicert: *')
+        $cases['too large'] = @(($validText + ("# filler`n" * 15000)), 'config_too_large', '*')
 
         # One client per profile: Windows allows 1024 characters to start a program as another user.
         $file = Join-Path $profileDir 'hostile.ovpn'
@@ -362,7 +466,7 @@ try {
         }
         if ($wrong.Count) { throw ($wrong -join '; ') }
         # Written out, so that a case lost on the way here is noticed.
-        if ($checked -ne 34) { throw "Checked $checked profiles instead of 34." }
+        if ($checked -ne 36) { throw "Checked $checked profiles instead of 36." }
         if (Test-Path -LiteralPath (Join-Path $stateDir 'openvpn.log')) { throw 'OpenVPN was started for a refused profile.' }
         "$checked profiles, each with the expected code"
     }
@@ -377,6 +481,110 @@ try {
         Wait-Clean
         Assert-NoTraffic $alice
     }
+    Step 'openvpn.exe has few rights and is alone' {
+        $null = Connect-Alice
+        $process = @(Get-ServiceOpenVpn)[0]
+        # LOCAL SERVICE, the integrity level of a user's program, and SeChangeNotifyPrivilege, which everybody has.
+        Assert-Reply (Invoke-Client $null @('hostile', 'rights', "$($process.ProcessId)")) 'rights' 'S-1-5-19, integrity 0x2000, 1 privileges'
+        # An older process can have had a parent with the same id.
+        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.ProcessId)" | Where-Object CreationDate -ge $process.CreationDate)
+        if ($children.Count) { throw "It has started $($children.Name -join ', ')." }
+        $servicePid = (Get-ServiceEntry).ProcessId
+        if (@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -in $servicePid, $process.ProcessId).Count) {
+            throw 'A port is still open.'
+        }
+        "driver open and traffic as that account"
+        Assert-Traffic $alice
+    }
+
+    # Signing in. The server takes each code once.
+    Step 'password and code, in each of the three ways' {
+        $before = @(Get-SignIns)
+        $expected = @()
+        foreach ($way in 'appended', 'prepended', 'challenge') {
+            $code = New-Code
+            $secret = switch ($way) {
+                'appended' { "$password$code" }
+                'prepended' { "$code$password" }
+                'challenge' { "SCRV1:$(Get-Base64 $password):$(Get-Base64 $code)" }
+            }
+            $reply = Connect-WithSignIn $secret
+            $null = Assert-Reply $reply 'connected' '10.79.0.2/24, *'
+            $null = Assert-SignInSent $reply $true
+            $null = Assert-Traffic $alice '10.79.0'
+            Assert-NoTrace @($secret, $password)
+            $expected += "alice $way accepted"
+        }
+        $mtu = (Get-NetIPInterface -InterfaceIndex $adapterIndex -AddressFamily IPv4).NlMtu
+        if ($mtu -ne 1400) { throw "The server's MTU of 1400 was not set, it is $mtu." }
+        "MTU $mtu"
+        Assert-SignIns $before $expected
+    }
+    Step 'a refused sign-in is told apart and not repeated' {
+        $before = @(Get-SignIns)
+        $reply = Connect-WithSignIn "wrong$(New-Code)"
+        Assert-Reply $reply 'sign_in_refused'
+        $null = Assert-SignInSent $reply $true
+        # The code of an earlier connection, too.
+        $code = New-Code
+        $null = Assert-Reply (Connect-WithSignIn "$password$code") 'connected'
+        $null = Assert-Reply (Connect-WithSignIn "$password$code") 'sign_in_refused'
+        Assert-SignIns $before @('alice unknown refused', 'alice appended accepted', 'alice appended refused')
+        Wait-Clean
+        Assert-NoTrace @($password)
+    }
+    Step 'a code that was not sent is not lost' {
+        $before = @(Get-SignIns)
+        $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $deadProfile
+        Assert-Reply $reply 'connect_failed' 'openvpn_exited*'
+        Assert-SignInSent $reply $false
+        Assert-SignIns $before @()
+        Wait-Clean
+    }
+    Step 'the next server gets the code when the first is not there' {
+        $before = @(Get-SignIns)
+        $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $secondProfile
+        Assert-Reply $reply 'connected' '10.79.0.2/24, *'
+        $null = Assert-SignInSent $reply $true
+        Assert-Traffic $alice '10.79.0'
+        Assert-SignIns $before @('alice appended accepted')
+    }
+    Step 'a profile that wants a sign-in, without one' {
+        $null = Invoke-Client $alice @('disconnect')
+        $null = Wait-Clean
+        Assert-Reply (Invoke-Client $alice @('connect', $signInProfile)) 'credentials_missing'
+        Wait-Clean
+    }
+    # The server asks again after about 20 seconds.
+    Step 'a code is not sent again when the server asks again' {
+        $before = @(Get-SignIns)
+        $null = Assert-Reply (Connect-WithSignIn "$password$(New-Code)") 'connected'
+        for ($i = 0; $i -lt 45 -and @(Get-ServiceOpenVpn).Count; $i++) { Start-Sleep 1 }
+        Wait-Clean
+        Assert-Reply (Invoke-Client $alice @('status')) 'sign_in_expired'
+        Assert-SignIns $before @('alice appended accepted')
+    }
+    Step 'a password without a code is' {
+        $before = @(Get-SignIns)
+        $null = Assert-Reply (Connect-WithSignIn $password 'password') 'connected'
+        Wait-NewSignIn
+        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+        Assert-Traffic $alice '10.79.0'
+        Assert-SignIns $before @('alice password accepted', 'alice password accepted')
+        Assert-NoTrace @($password)
+    }
+    Step 'with a session token from the server, the connection goes on' {
+        $before = @(Get-SignIns)
+        $null = Assert-Reply (Connect-WithSignIn "$password$(New-Code)" 'one-time' $tokenProfile) 'connected'
+        # OpenVPN leaves the token itself out.
+        if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'auth-tokenSESS_ID' -Quiet)) { throw 'There was no token.' }
+        Wait-NewSignIn
+        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+        Assert-Traffic $alice '10.80.0'
+        Assert-SignIns $before @('alice appended accepted')
+        Assert-NoTrace @($password)
+    }
+
     Step 'while connected, nobody else gets in the way' {
         $null = Connect-Alice
         Assert-Reply (Invoke-Client $alice @('connect', $validProfile)) 'already_connected'
@@ -385,7 +593,7 @@ try {
         Assert-Reply (Invoke-Client $bob @('disconnect')) 'not_owner'
         Assert-Reply (Invoke-Client $mallory @('disconnect')) 'win32' '5'
         Assert-Reply (Invoke-Client $alice @('hostile', 'read', $validProfile)) 'read'
-        Assert-Reply (Invoke-Client $alice @('hostile', 'read', (Join-Path $stateDir 'client.ovpn'))) 'win32' '5'
+        Assert-Reply (Invoke-Client $alice @('hostile', 'read', (Join-Path $stateDir 'openvpn.log'))) 'win32' '5'
         Assert-Traffic $alice
     }
 
@@ -399,7 +607,7 @@ try {
             $reply = Invoke-Client $alice @('connect', $validProfile)
             Save-ServiceLogs
             # Which one depends on whether Windows already shows the adapter as in use.
-            if ($reply.code -ceq 'connect_failed') { Assert-Reply $reply 'connect_failed' 'openvpn_exited' }
+            if ($reply.code -ceq 'connect_failed') { Assert-Reply $reply 'connect_failed' 'openvpn_exited*' }
             else { Assert-Reply $reply 'adapter_in_use' }
             if ($other.HasExited) { throw 'The other OpenVPN ended.' }
             if (@(Get-NetIPAddress -InterfaceIndex $adapterIndex | Where-Object IPAddress -like '10.77.*').Count) {
@@ -432,7 +640,7 @@ try {
     Step 'service process killed' {
         $null = Connect-Alice
         $null = Assert-Traffic $alice
-        $old = (Get-PrototypeService).ProcessId
+        $old = (Get-ServiceEntry).ProcessId
         Invoke-Tool "$system32\taskkill.exe" /F /PID $old
         Wait-Clean
         $null = Wait-Service Running $old
@@ -447,7 +655,7 @@ try {
         if ($service.ExitCode -ne 0) { throw "The service ended with $($service.ExitCode)." }
         Wait-Clean
         Assert-NoTraffic $alice
-        Start-Prototype
+        Start-OurService
         Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
     }
     Step 'a tunnel that would take over another route is refused' {
@@ -469,16 +677,17 @@ try {
 } catch {
     $problems.Add("setup: $($_.Exception.Message)")
     Write-Evidence "service FAIL setup: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+    Write-LogTail
 } finally {
     # Each on its own, so that one failure does not keep the rest, above all the users, from being removed.
     $cleanup = @(
-        { if (Get-PrototypeService) { Stop-Service $serviceName -Force; Save-ServiceLogs; Invoke-Tool "$system32\sc.exe" delete $serviceName } }
+        { if (Get-ServiceEntry) { Stop-Service $serviceName -Force; Save-ServiceLogs; Invoke-Tool "$system32\sc.exe" delete $serviceName } }
         { if ($unrelated -and !$unrelated.HasExited) { $unrelated.Kill(); $null = $unrelated.WaitForExit(10000) } }
         { foreach ($user in $users) { $computer.Delete('User', $user.Name) } }
         { if (Get-CimInstance Win32_Group -Filter "LocalAccount=TRUE AND Name='$groupName'") { $computer.Delete('Group', $groupName) } }
         { if ($adapterCreated) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $adapterName } }
         {
-            foreach ($path in $profileDir, $unrelatedProfile, $otherProfile, $plantedElsewhere, $junctionTarget, $installDir) {
+            foreach ($path in $profileDir, $unrelatedProfile, $otherProfile, $plantedElsewhere, $junctionTarget, $installDir, $toolDir) {
                 if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
             }
         }
