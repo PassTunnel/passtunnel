@@ -19,8 +19,11 @@ and its ovpn-dco driver. In the second run about every second connect ended with
 the hang did not come back. Not tried on Windows: a secret longer than about 150 bytes (only the check that imitates
 OpenVPN on Windows covers it), a session of an hour, ARM64, and a computer other than the runner.
 
-**Not done:** pushed routes and DNS. Until then only the tunnel's own network is reachable, also for a profile that wants all
-traffic in the tunnel, so the service must not be shipped like this. See [Next](#next-routes-and-dns).
+**Pushed routes and DNS** ran on Windows twice, on 2026-12-21. In the second run (50906162807) 50 steps passed, among them a split tunnel with
+its names, a full tunnel with the filters, a hostile server, rules of other programs and of group policy, another VPN with all traffic, a
+deleted adapter, every kind of cleanup and the imitated restart. One failed: a short name with the server's
+[search domain](#search-domains). What was changed after that run has **not run on Windows yet**;
+[What the next run has to show](#what-the-next-run-has-to-show) lists it.
 
 ## Design
 
@@ -36,12 +39,21 @@ traffic in the tunnel, so the service must not be shipped like this. See [Next](
   alone and the connect is refused.
 - **Address.** OpenVPN sets none (`ifconfig-noexec`, `route-noexec`, `script-security 0`). It reports the server's address
   and MTU, and the service sets them. The address must be private, its network between /16 and /30, and it may overlap
-  no route of another adapter except a default route.
-- **"Connected"** means that OpenVPN has finished, the address is Preferred, and Windows chooses the tunnel adapter and
-  that address for the tunnel's network. If that stops being true for 3 seconds, the session ends.
-- **Cleanup.** The address and its adapter are written to a journal before the address is added. The service removes the
-  address when OpenVPN exits for any reason, when the service stops, and when it starts again after a crash. While the
-  address cannot be removed, connects are refused.
+  no route of another adapter except a default route, nor contain the VPN server.
+- **Routes and DNS.** The service sets them too, with Windows' own functions: no script, `netsh` or PowerShell. See
+  [Routes](#routes) and [DNS](#dns).
+- **"Connected"** means that OpenVPN has finished, the address is Preferred, Windows chooses the tunnel adapter and
+  that address for the tunnel's network, and routes, DNS and the filter are in place. If something else takes one of them away for
+  3 seconds, the session **ends** with `route_lost`, `dns_lost` or `filter_lost`. Setting it again could go on for ever against another
+  program, and after a move to another network the same routes can be wrong, so the app connects again instead. The DNS settings
+  of the adapter itself are not watched.
+- **Cleanup.** Every setting is in a journal, on disk, before it is made: the address, each route, the adapter's DNS and the rule for
+  names. The service undoes them one by one, the last first, when OpenVPN exits for any reason, when the service stops, and when it
+  starts again after a crash or a restart of Windows. It undoes only what is in the journal. A line that was cut off belongs to a setting
+  that was not made yet, and is ignored. While something cannot be undone, the journal stays and connects are refused. What went away with
+  a deleted adapter counts as undone. So does a rule for names once its key is deleted, even if the DNS client cannot be told; on
+  connect that is an error. When the service starts, it also deletes rules with its own prefix, `PassTunnel-`, that the journal does not have.
+  After a crash this waits for the next start of the service, so the installer has to let Windows restart it at once.
 - **Files.** Logs and the journal are in `state` below the install directory, where standard users can create nothing.
   Access is for SYSTEM and administrators only. The service does not start if the folder is a link or has another owner or
   access list, nor if its own directory or library can be changed by others.
@@ -56,12 +68,14 @@ set of rules, and would refuse profiles that the app accepted on import. What re
   change something outside the tunnel or replace what the service does. Many profiles have them, so the service turns
   such lines into comments instead of refusing the profile. The Swift library names the lines (`WindowsOptions`), because it
   splits a line as OpenVPN does; a second tokenizer in C# had missed some spaces. On the Mac these options have no effect either, or
-  OpenVPN does not know them. `cryptoapicert` is refused, because OpenVPN would look in the machine's
+  OpenVPN does not know them. `dns`, `dhcp-option` and `pull-filter` become comments too, but the service follows them itself.
+  Options that change the form of OpenVPN's log go, because the service reads it. `cryptoapicert` is refused, because OpenVPN would look in the machine's
   certificate store, and so is `block-local`, which cannot be left out without exposing what it is meant to protect.
-- **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try for each server, a
-  log level of at most 3 (from 4 on, the log has the session token), and the sanitizer's `--tls-version-min`.
-- **Pushed options.** Only those in `OpenVpnArguments.AcceptedPushes` are used, where the Mac accepts all but `verb`: what is not
-  handled yet must not have an effect.
+- **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try for each server, log
+  level 3 without `mute` (below it DNS would be missing, from 4 on the log has the session token), and the sanitizer's `--tls-version-min`.
+- **Pushed options.** OpenVPN uses only those in `OpenVpnArguments.AcceptedPushes`, where the Mac accepts all but `verb`: what is not
+  handled must not have an effect. The profile's own `pull-filter` lines come first and can only narrow that. `route-nopull` drops
+  the server's routes and DNS and keeps the profile's.
 
 The config goes to OpenVPN through a pipe (`--config stdin`), so the private key is never on disk. The Mac's helper writes it to a
 folder only root can read.
@@ -71,7 +85,105 @@ folder only root can read.
 - A config has at most 128 KiB; the Mac allows 1 MiB. The slowest one took 0.35 s on a Mac.
 - Each user has one config check at a time and 8 connections to the pipe, of 64 in all. A client has 5 seconds to send its
   request. While a tunnel is up, a connect is refused before its config is looked at.
-- Of what OpenVPN says, the service keeps three variables and at most 1 MiB that it has not handled yet. More ends the session.
+- Of what OpenVPN says, the service keeps the few variables it needs, at most 64 characters each, and at most 1 MiB that it has not
+  handled yet. More ends the session.
+- A session has at most 1024 routes, 8 DNS servers, 16 domains and 16 search domains. More ends the connect, with `route_not_allowed` or
+  `dns_not_allowed`. The profile has at most 50 pull filters of 100 characters.
+
+### Routes
+
+OpenVPN reports the server's address and the routes, those of the server and of the profile alike, next to the tunnel's address
+(`>UPDOWN:ENV`). `RoutePolicy` decides about all of them before the first is added.
+
+- **One route that cannot be used is left out**, as on the Mac, and the reply names it with the reason in `leftOut` (20 at most, then
+  how many more). That is a network this computer is in or a part of it, one inside any route of another adapter but the default route, also in
+  parts and whatever its next hop, the VPN server itself, loopback, link-local and multicast, a gateway that is neither the VPN's nor the present default gateway, and IPv6.
+  A wider route than another adapter's is added: the narrower one still wins, so that network stays reachable. So with two
+  tunnels at once, the first keeps its networks, and the second gets the rest.
+- **The way to the VPN server.** If a route contains the server's address, the service first adds a route to that one address through the
+  gateway Windows uses for it now. If there is none, the connect ends with `route_conflict`.
+- **All traffic** (`redirect-gateway`, or routes that together cover all addresses) is `0.0.0.0/1` and `128.0.0.0/1`, added last. A
+  default route is never added, changed or removed. Whether it is all traffic is decided before any route is left out. If another adapter has a
+  route wider than /8, as another VPN with all traffic would, or routes that together cover everything, the connect ends
+  with `route_conflict`. Networks this computer is in stay reachable, as on the Mac.
+- `block-local` is refused, pushed or not: it asks for a protection the service does not give. Metrics are ignored, as on the Mac.
+- **OpenVPN cannot read a route**, for example one with a name that does not resolve: it then reports none at all and goes on. The service
+  sees that in the log and ends the connect with `route_not_allowed`. On the Mac only that route would be missing.
+
+### DNS
+
+On Windows OpenVPN does not report DNS to the management interface. The service lets its pull filter drop those options, and reads
+them in OpenVPN's log, which has each dropped option on a line of its own. The lines are matched from the time at their start to their end, because
+the server chooses much of the text in the log. The same log has the server's whole message. If that is missing, or has a DNS option that has
+no line of its own, the connect ends with `openvpn_not_supported`: a later OpenVPN with other words must not look like a server without DNS. `DnsPolicy` reads them as on the Mac and Linux:
+
+- Without a server, DNS stays as it is. `dns` comes before `dhcp-option`. Of several `dns server`, the first that plain DNS on port 53 reaches
+  is used; if there is none, the connect ends with `dns_not_supported`.
+- **Every name goes to the VPN's servers, unless the server names domains** with `resolve-domains`: then only those and what is below
+  them. `DOMAIN` and `DOMAIN-SEARCH` are only search domains, as on the Mac.
+- An address or domain that is not one ends the connect with `dns_not_allowed`. Servers with an IPv6 address are left out. If the server names no
+  other, the connect ends with `dns_not_supported`.
+
+The service makes a rule in Windows' Name Resolution Policy Table (NRPT), which sends names to certain servers and no others. DNS servers on
+the adapter would not do: Windows asks the servers of all adapters. The rule is in the registry, where OpenVPN's own service for Windows puts
+its rules, below a key with a new name each time. The key `DnsPolicyConfig` that holds the rules stays, empty, if it was not there.
+
+**Rules of others** are never changed, and win:
+
+- A name that is, or is below, a name another program has a rule for stays with that rule, and `leftOut` says so. The adapter's servers and
+  search domains are only set if at least one name is left for the VPN.
+- If **group policy** has such rules, Windows uses only those. So no name goes to the VPN: in a split tunnel the reply has "DNS as before" and
+  names each domain in `leftOut`. The service does not write among the rules of group policy. They belong to the administrator, and a rule put
+  there was not used in the first run, although the service had asked Windows to apply the policies again. OpenVPN's own service
+  sends an undocumented notification in that case.
+- A full tunnel that would get no name at all ends with `dns_conflict` instead, because the filter blocks the other servers.
+
+If every name goes to the VPN, the adapter gets the servers and search domains as well. They are set after the rule and removed before it, so
+that Windows does not ask other servers for names it has made with the VPN's search domain.
+
+#### Search domains
+
+With `resolve-domains` (outside a full tunnel) the adapter gets neither, and `leftOut` names each search domain. So `intranet.corp.example` works and
+`intranet` alone does not. Windows could ask servers on the adapter for all other names. The search domain alone, without servers, was tried in both runs:
+
+- Windows did use it. It asked for the short name as `n8104275.corp.example`, at the VPN's server only, and had the answer after 1 ms.
+  But the lookup did not return to `curl` within 3 seconds. With the whole name, `curl` was connected 10 ms after the answer. Why is not known;
+  Windows also sent queries of the size of mDNS ones into the tunnel meanwhile.
+- **Names of others went to the VPN.** Windows adds the domain to every short name, also to `wpad`, by which it looks for a proxy: it asked for
+  `wpad.corp.example` right after each connect. A server that answers could name a proxy for web traffic that is not the VPN's.
+- **The VPN's names went elsewhere.** At the end of the session Windows asked the ordinary DNS server for `wpad.corp.example`, just
+  when the service removed first the rule and then the search domain.
+
+The other place is the list for all adapters (`SearchList` in the registry). OpenVPN's own service adds its domains there only if that list, or the
+one of group policy, is already in use. Otherwise it uses the adapter, and gives it the DNS servers too, also with `resolve-domains`. A list for all
+adapters would send the same names to the VPN. It also belongs to others: nothing keeps another program from changing it between reading and
+writing, so it could not be restored without the risk of losing such a change.
+
+### Nothing past a full tunnel
+
+When all traffic goes into the tunnel, `TunnelFilter` blocks two things on their way past it:
+
+- **DNS**: port 53 over UDP and TCP, except through the tunnel, to this computer itself, and to the VPN server if it uses that port. This is
+  what `block-outside-dns` does, but always, not only when a profile asks for it.
+- **IPv6**, which the service does not carry: all of it except to this computer, link-local addresses and multicast, without which Windows
+  cannot find its neighbours. It is also blocked when a server only wants all IPv6 in the tunnel (`redirect-gateway ipv6`, or routes that together cover `2000::/3`).
+  Many programs use one socket for both kinds of addresses, and Windows can show IPv4 to the IPv6 filters then, as `::ffff:a.b.c.d`. That is
+  let through, except for DNS.
+
+The filters are in a *dynamic session* of the Windows Filtering Platform, at the layer where Windows allows a program to connect. Windows
+removes them by itself when the service closes the session or ends in any way, so they cannot outlive it and need no journal. The other ways
+are worse: rules of Windows Firewall stay after a crash and can be switched off by a policy, turning off IPv6 or the DNS of other adapters
+changes settings that are not the service's, and a driver would be far more than this needs. The filters come before the routes and go last.
+
+This is about connections that this computer makes. One that comes in over IPv6 is still accepted and answered over IPv6: blocking those too
+could cut off an administrator who works on the computer that way.
+
+Three things follow. A DNS server that is not reached through the tunnel cannot be used, and if there is no other, the connect ends with
+`dns_not_reachable`. If the server names none at all, names do not resolve, and the reply says so. And `resolve-domains`
+has no effect in a full tunnel: every name goes to the VPN, because the other servers are blocked.
+
+DNS over HTTPS and names on the local network (mDNS, LLMNR) are not blocked, as with `block-outside-dns`. A program that chooses the
+address of another adapter by itself can still go past the tunnel with anything else over IPv4, as on the Mac.
 
 ### Sign-in
 
@@ -169,7 +281,9 @@ is added, traffic for that network still takes the default route, as it does wit
 |---|---|
 | Accepts only the signed app | Accepts any program of a user in the group. Windows does not protect a program from others of the same user, so a signature check would not add a real boundary. |
 | Runs its own signed copy of OpenVPN | Runs the installed one, after checking that only administrators can change its folder and file. Its signature is not checked. |
-| Runs OpenVPN as root; it sets addresses and routes | Runs it with few rights; the service sets the address |
+| Runs OpenVPN as root; it sets addresses and routes | Runs it with few rights; the service sets address, routes and DNS |
+| Full tunnel: OpenVPN also sets IPv6 routes, and nothing past the tunnel is blocked | IPv4 only; IPv6 and DNS past the tunnel are blocked |
+| A route that cannot be added is a warning | A route Windows refuses ends the connect; one that breaks a rule is left out |
 | Config and password in files only root can read | Both through pipes and a local connection, never on disk |
 | A code in the file is read again if the server asks again | The session ends instead |
 | Every run of OpenVPN ends after one server; the app starts another run | One run tries the servers of the profile in turn |
@@ -185,15 +299,20 @@ dotnet run --project Tests/windows/privileged-service -- policy-checks LIBRARY
 dotnet run --project Tests/windows/privileged-service -- sign-in-checks "$(command -v openvpn)" LIBRARY
 ```
 
-`policy-checks` has the hostile inputs. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
+`policy-checks` has the hostile inputs, the rules for routes, DNS and the filter, and the journal cut off at every byte. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
 each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, and one that is gone once
-it has the code. It needs OpenVPN 2.7. Neither end
+it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
-On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, three
+On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, eight
 servers, and standard users. It covers the above and what only Windows can show: who may use the pipe, planted folders and
 names, the account and rights of `openvpn.exe`, secrets on command lines and in files, another OpenVPN on the
-same adapter, and cleanup after `openvpn.exe` or the service was killed. After a failed step, `evidence.log` has the last lines of the
+same adapter, and cleanup after `openvpn.exe` or the service was killed. For routes and DNS it has a network behind the server, split DNS,
+a full tunnel and a hostile server. A decoy takes the place of the runner's DNS servers and writes down every question, so one that does not
+go through the tunnel is seen. After every kind of end it compares routes, DNS, the rules for names and the filters with those before.
+
+With a full tunnel the runner does not reach GitHub. So another process ends the tunnel after 60 seconds, whatever the script does,
+and most such steps should take far less. After a failed step, `evidence.log` has the last lines of the
 service's and OpenVPN's logs.
 
 ## Limits and open points
@@ -201,29 +320,50 @@ service's and OpenVPN's logs.
 - LOCAL SERVICE is one account for many services of Windows. `openvpn.exe` shares its profile folder and its part of the registry
   (`HKEY_USERS\S-1-5-19`) with them, and can read and change what they keep there. An account of its own, such as a virtual service
   account, would end that; nobody has tried whether the driver and the management connection work with one.
-- Not supported: IPv6, a password for the key, a dynamic challenge, a server with a topology other than `subnet`, and what the
+- Not supported: IPv6 in the tunnel, a password for the key, a dynamic challenge, a server with a topology other than `subnet`, and what the
   ovpn-dco driver cannot do (compression, `fragment`, HTTP and SOCKS proxies, ciphers other than AES-GCM and
   ChaCha20-Poly1305). OpenVPN has another driver for the last, which would need a second adapter.
 - A member of the group can keep others from connecting by holding the tunnel.
 - A user who signs out stays connected. An administrator can end the session by stopping the service.
 - Sign-ins that Windows treats as network logons (OpenSSH, remote PowerShell) are refused like remote clients.
+- With `resolve-domains`, short names do not work (see [Search domains](#search-domains)). Otherwise the adapter's search domains do nothing if the
+  computer has a list of its own for all adapters, and nobody has checked how fast a short name is.
+- Where every name goes to the VPN, the one for a proxy (`wpad`) does too, so the server can name a proxy for web traffic.
+- With `resolve-domains` in a full tunnel, every name goes to the VPN's server. If that server knows only its own domains, others do not resolve.
+- A DNS server of a split tunnel that no route covers is asked past the tunnel. The reply says so, and nothing is blocked.
 - Another VPN that takes all traffic with a plain default route is not recognised as a conflict. One that uses two
-  halves (`0.0.0.0/1`, `128.0.0.0/1`) is.
+  halves (`0.0.0.0/1`, `128.0.0.0/1`) or other wide routes is.
+- If the disk is full at the moment a route turns out to be somebody else's, the service remembers in memory that it must not remove it. If it
+  also crashes before its cleanup, it removes that route at its next start.
+- A log line of OpenVPN about a route it cannot read is recognised by its words alone.
 - Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
   address is only added after the service's own OpenVPN has opened the adapter. In the prototype's run the driver refused a
   second open in both orders, so the race ends in a failed connect.
 - An installer, updates, code signing, ARM64, sleep and network changes, and a second OpenVPN connected through another
   adapter at the same time are not tested.
 
-## Next: routes and DNS
+## The server's link in the proof
 
-OpenVPN already reports the server's routes and DNS servers to the service, next to the address (`>UPDOWN:ENV`), once their pull
-filters accept them. The next step is to
+In the first run with routes, the first request through a new tunnel got no answer in three steps. The packet log shows that the tunnel
+was up: the request came out of the server's tunnel adapter, and the answer went into it. But then nothing left the Linux machine, neither
+the tunnel's packets nor its own DNS questions, which have nothing to do with the tunnel. That began 10 to 30 ms after almost every
+handshake and mostly lasted 2.1 to 3.3 seconds, sometimes twice in a row. It is the same with `openvpn.exe` alone, without the service, and in
+the runs before the service set any route.
 
-1. check them like the address: no route that takes over another adapter's network or cuts off the VPN server,
-   and a decision on what a server may do with `redirect-gateway`;
-2. set them on the service's own adapter only, with the host route to the server that `redirect-gateway` needs, and DNS for
-   the domains the server names;
-3. extend the journal from one address to a list, written before each change, and undo it after a disconnect, a crash and a
-   restart of Windows, which keeps DNS settings but not these routes;
-4. replace the effect of `block-outside-dns` when all traffic goes through the tunnel.
+The cause is the link of the Linux machine. When the network of the host changes, Linux' driver for Hyper-V takes the link down for two seconds
+(`netvsc_drv.c`, `netvsc_link_change`). `links.log` of the second run shows it: 59 times down, each time for 2.0 seconds, and within a second
+of "connected" in 27 of 31 sessions, mostly 0 to 30 ms after it. Not one of the 1578 packets the machine sent left while the link was down. `curl` gave
+up after three seconds. So the proof asks two things one after the other. The first packet, sent once and right after "connected", has to
+arrive at the server; that needs no answer. Then it waits until the link of the Linux machine is steady, by that machine's own account, and
+asks for the page once. With that, no request to an address failed in the second run.
+
+## What the next run has to show
+
+| Question | Step |
+|---|---|
+| Does the VPN's server see no question at all when nothing asks for its names, not even for `wpad`, and does the reply name the search domain? The step fails if not | with split DNS, short names are not asked for at the VPN |
+| How long does a short name take in a full tunnel, and who is asked? This is only written down | full tunnel: everything goes through it |
+
+A real restart of Windows cannot be tried on the runner. The proof imitates one: it kills the service, keeps it from starting again, removes
+the routes, cuts off the journal's last line, and then starts the service. A power failure, a full disk and a DNS client that is
+switched off are only imitated in `policy-checks`.

@@ -7,7 +7,7 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// The adapter the installer creates for this service alone. OpenVPN is told to use exactly this one.
-internal sealed record TunnelAdapter(ulong Luid)
+internal sealed record TunnelAdapter(ulong Luid, Guid Id)
 {
     public const string Name = "PassTunnel";
     private const string Driver = "OpenVPN Data Channel Offload";
@@ -26,7 +26,7 @@ internal sealed record TunnelAdapter(ulong Luid)
             {
                 var guid = Guid.Parse(adapter.Id);
                 Win32.Check(Native.ConvertInterfaceGuidToLuid(ref guid, out var luid));
-                return new TunnelAdapter(luid);
+                return new TunnelAdapter(luid, guid);
             }
             if (attempt == 20) throw new RefusedException("adapter_in_use", Name);
             Thread.Sleep(250);
@@ -43,8 +43,8 @@ internal sealed record TunnelAdapter(ulong Luid)
 internal static class IpHelper
 {
     private const ushort Ipv4 = 2;
-    private const int Preferred = 4;
-    private const uint ErrorFileNotFound = 2, ErrorNotFound = 1168;
+    private const int Preferred = 4, ProtocolNetManagement = 3;
+    private const uint ErrorFileNotFound = 2, ErrorNotFound = 1168, ErrorObjectAlreadyExists = 5010;
 
     /// "Preferred" from the start: Windows (10 and later) then does duplicate address detection without taking
     /// the address out of use meanwhile. Otherwise traffic for the tunnel leaves through another adapter for
@@ -106,12 +106,21 @@ internal static class IpHelper
         static int Port(uint value) => (int)((value & 0xFF) << 8 | value >> 8 & 0xFF);
     }
 
+    /// For a setting that was taken away: with its adapter it is gone too, whatever error Windows has for that.
+    internal static void CheckUndone(uint error, Func<bool> doesAdapterExist)
+    {
+        if (error is not (0 or ErrorNotFound or ErrorFileNotFound) && doesAdapterExist()) Win32.Check(error);
+    }
+
+    internal static bool Exists(Guid adapter) => Native.ConvertInterfaceGuidToLuid(ref adapter, out _) == 0;
+    private static bool Exists(ulong luid) => Native.ConvertInterfaceLuidToGuid(ref luid, out _) == 0;
+
     /// Takes the address's routes with it. An address or adapter that is gone already is fine.
     public static void RemoveAddress(ulong luid, IPAddress address)
     {
         var row = new Native.UnicastAddressRow { Address = ToSockAddr(address), InterfaceLuid = luid };
         var error = Native.DeleteUnicastIpAddressEntry(ref row);
-        if (error is not (ErrorNotFound or ErrorFileNotFound)) Win32.Check(error);
+        CheckUndone(error, () => Exists(luid));
     }
 
     /// Whether the address can be used now, and Windows would send to the tunnel's network through it.
@@ -124,18 +133,18 @@ internal static class IpHelper
             && route.InterfaceLuid == luid && source.Address == row.Address.Address;
     }
 
-    public static List<IPNetwork> RoutesOfOtherAdapters(ulong luid)
+    /// The IPv4 routes of all adapters.
+    public static List<Route> Routes()
     {
         Win32.Check(Native.GetIpForwardTable2(Ipv4, out var table));
         try
         {
-            var routes = new List<IPNetwork>();
+            var routes = new List<Route>();
             var count = Marshal.ReadInt32(table);
             for (var i = 0; i < count; i++)
             {
                 var row = Marshal.PtrToStructure<Native.ForwardRow>(table + 8 + i * Marshal.SizeOf<Native.ForwardRow>());
-                if (row.InterfaceLuid != luid)
-                    routes.Add(new IPNetwork(new IPAddress(row.Prefix.Address), row.PrefixLength));
+                routes.Add(ToRoute(row));
             }
             return routes;
         }
@@ -144,6 +153,44 @@ internal static class IpHelper
             Native.FreeMibTable(table);
         }
     }
+
+    /// The route Windows would use for `address` now, or null.
+    public static Route? BestRoute(IPAddress address)
+    {
+        var destination = ToSockAddr(address);
+        return Native.GetBestRoute2(IntPtr.Zero, 0, IntPtr.Zero, ref destination, 0, out var route, out _) == 0 ? ToRoute(route) : null;
+    }
+
+    /// Not persistent: this function's routes are gone after a restart of Windows. False when the route exists.
+    public static bool AddRoute(Route route)
+    {
+        Native.InitializeIpForwardEntry(out var row);
+        row.InterfaceLuid = route.Adapter;
+        row.Prefix = ToSockAddr(route.Prefix.BaseAddress);
+        row.PrefixLength = (byte)route.Prefix.PrefixLength;
+        row.NextHop = ToSockAddr(route.NextHop);
+        row.Metric = 0; // Added to the adapter's own.
+        row.Protocol = ProtocolNetManagement;
+        var error = Native.CreateIpForwardEntry2(ref row);
+        if (error == ErrorObjectAlreadyExists) return false;
+        Win32.Check(error);
+        return true;
+    }
+
+    /// Windows finds the route by its adapter, prefix and next hop, so no other is removed.
+    public static void RemoveRoute(Route route)
+    {
+        var row = new Native.ForwardRow
+        {
+            InterfaceLuid = route.Adapter, Prefix = ToSockAddr(route.Prefix.BaseAddress), PrefixLength = (byte)route.Prefix.PrefixLength,
+            NextHop = ToSockAddr(route.NextHop)
+        };
+        var error = Native.DeleteIpForwardEntry2(ref row);
+        CheckUndone(error, () => Exists(route.Adapter));
+    }
+
+    private static Route ToRoute(Native.ForwardRow row) => new(
+        row.InterfaceLuid, new IPNetwork(new IPAddress(row.Prefix.Address), row.PrefixLength), new IPAddress(row.NextHop.Address));
 
     private static Native.SockAddrInet ToSockAddr(IPAddress address) =>
         new() { Family = Ipv4, Address = BitConverter.ToUInt32(address.GetAddressBytes()) };

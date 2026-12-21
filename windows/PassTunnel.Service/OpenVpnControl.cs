@@ -18,15 +18,26 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     private const int RequiredVersion = 6;
 
     /// What the service wants of the environment OpenVPN would give an `up` script. Of the rest nothing is kept.
-    private static readonly string[] Wanted = ["ifconfig_local", "ifconfig_netmask", "tun_mtu"];
+    private static readonly string[] Wanted =
+    [
+        "ifconfig_local", "ifconfig_netmask", "tun_mtu", "trusted_ip", "trusted_ip6", "trusted_port",
+        "route_vpn_gateway", "route_net_gateway", "route_redirect_gateway_ipv4", "route_redirect_gateway_ipv6"
+    ];
+
+    /// An address, a prefix or a number. Longer values are none of them.
+    private const int MaxValue = 64;
 
     private Dictionary<string, string>? environment;
+    private bool hasTooManyRoutes;
     private bool isGreeted, isSetUp, isAskedForSecret, hasSessionToken;
     private volatile bool reachedServer, isEnding;
     private string? restartReason;
 
     public TunnelAddress? Address { get; private set; }
     public int? Mtu { get; private set; }
+
+    /// Comes with the address. DNS does not (`PushedOptions`).
+    public ReportedRoutes? Routes { get; private set; }
     public bool IsCompleted { get; private set; }
 
     /// Why OpenVPN says it is ending.
@@ -41,6 +52,10 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
 
     [GeneratedRegex(@"\A>INFO:OpenVPN Management Interface Version (\d{1,4}) ")]
     private static partial Regex GreetingPattern();
+
+    /// `route_metric_N` is not used: no two routes of the tunnel are the same, and none is the same as another adapter's.
+    [GeneratedRegex(@"\Aroute_(?:(?:network|netmask|gateway)|ipv6_network)_([1-9]\d{0,6})\z")]
+    private static partial Regex RoutePattern();
 
     [GeneratedRegex(@"\A>PASSWORD:Need '([^']*)' ")]
     private static partial Regex NeedPattern();
@@ -151,17 +166,45 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     /// OpenVPN tells what it would tell an `up` script, one variable per line.
     private void UpDown(string text)
     {
-        if (text == "UP") environment = [];
+        if (text == "UP")
+        {
+            environment = [];
+            hasTooManyRoutes = false;
+        }
         else if (environment != null && text == "ENV,END")
         {
             Address = AddressPolicy.Parse(
                 environment.GetValueOrDefault("ifconfig_local"), environment.GetValueOrDefault("ifconfig_netmask"));
             Mtu = AddressPolicy.ParseMtu(environment.GetValueOrDefault("tun_mtu"));
+            Routes = ReadRoutes(environment);
             environment = null;
         }
         else if (environment != null && text.StartsWith("ENV,") && text.IndexOf('=') is > 4 and var equals
-            && Wanted.Contains(text[4..equals]))
-            environment[text[4..equals]] = text[(equals + 1)..];
+            && text.Length - equals - 1 <= MaxValue)
+        {
+            var name = text[4..equals];
+            var number = RoutePattern().Match(name);
+            if (number.Success && int.Parse(number.Groups[1].Value) > RoutePolicy.MaxRoutes) hasTooManyRoutes = true;
+            else if (number.Success || Wanted.Contains(name)) environment[name] = text[(equals + 1)..];
+        }
+    }
+
+    private ReportedRoutes ReadRoutes(Dictionary<string, string> environment)
+    {
+        if (hasTooManyRoutes) throw new RefusedException("route_not_allowed", $"more than {RoutePolicy.MaxRoutes} routes");
+        string? Value(string name) => environment.GetValueOrDefault(name);
+        IEnumerable<string> Numbers(string kind) => Enumerable.Range(1, RoutePolicy.MaxRoutes).Select(i => $"{kind}_{i}").Where(environment.ContainsKey);
+
+        IPEndPoint? server = null;
+        if ((Ipv4.Parse(Value("trusted_ip")) ?? (IPAddress.TryParse(Value("trusted_ip6"), out var ipv6) ? ipv6 : null)) is { } address
+            && ushort.TryParse(Value("trusted_port"), out var port))
+            server = new IPEndPoint(address, port);
+        return new ReportedRoutes(
+            server, Ipv4.Parse(Value("route_vpn_gateway")), Ipv4.Parse(Value("route_net_gateway")),
+            // 2 is `block-local`.
+            int.TryParse(Value("route_redirect_gateway_ipv4"), out var redirect) ? redirect : 0, Value("route_redirect_gateway_ipv6") != null,
+            [.. Numbers("route_network").Select(name => (Value(name), Value(name.Replace("network", "netmask")), Value(name.Replace("network", "gateway"))))],
+            [.. Numbers("route_ipv6_network").Select(name => environment[name])]);
     }
 
     private void State(string[] fields)

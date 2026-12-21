@@ -80,8 +80,84 @@ EOF2
 sed -e 's/^port .*/port 11942/' -e 's/^dev .*/dev tun2/' -e 's/^server .*/server 10.80.0.0 255.255.255.0/' \
     -e "s#^log .*#log $root/token-server.log#" sign-in-server.conf > token-server.conf
 echo 'auth-gen-token 3600 120' >> token-server.conf
+# Servers that push routes and DNS. Each answers names on its own tunnel address, and has a page at an address behind it.
+# 10.99.0.1 stands for a network behind the server, 198.51.100.7 (a documentation address) for the internet, and 10.90.0.1 for a VPN
+# server that Windows reaches through a gateway. Nothing is forwarded.
+own=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+echo "$own" > own-address
+ip address add 10.99.0.1/32 dev lo
+ip address add 198.51.100.7/32 dev lo
+ip address add 10.90.0.1/32 dev lo
+# For the check that IPv6 does not go around the tunnel.
+ip -6 address add fd77:77::1/64 dev eth0 nodad || echo 'no IPv6 on eth0' >&2
+# The network this machine shares with Windows, as OpenVPN wants it.
+shared=$(python3 - "$(ip -4 -o address show dev eth0 | awk '{print $4; exit}')" <<'PY'
+import ipaddress, sys
+network = ipaddress.ip_interface(sys.argv[1]).network
+print(network.network_address, network.netmask)
+PY
+)
+pushing_server() { # name port device network, and the options to push on standard input
+    sed -e "s/^port .*/port $2/" -e "s/^dev .*/dev $3/" -e "s/^server .*/server $4 255.255.255.0/" \
+        -e '/^status/d' -e "s#^log .*#log $root/$1-server.log#" server.conf > "$1-server.conf"
+    sed 's/.*/push "&"/' >> "$1-server.conf"
+}
+pushing_server split 11943 tun3 10.81.0.0 <<'EOF2'
+route 10.99.0.0 255.255.255.0
+dns server 1 address 10.81.0.1
+dns server 1 resolve-domains corp.example
+dns search-domains corp.example
+EOF2
+pushing_server full 11944 tun4 10.82.0.0 <<'EOF2'
+redirect-gateway def1
+dhcp-option DNS 10.82.0.1
+dhcp-option DOMAIN corp.example
+EOF2
+pushing_server hostile 11945 tun5 10.83.0.0 <<EOF2
+route $shared
+route $own 255.255.255.255
+route 127.0.0.0 255.0.0.0
+route 224.0.0.0 240.0.0.0
+route 10.98.0.0 255.255.0.0 10.66.0.1
+route 10.99.0.0 255.255.255.0
+route-ipv6 2001:db8:5::/48
+ifconfig-ipv6 fd00::2/64 fd00::1
+dhcp-option DNS 10.83.0.1
+dhcp-option DNS6 fd00::1
+block-outside-dns
+register-dns
+ip-win32 netsh
+script-security 2
+up calc.exe
+setenv PATH x
+verb 11
+EOF2
+pushing_server loopback-dns 11946 tun6 10.84.0.0 <<'EOF2'
+route 10.99.0.0 255.255.255.0
+dhcp-option DNS 127.0.0.1
+EOF2
+pushing_server narrow 11947 tun7 10.85.0.0 <<'EOF2'
+route 10.90.0.0 255.255.255.0
+EOF2
+echo 'local 10.90.0.1' >> narrow-server.conf
+touch dns-queries first-packets links
+# When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
+# down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`; `links` shows it). What comes in still arrives, but
+# no answer leaves, through the tunnel or not. So a check that needs an answer waits until eth0 has been up without a change for longer than that.
+cat > steady_link.py <<'PY'
+import pathlib, sys, time
+links = pathlib.Path('/tmp/passtunnel-openvpn-proof/links')
+start = time.time()
+while time.time() - start < 30:
+    changed, carrier = links.read_text().splitlines()[-1].split()[:2]
+    if carrier == '1' and time.time() - float(changed) > 2.5:
+        print(f'{time.time() - start:.1f}')
+        sys.exit()
+    time.sleep(0.05)
+sys.exit('eth0 does not stay up')
+PY
 cat > proof_server.py <<'PY'
-import os, pathlib, socket, threading
+import os, pathlib, socket, threading, time
 root = pathlib.Path('/tmp/passtunnel-openvpn-proof')
 token = (root / 'token').read_text().strip()
 
@@ -108,16 +184,110 @@ def serve(device, own_address):
             body = f'token={token};source={address[0]}\n'.encode()
             connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
 
+def note_first_packets(device, own_address):
+    """Writes down each datagram. Nothing is answered: what counts is that it arrives."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device)
+        listener.bind((own_address, 18080))
+        ready.release()
+        while True:
+            text, address = listener.recvfrom(100)
+            with (root / 'first-packets').open('a') as log:
+                print(address[0], text.decode('ascii', 'replace'), file=log)
+
+def watch_link():
+    device = pathlib.Path('/sys/class/net/eth0')
+    before = None
+    while True:
+        now = (device / 'carrier').read_text().strip(), (device / 'carrier_changes').read_text().strip()
+        if now != before:
+            with (root / 'links').open('a') as log:
+                print(f'{time.time():.3f}', *now, time.strftime('%H:%M:%S'), file=log)
+            if before is None:
+                ready.release()
+            before = now
+        time.sleep(0.02)
+
+def serve_plain(family, address, port):
+    """A page that is reached without a tunnel."""
+    with socket.socket(family) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((address, port))
+        listener.listen(4)
+        ready.release()
+        while True:
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(5)
+                try:
+                    connection.recv(4096)
+                    connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplain')
+                except OSError:
+                    pass
+
+def resolve(place, device, own_address, inside, outside):
+    """Writes down every question, and answers names of the proof with `inside` or `outside`. Others fail at once, or go on to the
+    server in the file `upstream`: while the decoy is Windows' only DNS server, the runner needs its own names."""
+    def ask_upstream(query, client):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
+                upstream.settimeout(3)
+                upstream.sendto(query, ((root / 'upstream').read_text().strip(), 53))
+                server.sendto(upstream.recv(4096), client)
+        except OSError:
+            pass
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device)
+    server.bind((own_address, 53))
+    ready.release()
+    while True:
+        query, client = server.recvfrom(4096)
+        try:
+            labels, at = [], 12
+            while query[at]:
+                labels.append(query[at + 1:at + 1 + query[at]].decode('ascii', 'replace').lower())
+                at += 1 + query[at]
+            at += 5
+            kind = int.from_bytes(query[at - 4:at - 2], 'big')
+        except IndexError:
+            continue
+        name = '.'.join(labels)
+        with (root / 'dns-queries').open('a') as log:
+            print(place, name, kind, file=log)
+        address = inside if name.endswith('corp.example') else outside if name.endswith('proof.example') else None
+        if place == 'decoy' and not address and (root / 'upstream').exists():
+            threading.Thread(target=ask_upstream, args=(query, client)).start()
+            continue
+        answers = 1 if address and kind == 1 else 0
+        reply = query[:2] + (b'\x81\x80' if address else b'\x81\x82') + b'\0\1' + answers.to_bytes(2, 'big') + b'\0\0\0\0' + query[12:at]
+        if answers:
+            reply += b'\xc0\x0c\0\1\0\1' + (300).to_bytes(4, 'big') + b'\0\4' + socket.inet_aton(address)
+        try:
+            server.sendto(reply, client)
+        except OSError:
+            pass  # The tunnel is gone.
+
+own = (root / 'own-address').read_text().strip()
 ready = threading.Semaphore(0)
-threads = [threading.Thread(target=serve, args=where)
-           for where in ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'))]
+pages = ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'),
+         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'))
+threads = [threading.Thread(target=target, args=where) for target in (serve, note_first_packets) for where in pages]
+threads.append(threading.Thread(target=watch_link))
+threads += [threading.Thread(target=resolve, args=where)
+            for where in (('split', b'tun3\0', '10.81.0.1', '10.99.0.1', '192.0.2.98'), ('full', b'tun4\0', '10.82.0.1', '198.51.100.7', '198.51.100.7'),
+                          ('hostile', b'tun5\0', '10.83.0.1', '10.99.0.1', '192.0.2.98'),
+                          # In the place of a DNS server that Windows had before.
+                          ('decoy', b'eth0\0', own, '192.0.2.99', '192.0.2.99'))]
+threads += [threading.Thread(target=serve_plain, args=where)
+            for where in ((socket.AF_INET, '10.90.0.1', 18081), (socket.AF_INET6, '::', 18082))]
 for thread in threads:
     thread.start()
 for thread in threads:
     ready.acquire()
 (root / 'ready').touch()
 PY
-tcpdump -i any -nn -tttt -l 'udp portrange 11940-11942 or tcp port 18080' > "$root/packets.log" 2>&1 &
+tcpdump -i any -nn -tttt -l 'udp portrange 11940-11947 or port 53 or portrange 18080-18082 or arp' > "$root/packets.log" 2>&1 &
 capture=$!
 trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &
@@ -126,11 +296,16 @@ openvpn --config sign-in-server.conf &
 sign_in_server=$!
 openvpn --config token-server.conf &
 token_server=$!
+servers=("$server" "$sign_in_server" "$token_server")
+logs=(openvpn.log sign-in-server.log token-server.log)
+for name in split full hostile loopback-dns narrow; do
+    openvpn --config "$name-server.conf" &
+    servers+=("$!")
+    logs+=("$name-server.log")
+done
 for ((i=0; i<30; i++)); do
-    kill -0 "$server" "$sign_in_server" "$token_server" || exit 1
-    if grep -q 'Initialization Sequence Completed' openvpn.log 2>/dev/null \
-        && grep -q 'Initialization Sequence Completed' sign-in-server.log 2>/dev/null \
-        && grep -q 'Initialization Sequence Completed' token-server.log 2>/dev/null; then
+    for pid in "${servers[@]}"; do kill -0 "$pid" || exit 1; done
+    if [ "$(cat "${logs[@]}" 2>/dev/null | grep -c 'Initialization Sequence Completed')" = "${#logs[@]}" ]; then
         python3 proof_server.py &
         # Keep WSL alive. Any child exiting invalidates the proof.
         wait -n

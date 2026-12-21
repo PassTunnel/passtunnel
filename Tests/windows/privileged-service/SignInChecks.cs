@@ -50,16 +50,45 @@ internal static class SignInChecks
             Expect("the first server takes the code and is gone", Connect(Password + Code, servers: 2, behavior: "dies"), "server_lost", attempts: 1);
             Expect("the first server takes the password and is gone",
                 Connect(Password, oneTime: false, servers: 2, behavior: "dies"), "connected", attempts: 2);
+            // What the server pushes, as a real OpenVPN reports it. The routes come with the address, DNS only in the log.
+            const string dns = "dhcp-option DNS 10.78.0.1 | dns server 1 address 10.78.0.1 | dns server 1 resolve-domains corp.example";
+            const string route = "10.99.0.0 255.255.0.0 10.78.0.1";
+            Reported("routes and DNS", Connect(Password + Code), $"0; {route}; {dns}");
+            Reported("a profile with verb 0 and mute", Connect(Password + Code, profileOptions: "verb 0\nmute 1\nsuppress-timestamps\nmachine-readable-output"), $"0; {route}; {dns}");
+            Reported("the profile's own route and redirect-gateway",
+                Connect(Password + Code, profileOptions: "route 10.98.0.0 255.255.0.0 net_gateway\nredirect-gateway def1"), $"1; 10.98.0.0 255.255.0.0 net, {route}; {dns}");
+            Reported("a pushed redirect-gateway", Connect(Password + Code, "push \"redirect-gateway def1 bypass-dhcp\""), $"1; {route}; {dns}");
+            Reported("a pushed redirect-gateway with block-local", Connect(Password + Code, "push \"redirect-gateway block-local\""), "block-local");
+            Reported("pushed IPv6", Connect(Password + Code, "push \"route-ipv6 2000::/3\""), $"0; {route}; {dns} | route-ipv6 2000::/3");
+            Reported("route-nopull", Connect(Password + Code, profileOptions: "route-nopull"), $"0; ; {dns}");
+            Reported("a pull filter of the profile", Connect(Password + Code, profileOptions: "pull-filter ignore \"route 10.99\""), $"0; ; {dns}");
+            Reported("a pull filter that wants more than the service takes", Connect(Password + Code, "push \"route-metric 5\"", profileOptions: "pull-filter accept \"\""), $"0; {route}; {dns}");
+            Reported("the second server's DNS alone", Connect(Password, oneTime: false, servers: 2, behavior: "dies"), $"0; {route}; {dns}");
+            Reported("a route that OpenVPN cannot read", Connect(Password + Code, "push \"route 10.97.0.0 255.255.0.0 remote_host_x\"", profileOptions: "route no-such-name.invalid"), "unreadable");
+            Reported("many routes", Connect(Password + Code, string.Join('\n', Enumerable.Range(0, 300).Select(i => $"push \"route 10.{i / 256}.{i % 256}.0 255.255.255.0\""))), "301 routes");
         }
         finally { Directory.Delete(folder, recursive: true); }
         Console.WriteLine(failures == 0 ? "every sign-in check passed" : $"{failures} sign-in checks failed");
         return failures == 0 ? 0 : 1;
     }
 
+    private static void Reported(string name, Result result, string expected)
+    {
+        var routes = result.Routes;
+        var shown = routes == null || result.Pushed.HaveRoutesFailed ? "unreadable" : routes.RedirectIpv4 == 2 ? "block-local"
+            : routes.Routes.Length > 10 ? $"{routes.Routes.Length} routes"
+            : $"{routes.RedirectIpv4}; {string.Join(", ", routes.Routes.Select(route => $"{route.Network} {route.Netmask} {(route.Gateway == $"{routes.NetGateway}" ? "net" : route.Gateway)}"))}; {string.Join(" | ", result.Pushed.Take(true))}";
+        // The way to the server depends on where OpenVPN is connected to.
+        var isComplete = result is { Code: "connected", Pushed.IsCompleted: true } && routes?.Server?.Address.Equals(IPAddress.Loopback) == true;
+        if (shown != expected || !isComplete) failures++;
+        Console.WriteLine($"{(shown == expected && isComplete ? "ok" : "FAILED")} {name}: {shown}{(isComplete ? "" : $" ({result.Code})")}");
+        if (shown != expected || !isComplete) Console.WriteLine(result.Traces);
+    }
+
     /// When the user gives up.
     private enum Stop { Never, AfterASecond, OnceSignedIn }
 
-    private sealed record Result(string Code, bool Sent, string[] Attempts, string Secret, int? Mtu, string Traces);
+    private sealed record Result(string Code, bool Sent, string[] Attempts, string Secret, int? Mtu, string Traces, ReportedRoutes? Routes, PushedOptions Pushed);
 
     private static void Expect(string name, Result result, string code, int attempts, int mtu = 1500)
     {
@@ -117,7 +146,8 @@ internal static class SignInChecks
             using var client = Start(arguments);
             var logPath = $"{folder}/client.log";
             var log = new OpenVpnLog(logPath);
-            var output = new LineReader(client.StandardOutput.BaseStream, log.Write);
+            var pushed = new PushedOptions();
+            var output = new LineReader(client.StandardOutput.BaseStream, line => { pushed.Observe(line); log.Write(line); });
             using (var input = client.StandardInput.BaseStream) input.Write(config.Text);
             var (code, mtu, control) = Follow(listener, credentials, client, seconds, stop);
             client.WaitForExit(5000);
@@ -125,7 +155,7 @@ internal static class SignInChecks
             output.Finish();
             log.Close();
             return new Result(code, control?.MayHaveSentSignIn ?? false, File.ReadAllLines($"{folder}/attempts"), secret, mtu,
-                File.ReadAllText(logPath) + string.Join(' ', arguments));
+                File.ReadAllText(logPath) + string.Join(' ', arguments), control?.Routes, pushed);
         }
         finally
         {
@@ -186,7 +216,10 @@ internal static class SignInChecks
             ifconfig-pool 10.78.0.2 10.78.0.100 255.255.255.0
             push "topology subnet"
             push "route 10.99.0.0 255.255.0.0"
+            push "route-gateway 10.78.0.1"
             push "dhcp-option DNS 10.78.0.1"
+            push "dns server 1 address 10.78.0.1"
+            push "dns server 1 resolve-domains corp.example"
             local 127.0.0.1
             port {port}
             proto udp4

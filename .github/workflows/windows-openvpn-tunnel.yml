@@ -2,7 +2,8 @@
 #
 # 1. The official signed OpenVPN Community client makes a real tunnel, reconnects, and stops cleanly or not.
 # 2. The privileged service (docs/WINDOWS_PRIVILEGED_SERVICE.md) connects and signs in for a standard user, refuses
-#    hostile users and profiles, runs OpenVPN with few rights, and cleans up after crashes.
+#    hostile users and profiles, runs OpenVPN with few rights, sets the routes and DNS a server pushes, and cleans up after
+#    crashes. For a few steps all of the runner's traffic goes into the tunnel, for a minute at most.
 #
 # The server runs in the runner's isolated WSL2 Linux VM. Its proof service listens only on the tunnel
 # address, so a successful response cannot be a Windows-host or ordinary WSL-address short circuit.
@@ -38,7 +39,7 @@ jobs:
   tunnel:
     name: OpenVPN tunnel and privileged service
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - name: Check out the repository
         timeout-minutes: 3
@@ -65,7 +66,7 @@ jobs:
           "SERVICE_CORE=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
 
       - name: Run the isolated-server tunnel proof and the privileged service
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE
 
       - name: Remove private key material from logs
@@ -79,6 +80,7 @@ jobs:
             'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
             'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
             'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
+            'split-server.log', 'full-server.log', 'hostile-server.log', 'loopback-dns-server.log', 'narrow-server.log', 'dns-queries.log', 'first-packets.log', 'links.log',
             'sign-in-server.log', 'token-server.log', 'sign-ins.log', 'service.log', 'service-openvpn.log', 'service-unrelated.log', 'service-other.log',
             'openvpn-version.txt', 'install.json'
           )
