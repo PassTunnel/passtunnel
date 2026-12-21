@@ -919,23 +919,42 @@ try {
         $answer = @(Resolve-DnsName -Name $known -Type A -DnsOnly | Where-Object Type -eq 'A').IPAddress -join ','
         if ($answer -ne '192.0.2.99') { throw "$known is still $answer." }
     }
-    # The server pushes a search domain. With it on the adapter, Windows asked that server for "wpad" and short names, and for the VPN's names
-    # elsewhere after the end (WINDOWS_PRIVILEGED_SERVICE.md). Nothing here asks for one of the VPN's names, so its server must see no question.
+    # The server pushes a search domain. With it on the adapter, Windows asked that server for "wpad" and short names (WINDOWS_PRIVILEGED_SERVICE.md).
+    # Windows asks for a short name with the suffix of an adapter only through that adapter. The runner's own suffix is on one from which the
+    # decoy is not reached. So the one from which it is gets a suffix here, as in an office, and the same is asked without the tunnel first.
     Step 'with split DNS, short names are not asked for at the VPN' {
-        $before = @(Get-DnsQueries).Count
-        $said = Connect-Alice $splitProfile $splitDetail
-        $said
-        if ($said -notcontains 'left out: search domain corp.example (only some names go to the VPN)') { throw 'The reply does not say that the search domain was left out.' }
-        Assert-Traffic $alice '10.81.0' '10.99.0.1'
-        $name = New-Label
-        Find-ShortName $name
-        $seen = @(Get-DnsQueries | Select-Object -Skip $before)
-        # Without this, no question at the VPN would say nothing.
-        if (!@($seen -like "decoy $name*").Count) { throw 'Windows asked nobody for the short name.' }
-        $wrong = @($seen | Where-Object { $_.StartsWith('split ') -or $_ -like "*$name.corp.example *" })
-        if ($wrong.Count) { throw "Asked because of the search domain: $($wrong -join ', ')." }
-        $null = Invoke-Client $alice @('disconnect')
-        Assert-AllUndone
+        $clean = $baseline
+        try {
+            Set-DnsClient -InterfaceIndex $wslIndex -ConnectionSpecificSuffix 'office.example'
+            $baseline = Get-ComparableState
+            $name = New-Label
+            $alone = Find-ShortName $name
+            "without the tunnel: $alone"
+            if (@(Get-DnsQueries) -cnotcontains "decoy $name.office.example 1") { throw "Without a tunnel the decoy does not see a short name, so the rest would prove nothing. $alone" }
+
+            $before = @(Get-DnsQueries).Count
+            $said = Connect-Alice $splitProfile $splitDetail
+            $said
+            if ($said -cnotcontains 'left out: search domain corp.example (only some names go to the VPN)') { throw 'The reply does not say that the search domain was left out.' }
+            Assert-Traffic $alice '10.81.0' '10.99.0.1'
+            $name = New-Label
+            $with = Find-ShortName $name
+            $with
+            # Shows that the VPN's server would have written down a question.
+            $known = "$(New-Label).corp.example"
+            Assert-Name $known '10.99.0.1' 'split'
+            $seen = @(Get-DnsQueries | Select-Object -Skip $before)
+            $wrong = @($seen | Where-Object { ($_.StartsWith('split ') -and $_ -notlike "split $known *") -or $_ -like "* $name.corp.example *" })
+            if ($wrong.Count) { throw "Asked because of the search domain: $($wrong -join ', ')." }
+            if ($seen -cnotcontains "decoy $name.office.example 1") { throw "With the tunnel the short name does not go where it went without. $with" }
+            "the proxy was looked for at: $(@($seen | Where-Object { $_ -like '* wpad.*' } | Sort-Object -Unique) -join ', ')"
+            $null = Invoke-Client $alice @('disconnect')
+            Assert-AllUndone
+        } finally {
+            $baseline = $clean
+            Set-DnsClient -InterfaceIndex $wslIndex -ResetConnectionSpecificSuffix
+        }
+        Wait-Clean
     }
     Step 'a pushed network around the VPN server does not cut it off' {
         Connect-Alice (Join-Path $profileDir 'narrow.ovpn') '10.85.0.2/24, *; 1 routes; DNS as before'

@@ -19,10 +19,10 @@ and its ovpn-dco driver. In the second run about every second connect ended with
 the hang did not come back. Not tried on Windows: a secret longer than about 150 bytes (only the check that imitates
 OpenVPN on Windows covers it), a session of an hour, ARM64, and a computer other than the runner.
 
-**Pushed routes and DNS** ran on Windows twice, on 2026-12-21. In the second run (50906162807) 50 steps passed, among them a split tunnel with
+**Pushed routes and DNS** ran on Windows three times, on 2026-12-21. In the third run (50910645131) 50 steps passed, among them a split tunnel with
 its names, a full tunnel with the filters, a hostile server, rules of other programs and of group policy, another VPN with all traffic, a
-deleted adapter, every kind of cleanup and the imitated restart. One failed: a short name with the server's
-[search domain](#search-domains). What was changed after that run has **not run on Windows yet**;
+deleted adapter, every kind of cleanup and the imitated restart. One failed, on a mistake in the proof: it could not see where Windows asks
+for a [short name](#search-domains). The VPN's server saw no question for one. The changed step has **not run on Windows yet**;
 [What the next run has to show](#what-the-next-run-has-to-show) lists it.
 
 ## Design
@@ -139,16 +139,18 @@ its rules, below a key with a new name each time. The key `DnsPolicyConfig` that
 - A full tunnel that would get no name at all ends with `dns_conflict` instead, because the filter blocks the other servers.
 
 If every name goes to the VPN, the adapter gets the servers and search domains as well. They are set after the rule and removed before it, so
-that Windows does not ask other servers for names it has made with the VPN's search domain.
+that Windows does not ask other servers for names it makes with the VPN's search domain. One question still gets out: six times in the third run,
+mostly within seconds of the end of a full tunnel, Windows asked the ordinary server for the domain controller of that domain
+(`_ldap._tcp.dc._msdcs.corp.example`).
 
 #### Search domains
 
 With `resolve-domains` (outside a full tunnel) the adapter gets neither, and `leftOut` names each search domain. So `intranet.corp.example` works and
-`intranet` alone does not. Windows could ask servers on the adapter for all other names. The search domain alone, without servers, was tried in both runs:
+`intranet` alone does not. Windows could ask servers on the adapter for all other names. The search domain alone, without servers, was tried in the first two runs:
 
 - Windows did use it. It asked for the short name as `n8104275.corp.example`, at the VPN's server only, and had the answer after 1 ms.
-  But the lookup did not return to `curl` within 3 seconds. With the whole name, `curl` was connected 10 ms after the answer. Why is not known;
-  Windows also sent queries of the size of mDNS ones into the tunnel meanwhile.
+  But the lookup did not return to `curl` within 3 seconds, although with the whole name `curl` was connected 10 ms after the answer. That was
+  probably the proof's own doing: Windows also asks with the runner's suffix, and [nobody answers that there](#short-names-in-the-proof).
 - **Names of others went to the VPN.** Windows adds the domain to every short name, also to `wpad`, by which it looks for a proxy: it asked for
   `wpad.corp.example` right after each connect. A server that answers could name a proxy for web traffic that is not the VPN's.
 - **The VPN's names went elsewhere.** At the end of the session Windows asked the ordinary DNS server for `wpad.corp.example`, just
@@ -327,7 +329,8 @@ service's and OpenVPN's logs.
 - A user who signs out stays connected. An administrator can end the session by stopping the service.
 - Sign-ins that Windows treats as network logons (OpenSSH, remote PowerShell) are refused like remote clients.
 - With `resolve-domains`, short names do not work (see [Search domains](#search-domains)). Otherwise the adapter's search domains do nothing if the
-  computer has a list of its own for all adapters, and nobody has checked how fast a short name is.
+  computer has a list of its own for all adapters. In a full tunnel Windows asked for a short name with the suffix of another adapter only, not
+  with the VPN's search domain. The server had answered the first question with an error. Whether Windows goes on after "no such name" is not known.
 - Where every name goes to the VPN, the one for a proxy (`wpad`) does too, so the server can name a proxy for web traffic.
 - With `resolve-domains` in a full tunnel, every name goes to the VPN's server. If that server knows only its own domains, others do not resolve.
 - A DNS server of a split tunnel that no route covers is asked past the tunnel. The reply says so, and nothing is blocked.
@@ -357,12 +360,22 @@ up after three seconds. So the proof asks two things one after the other. The fi
 arrive at the server; that needs no answer. Then it waits until the link of the Linux machine is steady, by that machine's own account, and
 asks for the page once. With that, no request to an address failed in the second run.
 
+## Short names in the proof
+
+Windows asks for a short name with the suffix of an adapter only through that adapter. This is inferred from the packets of the third run, not
+documented. The runner's suffix is on its uplink. The decoy is entered as DNS server there, too, but it is in WSL, and the uplink has no way to
+it: all 984 questions the decoy got in two runs came from the WSL adapter, and none was for a short name with that suffix. The lookup
+ended after 10 seconds. In a full tunnel the rule for all names sends the same question to the VPN's server, which answered at once with an error.
+
+So for this one step the WSL adapter gets a suffix of its own, `office.example`, as in an office. The step asks for a short name without
+the tunnel, where the decoy has to see it, and then for another one with the tunnel. The decoy has to see that as well, and the VPN's server
+nothing but the one whole name the step asks for on purpose, which shows that it would have written down more. What goes through the uplink is still not seen.
+
 ## What the next run has to show
 
 | Question | Step |
 |---|---|
-| Does the VPN's server see no question at all when nothing asks for its names, not even for `wpad`, and does the reply name the search domain? The step fails if not | with split DNS, short names are not asked for at the VPN |
-| How long does a short name take in a full tunnel, and who is asked? This is only written down | full tunnel: everything goes through it |
+| Does a short name go to the ordinary DNS server with a split tunnel as without one, and never to the VPN's? The step fails if not. Where Windows looks for a proxy (`wpad`) is only written down | with split DNS, short names are not asked for at the VPN |
 
 A real restart of Windows cannot be tried on the runner. The proof imitates one: it kills the service, keeps it from starting again, removes
 the routes, cuts off the journal's last line, and then starts the service. A power failure, a full disk and a DNS client that is
