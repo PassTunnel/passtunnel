@@ -1,0 +1,70 @@
+# Proves the official signed OpenVPN Community client can make a real tunnel on Windows Server 2025.
+# The server runs in the runner's isolated WSL2 Linux VM. Its proof service listens only on the tunnel
+# address, so a successful response cannot be a Windows-host or ordinary WSL-address short circuit.
+name: Windows OpenVPN tunnel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/384-windows-tunnel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-openvpn-tunnel-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  tunnel:
+    name: OpenVPN Community tunnel proof
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - name: Check out the repository
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install and verify OpenVPN 2.7.10-I001 amd64
+        timeout-minutes: 10
+        run: ./Tests/windows/install-openvpn.ps1
+
+      - name: Run the isolated-server tunnel proof
+        timeout-minutes: 20
+        run: ./Tests/windows/run-openvpn-proof.ps1
+
+      - name: Remove private key material from logs
+        if: always()
+        timeout-minutes: 2
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'passtunnel-openvpn-proof'
+          $out = Join-Path $root 'sanitized'
+          $null = New-Item -ItemType Directory -Force -Path $out
+          $files = @(
+            'server.log', 'server.log.err', 'session.log', 'client-graceful.log',
+            'client-kill.log', 'evidence.log', 'openvpn-version.txt', 'install.json'
+          )
+          foreach ($file in $files) {
+            $path = Join-Path $root $file
+            if (Test-Path -LiteralPath $path) {
+              $text = [IO.File]::ReadAllText($path)
+              $clean = $text -replace '(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\z)', '[private key removed]'
+              [IO.File]::WriteAllText((Join-Path $out $file), $clean)
+            }
+          }
+
+      - name: Upload OpenVPN evidence and logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-openvpn-tunnel-proof
+          path: ${{ runner.temp }}/passtunnel-openvpn-proof/sanitized/
+          if-no-files-found: warn
+          retention-days: 14
