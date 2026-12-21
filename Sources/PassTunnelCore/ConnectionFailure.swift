@@ -98,8 +98,8 @@ public struct ConnectionFailure: Codable, Equatable, Sendable {
         guard kind == .unreachable || kind == .failed || (kind == .hostNotFound && lastKnownAddress != nil) else { return false }
         return reason.map(PTError.isLocalConnectError) ?? false
     }
-    /// The credentials reached the server: the TLS session with it came up (OpenVPN "Control Channel",
-    /// openfortivpn "Connected to gateway"), or it answered the sign-in.
+    /// The credentials reached the server, or may have (`VPNLog.credentialsSent`): it answered OpenVPN and its
+    /// certificate was not refused, openfortivpn was "Connected to gateway", or it answered the sign-in.
     public var credentialsSent: Bool
     /// A one-time code went to the server with them (so its period is used up).
     public var codeSent: Bool

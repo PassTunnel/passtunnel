@@ -2027,8 +2027,8 @@ public final class ConnectionManager: ObservableObject {
     /// the profile's name (`hostNotFound`), when this attempt has not tried an address yet, when the profile can use
     /// one (`LastKnownAddress.host(of:store:)`), and when one is known for its destination as it is now. nil otherwise: the
     /// failure stands as it is (a sign-in by the name that ran into its time limit among them, as before #292).
-    /// OpenVPN (#298): the run's log shows that nothing reached a server (`VPNLog.credentialsSent`: no TLS session
-    /// came up) and that the only names it could not resolve are the profile's one server's
+    /// OpenVPN (#298): the run's log shows that nothing reached a server (`VPNLog.credentialsSent`: no
+    /// server answered) and that the only names it could not resolve are the profile's one server's
     /// (`VPNLog.openVPNUnresolvedHosts`).
     private func lastKnownAddress(
         _ p: Profile, after error: Error, destination: ProfileDestination, progress: AttemptProgress
@@ -2152,7 +2152,7 @@ public final class ConnectionManager: ObservableObject {
         // A Cisco AnyConnect log is openconnect's: its errors (`VPNLog.openConnectSignInError`, `waitUntilConnected`)
         // already carry what it says, which the markers of the other tools would misread.
         let anyConnect = progress.anyConnect || (try? store.get(id))?.type.usesOpenConnect == true
-        let log = progress.toolRan && !anyConnect ? VPNLog.read(store.logURL(id)) : nil
+        let log = progress.toolRan && !anyConnect ? runLog(id, progress.profile?.type ?? (try? store.get(id))?.type) : nil
         var failure = ConnectionFailure.of(
             error, log: log, handed: progress.handed, at: clock.now(), credentialsSent: progress.credentialsSent)
         // A try of the retries counts on from the ones before it.
@@ -2458,10 +2458,17 @@ public final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// The log a failure is explained with. OpenVPN's is read whole (the helper keeps it under
+    /// `HelperCore.maxLogBytes`): that the server answered can be further back than `VPNLog.read` goes.
+    private func runLog(_ id: String, _ type: VPNType?) -> String {
+        VPNLog.read(store.logURL(id), maxBytes: type == .openvpn ? HelperCore.maxLogBytes : VPNLog.maxReadBytes)
+    }
+
     /// The server was never reached, as its log tells: `hostNotFound`, or `serverUnreachable` with the
     /// tool's reason; after `timeout` seconds also when the tool tried and nothing answered. nil when the
     /// log tells otherwise (or nothing).
     private func unreached(_ p: Profile, log: String, timeout: TimeInterval? = nil) -> PTError? {
+        let log = p.type == .openvpn ? runLog(p.id, p.type) : log
         let tail = VPNLog.tail(log)
         let verdict = VPNLog.verdict(log)
         switch verdict?.kind {

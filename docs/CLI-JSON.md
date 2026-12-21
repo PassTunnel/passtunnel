@@ -301,8 +301,8 @@ and MCP).
 | `sso_required` | `connect_failed` | Palo Alto GlobalProtect: the portal or the gateway signs in with single sign-on (SAML), which PassTunnel does not support. At the portal nothing was sent; at a gateway behind it the portal's sign-in was (`credentials_sent`); not retried |
 | `failed` | `connect_failed`, `helper_*`, … | Anything else |
 
-`credentials_sent`: the sign-in reached the server (OpenVPN finished the TLS handshake, which sends
-it; openfortivpn connected to the gateway; or the server answered it; Cisco AnyConnect: openconnect
+`credentials_sent`: the sign-in reached the server, or may have (OpenVPN: the server answered, and its
+certificate was not refused; OpenVPN sends the sign-in without logging it; openfortivpn connected to the gateway; or the server answered it; Cisco AnyConnect: openconnect
 made a request after its first one, which is when a form with them can have been submitted). `code_sent`: a one-time code
 went with it, so that code's period is used up; when it did not, PassTunnel gives the period back and
 the next connect sends a code at once (not after `cancelled`). Present only when they apply: `reply` (the server's answer,
