@@ -1,0 +1,202 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:PassTunnel.App.Controls">
+  <!-- Text -->
+  <Style Selector=":is(TextBlock).title">
+    <Setter Property="FontSize" Value="28" />
+    <Setter Property="LineHeight" Value="36" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontFamily" Value="{DynamicResource DisplayFont}" />
+    <Setter Property="AutomationProperties.HeadingLevel" Value="1" />
+  </Style>
+  <Style Selector=":is(TextBlock).dialogTitle">
+    <Setter Property="FontSize" Value="20" />
+    <Setter Property="LineHeight" Value="28" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontFamily" Value="{DynamicResource DisplayFont}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="AutomationProperties.HeadingLevel" Value="1" />
+  </Style>
+  <Style Selector=":is(TextBlock).strong">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector=":is(TextBlock).section">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="AutomationProperties.HeadingLevel" Value="2" />
+  </Style>
+  <Style Selector=":is(TextBlock).note">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="LineHeight" Value="17" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector=":is(TextBlock).wrap">
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="LineHeight" Value="20" />
+  </Style>
+  <Style Selector=":is(TextBlock).mono">
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector=":is(Control).quiet">
+    <Setter Property="TextElement.Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector=":is(TextBlock).dim">
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+
+  <!-- The meaning of a color. After the ones above, so that they win. -->
+  <Style Selector=":is(Control).good">
+    <Setter Property="TextElement.Foreground" Value="{DynamicResource Good}" />
+  </Style>
+  <Style Selector=":is(Control).waiting">
+    <Setter Property="TextElement.Foreground" Value="{DynamicResource Waiting}" />
+  </Style>
+  <Style Selector=":is(Control).bad">
+    <Setter Property="TextElement.Foreground" Value="{DynamicResource Bad}" />
+  </Style>
+
+  <!-- Areas -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="16,14" />
+  </Style>
+  <Style Selector="Border.inset">
+    <Setter Property="Background" Value="{DynamicResource Inset}" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="10,7" />
+  </Style>
+
+  <!-- Buttons -->
+  <Style Selector="Button">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.main">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource OnMain}" />
+    <Setter Property="Background" Value="{DynamicResource Main}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Main}" />
+    <Style Selector="^:pointerover /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource OnMain}" />
+      <Setter Property="Background" Value="{DynamicResource MainHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MainHover}" />
+    </Style>
+    <Style Selector="^:pressed /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource OnMain}" />
+      <Setter Property="Background" Value="{DynamicResource MainPressed}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MainPressed}" />
+    </Style>
+    <Style Selector="^:disabled /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource DisabledText}" />
+      <Setter Property="Background" Value="{DynamicResource Disabled}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+  </Style>
+  <Style Selector="Button.danger /template/ ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+  </Style>
+  <!-- Without a face until the pointer is on it: the entries below the list, and icons. -->
+  <Style Selector="Button.plain">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Style Selector="^:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelectionHover}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="^:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Selection}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+  </Style>
+  <Style Selector="Button.nav">
+    <Setter Property="MinHeight" Value="40" />
+    <Setter Property="Padding" Value="13,0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Button.nav.open">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+  </Style>
+  <Style Selector="Button.link">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="2,0" />
+    <Setter Property="Margin" Value="-3,0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="ContentTemplate">
+      <DataTemplate x:DataType="x:String">
+        <TextBlock Text="{Binding}" TextDecorations="Underline" />
+      </DataTemplate>
+    </Setter>
+    <Style Selector="^:pointerover /template/ ContentPresenter, ^:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelectionHover}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+  </Style>
+
+  <!-- Fields: a stronger line below, as in Windows 11 -->
+  <Style Selector="TextBox">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="SelectionBrush" Value="{DynamicResource Text}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Card}" />
+  </Style>
+  <Style Selector="TextBox.missing /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource Waiting}" />
+  </Style>
+  <Style Selector="TextBox.wrong /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
+  </Style>
+  <!-- The entries of the list. Set here because the theme mixes them from the accent color. -->
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter, ListBoxItem:selected:focus /template/ ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+  </Style>
+  <Style Selector="ListBoxItem:not(:selected):pointerover /template/ ContentPresenter, ListBoxItem:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectionHover}" />
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="ToggleSwitch">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="OnContent" Value="" />
+    <Setter Property="OffContent" Value="" />
+    <!-- The theme keeps 12 beside the switch for its text, which stands on the left here. -->
+    <Setter Property="Margin" Value="0,0,-12,0" />
+    <Setter Property="FocusAdorner">
+      <FocusAdornerTemplate>
+        <Border AdornerLayer.IsClipEnabled="False" Margin="-4,-4,8,-4" BorderBrush="{DynamicResource Text}" BorderThickness="2" CornerRadius="14" />
+      </FocusAdornerTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ListBoxItem">
+    <Setter Property="FocusAdorner">
+      <FocusAdornerTemplate>
+        <Border BorderBrush="{DynamicResource Text}" BorderThickness="2" CornerRadius="4" />
+      </FocusAdornerTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button, ComboBox">
+    <Setter Property="FocusAdorner">
+      <FocusAdornerTemplate>
+        <Border AdornerLayer.IsClipEnabled="False" Margin="-4" BorderBrush="{DynamicResource Text}" BorderThickness="2" CornerRadius="8" />
+      </FocusAdornerTemplate>
+    </Setter>
+  </Style>
+</Styles>

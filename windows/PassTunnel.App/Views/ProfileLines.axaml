@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.ProfileLines" x:Name="Root">
+  <!-- Lines of an .ovpn file, as they stand there. -->
+  <Border Classes="inset">
+    <ItemsControl ItemsSource="{Binding #Root.Lines}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="s:ProfileLine">
+          <Grid ColumnDefinitions="64,*" Margin="0,2">
+            <TextBlock Classes="mono quiet" FontSize="12" Text="{Binding Label}" />
+            <TextBlock Grid.Column="1" Classes="mono" FontSize="12" Text="{Binding Text}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text}" />
+          </Grid>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </Border>
+</UserControl>

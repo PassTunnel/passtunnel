@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.EditDialog" x:DataType="s:EditState">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <TextBlock Classes="dialogTitle" Margin="24,20,24,12" Text="{Binding Title}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="24,2,24,20" Spacing="14">
+        <StackPanel Spacing="5">
+          <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
+          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" />
+        </StackPanel>
+        <StackPanel Spacing="5">
+          <TextBlock Text="{x:Static t:Texts.Configuration}" />
+          <Border Classes="inset" Padding="10,6,6,6">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+              <c:Glyph Classes="quiet" Size="18" Line="1.5" Data="{StaticResource IconFile}" />
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding File}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="note" Text="{Binding FileText}" />
+              </StackPanel>
+              <Button Grid.Column="2" Content="{x:Static t:Texts.Replace}" Click="OnReplaceFile" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+        </StackPanel>
+        <c:Columns MinColumnWidth="180">
+          <StackPanel Spacing="5">
+            <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
+            <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" />
+            <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" PlaceholderText="{x:Static t:Texts.SavedPassword}" />
+          </StackPanel>
+        </c:Columns>
+        <StackPanel Spacing="5">
+          <TextBlock Text="{x:Static t:Texts.OneTimeCode}" />
+          <v:SecretField DataContext="{Binding Secret}" />
+        </StackPanel>
+        <StackPanel Spacing="5" IsVisible="{Binding Secret.IsAdded}">
+          <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />
+          <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeFormat}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
+        </StackPanel>
+        <TextBlock Classes="note" Text="{x:Static t:Texts.EditConnected}" IsVisible="{Binding IsActive}" />
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button Classes="danger" Content="{x:Static t:Texts.DeleteMore}" Command="{Binding Delete}" />
+        <Button Grid.Column="2" Classes="main" MinWidth="104" Content="{x:Static t:Texts.Save}" Command="{Binding Save}" IsEnabled="{Binding CanSave}" IsDefault="True" />
+        <Button Grid.Column="3" MinWidth="104" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

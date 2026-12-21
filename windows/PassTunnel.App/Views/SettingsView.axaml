@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.SettingsView" x:DataType="s:SettingsState">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="32,24" Spacing="6" MaxWidth="1000">
+      <TextBlock Classes="title" Margin="0,0,0,12" Text="{x:Static t:Texts.Settings}" />
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.StartWithWindows}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.StartWithWindowsWhy}" />
+          </StackPanel>
+          <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                     Text="{Binding StartWithWindows, Converter={x:Static v:SettingsView.OnOff}}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="{x:Static t:Texts.StartWithWindows}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.FreshCode}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.FreshCodeWhy}" />
+          </StackPanel>
+          <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                     Text="{Binding WaitForFreshCode, Converter={x:Static v:SettingsView.OnOff}}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding WaitForFreshCode}" AutomationProperties.Name="{x:Static t:Texts.FreshCode}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.NotifyDrop}" />
+          </StackPanel>
+          <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                     Text="{Binding NotifyOnDrop, Converter={x:Static v:SettingsView.OnOff}}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding NotifyOnDrop}" AutomationProperties.Name="{x:Static t:Texts.NotifyDrop}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.ClearCode}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.ClearCodeWhy}" />
+          </StackPanel>
+          <ComboBox Grid.Column="2" MinWidth="150" VerticalAlignment="Center" ItemsSource="{Binding ClearCodeTimes}" SelectedIndex="{Binding ClearCodeIndex}"
+                    AutomationProperties.Name="{x:Static t:Texts.ClearCode}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.Theme}" />
+          </StackPanel>
+          <ComboBox Grid.Column="2" MinWidth="150" VerticalAlignment="Center" ItemsSource="{Binding Themes}" SelectedIndex="{Binding ThemeIndex}"
+                    AutomationProperties.Name="{x:Static t:Texts.Theme}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.Service}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.ServiceWhy}" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Classes.good="{Binding IsServiceRunning}"
+                      Classes.bad="{Binding IsServiceStopped}">
+            <c:Glyph Line="2" Data="{StaticResource IconOn}" IsVisible="{Binding IsServiceRunning}" />
+            <c:Glyph Line="2" Data="{StaticResource IconError}" IsVisible="{Binding IsServiceStopped}" />
+            <TextBlock Classes="strong" FontSize="13" Text="{Binding ServiceText}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <WrapPanel ItemSpacing="20" LineSpacing="4" Margin="0,12,0,0">
+        <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.Licenses}" Command="{Binding OpenLicenses}" />
+        <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.Privacy}" Command="{Binding OpenPrivacy}" />
+        <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.SourceCode}" Command="{Binding OpenSource}" />
+        <TextBlock Classes="quiet" FontSize="13" VerticalAlignment="Center" Text="{Binding VersionText}" />
+      </WrapPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

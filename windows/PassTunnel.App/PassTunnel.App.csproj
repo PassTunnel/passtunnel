@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The app for Windows: its views, and the state they show. So far with example data only (issue #396). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>PassTunnel</AssemblyName>
+    <RootNamespace>PassTunnel.App</RootNamespace>
+    <!-- The texts can be translated, and dates follow the user's language. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Version>0.1.0</Version>
+    <NeutralLanguage>en</NeutralLanguage>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The class PassTunnel.App.Texts, made from the resource file on each build. -->
+    <EmbeddedResource Update="Texts.resx" StronglyTypedLanguage="C#" StronglyTypedNamespace="PassTunnel.App"
+      StronglyTypedClassName="Texts" StronglyTypedFileName="$(IntermediateOutputPath)Texts.cs" PublicClass="true" />
+    <AvaloniaResource Include="Assets/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Win32" Version="12.2.2" />
+    <!-- Comes with Avalonia and reports builds to its makers. Not needed for a build. -->
+    <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <!-- Avalonia's code generators need a newer compiler than the one in older .NET 9 SDKs. Only used to build. -->
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="4.14.0" PrivateAssets="all"
+      Condition="$([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '9.0.300'))" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.StatusIcon" x:DataType="s:ProfileState">
+  <!-- The sign before the status line. The words beside it say the same. -->
+  <Panel Width="20" Height="20" AutomationProperties.AccessibilityView="Raw">
+    <c:Glyph Size="20" Line="1.6" Data="{StaticResource IconOff}" IsVisible="{Binding ShowsOff}" />
+    <c:Glyph Size="20" Line="2" Data="{StaticResource IconOn}" IsVisible="{Binding ShowsOn}" />
+    <c:Glyph Size="20" Line="2" Data="{StaticResource IconWaiting}" IsVisible="{Binding ShowsWaiting}" />
+    <c:Glyph Size="20" Line="2" Data="{StaticResource IconError}" IsVisible="{Binding ShowsError}" />
+    <c:Glyph Classes="spin" Size="20" Line="2" Data="{StaticResource IconBusy}" IsVisible="{Binding ShowsBusy}" />
+  </Panel>
+  <UserControl.Styles>
+    <Style Selector="c|Glyph.spin[IsVisible=True]">
+      <Style.Animations>
+        <Animation Duration="0:0:1.2" IterationCount="Infinite">
+          <KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="RotateTransform.Angle" Value="360" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+  </UserControl.Styles>
+</UserControl>
