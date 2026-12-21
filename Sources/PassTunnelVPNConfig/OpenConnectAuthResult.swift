@@ -1,4 +1,8 @@
+#if os(Windows)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// What the user's `openconnect --authenticate` run printed on standard output, parsed strictly. openconnect
 /// 9.21 (main.c 2403–2425) prints exactly

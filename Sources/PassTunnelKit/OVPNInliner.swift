@@ -21,9 +21,10 @@ public enum OVPNInliner {
 
     /// Inlines every referenced file, resolving relative paths against `baseDir`.
     /// `auth-user-pass <file>` loses its path (PassTunnel supplies credentials) and `askpass` is dropped.
-    /// Line endings are normalised to "\n".
-    public static func inline(_ text: String, baseDir: URL) throws -> String {
-        try inlineMapped(text, baseDir: baseDir).text
+    /// Line endings are normalised to "\n". More than `maxFileBytes` of files in all is `PTError.fileTooLarge`,
+    /// and more than `maxFiles` references to files `PTError.ovpnNotAllowed`.
+    public static func inline(_ text: String, baseDir: URL, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> String {
+        try inlineMapped(text, baseDir: baseDir, maxFileBytes: maxFileBytes, maxFiles: maxFiles).text
     }
 
     /// `inline`'s result with where each of its lines came from, so a report on the inlined text can name
@@ -37,7 +38,8 @@ public enum OVPNInliner {
         var embedded: [(line: Int, directive: String, path: String)]
     }
 
-    static func inlineMapped(_ text: String, baseDir: URL) throws -> Inlined {
+    static func inlineMapped(_ text: String, baseDir: URL, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> Inlined {
+        var fileBytes = 0
         var out: [String] = []
         var origins: [Int] = []
         var embedded: [(line: Int, directive: String, path: String)] = []
@@ -92,7 +94,13 @@ public enum OVPNInliner {
                 throw PTError.ovpnReferencedFile(path)  // a CRL directory cannot be embedded
             }
 
+            guard embedded.count < maxFiles else {
+                let violation = OVPNSanitizer.Violation(line: lineNo, directive: name, reason: "more than \(maxFiles) files")
+                throw PTError.ovpnNotAllowed([violation.description])
+            }
             let data = try readReferenced(path, baseDir: baseDir, insideBaseDir: credentialFiles.contains(name))
+            fileBytes += data.count
+            guard fileBytes <= maxFileBytes else { throw PTError.fileTooLarge(path) }
             let body: String
             if binary.contains(name) {
                 body = data.base64EncodedString(options: .lineLength64Characters)
@@ -122,8 +130,8 @@ public enum OVPNInliner {
 
     /// Inlines, then runs the helper's sanitizer so a config that would be refused at connect time
     /// is refused now. Returns the inlined (not stripped) text to store.
-    public static func prepare(_ text: String, baseDir: URL?) throws -> String {
-        let inlined = try baseDir.map { try inline(text, baseDir: $0) } ?? text
+    public static func prepare(_ text: String, baseDir: URL?, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> String {
+        let inlined = try baseDir.map { try inline(text, baseDir: $0, maxFileBytes: maxFileBytes, maxFiles: maxFiles) } ?? text
         try check(inlined)
         return inlined
     }
@@ -234,6 +242,9 @@ public enum OVPNInliner {
     static func readReferenced(_ path: String, baseDir: URL, insideBaseDir: Bool = false) throws -> Data {
         // No file name has a NUL; the file system calls below would read only the part before it.
         guard !path.utf8.contains(0) else { throw PTError.ovpnReferencedFile(path) }
+        #if os(Windows)
+        return try readReferencedOnWindows(path, baseDir: baseDir, insideBaseDir: insideBaseDir)
+        #else
         let url =
             path.hasPrefix("/")
             ? URL(fileURLWithPath: path)
@@ -253,6 +264,7 @@ public enum OVPNInliner {
             throw PTError.fileTooLarge(path)
         }
         return try FileIO.read(resolved, maxSize: maxReferencedFileSize)
+        #endif
     }
 
     // MARK: parsing (`OVPNSanitizer`'s, so the two never read a line differently)

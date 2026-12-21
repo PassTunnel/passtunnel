@@ -76,11 +76,12 @@ public struct OVPNImportReport: Equatable {
 
     /// Reads `text` as an import would: files it refers to are embedded from `baseDir` (none when nil),
     /// then every line the helper's sanitizer refuses is skipped or blocks (`OVPNSkipRules`). Throws only
-    /// what embedding a file throws (`ovpnReferencedFile`, `fileTooLarge`); blocking lines are reported.
-    public static func make(_ text: String, baseDir: URL?) throws -> OVPNImportReport {
+    /// what embedding files throws (`ovpnReferencedFile`, `fileTooLarge`, `ovpnNotAllowed` for more than `maxFiles`);
+    /// blocking lines are reported.
+    public static func make(_ text: String, baseDir: URL?, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> OVPNImportReport {
         let original = OVPNInliner.lines(text)
         let inlined =
-            try baseDir.map { try OVPNInliner.inlineMapped(text, baseDir: $0) }
+            try baseDir.map { try OVPNInliner.inlineMapped(text, baseDir: $0, maxFileBytes: maxFileBytes, maxFiles: maxFiles) }
             ?? OVPNInliner.Inlined(text: text, origins: Array(original.indices.map { $0 + 1 }), embedded: [])
         let rules = OVPNSkipRules.apply(inlined.text)
 

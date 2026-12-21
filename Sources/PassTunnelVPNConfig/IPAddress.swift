@@ -1,9 +1,11 @@
-import Foundation
-#if canImport(WinSDK)
+#if os(Windows)
+import FoundationEssentials
 import WinSDK
 
 // Winsock's inet_ntop takes a size_t for the output buffer length.
 private typealias socklen_t = size_t
+#else
+import Foundation
 #endif
 
 /// A numeric IPv4 or IPv6 address, parsed strictly and written as `inet_ntop` writes it. Root code that

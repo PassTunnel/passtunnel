@@ -1,4 +1,10 @@
+#if os(Windows)
+// The privileged service on Windows loads only this part of Foundation, and none of ICU. So this module and the service
+// do without the rest.
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Checks an OpenVPN client config before the helper runs it as root.
 ///
@@ -186,7 +192,7 @@ public enum OVPNSanitizer {
             guard args.count == 1 else { return tls13SuiteReason }
             let suites = args[0].split(separator: ":", omittingEmptySubsequences: false)
             let valid = suites.allSatisfy {
-                allowedTLS13Suites.contains($0.replacingOccurrences(of: "-", with: "_").uppercased())
+                allowedTLS13Suites.contains(String($0.map { $0 == "-" ? "_" : $0 }).uppercased())
             }
             return valid ? nil : tls13SuiteReason
         case "tls-cipher":

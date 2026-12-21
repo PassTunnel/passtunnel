@@ -1,4 +1,8 @@
+#if os(Windows)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The only form accepted across the privilege boundary. No file names, passwords,
 /// bag attributes, encryption headers, provider URIs or additional keys.

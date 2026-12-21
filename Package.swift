@@ -92,15 +92,30 @@ package.targets.append(
 #endif
 
 #if os(Windows)
-// swift test --filter still builds every target. Only the exploratory probes need the
-// layers that don't yet build on Windows.
-var windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
-if Context.environment["PASSTUNNEL_WINDOWS_PROBES"] == "1" {
-    windowsTargets.formUnion(["PassTunnelShared", "PassTunnelCore", "PassTunnelCLI"])
-}
+// swift test --filter still builds every target, and the other layers don't build on Windows.
+let windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
 package.targets.removeAll { !windowsTargets.contains($0.name) }
 package.products.removeAll { !windowsTargets.contains($0.name) }
 #endif
+
+// The C interface of the C# app and service on Windows (docs/WINDOWS_C_INTERFACE.md). Elsewhere only on
+// request, to check it there. Like PassTunnelHelper, the service links nothing of PassTunnelKit.
+#if os(Windows)
+let buildsCInterface = true
+#else
+let buildsCInterface = Context.environment["PASSTUNNEL_C_INTERFACE"] == "1"
+#endif
+if buildsCInterface {
+    package.targets += [
+        .target(name: "PassTunnelCBoundary"),
+        .target(name: "PassTunnelServiceInterface", dependencies: ["PassTunnelCBoundary", "PassTunnelVPNConfig"]),
+        .target(name: "PassTunnelAppInterface", dependencies: ["PassTunnelCBoundary", "PassTunnelKit", "PassTunnelVPNConfig"])
+    ]
+    package.products += [
+        .library(name: "PassTunnelServiceCore", type: .dynamic, targets: ["PassTunnelServiceInterface"]),
+        .library(name: "PassTunnelAppCore", type: .dynamic, targets: ["PassTunnelAppInterface"])
+    ]
+}
 
 // CI builds our own targets with warnings as errors (PASSTUNNEL_STRICT_WARNINGS=1, see
 // .github/workflows/ci.yml). It is a per-target flag, not `swift build -Xswiftc -warnings-as-errors`,

@@ -40,14 +40,12 @@ jobs:
       - name: Test PassTunnelKitTests
         run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 test --filter PassTunnelKitTests
 
-  probes:
-    name: Probe Shared, Core and CLI
+  # The C interface for the C# app and service (docs/WINDOWS_C_INTERFACE.md). Started by hand, it also builds
+  # them with the Swift DLLs and for ARM64.
+  interface:
+    name: C interface from C#
     runs-on: windows-2025
-    env:
-      PASSTUNNEL_WINDOWS_PROBES: "1"
-    continue-on-error: true
-    # Leave time for setup and artifact upload even if all three probes time out.
-    timeout-minutes: 135
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,32 +54,14 @@ jobs:
       - name: Install Swift 6.4.1
         run: ./scripts/install-swift-windows.ps1
 
-      - name: Build PassTunnelShared
-        continue-on-error: true
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'PassTunnelShared.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelShared
-          exit $LASTEXITCODE
+      - name: Build, check and measure the C interface
+        run: ./Tests/windows/run-core-interface-proof.ps1 -Variants:$${{ github.event_name == 'workflow_dispatch' }}
 
-      - name: Build PassTunnelCore
-        continue-on-error: true
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCore.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelCore
-          exit $LASTEXITCODE
-
-      - name: Build PassTunnelCLI
-        continue-on-error: true
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'PassTunnelCLI.log'
-          & ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 -LogPath $log build --target PassTunnelCLI
-          exit $LASTEXITCODE
-
-      - name: Upload compiler output
+      - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-compiler-output
-          path: ${{ runner.temp }}/PassTunnel*.log
+          name: windows-core-interface
+          path: ${{ runner.temp }}/passtunnel-core-interface/*.log
           if-no-files-found: warn
           retention-days: 7
