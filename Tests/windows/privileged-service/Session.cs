@@ -54,13 +54,14 @@ internal sealed class Session(string owner, Profile profile, StateDirectory stat
         try
         {
             File.WriteAllText(state.ConfigPath, ConfigPolicy.Render(profile, TunnelAdapter.Name));
+            var log = LogTail.StartSession(state.OpenVpnLogPath);
             using var process = new ChildProcess(
                 openvpn, ["--config", state.ConfigPath, "--log", state.OpenVpnLogPath, "--service", eventName, "0"],
                 state.DirectoryPath);
             Log.Write($"openvpn.exe {process.Id} started");
             try
             {
-                return Watch(process, adapter);
+                return Watch(process, adapter, log);
             }
             finally
             {
@@ -75,10 +76,9 @@ internal sealed class Session(string owner, Profile profile, StateDirectory stat
         }
     }
 
-    private Reply Watch(ChildProcess process, TunnelAdapter adapter)
+    private Reply Watch(ChildProcess process, TunnelAdapter adapter, LogTail log)
     {
         var clock = Stopwatch.StartNew();
-        var log = new LogTail(state.OpenVpnLogPath);
         TunnelAddress? address = null;
         TimeSpan added = default;
         TimeSpan? usable = null, completed = null, lost = null;
@@ -127,8 +127,19 @@ internal sealed class Session(string owner, Profile profile, StateDirectory stat
 }
 
 /// Follows a file another process is writing.
-internal sealed class LogTail(string path)
+internal sealed class LogTail
 {
+    private readonly string path;
+
+    private LogTail(string path) => this.path = path;
+
+    // Before launching OpenVPN: the first poll can beat --log truncation and replay a stale address.
+    public static LogTail StartSession(string path)
+    {
+        File.Delete(path);
+        return new LogTail(path);
+    }
+
     private const long MaxBytes = 10 * 1024 * 1024;
     private long position;
     private string partial = "";
@@ -137,9 +148,11 @@ internal sealed class LogTail(string path)
     {
         if (!File.Exists(path)) return [];
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (stream.Length > MaxBytes) throw new RefusedException("disconnected", "log_too_large");
+        var length = stream.Length;
+        if (length < position) throw new RefusedException("disconnected", "log_truncated");
+        if (length > MaxBytes) throw new RefusedException("disconnected", "log_too_large");
         stream.Position = position;
-        var bytes = new byte[stream.Length - position];
+        var bytes = new byte[length - position];
         stream.ReadExactly(bytes);
         position += bytes.Length;
         var lines = (partial + System.Text.Encoding.Latin1.GetString(bytes)).Split('\n');

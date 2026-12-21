@@ -120,6 +120,21 @@ internal static class PolicyChecks
         Check("a huge message is refused by its header", Code(() =>
             Frame.Read<Request>(new MemoryStream([0xFF, 0xFF, 0xFF, 0x7F]), default).GetAwaiter().GetResult()) == "message_too_large");
 
+        // The watcher can poll before the new OpenVPN opens --log and truncates the previous run.
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "2026-01-01 10:00:00 Initialization Sequence Completed\nold fragment");
+            var tail = LogTail.StartSession(path);
+            var early = tail.ReadLines().ToArray();
+            File.WriteAllText(path, "new\n");
+            var fresh = tail.ReadLines().ToArray();
+            Check("only the new session's log is read", early.Length == 0 && fresh.SequenceEqual(["new"]));
+            File.WriteAllText(path, "");
+            Check("a shrinking session log disconnects", Code(() => tail.ReadLines()) == "disconnected");
+        }
+        finally { File.Delete(path); }
+
         // Sizes on 64-bit Windows, from the SDK headers.
         Check("native layouts",
             Marshal.SizeOf<Native.StartupInfoEx>() == 112 && Marshal.SizeOf<Native.JobExtendedLimits>() == 144
