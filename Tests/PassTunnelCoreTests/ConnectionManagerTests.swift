@@ -2006,6 +2006,57 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertNil(m.failures[p.id], "cleared by the next attempt")
     }
 
+    /// A server that answered and then ended the connection, or said nothing more, may have the code (#393): it stays
+    /// used, the failure does not say that nothing was sent, and the next connect waits for a new one. Also when the
+    /// answer is further back in the log than `VPNLog.read` goes.
+    func testAServerThatAnsweredMayHaveTheCode() async throws {
+        let long =
+            ConnectionFailureTests.quietAfterSignIn.replacingOccurrences(
+                of: "2026-12-21 22:55:04 TLS Error: TLS key",
+                with: String(repeating: "2026-12-21 22:54:05 Socket Buffers: R=[786896->786896] S=[9216->9216]\n", count: 5000)
+                    + "2026-12-21 22:55:04 TLS Error: TLS key")
+        XCTAssertGreaterThan(long.utf8.count, VPNLog.maxReadBytes)
+        for log in [ConnectionFailureTests.resetAfterSignIn, ConnectionFailureTests.quietAfterSignIn, long] {
+            let p = try makeOpenVPN(otp: .totp)
+            clock = FakeClock(t0)
+            helper.openVPNStateLine = nil
+            helper.startLog = log
+            helper.onStatus = { [helper] _ in helper!.simulateExit(p.id) }  // OpenVPN exits
+            let m = makeManager()
+            do { try await m.connect(p.id); XCTFail("connected") } catch {
+                guard case .connectFailed? = error as? PTError else { XCTFail("\(error)"); continue }
+            }
+            let failure = try XCTUnwrap(m.failures[p.id])
+            XCTAssertEqual(failure.kind, .failed)
+            XCTAssertTrue(failure.credentialsSent && failure.codeSent)
+            XCTAssertNil(failure.details)
+            XCTAssertEqual(m.usedCode(p.id), .init(counter: TOTP.counter(params: p.totp, at: t0), period: 30), "the code stays used")
+            XCTAssertEqual(m.activity(p.id).last?.kind, .failed(kind: .failed, reason: nil, credentialsSent: true))
+
+            helper.onStatus = nil
+            helper.openVPNStateLine = { LoopingManagementServer.connectedLine(since: $0) }
+            helper.startLog = ""
+            try await m.connect(p.id)
+            XCTAssertTrue(
+                m.activity(p.id).contains {
+                    if case .waitingForCode = $0.kind { return true }; return false
+                })
+            XCTAssertNotEqual(secretSent(helper.starts[helper.starts.count - 2]), secretSent(helper.starts[helper.starts.count - 1]))
+        }
+    }
+
+    /// The connection was made and reset before OpenVPN had an answer: nothing was sent, the code is given back.
+    func testAConnectionResetBeforeAnyAnswerGivesTheCodeBack() async throws {
+        let p = try makeOpenVPN(otp: .totp)
+        helper.openVPNStateLine = nil
+        helper.startLog = ConnectionFailureTests.resetBeforeAnswer
+        helper.onStatus = { [helper] _ in helper!.simulateExit(p.id) }
+        let m = makeManager()
+        do { try await m.connect(p.id); XCTFail("connected") } catch PTError.connectFailed {}
+        XCTAssertEqual(m.failures[p.id]?.credentialsSent, false)
+        XCTAssertNil(m.usedCode(p.id), "the code never left")
+    }
+
     func testARejectedSignInUsedTheCodeAndIsNotRetried() async throws {
         let p = try makeOpenVPN(otp: .totp, autoReconnect: true)
         helper.openVPNStateLine = nil
@@ -2213,6 +2264,14 @@ final class ConnectionManagerTests: XCTestCase {
 
         // Reached, then nothing: a timeout after the sign-in was sent.
         helper.startLog = "2026-10-25 09:41:01 Control Channel: TLSv1.3, cipher TLSv1.3 TLS_AES_256_GCM_SHA384\n"
+        do { try await m.connect(p.id); XCTFail("connected") } catch { XCTAssertEqual(error as? PTError, .connectTimeout(60)) }
+        XCTAssertEqual(m.failures[p.id]?.kind, .timeout)
+        XCTAssertEqual(m.failures[p.id]?.credentialsSent, true)
+
+        // Its first packet is enough: the sign-in may have followed it (#393).
+        helper.startLog =
+            "2026-10-25 09:41:00 UDPv4 link remote: [AF_INET]203.0.113.10:1194\n"
+            + "2026-10-25 09:41:01 TLS: Initial packet from [AF_INET]203.0.113.10:1194, sid=0a1b2c3d 4e5f6a7b\n"
         do { try await m.connect(p.id); XCTFail("connected") } catch { XCTAssertEqual(error as? PTError, .connectTimeout(60)) }
         XCTAssertEqual(m.failures[p.id]?.kind, .timeout)
         XCTAssertEqual(m.failures[p.id]?.credentialsSent, true)
