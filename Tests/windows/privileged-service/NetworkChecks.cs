@@ -222,13 +222,16 @@ internal static class NetworkChecks
         var split = SetUp(Reported("10.99.0.0 255.255.0.0"), [server]);
         Check("a server without domains gets every name, also in a split tunnel", Names(split) == ". at 10.77.0.1" && OnAdapter(split) == "10.77.0.1 ");
         Check("a split tunnel has no filter", split.Filters.Length == 0);
-        Check("DNS comes after the routes", split.Changes is [RouteChange, AdapterDnsChange, NameRuleChange]);
+        Check("DNS comes after the routes, and the rule for names is there as long as the adapter's settings", split.Changes is [RouteChange, NameRuleChange, AdapterDnsChange]);
         string[] domains = ["dns server 1 address 10.77.0.1", "dns server 1 resolve-domains corp.example"];
         var some = SetUp(Reported(), domains);
         Check("split DNS sends only its domains, and the adapter's servers get no others", Names(some) == "corp.example .corp.example at 10.77.0.1" && OnAdapter(some) == "none");
-        Check("not even with a search domain", OnAdapter(SetUp(Reported(), [.. domains, "dns search-domains corp.example"])) == " corp.example");
+        var search = SetUp(Reported(), [.. domains, "dns search-domains corp.example b.example"]);
+        Check($"nor do short names go there, and the reply says so: {string.Join(" | ", search.LeftOut)}", OnAdapter(search) == "none" && Names(search) == Names(some)
+            && search.LeftOut is ["search domain corp.example (only some names go to the VPN)", "search domain b.example (only some names go to the VPN)"]);
         Check("without split DNS it gets both", OnAdapter(SetUp(Reported(), [server, "dhcp-option DOMAIN corp.example"])) == "10.77.0.1 corp.example");
         Check("in a full tunnel every name goes to it", Names(SetUp(full, domains)) == ". at 10.77.0.1");
+        Check("with its search domains", SetUp(full, [.. domains, "dns search-domains corp.example"]) is { LeftOut: [] } every && OnAdapter(every) == "10.77.0.1 corp.example");
         Check("no server, no change", SetUp(Reported("10.99.0.0 255.255.0.0"), []).Changes is [RouteChange]);
         Check("a full tunnel without a server is filtered all the same", SetUp(full, []) is { Filters.Length: > 0 } alone && alone.Summary.Contains("no DNS server"));
         Check("a server in the own network is not reached through a full tunnel", Code(() => SetUp(full, ["dhcp-option DNS 192.168.1.1"])) == "dns_not_reachable");

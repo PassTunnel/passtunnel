@@ -311,6 +311,15 @@ function Assert-Name([string]$Name, [string]$Address, [string]$Place) {
     "$Name is $answer by $asked"
 }
 
+# A name without a dot, looked up as programs do it. How long that takes and who is asked is written down, not judged.
+function Find-ShortName([string]$Name) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { $answer = [Net.Dns]::GetHostAddresses($Name) -join ', ' } catch { $answer = 'not found' }
+    $took = $clock.Elapsed.TotalSeconds.ToString('0.0')
+    $asked = @(Get-DnsQueries | Where-Object { $_ -like "* $Name.*" -or $_ -like "* $Name *" } | Sort-Object -Unique) -join ', '
+    "short name ${Name}: $answer after $took s (asked: $asked)"
+}
+
 # A rule for names of somebody else. Its place is returned.
 function Add-NameRule([string]$Place, [string]$Name) {
     $path = "$Place\{0d0f2c5e-6f0b-4b4e-8a38-4d1f3f6b7a11}"
@@ -910,11 +919,21 @@ try {
         $answer = @(Resolve-DnsName -Name $known -Type A -DnsOnly | Where-Object Type -eq 'A').IPAddress -join ','
         if ($answer -ne '192.0.2.99') { throw "$known is still $answer." }
     }
-    # Microsoft does not say whether Windows uses the search domain of an adapter that has no DNS server. It gets none on purpose: Windows
-    # could ask that server for all other names as well.
-    Step 'a short name, with the search domain of the server' {
-        $null = Connect-Alice $splitProfile $splitDetail
-        Assert-Traffic $alice '10.81.0' (New-Label)
+    # The server pushes a search domain. With it on the adapter, Windows asked that server for "wpad" and short names, and for the VPN's names
+    # elsewhere after the end (WINDOWS_PRIVILEGED_SERVICE.md). Nothing here asks for one of the VPN's names, so its server must see no question.
+    Step 'with split DNS, short names are not asked for at the VPN' {
+        $before = @(Get-DnsQueries).Count
+        $said = Connect-Alice $splitProfile $splitDetail
+        $said
+        if ($said -notcontains 'left out: search domain corp.example (only some names go to the VPN)') { throw 'The reply does not say that the search domain was left out.' }
+        Assert-Traffic $alice '10.81.0' '10.99.0.1'
+        $name = New-Label
+        Find-ShortName $name
+        $seen = @(Get-DnsQueries | Select-Object -Skip $before)
+        # Without this, no question at the VPN would say nothing.
+        if (!@($seen -like "decoy $name*").Count) { throw 'Windows asked nobody for the short name.' }
+        $wrong = @($seen | Where-Object { $_.StartsWith('split ') -or $_ -like "*$name.corp.example *" })
+        if ($wrong.Count) { throw "Asked because of the search domain: $($wrong -join ', ')." }
         $null = Invoke-Client $alice @('disconnect')
         Assert-AllUndone
     }
@@ -961,6 +980,7 @@ try {
         Invoke-WithFullTunnel {
             Assert-FullTunnel
             "$(Get-FilterCount) filters"
+            Find-ShortName (New-Label)
             if (!(Test-DualSocket '198.51.100.7' 18080 '' "token=$Token")) { throw 'A socket for both kinds of addresses does not get through the tunnel.' }
             if (Test-DualSocket $oldServer 53 $uplinkAddress) { throw "Such a socket can still ask the runner's DNS server past the tunnel." }
             $before = @(Get-DnsQueries).Count

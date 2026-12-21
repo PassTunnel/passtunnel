@@ -57,10 +57,12 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
             if (names.Length == 0) summary += "; DNS as before";
             else
             {
-                if (isForAll || dns.Search.Length > 0)
-                    // Windows may ask the servers of an adapter for any name, so with split DNS the adapter gets none.
-                    changes.Add(new AdapterDnsChange(adapter.Id, isForAll ? string.Join(',', servers.AsEnumerable()) : "", string.Join(',', dns.Search)));
+                // The rule is first, and so goes last: names below a search domain are never asked for elsewhere because of it.
                 changes.Add(NameResolution.NewRule(names, string.Join(';', servers.AsEnumerable())));
+                if (isForAll) changes.Add(new AdapterDnsChange(adapter.Id, string.Join(',', servers.AsEnumerable()), string.Join(',', dns.Search)));
+                // With split DNS the adapter gets nothing. Windows may ask its servers for any name, and would add its search domains to short
+                // names that are not the VPN's, among them "wpad", by which it looks for a proxy.
+                else leftOut.AddRange(dns.Search.Select(domain => $"search domain {domain} (only some names go to the VPN)"));
                 summary += $"; DNS {string.Join(", ", servers.AsEnumerable())} for "
                     + (isForAll ? "every name" : string.Join(", ", names.Select(name => name.TrimStart('.')).Distinct()));
             }

@@ -142,8 +142,8 @@ EOF2
 echo 'local 10.90.0.1' >> narrow-server.conf
 touch dns-queries first-packets links
 # When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
-# down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`). What comes in still arrives, but no
-# answer leaves, through the tunnel or not. So a check that needs an answer waits until eth0 has been up without a change for longer than that.
+# down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`; `links` shows it). What comes in still arrives, but
+# no answer leaves, through the tunnel or not. So a check that needs an answer waits until eth0 has been up without a change for longer than that.
 cat > steady_link.py <<'PY'
 import pathlib, sys, time
 links = pathlib.Path('/tmp/passtunnel-openvpn-proof/links')

@@ -19,10 +19,10 @@ and its ovpn-dco driver. In the second run about every second connect ended with
 the hang did not come back. Not tried on Windows: a secret longer than about 150 bytes (only the check that imitates
 OpenVPN on Windows covers it), a session of an hour, ARM64, and a computer other than the runner.
 
-**Pushed routes and DNS** ran on Windows once, on 2026-12-21. A split tunnel with its names, a full tunnel with the filters, every kind of
-cleanup, the imitated restart and the lost route and name rule worked. Five steps failed: three on
-[the server's own network](#the-servers-link-in-the-proof), one on a mistake in the proof, and one because Windows did not use a rule
-next to those of group policy. What was changed after that run has **not run on Windows yet**;
+**Pushed routes and DNS** ran on Windows twice, on 2026-12-21. In the second run (50906162807) 50 steps passed, among them a split tunnel with
+its names, a full tunnel with the filters, a hostile server, rules of other programs and of group policy, another VPN with all traffic, a
+deleted adapter, every kind of cleanup and the imitated restart. One failed: a short name with the server's
+[search domain](#search-domains). What was changed after that run has **not run on Windows yet**;
 [What the next run has to show](#what-the-next-run-has-to-show) lists it.
 
 ## Design
@@ -130,16 +130,34 @@ its rules, below a key with a new name each time. The key `DnsPolicyConfig` that
 
 **Rules of others** are never changed, and win:
 
-- A name that is, or is below, a name another program has a rule for stays with that rule, and `leftOut` says so. The search domains and the
-  adapter's servers are only set if at least one name is left for the VPN.
+- A name that is, or is below, a name another program has a rule for stays with that rule, and `leftOut` says so. The adapter's servers and
+  search domains are only set if at least one name is left for the VPN.
 - If **group policy** has such rules, Windows uses only those. So no name goes to the VPN: in a split tunnel the reply has "DNS as before" and
   names each domain in `leftOut`. The service does not write among the rules of group policy. They belong to the administrator, and a rule put
   there was not used in the first run, although the service had asked Windows to apply the policies again. OpenVPN's own service
   sends an undocumented notification in that case.
 - A full tunnel that would get no name at all ends with `dns_conflict` instead, because the filter blocks the other servers.
 
-The adapter gets the servers and search domains as well. With `resolve-domains` it gets only the search domains: Windows could ask its
-servers for all other names.
+If every name goes to the VPN, the adapter gets the servers and search domains as well. They are set after the rule and removed before it, so
+that Windows does not ask other servers for names it has made with the VPN's search domain.
+
+#### Search domains
+
+With `resolve-domains` (outside a full tunnel) the adapter gets neither, and `leftOut` names each search domain. So `intranet.corp.example` works and
+`intranet` alone does not. Windows could ask servers on the adapter for all other names. The search domain alone, without servers, was tried in both runs:
+
+- Windows did use it. It asked for the short name as `n8104275.corp.example`, at the VPN's server only, and had the answer after 1 ms.
+  But the lookup did not return to `curl` within 3 seconds. With the whole name, `curl` was connected 10 ms after the answer. Why is not known;
+  Windows also sent queries of the size of mDNS ones into the tunnel meanwhile.
+- **Names of others went to the VPN.** Windows adds the domain to every short name, also to `wpad`, by which it looks for a proxy: it asked for
+  `wpad.corp.example` right after each connect. A server that answers could name a proxy for web traffic that is not the VPN's.
+- **The VPN's names went elsewhere.** At the end of the session Windows asked the ordinary DNS server for `wpad.corp.example`, just
+  when the service removed first the rule and then the search domain.
+
+The other place is the list for all adapters (`SearchList` in the registry). OpenVPN's own service adds its domains there only if that list, or the
+one of group policy, is already in use. Otherwise it uses the adapter, and gives it the DNS servers too, also with `resolve-domains`. A list for all
+adapters would send the same names to the VPN. It also belongs to others: nothing keeps another program from changing it between reading and
+writing, so it could not be restored without the risk of losing such a change.
 
 ### Nothing past a full tunnel
 
@@ -308,7 +326,9 @@ service's and OpenVPN's logs.
 - A member of the group can keep others from connecting by holding the tunnel.
 - A user who signs out stays connected. An administrator can end the session by stopping the service.
 - Sign-ins that Windows treats as network logons (OpenSSH, remote PowerShell) are refused like remote clients.
-- The adapter's search domains do nothing if the computer has a list of its own for all adapters.
+- With `resolve-domains`, short names do not work (see [Search domains](#search-domains)). Otherwise the adapter's search domains do nothing if the
+  computer has a list of its own for all adapters, and nobody has checked how fast a short name is.
+- Where every name goes to the VPN, the one for a proxy (`wpad`) does too, so the server can name a proxy for web traffic.
 - With `resolve-domains` in a full tunnel, every name goes to the VPN's server. If that server knows only its own domains, others do not resolve.
 - A DNS server of a split tunnel that no route covers is asked past the tunnel. The reply says so, and nothing is blocked.
 - Another VPN that takes all traffic with a plain default route is not recognised as a conflict. One that uses two
@@ -330,24 +350,19 @@ the tunnel's packets nor its own DNS questions, which have nothing to do with th
 handshake and mostly lasted 2.1 to 3.3 seconds, sometimes twice in a row. It is the same with `openvpn.exe` alone, without the service, and in
 the runs before the service set any route.
 
-It fits what Linux does on Hyper-V: when the network of the host changes, its driver takes the link down for two seconds (`netvsc_drv.c`,
-`netvsc_link_change`). `curl` gave up after three. So the proof now asks two things one after the other. The first packet, sent once and
-right after "connected", has to arrive at the server; that needs no answer. Then it waits until the link of the Linux machine is steady, by
-that machine's own account, and asks for the page once. `links.log` has every change of the link.
+The cause is the link of the Linux machine. When the network of the host changes, Linux' driver for Hyper-V takes the link down for two seconds
+(`netvsc_drv.c`, `netvsc_link_change`). `links.log` of the second run shows it: 59 times down, each time for 2.0 seconds, and within a second
+of "connected" in 27 of 31 sessions, mostly 0 to 30 ms after it. Not one of the 1578 packets the machine sent left while the link was down. `curl` gave
+up after three seconds. So the proof asks two things one after the other. The first packet, sent once and right after "connected", has to
+arrive at the server; that needs no answer. Then it waits until the link of the Linux machine is steady, by that machine's own account, and
+asks for the page once. With that, no request to an address failed in the second run.
 
 ## What the next run has to show
 
-Each has a step in the proof that fails if the answer is no.
-
 | Question | Step |
 |---|---|
-| Does the link of the Linux machine go down with each new tunnel (`links.log`), and does the first packet arrive all the same? | every step with traffic |
-| Does a socket for both kinds of addresses get through a full tunnel, and not past it with DNS? | full tunnel |
-| Is a journal undone after its adapter was deleted? | the adapter is deleted while the service is dead |
-| Is only the service's own route needed to reach the VPN server? | a pushed network around the VPN server |
-| Does a hostile server get no more than its own networks? The step did not get as far before | a hostile server |
-| Do names stay as they were next to rules of others, and does the reply say so? | another program's rule, group policy |
-| Is another VPN with all traffic recognised by the rules for routes? | another VPN that has all traffic |
+| Does the VPN's server see no question at all when nothing asks for its names, not even for `wpad`, and does the reply name the search domain? The step fails if not | with split DNS, short names are not asked for at the VPN |
+| How long does a short name take in a full tunnel, and who is asked? This is only written down | full tunnel: everything goes through it |
 
 A real restart of Windows cannot be tried on the runner. The proof imitates one: it kills the service, keeps it from starting again, removes
 the routes, cuts off the journal's last line, and then starts the service. A power failure, a full disk and a DNS client that is
