@@ -239,6 +239,14 @@ $key
 </key>
 "@ | Set-Content -Encoding ascii $clientProfile
 
+    # The prototype of the privileged service, against the same server. It must leave the network as it was.
+    try {
+        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token
+    } catch {
+        $failures.Add("privileged service phase failed: $($_.Exception.Message)")
+        Write-Evidence "privileged service phase failed: $($_.Exception.Message)"
+    }
+
     foreach ($trial in @(
         @{ Name = 'graceful'; Notify = $false },
         @{ Name = 'graceful-notify'; Notify = $true },

@@ -23,7 +23,7 @@ jobs:
   tunnel:
     name: OpenVPN Community tunnel proof
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - name: Check out the repository
         timeout-minutes: 3
@@ -35,8 +35,8 @@ jobs:
         timeout-minutes: 10
         run: ./Tests/windows/install-openvpn.ps1
 
-      - name: Run the isolated-server tunnel proof
-        timeout-minutes: 20
+      - name: Run the isolated-server tunnel proof and the privileged service prototype
+        timeout-minutes: 30
         run: ./Tests/windows/run-openvpn-proof.ps1
 
       - name: Remove private key material from logs
@@ -50,6 +50,7 @@ jobs:
             'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
             'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
             'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
+            'service.log', 'service-openvpn.log', 'service-unrelated.log',
             'openvpn-version.txt', 'install.json'
           )
           foreach ($file in $files) {
