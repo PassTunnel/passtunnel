@@ -1,12 +1,21 @@
-# Proves the official signed OpenVPN Community client can make a real tunnel on Windows Server 2025.
+# Two experiments for a Windows version (#384), on Windows Server 2025. Neither is shipped, and this is not
+# a required check.
+#
+# 1. The official signed OpenVPN Community client makes a real tunnel, reconnects, and stops cleanly or not.
+# 2. The prototype of a privileged service (docs/WINDOWS_PRIVILEGED_SERVICE.md) connects for a standard user,
+#    refuses hostile users and profiles, and cleans up after crashes.
+#
 # The server runs in the runner's isolated WSL2 Linux VM. Its proof service listens only on the tunnel
 # address, so a successful response cannot be a Windows-host or ordinary WSL-address short circuit.
 name: Windows OpenVPN tunnel
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/384-windows-tunnel]
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/windows-openvpn-tunnel.yml
+      - Tests/windows/**
 
 permissions:
   contents: read
@@ -21,7 +30,7 @@ defaults:
 
 jobs:
   tunnel:
-    name: OpenVPN Community tunnel proof
+    name: OpenVPN tunnel and privileged service prototype
     runs-on: windows-2025
     timeout-minutes: 50
     steps:
@@ -50,7 +59,7 @@ jobs:
             'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
             'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
             'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
-            'service.log', 'service-openvpn.log', 'service-unrelated.log',
+            'service.log', 'service-openvpn.log', 'service-unrelated.log', 'service-other.log',
             'openvpn-version.txt', 'install.json'
           )
           foreach ($file in $files) {

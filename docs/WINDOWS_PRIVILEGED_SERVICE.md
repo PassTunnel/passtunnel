@@ -5,23 +5,24 @@ An experiment for issue #384, in `Tests/windows/privileged-service`. It is not s
 and disconnect OpenVPN on Windows through a small service, without giving a hostile standard user a way to SYSTEM
 or to another VPN on the machine?
 
-**Status:** first run on 2026-12-21, on GitHub's `windows-2025` runner with OpenVPN 2.7.10 and its ovpn-dco driver.
-`Tests/windows/run-privileged-service-proof.ps1` runs it in the workflow "Windows OpenVPN tunnel".
+**Status:** two runs on 2026-12-21, on GitHub's `windows-2025` runner with OpenVPN 2.7.10 and its ovpn-dco driver. Every
+step passed in the second. `Tests/windows/run-privileged-service-proof.ps1` runs it in the workflow "Windows OpenVPN
+tunnel".
 
-Shown in that run:
+Shown in the second run:
 
 - A standard user connects, receives data through the tunnel at the first try, and disconnects.
 - Refused: a user outside the group, an anonymous client, a remote client, a client that hides who it is, and an
   oversized message. Another member can neither see nor stop the session. 40 silent connections block nobody.
+- Dangerous profiles are refused: 34 hostile profiles, each refused through the pipe with its expected code.
 - A standard user cannot take the pipe's name or create the state folder. A pipe, folder or junction an
   administrator planted there is noticed.
 - After `openvpn.exe` was killed, the service was killed, or the service was stopped while connected, no process, address,
   route or DNS change was left, without a request to disconnect. Settings of other adapters stayed as they were, and an
   unrelated OpenVPN kept running.
 - A tunnel whose network overlaps another adapter's route is refused.
-
-**Not yet shown on Windows through the pipe:** that dangerous profiles are refused. The test client did not start in that
-run. The same rules passed their checks in the program itself (`PolicyChecks.cs`), on that runner too.
+- If another OpenVPN has opened the service's adapter, the connect fails, no address is left and the other one keeps
+  running. While the service is connected, another OpenVPN cannot open the adapter and the session keeps its traffic.
 
 ## Design
 
@@ -58,7 +59,7 @@ for the tunnel's network takes the default route meanwhile (measured on the `win
 the address with the state Preferred, which Windows 10 and later accept and then check for duplicates in the background.
 No setting of the adapter is changed for it.
 
-In the run of 2026-12-21 (`windows-2025`) the address was usable at most 1 ms after it was added, in every connect, and
+In the second run of 2026-12-21 (`windows-2025`) the address was usable at most 1 ms after it was added, in every connect, and
 the first request after `connected` went through the tunnel. The reply to `connect` contains this time. Before the address
 is added, traffic for that network still takes the default route, as it does without a VPN.
 
@@ -82,7 +83,7 @@ is added, traffic for that network still takes the default route, as it does wit
 - OpenVPN runs as SYSTEM, so a flaw in OpenVPN itself is a way to SYSTEM. It no longer needs SYSTEM to set addresses; a
   restricted account is worth trying.
 - Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
-  address is only added after the service's own OpenVPN has opened the adapter. Whether the driver allows a second open has
-  not been tested yet; its source asks for exclusive access. The proof now has a step for each order.
+  address is only added after the service's own OpenVPN has opened the adapter. In that run the driver refused a second
+  open in both orders, so the race ends in a failed connect.
 - An installer, updates, code signing, ARM64, sleep and network changes, and a second OpenVPN connected through another
   adapter at the same time are not tested.
