@@ -8,7 +8,7 @@ namespace PassTunnel.App.Start;
 /// Takes the picture from the screen, so that it has what Windows adds: the title buttons, the frame and Mica.
 internal static class Screen
 {
-    private const int FrameBounds = 9, ScreenWidth = 0, ScreenHeight = 1;
+    private const int FrameBounds = 9, ScreenWidth = 0, ScreenHeight = 1, Maximized = 3;
     private const uint NoSize = 0x1, NoMove = 0x2;
     private const nint Topmost = -1;
 
@@ -20,7 +20,8 @@ internal static class Screen
             SetProcessDPIAware();
             var (width, height) = (GetSystemMetrics(ScreenWidth), GetSystemMetrics(ScreenHeight));
             var bounds = Bounds(window);
-            var fits = bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= width && bounds.Bottom <= height;
+            // A maximized window stays where it is: its frame is outside the screen.
+            var fits = IsZoomed(window) || bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= width && bounds.Bottom <= height;
             // The screen of a runner can be smaller than the window.
             if (!SetWindowPos(window, Topmost, 0, 0, Math.Min(width, bounds.Right - bounds.Left), Math.Min(height, bounds.Bottom - bounds.Top),
                 fits ? NoSize | NoMove : 0)) throw new Win32Exception();
@@ -38,6 +39,12 @@ internal static class Screen
         {
             Console.WriteLine($"{Path.GetFileName(path)}: this desktop allows no picture of the window: {error.Message}");
         }
+    }
+
+    public static void Maximize(nint window)
+    {
+        ShowWindow(window, Maximized);
+        Thread.Sleep(1000);
     }
 
     private static bool IsBlank(Bitmap picture)
@@ -70,6 +77,14 @@ internal static class Screen
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetProcessDPIAware();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint window, int command);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

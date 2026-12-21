@@ -4,7 +4,7 @@ using PassTunnel.App.Start;
 
 // PassTunnel.App.Start PATH-OF-PassTunnel.exe FOLDER
 // Starts the app twice, with the light and the dark apps of Windows, for a few seconds each, and puts a picture of its window
-// into the folder. Fails if the app ends by itself, shows no window or logs an error. A desktop that allows no picture is no failure.
+// into the folder, also maximized. Fails if the app ends by itself, shows no window, logs an error or has a wrong title bar. A desktop that allows no picture is no failure.
 if (args.Length != 2)
 {
     Console.Error.WriteLine("Which app, and which folder do the pictures go to?");
@@ -46,7 +46,14 @@ bool Check(string theme)
         {
             // Time for the window to appear, and for the clock of the app to run.
             process.WaitForExit(TimeSpan.FromSeconds(5));
-            if (!process.HasExited) Screen.Save(window, Path.Combine(folder, $"window-{theme}.png"));
+            if (!process.HasExited)
+            {
+                Screen.Save(window, Path.Combine(folder, $"window-{theme}.png"));
+                problems.AddRange(TitleBar.Check(window));
+                Screen.Maximize(window);
+                Screen.Save(window, Path.Combine(folder, $"window-{theme}-maximized.png"));
+                problems.AddRange(TitleBar.Check(window).Select(problem => $"maximized: {problem}"));
+            }
         }
         else if (!process.HasExited && Environment.UserInteractive) problems.Add("no window after 30 s");
         else if (!process.HasExited) Console.WriteLine($"{theme}: this session has no desktop, so there is no window to look at");
