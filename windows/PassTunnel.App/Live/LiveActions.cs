@@ -1,0 +1,490 @@
+using System.Security.Cryptography;
+using PassTunnel.App.State;
+using PassTunnel.CoreInterface;
+using PassTunnel.ServiceClient;
+
+namespace PassTunnel.App.Live;
+
+/// Everything the app needs from outside, so that the checks can give it something else.
+public sealed record Surroundings(
+    IFiles Files, IProtector Protector, Library Library, IService Service, IDesktop Desktop, IClipboard Clipboard, TimeProvider Time);
+
+/// The real app behind the views. Everything runs on the thread of the window.
+public sealed class LiveActions : IAppActions, IConnectorEvents
+{
+    /// The service refuses a larger one (`ConfigPolicy.MaxBytes`). Said here before the user fills in the form.
+    private const int MaxProfile = 128 * 1024, MaxFile = 1024 * 1024;
+
+    private const string Repository = "https://github.com/PassTunnel/passtunnel";
+    private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3);
+
+    private readonly AppState app;
+    private readonly IFiles files;
+    private readonly Library library;
+    private readonly IDesktop desktop;
+    private readonly IClipboard clipboard;
+    private readonly TimeProvider time;
+    private readonly ProfileStore store;
+    private readonly Connector connector;
+    private readonly CopiedCode copied;
+    private readonly Dictionary<ProfileState, CodeMoment> codes = [];
+    private Preferences preferences;
+    private bool isLoading, isChecking, wasChecked;
+    private long lastCheck;
+
+    private LiveActions(AppState app, Surroundings from)
+    {
+        this.app = app;
+        (files, library, desktop, clipboard, time) = (from.Files, from.Library, from.Desktop, from.Clipboard, from.Time);
+        preferences = Preferences.Load(files);
+        store = new ProfileStore(files, from.Protector, library);
+        copied = new CopiedCode(clipboard, time);
+        connector = new Connector(
+            from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this);
+    }
+
+    /// The app with everything it had when it ended. `CheckService` is still to be called.
+    public static AppState Start(Surroundings from)
+    {
+        var app = new AppState(state => new LiveActions(state, from));
+        ((LiveActions)app.Actions).Load();
+        return app;
+    }
+
+    private void Load()
+    {
+        isLoading = true;
+        var settings = app.Settings;
+        (settings.WaitForFreshCode, settings.NotifyOnDrop) = (preferences.WaitForFreshCode, preferences.NotifyOnDrop);
+        (settings.ClearCodeIndex, settings.ThemeIndex) = (Preferences.ClearCodeChoices.ToList().IndexOf(preferences.ClearCodeSeconds), (int)preferences.Theme);
+        settings.StartWithWindows = desktop.StartsWithWindows;
+        settings.PropertyChanged += (_, _) => SaveSettings();
+        isLoading = false;
+
+        store.Load();
+        app.Damaged = store.Damaged;
+        foreach (var stored in store.All) Insert(stored);
+        app.ShowProfile();
+        Tick();
+    }
+
+    private ProfileState Insert(StoredProfile stored)
+    {
+        var profile = new ProfileState(app, this) { Id = stored.Id };
+        Show(stored, profile);
+        app.Insert(profile);
+        return profile;
+    }
+
+    private void Show(StoredProfile stored, ProfileState profile)
+    {
+        profile.Now = time.GetLocalNow();
+        (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
+        (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
+        (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
+        profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
+        codes.Remove(profile);
+        ShowCode(profile);
+        if (!profile.IsActive) profile.Connection = store.CanReadSecrets(stored) ? new Connection.None() : new Connection.Failed(new(FailureKind.Unreadable));
+    }
+
+    // MARK: time
+
+    /// Several times a second.
+    public void Tick()
+    {
+        foreach (var profile in app.Profiles)
+        {
+            profile.Now = time.GetLocalNow();
+            ShowCode(profile);
+        }
+        connector.Tick();
+        if (app.Dialog is EditState edit) ShowCode(edit.Secret, edit.Profile);
+        else if (app.Page is ReviewState review) ShowCode(review.Secret, null);
+        if (app.Page is SetupState && time.GetElapsedTime(lastCheck) >= SetupPoll) CheckService();
+    }
+
+    /// The secret is only decrypted when a new code begins, and wiped again at once.
+    private void ShowCode(ProfileState profile)
+    {
+        var now = time.GetUtcNow();
+        if (!codes.TryGetValue(profile, out var code) || !IsNow(code, now))
+        {
+            byte[]? secret = null;
+            try
+            {
+                if (store.Find(profile.Id) is { } stored && (secret = store.CodeSecret(stored)) != null)
+                    codes[profile] = code = library.Codes(secret, stored.Codes, now);
+                else code = null;
+            }
+            catch (CryptographicException) { code = null; }
+            finally { SecretBytes.Wipe(secret); }
+        }
+        profile.Code = code?.ToState(now);
+    }
+
+    /// Also false when the clock was set back.
+    private static bool IsNow(CodeMoment code, DateTimeOffset now) => code.SecondsLeft(now) is var left && left > 0 && left <= code.Period;
+
+    private void ShowCode(SecretState secret, ProfileState? saved)
+    {
+        if (secret.Key is CodeKey key) secret.Code = library.Codes(key.Hex, key.Settings, time.GetUtcNow()).ToState(time.GetUtcNow());
+        else if (secret.IsAdded) secret.Code = saved?.Code;
+    }
+
+    // MARK: settings
+
+    private void SaveSettings()
+    {
+        if (isLoading) return;
+        var settings = app.Settings;
+        var next = new Preferences(
+            settings.WaitForFreshCode, settings.NotifyOnDrop, Preferences.ClearCodeChoices[Math.Clamp(settings.ClearCodeIndex, 0, Preferences.ClearCodeChoices.Count - 1)],
+            settings.Theme);
+        if (next != preferences)
+        {
+            preferences = next;
+            // Without a place to save them, the settings hold until the app ends.
+            Try(() => next.Save(files));
+        }
+        if (settings.StartWithWindows == desktop.StartsWithWindows) return;
+        Try(() => desktop.StartsWithWindows = settings.StartWithWindows);
+        // The switch shows what Windows has.
+        isLoading = true;
+        settings.StartWithWindows = desktop.StartsWithWindows;
+        isLoading = false;
+    }
+
+    private static bool Try(Action action)
+    {
+        try { action(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException) { return false; }
+        return true;
+    }
+
+    // MARK: adding and changing profiles
+
+    public async void OpenFile(string path)
+    {
+        var (report, refusal) = await Read(path);
+        if (report == null)
+        {
+            if (app.Page is not AddState) app.StartAdd();
+            (app.Page as AddState)?.Refuse(Path.GetFileName(path), refusal!);
+            return;
+        }
+        var review = new ReviewState(app, this)
+        {
+            FileName = Path.GetFileName(path), Folder = Path.GetFileName(Path.GetDirectoryName(path)) ?? "", Server = report.Server,
+            Transport = report.Transport, Certificates = Certificates(report), Source = report, SignsIn = report.SignsIn,
+            Skipped = [.. report.Skipped.Select(line => new ProfileLine(line.Line, line.Text))], SkipsScripts = report.Skipped.Count > 0,
+            Name = Path.GetFileNameWithoutExtension(path), UserName = report.Username ?? "", Password = report.Password ?? ""
+        };
+        review.Secret.IsRequired = report.NeedsCode;
+        app.ShowReview(review);
+    }
+
+    public async void ReplaceFile(EditState edit, string path)
+    {
+        var (report, refusal) = await Read(path);
+        if (app.Dialog != edit)
+        {
+            report?.Dispose();
+            return;
+        }
+        edit.Problem = refusal == null ? null : string.Format(Texts.CannotAdd, Path.GetFileName(path)) + ". " + refusal;
+        if (report == null) return;
+        edit.Replace(report);
+        (edit.File, edit.FileText, edit.SignsIn) = (Path.GetFileName(path), $"{report.Server} · {report.Transport}", report.SignsIn);
+        edit.FileNote = report.Skipped.Count switch
+        {
+            0 => null,
+            1 => Texts.SkippedOne,
+            var count => string.Format(Texts.SkippedMany, count)
+        };
+        edit.Secret.IsRequired = report.NeedsCode;
+    }
+
+    /// What the library found in a file, or why it cannot be used.
+    private async Task<(ImportReport?, string?)> Read(string path)
+    {
+        // Not on this thread: the file can be on a slow network drive, and a hostile one can take the library seconds.
+        try { return await Task.Run<(ImportReport?, string?)>(() => ReadNow(path)); }
+        catch (RefusedInput e)
+        {
+            return (null, e.Kind switch
+            {
+                "ovpn_referenced_file" or "file_error" or "invalid_file" => string.Format(Texts.CannotAddMissing, e.Detail),
+                "file_too_large" => string.Format(Texts.CannotAddLarge, MaxProfile / 1024),
+                _ => Texts.CannotAddNotOpenVpn
+            });
+        }
+        catch (CoreException e) when (e.Status == CoreStatus.TooLarge) { return (null, string.Format(Texts.CannotAddLarge, MaxProfile / 1024)); }
+        catch (CoreException e) when (e.Status == CoreStatus.InvalidUtf8) { return (null, Texts.CannotAddText); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, Texts.CannotAddOpen); }
+        catch (Exception e) { return (null, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
+    }
+
+    private (ImportReport?, string?) ReadNow(string path)
+    {
+        var tooLarge = string.Format(Texts.CannotAddLarge, MaxProfile / 1024);
+        byte[] config;
+        using (var file = File.OpenRead(path))
+        {
+            if (file.Length > MaxFile) return (null, tooLarge);
+            config = SecretBytes.New((int)file.Length);
+            file.ReadExactly(config);
+        }
+        try
+        {
+            var report = library.Review(config, Path.GetDirectoryName(Path.GetFullPath(path))!);
+            string? refusal = null;
+            if (report.Servers.Count == 0) refusal = Texts.CannotAddNotOpenVpn;
+            else if (report.Blocking.Count > 0 || report.Stored == null)
+                refusal = Texts.CannotAddLines + "\n" + string.Join('\n', report.Blocking.Select(line =>
+                    string.Format(Texts.LineAndReason, line.Line, string.Format(Texts.ReasonBecause, line.Text, line.Reason))));
+            else if (report.Stored.Length > MaxProfile) refusal = tooLarge;
+            if (refusal == null) return (report, null);
+            report.Dispose();
+            return (null, refusal);
+        }
+        finally { SecretBytes.Wipe(config); }
+    }
+
+    private static string Certificates(ImportReport report)
+    {
+        var names = report.Certificates.Select(certificate => certificate.Name switch
+        {
+            "ca" => Texts.CertificateCa,
+            "cert" => Texts.CertificateClient,
+            "key" => Texts.CertificateKey,
+            "pkcs12" => Texts.CertificateBundle,
+            "tls-auth" or "tls-crypt" or "tls-crypt-v2" => Texts.CertificateTls,
+            var name => name
+        }).Distinct().ToList();
+        if (names.Count == 0) return Texts.CertificatesNone;
+        var isInside = report.Certificates.All(certificate => certificate.File == null);
+        return string.Format(isInside ? Texts.CertificatesInside : Texts.CertificatesFolder, string.Join(", ", names));
+    }
+
+    public void PasteSecret(SecretState secret)
+    {
+        if (clipboard.Text is { } text && !string.IsNullOrWhiteSpace(text)) Take(secret, text);
+        else secret.Refuse(Texts.SecretNothing);
+    }
+
+    public void ReadSecret(SecretState secret) => Take(secret, secret.Text);
+
+    private void Take(SecretState secret, string text)
+    {
+        try
+        {
+            var key = library.ReadSecret(text);
+            var now = time.GetUtcNow();
+            secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings.Digits);
+        }
+        catch (RefusedInput e) { secret.Refuse(e.Kind == "hotp_not_supported" ? Texts.SecretCounter : null); }
+        catch (CoreException) { secret.Refuse(); }
+    }
+
+    public ProfileState? Add(ReviewState review)
+    {
+        if (review.Source is not ImportReport report) return null;
+        StoredProfile? stored = null;
+        if (!Try(() => stored = store.Add(new ProfileChange
+        {
+            Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
+            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Format = CodeFormat.Append
+        })))
+        {
+            review.Problem = Texts.CannotSave;
+            return null;
+        }
+        return Insert(stored!);
+    }
+
+    public bool Save(EditState edit)
+    {
+        var profile = edit.Profile;
+        StoredProfile? stored = null;
+        if (!Try(() => stored = store.Change(profile.Id, new ProfileChange
+        {
+            Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
+            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, RemovesCode = edit.Secret.IsRemoved, Format = (CodeFormat)edit.FormatIndex
+        })))
+        {
+            edit.Problem = Texts.CannotSave;
+            return false;
+        }
+        Show(stored!, profile);
+        return true;
+    }
+
+    public async void Delete(ProfileState profile)
+    {
+        // While it may still be connected it stays, so that the user can try again.
+        if (!await connector.Stop(profile)) return;
+        if (!Try(() => store.Delete(profile.Id)))
+        {
+            profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: Texts.CannotSave));
+            return;
+        }
+        codes.Remove(profile);
+        app.Remove(profile);
+    }
+
+    // MARK: copying
+
+    public void CopyCode(ProfileState profile)
+    {
+        if (profile.Code is { } code) Copy(code.Current, isCopied => profile.CodeCopied = isCopied);
+    }
+
+    public void CopyPasswordAndCode(ProfileState profile)
+    {
+        if (profile.Code is not { } code || store.Find(profile.Id) is not { } stored) return;
+        byte[]? password = null, both = null;
+        try
+        {
+            if ((password = store.Password(stored)) == null) return;
+            // For a page or program with one field, also when the VPN has two.
+            both = library.Compose(password, code.Current, "combined", stored.Template);
+            Copy(System.Text.Encoding.UTF8.GetString(both), isCopied => profile.PasswordCopied = isCopied);
+        }
+        catch (CryptographicException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        finally
+        {
+            SecretBytes.Wipe(password);
+            SecretBytes.Wipe(both);
+        }
+    }
+
+    private void Copy(string secret, Action<bool> show)
+    {
+        if (copied.Copy(secret, TimeSpan.FromSeconds(preferences.ClearCodeSeconds))) ShowCopied(show);
+    }
+
+    public void CopyDetails(ProfileState profile)
+    {
+        if (profile.Connection is Connection.Failed failed
+            && clipboard.Put(FailureDetails.Text(profile, failed.Failure, app.Settings.VersionText), isSecret: false) != null)
+            ShowCopied(isCopied => profile.DetailsCopied = isCopied);
+    }
+
+    public void CopyCommand(SetupState setup)
+    {
+        if (setup.CommandText is { } command && clipboard.Put(command, isSecret: false) != null) ShowCopied(isCopied => setup.CommandCopied = isCopied);
+    }
+
+    private async void ShowCopied(Action<bool> show)
+    {
+        show(true);
+        await Task.Delay(CopiedShown, time);
+        show(false);
+    }
+
+    // MARK: connecting
+
+    public void Connect(ProfileState profile) => connector.Connect(profile);
+    public void Disconnect(ProfileState profile) => _ = connector.Stop(profile);
+
+    /// Whether the service can be used. Also finds a connection that was up before the app started.
+    public async void CheckService()
+    {
+        if (isChecking) return;
+        (isChecking, lastCheck) = (true, time.GetTimestamp());
+        try
+        {
+            var (state, reply) = await connector.Check();
+            app.Settings.Service = state;
+            if (state != ServiceState.Ready)
+            {
+                // At the start, but not over what the user is doing by now.
+                if (!wasChecked && app is { Dialog: null, Page: ProfileState or AddState } || app.Page is SetupState shown && shown.Problem != state) app.ShowSetup(state);
+            }
+            else
+            {
+                if (app.Page is SetupState) app.ShowProfile();
+                if (reply!.Code is "connected" or "connecting" && !connector.IsBusy) Adopt();
+            }
+            wasChecked = true;
+        }
+        finally { isChecking = false; }
+    }
+
+    private void Adopt()
+    {
+        if (SessionRecord.Load(files) is { } record && app.Profiles.FirstOrDefault(profile => profile.Id == record.Profile) is { } profile)
+            connector.Adopt(profile, record);
+        else connector.Clear();
+    }
+
+    void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
+
+    void IConnectorEvents.CameUp(ProfileState profile)
+    {
+        if (!desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
+    }
+
+    void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp)
+    {
+        if (wasUp)
+        {
+            if (preferences.NotifyOnDrop)
+                desktop.Notify(failure.Kind == FailureKind.SignInExpired ? Notice.SignInExpired(profile) : Notice.Dropped(profile));
+        }
+        else if (!desktop.IsWindowVisible) desktop.Notify(Notice.Failed(profile));
+    }
+
+    // MARK: the app itself
+
+    public void OpenDateAndTime() => desktop.Open("ms-settings:dateandtime");
+
+    public void OpenPage(AppPage page) => desktop.Open(page switch
+    {
+        AppPage.Licenses => Repository + "/blob/main/THIRD_PARTY_NOTICES.md",
+        AppPage.Privacy => "https://passtunnel.github.io/privacy/",
+        _ => Repository
+    });
+
+    public void ShowWindow() => desktop.ShowWindow();
+
+    public void Quit()
+    {
+        if (app.Active is not { } profile)
+        {
+            Leave();
+            return;
+        }
+        app.Dialog = new QuitQuestion(profile, app, this);
+        desktop.ShowWindow();
+    }
+
+    public async void DisconnectAndQuit(QuitQuestion question)
+    {
+        // The user has seen that it may stay connected.
+        if (!question.HasFailed)
+        {
+            question.IsDisconnecting = true;
+            var isOver = await connector.Stop(question.Profile);
+            question.IsDisconnecting = false;
+            // Cancelled in the meantime.
+            if (app.Dialog != question) return;
+            if (!isOver)
+            {
+                question.HasFailed = true;
+                return;
+            }
+        }
+        Leave();
+    }
+
+    /// Also when Windows ends the app.
+    public void ClearCopied() => copied.Clear();
+
+    private void Leave()
+    {
+        ClearCopied();
+        desktop.Exit();
+    }
+}

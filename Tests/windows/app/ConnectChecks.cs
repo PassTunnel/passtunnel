@@ -1,0 +1,533 @@
+using PassTunnel.App.Live;
+using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
+using static PassTunnel.App.Checks.World;
+
+namespace PassTunnel.App.Checks;
+
+/// Connecting, the codes that are sent, and what comes back.
+internal static class ConnectChecks
+{
+    public static IReadOnlyList<(string, Action)> All { get; } =
+    [
+        ("a connect sends the sign-in and shows what came of it", Connects),
+        ("a reply without the tunnel still shows the address", NoTunnel),
+        ("a code is never sent twice", NeverTwice),
+        ("a code is never sent twice, also after a restart", NeverTwiceAfterRestart),
+        ("a code that may have been sent counts as sent", InDoubt),
+        ("a code that was not sent can be sent", NotSent),
+        ("two profiles with one secret do not send its code twice", SharedSecret),
+        ("a lost list of used codes makes the codes until now used", LostList),
+        ("a code that cannot be written down is not sent", NotWrittenDown),
+        ("a code that is about to end is not sent, if the user wants it so", Ending),
+        ("a password without a code can be sent again at once", OnlyPassword),
+        ("nothing is retried by itself", NoRetry),
+        ("a connection that drops is not made again by itself", NoReconnect),
+        ("one connection at a time", OneAtATime),
+        ("a connection that may be up blocks another", StillUp),
+        ("a wait for a code can be cancelled", CancelWait),
+        ("a connect can be cancelled", CancelConnect),
+        ("a connect that is cancelled too late is ended", CancelTooLate),
+        ("a cancelled connect does not use up a code that was not sent", CancelNotSent),
+        ("a connection the app has lost is ended first", AlreadyConnected),
+        ("a service that never answers does not hold up the app", NeverAnswers),
+        ("a disconnect that is not confirmed is said", DisconnectUnconfirmed),
+        ("a service that goes away ends the connection", ServiceGone),
+        ("a service that is only slow does not", ServiceSlow),
+        ("a connection is found again after a restart", Adopted),
+        ("a connection that belongs to no profile is ended", Unknown),
+        ("each reply is explained", Explained),
+        ("a reply with anything in it is survived", AnyReply),
+        ("each failure of the pipe is explained", PipeFailures)
+    ];
+
+    private static (World, ProfileState) Ready(string? secret = Secret)
+    {
+        var world = new World();
+        return (world, world.Add(secret: secret));
+    }
+
+    /// The codes that were sent, in order.
+    private static List<string> Sent(World world) => [.. world.Service.Connects.Select(asked => asked.Secret![Password.Length..])];
+
+    private static void Connects()
+    {
+        var (world, work) = Ready();
+        var reply = new TaskCompletionSource<Reply>();
+        world.Service.Connect = _ => reply.Task;
+        world.Connect(work);
+        That(work.Connection is Connection.Connecting, "connecting is shown");
+        var asked = world.Service.Connects.Single();
+        Same(("alice", Password + Code(Start), true), (asked.UserName, asked.Secret, asked.OneTime), "sign-in");
+        world.Pass(3);
+        reply.SetResult(world.Service.Status = FakeService.Connected);
+        world.Loop.Settle();
+        That(work.IsUp, "connected is shown");
+        Same(("10.8.0.6", "10.8.0.0/24", "10.8.0.1 for corp.example.com"), (work.Address, string.Join(' ', work.Routes), work.Dns), "tunnel");
+        Same("10.30.0.0/16: conflicts with “Ethernet”", work.NotSet.Single(), "what was left out");
+        world.Pass(3700);
+        Same("Connected · 1h 1m", work.RowStatus, "time");
+        world.Disconnect(work);
+        That(work.Connection is Connection.None && work.NotSet.Count == 0, "disconnected is shown");
+        Same("disconnect", world.Service.Ops.Last(), "the service was asked");
+    }
+
+    private static void NoTunnel()
+    {
+        var (world, work) = Ready();
+        world.Service.AnswerConnect(world.Service.Status = FakeService.Connected with { Tunnel = null, LeftOut = null });
+        world.Connect(work);
+        Same(("10.8.0.6", Texts.NotReported, Texts.NotReported), (work.Address, work.Routes.Single(), work.Dns), "tunnel");
+        world.Disconnect(work);
+        world.Pass(30);
+        world.Service.AnswerConnect(FakeService.Connected with { Tunnel = new("10.8.0.6", ["0.0.0.0/0"], [], []) });
+        world.Connect(work);
+        Same((Texts.AllTraffic, Texts.DnsUnchanged), (work.Routes.Single(), work.Dns), "all traffic");
+    }
+
+    private static void NeverTwice()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Disconnect(work);
+        world.Connect(work);
+        Same(20, (work.Connection as Connection.WaitingForCode)?.Seconds, "seconds to wait");
+        Same(1, world.Service.Connects.Count(), "connects before the next code");
+        world.Pass(8);
+        Same(12, (work.Connection as Connection.WaitingForCode)?.Seconds, "seconds to wait a little later");
+        world.Pass(13);
+        That(work.IsUp, "it goes on by itself with the next code");
+        Same($"{Code(Start)} {Code(Start.AddSeconds(21))}", string.Join(' ', Sent(world)), "codes");
+    }
+
+    private static void NeverTwiceAfterRestart()
+    {
+        var (world, work) = Ready();
+        // The app ends in the middle of it.
+        world.Service.Connect = _ => new TaskCompletionSource<Reply>().Task;
+        world.Connect(work);
+        world.Service.Reset();
+        world.Restart();
+        world.Connect(world.Find("Work"));
+        That(world.Find("Work").Connection is Connection.WaitingForCode, "it does not wait");
+        world.Pass(21);
+        Same($"{Code(Start)} {Code(Start.AddSeconds(21))}", string.Join(' ', Sent(world)), "codes");
+    }
+
+    private static void InDoubt()
+    {
+        foreach (var answer in new Func<Task<Reply>>[]
+        {
+            () => Task.FromException<Reply>(new ServiceFailure(null, mayHaveSent: true)),
+            () => Task.FromException<Reply>(new IOException("the pipe is broken")),
+            () => Task.FromResult(new Reply("connect_failed", "timeout", SignInSent: true)),
+            () => Task.FromResult(new Reply("sign_in_refused", null, SignInSent: true)),
+            // It was sent, whatever the reply says of it.
+            () => Task.FromResult(new Reply("connected", "10.8.0.6/24", SignInSent: false))
+        })
+        {
+            var (world, work) = Ready();
+            world.Service.Connect = _ => answer();
+            world.Connect(work);
+            That(work.IsUp || Failed(work).SignInSent, "the page says that it was not sent");
+            world.Disconnect(work);
+            world.Service.Reset();
+            world.Connect(work);
+            Same(1, world.Service.Connects.Count(), "connects with the same code");
+            world.Pass(21);
+            Same(2, Sent(world).Distinct().Count(), "codes");
+        }
+    }
+
+    private static void NotSent()
+    {
+        foreach (var answer in new Func<Task<Reply>>[]
+        {
+            () => Task.FromResult(new Reply("connect_failed", "timeout", SignInSent: false)),
+            () => Task.FromResult(new Reply("in_use")),
+            () => Task.FromException<Reply>(new ServiceFailure(ServiceState.NotRunning, mayHaveSent: false))
+        })
+        {
+            var (world, work) = Ready();
+            world.Service.Connect = _ => answer();
+            world.Connect(work);
+            That(!Failed(work).SignInSent, "the page says that it was sent");
+            world.Service.Reset();
+            world.Connect(work);
+            That(work.IsUp, "the user has to wait for no reason");
+            Same($"{Code(Start)} {Code(Start)}", string.Join(' ', Sent(world)), "codes");
+        }
+    }
+
+    private static void SharedSecret()
+    {
+        var (world, work) = Ready();
+        // As another app shows it.
+        var lab = world.Add("Lab", secret: "jbsw y3dp ehpk 3pxp");
+        world.Connect(work);
+        world.Disconnect(work);
+        world.Connect(lab);
+        Same(1, world.Service.Connects.Count(), "connects with the same code");
+        world.Pass(21);
+        That(lab.IsUp, "it goes on with the next code");
+    }
+
+    private static void LostList()
+    {
+        var (world, _) = Ready();
+        world.Files.Contents["used-codes"] = [1, 2, 3];
+        world.Restart();
+        world.Connect(world.Find("Work"));
+        Same(0, world.Service.Connects.Count(), "connects with a code that may have been sent");
+        world.Pass(21);
+        That(world.Find("Work").IsUp, "it goes on with the next code");
+    }
+
+    private static void NotWrittenDown()
+    {
+        var (world, work) = Ready();
+        world.Files.Fails = name => name == "used-codes";
+        world.Connect(work);
+        Same(0, world.Service.Connects.Count(), "connects");
+        Same(Texts.ReasonCannotRemember, Failed(work).Reason, "reason");
+    }
+
+    private static void Ending()
+    {
+        var (world, work) = Ready();
+        world.Pass(16);
+        world.Connect(work);
+        Same(4, (work.Connection as Connection.WaitingForCode)?.Seconds, "seconds to wait");
+        world.Pass(5);
+        Same(Code(Start.AddSeconds(21)), Sent(world).Single(), "code");
+
+        (world, work) = Ready();
+        world.App.Settings.WaitForFreshCode = false;
+        world.Pass(16);
+        world.Connect(work);
+        Same(Code(Start), Sent(world).Single(), "code without the setting");
+    }
+
+    private static void OnlyPassword()
+    {
+        var (world, work) = Ready(secret: null);
+        for (var i = 0; i < 2; i++)
+        {
+            world.Connect(work);
+            That(work.IsUp, "it is not connected");
+            Same((Password, false), (world.Service.Connects.Last().Secret, world.Service.Connects.Last().OneTime), "sign-in");
+            world.Disconnect(work);
+        }
+    }
+
+    private static void NoRetry()
+    {
+        foreach (var code in new[] { "sign_in_refused", "sign_in_expired", "sign_in_unavailable", "connect_failed", "busy", "internal_error" })
+        {
+            var (world, work) = Ready();
+            world.Service.AnswerConnect(new(code, null, SignInSent: true));
+            world.Connect(work);
+            world.Pass(900);
+            Same(1, world.Service.Connects.Count(), $"connects after {code}");
+            That(work.HasFailure, "the reason is no longer shown");
+        }
+    }
+
+    private static void NoReconnect()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Service.Status = new("disconnected", "server_lost ping-exit");
+        world.Pass(900);
+        Same(1, world.Service.Connects.Count(), "connects");
+        Same(FailureKind.Dropped, Failed(work).Kind, "failure");
+        That(Failed(work).Reason!.Contains("server_lost ping-exit"), "the service's words");
+
+        (world, work) = Ready();
+        world.Connect(work);
+        world.Service.Status = new("sign_in_expired", null, true);
+        world.Pass(900);
+        Same((1, FailureKind.SignInExpired), (world.Service.Connects.Count(), Failed(work).Kind), "the server asks again");
+    }
+
+    private static void OneAtATime()
+    {
+        var (world, work) = Ready();
+        var lab = world.Add("Lab", secret: null);
+        world.Connect(work);
+        world.Connect(lab);
+        That(world.App.Dialog is SwitchQuestion && work.IsUp && !lab.IsActive, "the user is not asked");
+        ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+        world.Loop.Settle();
+        That(!work.IsActive && lab.IsUp, "it does not switch");
+        Same("connect disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
+
+        // Also when something does not ask.
+        world.Actions.Connect(work);
+        world.Pass(31);
+        That(work.IsUp && !lab.IsActive, "two at a time");
+        Same("disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status").TakeLast(2)), "requests without the question");
+
+        // Twice the same.
+        world.Actions.Connect(work);
+        world.Loop.Settle();
+        Same(3, world.Service.Connects.Count(), "connects after a second click");
+    }
+
+    private static void StillUp()
+    {
+        var (world, work) = Ready();
+        var lab = world.Add("Lab", secret: null);
+        world.Connect(work);
+        world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
+        world.Actions.Connect(lab);
+        world.Loop.Settle();
+        That(work.IsUp && Failed(lab).Kind == FailureKind.Other, "the other one goes on");
+        Same(1, world.Service.Connects.Count(), "connects");
+    }
+
+    private static void CancelWait()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Disconnect(work);
+        world.Connect(work);
+        world.Pass(5);
+        world.Disconnect(work);
+        That(work.Connection is Connection.None, "it still waits");
+        world.Pass(60);
+        Same(1, world.Service.Connects.Count(), "connects");
+    }
+
+    private static void CancelConnect()
+    {
+        var (world, work) = Ready();
+        var reply = new TaskCompletionSource<Reply>();
+        var asked = 0;
+        world.Service.Connect = _ => reply.Task;
+        // The first ones come before the service has begun.
+        world.Service.Disconnect = () =>
+        {
+            if (++asked < 4) return Task.FromResult(new Reply("not_connected"));
+            reply.TrySetResult(new("disconnected", null, SignInSent: true));
+            return Task.FromResult(new Reply("disconnected"));
+        };
+        world.Connect(work);
+        world.Pass(2);
+        world.Disconnect(work);
+        That(work.IsDisconnecting && !work.CanAct, "disconnecting is shown");
+        world.Pass(2);
+        That(work.Connection is Connection.None && asked == 4, $"it is {work.Connection} after {asked} requests");
+        world.Service.Reset();
+        world.Connect(work);
+        That(work.Connection is Connection.WaitingForCode, "the code was sent, and is sent again");
+    }
+
+    private static void CancelTooLate()
+    {
+        var (world, work) = Ready();
+        var reply = new TaskCompletionSource<Reply>();
+        world.Service.Connect = _ => reply.Task;
+        world.Connect(work);
+        world.Disconnect(work);
+        world.Pass(1);
+        world.Service.Status = FakeService.Connected;
+        reply.SetResult(FakeService.Connected);
+        world.Pass(5);
+        That(work.Connection is Connection.None, $"it is {work.Connection}");
+        Same("not_connected", world.Service.Status.Code, "what the service has");
+        That(world.Desktop.Notices.Count == 0, "a notification for what nobody wants any more");
+    }
+
+    private static void CancelNotSent()
+    {
+        var (world, work) = Ready();
+        var reply = new TaskCompletionSource<Reply>();
+        world.Service.Connect = _ => reply.Task;
+        world.Service.Disconnect = () =>
+        {
+            reply.TrySetResult(new("disconnected", null, SignInSent: false));
+            return Task.FromResult(new Reply("disconnected"));
+        };
+        world.Connect(work);
+        world.Disconnect(work);
+        world.Service.Reset();
+        world.Connect(work);
+        That(work.IsUp, $"it is {work.Connection}");
+    }
+
+    private static void AlreadyConnected()
+    {
+        var (world, work) = Ready();
+        var first = true;
+        world.Service.Connect = _ =>
+        {
+            var reply = first ? new Reply("already_connected") : FakeService.Connected;
+            first = false;
+            return Task.FromResult(world.Service.Status = reply);
+        };
+        world.Connect(work);
+        That(work.IsUp, "it does not connect");
+        Same("connect disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
+
+        (world, work) = Ready();
+        world.Service.AnswerConnect(new("already_connected"));
+        world.Connect(work);
+        world.Pass(60);
+        Same(2, world.Service.Connects.Count(), "it goes on for ever");
+    }
+
+    private static void NeverAnswers()
+    {
+        var (world, work) = Ready();
+        world.Service.Connect = _ => new TaskCompletionSource<Reply>().Task;
+        world.Connect(work);
+        world.Pass(90);
+        That(work.IsActive, "it gives up before the service does");
+        world.Pass(10);
+        That(Failed(work).SignInSent, "the code may have been sent");
+        Same("disconnect", world.Service.Ops.Last(), "nothing may be left that nobody knows of");
+    }
+
+    private static void DisconnectUnconfirmed()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Service.Disconnect = () => new TaskCompletionSource<Reply>().Task;
+        world.Disconnect(work);
+        That(work.IsDisconnecting, "disconnecting is shown");
+        world.Pass(32);
+        That(work.IsUp, $"it says {work.Connection}, but the connection may be there");
+        That(work.Activity.Any(entry => entry.Text == Texts.ActivityStillUp), "it is not said");
+        world.Service.Disconnect = () => Task.FromResult(new Reply("unidentified_client"));
+        world.Disconnect(work);
+        That(work.IsUp, "a reply that does not speak of the end is taken for it");
+        world.Service.Reset();
+        world.Service.Status = FakeService.Connected;
+        world.Disconnect(work);
+        That(work.Connection is Connection.None, "another try does not end it");
+    }
+
+    private static void ServiceGone()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Service.Fail(ServiceState.NotRunning);
+        world.Pass(2);
+        That(work.IsUp, "once is not enough");
+        world.Pass(2.5);
+        Same(FailureKind.Dropped, Failed(work).Kind, "failure");
+        Same(ServiceState.NotRunning, world.App.Settings.Service, "what the settings say");
+    }
+
+    private static void ServiceSlow()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Service.AnswersStatus = () => new TaskCompletionSource<Reply>().Task;
+        world.Pass(120);
+        That(work.IsUp, "it is no longer shown");
+        world.Service.AnswersStatus = null;
+        world.Pass(15);
+        world.Service.Status = new("disconnected", "openvpn_exited 1");
+        world.Pass(5);
+        Same(FailureKind.Dropped, Failed(work).Kind, "failure");
+    }
+
+    private static void Adopted()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        world.Pass(600);
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        work = world.Find("Work");
+        That(work.IsUp, $"it is {work.Connection}");
+        Same(Start, work.Up!.Since, "since when");
+        Same("10.8.0.6", work.Address, "address");
+        world.Disconnect(work);
+        Same("not_connected", world.Service.Status.Code, "it can be ended");
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(!world.Find("Work").IsActive, "it is shown again");
+    }
+
+    private static void Unknown()
+    {
+        var world = new World();
+        world.Service.Status = FakeService.Connected;
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        Same("not_connected", world.Service.Status.Code, "what the service has");
+    }
+
+    private static void Explained()
+    {
+        foreach (var (reply, sent, kind, part) in new (Reply, bool, FailureKind, string?)[]
+        {
+            (new("sign_in_refused", "AUTH_FAILED", true), true, FailureKind.SignInRejected, "AUTH_FAILED"),
+            (new("sign_in_expired", null, true), true, FailureKind.SignInExpired, null),
+            (new("sign_in_unavailable", null, true), true, FailureKind.Other, "could not check"),
+            (new("connect_failed", "timeout"), false, FailureKind.Unreachable, "60 s"),
+            (new("connect_failed", "server_lost ping-restart"), false, FailureKind.Unreachable, "ping-restart"),
+            (new("connect_failed", "openvpn_exited 1"), false, FailureKind.Unreachable, null),
+            (new("connect_failed", "openvpn_exited 0xC0000135"), false, FailureKind.Other, "0xC0000135"),
+            (new("config_too_large"), false, FailureKind.ProfileRefused, null),
+            (new("in_use"), false, FailureKind.InUse, null),
+            (new("service_stopping"), false, FailureKind.ServiceNotRunning, null),
+            (new("route_conflict", "10.0.0.0/8"), false, FailureKind.Other, "conflicts with another network"),
+            (new("something_new", "words"), false, FailureKind.Other, "something_new"),
+            (new("server_not_trusted"), false, FailureKind.Other, "taken the place")
+        })
+        {
+            var failure = Failures.Explain(reply, sent, wasUp: false);
+            Same((kind, sent), (failure.Kind, failure.SignInSent), $"{reply.Code} {reply.Detail}");
+            That(part == null || failure.Reason!.Contains(part), $"{reply.Code}: {failure.Reason}");
+        }
+        var refused = Failures.Explain(new("config_not_allowed", "line 17: cryptoapicert: the service must not use it"), false, false);
+        Same((17, "cryptoapicert", "the service must not use it"), (refused.Line!.Number, refused.Line.Text, refused.Reason), "the line of a refused profile");
+        foreach (var code in new[] { "disconnected", "connect_failed", "in_use", "internal_error" })
+            Same(FailureKind.Dropped, Failures.Explain(new(code), true, wasUp: true).Kind, $"{code} of a connection that was up");
+    }
+
+    private static void AnyReply()
+    {
+        var random = new Random(396);
+        string?[] details = [null, "", " ", "line : :", "line 99999999999999: a: b", new string('x', 60_000), "{0} {1}", "\0\n\r"];
+        foreach (var code in new[] { "", "connected", "config_not_allowed", "connect_failed", "sign_in_refused", "{0}", "disconnected", "not_connected", new string('y', 9_000) })
+        {
+            foreach (var detail in details)
+            {
+                var (world, work) = Ready(secret: null);
+                world.Service.AnswerConnect(new(code, detail, random.Next(2) == 0, random.Next(2) == 0 ? null : [""], null));
+                world.Service.Status = new(code, detail);
+                world.Connect(work);
+                world.Pass(5);
+                world.Actions.CopyDetails(work);
+                That(code == "connected" ? work.IsUp : work.HasFailure, $"{code}: {work.Connection}");
+                That(work.Failure?.Message.Contains("defect: ") != true, $"{code}: {work.Failure?.Message}");
+            }
+        }
+    }
+
+    private static void PipeFailures()
+    {
+        foreach (var (error, isInstalled, state, sent) in new (Exception, bool, ServiceState?, bool)[]
+        {
+            (new System.ComponentModel.Win32Exception(2), true, ServiceState.NotRunning, false),
+            (new System.ComponentModel.Win32Exception(2), false, ServiceState.NotInstalled, false),
+            (new System.ComponentModel.Win32Exception(5), true, ServiceState.NoAccess, false),
+            (new System.ComponentModel.Win32Exception(231), true, null, false),
+            (new RefusedException("server_not_trusted", "the pipe belongs to somebody"), true, null, false),
+            (new RefusedException("message_too_large"), true, null, true),
+            (new IOException("the pipe is broken"), true, null, true),
+            (new OperationCanceledException(), true, null, true)
+        })
+        {
+            var failure = PipeService.Explain(error, () => isInstalled);
+            Same((state, sent), (failure.State, failure.MayHaveSent), $"{error.GetType().Name} {error.Message}");
+        }
+    }
+}

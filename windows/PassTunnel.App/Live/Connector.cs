@@ -1,0 +1,380 @@
+using System.Net;
+using System.Security.Cryptography;
+using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
+
+namespace PassTunnel.App.Live;
+
+/// What the connector tells the rest of the app.
+public interface IConnectorEvents
+{
+    void CameUp(ProfileState profile);
+    void Failed(ProfileState profile, Failure failure, bool wasUp);
+    void ServiceSeen(ServiceState state);
+}
+
+/// Connects, watches and disconnects, one profile at a time. Everything runs on the thread of the window; between two `await`s nothing
+/// else can come in between.
+///
+/// A one-time code is written down as used before the service gets it, and only taken back when the service says that it was not sent.
+/// Nothing is tried again without the user.
+public sealed class Connector(
+    IService service, ProfileStore store, Library library, UsedCodes used, IFiles files, TimeProvider time, Func<bool> waitsForFreshCode,
+    IConnectorEvents events)
+{
+    /// Longer than `PipeClient` waits, which is longer than the service takes.
+    private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(95), DisconnectLimit = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan StatusLimit = TimeSpan.FromSeconds(10), Poll = TimeSpan.FromSeconds(2), Retry = TimeSpan.FromMilliseconds(250);
+
+    /// One connect, from the click until nothing of it is left.
+    private sealed class Attempt(ProfileState profile)
+    {
+        private TaskCompletionSource stop = new();
+
+        public ProfileState Profile => profile;
+        public Task Stopped => stop.Task;
+        public bool IsStopped => stop.Task.IsCompleted;
+
+        /// Set while somebody waits for the end: true when it is over, false when the service did not confirm it.
+        public TaskCompletionSource<bool>? Stopping { get; private set; }
+
+        /// The user wanted the end, also if the service did not confirm it at once.
+        public bool IsUnwanted { get; set; }
+        public Connection.Up? Up { get; set; }
+        public long? CodeEnd { get; set; }
+        public DateTimeOffset SentAt { get; set; }
+        public int? SecondsLeft { get; set; }
+
+        /// Whether the server has the sign-in, or may have it.
+        public bool IsSent { get; set; }
+
+        public Task<bool> RequestStop()
+        {
+            if (Stopping != null) return Stopping.Task;
+            IsUnwanted = true;
+            var stopping = Stopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (profile.IsActive) profile.Connection = new Connection.Disconnecting();
+            // Last, because the attempt goes on at once.
+            stop.SetResult();
+            return stopping.Task;
+        }
+
+        /// The connection may still be there, so it is watched again.
+        public void GoOn()
+        {
+            stop = new();
+            var stopping = Stopping;
+            Stopping = null;
+            stopping?.SetResult(false);
+        }
+    }
+
+    private sealed record Answer(Reply? Reply, ServiceFailure? Failure = null);
+
+    private readonly List<Attempt> attempts = [];
+    private Task clearing = Task.CompletedTask;
+
+    public bool IsBusy => attempts.Count > 0;
+
+    public void Connect(ProfileState profile)
+    {
+        if (attempts.Any(attempt => attempt.Profile == profile) || store.Find(profile.Id) is not { } stored) return;
+        var others = attempts.ToList();
+        var attempt = new Attempt(profile);
+        attempts.Add(attempt);
+        profile.NotSet = [];
+        profile.Connection = new Connection.Connecting();
+        _ = Run(attempt, async () =>
+        {
+            await clearing;
+            // The user was asked before (`SwitchQuestion`). This holds however the connect came about.
+            foreach (var other in others)
+                if (!await Stop(other.Profile))
+                    return new Failure(FailureKind.Other, Reason: Texts.ActivityStillUp + ".");
+            return await Make(attempt, stored);
+        });
+    }
+
+    /// True when it is over, false when the service did not confirm it: then the connection may still be up.
+    public Task<bool> Stop(ProfileState profile) =>
+        attempts.Find(attempt => attempt.Profile == profile)?.RequestStop() ?? Task.FromResult(true);
+
+    /// Goes on with a connection that was up when the app started.
+    public void Adopt(ProfileState profile, SessionRecord record)
+    {
+        if (IsBusy) return;
+        var attempt = new Attempt(profile) { SentAt = record.SentAt.ToLocalTime(), IsSent = true };
+        attempts.Add(attempt);
+        profile.Connection = new Connection.Connecting();
+        profile.Log(time.GetLocalNow(), Texts.ActivityFound);
+        _ = Run(attempt, () => Follow(attempt, record.Since.ToLocalTime()));
+    }
+
+    /// Ends a connection of this user that no profile belongs to. Nobody could see it, or end it later.
+    public void Clear()
+    {
+        if (!IsBusy && clearing.IsCompleted) clearing = Ask(new Request("disconnect"), DisconnectLimit);
+    }
+
+    public async Task<(ServiceState State, Reply? Reply)> Check()
+    {
+        var answer = await Ask(new Request("status"), StatusLimit);
+        return (answer.Failure == null ? ServiceState.Ready : answer.Failure.State ?? ServiceState.NotRunning, answer.Reply);
+    }
+
+    /// The seconds until a fresh code.
+    public void Tick()
+    {
+        foreach (var attempt in attempts)
+            if (attempt is { CodeEnd: { } end, IsStopped: false }) attempt.Profile.Connection = Waiting(end);
+    }
+
+    private Connection.WaitingForCode Waiting(long end) =>
+        new(Math.Max(1, (int)Math.Ceiling(end - time.GetUtcNow().ToUnixTimeMilliseconds() / 1000.0)));
+
+    // MARK: one attempt
+
+    /// `work` gives why it ended, or null when the user wanted it.
+    private async Task Run(Attempt attempt, Func<Task<Failure?>> work)
+    {
+        Failure? failure;
+        try { failure = await work(); }
+        catch (OperationCanceledException) when (attempt.IsStopped) { failure = null; }
+        catch (CryptographicException) { failure = new(FailureKind.Unreadable, attempt.IsSent); }
+        // The kind only: a message could have something of the profile in it.
+        catch (Exception e) { failure = new(FailureKind.Other, attempt.IsSent, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
+        if (attempt.IsUnwanted) failure = null;
+
+        attempts.Remove(attempt);
+        try { SessionRecord.Delete(files); }
+        catch (Exception) { /* It is over all the same. The next start asks the service before it believes the record. */ }
+        var profile = attempt.Profile;
+        profile.NotSet = [];
+        profile.Connection = failure == null ? new Connection.None() : new Connection.Failed(failure);
+        var (text, tone) = Describe(failure);
+        profile.Log(time.GetLocalNow(), text, tone);
+        attempt.Stopping?.TrySetResult(true);
+        if (failure != null) events.Failed(profile, failure, attempt.Up != null);
+    }
+
+    private static (string, Tone) Describe(Failure? failure) => failure?.Kind switch
+    {
+        null => (Texts.ActivityDisconnected, Tone.Normal),
+        FailureKind.SignInRejected => (Texts.ActivityRejected, Tone.Bad),
+        FailureKind.SignInExpired => (Texts.ActivityExpired, Tone.Waiting),
+        FailureKind.Unreachable => (Texts.ActivityNoAnswer, Tone.Bad),
+        FailureKind.ServiceNotRunning => (Texts.ActivityNoService, Tone.Bad),
+        FailureKind.NoAccess => (Texts.ActivityAccess, Tone.Bad),
+        FailureKind.InUse => (Texts.ActivityInUse, Tone.Waiting),
+        FailureKind.ProfileRefused => (Texts.ActivityRefused, Tone.Bad),
+        FailureKind.Unreadable => (Texts.ActivityUnreadable, Tone.Bad),
+        FailureKind.Dropped => (string.Format(Texts.ActivityDropped, failure.Reason ?? Texts.ActivityNoService), Tone.Bad),
+        _ => (Texts.ActivityFailed, Tone.Bad)
+    };
+
+    private async Task<Failure?> Make(Attempt attempt, StoredProfile stored)
+    {
+        if (attempt.IsStopped) throw new OperationCanceledException();
+        attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnecting, stored.Server, stored.Transport));
+        for (var isAgain = false; ; isAgain = true)
+        {
+            var (answer, refusal) = await SignIn(attempt, stored);
+            if (refusal != null) return refusal;
+            if (answer!.Reply is not { } reply)
+            {
+                // Nothing may be left that nobody knows of.
+                if (answer.Failure!.MayHaveSent) await Ask(new Request("disconnect"), DisconnectLimit);
+                return Failures.Explain(answer.Failure, attempt.IsSent);
+            }
+            if (reply.Code == "connected")
+            {
+                ShowUp(attempt, reply, time.GetLocalNow());
+                return await Follow(attempt, null);
+            }
+            // A connection of this user that the app has lost. It was not looked at, let alone given the code.
+            if (reply.Code != "already_connected" || isAgain || attempt.IsStopped)
+                return Failures.Explain(reply, attempt.IsSent, wasUp: false, attempt.SecondsLeft);
+            await Ask(new Request("disconnect"), DisconnectLimit);
+        }
+    }
+
+    /// Waits for a code that may be sent, and gives the service all it needs. The second value is why it did not come to that.
+    private async Task<(Answer?, Failure?)> SignIn(Attempt attempt, StoredProfile stored)
+    {
+        var profile = attempt.Profile;
+        var code = stored.SignsIn ? await FreshCode(attempt, stored) : null;
+        byte[]? config = null, password = null, secret = null, userName = null;
+        try
+        {
+            config = store.Config(stored);
+            if (stored.SignsIn)
+            {
+                password = store.Password(stored) ?? throw new CryptographicException();
+                secret = library.Compose(password, code?.Code.Current, stored.Delivery, stored.Template);
+                userName = SecretBytes.From(stored.UserName);
+            }
+            if (code != null)
+            {
+                try { used.Add(code.Secret, code.Code); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
+                {
+                    return (null, new Failure(FailureKind.Other, Reason: Texts.ReasonCannotRemember));
+                }
+            }
+            attempt.SentAt = time.GetLocalNow();
+            attempt.SecondsLeft = code == null ? null : (int)Math.Ceiling(code.Code.SecondsLeft(attempt.SentAt));
+            // In doubt it was sent: whatever goes wrong from here on, only the service's word changes that.
+            attempt.IsSent = stored.SignsIn;
+            Remember(profile, attempt.SentAt, attempt.SentAt);
+            profile.Connection = new Connection.Connecting();
+            if (stored.SignsIn) profile.Log(attempt.SentAt, Sending(stored, code?.Code.Current, attempt.SecondsLeft));
+
+            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null : null));
+            attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
+            if (code != null && !attempt.IsSent)
+            {
+                try { used.Remove(code.Secret, code.Code); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { /* Then it counts as sent. */ }
+            }
+            return (answer, null);
+        }
+        finally
+        {
+            foreach (var value in new[] { config, password, secret, userName }) SecretBytes.Wipe(value);
+        }
+    }
+
+    private static string Sending(StoredProfile stored, string? code, int? secondsLeft) => code == null
+        ? string.Format(Texts.ActivitySending, stored.UserName, "••••••••")
+        : string.Format(Texts.ActivitySendingCode, stored.UserName, "••••••••+" + CodeState.Half(code), secondsLeft);
+
+    private sealed record Fresh(string Secret, CodeMoment Code);
+
+    /// Null for a profile without codes. A code that may have been sent is never given again, and one that is about to run out only if the
+    /// user wants it so.
+    private async Task<Fresh?> FreshCode(Attempt attempt, StoredProfile stored)
+    {
+        for (var hasSaid = false; ; hasSaid = true)
+        {
+            if (attempt.IsStopped) throw new OperationCanceledException();
+            var now = time.GetUtcNow();
+            if (store.CodeSecret(stored) is not { } secret) return null;
+            Fresh fresh;
+            try { fresh = new(UsedCodes.NameOf(secret), library.Codes(secret, stored.Codes, now)); }
+            finally { SecretBytes.Wipe(secret); }
+
+            var left = fresh.Code.SecondsLeft(now);
+            var isUsed = used.IsUsed(fresh.Secret, fresh.Code);
+            var isEnding = waitsForFreshCode() && stored.Codes.Period > CodeState.FewSeconds && left <= CodeState.FewSeconds;
+            if (!isUsed && !isEnding) return fresh;
+
+            attempt.CodeEnd = fresh.Code.End;
+            attempt.Profile.Connection = Waiting(fresh.Code.End);
+            var half = CodeState.Half(fresh.Code.Current);
+            if (!hasSaid)
+                attempt.Profile.Log(
+                    time.GetLocalNow(), isUsed ? string.Format(Texts.ActivityUsed, half) : string.Format(Texts.ActivityWaiting, half, (int)Math.Ceiling(left)),
+                    Tone.Waiting);
+            await Task.WhenAny(attempt.Stopped, Task.Delay(TimeSpan.FromSeconds(Math.Max(0, left) + 0.25), time));
+            attempt.CodeEnd = null;
+        }
+    }
+
+    /// Asks for the connection. When the user no longer wants it, it is ended, and the reply is still waited for: it says whether the
+    /// code was sent.
+    private async Task<Answer> Send(Attempt attempt, Request connect)
+    {
+        var asking = Ask(connect, ConnectLimit);
+        await Task.WhenAny(asking, attempt.Stopped);
+        while (!asking.IsCompleted)
+        {
+            var end = await Ask(new Request("disconnect"), DisconnectLimit);
+            // The service may still be looking at the profile. Then there is nothing to end yet.
+            if (end.Reply?.Code is null or "not_connected") await Task.WhenAny(asking, Task.Delay(Retry, time));
+            else await asking;
+        }
+        return await asking;
+    }
+
+    /// Looks after a connection until it ends. `since` is for one that the app only finds.
+    private async Task<Failure?> Follow(Attempt attempt, DateTimeOffset? since)
+    {
+        var (silent, isFirst) = (0, since != null);
+        while (true)
+        {
+            if (!isFirst) await Task.WhenAny(attempt.Stopped, Task.Delay(Poll, time));
+            isFirst = false;
+            if (attempt.IsStopped && await Disconnect(attempt)) return null;
+
+            var answer = await Ask(new Request("status"), StatusLimit);
+            if (answer.Reply is { } reply)
+            {
+                silent = 0;
+                if (reply.Code == "connected")
+                {
+                    if (attempt.IsStopped) continue;
+                    if (attempt.Up == null) ShowUp(attempt, reply, since ?? time.GetLocalNow());
+                    // It outlived the wish to end it. If it ends now, that is news.
+                    attempt.IsUnwanted = false;
+                }
+                else if (reply.Code != "connecting") return Failures.Explain(reply, attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
+            }
+            // Without the service there is no connection: OpenVPN ends with it. Twice, because it could just be starting again.
+            else if (answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled)
+            {
+                if (++silent == 2) return new Failure(attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong);
+            }
+        }
+    }
+
+    /// Whether it is over.
+    private async Task<bool> Disconnect(Attempt attempt)
+    {
+        var answer = await Ask(new Request("disconnect"), DisconnectLimit);
+        // The reply is what ended the session, whatever that was. These are the ones that do not speak of its end.
+        var isOver = answer.Reply is { } reply
+            ? reply.Code is not ("bad_request" or "unidentified_client" or "busy" or "connecting" or "connected")
+            : answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled;
+        if (isOver) return true;
+        attempt.Profile.Log(time.GetLocalNow(), Texts.ActivityStillUp, Tone.Bad);
+        attempt.Profile.Connection = (Connection?)attempt.Up ?? new Connection.Connecting();
+        attempt.GoOn();
+        return false;
+    }
+
+    private void ShowUp(Attempt attempt, Reply reply, DateTimeOffset since)
+    {
+        var tunnel = reply.Tunnel;
+        attempt.Up = new Connection.Up(
+            since, attempt.SentAt, tunnel?.Address ?? AddressIn(reply.Detail), tunnel?.Routes, tunnel?.DnsServers, tunnel?.DnsDomains ?? []);
+        Remember(attempt.Profile, since, attempt.SentAt);
+        attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnected, attempt.Up.Address), Tone.Good);
+        // Somebody may already want the end.
+        if (attempt.IsStopped) return;
+        attempt.Profile.NotSet = reply.LeftOut ?? [];
+        attempt.Profile.Connection = attempt.Up;
+        events.CameUp(attempt.Profile);
+    }
+
+    /// The service does not send `Tunnel` yet. What it says for people starts with the address: "10.8.0.6/24, usable 8 ms after …".
+    private static string AddressIn(string? detail) =>
+        IPAddress.TryParse(detail?.Split(',')[0].Split('/')[0], out var address) ? address.ToString() : Texts.NotReported;
+
+    private void Remember(ProfileState profile, DateTimeOffset since, DateTimeOffset sentAt)
+    {
+        try { new SessionRecord(profile.Id, since, sentAt).Save(files); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Only an app that starts again misses it. */ }
+    }
+
+    /// A service that does not answer at all must not hold up the app for ever.
+    private async Task<Answer> Ask(Request request, TimeSpan limit)
+    {
+        Answer answer;
+        try { answer = new(await service.Send(request).WaitAsync(limit, time)); }
+        catch (ServiceFailure failure) { answer = new(null, failure); }
+        catch (Exception) { answer = new(null, new ServiceFailure(null, mayHaveSent: true)); }
+        if (answer.Failure == null) events.ServiceSeen(ServiceState.Ready);
+        else if (answer.Failure.State is { } state) events.ServiceSeen(state);
+        return answer;
+    }
+}

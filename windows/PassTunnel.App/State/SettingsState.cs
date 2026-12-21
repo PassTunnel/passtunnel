@@ -2,15 +2,19 @@ namespace PassTunnel.App.State;
 
 public enum AppTheme { System, Light, Dark }
 
+/// Whether this user can connect with the Windows service.
+public enum ServiceState { Ready, NotRunning, NotInstalled, NoAccess }
+
 public sealed class SettingsState(AppState app, IAppActions actions) : Observable
 {
-    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, isServiceRunning = true;
+    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true;
+    private ServiceState service;
     private int clearCodeIndex = 1, themeIndex;
 
     public bool StartWithWindows { get => startWithWindows; set => Set(ref startWithWindows, value); }
     public bool WaitForFreshCode { get => waitForFreshCode; set => Set(ref waitForFreshCode, value); }
     public bool NotifyOnDrop { get => notifyOnDrop; set => Set(ref notifyOnDrop, value); }
-    public bool IsServiceRunning { get => isServiceRunning; set => Set(ref isServiceRunning, value); }
+    public ServiceState Service { get => service; set => Set(ref service, value); }
 
     public IReadOnlyList<string> ClearCodeTimes { get; } = [Texts.After30, Texts.After60, Texts.After120];
     public int ClearCodeIndex { get => clearCodeIndex; set => Set(ref clearCodeIndex, value); }
@@ -19,8 +23,16 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
     public int ThemeIndex { get => themeIndex; set => Set(ref themeIndex, value); }
     public AppTheme Theme => (AppTheme)themeIndex;
 
-    public bool IsServiceStopped => !isServiceRunning;
-    public string ServiceText => isServiceRunning ? Texts.ServiceRunning : Texts.ServiceStopped;
+    public bool IsServiceRunning => service == ServiceState.Ready;
+    public bool IsServiceStopped => !IsServiceRunning;
+    public string ServiceText => service switch
+    {
+        ServiceState.Ready => Texts.ServiceRunning,
+        ServiceState.NotRunning => Texts.ServiceStopped,
+        ServiceState.NotInstalled => Texts.ServiceMissing,
+        _ => Texts.ServiceNoAccess
+    };
+    public Command OpenSetup => new(() => app.ShowSetup(service));
     public string VersionText { get; init; } = string.Format(Texts.Version, typeof(SettingsState).Assembly.GetName().Version?.ToString(3));
 
     public Command Back => new(app.CloseSettings);

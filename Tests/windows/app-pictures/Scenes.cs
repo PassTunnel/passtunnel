@@ -44,6 +44,25 @@ internal static class Scenes
         new("05-connected-narrow", () => Profile(Connect), Narrow),
         new("05-connected-narrow-end", () => Profile(p => { Connect(p); LeaveOut(p); }), Narrow, After: ScrollToEnd),
         new("05-connected-wide", () => Profile(p => { Connect(p); LeaveOut(p); }), 1680, 940, 1),
+        new("05-connected-not-set", () => Profile(p =>
+        {
+            Connect(p);
+            p.NotSet = ["10.30.0.0/16: conflicts with the network of “Ethernet”", "dns6 2001:db8::1: IPv6 is not supported"];
+        }), Height: 900),
+        new("05-connected-all-traffic", () => Profile(p =>
+        {
+            Connect(p);
+            p.Connection = p.Up! with { Routes = ["0.0.0.0/0"], DnsServers = [], DnsDomains = [] };
+        })),
+        new("05-connected-not-reported", () => Profile(p =>
+        {
+            Connect(p);
+            p.Connection = p.Up! with { Routes = null, DnsServers = null, DnsDomains = [] };
+        })),
+        new("05-disconnecting", () => Profile(p => { Connect(p); p.Connection = new Connection.Disconnecting(); })),
+        new("05-certificate-only", () => Profile(p => (p.SignsIn, p.Code) = (false, null))),
+        new("05-separate-code", () => Profile(p => p.SendsCodeSeparately = true)),
+        new("06-damaged-profile", () => App(app => app.Damaged = ["home.json"])),
         new("06-long-names", () => LongNames(), 1080),
         new("06-long-names-narrow", () => LongNames(), Narrow),
         new("07-add", () => App(app => app.StartAdd())),
@@ -60,6 +79,22 @@ internal static class Scenes
             review.Secret.Text = "482 913";
             app.ShowReview(review);
         })),
+        new("08-review-certificate-only", () => App(app => app.ShowReview(new ReviewState(app, app.Actions)
+        {
+            FileName = "work.ovpn", Folder = "Downloads", Server = "vpn.example.com:1194", Transport = "UDP",
+            Certificates = "CA, client certificate, key, inside the file", SignsIn = false, Name = "Work"
+        }))),
+        new("08-review-typed-secret", () => App(app =>
+        {
+            var review = ExampleData.Review(app);
+            foreach (var letter in "JBSWY3DP") review.Secret.Text += letter;
+            app.ShowReview(review);
+        })),
+        new("08-review-not-saved", () => App(app =>
+        {
+            Fill(ExampleData.Review(app), app);
+            ((ReviewState)app.Page).Problem = Texts.CannotSave;
+        })),
         new("08-review-narrow", () => App(app => app.ShowReview(ExampleData.Review(app))), Narrow),
         new("08-review-narrow-end", () => App(app => Fill(ExampleData.Review(app), app)), Narrow, After: ScrollToEnd),
         new("09-edit", () => Profile(p => p.Edit.Execute(null)), Title: "Edit"),
@@ -69,6 +104,17 @@ internal static class Scenes
             p.Edit.Execute(null);
             ((EditState)p.App.Dialog!).Secret.Remove.Execute(null);
         })),
+        new("09-edit-replaced", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            var edit = (EditState)p.App.Dialog!;
+            (edit.File, edit.FileText, edit.FileNote) = ("work-2027.ovpn", "vpn.example.com:443 · TCP", string.Format(Texts.SkippedMany, 2));
+        })),
+        new("09-edit-problem", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            ((EditState)p.App.Dialog!).Problem = string.Format(Texts.CannotAdd, "notes.ovpn") + ". " + Texts.CannotAddNotOpenVpn;
+        })),
         new("10-delete", () => Profile(p => p.Delete.Execute(null))),
         new("10-delete-connected", () => Profile(p => { Connect(p); p.Delete.Execute(null); }), Narrow),
         new("11-switch", () => App(app =>
@@ -77,6 +123,9 @@ internal static class Scenes
             app.Selected = app.Profiles[1];
             app.Connect(app.Profiles[1]);
         })),
+        new("11-quit", () => Quit()),
+        new("11-quit-disconnecting", () => Quit(question => question.IsDisconnecting = true)),
+        new("11-quit-failed", () => Quit(question => question.HasFailed = true), Narrow),
         new("12-error-sign-in-rejected", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected),
             Title: "Wrong sign-in"),
         new("12-error-sign-in-rejected-narrow", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected), Narrow),
@@ -92,10 +141,20 @@ internal static class Scenes
         new("12-error-profile-refused", () => Fail(
             new(FailureKind.ProfileRefused, Reason: "The service must not use the certificates of the PC.", Line: new(17, "cryptoapicert \"SUBJ:alice\"")),
             Texts.ActivityRefused)),
+        new("12-error-no-access", () => Fail(new(FailureKind.NoAccess), Texts.ActivityAccess)),
+        new("12-error-dropped", () => Fail(
+            new(FailureKind.Dropped, true, "the server no longer answers (server_lost ping-exit)"),
+            string.Format(Texts.ActivityDropped, "the server no longer answers (server_lost ping-exit)"))),
+        new("12-error-unreadable", () => Profile(p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
         new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
             Texts.ActivityFailed)),
         new("13-settings", () => App(app => { app.Settings.StartWithWindows = true; app.OpenSettings.Execute(null); }), Title: "Settings"),
-        new("13-settings-narrow", () => App(app => { app.Settings.IsServiceRunning = false; app.OpenSettings.Execute(null); }), Narrow),
+        new("13-settings-narrow", () => App(app => { app.Settings.Service = ServiceState.NotRunning; app.OpenSettings.Execute(null); }), Narrow),
+        new("13-settings-no-access", () => App(app => { app.Settings.Service = ServiceState.NoAccess; app.OpenSettings.Execute(null); })),
+        new("13-setup-no-access", () => Setup(ServiceState.NoAccess), Title: "Before the first connection"),
+        new("13-setup-no-access-narrow", () => Setup(ServiceState.NoAccess), Narrow),
+        new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
+        new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
         new("14-tray", () => Flyout(app => Connect(app.Profiles[0])), 408, 420, 2, false, "The flyout in the notification area"),
         new("14-tray-not-connected", () => Flyout(app => Failed(app.Profiles[1], new(FailureKind.Unreachable))), 408, 420, 2, false),
         new("14-tray-long-names", () =>
@@ -142,7 +201,7 @@ internal static class Scenes
         profile.Activity =
         [
             new(now, string.Format(Texts.ActivityConnecting, profile.Server, profile.Transport)),
-            new(now, string.Format(Texts.ActivityWaiting, ExampleData.Half(profile.Code!.Current), 4), Tone.Waiting)
+            new(now, string.Format(Texts.ActivityWaiting, CodeState.Half(profile.Code!.Current), 4), Tone.Waiting)
         ];
         return app;
     }
@@ -202,6 +261,17 @@ internal static class Scenes
         list.Children.AddRange(notices.Select(notice => new Toast { DataContext = notice }));
         return Desk(list);
     }
+
+    private static Control Quit(Action<QuitQuestion>? change = null) => App(app =>
+    {
+        Connect(app.Profiles[0]);
+        var question = new QuitQuestion(app.Profiles[0], app, app.Actions);
+        change?.Invoke(question);
+        app.Dialog = question;
+    });
+
+    private static Control Setup(ServiceState problem) =>
+        App(app => app.ShowSetup(new SetupState(problem, app.Actions) { UserName = @"ACME\alice" }));
 
     private static Control Desk(Control view) => new Desk { Content = view };
 

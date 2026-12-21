@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.QuitDialog" x:DataType="s:QuitQuestion">
+  <StackPanel>
+    <StackPanel Margin="24,20,24,22" Spacing="12">
+      <TextBlock Classes="dialogTitle" Text="{Binding Title}" />
+      <TextBlock Classes="wrap" Text="{Binding Text}" AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+    <Border Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+        <Button Classes="main" HorizontalAlignment="Stretch" Command="{Binding Quit}" IsEnabled="{Binding CanQuit}" IsDefault="True">
+          <TextBlock Text="{Binding QuitText}" TextTrimming="CharacterEllipsis" />
+        </Button>
+        <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+      </Grid>
+    </Border>
+  </StackPanel>
+</UserControl>

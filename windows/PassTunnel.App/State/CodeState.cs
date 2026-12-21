@@ -17,6 +17,9 @@ public sealed record CodeState(string Current, string Next, double SecondsLeft, 
     /// "482913" as "482 913".
     public static string Group(string code) => code.Length < 6 ? code : code[..(code.Length / 2)] + " " + code[(code.Length / 2)..];
 
+    /// For the activity: "482 •••".
+    public static string Half(string code) => code[..(code.Length / 2)] + " " + new string('•', code.Length - code.Length / 2);
+
     /// Digit by digit, so that a screen reader does not say a large number.
     private static string Spell(string code) => string.Join(' ', code.ToCharArray());
 }

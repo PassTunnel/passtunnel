@@ -28,6 +28,7 @@ public sealed class AppState : Observable
     private object page;
     private DialogState? dialog;
     private string search = "";
+    private IReadOnlyList<string> damaged = [];
 
     public AppState(Func<AppState, IAppActions> makeActions)
     {
@@ -45,10 +46,26 @@ public sealed class AppState : Observable
 
     public string Search { get => search; set { search = value; Filter(); } }
 
-    /// `ProfileState`, `AddState`, `ReviewState` or `SettingsState`.
-    public object Page { get => page; private set => Set(ref page, value); }
+    /// `ProfileState`, `AddState`, `ReviewState`, `SetupState` or `SettingsState`.
+    public object Page
+    {
+        get => page;
+        private set
+        {
+            if (value != page) (page as ReviewState)?.Forget();
+            Set(ref page, value);
+        }
+    }
 
-    public DialogState? Dialog { get => dialog; set => Set(ref dialog, value); }
+    public DialogState? Dialog
+    {
+        get => dialog;
+        set
+        {
+            if (value != dialog) (dialog as EditState)?.Forget();
+            Set(ref dialog, value);
+        }
+    }
     public bool HasDialog => dialog != null;
 
     /// The profile of the page. The list has no selection while the page shows something else.
@@ -64,16 +81,23 @@ public sealed class AppState : Observable
     }
 
     public bool IsEmpty => profiles.Count == 0;
+
+    /// Files of profiles that could not be read.
+    public IReadOnlyList<string> Damaged { get => damaged; set => Set(ref damaged, value); }
+    public bool HasDamaged => damaged.Count > 0;
+    public string DamagedText => string.Format(Texts.DamagedFiles, string.Join(", ", damaged));
     public bool HasNoMatch => !IsEmpty && visible.Count == 0;
     public string NoMatchText => string.Format(Texts.NoMatch, search);
     public bool IsAddOpen => page is AddState or ReviewState;
     public bool IsSettingsOpen => page is SettingsState;
 
     /// The one that is connected or about to be.
-    public ProfileState? Active => profiles.Find(profile => profile.IsActive);
+    public ProfileState? Active =>
+        profiles.Find(profile => profile is { IsActive: true, IsDisconnecting: false }) ?? profiles.Find(profile => profile.IsActive);
     public string TrayStatus => Active switch
     {
         { IsUp: true } profile => string.Format(Texts.ConnectedTo, profile.Name),
+        { IsDisconnecting: true } => Texts.Disconnecting,
         { } => Texts.Connecting,
         null => Texts.NotConnected
     };
@@ -93,9 +117,13 @@ public sealed class AppState : Observable
     public void OpenFile(string path) => actions.OpenFile(path);
     public void CloseSettings() => ShowProfile();
 
+    /// What to do before anything can connect.
+    public void ShowSetup(ServiceState problem) => ShowSetup(new SetupState(problem, actions));
+    public void ShowSetup(SetupState setup) => Page = setup;
+
     public void Connect(ProfileState profile)
     {
-        if (Active is { } other && other != profile) Dialog = new SwitchQuestion(other, profile, this, actions);
+        if (Active is { CanAct: true } other && other != profile) Dialog = new SwitchQuestion(other, profile, this, actions);
         else actions.Connect(profile);
     }
 

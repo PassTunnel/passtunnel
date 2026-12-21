@@ -10,6 +10,7 @@
   <data name="Profiles" xml:space="preserve"><value>Profiles</value></data>
   <data name="SearchProfiles" xml:space="preserve"><value>Search profiles</value></data>
   <data name="NoMatch" xml:space="preserve"><value>No profiles match “{0}”.</value></data>
+  <data name="DamagedFiles" xml:space="preserve"><value>Can’t be read, and left as it is: {0}</value><comment>{0}: file names</comment></data>
   <data name="NoProfilesYet" xml:space="preserve"><value>No profiles yet.</value></data>
   <data name="AddOneToStart" xml:space="preserve"><value>Add one to get started.</value></data>
   <data name="AddVpn" xml:space="preserve"><value>Add a VPN</value></data>
@@ -33,6 +34,7 @@
   <data name="Disconnected" xml:space="preserve"><value>Disconnected</value></data>
   <data name="Connecting" xml:space="preserve"><value>Connecting…</value></data>
   <data name="ConnectingTo" xml:space="preserve"><value>Connecting to {0}…</value></data>
+  <data name="Disconnecting" xml:space="preserve"><value>Disconnecting…</value></data>
   <data name="Connected" xml:space="preserve"><value>Connected</value></data>
   <data name="WaitingRow" xml:space="preserve"><value>Waiting for a fresh code · {0} s</value></data>
   <data name="WaitingLong" xml:space="preserve"><value>Waiting for a fresh code · sends in {0} s</value></data>
@@ -59,6 +61,8 @@
   <data name="FormatPrepend" xml:space="preserve"><value>Prepend</value></data>
   <data name="FormatColon" xml:space="preserve"><value>password:code</value></data>
   <data name="FormatComma" xml:space="preserve"><value>password,code</value></data>
+  <data name="FormatSeparate" xml:space="preserve"><value>Sent separately</value></data>
+  <data name="CertificateOnly" xml:space="preserve"><value>Certificate only. The profile has everything needed to sign in.</value></data>
 
   <!-- Connection -->
   <data name="Connection" xml:space="preserve"><value>Connection</value></data>
@@ -68,6 +72,9 @@
   <data name="Routes" xml:space="preserve"><value>Routes</value></data>
   <data name="Dns" xml:space="preserve"><value>DNS</value></data>
   <data name="DnsFor" xml:space="preserve"><value>{0} for {1}</value><comment>{0}: DNS servers, {1}: the domains they are asked for.</comment></data>
+  <data name="DnsUnchanged" xml:space="preserve"><value>As before</value></data>
+  <data name="AllTraffic" xml:space="preserve"><value>All traffic</value></data>
+  <data name="NotReported" xml:space="preserve"><value>Not reported by the service</value></data>
   <data name="Activity" xml:space="preserve"><value>Activity</value></data>
   <data name="NotConnectedYet" xml:space="preserve"><value>Not connected yet</value></data>
   <data name="ActivityConnecting" xml:space="preserve"><value>Connecting to {0} ({1})</value></data>
@@ -83,11 +90,20 @@
   <data name="ActivityRefused" xml:space="preserve"><value>The service refused the profile</value></data>
   <data name="ActivityNoService" xml:space="preserve"><value>The service did not answer</value></data>
   <data name="ActivityInUse" xml:space="preserve"><value>Not connected: another user is connected</value></data>
+  <data name="ActivityAccess" xml:space="preserve"><value>The service refused this Windows user</value></data>
+  <data name="ActivityDropped" xml:space="preserve"><value>The connection ended: {0}</value></data>
+  <data name="ActivityFound" xml:space="preserve"><value>PassTunnel started again. This connection was still up</value></data>
+  <data name="ActivityUnreadable" xml:space="preserve"><value>The saved sign-in could not be read</value></data>
+  <data name="ActivityStillUp" xml:space="preserve"><value>The service did not answer. The connection may still be up</value></data>
+  <data name="ActivityUsed" xml:space="preserve"><value>Code {0} was already sent, waiting for the next one</value></data>
 
   <!-- Left out -->
   <data name="LeftOutOne" xml:space="preserve"><value>1 line of this profile is left out</value></data>
   <data name="LeftOutMany" xml:space="preserve"><value>{0} lines of this profile are left out</value></data>
   <data name="LeftOutWhy" xml:space="preserve"><value>They would change settings of this PC outside the tunnel. The VPN connects without them.</value></data>
+  <data name="NotSetOne" xml:space="preserve"><value>1 setting of the VPN was not applied</value></data>
+  <data name="NotSetMany" xml:space="preserve"><value>{0} settings of the VPN were not applied</value></data>
+  <data name="NotSetWhy" xml:space="preserve"><value>Routes and DNS servers that the server asked for. The VPN works without them, but some addresses may not be reached.</value></data>
 
   <!-- Failures -->
   <data name="NotSent" xml:space="preserve"><value>Your password and code were not sent.</value></data>
@@ -127,6 +143,21 @@
   <data name="NoServiceRestartWhy" xml:space="preserve"><value>The service starts with Windows.</value></data>
   <data name="NoServiceStill" xml:space="preserve"><value>Still not running?</value></data>
   <data name="NoServiceStillWhy" xml:space="preserve"><value>Start “PassTunnel” in the Services app or install PassTunnel again. Both need administrator rights.</value></data>
+  <data name="WhatToDo" xml:space="preserve"><value>What to do</value></data>
+  <data name="NoAccessRow" xml:space="preserve"><value>Not allowed on this PC</value></data>
+  <data name="NoAccessLong" xml:space="preserve"><value>You can’t use the PassTunnel service yet</value></data>
+  <data name="NoAccessMessage" xml:space="preserve"><value>Windows lets only members of the group “PassTunnel Users” connect, and this user is not one of them.</value></data>
+  <data name="NoAccessAsk" xml:space="preserve"><value>Ask an administrator of this PC</value></data>
+  <data name="NoAccessAskWhy" xml:space="preserve"><value>They add you to the group once. Then sign out of Windows and in again.</value></data>
+  <data name="DroppedRow" xml:space="preserve"><value>Connection dropped</value></data>
+  <data name="DroppedLong" xml:space="preserve"><value>The connection dropped</value></data>
+  <data name="DroppedMessage" xml:space="preserve"><value>The connection ended without a reason from the service. PassTunnel does not reconnect by itself.</value></data>
+  <data name="DroppedReason" xml:space="preserve"><value>The connection ended: {0}. PassTunnel does not reconnect by itself.</value></data>
+  <data name="UnreadableRow" xml:space="preserve"><value>Saved sign-in can’t be read</value></data>
+  <data name="UnreadableLong" xml:space="preserve"><value>The saved sign-in can’t be read</value></data>
+  <data name="UnreadableMessage" xml:space="preserve"><value>Windows could not decrypt what PassTunnel saved for this profile. This happens when the files come from another PC or user, or when an administrator has reset the Windows password.</value></data>
+  <data name="UnreadableAgain" xml:space="preserve"><value>Enter it again</value></data>
+  <data name="UnreadableAgainWhy" xml:space="preserve"><value>Replace the configuration, and enter the password and the code secret.</value></data>
   <data name="InUseRow" xml:space="preserve"><value>Another user is connected</value></data>
   <data name="InUseLong" xml:space="preserve"><value>Another user of this PC is connected</value></data>
   <data name="InUseMessage" xml:space="preserve"><value>PassTunnel connects one VPN at a time, and another Windows user on this PC is using it.</value></data>
@@ -140,6 +171,42 @@
   <data name="ReplaceFile" xml:space="preserve"><value>Replace it in PassTunnel</value></data>
   <data name="OtherRow" xml:space="preserve"><value>Couldn’t connect</value></data>
   <data name="OtherLong" xml:space="preserve"><value>Couldn’t connect</value></data>
+  <data name="ReasonBecause" xml:space="preserve"><value>{0} ({1})</value><comment>{0}: what went wrong, {1}: the words of the service</comment></data>
+  <data name="ReasonUnknown" xml:space="preserve"><value>The service answered “{0}”</value></data>
+  <data name="ReasonTimeout" xml:space="preserve"><value>Connecting took longer than {0} s</value></data>
+  <data name="ReasonInternal" xml:space="preserve"><value>PassTunnel has a defect: {0}</value></data>
+  <data name="ReasonCannotRemember" xml:space="preserve"><value>PassTunnel could not write down which code it sends, so it sent none. Is the disk full?</value></data>
+  <data name="ReasonNoReply" xml:space="preserve"><value>The service did not say what became of the connection. The code may have been sent, so PassTunnel waits for the next one</value></data>
+  <data name="Reason_sign_in_unavailable" xml:space="preserve"><value>The server could not check the sign-in just now</value></data>
+  <data name="Reason_credentials_missing" xml:space="preserve"><value>The server asks for a user name and a password, and the profile has none</value></data>
+  <data name="Reason_credentials_not_supported" xml:space="preserve"><value>The profile needs a password for its key or for a proxy, which PassTunnel for Windows does not support yet</value></data>
+  <data name="Reason_credentials_not_allowed" xml:space="preserve"><value>The user name or the password cannot be sent to OpenVPN</value></data>
+  <data name="Reason_untrusted_path" xml:space="preserve"><value>OpenVPN is not installed, or other users can change its files</value></data>
+  <data name="Reason_openvpn_not_supported" xml:space="preserve"><value>PassTunnel cannot work with the installed version of OpenVPN. It needs OpenVPN 2.7</value></data>
+  <data name="Reason_adapter_missing" xml:space="preserve"><value>The network adapter “PassTunnel” is missing. Install PassTunnel again</value></data>
+  <data name="Reason_adapter_in_use" xml:space="preserve"><value>The network adapter “PassTunnel” is in use by another program</value></data>
+  <data name="Reason_address_not_allowed" xml:space="preserve"><value>The server gave an address that would disturb another network of this PC</value></data>
+  <data name="Reason_mtu_not_allowed" xml:space="preserve"><value>The server gave a packet size that is not possible</value></data>
+  <data name="Reason_topology_not_supported" xml:space="preserve"><value>The server uses a kind of network that PassTunnel for Windows does not support</value></data>
+  <data name="Reason_route_conflict" xml:space="preserve"><value>A route of the VPN conflicts with another network of this PC</value></data>
+  <data name="Reason_route_not_allowed" xml:space="preserve"><value>The server sent a route that cannot be used</value></data>
+  <data name="Reason_dns_not_allowed" xml:space="preserve"><value>The server sent DNS settings that cannot be used</value></data>
+  <data name="Reason_dns_conflict" xml:space="preserve"><value>Another program or your organization decides about DNS on this PC, so no name would resolve through this VPN</value></data>
+  <data name="Reason_unidentified_client" xml:space="preserve"><value>The service could not tell which Windows user is asking</value></data>
+  <data name="Reason_dns_not_supported" xml:space="preserve"><value>The VPN’s DNS servers cannot be used by PassTunnel for Windows</value></data>
+  <data name="Reason_dns_not_reachable" xml:space="preserve"><value>The VPN’s DNS servers are not reached through the VPN</value></data>
+  <data name="Reason_cleanup_failed" xml:space="preserve"><value>Something of the last connection could not be removed. Restart this PC</value></data>
+  <data name="Reason_busy" xml:space="preserve"><value>The service is still busy with another request. Try again in a moment</value></data>
+  <data name="Reason_server_not_trusted" xml:space="preserve"><value>Another program has taken the place of the PassTunnel service. Nothing was sent. Tell your IT team</value></data>
+  <data name="Reason_connect_failed" xml:space="preserve"><value>OpenVPN could not connect</value></data>
+  <data name="Reason_disconnected" xml:space="preserve"><value>The connection ended</value></data>
+  <data name="Detail_server_lost" xml:space="preserve"><value>the server no longer answers</value><comment>These stand inside a sentence.</comment></data>
+  <data name="Detail_openvpn_exited" xml:space="preserve"><value>OpenVPN has ended</value></data>
+  <data name="Detail_address_changed" xml:space="preserve"><value>the server gave this PC another address</value></data>
+  <data name="Detail_route_lost" xml:space="preserve"><value>something else on this PC changed the routes</value></data>
+  <data name="Detail_dns_lost" xml:space="preserve"><value>something else on this PC changed the DNS settings</value></data>
+  <data name="Detail_filter_lost" xml:space="preserve"><value>something else on this PC removed the protection of the VPN</value></data>
+  <data name="Reason_internal_error" xml:space="preserve"><value>The service has a defect</value></data>
   <data name="Line" xml:space="preserve"><value>line {0}</value></data>
   <data name="LineAndReason" xml:space="preserve"><value>line {0}: {1}</value><comment>{0}: a line number, {1}: why it is refused.</comment></data>
 
@@ -156,6 +223,12 @@
   <data name="ReadySecretWhy" xml:space="preserve"><value>The text or link behind the QR code of your authenticator app. Only if the VPN asks for a one-time code.</value></data>
   <data name="CannotAdd" xml:space="preserve"><value>{0} can’t be added</value></data>
   <data name="CannotAddNotOpenVpn" xml:space="preserve"><value>This is not an OpenVPN profile: it has no line with the server’s address.</value></data>
+  <data name="CannotAddText" xml:space="preserve"><value>This is not a text file that PassTunnel can read.</value></data>
+  <data name="CannotAddLarge" xml:space="preserve"><value>The file is too large. A profile has at most {0} KiB with its certificates.</value></data>
+  <data name="CannotAddOpen" xml:space="preserve"><value>Windows could not open the file.</value></data>
+  <data name="CannotAddMissing" xml:space="preserve"><value>It refers to the file “{0}”, which is not there or cannot be used. Put it in the same folder, or ask your IT team for a profile that contains everything.</value></data>
+  <data name="CannotAddLines" xml:space="preserve"><value>PassTunnel does not allow these lines, and the VPN would not work without them:</value></data>
+  <data name="CannotSave" xml:space="preserve"><value>It could not be saved. Is the disk full?</value></data>
 
   <!-- Review -->
   <data name="Review" xml:space="preserve"><value>Review {0}</value></data>
@@ -165,6 +238,15 @@
   <data name="SignIn" xml:space="preserve"><value>Sign-in</value></data>
   <data name="SignInWithCode" xml:space="preserve"><value>User name and password, plus a one-time code</value></data>
   <data name="SignInPassword" xml:space="preserve"><value>User name and password</value></data>
+  <data name="SignInCertificate" xml:space="preserve"><value>With the certificate, without a password</value></data>
+  <data name="CertificatesNone" xml:space="preserve"><value>None in the file</value></data>
+  <data name="CertificatesInside" xml:space="preserve"><value>{0}, inside the file</value></data>
+  <data name="CertificatesFolder" xml:space="preserve"><value>{0}, from the folder of the file</value></data>
+  <data name="CertificateCa" xml:space="preserve"><value>CA</value></data>
+  <data name="CertificateClient" xml:space="preserve"><value>client certificate</value></data>
+  <data name="CertificateKey" xml:space="preserve"><value>key</value></data>
+  <data name="CertificateTls" xml:space="preserve"><value>TLS key</value></data>
+  <data name="CertificateBundle" xml:space="preserve"><value>client certificate and key</value></data>
   <data name="SkippedOne" xml:space="preserve"><value>1 line will be skipped</value></data>
   <data name="SkippedMany" xml:space="preserve"><value>{0} lines will be skipped</value></data>
   <data name="SkippedScripts" xml:space="preserve"><value>PassTunnel never runs scripts from a profile. DNS comes from what the server sends instead.</value></data>
@@ -183,7 +265,11 @@
   <data name="SecretAdded" xml:space="preserve"><value>Secret added · {0} digits · {1} s</value></data>
   <data name="SecretMatch" xml:space="preserve"><value>It should match the code in your authenticator app.</value></data>
   <data name="SecretWrong" xml:space="preserve"><value>This is not a code secret. Paste the letters and digits under the QR code, or the otpauth:// link.</value></data>
+  <data name="SecretCounter" xml:space="preserve"><value>This secret is for codes that count instead of following the time. PassTunnel does not support them.</value></data>
+  <data name="SecretNothing" xml:space="preserve"><value>Copy the secret or the otpauth:// link first.</value></data>
   <data name="Paste" xml:space="preserve"><value>Paste</value></data>
+  <data name="UseSecret" xml:space="preserve"><value>Use it</value></data>
+  <data name="UseSecretSpoken" xml:space="preserve"><value>Use the code secret that you typed</value></data>
   <data name="PasteSecret" xml:space="preserve"><value>Paste the code secret</value></data>
   <data name="Remove" xml:space="preserve"><value>Remove</value></data>
   <data name="RemoveSecret" xml:space="preserve"><value>Remove the code secret</value></data>
@@ -207,6 +293,11 @@
   <data name="SwitchQuestion" xml:space="preserve"><value>Switch to {0}?</value></data>
   <data name="SwitchText" xml:space="preserve"><value>{0} is connected. PassTunnel connects one VPN at a time, so it disconnects {0} first.</value></data>
   <data name="SwitchTo" xml:space="preserve"><value>Switch to {0}</value></data>
+  <data name="QuitQuestion" xml:space="preserve"><value>Quit PassTunnel?</value></data>
+  <data name="QuitText" xml:space="preserve"><value>{0} is connected. Quitting disconnects it.</value></data>
+  <data name="DisconnectAndQuit" xml:space="preserve"><value>Disconnect and quit</value></data>
+  <data name="QuitFailed" xml:space="preserve"><value>The service did not confirm that {0} is disconnected. It may stay connected when PassTunnel quits.</value></data>
+  <data name="QuitAnyway" xml:space="preserve"><value>Quit anyway</value></data>
 
   <!-- Settings -->
   <data name="StartWithWindows" xml:space="preserve"><value>Start with Windows</value></data>
@@ -227,10 +318,36 @@
   <data name="ServiceWhy" xml:space="preserve"><value>Connects for PassTunnel, which itself runs without administrator rights</value></data>
   <data name="ServiceRunning" xml:space="preserve"><value>Running</value></data>
   <data name="ServiceStopped" xml:space="preserve"><value>Not running</value></data>
+  <data name="ServiceMissing" xml:space="preserve"><value>Not installed</value></data>
+  <data name="ServiceNoAccess" xml:space="preserve"><value>No access</value></data>
   <data name="Licenses" xml:space="preserve"><value>Licenses</value></data>
   <data name="Privacy" xml:space="preserve"><value>Privacy policy</value></data>
   <data name="SourceCode" xml:space="preserve"><value>Source code</value></data>
   <data name="Version" xml:space="preserve"><value>Version {0}</value></data>
+
+  <!-- Before anything can connect -->
+  <data name="SetupMissing" xml:space="preserve"><value>The PassTunnel service isn’t installed</value></data>
+  <data name="SetupMissingText" xml:space="preserve"><value>PassTunnel connects through its Windows service, which is not on this PC.</value></data>
+  <data name="NotComplete" xml:space="preserve"><value>PassTunnel can’t start, because {0} is missing or from another version. Install PassTunnel again.</value></data>
+  <data name="SetupMeanwhile" xml:space="preserve"><value>Your profiles and codes work without it.</value></data>
+  <data name="SetupInstall" xml:space="preserve"><value>Install PassTunnel again</value></data>
+  <data name="SetupInstallWhy" xml:space="preserve"><value>The installer sets up the service. It needs administrator rights.</value></data>
+  <data name="SetupAddUser" xml:space="preserve"><value>An administrator adds you to the group</value></data>
+  <data name="SetupAddUserWhy" xml:space="preserve"><value>With this command in a terminal that runs as administrator:</value></data>
+  <data name="SetupSignOut" xml:space="preserve"><value>Sign out of Windows and in again</value></data>
+  <data name="SetupSignOutWhy" xml:space="preserve"><value>Windows looks at the groups only when you sign in.</value></data>
+  <data name="CopyCommand" xml:space="preserve"><value>Copy command</value></data>
+  <data name="CheckAgain" xml:space="preserve"><value>Check again</value></data>
+
+  <!-- Copied for the user's IT team -->
+  <data name="DetailsProfile" xml:space="preserve"><value>Profile: {0}</value></data>
+  <data name="DetailsServer" xml:space="preserve"><value>Server: {0} ({1})</value></data>
+  <data name="DetailsResult" xml:space="preserve"><value>Result: {0}</value></data>
+  <data name="DetailsReason" xml:space="preserve"><value>Reason: {0}</value></data>
+  <data name="DetailsSent" xml:space="preserve"><value>The sign-in was sent to the server, or may have been.</value></data>
+  <data name="DetailsNotSent" xml:space="preserve"><value>The sign-in was not sent.</value></data>
+  <data name="DetailsCode" xml:space="preserve"><value>The code was sent with {0} s left.</value></data>
+  <data name="DetailsAt" xml:space="preserve"><value>Failed at {0}</value></data>
 
   <!-- Tray and notifications -->
   <data name="OpenApp" xml:space="preserve"><value>Open PassTunnel</value></data>

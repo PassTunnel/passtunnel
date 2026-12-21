@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Checks what windows/PassTunnel.App does behind its views, with the real library and a service, a clock, a clipboard and files that
+    are not real. Runs on a Mac too. "windows" as the first argument checks the calls that only Windows has. Not shipped.
+  -->
+  <Import Project="../../../windows/Directory.Build.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../../windows/PassTunnel.App/Assets/*.ico" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../../windows/PassTunnel.App/PassTunnel.App.csproj" />
+    <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="4.14.0" PrivateAssets="all"
+      Condition="$([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '9.0.300'))" />
+  </ItemGroup>
+</Project>

@@ -32,7 +32,18 @@ public sealed record Request(
 /// <param name="SignInSent">
 /// Whether the user name and secret went to the server, or may have. If not, a one-time code is still unused.
 /// </param>
-public sealed record Reply(string Code, string? Detail = null, bool SignInSent = false);
+/// <param name="LeftOut">
+/// With <c>connected</c>: routes and DNS servers of the VPN that were not set, each with the reason, for people.
+/// </param>
+/// <param name="Tunnel">With <c>connected</c>: what was set. The service does not send it yet.</param>
+public sealed record Reply(
+    string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null);
+
+/// <summary>What a connection has, for the app to show.</summary>
+/// <param name="Address">Of this computer in the tunnel, without the prefix: <c>10.8.0.6</c>.</param>
+/// <param name="Routes">With their prefix. <c>0.0.0.0/0</c> alone stands for all traffic.</param>
+/// <param name="DnsDomains">The only names the DNS servers are asked for. Empty: every name.</param>
+public sealed record TunnelInfo(string Address, string[] Routes, string[] DnsServers, string[] DnsDomains);
 
 /// <summary>Ends an operation with a reply for the client.</summary>
 public sealed class RefusedException(string code, string? detail = null) : Exception($"{code}: {detail}")

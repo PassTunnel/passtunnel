@@ -10,10 +10,14 @@ public abstract record Connection
 
     public sealed record Connecting : Connection;
 
+    /// Until the service says that nothing of the connection is left.
+    public sealed record Disconnecting : Connection;
+
     /// <param name="CodeSentAt">When the sign-in went to the service.</param>
+    /// <param name="Routes">Null when the service did not say, as `DnsServers`.</param>
     public sealed record Up(
-        DateTimeOffset Since, DateTimeOffset CodeSentAt, string Address, IReadOnlyList<string> Routes,
-        IReadOnlyList<string> DnsServers, IReadOnlyList<string> DnsDomains) : Connection;
+        DateTimeOffset Since, DateTimeOffset CodeSentAt, string Address, IReadOnlyList<string>? Routes,
+        IReadOnlyList<string>? DnsServers, IReadOnlyList<string> DnsDomains) : Connection;
 
     public sealed record Failed(Failure Failure) : Connection;
 }
@@ -29,6 +33,12 @@ public enum FailureKind
     SignInExpired,
     /// Nobody answers on the service's pipe.
     ServiceNotRunning,
+    /// Windows does not let this user talk to the service.
+    NoAccess,
+    /// `disconnected`: it was connected, and nobody asked for the end.
+    Dropped,
+    /// Windows cannot decrypt what was saved.
+    Unreadable,
     /// `in_use`
     InUse,
     /// `config_not_allowed`

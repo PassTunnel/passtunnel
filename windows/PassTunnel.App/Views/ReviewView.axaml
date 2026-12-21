@@ -60,18 +60,20 @@
                 <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
                 <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" />
               </StackPanel>
-              <StackPanel Spacing="5">
-                <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
-                <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
-              </StackPanel>
-              <StackPanel Spacing="5">
-                <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" />
-                <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" />
-                <TextBlock Classes="note" Text="{x:Static t:Texts.SavedEncrypted}" />
-              </StackPanel>
-              <StackPanel Spacing="5">
-                <TextBlock Text="{x:Static t:Texts.CodeSecret}" />
-                <v:SecretField DataContext="{Binding Secret}" />
+              <StackPanel Spacing="14" IsVisible="{Binding SignsIn}">
+                <StackPanel Spacing="5">
+                  <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
+                  <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
+                </StackPanel>
+                <StackPanel Spacing="5">
+                  <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" />
+                  <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" />
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.SavedEncrypted}" />
+                </StackPanel>
+                <StackPanel Spacing="5">
+                  <TextBlock Text="{x:Static t:Texts.CodeSecret}" />
+                  <v:SecretField DataContext="{Binding Secret}" />
+                </StackPanel>
               </StackPanel>
             </StackPanel>
           </Border>

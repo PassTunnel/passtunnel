@@ -79,6 +79,23 @@ public sealed class FailureCard
                 ];
                 CanCopyDetails = false;
                 break;
+            case FailureKind.NoAccess:
+                (Row, Long) = (Texts.NoAccessRow, Texts.NoAccessLong);
+                Message = Texts.NoAccessMessage + notSent;
+                Facts = [new(FactKind.Hint, Texts.NoAccessAsk, Texts.NoAccessAskWhy, Texts.WhatToDo, new(() => profile.App.ShowSetup(ServiceState.NoAccess)))];
+                CanCopyDetails = false;
+                break;
+            case FailureKind.Dropped:
+                (Row, Long) = (Texts.DroppedRow, Texts.DroppedLong);
+                Message = failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage;
+                Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.HasCode ? Texts.ExpiredConnectWhy : null)];
+                break;
+            case FailureKind.Unreadable:
+                (Row, Long) = (Texts.UnreadableRow, Texts.UnreadableLong);
+                Message = Texts.UnreadableMessage;
+                Facts = [new(FactKind.Hint, Texts.UnreadableAgain, Texts.UnreadableAgainWhy, Texts.UpdateIt, edit)];
+                CanCopyDetails = false;
+                break;
             case FailureKind.InUse:
                 (Row, Long) = (Texts.InUseRow, Texts.InUseLong);
                 Message = Texts.InUseMessage + notSent;

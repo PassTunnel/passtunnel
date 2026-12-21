@@ -1,0 +1,174 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PassTunnel.App.State;
+
+namespace PassTunnel.App.Live;
+
+/// A profile as it is on disk. What is secret is only here in its encrypted form.
+/// <param name="Data">`profile.json` as the Mac app has it.</param>
+/// <param name="Config">Encrypted: it has the private key.</param>
+public sealed record StoredProfile(
+    string Id, JsonObject Data, string Server, string Transport, byte[] Config, byte[]? Password, byte[]? CodeSecret)
+{
+    public string Name => (string)Data["name"]!;
+    public string UserName => (string?)Data["username"] ?? "";
+    public string FileName => (string?)Data["config_source_name"] ?? "";
+    public int Order => (int?)Data["order"] ?? 0;
+    public bool SignsIn => (string?)Data["password_mode"] != "none";
+    public string Delivery => (string?)Data["otp_delivery"] ?? "combined";
+    public bool SendsCodeSeparately => Delivery == "separate";
+    public string Template => (string?)Data["otp_template"] ?? "";
+    public CodeSettings Codes => Data["totp"] is { } totp
+        ? new((int)totp["digits"]!, (int)totp["period"]!, (string)totp["algorithm"]!) : new();
+}
+
+/// What the editor or the import wants to be saved. Null keeps what there is.
+public sealed record ProfileChange
+{
+    public required string Name { get; init; }
+    public required string UserName { get; init; }
+    public CodeFormat? Format { get; init; }
+
+    /// A new file, with where it came from.
+    public ImportReport? Report { get; init; }
+    public string? FileName { get; init; }
+    public string? Password { get; init; }
+    public CodeKey? CodeKey { get; init; }
+    public bool RemovesCode { get; init; }
+}
+
+/// The profiles, one file for each. So a save is one write, and a damaged file takes nothing else with it.
+public sealed class ProfileStore(IFiles files, IProtector protector, Library library)
+{
+    private const string Folder = "profiles", Extension = ".json";
+    private const int Version = 1;
+    private const string ConfigPurpose = "configuration", PasswordPurpose = "password", CodePurpose = "code secret";
+
+    private readonly Dictionary<string, StoredProfile> profiles = [];
+
+    /// Files that could not be read. They stay as they are, for somebody who can repair them, and their names are not used again.
+    public IReadOnlyList<string> Damaged { get; private set; } = [];
+
+    public IReadOnlyList<StoredProfile> All =>
+        [.. profiles.Values.OrderBy(profile => profile.Order).ThenBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)];
+
+    public StoredProfile? Find(string id) => profiles.GetValueOrDefault(id);
+
+    public void Load()
+    {
+        var damaged = new List<string>();
+        foreach (var name in files.List(Folder))
+        {
+            var id = Path.GetFileNameWithoutExtension(name);
+            try
+            {
+                if (!name.EndsWith(Extension) || !library.IsId(id)) throw new InvalidDataException("not a profile");
+                profiles[id] = Read(id, files.Read(name) ?? throw new InvalidDataException("gone"));
+            }
+            catch (Exception e) when (IsDamage(e)) { damaged.Add(Path.GetFileName(name)); }
+        }
+        Damaged = damaged;
+    }
+
+    /// What reading a file with any content can throw.
+    internal static bool IsDamage(Exception e) =>
+        e is InvalidDataException or JsonException or InvalidOperationException or FormatException or IOException or UnauthorizedAccessException
+            or KeyNotFoundException or NullReferenceException or ArgumentException or CryptographicException or RefusedInput or CoreInterface.CoreException;
+
+    private StoredProfile Read(string id, byte[] content)
+    {
+        var file = JsonNode.Parse(content)!.AsObject();
+        if ((int)file["version"]! != Version) throw new InvalidDataException("another version");
+        byte[]? Bytes(string key) => (string?)file[key] is { } text ? Convert.FromBase64String(text) : null;
+        // The library reads it too, so that one that it would not take is noticed here and not in the middle of a connect.
+        var data = library.SaveProfile(file["profile"]!.AsObject());
+        if ((string?)data["type"] != "openvpn" || (string?)data["id"] != id || string.IsNullOrEmpty((string?)data["name"]))
+            throw new InvalidDataException("another profile");
+        var profile = new StoredProfile(
+            id, data, (string)file["server"]!, (string)file["transport"]!, Bytes("config") ?? throw new InvalidDataException("no configuration"),
+            Bytes("password"), Bytes("code_secret"));
+        // Its period divides the time.
+        return profile.Codes is { Period: > 0, Digits: > 0 } ? profile : throw new InvalidDataException("no such codes");
+    }
+
+    public StoredProfile Add(ProfileChange change)
+    {
+        var id = library.NewId(change.Name, IsTaken);
+        var order = profiles.Count == 0 ? 0 : profiles.Values.Max(profile => profile.Order) + 1;
+        var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = "openvpn", ["order"] = order };
+        return Save(new StoredProfile(id, data, "", "", [], null, null), change);
+    }
+
+    public StoredProfile Change(string id, ProfileChange change) => Save(profiles[id], change);
+
+    public void Delete(string id)
+    {
+        files.Delete(FileOf(id));
+        profiles.Remove(id);
+    }
+
+    private StoredProfile Save(StoredProfile old, ProfileChange change)
+    {
+        var data = old.Data.DeepClone().AsObject();
+        var fields = new List<(string, string)> { ("name", change.Name), ("username", change.UserName) };
+        if (change.Format is { } format) fields.Add(("otp_template", library.Template(format)));
+        var profile = old;
+        if (change.Report is { Stored: { } stored } report)
+        {
+            data["config_source_name"] = change.FileName;
+            fields.AddRange([("password_mode", report.PasswordMode), ("otp_delivery", report.OtpDelivery)]);
+            profile = profile with { Server = report.Server, Transport = report.Transport, Config = protector.Protect(stored, ConfigPurpose) };
+        }
+        if (change.Password is { Length: > 0 } password)
+        {
+            var bytes = SecretBytes.From(password);
+            profile = profile with { Password = protector.Protect(bytes, PasswordPurpose) };
+            SecretBytes.Wipe(bytes);
+        }
+        if (change.CodeKey is { } key)
+        {
+            fields.AddRange([("digits", $"{key.Settings.Digits}"), ("period", $"{key.Settings.Period}"), ("algorithm", key.Settings.Algorithm)]);
+            profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
+        }
+        else if (change.RemovesCode) profile = profile with { CodeSecret = null };
+        fields.Add(("otp_mode", profile.CodeSecret == null ? "none" : "totp"));
+
+        profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
+        if (!profile.SignsIn) profile = profile with { Password = null, CodeSecret = null };
+        var file = new JsonObject
+        {
+            ["version"] = Version, ["profile"] = profile.Data.DeepClone(), ["server"] = profile.Server, ["transport"] = profile.Transport,
+            ["config"] = Convert.ToBase64String(profile.Config),
+            ["password"] = profile.Password is { } p ? Convert.ToBase64String(p) : null,
+            ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null
+        };
+        files.Write(FileOf(old.Id), Encoding.UTF8.GetBytes(file.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
+        return profiles[old.Id] = profile;
+    }
+
+    /// The caller wipes them.
+    public byte[] Config(StoredProfile profile) => protector.Unprotect(profile.Config, ConfigPurpose);
+    public byte[]? Password(StoredProfile profile) => profile.Password is { } data ? protector.Unprotect(data, PasswordPurpose) : null;
+    public byte[]? CodeSecret(StoredProfile profile) => profile.CodeSecret is { } data ? protector.Unprotect(data, CodePurpose) : null;
+
+    /// A profile whose secrets come from another PC or another user cannot be used, but can be repaired with the editor.
+    public bool CanReadSecrets(StoredProfile profile)
+    {
+        try
+        {
+            SecretBytes.Wipe(Config(profile));
+            SecretBytes.Wipe(Password(profile));
+            SecretBytes.Wipe(CodeSecret(profile));
+            return true;
+        }
+        catch (CryptographicException) { return false; }
+    }
+
+    /// Also by a file that could not be read. Windows does not tell `Acme.json` from `acme.json`.
+    private bool IsTaken(string id) =>
+        profiles.ContainsKey(id) || files.List(Folder).Contains(FileOf(id), StringComparer.OrdinalIgnoreCase);
+
+    private static string FileOf(string id) => $"{Folder}/{id}{Extension}";
+}

@@ -1,0 +1,266 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using PassTunnel.App.Live;
+using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
+
+namespace PassTunnel.App.Checks;
+
+/// The thread of the window: what is posted runs in order, when the check says so.
+internal sealed class Loop : SynchronizationContext
+{
+    private readonly BlockingCollection<(SendOrPostCallback, object?)> posted = [];
+
+    public override void Post(SendOrPostCallback callback, object? state) => posted.Add((callback, state));
+
+    /// Everything that can happen without time passing.
+    public void Settle()
+    {
+        while (posted.TryTake(out var next)) next.Item1(next.Item2);
+    }
+
+    /// For what is done on another thread. This is real time.
+    public void Until(Func<bool> isDone, string what)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!isDone())
+        {
+            if (clock.Elapsed.TotalSeconds > 20) throw new CheckFailed($"waited for: {what}");
+            if (posted.TryTake(out var next, 20)) next.Item1(next.Item2);
+        }
+        Settle();
+    }
+}
+
+/// Only goes on when a check says so, and stops at every timer on the way.
+internal sealed class FakeTime(Func<Loop> loop, DateTimeOffset start) : TimeProvider
+{
+    private readonly List<Timer> timers = [];
+    private DateTimeOffset now = start;
+
+    public override DateTimeOffset GetUtcNow() => now;
+    public override long GetTimestamp() => now.UtcTicks;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+    /// As if the user, or a time server, changed the clock.
+    public void Set(DateTimeOffset time) => now = time;
+
+    /// <param name="each">Called every 250 ms, as the app's own clock does.</param>
+    public void Pass(double seconds, Action? each = null)
+    {
+        var end = now.AddSeconds(seconds);
+        loop().Settle();
+        while (now < end)
+        {
+            var step = new[] { end, now.AddMilliseconds(250) }.Min();
+            while (Next(step) is { } timer)
+            {
+                if (timer.Due > now) now = timer.Due.Value;
+                timer.Fire();
+                loop().Settle();
+            }
+            now = step;
+            each?.Invoke();
+            loop().Settle();
+        }
+    }
+
+    private Timer? Next(DateTimeOffset until)
+    {
+        lock (timers) return timers.Where(timer => timer.Due <= until).MinBy(timer => timer.Due);
+    }
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        var timer = new Timer(this, callback, state);
+        timer.Change(dueTime, period);
+        lock (timers) timers.Add(timer);
+        return timer;
+    }
+
+    private sealed class Timer(FakeTime time, TimerCallback callback, object? state) : ITimer
+    {
+        public DateTimeOffset? Due { get; private set; }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            Due = dueTime == Timeout.InfiniteTimeSpan ? null : time.now + dueTime;
+            return true;
+        }
+
+        public void Fire()
+        {
+            Due = null;
+            callback(state);
+        }
+
+        public void Dispose() { lock (time.timers) time.timers.Remove(this); }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return default;
+        }
+    }
+}
+
+/// Keeps files in memory. They outlive the app of a check, as on a disk.
+internal sealed class FakeFiles : IFiles
+{
+    public Dictionary<string, byte[]> Contents { get; } = [];
+
+    /// The disk is full, or somebody took away the rights.
+    public Func<string, bool> Fails { get; set; } = _ => false;
+
+    public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
+    public byte[]? Read(string name) => Contents.GetValueOrDefault(name)?.ToArray();
+
+    public void Write(string name, ReadOnlySpan<byte> content)
+    {
+        if (Fails(name)) throw new IOException("There is not enough space on the disk.");
+        Contents[name] = content.ToArray();
+    }
+
+    public void Delete(string name)
+    {
+        if (Fails(name)) throw new UnauthorizedAccessException();
+        Contents.Remove(name);
+    }
+
+    public FakeFiles Copy()
+    {
+        var copy = new FakeFiles();
+        foreach (var (name, content) in Contents) copy.Contents[name] = content.ToArray();
+        return copy;
+    }
+}
+
+/// Encrypts for real, with a key for each user, and remembers what it gave out.
+internal sealed class FakeProtector(string user = "alice") : IProtector
+{
+    public List<byte[]> GivenOut { get; } = [];
+
+    public byte[] Protect(ReadOnlySpan<byte> secret, string purpose)
+    {
+        var (nonce, data, tag) = (RandomNumberGenerator.GetBytes(12), new byte[secret.Length], new byte[16]);
+        using var cipher = new AesGcm(Key(purpose), 16);
+        cipher.Encrypt(nonce, secret, data, tag);
+        return [.. nonce, .. tag, .. data];
+    }
+
+    public byte[] Unprotect(ReadOnlySpan<byte> data, string purpose)
+    {
+        if (data.Length < 28) throw new CryptographicException("too short");
+        var secret = SecretBytes.New(data.Length - 28);
+        using var cipher = new AesGcm(Key(purpose), 16);
+        cipher.Decrypt(data[..12], data[28..], data[12..28], secret);
+        GivenOut.Add(secret);
+        return secret;
+    }
+
+    private byte[] Key(string purpose) => SHA256.HashData(Encoding.UTF8.GetBytes($"{user} {purpose}"));
+}
+
+/// What the service was asked, copied before the app wipes it.
+internal sealed record Asked(string Op, string? Config, string? UserName, string? Secret, bool? OneTime, DateTimeOffset At, Request Original);
+
+/// Answers as the check says: with a reply, a failure, late or never.
+internal sealed class FakeService : IService
+{
+    private readonly TimeProvider time;
+
+    public List<Asked> All { get; } = [];
+    public IEnumerable<Asked> Connects => All.Where(asked => asked.Op == "connect");
+    public IEnumerable<string> Ops => All.Select(asked => asked.Op);
+
+    /// What the service has at the moment, for `status`.
+    public Reply Status { get; set; } = new("not_connected");
+
+    /// A task that never ends is a service that never answers. The usual one connects.
+    public Func<Request, Task<Reply>> Connect { get; set; } = null!;
+    public Func<Task<Reply>> Disconnect { get; set; } = null!;
+    public Func<Task<Reply>>? AnswersStatus { get; set; }
+
+    public static readonly Reply Connected = new(
+        "connected", "10.8.0.6/24, usable 8 ms after OpenVPN was ready", true, ["10.30.0.0/16: conflicts with “Ethernet”"],
+        new("10.8.0.6", ["10.8.0.0/24"], ["10.8.0.1"], ["corp.example.com"]));
+
+    public FakeService(TimeProvider time)
+    {
+        this.time = time;
+        Reset();
+    }
+
+    public Task<Reply> Send(Request request)
+    {
+        static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
+        All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
+        return request.Op switch
+        {
+            "connect" => Connect(request),
+            "disconnect" => Disconnect(),
+            _ => AnswersStatus?.Invoke() ?? Task.FromResult(Status)
+        };
+    }
+
+    public void Reset()
+    {
+        Connect = _ => Task.FromResult(Status = Connected);
+        Disconnect = () =>
+        {
+            var had = Status.Code == "connected";
+            Status = new("not_connected");
+            return Task.FromResult(new Reply(had ? "disconnected" : "not_connected"));
+        };
+        AnswersStatus = null;
+    }
+
+    public void Fail(ServiceState? state, bool mayHaveSent = false)
+    {
+        Connect = _ => Task.FromException<Reply>(new ServiceFailure(state, mayHaveSent));
+        Disconnect = () => Task.FromException<Reply>(new ServiceFailure(state, mayHaveSent));
+        AnswersStatus = Disconnect;
+    }
+
+    public void AnswerConnect(Reply reply) => Connect = _ => Task.FromResult(reply);
+}
+
+internal sealed class FakeClipboard : IClipboard
+{
+    public string? Text { get; set; }
+    public bool IsSecret { get; private set; }
+    public bool IsLocked { get; set; }
+
+    public object? Put(string text, bool isSecret)
+    {
+        if (IsLocked) return null;
+        (Text, IsSecret) = (text, isSecret);
+        return text;
+    }
+
+    public void Clear(object put) { if (Text == (string)put) Text = null; }
+}
+
+internal sealed class FakeDesktop : IDesktop
+{
+    public bool IsWindowVisible { get; set; } = true;
+    public bool HasExited { get; private set; }
+    public List<Notice> Notices { get; } = [];
+    public List<string> Opened { get; } = [];
+    public bool RefusesStart { get; set; }
+    private bool startsWithWindows;
+
+    public void ShowWindow() => IsWindowVisible = true;
+    public void Exit() => HasExited = true;
+    public void Notify(Notice notice) => Notices.Add(notice);
+    public void Open(string address) => Opened.Add(address);
+
+    public bool StartsWithWindows
+    {
+        get => startsWithWindows;
+        set { if (RefusesStart) throw new UnauthorizedAccessException(); startsWithWindows = value; }
+    }
+}

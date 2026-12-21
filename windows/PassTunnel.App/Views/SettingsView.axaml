@@ -61,6 +61,8 @@
           <StackPanel VerticalAlignment="Center" Spacing="1">
             <TextBlock Classes="wrap" Text="{x:Static t:Texts.Service}" />
             <TextBlock Classes="note" Text="{x:Static t:Texts.ServiceWhy}" />
+            <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.WhatToDo}" Command="{Binding OpenSetup}" HorizontalAlignment="Left"
+                    IsVisible="{Binding IsServiceStopped}" />
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Classes.good="{Binding IsServiceRunning}"
                       Classes.bad="{Binding IsServiceStopped}">

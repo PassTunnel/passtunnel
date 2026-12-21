@@ -5,14 +5,19 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
-using PassTunnel.App.Example;
+using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.App.Views;
+using PassTunnel.App.Windows;
+using TrayIcon = PassTunnel.App.Windows.TrayIcon;
 
 namespace PassTunnel.App;
 
 public sealed class App : Application
 {
+    /// Set before the app starts.
+    internal static Library? Library { get; set; }
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
@@ -21,46 +26,70 @@ public sealed class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// Example data until the app talks to the service.
     private void Start(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        var state = ExampleData.App(DateTimeOffset.Now);
-        var window = new MainWindow { DataContext = state };
-        var flyout = new FlyoutWindow { DataContext = state };
-        desktop.MainWindow = window;
         desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var window = new MainWindow();
+        var flyout = new FlyoutWindow();
+        var windows = new WindowsDesktop(window, flyout, () => desktop.Shutdown());
+        var state = LiveActions.Start(new Surroundings(
+            new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), Library!, new PipeService(ServiceManager.IsInstalled), windows, new WindowsClipboard(), TimeProvider.System));
+        var actions = (LiveActions)state.Actions;
+        window.DataContext = flyout.DataContext = state;
 
-        var tray = new TrayIcon { ToolTipText = state.TrayTip, Icon = TrayImage(state), IsVisible = true };
-        tray.Clicked += (_, _) => flyout.Toggle();
-        TrayIcon.SetIcons(this, [tray]);
+        var tray = windows.Tray = new TrayIcon(TrayImage(state), state.TrayTip);
+        tray.Clicked += flyout.Toggle;
+        tray.NoticeClicked += () =>
+        {
+            if (windows.Notified is { } profile && state.Profiles.Contains(profile)) state.Selected = profile;
+            windows.ShowWindow();
+        };
         var tip = state.TrayTip;
         state.PropertyChanged += (_, _) =>
         {
             if (state.TrayTip == tip) return;
-            (tip, tray.ToolTipText, tray.Icon) = (state.TrayTip, state.TrayTip, TrayImage(state));
+            tip = state.TrayTip;
+            tray.Change(TrayImage(state), tip);
         };
+        desktop.Exit += (_, _) => tray.Dispose();
+        desktop.ShutdownRequested += (_, _) => actions.ClearCopied();
 
-        state.Settings.PropertyChanged += (_, _) => RequestedThemeVariant = state.Settings.Theme switch
+        void ShowTheme() => RequestedThemeVariant = state.Settings.Theme switch
         {
             AppTheme.Light => ThemeVariant.Light,
             AppTheme.Dark => ThemeVariant.Dark,
             _ => ThemeVariant.Default
         };
-
-        var actions = (ExampleActions)state.Actions;
-        actions.WindowWanted = () =>
-        {
-            flyout.Hide();
-            window.Show();
-            window.Activate();
-        };
-        actions.QuitWanted = () => desktop.Shutdown();
+        ShowTheme();
+        state.Settings.PropertyChanged += (_, _) => ShowTheme();
 
         var clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        clock.Tick += (_, _) => ExampleData.Tick(state, DateTimeOffset.Now);
+        clock.Tick += (_, _) => actions.Tick();
         clock.Start();
+        window.Activated += (_, _) => actions.CheckService();
+        actions.CheckService();
+
+        showWindow = windows.ShowWindow;
+        // Without the icon there would be no way to the window.
+        if (wantsWindow || !tray.IsThere || desktop.Args?.Contains(Program.InBackground) != true) windows.ShowWindow();
     }
 
-    private static WindowIcon TrayImage(AppState state) =>
-        new(AssetLoader.Open(new Uri($"avares://PassTunnel/Assets/{(state.Active?.IsUp == true ? "PassTunnel" : "NotConnected")}.ico")));
+    private static volatile Action? showWindow;
+    private static volatile bool wantsWindow;
+
+    /// The app was started again. Called on any thread, and perhaps before this one is ready: the dispatcher must not be touched then,
+    /// because it would belong to that thread.
+    public static void ShowFirst()
+    {
+        wantsWindow = true;
+        if (showWindow is { } show) Dispatcher.UIThread.Post(show);
+    }
+
+    private static byte[] TrayImage(AppState state)
+    {
+        using var file = AssetLoader.Open(new Uri($"avares://PassTunnel/Assets/{(state.Active?.IsUp == true ? "PassTunnel" : "NotConnected")}.ico"));
+        using var copy = new MemoryStream();
+        file.CopyTo(copy);
+        return copy.ToArray();
+    }
 }

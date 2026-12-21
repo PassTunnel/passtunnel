@@ -17,10 +17,15 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private DateTimeOffset now;
     private IReadOnlyList<ProfileLine> leftOut = [];
     private IReadOnlyList<ActivityEntry> activity = [];
+    private bool signsIn = true, sendsCodeSeparately;
+    private IReadOnlyList<string> notSet = [];
     private bool codeCopied, passwordCopied, detailsCopied;
     private FailureCard? failure;
 
     public AppState App => app;
+
+    /// Of the saved profile. Empty for example data.
+    public string Id { get; init; } = "";
 
     public string Name { get => name; set => Set(ref name, value); }
 
@@ -31,11 +36,20 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string UserName { get => userName; set => Set(ref userName, value); }
     public CodeFormat Format { get => format; set => Set(ref format, value); }
 
+    /// False for a profile that has only its certificate.
+    public bool SignsIn { get => signsIn; set => Set(ref signsIn, value); }
+
+    /// `static-challenge`: the server has a field of its own for the code.
+    public bool SendsCodeSeparately { get => sendsCodeSeparately; set => Set(ref sendsCodeSeparately, value); }
+
     /// Null for a profile without a code secret.
     public CodeState? Code { get => code; set => Set(ref code, value); }
 
     /// The lines the service leaves out on Windows, such as `block-outside-dns`.
     public IReadOnlyList<ProfileLine> LeftOut { get => leftOut; set => Set(ref leftOut, value); }
+
+    /// Routes and DNS servers of the VPN that the service did not set, with its reasons. For the connection that is up.
+    public IReadOnlyList<string> NotSet { get => notSet; set => Set(ref notSet, value); }
 
     /// Oldest first.
     public IReadOnlyList<ActivityEntry> Activity { get => activity; set => Set(ref activity, value); }
@@ -62,7 +76,11 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public Connection.Up? Up => connection as Connection.Up;
     public bool IsUp => Up != null;
-    public bool IsBusy => connection is Connection.Connecting or Connection.WaitingForCode;
+    public bool IsBusy => connection is Connection.Connecting or Connection.WaitingForCode or Connection.Disconnecting;
+    public bool IsDisconnecting => connection is Connection.Disconnecting;
+
+    /// Nothing to ask for until the disconnect is done.
+    public bool CanAct => !IsDisconnecting;
     public bool IsActive => IsUp || IsBusy;
     public FailureCard? Failure => failure;
     public bool HasFailure => failure != null;
@@ -71,7 +89,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public StatusSign Sign => connection switch
     {
         Connection.Up => StatusSign.On,
-        Connection.Connecting => StatusSign.Busy,
+        Connection.Connecting or Connection.Disconnecting => StatusSign.Busy,
         Connection.WaitingForCode => StatusSign.Waiting,
         Connection.Failed { Failure.Kind: FailureKind.Unreachable } => StatusSign.Unreachable,
         Connection.Failed when failure!.IsError => StatusSign.Error,
@@ -90,6 +108,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     {
         Connection.Up up => Join(Texts.Connected, Uptime(up)),
         Connection.Connecting => Texts.Connecting,
+        Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingRow, waiting.Seconds),
         _ => failure?.Row ?? Texts.Disconnected
     };
@@ -99,6 +118,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     {
         Connection.Up up => Join(Texts.Connected, Uptime(up), up.Address),
         Connection.Connecting => string.Format(Texts.ConnectingTo, server),
+        Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingLong, waiting.Seconds),
         _ => failure?.Long ?? Texts.Disconnected
     };
@@ -109,15 +129,15 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public string ActionText => connection switch
     {
-        Connection.Up => Texts.Disconnect,
+        Connection.Up or Connection.Disconnecting => Texts.Disconnect,
         Connection.Connecting or Connection.WaitingForCode => Texts.Cancel,
-        Connection.Failed { Failure.Kind: FailureKind.SignInExpired } => Texts.Connect,
+        Connection.Failed { Failure.Kind: FailureKind.SignInExpired or FailureKind.Dropped } => Texts.Connect,
         Connection.Failed => Texts.TryAgain,
         _ => Texts.Connect
     };
 
     public bool IsMainAction => !IsBusy;
-    public Command Act => new(() => { if (IsActive) actions.Disconnect(this); else app.Connect(this); });
+    public Command Act => new(() => { if (!CanAct) return; if (IsActive) actions.Disconnect(this); else app.Connect(this); });
 
     /// The switch in the tray's flyout.
     public bool IsSwitchedOn
@@ -132,31 +152,49 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool ShowsCode => HasCode && HasNoFailure;
     public bool HasLeftOut => leftOut.Count > 0 && HasNoFailure;
     public string LeftOutTitle => leftOut.Count == 1 ? Texts.LeftOutOne : string.Format(Texts.LeftOutMany, leftOut.Count);
+    public bool HasNotSet => notSet.Count > 0 && IsUp;
+    public string NotSetTitle => notSet.Count == 1 ? Texts.NotSetOne : string.Format(Texts.NotSetMany, notSet.Count);
     public bool HasNoActivity => activity.Count == 0;
 
     private bool SendsNext => connection is Connection.WaitingForCode;
 
     /// What stands before and after the hidden password: "" and "482913".
-    public string BeforePassword => ShownCode is { } c && format == CodeFormat.Prepend ? c : "";
-    public string AfterPassword => ShownCode is { } c
+    public string BeforePassword => ShownCode is { } c && !sendsCodeSeparately && format == CodeFormat.Prepend ? c : "";
+    public string AfterPassword => ShownCode is { } c && !sendsCodeSeparately
         ? format switch { CodeFormat.Append => c, CodeFormat.Colon => ":" + c, CodeFormat.Comma => "," + c, _ => "" }
         : "";
 
+    /// For a server that has a field of its own for it.
+    public string? SeparateCode => sendsCodeSeparately ? ShownCode : null;
+    public bool HasSeparateCode => SeparateCode != null;
+
     private string? ShownCode => code == null ? null : SendsNext ? code.Next : code.Current;
 
-    public string ReceivesNote => code == null ? Texts.PasswordOnly
-        : SendsNext ? string.Format(Texts.FormatNext, FormatName(format))
-        : Up is { } up ? string.Format(Texts.FormatSent, FormatName(format), up.CodeSentAt.ToString("HH:mm:ss"))
-        : string.Format(Texts.FormatPreview, FormatName(format));
+    private string FormatText => sendsCodeSeparately ? Texts.FormatSeparate : FormatName(format);
 
-    public string ReceivesSpoken =>
-        $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
-        + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, {ReceivesNote}";
+    public string ReceivesNote => !signsIn ? Texts.CertificateOnly
+        : code == null ? Texts.PasswordOnly
+        : SendsNext ? string.Format(Texts.FormatNext, FormatText)
+        : Up is { } up ? string.Format(Texts.FormatSent, FormatText, up.CodeSentAt.ToString("HH:mm:ss"))
+        : string.Format(Texts.FormatPreview, FormatText);
+
+    public string ReceivesSpoken => !signsIn ? Texts.CertificateOnly
+        : $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
+        + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, "
+        + (SeparateCode is { } separate ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
 
     public string? Address => Up?.Address;
     public string? Since => Up?.Since.ToString("t", CultureInfo.CurrentCulture);
-    public IReadOnlyList<string> Routes => Up?.Routes ?? [];
+    public IReadOnlyList<string> Routes => Up switch
+    {
+        null => [],
+        { Routes: null } => [Texts.NotReported],
+        { Routes: ["0.0.0.0/0"] } => [Texts.AllTraffic],
+        { Routes: var routes } => routes
+    };
     public string? Dns => Up is not { } up ? null
+        : up.DnsServers == null ? Texts.NotReported
+        : up.DnsServers.Count == 0 ? Texts.DnsUnchanged
         : up.DnsDomains.Count == 0 ? string.Join(", ", up.DnsServers)
         : string.Format(Texts.DnsFor, string.Join(", ", up.DnsServers), string.Join(", ", up.DnsDomains));
 
@@ -190,6 +228,11 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         CodeFormat.Colon => Texts.FormatColon,
         _ => Texts.FormatComma
     };
+
+    public void Log(DateTimeOffset at, string text, Tone tone = Tone.Normal) =>
+        Activity = [.. activity.TakeLast(MaxActivity - 1), new ActivityEntry(at, text, tone)];
+
+    private const int MaxActivity = 200;
 
     private string Uptime(Connection.Up up)
     {

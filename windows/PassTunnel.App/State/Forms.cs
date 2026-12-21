@@ -7,11 +7,51 @@ public sealed class SecretState(IAppActions actions) : Observable
     private CodeState? code;
     private bool isWrong, isRequired;
     private int digits = 6;
+    private string? wrongText;
 
+    /// A secret that is typed is only read when the user says that it is complete: every 2 letters are a secret, too. One that
+    /// comes all at once is pasted.
     public string Text
     {
         get => text;
-        set { Set(ref text, value); actions.ReadSecret(this); }
+        set
+        {
+            var isPasted = Inserted(text, value) > 1;
+            Set(ref text, value);
+            IsWrong = false;
+            if (isPasted) actions.ReadSecret(this);
+        }
+    }
+
+    /// How much is new between what stayed at both ends.
+    private static int Inserted(string old, string value)
+    {
+        var start = old.AsSpan().CommonPrefixLength(value);
+        var end = 0;
+        while (end < Math.Min(old.Length, value.Length) - start && old[^(end + 1)] == value[^(end + 1)]) end++;
+        return value.Length - start - end;
+    }
+
+    /// The secret itself, for whoever read it.
+    public IDisposable? Key { get; private set; }
+
+    public void Accept(IDisposable key, CodeState first, int digitCount)
+    {
+        Key?.Dispose();
+        (Key, text, digits, isWrong, IsRemoved) = (key, "", digitCount, false, false);
+        Code = first;
+    }
+
+    public void Refuse(string? why = null)
+    {
+        wrongText = why;
+        IsWrong = true;
+    }
+
+    public void Forget()
+    {
+        Key?.Dispose();
+        (Key, text) = (null, "");
     }
 
     /// The code of the secret that was added, to compare with an authenticator app.
@@ -27,8 +67,23 @@ public sealed class SecretState(IAppActions actions) : Observable
     public bool IsMissing => IsRequired && IsNotAdded && !isWrong;
     public bool IsOptional => !IsRequired && IsNotAdded && !isWrong;
     public string AddedText => string.Format(Texts.SecretAdded, digits, code?.Period);
-    public Command Paste => new(() => actions.PasteSecret(this));
-    public Command Remove => new(() => { text = ""; Code = null; });
+    public string WrongText => wrongText ?? Texts.SecretWrong;
+
+    /// The button beside the field pastes, or takes what was typed.
+    public bool IsTyped => text.Length > 0;
+    public string UseText => IsTyped ? Texts.UseSecret : Texts.Paste;
+    public string UseSpoken => IsTyped ? Texts.UseSecretSpoken : Texts.PasteSecret;
+    public Command Use => new(() => { if (IsTyped) Finish(); else actions.PasteSecret(this); });
+
+    /// Also when the user goes on to another field.
+    public void Finish()
+    {
+        if (IsTyped && IsNotAdded) actions.ReadSecret(this);
+    }
+
+    /// The user took out the saved one. One that is only not readable has no code to show either, and stays.
+    public bool IsRemoved { get; private set; }
+    public Command Remove => new(() => { Forget(); IsRemoved = true; Code = null; });
 }
 
 /// The review of a file before it becomes a profile.
@@ -37,6 +92,7 @@ public sealed class ReviewState : Observable
     private readonly AppState app;
     private readonly IAppActions actions;
     private string name = "", userName = "", password = "";
+    private string? problem;
 
     public ReviewState(AppState app, IAppActions actions)
     {
@@ -56,6 +112,22 @@ public sealed class ReviewState : Observable
     public bool SkipsScripts { get; init; }
     public bool SkipsWindowsOptions { get; init; }
 
+    /// False for a file that has only its certificate.
+    public bool SignsIn { get; init; } = true;
+
+    /// The file as it was read, for whoever read it.
+    public IDisposable? Source { get; init; }
+
+    /// Why it could not be saved.
+    public string? Problem { get => problem; set => Set(ref problem, value); }
+
+    public void Forget()
+    {
+        Source?.Dispose();
+        Secret.Forget();
+        password = "";
+    }
+
     public string Name { get => name; set => Set(ref name, value); }
     public string UserName { get => userName; set => Set(ref userName, value); }
     public string Password { get => password; set => Set(ref password, value); }
@@ -63,24 +135,29 @@ public sealed class ReviewState : Observable
 
     public string Title => string.Format(Texts.Review, FileName);
     public string Subtitle => string.Format(Texts.ReviewFrom, Folder);
-    public string SignIn => Secret.IsRequired ? Texts.SignInWithCode : Texts.SignInPassword;
+    public string SignIn => !SignsIn ? Texts.SignInCertificate : Secret.IsRequired ? Texts.SignInWithCode : Texts.SignInPassword;
     public bool HasSkipped => Skipped.Count > 0;
     public string SkippedTitle => Skipped.Count == 1 ? Texts.SkippedOne : string.Format(Texts.SkippedMany, Skipped.Count);
 
     private string?[] Missing =>
     [
         name.Trim().Length == 0 ? Texts.AddNameToFinish : null,
+        .. SignsIn ? MissingSignIn : []
+    ];
+
+    private string?[] MissingSignIn =>
+    [
         userName.Trim().Length == 0 ? Texts.AddUserToFinish : null,
         password.Length == 0 ? Texts.AddPasswordToFinish : null,
         Secret.IsWrong || Secret.IsMissing ? Texts.AddSecretToFinish : null
     ];
 
     public bool IsComplete => Missing.All(text => text == null);
-    public string? NextStep => Missing.FirstOrDefault(text => text != null);
+    public string? NextStep => problem ?? Missing.FirstOrDefault(text => text != null);
     public string MissingText => IsComplete ? Texts.NothingMissing
-        : string.Format(Texts.MissingOf, Missing.Count(text => text != null), Secret.IsRequired || Secret.IsWrong ? 4 : 3);
+        : string.Format(Texts.MissingOf, Missing.Count(text => text != null), !SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong ? 4 : 3);
 
-    public Command Add => new(() => { if (IsComplete) app.Selected = actions.Add(this); });
+    public Command Add => new(() => { Secret.Finish(); if (IsComplete) app.Selected = actions.Add(this) ?? app.Selected; });
     public Command Cancel => new(app.StartAdd);
 }
 
@@ -101,17 +178,21 @@ public sealed class EditState : DialogState
 {
     private readonly AppState app;
     private readonly IAppActions actions;
-    private string name, userName, password = "", file;
+    private string name, userName, password = "", file, fileText;
+    private string? fileNote, problem;
+    private bool signsIn;
     private int formatIndex;
 
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
-        Secret = new SecretState(actions) { Code = profile.Code };
+        (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
+        Secret = new SecretState(actions) { Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
 
+    public IAppActions Actions => actions;
     public ProfileState Profile { get; }
     public string Name { get => name; set => Set(ref name, value); }
     public string UserName { get => userName; set => Set(ref userName, value); }
@@ -119,21 +200,53 @@ public sealed class EditState : DialogState
     /// Empty: the saved one stays.
     public string Password { get => password; set => Set(ref password, value); }
     public string File { get => file; set => Set(ref file, value); }
+    public string FileText { get => fileText; set => Set(ref fileText, value); }
+
+    /// How many lines of a new file will be skipped.
+    public string? FileNote { get => fileNote; set => Set(ref fileNote, value); }
+
+    /// Why a new file cannot be used, or why nothing could be saved.
+    public string? Problem { get => problem; set => Set(ref problem, value); }
+
+    public bool SignsIn { get => signsIn; set => Set(ref signsIn, value); }
+
+    /// A new file as it was read, for whoever read it.
+    public IDisposable? Source { get; private set; }
+
+    public void Replace(IDisposable source)
+    {
+        Source?.Dispose();
+        Source = source;
+    }
+
+    public void Forget()
+    {
+        Source?.Dispose();
+        Secret.Forget();
+        password = "";
+    }
+
     public SecretState Secret { get; }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
     public IReadOnlyList<string> Formats { get; } = [.. Enum.GetValues<CodeFormat>().Select(ProfileState.FormatName)];
 
     public override string Title => string.Format(Texts.EditProfile, Profile.Name);
     public override bool IsWide => true;
-    public string FileText => $"{Profile.Server} · {Profile.Transport}";
     public bool IsActive => Profile.IsActive;
-    public bool CanSave => name.Trim().Length > 0 && userName.Trim().Length > 0 && !Secret.IsWrong;
+
+    /// The server has a field of its own for the code, so there is nothing to choose.
+    public bool HasFormat => SignsIn && Secret is { IsAdded: true, IsRequired: false };
+    public bool CanSave => name.Trim().Length > 0 && (!SignsIn || CanSignIn);
+
+    /// A profile that had only its certificate has no saved password.
+    private bool CanSignIn =>
+        userName.Trim().Length > 0 && (Profile.SignsIn || password.Length > 0) && !Secret.IsWrong && !Secret.IsMissing;
 
     public Command Save => new(() =>
     {
         if (!CanSave) return;
-        actions.Save(this);
-        app.Dialog = null;
+        Secret.Finish();
+        if (!Secret.IsWrong && actions.Save(this)) app.Dialog = null;
     });
     public Command Delete => Profile.Delete;
     public override Command Close => new(() => app.Dialog = null);
@@ -154,5 +267,24 @@ public sealed class SwitchQuestion(ProfileState from, ProfileState to, AppState 
     public string Text => string.Format(Texts.SwitchText, from.Name);
     public string SwitchText => string.Format(Texts.SwitchTo, to.Name);
     public Command Switch => new(() => { app.Dialog = null; actions.Disconnect(from); actions.Connect(to); });
+    public override Command Close => new(() => app.Dialog = null);
+}
+
+/// Before the app ends with a connection up.
+public sealed class QuitQuestion(ProfileState profile, AppState app, IAppActions actions) : DialogState
+{
+    private bool isDisconnecting, hasFailed;
+
+    public ProfileState Profile => profile;
+    public override string Title => Texts.QuitQuestion;
+    public string Text => hasFailed ? string.Format(Texts.QuitFailed, profile.Name) : string.Format(Texts.QuitText, profile.Name);
+    public string QuitText => isDisconnecting ? Texts.Disconnecting : hasFailed ? Texts.QuitAnyway : Texts.DisconnectAndQuit;
+    public bool IsDisconnecting { get => isDisconnecting; set => Set(ref isDisconnecting, value); }
+    public bool CanQuit => !isDisconnecting;
+
+    /// The service did not confirm the end of the connection. The user decides what then.
+    public bool HasFailed { get => hasFailed; set => Set(ref hasFailed, value); }
+
+    public Command Quit => new(() => { if (CanQuit) actions.DisconnectAndQuit(this); });
     public override Command Close => new(() => app.Dialog = null);
 }
