@@ -19,6 +19,8 @@ $openvpnBin = Join-Path $env:ProgramFiles 'OpenVPN\bin'
 $system32 = [Environment]::SystemDirectory
 $profileDir = Join-Path $proofRoot 'service-profiles'
 $junctionTarget = Join-Path $proofRoot 'service-junction-target'
+$otherProfile = Join-Path $proofRoot 'service-other.ovpn'
+$otherLog = Join-Path $proofRoot 'service-other-current.log'
 $plantedElsewhere = Join-Path $env:ProgramData 'PassTunnelPrototype'
 $computer = [ADSI]"WinNT://$env:COMPUTERNAME,computer"
 $users = [System.Collections.Generic.List[object]]::new()
@@ -179,6 +181,27 @@ function Connect-Alice {
     $text
 }
 
+function Start-OtherOpenVpn {
+    if (Test-Path -LiteralPath $otherLog) { Remove-Item -LiteralPath $otherLog }
+    Start-Process "$openvpnBin\openvpn.exe" -ArgumentList "--config `"$otherProfile`" --log `"$otherLog`"" -PassThru
+}
+
+function Wait-OtherLog($Process, [string]$Text) {
+    for ($i = 0; $i -lt 50; $i++) {
+        if ((Test-Path -LiteralPath $otherLog) -and (Select-String -LiteralPath $otherLog -SimpleMatch $Text -Quiet)) { return }
+        if ($Process.HasExited -and $i -gt 5) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "The other OpenVPN did not log '$Text'."
+}
+
+function Stop-OtherOpenVpn($Process) {
+    if (!$Process.HasExited) { $Process.Kill(); $null = $Process.WaitForExit(10000) }
+    if (Test-Path -LiteralPath $otherLog) {
+        Add-Content -LiteralPath (Join-Path $proofRoot 'service-other.log') -Value (Get-Content -LiteralPath $otherLog)
+    }
+}
+
 try {
     # Install, as an installer would
     Invoke-Tool "$system32\icacls.exe" $ProfilePath /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
@@ -216,6 +239,10 @@ try {
     [IO.File]::WriteAllText($unrelatedProfile, "disable-dco`n" + ($validText -replace '(?m)^dev tun$', 'dev null' -replace '(?m)^remote .*$', 'remote 127.0.0.1 9'))
     Invoke-Tool "$system32\icacls.exe" $unrelatedProfile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
     $unrelated = Start-Process "$openvpnBin\openvpn.exe" -ArgumentList "--config `"$unrelatedProfile`" --log `"$proofRoot\service-unrelated.log`"" -PassThru
+
+    # One for the service's own adapter, used later. 192.0.2.1 is a documentation address.
+    [IO.File]::WriteAllText($otherProfile, "dev-node `"$adapterName`"`n" + ($validText -replace '(?m)^remote .*$', 'remote 192.0.2.1 1194'))
+    Invoke-Tool "$system32\icacls.exe" $otherProfile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
 
     # A new adapter needs a moment until Windows has given it its addresses.
     for ($i = 0; $i -lt 10; $i++) {
@@ -319,21 +346,25 @@ try {
         $cases['wrong end tag'] = @($validText.Replace("</ca>`n", "</cert>`nplugin x`n</ca>`n"), 'invalid_block', '*')
         $cases['file argument'] = @(($validText + "ca C:/x`n"), 'directive_not_allowed', 'line *: ca')
 
-        $files = @(); $number = 0
-        foreach ($case in $cases.Values) {
-            $file = Join-Path $profileDir "hostile-$((++$number)).ovpn"
-            [IO.File]::WriteAllText($file, $case[0])
-            $files += $file
-        }
-        $replies = @(Invoke-Client $alice (@('connect') + $files))
-        if ($replies.Count -ne $cases.Count) { throw "Expected $($cases.Count) replies, got $($replies.Count)." }
-        $number = 0
+        # One client per profile: Windows allows 1024 characters to start a program as another user.
+        $file = Join-Path $profileDir 'hostile.ovpn'
+        $wrong = @(); $checked = 0
         foreach ($name in $cases.Keys) {
-            $case = $cases[$name]
-            try { $null = Assert-Reply $replies[$number++] $case[1] $case[2] } catch { throw "${name}: $($_.Exception.Message)" }
+            $text, $code, $detail = $cases[$name]
+            if ($text -ceq $validText) { throw "${name}: the profile was not changed." }
+            [IO.File]::WriteAllText($file, $text)
+            $replies = @(Invoke-Client $alice @('connect', $file))
+            try {
+                if ($replies.Count -ne 1) { throw "$($replies.Count) replies." }
+                $null = Assert-Reply $replies[0] $code $detail
+                $checked++
+            } catch { $wrong += "${name}: $($_.Exception.Message)" }
         }
+        if ($wrong.Count) { throw ($wrong -join '; ') }
+        # Written out, so that a case lost on the way here is noticed.
+        if ($checked -ne 34) { throw "Checked $checked profiles instead of 34." }
         if (Test-Path -LiteralPath (Join-Path $stateDir 'openvpn.log')) { throw 'OpenVPN was started for a refused profile.' }
-        "$($cases.Count) profiles, each with the expected code"
+        "$checked profiles, each with the expected code"
     }
 
     # The tunnel
@@ -356,6 +387,36 @@ try {
         Assert-Reply (Invoke-Client $alice @('hostile', 'read', $validProfile)) 'read'
         Assert-Reply (Invoke-Client $alice @('hostile', 'read', (Join-Path $stateDir 'client.ovpn'))) 'win32' '5'
         Assert-Traffic $alice
+    }
+
+    # Another OpenVPN on the service's adapter. Its server never answers, so it only holds the adapter.
+    Step 'an adapter another OpenVPN has opened is left to it' {
+        $null = Invoke-Client $alice @('disconnect')
+        $null = Wait-Clean
+        $other = Start-OtherOpenVpn
+        try {
+            Wait-OtherLog $other 'link remote:'
+            $reply = Invoke-Client $alice @('connect', $validProfile)
+            Save-ServiceLogs
+            # Which one depends on whether Windows already shows the adapter as in use.
+            if ($reply.code -ceq 'connect_failed') { Assert-Reply $reply 'connect_failed' 'openvpn_exited' }
+            else { Assert-Reply $reply 'adapter_in_use' }
+            if ($other.HasExited) { throw 'The other OpenVPN ended.' }
+            if (@(Get-NetIPAddress -InterfaceIndex $adapterIndex | Where-Object IPAddress -like '10.77.*').Count) {
+                throw 'The service left an address on the adapter.'
+            }
+        } finally { Stop-OtherOpenVpn $other }
+        Wait-Clean
+    }
+    Step 'another OpenVPN cannot open the adapter while connected' {
+        $null = Connect-Alice
+        $other = Start-OtherOpenVpn
+        try {
+            if (!$other.WaitForExit(15000)) { throw 'The other OpenVPN did not give up.' }
+            Wait-OtherLog $other "Failed to open ovpn-dco adapter: $adapterName"
+        } finally { Stop-OtherOpenVpn $other }
+        Assert-Traffic $alice
+        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
     }
 
     # Nothing here asks the service to disconnect or for its status until the network is clean again.
@@ -417,7 +478,7 @@ try {
         { if (Get-CimInstance Win32_Group -Filter "LocalAccount=TRUE AND Name='$groupName'") { $computer.Delete('Group', $groupName) } }
         { if ($adapterCreated) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $adapterName } }
         {
-            foreach ($path in $profileDir, $unrelatedProfile, $plantedElsewhere, $junctionTarget, $installDir) {
+            foreach ($path in $profileDir, $unrelatedProfile, $otherProfile, $plantedElsewhere, $junctionTarget, $installDir) {
                 if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
             }
         }

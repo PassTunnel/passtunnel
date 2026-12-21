@@ -5,9 +5,23 @@ An experiment for issue #384, in `Tests/windows/privileged-service`. It is not s
 and disconnect OpenVPN on Windows through a small service, without giving a hostile standard user a way to SYSTEM
 or to another VPN on the machine?
 
-**Status: compiled, and its platform-neutral checks pass. The Windows part has not run yet.** Everything below
-describes what the code is written to do. `Tests/windows/run-privileged-service-proof.ps1` tests it in the workflow
-"Windows OpenVPN tunnel"; until a run of that has passed, treat it as unproven.
+**Status:** first run on 2026-12-21, on GitHub's `windows-2025` runner with OpenVPN 2.7.10 and its ovpn-dco driver.
+`Tests/windows/run-privileged-service-proof.ps1` runs it in the workflow "Windows OpenVPN tunnel".
+
+Shown in that run:
+
+- A standard user connects, receives data through the tunnel at the first try, and disconnects.
+- Refused: a user outside the group, an anonymous client, a remote client, a client that hides who it is, and an
+  oversized message. Another member can neither see nor stop the session. 40 silent connections block nobody.
+- A standard user cannot take the pipe's name or create the state folder. A pipe, folder or junction an
+  administrator planted there is noticed.
+- After `openvpn.exe` was killed, the service was killed, or the service was stopped while connected, no process, address,
+  route or DNS change was left, without a request to disconnect. Settings of other adapters stayed as they were, and an
+  unrelated OpenVPN kept running.
+- A tunnel whose network overlaps another adapter's route is refused.
+
+**Not yet shown on Windows through the pipe:** that dangerous profiles are refused. The test client did not start in that
+run. The same rules passed their checks in the program itself (`PolicyChecks.cs`), on that runner too.
 
 ## Design
 
@@ -39,11 +53,14 @@ describes what the code is written to do. `Tests/windows/run-privileged-service-
 
 ## The seconds after a reconnect
 
-When OpenVPN sets the address itself, Windows keeps it Tentative for about 2 to 3.5 seconds on a reconnect (measured on
-the runner, #384), and traffic for the tunnel's network takes the default route meanwhile. The service adds the address
-with the state Preferred, which Windows 10 and later accept and then check for duplicates in the background. No setting
-of the adapter is changed for it. The reply to `connect` contains the measured time until the address was usable. That
-this closes the gap is unproven until the proof has run.
+When OpenVPN sets the address itself, Windows keeps it Tentative for about 2 to 3.5 seconds on a reconnect, and traffic
+for the tunnel's network takes the default route meanwhile (measured on the `windows-2025` runner, #384). The service adds
+the address with the state Preferred, which Windows 10 and later accept and then check for duplicates in the background.
+No setting of the adapter is changed for it.
+
+In the run of 2026-12-21 (`windows-2025`) the address was usable at most 1 ms after it was added, in every connect, and
+the first request after `connected` went through the tunnel. The reply to `connect` contains this time. Before the address
+is added, traffic for that network still takes the default route, as it does without a VPN.
 
 ## Compared with the macOS helper
 
@@ -64,5 +81,8 @@ this closes the gap is unproven until the proof has run.
   halves (`0.0.0.0/1`, `128.0.0.0/1`) is.
 - OpenVPN runs as SYSTEM, so a flaw in OpenVPN itself is a way to SYSTEM. It no longer needs SYSTEM to set addresses; a
   restricted account is worth trying.
-- An installer, updates, code signing, ARM64, sleep and network changes, and a second OpenVPN connected at the same time
-  are not tested.
+- Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
+  address is only added after the service's own OpenVPN has opened the adapter. Whether the driver allows a second open has
+  not been tested yet; its source asks for exclusive access. The proof now has a step for each order.
+- An installer, updates, code signing, ARM64, sleep and network changes, and a second OpenVPN connected through another
+  adapter at the same time are not tested.
