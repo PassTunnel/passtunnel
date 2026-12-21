@@ -29,6 +29,7 @@ internal static class PolicyChecks
             var core = new PassTunnelCore(Path.GetFullPath(library));
             WindowsOptions(core);
             Sanitizer(core);
+            NetworkChecks.Profile(core);
         }
         Arguments();
         SignIn();
@@ -36,6 +37,7 @@ internal static class PolicyChecks
         Listener();
         Endings();
         Addresses();
+        NetworkChecks.Run();
         Pipe();
         Files();
 
@@ -89,7 +91,9 @@ internal static class PolicyChecks
         Check("a byte order mark and cryptoapicert", Code(() => Windows($"\uFEFFcryptoapicert SUBJ:x\n{server}")) == "config_not_allowed");
         Check("redirect-gateway stays", Windows($"{server}redirect-gateway def1\n") == $"{server}redirect-gateway def1\n");
         Check("a library without the rules for Windows",
-            Throws<InvalidDataException>(() => ConfigPolicy.Read("{\"output\":\"client\",\"tls_version_min\":[\"1.2\"]}"u8)));
+            Throws<InvalidDataException>(() => ConfigPolicy.Read("{\"output\":\"client\",\"tls_version_min\":[\"1.2\"]}"u8))
+            && Throws<System.Text.Json.JsonException>(() => ConfigPolicy.Read(
+                "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[]}}"u8)));
     }
 
     private static void Sanitizer(PassTunnelCore core)
@@ -105,8 +109,7 @@ internal static class PolicyChecks
 
         var valid = Checked(Valid);
         Check("a valid profile passes unchanged", Encoding.UTF8.GetString(valid.Text) == Valid);
-        Check("its verb and TLS version are found", valid.Verb == 9 && valid.TlsVersionMin is ["1.2", ..]);
-        Check("without a verb it is 3", Checked(Valid.Replace("verb 9 # comment\n", "")).Verb == 3);
+        Check("its TLS version is found", valid.TlsVersionMin is ["1.2", ..]);
         Check("line ends of Windows pass", Encoding.UTF8.GetString(Checked(Valid.Replace("\n", "\r\n")).Text).Contains("dev tun\r\n"));
         Check("the static challenge is taken out",
             !Encoding.UTF8.GetString(Checked(Valid + "static-challenge \"Code\" 1\n").Text).Contains("static-challenge"));
@@ -142,16 +145,16 @@ internal static class PolicyChecks
 
     private static void Arguments()
     {
-        var config = new CheckedConfig([], 9, ["1.2"]);
+        var config = new CheckedConfig([], ["1.2"]);
         var arguments = OpenVpnArguments.For(config, "PassTunnel", 5000, signsIn: true);
         var configAt = Array.IndexOf(arguments, "--config");
         Check("the config comes on standard input", arguments[configAt + 1] == "stdin");
         Check("the last filter drops what no other accepts, and all are before the config",
             Array.LastIndexOf(arguments, "--pull-filter") is var last && last < configAt && arguments[last + 1] == "ignore" && arguments[last + 2] == "");
-        foreach (var name in new[] { "--script-security", "--ifconfig-noexec", "--route-noexec", "--auth-retry", "--verb", "--dev-node" })
+        foreach (var name in new[] { "--script-security", "--ifconfig-noexec", "--route-noexec", "--auth-retry", "--verb", "--mute", "--dev-node" })
             Check($"{name} wins over the config", Array.IndexOf(arguments, name) > configAt);
-        // Level 4 has the session token.
-        Check("the log level is limited", arguments[Array.IndexOf(arguments, "--verb") + 1] == "3");
+        // Level 3 has the server's DNS settings, level 4 the session token.
+        Check("the log level is fixed, and no line is left out", arguments[Array.IndexOf(arguments, "--mute") + 1] == "0" && arguments[Array.IndexOf(arguments, "--verb") + 1] == "3");
         Check("each server is tried once", arguments[Array.IndexOf(arguments, "--connect-retry-max") + 1] == "1");
         Check("no argument can end its quotes", !arguments.Any(argument => argument.Contains('"') || argument.EndsWith('\\')));
         Check("without a sign-in, OpenVPN is not told to ask",
@@ -209,7 +212,7 @@ internal static class PolicyChecks
         request.Wipe();
         Check("a request can be wiped", request.Config!.Concat(request.Username!).Concat(request.Secret!).All(value => value == 0));
 
-        CheckedConfig Config() => new(Bytes("private key"), 3, ["1.2"]);
+        CheckedConfig Config() => new(Bytes("private key"), ["1.2"]);
         static bool IsWiped(Request request, CheckedConfig config) =>
             request.Config!.Concat(request.Username!).Concat(request.Secret ?? []).All(value => value == 0) && config.Text.All(value => value == 0);
         Request Asks(byte[]? secret) => new("connect", Bytes("config"), Bytes("alice"), secret, true);
@@ -424,7 +427,7 @@ internal static class PolicyChecks
         Check("every end says that the sign-in was sent",
             End(() => new Reply("disconnected", "requested")) == new Reply("disconnected", "requested", true)
             && End(() => throw new RefusedException("route_conflict", "x")) == new Reply("route_conflict", "x", true)
-            && End(() => throw new System.ComponentModel.Win32Exception(5)) == new Reply("internal_error", "Win32Exception", true));
+            && End(() => throw new System.ComponentModel.Win32Exception(5)) == new Reply("internal_error", "Windows error 5", true));
         Check("a cleanup that fails does not hide the reason",
             End(() => throw new RefusedException("sign_in_refused", "wrong code"), () => throw new RefusedException("cleanup_failed", "error 5"))
                 == new Reply("sign_in_refused", "wrong code; cleanup_failed error 5", true)
@@ -466,7 +469,7 @@ internal static class PolicyChecks
             && received.Username!.SequenceEqual(sent.Username!) && received.Secret!.SequenceEqual(sent.Secret!));
         Check("no copies of a request are left behind", IsPinned(received.Config!) && IsPinned(received.Username!) && IsPinned(received.Secret!));
         Check("nor of a config", IsPinned(ConfigPolicy.Read(
-            "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[]}}"u8).Text) && !IsPinned(new byte[6]));
+            "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[],\"pull_filters\":[],\"ignores_pushed_routes\":false,\"dns_options\":[]}}"u8).Text) && !IsPinned(new byte[6]));
         Check("the largest allowed request fits",
             Code(() => ReadBack(new Request("connect", new byte[ConfigPolicy.MaxBytes], new byte[512], new byte[4095], true))) == "ok");
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");
@@ -509,16 +512,16 @@ internal static class PolicyChecks
     }
 
     private static void Address(string name, string address, int prefix, IPNetwork[] others, string code) =>
-        Check(name, Code(() => AddressPolicy.Check(new TunnelAddress(IPAddress.Parse(address), prefix), others)) == code);
+        Check(name, Code(() => AddressPolicy.Check(new TunnelAddress(IPAddress.Parse(address), prefix), others, null)) == code);
 
-    private static string Code(Action action)
+    internal static string Code(Action action)
     {
         try { action(); }
         catch (RefusedException e) { return e.Reply.Code; }
         return "ok";
     }
 
-    private static bool Throws<T>(Action action) where T : Exception
+    internal static bool Throws<T>(Action action) where T : Exception
     {
         try { action(); }
         catch (T) { return true; }
@@ -533,7 +536,7 @@ internal static class PolicyChecks
         return Frame.Read<Request>(stream, default).GetAwaiter().GetResult();
     }
 
-    private static void Check(string name, bool passed)
+    internal static void Check(string name, bool passed)
     {
         count++;
         if (passed) return;

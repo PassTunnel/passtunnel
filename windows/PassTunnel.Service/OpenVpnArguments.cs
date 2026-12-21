@@ -3,11 +3,14 @@ namespace PassTunnel.Service;
 /// The command line of openvpn.exe. Everything the service relies on is here, not in the config.
 internal static class OpenVpnArguments
 {
-    /// Pushed options the tunnel needs, as prefixes. Everything else the server pushes is dropped: routes, DNS,
-    /// IPv6, `verb` and whatever a later OpenVPN adds.
-    private static readonly string[] AcceptedPushes =
+    /// Pushed options OpenVPN needs, as prefixes. Everything else the server pushes is dropped: IPv6, `verb` and whatever a
+    /// later OpenVPN adds. DNS, too, but the service sees what was dropped (`PushedOptions`).
+    internal static readonly string[] AcceptedPushes =
     [
-        "ifconfig ", "topology ", "route-gateway ", "ping ", "ping-restart ", "ping-exit ", "inactive ",
+        "ifconfig ", "topology ", "route-gateway ",
+        // OpenVPN reads them and sets none.
+        "route ", "redirect-gateway",
+        "ping ", "ping-restart ", "ping-exit ", "inactive ",
         "session-timeout ", "explicit-exit-notify", "peer-id ", "cipher ", "protocol-flags ", "key-derivation ", "tun-mtu ",
         // Large pushes come in parts, and each says whether there is more.
         "push-continuation ",
@@ -23,9 +26,8 @@ internal static class OpenVpnArguments
         List<string> arguments = [];
         void Add(params string[] some) => arguments.AddRange(some);
 
-        // Before the config: the first filter that matches decides, so the config's own never do.
-        foreach (var prefix in AcceptedPushes) Add("--pull-filter", "accept", prefix);
-        Add("--pull-filter", "ignore", "");
+        // The profile's own filters are among these and no longer in the config.
+        foreach (var filter in PullFilters.Merge(config.PullFilters, AcceptedPushes)) Add("--pull-filter", filter.Action, filter.Text);
         // A default that the config may change, as on the Mac.
         Add("--server-poll-timeout", "10");
 
@@ -41,8 +43,9 @@ internal static class OpenVpnArguments
         // Forgets the sign-in once it is sent, and tries each server of the profile once. Between two servers OpenVPN waits
         // for the service (`OpenVpnControl.Hold`).
         Add("--auth-nocache", "--auth-retry", "none", "--connect-retry-max", "1");
-        // From 4 on, the log has the server's session token.
-        Add("--verb", Math.Clamp(config.Verb, 0, 3).ToString());
+        // The service reads the server's DNS settings from what OpenVPN prints at level 3, every line of it. From 4 on, the log has
+        // the server's session token.
+        Add("--verb", "3", "--mute", "0");
         Add(["--tls-version-min", .. config.TlsVersionMin]);
         // Without a file name, OpenVPN asks on the management interface.
         if (signsIn) Add("--auth-user-pass");

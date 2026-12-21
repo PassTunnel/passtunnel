@@ -1,0 +1,62 @@
+using System.Net;
+using PassTunnel.ServiceClient;
+
+namespace PassTunnel.Service;
+
+/// Everything a session sets besides the address: decided in one place, before anything is changed.
+internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, string Summary, string[] LeftOut)
+{
+    private const int MaxLeftOut = 20;
+
+    /// `others` and `toServer` are as for `RoutePolicy.Plan`, `pushed` is what `PushedOptions` found.
+    public static TunnelSetup Make(
+        TunnelAddress tunnel, TunnelAdapter adapter, CheckedConfig config, ReportedRoutes reported, string[] pushed,
+        IReadOnlyCollection<Route> others, Route? toServer, Func<string[], string, NameRuleChange> newRule)
+    {
+        // OpenVPN would have dropped these itself, had the service not been first.
+        pushed = config.IgnoresPushedRoutes ? [] : [.. pushed.Where(option => PullFilters.LetThrough(config.PullFilters, option))];
+        string[] Arguments(string name) =>
+            [.. pushed.Where(option => option.StartsWith(name + " ")).Select(option => option.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1) ?? "")];
+
+        var plan = RoutePolicy.Plan(
+            tunnel, adapter.Luid, reported with { Ipv6Routes = [.. reported.Ipv6Routes, .. Arguments("route-ipv6")] }, others, toServer);
+        var leftOut = new List<string>(plan.LeftOut);
+        leftOut.AddRange(Arguments("ifconfig-ipv6").Select(address => $"address {OpenVpnControl.Clean(address)} (IPv6)"));
+        var changes = new List<Change>(plan.Routes.Select(RouteChange.From));
+        var summary = plan.IsFull ? "all IPv4 traffic" : $"{plan.Routes.Count(route => route.Adapter == adapter.Luid)} routes";
+
+        var dns = DnsPolicy.Read(config.DnsOptions, pushed.Where(option => option.StartsWith("dns ") || option.StartsWith("dhcp-option ")));
+        if (dns == null) summary += plan.IsFull ? "; no DNS server, so names do not resolve" : "; DNS as before";
+        else
+        {
+            leftOut.AddRange(dns.LeftOut);
+            bool IsReached(IPAddress server) => RoutePolicy.GoesThroughTunnel(server, tunnel, adapter.Luid, plan, others);
+            var servers = dns.Servers;
+            if (plan.IsFull)
+            {
+                // The filter lets no other through.
+                servers = [.. servers.Where(IsReached)];
+                leftOut.AddRange(dns.Servers.Except(servers).Select(server => $"DNS server {server} (not reached through the tunnel)"));
+                if (servers.Length == 0) throw new RefusedException("dns_not_reachable", "no DNS server is reached through the tunnel");
+            }
+            else if (servers.Where(server => !IsReached(server)).ToArray() is { Length: > 0 } outside)
+                summary += $"; outside the tunnel: {string.Join(", ", outside.AsEnumerable())}";
+
+            // With a full tunnel, the servers of other adapters cannot be asked for the other names.
+            var isForAll = plan.IsFull || dns.Domains.Length == 0;
+            if (isForAll || dns.Search.Length > 0)
+                // Windows may ask the servers of an adapter for any name, so with split DNS the adapter gets none.
+                changes.Add(new AdapterDnsChange(adapter.Id, isForAll ? string.Join(',', servers.AsEnumerable()) : "", string.Join(',', dns.Search)));
+            // With the dot a name stands for everything below it, without it for itself.
+            string[] names = isForAll ? ["."] : [.. dns.Domains.SelectMany(domain => new[] { domain, "." + domain })];
+            changes.Add(newRule(names, string.Join(';', servers.AsEnumerable())));
+            summary += $"; DNS {string.Join(", ", servers.AsEnumerable())} for {(isForAll ? "every name" : string.Join(", ", dns.Domains))}";
+        }
+
+        if (leftOut.Count > MaxLeftOut) leftOut = [.. leftOut.Take(MaxLeftOut), $"{leftOut.Count - MaxLeftOut} more"];
+        return new TunnelSetup(
+            [.. changes],
+            plan.IsFull || plan.BlocksIpv6 ? TunnelFilter.Rules(adapter.Luid, reported.Server, plan.IsFull, plan.BlocksIpv6) : [],
+            summary, [.. leftOut]);
+    }
+}

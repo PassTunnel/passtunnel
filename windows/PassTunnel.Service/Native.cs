@@ -168,6 +168,9 @@ internal static class Native
         [FieldOffset(0)] public ulong InterfaceLuid;
         [FieldOffset(12)] public SockAddrInet Prefix;
         [FieldOffset(40)] public byte PrefixLength;
+        [FieldOffset(44)] public SockAddrInet NextHop;
+        [FieldOffset(84)] public uint Metric;
+        [FieldOffset(88)] public int Protocol;
     }
 
     /// MIB_IPINTERFACE_ROW
@@ -222,6 +225,119 @@ internal static class Native
 
     [DllImport("iphlpapi")]
     public static extern void FreeMibTable(IntPtr table);
+
+    [DllImport("iphlpapi")]
+    public static extern void InitializeIpForwardEntry(out ForwardRow row);
+
+    [DllImport("iphlpapi")]
+    public static extern uint CreateIpForwardEntry2(ref ForwardRow row);
+
+    [DllImport("iphlpapi")]
+    public static extern uint DeleteIpForwardEntry2(ref ForwardRow row);
+
+    // DNS
+
+    /// DNS_INTERFACE_SETTINGS
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DnsInterfaceSettings
+    {
+        public uint Version;
+        public ulong Flags;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? Domain;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? NameServer;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? SearchList;
+        public uint RegistrationEnabled, RegisterAdapterName, EnableLlmnr, QueryAdapterName;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? ProfileNameServer;
+    }
+
+    [DllImport("iphlpapi")]
+    public static extern uint SetInterfaceDnsSettings(Guid adapter, ref DnsInterfaceSettings settings);
+
+    [DllImport("userenv", SetLastError = true)]
+    public static extern bool RefreshPolicyEx(bool machine, uint options);
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr OpenServiceW(IntPtr manager, string name, uint access);
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool ControlService(IntPtr service, uint control, out ServiceStatus status);
+
+    [DllImport("advapi32")]
+    public static extern bool CloseServiceHandle(IntPtr handle);
+
+    // Windows Filtering Platform. Layouts from fwpmtypes.h and fwptypes.h, for 64-bit Windows.
+
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
+    public struct FilterSession
+    {
+        [FieldOffset(16)] public IntPtr Name;
+        [FieldOffset(32)] public uint Flags;
+        [FieldOffset(36)] public uint TransactionWait;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
+    public struct FilterSublayer
+    {
+        [FieldOffset(0)] public Guid Key;
+        [FieldOffset(16)] public IntPtr Name;
+        [FieldOffset(64)] public ushort Weight;
+    }
+
+    /// FWP_VALUE0 and FWP_CONDITION_VALUE0
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    public struct FilterValue
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public ulong Value;
+        [FieldOffset(8)] public IntPtr Pointer;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public struct FilterCondition
+    {
+        [FieldOffset(0)] public Guid Field;
+        [FieldOffset(16)] public uint Match;
+        [FieldOffset(24)] public FilterValue Value;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 200)]
+    public struct Filter
+    {
+        [FieldOffset(16)] public IntPtr Name;
+        [FieldOffset(64)] public Guid Layer;
+        [FieldOffset(80)] public Guid Sublayer;
+        [FieldOffset(96)] public FilterValue Weight;
+        [FieldOffset(112)] public int ConditionCount;
+        [FieldOffset(120)] public IntPtr Conditions;
+        [FieldOffset(128)] public uint Action;
+    }
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmEngineOpen0(IntPtr server, uint authentication, IntPtr identity, ref FilterSession session, out IntPtr engine);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmEngineClose0(IntPtr engine);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmTransactionBegin0(IntPtr engine, uint flags);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmTransactionCommit0(IntPtr engine);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmSubLayerAdd0(IntPtr engine, ref FilterSublayer sublayer, IntPtr security);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmFilterAdd0(IntPtr engine, ref Filter filter, IntPtr security, out ulong id);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmSubLayerGetByKey0(IntPtr engine, ref Guid key, out IntPtr sublayer);
+
+    [DllImport("fwpuclnt")]
+    public static extern void FwpmFreeMemory0(ref IntPtr memory);
 
     // Services
 

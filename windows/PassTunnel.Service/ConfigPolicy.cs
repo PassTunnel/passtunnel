@@ -6,8 +6,16 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// A config that may run, and what has to go on the command line with it.
-internal sealed record CheckedConfig(byte[] Text, int Verb, string[] TlsVersionMin)
+internal sealed record CheckedConfig(byte[] Text, string[] TlsVersionMin)
 {
+    public PullFilter[] PullFilters { get; init; } = [];
+
+    /// `route-nopull`: the server's routes and DNS do not count. OpenVPN drops the routes itself.
+    public bool IgnoresPushedRoutes { get; init; }
+
+    /// The words of the profile's own `dns` and `dhcp-option`.
+    public string[][] DnsOptions { get; init; } = [];
+
     public void Wipe() => CryptographicOperations.ZeroMemory(Text);
 }
 
@@ -18,14 +26,17 @@ internal static class ConfigPolicy
     /// The sanitizer takes up to 2 s for a hostile MiB (docs/WINDOWS_C_INTERFACE.md), so a fraction of that here.
     public const int MaxBytes = 128 * 1024;
 
-    private const int DefaultVerb = 3;
-
     private sealed record Violation(int Line, string Directive, string Reason);
 
-    private sealed record WindowsOptions(int[] WithoutEffect, Violation[] Refused);
+    private sealed record WindowsOptions(
+        int[] WithoutEffect, Violation[] Refused, PullFilter[] PullFilters, bool IgnoresPushedRoutes, string[][] DnsOptions);
 
     private static readonly JsonSerializerOptions Json =
-        new(JsonSerializerDefaults.Web) { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        new(JsonSerializerDefaults.Web)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, RespectNullableAnnotations = true,
+            RespectRequiredConstructorParameters = true
+        };
 
     public static CheckedConfig Check(PassTunnelCore core, byte[] config)
     {
@@ -49,7 +60,6 @@ internal static class ConfigPolicy
             Violation[]? violations = null;
             string[]? tlsVersionMin = null;
             WindowsOptions? windows = null;
-            var verb = DefaultVerb;
             var reader = new Utf8JsonReader(result);
             reader.Read();
             while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
@@ -60,7 +70,6 @@ internal static class ConfigPolicy
                 else if (name == "violations") violations = JsonSerializer.Deserialize<Violation[]>(ref reader, Json);
                 else if (name == "windows") windows = JsonSerializer.Deserialize<WindowsOptions>(ref reader, Json);
                 else if (name == "tls_version_min") tlsVersionMin = JsonSerializer.Deserialize<string[]>(ref reader, Json);
-                else if (name == "verb") verb = reader.GetInt32();
                 else reader.Skip();
             }
             violations ??= windows?.Refused;
@@ -72,12 +81,24 @@ internal static class ConfigPolicy
             }
             if (output == null || windows == null || tlsVersionMin is not { Length: > 0 })
                 throw new InvalidDataException("Unexpected sanitizer result.");
+            CheckFilters(windows.PullFilters);
             LeaveOut(windows.WithoutEffect, output);
-            var config = new CheckedConfig(output, verb, tlsVersionMin);
+            var config = new CheckedConfig(output, tlsVersionMin)
+            {
+                PullFilters = windows.PullFilters, IgnoresPushedRoutes = windows.IgnoresPushedRoutes, DnsOptions = windows.DnsOptions
+            };
             output = null;
             return config;
         }
         finally { CryptographicOperations.ZeroMemory(output); }
+    }
+
+    /// They go on the command line, which has room for 32,767 characters, and where a quote or a backslash could end an argument.
+    private static void CheckFilters(PullFilter[] filters)
+    {
+        if (filters.Length > PullFilters.MaxFilters || filters.Any(filter => filter.Text.Length > PullFilters.MaxLength
+            || filter.Text.Any(c => c is < ' ' or > '~' or '"' or '\\')))
+            throw new RefusedException("config_not_allowed", "pull-filter: too many, too long, or with a character that is not supported");
     }
 
     /// Makes comments of these lines, in place, so that every other line keeps its number.

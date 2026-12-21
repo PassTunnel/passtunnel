@@ -66,7 +66,7 @@ leaves no room for these.
 | `violations` | instead of `output`: every refused line, with `line` (0: the file as a whole), `directive` and `reason` |
 | `verb` | the config's log level; missing when it sets none |
 | `tls_version_min` | the arguments of the `--tls-version-min` the service must pass after the config, as the macOS helper does |
-| `windows` | with `output`: what the sanitizer lets through because it means nothing on the Mac and Linux. `without_effect` has the lines of `output` that must not reach OpenVPN, `refused` is like `violations` |
+| `windows` | with `output`: what the sanitizer lets through because it means nothing on the Mac and Linux. `without_effect` has the lines of `output` that must not reach OpenVPN, `refused` is like `violations`. The service follows these itself: `pull_filters` (`action` and `text`, in the profile's order), `ignores_pushed_routes` (`route-nopull`) and `dns_options` (the words of each `dns` and `dhcp-option`) |
 
 It takes time in proportion to the config. The slowest 1 MiB that the checks found (`up` on every line) took 2.1 seconds on a
 `windows-2025` runner and gave 18 MB of violations. So the service needs its own, lower limit on the size

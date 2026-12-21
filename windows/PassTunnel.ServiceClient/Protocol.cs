@@ -32,7 +32,10 @@ public sealed record Request(
 /// <param name="SignInSent">
 /// Whether the user name and secret went to the server, or may have. If not, a one-time code is still unused.
 /// </param>
-public sealed record Reply(string Code, string? Detail = null, bool SignInSent = false);
+/// <param name="LeftOut">
+/// With <c>connected</c>: routes and DNS servers of the VPN that were not set, each with the reason, for people.
+/// </param>
+public sealed record Reply(string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null);
 
 /// <summary>Ends an operation with a reply for the client.</summary>
 public sealed class RefusedException(string code, string? detail = null) : Exception($"{code}: {detail}")

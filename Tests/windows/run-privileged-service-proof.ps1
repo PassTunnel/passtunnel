@@ -33,6 +33,11 @@ $users = [System.Collections.Generic.List[object]]::new()
 $problems = [System.Collections.Generic.List[string]]::new()
 $unrelated = $null
 $adapterCreated = $false
+$oldDnsServers = [ordered]@{}
+$testRoute = $null
+$testAddress = $null
+$policyRules = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
+$policyCreated = $null
 
 # What the service and OpenVPN said last, so that the evidence alone explains a failure.
 function Write-LogTail {
@@ -116,13 +121,14 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
 }
 
 # One try and no retry: "connected" has to mean that the tunnel carries traffic. 10.79.0 and 10.80.0 are the servers that want a sign-in.
-function Assert-Traffic($User, [string]$Network = '10.77.0') {
-    $curl = Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', "http://$Network.1:18080/")
+# The others push routes, and have their page at another address.
+function Assert-Traffic($User, [string]$Network = '10.77.0', [string]$Address = "$Network.1") {
+    $curl = Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', "http://${Address}:18080/")
     $body = Wait-Output $curl
     if ($curl.ExitCode -ne 0 -or $body -cne "token=$Token;source=$Network.2") {
         throw "No token through the tunnel at the first try (curl exit $($curl.ExitCode))."
     }
-    "token received from $Network.2 at the first try"
+    "token received at $Network.2 from $Address at the first try"
 }
 
 function Assert-NoTraffic($User) {
@@ -189,16 +195,123 @@ function Save-ServiceLogs {
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $proofRoot 'service.log') -Force }
 }
 
-function Connect-Alice {
+function Connect-Alice([string]$Path = $validProfile, [string]$Detail = '10.77.0.2/24, *; 0 routes; DNS as before') {
     $null = Invoke-Client $alice @('disconnect')
     $null = Wait-Clean
-    $reply = Invoke-Client $alice @('connect', $validProfile)
+    $reply = Invoke-Client $alice @('connect', $Path)
     Save-ServiceLogs
-    $text = Assert-Reply $reply 'connected' '10.77.0.2/24, *'
+    $text = Assert-Reply $reply 'connected' $Detail
     if (@(Get-ServiceOpenVpn).Count -ne 1) { throw 'Expected one openvpn.exe of the service.' }
     # Shows that Wait-Clean would notice what is there now.
     if (!@(Compare-Object $baseline (Get-ComparableState)).Count) { throw 'The snapshot does not show the tunnel.' }
     $text
+    foreach ($item in $reply.leftOut) { "left out: $item" }
+}
+
+# Routes, DNS and the filter. Every name is used once, so that no answer comes from a cache.
+
+function New-Label { "n$([Random]::Shared.Next(1000000, 10000000))" }
+
+# One question for an address, straight to a server, without Windows' DNS client. With `$From`, by the adapter that has this address.
+function Test-DnsServer([string]$Server, [string]$From = '0.0.0.0') {
+    $query = [Collections.Generic.List[byte]]::new([byte[]](0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+    foreach ($label in "$(New-Label).proof.example".Split('.')) {
+        $query.Add([byte]$label.Length)
+        $query.AddRange([Text.Encoding]::ASCII.GetBytes($label))
+    }
+    $query.AddRange([byte[]](0, 0, 1, 0, 1))
+    $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Dgram, [Net.Sockets.ProtocolType]::Udp)
+    try {
+        $socket.ReceiveTimeout = 2000
+        $socket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Parse($From), 0))
+        $socket.Connect([Net.IPAddress]::Parse($Server), 53)
+        $null = $socket.Send($query.ToArray())
+        return $socket.Receive([byte[]]::new(4096)) -gt 12
+    } catch [Net.Sockets.SocketException] { return $false } finally { $socket.Dispose() }
+}
+
+function Test-DnsServerByTcp([string]$Server, [string]$From) {
+    $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+    try {
+        $socket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Parse($From), 0))
+        return $socket.ConnectAsync([Net.IPAddress]::Parse($Server), 53).Wait(2000)
+    } catch { return $false } finally { $socket.Dispose() }
+}
+
+# The servers in WSL write down every question. The decoy has the place of the DNS servers Windows had before, so what does not go
+# through the tunnel is seen there.
+function Get-DnsQueries { @(Invoke-Linux cat "$linuxRoot/dns-queries") }
+
+# The answer at the first try, and who was asked. "connected" has to mean that names resolve.
+function Assert-Name([string]$Name, [string]$Address, [string]$Place) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $tries = 0
+    do {
+        if ($tries) { Start-Sleep -Milliseconds 250 }
+        $tries++
+        $answer = @(Resolve-DnsName -Name $Name -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object Type -eq 'A').IPAddress -join ','
+    } while ($answer -ne $Address -and $clock.Elapsed.TotalSeconds -lt 8)
+    $asked = @(Get-DnsQueries | Where-Object { $_ -like "* $Name *" } | ForEach-Object { $_.Split(' ')[0] } | Sort-Object -Unique) -join ', '
+    if ($answer -ne $Address) { throw "$Name is '$answer', expected $Address (asked: $asked)." }
+    if ($tries -gt 1) { throw "$Name was right only at try $tries, after $($clock.Elapsed.TotalSeconds.ToString('0.0')) s (asked: $asked)." }
+    if ($asked -cne $Place) { throw "$Name was asked for at '$asked', expected $Place." }
+    "$Name is $answer by $asked"
+}
+
+# The page of the server in WSL that is reached without a tunnel.
+function Get-PlainPage([string]$Address) {
+    $curl = Start-As $alice "$system32\curl.exe" @('-q', '-g', '--noproxy', '*', '--connect-timeout', '2', '--max-time', '4', '--silent', "http://$Address/")
+    $body = Wait-Output $curl
+    if ($curl.ExitCode -eq 0) { $body } else { "curl exit $($curl.ExitCode)" }
+}
+
+# The filters of the service in the Windows Filtering Platform, by their name.
+function Get-FilterCount {
+    $file = Join-Path $proofRoot 'service-filters.xml'
+    Invoke-Tool "$system32\netsh.exe" wfp show filters "file=$file"
+    try { @(Select-String -LiteralPath $file -SimpleMatch '<name>PassTunnel</name>').Count } finally { Remove-Item -LiteralPath $file }
+}
+
+function Assert-NoFilter {
+    # A process that was killed can take a moment to be gone.
+    for ($i = 0; ($count = Get-FilterCount) -and $i -lt 5; $i++) { Start-Sleep -Milliseconds 500 }
+    if ($count) { throw "$count filters are left." }
+    'no filter'
+}
+
+# As it was before: the network, the filters, and who is asked for names.
+function Assert-AllUndone {
+    Wait-Clean
+    Assert-NoFilter
+    Assert-Name "$(New-Label).corp.example" '192.0.2.99' 'decoy'
+}
+
+# While all traffic goes through the tunnel, the runner cannot reach GitHub. It gives a job up only after minutes, but nothing may keep
+# it cut off for that long, not even a mistake in this script. So another process ends the tunnel after a minute, whatever happens here:
+# first with the service, whose next start cleans up, then by removing the adapter with all its routes.
+$fullTunnelSeconds = 60
+function Invoke-WithFullTunnel([scriptblock]$Body) {
+    $command = "Start-Sleep $fullTunnelSeconds; Stop-Process -Name PassTunnel.Service -Force; Start-Sleep 15; & '$openvpnBin\tapctl.exe' delete $adapterName"
+    $watchdog = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -NonInteractive -Command `"$command`"" -PassThru -WindowStyle Hidden
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { & $Body } finally {
+        try { $null = Invoke-Client $alice @('disconnect') } catch { Write-Evidence "service: no disconnect: $($_.Exception.Message)" }
+        if (!$watchdog.HasExited) { $watchdog.Kill(); $null = $watchdog.WaitForExit(5000) }
+    }
+    if ($clock.Elapsed.TotalSeconds -ge $fullTunnelSeconds) { throw 'It took so long that the watchdog ended the tunnel.' }
+    $online = [Net.Sockets.TcpClient]::new()
+    try { if (!$online.ConnectAsync('github.com', 443).Wait(15000)) { throw 'The runner does not reach GitHub any more.' } } finally { $online.Dispose() }
+    "cut off for at most $($clock.Elapsed.TotalSeconds.ToString('0')) s, then online again"
+}
+
+# Everything a full tunnel promises, at the first try.
+function Assert-FullTunnel {
+    Connect-Alice $fullProfile '10.82.0.2/24, *; all IPv4 traffic; DNS 10.82.0.1 for every name'
+    Assert-Traffic $alice '10.82.0' '198.51.100.7'
+    $default = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" }) -join ', '
+    if ($default -cne $defaultRoutes) { throw "The default routes were $defaultRoutes and are $default." }
+    Assert-Name "$(New-Label).proof.example" '198.51.100.7' 'full'
+    Assert-Name "$(New-Label).corp.example" '198.51.100.7' 'full'
 }
 
 # The sign-in server (wsl-server.sh) writes down every sign-in it gets, without the secret.
@@ -339,6 +452,38 @@ try {
     # One for the service's own adapter, used later. 192.0.2.1 is a documentation address.
     [IO.File]::WriteAllText($otherProfile, "dev-node `"$adapterName`"`n" + ($validText -replace '(?m)^remote .*$', 'remote 192.0.2.1 1194'))
     Invoke-Tool "$system32\icacls.exe" $otherProfile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
+
+    # The servers that push routes and DNS. 10.90.0.1 is reached through a gateway, as a VPN server on the internet is.
+    $serverAddress = [regex]::Match($validText, '(?m)^remote (\S+) 11940$').Groups[1].Value
+    foreach ($server in @{ Name = 'split'; Port = 11943 }, @{ Name = 'full'; Port = 11944 }, @{ Name = 'hostile'; Port = 11945 },
+                        @{ Name = 'loopback-dns'; Port = 11946 }, @{ Name = 'narrow'; Port = 11947; Address = '10.90.0.1' }) {
+        $address = $server.Address ?? $serverAddress
+        [IO.File]::WriteAllText((Join-Path $profileDir "$($server.Name).ovpn"), ($validText -replace '(?m)^remote .*$', "remote $address $($server.Port)"))
+    }
+    $splitProfile = Join-Path $profileDir 'split.ovpn'
+    $fullProfile = Join-Path $profileDir 'full.ovpn'
+    $splitDetail = '10.81.0.2/24, *; 1 routes; DNS 10.81.0.1 for corp.example'
+
+    $uplink = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+    $uplinkAddress = @(Get-NetIPAddress -InterfaceIndex $uplink.ifIndex -AddressFamily IPv4)[0].IPAddress
+    $defaultRoutes = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" }) -join ', '
+    $wslIndex = @(Find-NetRoute -RemoteIPAddress $serverAddress)[0].InterfaceIndex
+    $null = New-NetRoute -DestinationPrefix '10.90.0.0/24' -InterfaceIndex $wslIndex -NextHop $serverAddress -PolicyStore ActiveStore
+    $testRoute = '10.90.0.0/24'
+    $null = New-NetIPAddress -InterfaceIndex $wslIndex -IPAddress 'fd77:77::2' -PrefixLength 64 -PolicyStore ActiveStore
+    $testAddress = 'fd77:77::2'
+    # The decoy becomes the DNS server of every adapter that has one. It passes the runner's own questions on to the old one.
+    $oldServer = @((Get-DnsClientServerAddress -InterfaceIndex $uplink.ifIndex -AddressFamily IPv4).ServerAddresses)[0]
+    if (!$oldServer) { throw 'The runner has no DNS server.' }
+    $null = Invoke-Linux /bin/bash -c "echo $oldServer > $linuxRoot/upstream"
+    foreach ($old in Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses.Count -or $_.InterfaceIndex -eq $wslIndex }) {
+        $guid = (Get-NetAdapter -IncludeHidden -InterfaceIndex $old.InterfaceIndex -ErrorAction SilentlyContinue).InterfaceGuid
+        if (!$guid) { continue }
+        # Empty when the servers came from the network.
+        $oldDnsServers["$($old.InterfaceIndex)"] = "$((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" -ErrorAction SilentlyContinue).NameServer)"
+        Set-DnsClientServerAddress -InterfaceIndex $old.InterfaceIndex -ServerAddresses $serverAddress
+    }
+    Write-Evidence "service: uplink $($uplink.ifIndex) $uplinkAddress, WSL $wslIndex, DNS server $oldServer replaced on $($oldDnsServers.Count) adapters"
 
     # A new adapter needs a moment until Windows has given it its addresses.
     for ($i = 0; $i -lt 10; $i++) {
@@ -670,6 +815,195 @@ try {
         }
         Wait-Clean
     }
+
+    # Routes and DNS. First what the checks below rest on: without a tunnel, each of these works.
+    Step 'without a tunnel, DNS and IPv6 go their usual way' {
+        Assert-AllUndone
+        if (!(Test-DnsServer $serverAddress)) { throw 'The decoy does not answer.' }
+        if (!(Test-DnsServer $oldServer $uplinkAddress)) { throw "The runner's DNS server does not answer." }
+        if (!(Test-DnsServerByTcp $oldServer $uplinkAddress)) { throw "The runner's DNS server does not answer by TCP." }
+        foreach ($page in '10.90.0.1:18081', '[fd77:77::1]:18082') {
+            $body = Get-PlainPage $page
+            if ($body -cne 'plain') { throw "${page}: $body" }
+        }
+        'the decoy, the old DNS server by UDP and TCP, IPv4 and IPv6 answer'
+    }
+    Step 'split tunnel: a network behind the server and its names' {
+        # Windows has an answer from before the connect, and must not go on using it.
+        $known = "$(New-Label).corp.example"
+        Assert-Name $known '192.0.2.99' 'decoy'
+        Connect-Alice $splitProfile $splitDetail
+        Assert-Traffic $alice '10.81.0' '10.99.0.1'
+        $answer = @(Resolve-DnsName -Name $known -Type A -DnsOnly | Where-Object Type -eq 'A').IPAddress -join ','
+        if ($answer -ne '10.99.0.1') { throw "$known is still $answer." }
+        Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'split'
+        Assert-Name 'corp.example' '10.99.0.1' 'split'
+        Assert-Name "$(New-Label).proof.example" '192.0.2.99' 'decoy'
+        # As a program of the user does it.
+        Assert-Traffic $alice '10.81.0' "$(New-Label).corp.example"
+        if ((Get-PlainPage '[fd77:77::1]:18082') -cne 'plain') { throw 'A split tunnel stopped IPv6.' }
+        Assert-NoFilter
+        $null = Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+        Assert-AllUndone
+        # The answer from the tunnel is forgotten as well.
+        $answer = @(Resolve-DnsName -Name $known -Type A -DnsOnly | Where-Object Type -eq 'A').IPAddress -join ','
+        if ($answer -ne '192.0.2.99') { throw "$known is still $answer." }
+    }
+    # Microsoft does not say whether Windows uses the search domain of an adapter that has no DNS server. It gets none on purpose: Windows
+    # could ask that server for all other names as well.
+    Step 'a short name, with the search domain of the server' {
+        $null = Connect-Alice $splitProfile $splitDetail
+        Assert-Traffic $alice '10.81.0' (New-Label)
+        $null = Invoke-Client $alice @('disconnect')
+        Assert-AllUndone
+    }
+    Step 'a pushed network around the VPN server does not cut it off' {
+        Connect-Alice (Join-Path $profileDir 'narrow.ovpn') '10.85.0.2/24, *; 1 routes; DNS as before'
+        $way = @(Get-NetRoute -DestinationPrefix '10.90.0.1/32')
+        if ($way.Count -ne 1 -or $way[0].InterfaceIndex -ne $wslIndex -or $way[0].NextHop -ne $serverAddress) { throw 'The way to the server is missing.' }
+        if (!@(Get-NetRoute -DestinationPrefix '10.90.0.0/25' -InterfaceIndex $adapterIndex).Count) { throw 'The pushed route is missing.' }
+        # Long enough for the server's pings to be missed, had the tunnel lost its way (keepalive 5 30).
+        Start-Sleep 35
+        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+        Assert-Traffic $alice '10.85.0'
+        $null = Invoke-Client $alice @('disconnect')
+        Assert-AllUndone
+    }
+    Step 'a hostile server gets no more than its own networks' {
+        $programs = @(Get-CimInstance Win32_Process -Filter "Name='calc.exe' OR Name='CalculatorApp.exe'").Count
+        $said = Connect-Alice (Join-Path $profileDir 'hostile.ovpn') '10.83.0.2/24, *; 1 routes; DNS 10.83.0.1 for every name'
+        $said
+        foreach ($reason in '*this computer is in that network*', '*the VPN server itself*', '*127.0.0.0/8 (not allowed*', '*224.0.0.0/4 (not allowed*',
+            '*10.98.0.0/16 (unknown gateway*', '*2001:db8:5::/48 (IPv6*', '*fd00::2/64 (IPv6*', '*fd00::1*') {
+            if (!@($said | Where-Object { $_ -clike "left out: $reason" }).Count) { throw "The reply does not say '$reason'." }
+        }
+        $routes = @(Get-NetRoute -InterfaceIndex $adapterIndex -AddressFamily IPv4 | Where-Object DestinationPrefix -notlike '10.83.0.*' |
+            Where-Object DestinationPrefix -notin '224.0.0.0/4', '255.255.255.255/32', '169.254.0.0/16' | Where-Object DestinationPrefix -notlike '169.254.*').DestinationPrefix -join ', '
+        if ($routes -cne '10.99.0.0/24') { throw "The adapter has the routes $routes." }
+        Assert-Traffic $alice '10.83.0' '10.99.0.1'
+        Assert-Name "$(New-Label).proof.example" '192.0.2.98' 'hostile'
+        if (@(Get-CimInstance Win32_Process -Filter "Name='calc.exe' OR Name='CalculatorApp.exe'").Count -gt $programs) { throw 'A pushed program was started.' }
+        $null = Invoke-Client $alice @('disconnect')
+        Assert-AllUndone
+    }
+    Step 'a DNS server that cannot be one ends the connect' {
+        Assert-Reply (Invoke-Client $alice @('connect', (Join-Path $profileDir 'loopback-dns.ovpn'))) 'dns_not_allowed'
+        Save-ServiceLogs
+        Assert-AllUndone
+    }
+
+    Step 'full tunnel: everything goes through it, and DNS and IPv6 nowhere else' {
+        Invoke-WithFullTunnel {
+            Assert-FullTunnel
+            "$(Get-FilterCount) filters"
+            $before = @(Get-DnsQueries).Count
+            if (Test-DnsServer $serverAddress) { throw 'A program can still ask the DNS server of another adapter.' }
+            if (Test-DnsServer $oldServer $uplinkAddress) { throw "A program can still ask the runner's DNS server past the tunnel." }
+            if (Test-DnsServerByTcp $oldServer $uplinkAddress) { throw "A program can still ask the runner's DNS server by TCP." }
+            $seen = @(Get-DnsQueries | Select-Object -Skip $before | Where-Object { $_.StartsWith('decoy ') -and $_ -like '*.example *' })
+            if ($seen.Count) { throw "Questions left elsewhere: $($seen -join ', ')." }
+            $body = Get-PlainPage '[fd77:77::1]:18082'
+            if ($body -notin 'curl exit 7', 'curl exit 28') { throw "IPv6 goes around the tunnel: $body." }
+            # The networks this computer is in keep working, as on the Mac.
+            if ((Get-PlainPage '10.90.0.1:18081') -cne 'plain') { throw 'Another network of this computer was cut off.' }
+        }
+        Assert-AllUndone
+        if (!(Test-DnsServer $oldServer $uplinkAddress)) { throw "The runner's DNS server is still blocked." }
+        if ((Get-PlainPage '[fd77:77::1]:18082') -cne 'plain') { throw 'IPv6 is still blocked.' }
+    }
+    Step 'full tunnel, openvpn.exe killed' {
+        Invoke-WithFullTunnel {
+            $null = Assert-FullTunnel
+            Invoke-Tool "$system32\taskkill.exe" /F /PID (@(Get-ServiceOpenVpn)[0].ProcessId)
+            Assert-AllUndone
+        }
+    }
+    Step 'full tunnel, service killed' {
+        Invoke-WithFullTunnel {
+            $null = Assert-FullTunnel
+            $old = (Get-ServiceEntry).ProcessId
+            Invoke-Tool "$system32\taskkill.exe" /F /PID $old
+            # Windows takes the filters back by itself. The service does the rest when it starts again.
+            Assert-NoFilter
+            Assert-AllUndone
+            $null = Wait-Service Running $old
+        }
+    }
+    Step 'full tunnel, service stopped' {
+        Invoke-WithFullTunnel {
+            $null = Assert-FullTunnel
+            Invoke-Tool "$system32\sc.exe" stop $serviceName
+            $null = Wait-Service Stopped
+            Assert-AllUndone
+            Start-OurService
+        }
+    }
+    Step 'another VPN that has all traffic is left alone' {
+        # The way everything takes anyway, so the runner notices nothing.
+        $null = New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $uplink.ifIndex -NextHop $uplink.NextHop -PolicyStore ActiveStore
+        try { Invoke-WithFullTunnel { Assert-Reply (Invoke-Client $alice @('connect', $fullProfile)) 'route_conflict' } }
+        finally {
+            Save-ServiceLogs
+            Remove-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $uplink.ifIndex -PolicyStore ActiveStore -Confirm:$false
+        }
+        Assert-AllUndone
+    }
+
+    Step 'split tunnel, openvpn.exe killed' {
+        $null = Connect-Alice $splitProfile $splitDetail
+        Invoke-Tool "$system32\taskkill.exe" /F /PID (@(Get-ServiceOpenVpn)[0].ProcessId)
+        Assert-AllUndone
+        Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'openvpn_exited'
+    }
+    Step 'a restart of Windows, and a journal that was cut off' {
+        # A restart cannot be tried on the runner. This is what one leaves: a dead service, no routes, and what is in the registry.
+        Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= ''
+        try {
+            $null = Connect-Alice $splitProfile $splitDetail
+            Invoke-Tool "$system32\taskkill.exe" /F /PID (Get-ServiceEntry).ProcessId
+            $null = Wait-Service Stopped
+            for ($i = 0; $i -lt 50 -and @(Get-ServiceOpenVpn).Count; $i++) { Start-Sleep -Milliseconds 200 }
+            Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -InterfaceIndex $adapterIndex -Confirm:$false -ErrorAction SilentlyContinue
+            $left = @(Compare-Object $baseline (Get-ComparableState) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+            if (!@($left | Where-Object { $_ -like '=> name rule *' }).Count) { throw 'Nothing was left, so this shows nothing about the journal.' }
+            "left by the dead service: $($left -join ', ')"
+            [IO.File]::AppendAllText((Join-Path $stateDir 'journal.json'), '{"Number":99,"Change":{"$type":"rou')
+            Start-OurService
+            Assert-AllUndone
+            if (Test-Path -LiteralPath (Join-Path $stateDir 'journal.json')) { throw 'The journal is still there.' }
+        } finally {
+            Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= restart/1000
+            if ((Get-ServiceEntry).State -ne 'Running') { Start-OurService }
+        }
+    }
+    Step 'a session that loses a route or its DNS rule ends' {
+        foreach ($loss in @(
+                @{ Reason = 'route_lost'; Do = { Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -InterfaceIndex $adapterIndex -Confirm:$false } },
+                @{ Reason = 'dns_lost'; Do = { Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig' | Where-Object PSChildName -like 'PassTunnel-*' | Remove-Item } })) {
+            $null = Connect-Alice $splitProfile $splitDetail
+            & $loss.Do
+            $null = Assert-AllUndone
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' $loss.Reason
+        }
+    }
+    # Last, because Windows then reads its rules for names from another place.
+    Step 'next to rules for names from group policy' {
+        if (Test-Path -LiteralPath $policyRules) { throw 'The runner has such rules already.' }
+        $script:policyCreated = $policyRules
+        $key = New-Item -Path "$policyRules\{0d0f2c5e-6f0b-4b4e-8a38-4d1f3f6b7a11}" -Force
+        $null = New-ItemProperty -LiteralPath $key.PSPath -Name Version -PropertyType DWord -Value 2
+        $null = New-ItemProperty -LiteralPath $key.PSPath -Name ConfigOptions -PropertyType DWord -Value 8
+        $null = New-ItemProperty -LiteralPath $key.PSPath -Name GenericDNSServers -PropertyType String -Value $serverAddress
+        $null = New-ItemProperty -LiteralPath $key.PSPath -Name Name -PropertyType MultiString -Value @('.other.example')
+        $clean = $baseline
+        $baseline = Get-ComparableState
+        try {
+            Connect-Alice $splitProfile $splitDetail
+            Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'split'
+            $null = Invoke-Client $alice @('disconnect')
+            Assert-AllUndone
+        } finally { $baseline = $clean }
+    }
     Step 'the other OpenVPN still runs' {
         if ($unrelated.HasExited) { throw "It ended with $($unrelated.ExitCode)." }
         "process $($unrelated.Id) was not touched"
@@ -682,6 +1016,16 @@ try {
     # Each on its own, so that one failure does not keep the rest, above all the users, from being removed.
     $cleanup = @(
         { if (Get-ServiceEntry) { Stop-Service $serviceName -Force; Save-ServiceLogs; Invoke-Tool "$system32\sc.exe" delete $serviceName } }
+        {
+            foreach ($index in $oldDnsServers.Keys) {
+                $old = @($oldDnsServers[$index] -split '[ ,]' | Where-Object { $_ })
+                if ($old.Count) { Set-DnsClientServerAddress -InterfaceIndex $index -ServerAddresses $old }
+                else { Set-DnsClientServerAddress -InterfaceIndex $index -ResetServerAddresses }
+            }
+        }
+        { if ($policyCreated -and (Test-Path -LiteralPath $policyCreated)) { Remove-Item -LiteralPath $policyCreated -Recurse } }
+        { if ($testRoute) { Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
+        { if ($testAddress) { Remove-NetIPAddress -IPAddress $testAddress -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($unrelated -and !$unrelated.HasExited) { $unrelated.Kill(); $null = $unrelated.WaitForExit(10000) } }
         { foreach ($user in $users) { $computer.Delete('User', $user.Name) } }
         { if (Get-CimInstance Win32_Group -Filter "LocalAccount=TRUE AND Name='$groupName'") { $computer.Delete('Group', $groupName) } }

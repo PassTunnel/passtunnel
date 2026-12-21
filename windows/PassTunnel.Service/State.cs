@@ -1,7 +1,5 @@
-using System.Net;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Text.Json;
 using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
@@ -45,16 +43,13 @@ internal static class TrustedPath
     }
 }
 
-/// The one setting a session changes, so that it can be undone after the service died.
-internal sealed record Journal(ulong AdapterLuid, string Address);
-
 /// Where the service keeps its logs and the journal; never a config or a password. It is below the
 /// install directory, where a standard user can create nothing, and not in ProgramData, where they can.
 internal sealed class StateDirectory
 {
     public string DirectoryPath { get; } = Path.Combine(AppContext.BaseDirectory, "state");
     public string OpenVpnLogPath => Path.Combine(DirectoryPath, "openvpn.log");
-    private string JournalPath => Path.Combine(DirectoryPath, "journal.json");
+    public Journal Journal { get; }
 
     public StateDirectory()
     {
@@ -68,33 +63,7 @@ internal sealed class StateDirectory
         }
         TrustedPath.Check(directory, secret: true);
         Log.Path = Path.Combine(DirectoryPath, "service.log");
-    }
-
-    public void WriteJournal(Journal journal)
-    {
-        using var stream = new FileStream(JournalPath, FileMode.Create);
-        JsonSerializer.Serialize(stream, journal);
-        stream.Flush(flushToDisk: true);
-    }
-
-    /// Runs before and after every session and when the service starts. The journal goes last: while the address
-    /// cannot be removed, there is no new session.
-    public void RemoveLeftovers()
-    {
-        if (!File.Exists(JournalPath)) return;
-        Journal? journal = null;
-        try { journal = JsonSerializer.Deserialize<Journal>(File.ReadAllBytes(JournalPath)); }
-        catch (JsonException) { /* Cut off while it was written, so the address was not added yet. */ }
-        if (journal != null)
-        {
-            try { IpHelper.RemoveAddress(journal.AdapterLuid, IPAddress.Parse(journal.Address)); }
-            catch (System.ComponentModel.Win32Exception e)
-            {
-                throw new RefusedException("cleanup_failed", $"error {e.NativeErrorCode}");
-            }
-            Log.Write($"removed {journal.Address}");
-        }
-        File.Delete(JournalPath);
+        Journal = new Journal(Path.Combine(DirectoryPath, "journal.json"), new WindowsNetwork());
     }
 }
 
