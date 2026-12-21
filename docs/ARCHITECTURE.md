@@ -1355,8 +1355,10 @@ Security rules (helper):
   `--management-client-user <caller's user name>` so only the calling user can talk to it, no
   `--management-hold`; `--management-query-remote` only when the request sets `query_remote` (a try at the server's
   last known address, [OpenVPN](#openvpn-298) under "Last known server address"; the reply then has
-  `remote_query: true`); `--verb N` with the config's last `verb` capped at 4, 3 when it sets none
-  (`HelperCore.openVPNVerbosity`, from `OVPNSanitizer.verbosity(of:)`); `--auth-nocache`,
+  `remote_query: true`); `--verb N` with the config's last `verb` held between 3 and 4, 3 when it sets none
+  (`HelperCore.openVPNVerbosity`, from `OVPNSanitizer.verbosity(of:)`; below 3 the log does not say that the server
+  answered, which `VPNLog.credentialsSent` needs); `--mute 0`, since a config's `mute 1` or `mute 2` makes OpenVPN 2.7.9
+  leave out nearly every line, that one too; `--auth-nocache`,
   `--remap-usr1 SIGTERM`, `--connect-retry-max 3`, `--tls-version-min 1.2` (`1.3`, with `or-highest` if given,
   when the `tls-version-min` OpenVPN applies is 1.3: `OVPNSanitizer.tlsVersionFloor(of:)`, which recognizes lines
   exactly as OpenVPN 2.7 does (`OVPNSanitizer.openVPNOption`: one leading `--`, case-sensitive names, one exact
@@ -1438,13 +1440,21 @@ credentials (Keychain / TOTP / caller-supplied for `.ask`), builds what is sent 
 - `.separate`: OpenVPN → `SCRV1:b64(password):b64(code)` (static-challenge), Forti → `password` + `otp` fields
 waits for the next TOTP window if the current window's code was already sent (always: servers reject a
 reused code; recorded in `.last-otp` once the helper started the tool, and put back when the tool's log
-shows the sign-in never reached the server, `ConnectionFailure.credentialsSent`) or, with
+shows the sign-in never reached the server, `ConnectionFailure.credentialsSent`, below) or, with
 `Preferences.waitForFreshCode` (default on, read from `config.json` at every connect), if 5 s or less
 remain, and publishes `ConnectionState` changes:
 
 ```swift
 public enum ConnectionState: Equatable { case disconnected, connecting(String), connected(ip: String, since: Date?) }
 ```
+
+Whether OpenVPN sent the sign-in (`VPNLog.credentialsSent`, #393): its client writes it as soon as the server
+acknowledged its first packet and the TLS handshake allows it, and logs nothing then; `Control Channel:` comes only
+after the server's own key message. So the server's first packet (`TLS: Initial packet from`, logged from `verb 3` on)
+counts as sent, whatever ended the run after it: a reset, silence, the server refusing this computer's certificate. The
+one exception is a handshake that OpenVPN stopped itself because the server's certificate failed a check: one of its own
+`VERIFY … ERROR` lines (or the fingerprint one) at the start of a line, after the only such packet, and nothing later.
+Without the packet nothing can have left. The decision reads OpenVPN's whole log (`HelperCore.maxLogBytes`), not only its end.
 
 A server that did not answer (`ConnectionFailure.Kind.unreachable`: nothing reached it, so its code was
 given back) is tried again when `retriesUnreachable` is on (the app): every `Timing.unreachableRetryDelay`
@@ -1492,8 +1502,8 @@ tunnel. Hence:
   `route-nopull`, `route-noexec` and `pull-filter` refuse. With `set_routes` off, the push contributes
   nothing. Unresolved host names, `bypass_routes` and config routes via `net_gateway` or `remote_host`
   make no route claims. The preflight check for another full tunnel also skips a previous push when
-  `set_routes` is off. The push is read from the log at `--verb 3`, which PassTunnel runs unless the
-  config says otherwise. OpenVPN logs `PUSH: Received control message: 'PUSH_REPLY,…'`
+  `set_routes` is off. The push is read from the log at `--verb 3`, the least PassTunnel runs
+  with. OpenVPN logs `PUSH: Received control message: 'PUSH_REPLY,…'`
   at its `D_PUSH` level (3), in several lines for a big
   push (`push-continue 1` on all but the last); `VPNLog.pushedOptions` keeps only routes, redirects and DNS,
   and reads server text with limits (a line of at most 16 KB, 512 bytes and printable ASCII per option, 1024
@@ -2062,7 +2072,7 @@ entry, as a connection by the name without an address does for openconnect.
 
 **Using it.** After a run by the name ended with `host_not_found`, when that run's whole log (`VPNLog.readWhole`,
 at most 256 KiB, never only its end; the helper starts each run with a new log, and a longer one never falls back)
-shows no TLS session or anything later (`VPNLog.credentialsSent`) and has resolver records ("RESOLVE: Cannot resolve
+shows no answer of a server (`VPNLog.credentialsSent`) and has resolver records ("RESOLVE: Cannot resolve
 host address: <host>:<port>" at the start of a line, so not words inside a server's `ECHO`) that all name the
 profile's one server (`VPNLog.openVPNUnresolvedHosts`), and an entry fits the profile as it is now: the code handed to
 OpenVPN is given back (it never left), and a second run starts with `query_remote`. That run counts as a try at the
@@ -2074,7 +2084,8 @@ run by the name, and its failure is its own. At
 most one such run per attempt. Outcomes as above: a connection there is marked; a failure with nothing sent is
 `knownAddressFailed` (`unreachable` from OpenVPN's connect lines or no answer within the time limit, `name_not_found`,
 or `certificate_refused` from OpenVPN's verify lines, `VPNLog.openVPNPeerCheckFailure`, which forgets the address);
-once the TLS session came up the failure is the run's own (a refused sign-in stays one, never retried).
+once a server there answered and its certificate was not refused, the failure is the run's own (a refused sign-in stays
+one, never retried).
 
 **Helper compatibility.** `query_remote` and `remote_query` are optional keys, so `PT.helperProtocolVersion` stayed 5 for them (6 since #325):
 an older helper that ignores the flag runs OpenVPN as before and the app falls back to a run by the name (above),

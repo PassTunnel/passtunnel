@@ -5,12 +5,12 @@ import PassTunnelKit
 /// server-controlled text, so lines and options are length-limited, only the options that matter are
 /// kept, and nothing is trusted beyond what `NetworkClaims` parses from it.
 extension VPNLog {
-    /// OpenVPN logs the server's push at `--verb 3` (its `D_PUSH` level; PassTunnel runs with 3 unless the
-    /// config says otherwise, capped at 4) as
+    /// OpenVPN logs the server's push at `--verb 3` (its `D_PUSH` level; PassTunnel runs with 3, or
+    /// with 4 when the config asks for more) as
     ///
     ///     PUSH: Received control message: 'PUSH_REPLY,route 10.0.0.0 255.0.0.0,dhcp-option DNS 10.8.0.1,…'
     ///
-    /// after the log's timestamp. A configuration with a lower `verb` leaves it out.
+    /// after the log's timestamp.
     static let pushedMarker = "PUSH: Received control message: '"
     /// A longer line is not read.
     static let maxPushLine = 16 * 1024

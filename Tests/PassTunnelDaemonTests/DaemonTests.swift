@@ -190,7 +190,7 @@ final class DaemonSessionTests: DaemonTestCase {
         let line = try String(contentsOfFile: log, encoding: .utf8)
         XCTAssertTrue(
             line.contains(
-                "--config \(runDir)/config.ovpn --verb 3 --management \(runDir)/mgmt.sock unix "
+                "--config \(runDir)/config.ovpn --verb 3 --mute 0 --management \(runDir)/mgmt.sock unix "
                     + "--management-client-user alice --auth-nocache --remap-usr1 SIGTERM "
                     + "--connect-retry-max 3 --tls-version-min 1.2 --auth-user-pass \(runDir)/auth "
                     + "--script-security 1\n"), line)

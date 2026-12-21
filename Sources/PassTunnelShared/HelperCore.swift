@@ -460,6 +460,7 @@ public struct HelperCore {
     /// Management is a unix socket that OpenVPN only serves to `clientUser` (peer credentials check).
     /// The DNS hook is always explicit: OpenVPN's compiled-in default points into the build machine's
     /// Homebrew prefix, which must never be executed as root. `verbosity` comes from `openVPNVerbosity`.
+    /// `--mute 0` undoes a config's `mute`: with 1 or 2, OpenVPN 2.7.9 leaves nearly every line out of the log.
     /// Without `hasDNSUpdown` (OpenVPN 2.6, which rejects the option) and without a hook, scripts stay
     /// limited to OpenVPN's built-in commands and nothing changes DNS. A hook on OpenVPN 2.6 (only the
     /// Linux daemon's) runs as `--route-up`, whose failure OpenVPN logs without exiting, as 2.7 does for
@@ -483,7 +484,8 @@ public struct HelperCore {
             [
                 "--server-poll-timeout", String(serverPollTimeout),
                 "--config", configPath,
-                "--verb", String(min(max(0, verbosity), maxVerbosity)),
+                "--verb", String(min(max(minVerbosity, verbosity), maxVerbosity)),
+                "--mute", "0",
                 "--management", mgmtSocket, "unix",
                 "--management-client-user", clientUser
             ] + (queryRemote ? ["--management-query-remote"] : []) + [
@@ -544,12 +546,15 @@ public struct HelperCore {
     /// OpenVPN's `verb` when a config sets none. From `verb 5` on it logs every packet (R/W marks),
     /// from 7 data-channel keys and from 9 packet contents; the log is readable by the user and by
     /// `get_logs`, so the level is capped.
+    /// Below 3 it does not log that the server answered, which tells whether the sign-in can have been sent
+    /// (`VPNLog.credentialsSent` in PassTunnelCore).
     public static let defaultVerbosity = 3
+    public static let minVerbosity = 3
     public static let maxVerbosity = 4
 
-    /// The config's `verb` (the last one wins), capped at `maxVerbosity`.
+    /// The config's `verb` (the last one wins), held between `minVerbosity` and `maxVerbosity`.
     public static func openVPNVerbosity(_ config: String) -> Int {
-        min(OVPNSanitizer.verbosity(of: config) ?? defaultVerbosity, maxVerbosity)
+        min(max(OVPNSanitizer.verbosity(of: config) ?? defaultVerbosity, minVerbosity), maxVerbosity)
     }
 
     /// Always pass `-c`: without it openfortivpn reads a default config from the Homebrew prefix.
