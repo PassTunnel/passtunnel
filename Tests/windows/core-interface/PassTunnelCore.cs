@@ -107,6 +107,21 @@ public sealed unsafe class PassTunnelCore
 
     // The same with raw pointers, for the checks of bad ones.
 
+    /// <summary>A call whose result pointers are null where asked, and whether the library left the other one alone.</summary>
+    internal (CoreStatus Status, bool Untouched) WithoutResult(bool nullResult, bool nullLength)
+    {
+        byte* buffer = (byte*)1;
+        nint size = 1;
+        var result = nullResult ? null : &buffer;
+        var length = nullLength ? null : &size;
+        int status;
+        fixed (byte* operation = "slugs/is_valid"u8, request = "{\"id\":\"acme\"}"u8)
+            status = IsForService ? sanitize(request, 13, result, length) : call(operation, 14, request, 13, result, length);
+        return ((CoreStatus)status, buffer == (byte*)1 && size == 1);
+    }
+
+    internal void FreeNull(nint length) => free(null, length);
+
     internal CoreStatus Sanitize(byte* config, nint length, out byte[] result)
     {
         if (sanitize == null) throw new NotSupportedException("This library has no passtunnel_sanitize.");

@@ -1,4 +1,8 @@
+#if os(Windows)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// What both C libraries share: how bytes come in and go out (docs/WINDOWS_C_INTERFACE.md).
 package enum CBoundary {

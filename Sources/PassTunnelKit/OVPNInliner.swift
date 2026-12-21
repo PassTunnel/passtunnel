@@ -238,11 +238,8 @@ public enum OVPNInliner {
         // No file name has a NUL; the file system calls below would read only the part before it.
         guard !path.utf8.contains(0) else { throw PTError.ovpnReferencedFile(path) }
         #if os(Windows)
-        // `//server/share` or `\\server\share`: opening it would offer the user's Windows sign-in to a server the config names.
-        guard !path.utf8.prefix(2).allSatisfy({ $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "\\") }) else {
-            throw PTError.ovpnReferencedFile(path)
-        }
-        #endif
+        return try readReferencedOnWindows(path, baseDir: baseDir, insideBaseDir: insideBaseDir)
+        #else
         let url =
             path.hasPrefix("/")
             ? URL(fileURLWithPath: path)
@@ -262,7 +259,33 @@ public enum OVPNInliner {
             throw PTError.fileTooLarge(path)
         }
         return try FileIO.read(resolved, maxSize: maxReferencedFileSize)
+        #endif
     }
+
+    #if os(Windows)
+    private static func readReferencedOnWindows(_ path: String, baseDir: URL, insideBaseDir: Bool) throws -> Data {
+        guard let folder = WindowsPath(folder: baseDir.path), let file = WindowsPath(path, in: folder),
+            !insideBaseDir || file.isInside(folder)
+        else { throw PTError.ovpnReferencedFile(path) }
+        // A symbolic link can lead to a server too. Reading the attributes opens the link itself, not what it leads to,
+        // as long as nothing before it is a link. The links in `baseDir` are the user's.
+        var attrs: [FileAttributeKey: Any] = [:]
+        for step in file.steps(from: folder) {
+            guard let found = try? FileManager.default.attributesOfItem(atPath: step),
+                found[.type] as? FileAttributeType != .typeSymbolicLink,
+                // This one also knows junctions, which lead to another folder of this computer.
+                !insideBaseDir || (try? FileManager.default.destinationOfSymbolicLink(atPath: step)) == nil
+            else { throw PTError.ovpnReferencedFile(path) }
+            attrs = found
+        }
+        guard attrs[.type] as? FileAttributeType == .typeRegular else { throw PTError.ovpnReferencedFile(path) }
+        if let size = attrs[.size] as? NSNumber, size.intValue > maxReferencedFileSize {
+            throw PTError.fileTooLarge(path)
+        }
+        guard let data = FileManager.default.contents(atPath: file.text) else { throw PTError.fileError(path) }
+        return data
+    }
+    #endif
 
     // MARK: parsing (`OVPNSanitizer`'s, so the two never read a line differently)
 

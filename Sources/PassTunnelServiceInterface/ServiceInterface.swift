@@ -1,6 +1,11 @@
-import Foundation
 import PassTunnelCBoundary
 import PassTunnelVPNConfig
+
+#if os(Windows)
+import FoundationEssentials
+#else
+import Foundation
+#endif
 
 // The C functions of PassTunnelServiceCore, for the privileged service: the OpenVPN sanitizer and nothing else.
 // docs/WINDOWS_C_INTERFACE.md describes them.

@@ -1,6 +1,8 @@
-import Foundation
-#if canImport(WinSDK)
+#if os(Windows)
+import FoundationEssentials
 import WinSDK
+#else
+import Foundation
 #endif
 
 /// openfortivpn configuration rendered from typed fields. openfortivpn's format is one `key = value`

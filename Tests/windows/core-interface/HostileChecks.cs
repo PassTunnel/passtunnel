@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +22,7 @@ static unsafe class HostileChecks
     {
         byte* none = null;
         byte some = 0;
+        ResultPointers(service);
         Check.Equal(CoreStatus.Ok, service.Sanitize(none, 0, out _), "null and 0");
         Check.Equal(CoreStatus.InvalidArgument, service.Sanitize(none, 5, out _), "null and 5");
         Check.Equal(CoreStatus.InvalidArgument, service.Sanitize(&some, -1, out _), "length -1");
@@ -55,6 +57,7 @@ static unsafe class HostileChecks
     {
         byte* none = null;
         byte some = (byte)'{';
+        ResultPointers(app);
         Check.Equal(CoreStatus.InvalidArgument, app.Call(none, 3, &some, 1, out _), "operation null");
         Check.Equal(CoreStatus.TooLarge, app.Call(&some, nint.MaxValue, &some, 1, out _), "operation length");
         fixed (byte* name = "totp/code"u8)
@@ -102,6 +105,7 @@ static unsafe class HostileChecks
 
         Profiles(app);
         Files(app);
+        if (OperatingSystem.IsWindows()) NetworkPaths(app);
         var secret = new JsonObject
         {
             ["password"] = new string('p', AppLimit / 4), ["otp"] = "123456", ["delivery"] = "combined", ["type"] = "openvpn",
@@ -179,6 +183,73 @@ static unsafe class HostileChecks
     }
 
     /// <summary>What a config can make the import open.</summary>
+    /// <summary>
+    /// No config may make the library talk to another computer, in whatever way it writes the path. The server here is a
+    /// named pipe of this computer, which notices a connection.
+    /// </summary>
+    static void NetworkPaths(PassTunnelCore app)
+    {
+        var pipe = $"passtunnel-{Guid.NewGuid()}";
+        NamedPipeServerStream Listen(out Task connected)
+        {
+            var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            connected = server.WaitForConnectionAsync();
+            return server;
+        }
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"passtunnel-core-{Guid.NewGuid()}")).FullName;
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(folder, "link"), $@"\\localhost\pipe\{pipe}");
+            Directory.CreateSymbolicLink(Path.Combine(folder, "links"), @"\\localhost\pipe");
+
+            // First that these paths do lead to the pipe, or the check would prove nothing.
+            foreach (var path in new[] { $@"\\localhost\pipe\{pipe}", $@"\\?\UNC\localhost\pipe\{pipe}", Path.Combine(folder, "link"), Path.Combine(folder, "links", pipe) })
+            {
+                using var server = Listen(out var connected);
+                using (new FileStream(path, FileMode.Open, FileAccess.Read)) { }
+                Check.That(connected.Wait(5000), $"no connection through {path}");
+            }
+
+            using var listening = Listen(out var reached);
+            var paths = new List<string> { "link", "links", "./link", $"links/{pipe}", $"links/../links/{pipe}", $"{folder}/link", $"{folder}/links/{pipe}" };
+            foreach (var host in new[] { "localhost", "127.0.0.1", "localhost@80", "localhost@SSL", "LOCALHOST@SSL@445" })
+                foreach (var start in new[]
+                {
+                    "//", @"\\", @"/\", @"\/", "///", "////", "/", "/.//", "/./", "/x/..//", "x/..//", ".//", "../../../../../../../../..//",
+                    "//?/UNC/", @"\\?\UNC\", "//./UNC/", "/??/UNC/", @"\??\UNC\", "/./??/UNC/", "??/UNC/", "UNC/", "//?/GLOBALROOT/Device/Mup/",
+                    "//./GLOBALROOT/Device/Mup/", "//?/GLOBAL/UNC/", "GLOBALROOT/Device/Mup/", "/Device/Mup/", "C://", "/C://", "C:/..//", "C:",
+                    "file://", "file:////", "//./..//", "//../"
+                })
+                    paths.Add($"{start}{host}/pipe/{pipe}");
+            paths.AddRange([$"//./pipe/{pipe}", $"//?/pipe/{pipe}", $"/??/pipe/{pipe}", $"//?/GLOBALROOT/Device/NamedPipe/{pipe}", $"/Device/NamedPipe/{pipe}"]);
+
+            foreach (var path in paths)
+                foreach (var directive in new[] { "ca", "pkcs12", "http-proxy-user-pass" })
+                    foreach (var operation in new[] { "ovpn-inliner/inline", "ovpn-inliner/prepare", "ovpn-import/review" })
+                    {
+                        var request = new JsonObject { ["config"] = $"{directive} \"{path.Replace(@"\", @"\\")}\"", ["base_dir"] = folder };
+                        Check.Equal(CoreStatus.Ok, Call(app, operation, Bytes(request), $"{directive} {path}", out var reply), path);
+                        Check.Equal("ovpn_referenced_file", (string?)JsonNode.Parse(reply)!["error"]?["kind"], path);
+                        Check.That(!reached.IsCompleted, $"{operation} opened {path}");
+                    }
+            Check.That(!reached.Wait(500), "a path was opened");
+            Console.WriteLine($"  {paths.Count} paths to another computer or a link to one: none opened");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    static string Fill(string unit, int length) => string.Concat(Enumerable.Repeat(unit, length / unit.Length));
+
+    static void ResultPointers(PassTunnelCore library)
+    {
+        foreach (var (result, length) in new[] { (true, false), (false, true), (true, true) })
+            Check.Equal((CoreStatus.InvalidArgument, true), library.WithoutResult(result, length), $"null result {result}, null length {length}");
+        foreach (var length in new nint[] { 0, 5, -1, nint.MaxValue }) library.FreeNull(length);
+    }
+
     static void Files(PassTunnelCore app)
     {
         var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"passtunnel-core-{Guid.NewGuid()}")).FullName;
@@ -189,7 +260,8 @@ static unsafe class HostileChecks
             {
                 var request = new JsonObject { ["config"] = config, ["base_dir"] = baseDir };
                 Check.Equal(CoreStatus.Ok, Call(app, "ovpn-inliner/inline", Bytes(request), config.Split('\n')[0], out var reply), config);
-                return (string?)JsonNode.Parse(reply)!["error"]?["kind"];
+                var output = (string?)JsonNode.Parse(reply)!["output"];
+                return output == null ? (string?)JsonNode.Parse(reply)!["error"]?["kind"] : output.StartsWith("<ca>") ? "embedded" : "left alone";
             }
             Check.Equal("file_too_large", Error(string.Concat(Enumerable.Repeat("ca large.crt\n", 1000)), folder), "files together");
             foreach (var path in new[]
@@ -201,6 +273,26 @@ static unsafe class HostileChecks
                 Check.Equal("ovpn_referenced_file", Error($"ca \"{path}\"", folder), $"ca '{path}'");
             // Devices on some versions of Windows, files that do not exist on others. Neither may block.
             foreach (var path in new[] { "NUL", "CON", "COM1", "C:/NUL", "/CON" }) Error($"ca {path}", folder);
+            // Around the limits of Windows: a name of 255, a path of 260 with and 32767 without its old limit.
+            foreach (var length in new[] { 254, 255, 256, 258, 259, 260, 261, 4096, 31990, 32000, 32001, 32760, 32766, 32767, 32768, 32769, 65535, 65536, 70000, 500000 })
+                foreach (var (name, path) in new[]
+                {
+                    ("one name", new string('a', length)), ("names", Fill("a/", length)), ("full names", Fill(new string('a', 200) + "/", length)),
+                    ("up", Fill("../", length)), ("from the root", "/" + new string('a', length)), ("on a drive", "C:/" + Fill("a/", length)),
+                    ("spaces", Fill("\\ a", length)), ("two-byte letters", new string('é', length)), ("surrogate pairs", Fill("\U0001F511", length))
+                })
+                {
+                    Check.Equal("ovpn_referenced_file", Error($"ca {path}", folder), $"{name}, {length}");
+                    // From here on the limits also depend on the length of the folder.
+                    Error("ca x", $"{folder}/{path}");
+                }
+            // A file that Windows only opens with the long form of its path.
+            var deep = Path.Combine(folder, new string('d', 120), new string('e', 120));
+            Directory.CreateDirectory(deep);
+            File.WriteAllText(Path.Combine(deep, "ca.crt"), "certificate");
+            Check.Equal("embedded", Error($"ca {new string('d', 120)}/{new string('e', 120)}/ca.crt", folder), "a file with a long path");
+            Check.Equal("embedded", Error("ca ca.crt", deep), "a file in a folder with a long path");
+
             foreach (var baseDir in new[] { "", "\0", "relative", new string('a', 100000), Path.Combine(folder, "missing") })
                 Check.Equal("ovpn_referenced_file", Error("ca large.crt.missing", baseDir), "base_dir");
         }

@@ -1,6 +1,8 @@
-import Foundation
-#if canImport(WinSDK)
+#if os(Windows)
+import FoundationEssentials
 import WinSDK
+#else
+import Foundation
 #endif
 
 /// The openconnect protocols PassTunnel renders files for, by openconnect's names (`protocol`).

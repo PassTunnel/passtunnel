@@ -1,6 +1,6 @@
 # Builds the two C libraries (docs/WINDOWS_C_INTERFACE.md) on a Windows runner, checks each from C# with only the
 # DLLs next to it that would be shipped, and measures them. -Variants also tries static linking and ARM64, which
-# takes several minutes more and never fails the run.
+# takes several minutes more and never fails the run. A failed check does not stop the rest: the run fails at the end.
 [CmdletBinding()]
 param(
     [switch]$Variants,
@@ -85,9 +85,9 @@ function Test-Library([string]$Dll, [string]$Label) {
     }
 }
 
-# What only informs: a failure is written down and the run goes on.
-function Test-Variant([string]$Title, [scriptblock]$Body) {
-    try { & $Body } catch { Write-Evidence "${Title}: FAILED: $($_.Exception.Message)" }
+# Writes a failure down and goes on. Returns whether it worked.
+function Test-Step([string]$Title, [scriptblock]$Body) {
+    try { & $Body | Out-Host; $true } catch { Write-Evidence "${Title}: FAILED: $($_.Exception.Message)"; $false }
 }
 
 Push-Location $root
@@ -98,20 +98,29 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'the C# checks do not build' }
     $checks = (Get-ChildItem -LiteralPath (Join-Path $artifacts 'bin') -Filter 'PassTunnel.CoreInterface.exe' -Recurse | Select-Object -First 1).FullName
 
-    foreach ($name in $libraries) { Test-Library (Build-Library $name @()) 'dynamic' }
+    $failed = @(foreach ($name in $libraries) {
+        if (-not (Test-Step $name { Test-Library (Build-Library $name @()) 'dynamic' })) { $name }
+    })
+    # The service must not load what it does not need (Sources/PassTunnelVPNConfig/OVPNSanitizer.swift).
+    $unneeded = Get-ChildItem -Path "$Output\dynamic\PassTunnelServiceCore\*" -Include 'Foundation.dll', 'FoundationInternationalization.dll', '_FoundationICU.dll'
+    if ($unneeded) {
+        Write-Evidence "PassTunnelServiceCore: FAILED: loads $($unneeded.Name -join ', ')"
+        $failed += 'the parts of Foundation the service loads'
+    }
 
     if ($Variants) {
         foreach ($name in $libraries) {
-            Test-Variant "static $name" { Test-Library (Build-Library $name @('--static-swift-stdlib')) 'static' }
+            $null = Test-Step "static $name" { Test-Library (Build-Library $name @('--static-swift-stdlib')) 'static' }
         }
         foreach ($name in $libraries) {
-            Test-Variant "ARM64 $name" {
+            $null = Test-Step "ARM64 $name" {
                 $bytes = [IO.File]::ReadAllBytes((Build-Library $name @('--triple', 'aarch64-unknown-windows-msvc')))
                 $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
                 Write-Evidence ('  machine type 0x{0:X4} (ARM64 is 0xAA64); not run on this machine' -f $machine)
             }
         }
     }
+    if ($failed) { throw "failed: $($failed -join ', ')" }
 } finally {
     Pop-Location
     if ($env:GITHUB_STEP_SUMMARY) {
