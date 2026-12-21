@@ -1,39 +1,32 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using PassTunnel.App.State;
 using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App.Live;
 
 /// What the service's replies mean for the user (docs/WINDOWS_PRIVILEGED_SERVICE.md, "Sign-in").
-public static partial class Failures
+public static class Failures
 {
-    /// The service gives a connect this long.
-    private const int ServiceSeconds = 60;
-
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
     public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null)
     {
-        var detail = reply.Detail ?? "";
         switch (reply.Code)
         {
-            case "sign_in_refused": return new(FailureKind.SignInRejected, sent, Shown(reply.Detail), secondsLeft);
+            case "sign_in_refused": return new(FailureKind.SignInRejected, sent, Shown(reply), secondsLeft);
             case "sign_in_expired": return new(FailureKind.SignInExpired, sent);
             case "service_stopping": return new(FailureKind.ServiceNotRunning, sent);
-            case "config_not_allowed" when LinePattern().Match(detail) is { Success: true } line:
-                return new(FailureKind.ProfileRefused, sent, line.Groups[3].Value,
-                    Line: new ProfileLine(int.Parse(line.Groups[1].Value, CultureInfo.InvariantCulture), line.Groups[2].Value));
-            case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply.Detail));
+            case "config_not_allowed" when reply.Line is { } line:
+                return new(FailureKind.ProfileRefused, sent, line.Reason, Line: new ProfileLine(line.Number, line.Directive));
+            case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply));
             // Somebody else's session can only be there when this one is over.
             case "in_use" when !wasUp: return new(FailureKind.InUse, sent);
         }
-        if (wasUp) return new(FailureKind.Dropped, sent, reply.Code == "disconnected" ? Shown(reply.Detail) : Reason(reply));
-        // The service has no code of its own for "no server answered". `openvpn_exited 0x…` is an openvpn.exe that did not even start.
-        if (reply.Code == "connect_failed" && detail == "timeout")
-            return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, ServiceSeconds));
-        if (reply.Code == "connect_failed" && (detail.StartsWith("server_lost ") || !sent && ExitPattern().IsMatch(detail)))
-            return new(FailureKind.Unreachable, sent, detail[(detail.IndexOf(' ') + 1)..]);
+        if (wasUp) return new(FailureKind.Dropped, sent, reply.Code == "disconnected" ? Shown(reply) : Reason(reply));
+        if (reply is { Code: "connect_failed", Reason: Reasons.Timeout })
+            return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, PipeClient.ConnectSeconds));
+        // OpenVPN ends without having sent anything when no server answers.
+        if (reply is { Code: "connect_failed", Reason: Reasons.ServerLost } || !sent && reply is { Code: "connect_failed", Reason: Reasons.OpenVpnExited })
+            return new(FailureKind.Unreachable, sent, Words(reply.Detail));
         return new(FailureKind.Other, sent, Reason(reply) + ".");
     }
 
@@ -50,22 +43,17 @@ public static partial class Failures
     private static string Reason(Reply reply)
     {
         var text = Texts.ResourceManager.GetString("Reason_" + reply.Code, Texts.Culture) ?? string.Format(Texts.ReasonUnknown, reply.Code);
-        return Shown(reply.Detail) is { } detail ? string.Format(Texts.ReasonBecause, text, detail) : text;
+        return Shown(reply) is { } detail ? string.Format(Texts.ReasonBecause, text, detail) : text;
     }
 
-    private static string? Shown(string? detail)
+    /// Why it ended, with what OpenVPN or Windows says about it.
+    private static string? Shown(Reply reply)
     {
-        if (string.IsNullOrWhiteSpace(detail)) return null;
-        detail = detail.Trim();
-        // The first word can be fixed text, for a program.
-        var text = Texts.ResourceManager.GetString("Detail_" + detail.Split(' ')[0], Texts.Culture);
-        return text == null ? detail : string.Format(Texts.ReasonBecause, text, detail);
+        var detail = Words(reply.Detail);
+        if (Words(reply.Reason) is not { } reason) return detail;
+        var text = Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture) ?? reason;
+        return detail == null ? text : $"{text}: {detail}";
     }
 
-    /// `line 17: cryptoapicert: the service must not …`, as `ConfigPolicy` writes it.
-    [GeneratedRegex(@"\Aline ([1-9]\d{0,6}): (.+?): (.+)\z", RegexOptions.Singleline)]
-    private static partial Regex LinePattern();
-
-    [GeneratedRegex(@"\Aopenvpn_exited (?!0x)\S")]
-    private static partial Regex ExitPattern();
+    private static string? Words(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }

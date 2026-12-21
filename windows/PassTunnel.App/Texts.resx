@@ -100,7 +100,7 @@
   <!-- Left out -->
   <data name="LeftOutOne" xml:space="preserve"><value>1 line of this profile is left out</value></data>
   <data name="LeftOutMany" xml:space="preserve"><value>{0} lines of this profile are left out</value></data>
-  <data name="LeftOutWhy" xml:space="preserve"><value>They would change settings of this PC outside the tunnel. The VPN connects without them.</value></data>
+  <data name="LeftOutWhy" xml:space="preserve"><value>They would change settings of this PC outside the tunnel, or do what PassTunnel does itself. The VPN connects without them.</value></data>
   <data name="NotSetOne" xml:space="preserve"><value>1 setting of the VPN was not applied</value></data>
   <data name="NotSetMany" xml:space="preserve"><value>{0} settings of the VPN were not applied</value></data>
   <data name="NotSetWhy" xml:space="preserve"><value>Routes and DNS servers that the server asked for. The VPN works without them, but some addresses may not be reached.</value></data>
@@ -202,6 +202,9 @@
   <data name="Reason_disconnected" xml:space="preserve"><value>The connection ended</value></data>
   <data name="Detail_server_lost" xml:space="preserve"><value>the server no longer answers</value><comment>These stand inside a sentence.</comment></data>
   <data name="Detail_openvpn_exited" xml:space="preserve"><value>OpenVPN has ended</value></data>
+  <data name="Detail_openvpn_not_started" xml:space="preserve"><value>OpenVPN did not start</value></data>
+  <data name="Detail_requested" xml:space="preserve"><value>another program ended it</value></data>
+  <data name="Detail_signed_out" xml:space="preserve"><value>you signed out of Windows</value></data>
   <data name="Detail_address_changed" xml:space="preserve"><value>the server gave this PC another address</value></data>
   <data name="Detail_route_lost" xml:space="preserve"><value>something else on this PC changed the routes</value></data>
   <data name="Detail_dns_lost" xml:space="preserve"><value>something else on this PC changed the DNS settings</value></data>
@@ -229,6 +232,7 @@
   <data name="CannotAddMissing" xml:space="preserve"><value>It refers to the file “{0}”, which is not there or cannot be used. Put it in the same folder, or ask your IT team for a profile that contains everything.</value></data>
   <data name="CannotAddLines" xml:space="preserve"><value>PassTunnel does not allow these lines, and the VPN would not work without them:</value></data>
   <data name="CannotSave" xml:space="preserve"><value>It could not be saved. Is the disk full?</value></data>
+  <data name="CannotSaveText" xml:space="preserve"><value>It cannot be saved like this. Check the name and the user name.</value></data>
 
   <!-- Review -->
   <data name="Review" xml:space="preserve"><value>Review {0}</value></data>
@@ -242,6 +246,7 @@
   <data name="CertificatesNone" xml:space="preserve"><value>None in the file</value></data>
   <data name="CertificatesInside" xml:space="preserve"><value>{0}, inside the file</value></data>
   <data name="CertificatesFolder" xml:space="preserve"><value>{0}, from the folder of the file</value></data>
+  <data name="CertificatesOutside" xml:space="preserve"><value>{0}, also from outside the folder of the file</value></data>
   <data name="CertificateCa" xml:space="preserve"><value>CA</value></data>
   <data name="CertificateClient" xml:space="preserve"><value>client certificate</value></data>
   <data name="CertificateKey" xml:space="preserve"><value>key</value></data>
@@ -250,7 +255,10 @@
   <data name="SkippedOne" xml:space="preserve"><value>1 line will be skipped</value></data>
   <data name="SkippedMany" xml:space="preserve"><value>{0} lines will be skipped</value></data>
   <data name="SkippedScripts" xml:space="preserve"><value>PassTunnel never runs scripts from a profile. DNS comes from what the server sends instead.</value></data>
-  <data name="SkippedWindows" xml:space="preserve"><value>Options that change settings of this PC outside the tunnel are left out too.</value></data>
+  <data name="SkippedWindows" xml:space="preserve"><value>Options that change settings of this PC outside the tunnel, or do what PassTunnel does itself, are left out too.</value></data>
+  <data name="OutsideTitle" xml:space="preserve"><value>The profile takes files from other folders</value></data>
+  <data name="OutsideWhy" xml:space="preserve"><value>They would become part of the profile, and PassTunnel would use them with the server. Only go on if you know that the profile needs them.</value></data>
+  <data name="OutsideAllow" xml:space="preserve"><value>Add what is in them to the profile</value></data>
   <data name="NeedsYou" xml:space="preserve"><value>Needs you</value></data>
   <data name="MissingOf" xml:space="preserve"><value>{0} of {1} missing</value></data>
   <data name="NothingMissing" xml:space="preserve"><value>Nothing missing</value></data>
@@ -274,6 +282,7 @@
   <data name="Remove" xml:space="preserve"><value>Remove</value></data>
   <data name="RemoveSecret" xml:space="preserve"><value>Remove the code secret</value></data>
   <data name="AddNameToFinish" xml:space="preserve"><value>Add a name to finish.</value></data>
+  <data name="AllowOutsideToFinish" xml:space="preserve"><value>Allow the files from other folders to finish.</value></data>
   <data name="AddUserToFinish" xml:space="preserve"><value>Add the user name to finish.</value></data>
   <data name="AddPasswordToFinish" xml:space="preserve"><value>Add the password to finish.</value></data>
   <data name="AddSecretToFinish" xml:space="preserve"><value>Add the code secret to finish.</value></data>

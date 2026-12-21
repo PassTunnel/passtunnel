@@ -4,7 +4,7 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// Everything a session sets besides the address: decided in one place, before anything is changed.
-internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, string Summary, string[] LeftOut)
+internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, string Summary, string[] LeftOut, TunnelInfo Tunnel)
 {
     private const int MaxLeftOut = 20;
 
@@ -24,6 +24,10 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
         leftOut.AddRange(Arguments("ifconfig-ipv6").Select(address => $"address {OpenVpnControl.Clean(address)} (IPv6)"));
         var changes = new List<Change>(plan.Routes.Select(RouteChange.From));
         var summary = plan.IsFull ? "all IPv4 traffic" : $"{plan.Routes.Count(route => route.Adapter == adapter.Luid)} routes";
+
+        string[] through = plan.IsFull ? ["0.0.0.0/0"]
+            : [$"{tunnel.Network}", .. plan.Routes.Where(route => route.Adapter == adapter.Luid).Select(route => $"{route.Prefix}")];
+        var info = new TunnelInfo($"{tunnel.Address}", through, [], []);
 
         var dns = DnsPolicy.Read(config.DnsOptions, pushed.Where(option => option.StartsWith("dns ") || option.StartsWith("dhcp-option ")));
         if (dns == null) summary += plan.IsFull ? "; no DNS server, so names do not resolve" : "; DNS as before";
@@ -63,8 +67,11 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
                 // With split DNS the adapter gets nothing. Windows may ask its servers for any name, and would add its search domains to short
                 // names that are not the VPN's, among them "wpad", by which it looks for a proxy.
                 else leftOut.AddRange(dns.Search.Select(domain => $"search domain {domain} (only some names go to the VPN)"));
-                summary += $"; DNS {string.Join(", ", servers.AsEnumerable())} for "
-                    + (isForAll ? "every name" : string.Join(", ", names.Select(name => name.TrimStart('.')).Distinct()));
+                info = info with
+                {
+                    DnsServers = [.. servers.Select(server => $"{server}")], DnsDomains = isForAll ? [] : [.. names.Select(name => name.TrimStart('.')).Distinct()]
+                };
+                summary += $"; DNS {string.Join(", ", info.DnsServers)} for {(isForAll ? "every name" : string.Join(", ", info.DnsDomains))}";
             }
         }
 
@@ -72,6 +79,6 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
         return new TunnelSetup(
             [.. changes],
             plan.IsFull || plan.BlocksIpv6 ? TunnelFilter.Rules(adapter.Luid, reported.Server, plan.IsFull, plan.BlocksIpv6) : [],
-            summary, [.. leftOut]);
+            summary, [.. leftOut], info);
     }
 }

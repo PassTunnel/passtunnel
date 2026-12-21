@@ -14,12 +14,20 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        KeepMemoryOutOfReports();
         WindowsDesktop.LetOthersComeToFront();
         using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst);
         if (instance == null) return;
         if (Load() is not { } library) return;
         App.Library = library;
         AppBuilder.Configure<App>().UseWin32().UseSkia().UseHarfBuzz().StartWithClassicDesktopLifetime(args);
+    }
+
+    /// Windows keeps a report of a crash, and may send it.
+    internal static void KeepMemoryOutOfReports()
+    {
+        const uint noHeap = 1;
+        _ = WerSetFlags(noHeap);
     }
 
     /// Null when the installed files are not complete, which the user is told: nothing works without the library.
@@ -33,6 +41,8 @@ internal static class Program
             return null;
         }
     }
+
+    [DllImport("kernel32")] private static extern int WerSetFlags(uint flags);
 
     [DllImport("user32", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(nint owner, string text, string title, uint kind);

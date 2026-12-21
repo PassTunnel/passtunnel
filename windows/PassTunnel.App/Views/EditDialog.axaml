@@ -8,7 +8,7 @@
       <StackPanel Margin="24,2,24,20" Spacing="14">
         <StackPanel Spacing="5">
           <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
-          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" />
+          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" MaxLength="{x:Static s:ProfileState.MaxName}" />
         </StackPanel>
         <StackPanel Spacing="5">
           <TextBlock Text="{x:Static t:Texts.Configuration}" />
@@ -23,6 +23,9 @@
             </Grid>
           </Border>
           <TextBlock Classes="note" Text="{Binding FileNote}" IsVisible="{Binding FileNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Panel Margin="0,8" IsVisible="{Binding Outside, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <v:OutsideFilesView DataContext="{Binding Outside}" />
+          </Panel>
           <TextBlock Classes="note bad" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"
                      AutomationProperties.LiveSetting="Polite" />
         </StackPanel>

@@ -45,7 +45,7 @@ jobs:
   interface:
     name: C interface from C#
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +57,19 @@ jobs:
       - name: Build, check and measure the C interface
         run: ./Tests/windows/run-core-interface-proof.ps1 -Variants:$${{ github.event_name == 'workflow_dispatch' }}
 
+      # What the app does behind its views, with the library as it is shipped (docs/WINDOWS_APP.md).
+      - name: Check the app's logic and its calls to Windows
+        timeout-minutes: 10
+        run: ./Tests/windows/run-app-checks.ps1 -Core "$env:RUNNER_TEMP/passtunnel-core-interface/static/PassTunnelAppCore/PassTunnelAppCore.dll"
+
+      - name: Upload the library for the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app-core
+          path: ${{ runner.temp }}/passtunnel-core-interface/static/PassTunnelAppCore/PassTunnelAppCore.dll
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -66,11 +79,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # The app with its example data: the pictures of its views with the fonts of Windows, then the app itself.
+  # The pictures of the app's views with example data and the fonts of Windows, then the app itself.
   app:
     name: App for Windows
+    needs: interface
+    # Without the library, the views are still drawn.
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,9 +101,18 @@ jobs:
         timeout-minutes: 8
         run: dotnet run --project Tests/windows/app-pictures --configuration Release -- "$env:RUNNER_TEMP/passtunnel-app/views"
 
-      - name: Start the app
+      # As the installer will put it there.
+      - name: Put the library beside the app
+        id: library
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-app-core
+          path: windows/PassTunnel.App/bin/Release/net9.0-windows
+
+      - name: Start the app
+        if: ${{ !cancelled() && steps.library.outcome == 'success' }}
+        timeout-minutes: 8
         run: dotnet run --project Tests/windows/app-start --configuration Release -- windows/PassTunnel.App/bin/Release/net9.0-windows/PassTunnel.exe "$env:RUNNER_TEMP/passtunnel-app/window"
 
       - name: Upload the pictures

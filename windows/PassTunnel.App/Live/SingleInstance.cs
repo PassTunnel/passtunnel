@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 
 namespace PassTunnel.App.Live;
@@ -16,16 +17,19 @@ public sealed class SingleInstance : IDisposable
     private SingleInstance(FileStream file, string pipe, Action onSecond)
     {
         this.file = file;
-        _ = Listen(pipe, onSecond, stop.Token);
+        _ = Task.Run(() => Listen(pipe, onSecond, stop.Token));
     }
+
+    /// It has nothing of the user in it, because every user can list the pipes.
+    internal static string PipeOf(string folder) =>
+        "PassTunnel." + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(folder))))[..16];
 
     /// Null when the app runs already. Then that one was told to show its window.
     /// <param name="onSecond">Called on any thread when the app is started again.</param>
     public static SingleInstance? Start(string folder, Action onSecond)
     {
         Directory.CreateDirectory(folder);
-        // The name has nothing of the user in it, because every user can list the pipes.
-        var pipe = "PassTunnel." + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(folder))))[..16];
+        var pipe = PipeOf(folder);
         FileStream file;
         try { file = new FileStream(Path.Combine(folder, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException)
@@ -40,7 +44,8 @@ public sealed class SingleInstance : IDisposable
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            // Whoever has the pipe may learn who this is, but not act as this user: the owner is only checked after the connection is made.
+            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.Out, PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
             // The first one may only just have started.
             client.Connect(Patience);
             client.WriteByte(1);
@@ -51,23 +56,33 @@ public sealed class SingleInstance : IDisposable
 
     private static async Task Listen(string name, Action onSecond, CancellationToken stop)
     {
+        NamedPipeServerStream? pipe = null;
         while (!stop.IsCancellationRequested)
         {
+            NamedPipeServerStream? next = null;
             try
             {
-                await using var pipe = new NamedPipeServerStream(
-                    name, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                pipe ??= Open(name);
                 await pipe.WaitForConnectionAsync(stop);
+                // Before this one is closed: the name must never be free for somebody else.
+                next = Open(name);
                 // Somebody who connects and says nothing must not keep others from it.
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 limit.CancelAfter(Patience);
                 if (await pipe.ReadAsync(new byte[1], limit.Token) == 1) onSecond();
             }
             catch (OperationCanceledException) { }
+            // Also when somebody else has the name. The app works without it, and gets it when it is free.
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(500, CancellationToken.None); }
+            if (pipe != null) await pipe.DisposeAsync();
+            pipe = next;
         }
+        if (pipe != null) await pipe.DisposeAsync();
     }
+
+    private static NamedPipeServerStream Open(string name) => new(
+        name, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     public void Dispose()
     {

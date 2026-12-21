@@ -14,6 +14,10 @@ internal static class AppChecks
         ("what somebody else copied stays", OthersStay),
         ("a second copy has its own time", SecondCopy),
         ("a clipboard in use is no copy", ClipboardInUse),
+        ("a code is cleared later when the clipboard is in use at its time", ClearedLater),
+        ("a copy that does not work leaves the one before its time", OldCopyKeepsTime),
+        ("quitting waits a little for the clipboard", QuitClears),
+        ("details do not name the user, and stay out of the history", DetailsNameNobody),
         ("settings are kept", SettingsKept),
         ("the entry to start with Windows is what Windows has", StartEntry),
         ("a drop is notified, as the setting says", DropNotified),
@@ -92,6 +96,78 @@ internal static class AppChecks
         That(!work.CodeCopied, "it says so for ever");
     }
 
+    private static void ClearedLater()
+    {
+        var world = new World();
+        world.Actions.CopyPasswordAndCode(world.Add());
+        world.Pass(59);
+        world.Clipboard.IsLocked = true;
+        world.Pass(300);
+        That(world.Clipboard.Text != null, "a clipboard in use was cleared");
+        world.Clipboard.IsLocked = false;
+        world.Pass(1.5);
+        That(world.Clipboard.Text == null, "it stays for good");
+    }
+
+    private static void OldCopyKeepsTime()
+    {
+        var world = new World();
+        var work = world.Add();
+        world.Actions.CopyCode(work);
+        world.Pass(30);
+        world.Clipboard.IsLocked = true;
+        world.Actions.CopyCode(work);
+        world.Clipboard.IsLocked = false;
+        world.Pass(31);
+        That(world.Clipboard.Text == null, "the first one stays for good");
+    }
+
+    private static void QuitClears()
+    {
+        var world = new World();
+        var work = world.Add();
+        world.Actions.CopyCode(work);
+        world.Clipboard.IsLocked = true;
+        world.Actions.Quit();
+        world.Pass(3);
+        That(!world.Desktop.HasExited, "it ends with the code on the clipboard");
+        world.Connect(work);
+        That(!work.IsActive, "it still connects");
+        world.Clipboard.IsLocked = false;
+        world.Pass(0.5);
+        That(world.Desktop.HasExited && world.Clipboard.Text == null, "it does not go on");
+
+        world = new World();
+        world.Actions.CopyCode(world.Add());
+        world.Clipboard.IsLocked = true;
+        world.Actions.Quit();
+        world.Pass(11);
+        That(world.Desktop.HasExited, "another program can keep it from ending");
+    }
+
+    private static void DetailsNameNobody()
+    {
+        foreach (var (user, said, shown) in new[]
+        {
+            ("alice", "AUTH_FAILED,user Alice is locked", "AUTH_FAILED,user ••• is locked"), (@"ACME\alice", "no alice in ACME", "no ••• in ACME"),
+            ("alice@corp.example", "user=alice@corp.example (alice)", "user=••• (•••)"), ("a", "AUTH_FAILED,a bad account: a", "AUTH_FAILED,••• bad account: •••")
+        })
+        {
+            var world = new World();
+            var review = world.Review();
+            (review.Name, review.UserName, review.Password) = ("Work", user, Password);
+            review.Add.Execute(null);
+            var work = world.Find("Work");
+            world.Service.AnswerConnect(new("sign_in_refused", said, true));
+            world.Connect(work);
+            world.Actions.CopyDetails(work);
+            That(world.Clipboard.Text!.Contains(shown) && !world.Clipboard.Text.Contains(said), $"{user}: {world.Clipboard.Text}");
+            That(world.Clipboard.IsSecret, "they are for the history and the cloud");
+            world.Pass(300);
+            That(world.Clipboard.Text != null, "they are cleared like a code");
+        }
+    }
+
     private static void SettingsKept()
     {
         var world = new World();
@@ -124,7 +200,7 @@ internal static class AppChecks
             var work = world.Add();
             world.App.Settings.NotifyOnDrop = isOn;
             world.Connect(work);
-            world.Service.Status = new("disconnected", "server_lost ping-exit");
+            world.Service.Status = new("disconnected", "ping-exit", Reason: Reasons.ServerLost);
             world.Pass(5);
             Same(isOn ? string.Format(Texts.NoticeDropped, "Work") : null, world.Desktop.Notices.SingleOrDefault()?.Title, "notification");
             That(!isOn || world.Desktop.Notices[0].Profile == work, "it does not lead to the profile");
@@ -145,7 +221,7 @@ internal static class AppChecks
         Same(string.Format(Texts.ConnectedTo, "Work"), world.Desktop.Notices.Single().Title, "notification");
         world.Disconnect(work);
         world.Pass(30);
-        world.Service.AnswerConnect(new("connect_failed", "timeout"));
+        world.Service.AnswerConnect(new("connect_failed", Reason: Reasons.Timeout));
         world.Connect(work);
         Same(string.Format(Texts.NoticeFailed, "Work"), world.Desktop.Notices.Last().Title, "notification of a failure");
         That(world.Desktop.Notices.All(notice => !notice.Text.Contains("alice") && !notice.Text.Contains(work.Code!.Current)), "a secret is in it");

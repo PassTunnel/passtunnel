@@ -12,8 +12,16 @@ internal static class ProfileChecks
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
         ("a file is reviewed before it is added", Reviewed),
+        ("lines the service leaves out are shown, also after a restart", LeftOut),
+        ("a file that only Windows cannot use is refused", RefusedOnWindows),
         ("a file that cannot be used is refused with a reason", Refused),
         ("a file may name others in its folder", NamesOthers),
+        ("files from other folders are shown and only taken when the user says so", Outside),
+        ("a profile that has lost its code secret does not send the password alone", LostSecret),
+        ("a name that cannot be used is said", BadNames),
+        ("a profile's file never has the name of a device", Devices),
+        ("a very high place in the list does no harm", HighOrder),
+        ("after a loss of power there is a whole file or a damaged one that is said", PowerLoss),
         ("everything is there again after a restart", Restarted),
         ("nothing secret is on disk, in a text or in an exception", NothingSecret),
         ("secrets are wiped after use", Wiped),
@@ -46,6 +54,35 @@ internal static class ProfileChecks
         That(world.App.Profiles.Count == 0 && world.Files.Contents.Count == 0, "nothing is saved by cancelling");
     }
 
+    private static void LeftOut()
+    {
+        var world = new World();
+        const string more = "setenv opt block-outside-dns\ndhcp-option DNS 10.8.0.1\n";
+        var lines = Profile.Split('\n').Length;
+        var review = world.Review("register-dns\n" + Profile + more);
+        That(review is { SkipsScripts: true, SkipsWindowsOptions: true }, "the review does not say why");
+        Same($"1 register-dns|7 script-security 2|8 up /etc/openvpn/update-dns|{lines + 1} setenv opt block-outside-dns",
+            string.Join('|', review.Skipped.Select(line => $"{line.Number} {line.Text}")), "lines of the review");
+        That(!world.Review().SkipsWindowsOptions, "a profile without such lines is said to have some");
+
+        var work = world.Add(text: "register-dns\n" + Profile + more);
+        world.Restart();
+        foreach (var profile in new[] { work, world.Find("Work") })
+            Same($"1 register-dns|{lines + 1} setenv opt block-outside-dns", string.Join('|', profile.LeftOut.Select(line => $"{line.Number} {line.Text}")), "lines of the profile");
+        world.Connect(world.Find("Work"));
+        That(world.Service.Connects.Single().Config!.Contains("register-dns"), "the app left the line out itself");
+    }
+
+    private static void RefusedOnWindows()
+    {
+        var world = new World();
+        foreach (var (line, reason) in new[] { ("cryptoapicert SUBJ:alice", "certificates"), ("redirect-gateway block-local", "block-local") })
+        {
+            var refusal = world.Refusal(Write("windows.ovpn", Profile + line + "\n"));
+            That(refusal?.Contains(line) == true && refusal.Contains(reason), $"{line}: {refusal ?? "taken"}");
+        }
+    }
+
     private static void Refused()
     {
         var world = new World();
@@ -74,6 +111,154 @@ internal static class ProfileChecks
         review.Add.Execute(null);
         world.Connect(world.Find("Work"));
         That(world.Service.Connects.Single().Config!.Contains("MIIExampleCertificateOfAcme"), "the certificate is in what the service gets");
+    }
+
+    private static void Outside()
+    {
+        var world = new World();
+        // The profiles of the checks are in `Folder` itself.
+        var path = Path.Combine(Folder, "..", Path.GetFileName(Folder) + "-elsewhere.txt");
+        File.WriteAllText(path, "PRIVATE NOTE\n");
+        Write("acme-ca.crt", "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n");
+        That(world.Review("client\nremote vpn.example.com 443 tcp\nca acme-ca.crt\n").Outside == null, "a file of its own folder is taken for another");
+
+        // The second `ca` is not among the certificates, which have each kind once.
+        var text = $"client\nremote vpn.example.com 443 tcp\nca acme-ca.crt\nca {path}\n";
+        var review = world.Review(text);
+        That(review.Outside!.Text.StartsWith('/') || review.Outside.Text.Contains(":\\"), "the path is not in full");
+        That(review.Outside.Text.EndsWith("-elsewhere.txt") && !review.Outside.Text.Contains(".."), review.Outside.Text);
+        Same("CA, also from outside the folder of the file", review.Certificates, "certificates");
+        That(!review.IsComplete && review.NextStep == Texts.AllowOutsideToFinish, "the user is not asked");
+        review.Add.Execute(null);
+        That(world.App.Profiles.Count == 0 && world.Files.Contents.Count == 0, "it is added without an answer");
+        review.Outside.IsAllowed = true;
+        review.Add.Execute(null);
+        That(world.App.Profiles.Count == 1, "it cannot be added");
+
+        var work = world.Add("Lab");
+        work.Edit.Execute(null);
+        var edit = (EditState)world.App.Dialog!;
+        world.Actions.ReplaceFile(edit, Write("outside.ovpn", text));
+        world.Loop.Until(() => edit.File == "outside.ovpn", "the file");
+        That(edit.Outside != null && !edit.CanSave, "the editor does not ask");
+        edit.Outside!.IsAllowed = true;
+        That(edit.CanSave, "it cannot be saved");
+        edit.Outside.IsAllowed = false;
+        world.Actions.ReplaceFile(edit, Write("inside.ovpn", Profile));
+        world.Loop.Until(() => edit.File == "inside.ovpn", "the other file");
+        That(edit.Outside == null && edit.CanSave, "the question of the file before it is still there");
+        File.Delete(path);
+    }
+
+    private static void LostSecret()
+    {
+        var world = new World();
+        world.Add();
+        var name = world.Files.Contents.Keys.Single(name => name.StartsWith("profiles/"));
+        var file = System.Text.Json.Nodes.JsonNode.Parse(world.Files.Contents[name])!;
+        file["code_secret"] = null;
+        world.Files.Contents[name] = Encoding.UTF8.GetBytes(file.ToJsonString());
+        world.Restart();
+        That(world.App is { Profiles.Count: 0, Damaged.Count: 1 }, "it is taken for a profile without codes");
+
+        // One whose new file asks for no sign-in has none by right.
+        world = new World();
+        var work = world.Add();
+        work.Edit.Execute(null);
+        var edit = (EditState)world.App.Dialog!;
+        world.Actions.ReplaceFile(edit, Write("certificate.ovpn", Profile.Replace("auth-user-pass\n", "")));
+        world.Loop.Until(() => edit.File == "certificate.ovpn", "the file");
+        edit.Save.Execute(null);
+        world.Restart();
+        That(!world.App.HasDamaged && !world.Find("Work").SignsIn, "a profile without a sign-in is taken for a damaged one");
+    }
+
+    private static void BadNames()
+    {
+        var world = new World();
+        world.Add();
+        foreach (var (name, user) in new[] { ("\u200B", "alice"), ("Lab", new string('x', 9_000_000)) })
+        {
+            var review = world.Review();
+            (review.Name, review.UserName, review.Password) = (name, user, Password);
+            review.Add.Execute(null);
+            world.Loop.Settle();
+            That(world.App.Page == review && review.NextStep == Texts.CannotSaveText, $"it is not said: {review.NextStep}");
+            var work = world.Find("Work");
+            work.Edit.Execute(null);
+            var edit = (EditState)world.App.Dialog!;
+            (edit.Name, edit.UserName) = (name, user);
+            edit.Save.Execute(null);
+            That(world.App.Dialog == edit && edit.Problem == Texts.CannotSaveText && work.Name == "Work", $"the editor does not say it: {edit.Problem}");
+            edit.Close.Execute(null);
+        }
+        var longer = world.Add(new string('x', 20_000));
+        Same(ProfileState.MaxName, longer.Name.Length, "length of a long name");
+        Same(ProfileState.MaxName - 1, ProfileState.ShortName(new string('x', ProfileState.MaxName - 1) + "\U0001F511").Length, "a character is not cut in two");
+        world.Restart();
+        Same(2, world.App.Profiles.Count, "profiles");
+    }
+
+    private static void Devices()
+    {
+        var world = new World();
+        foreach (var name in new[] { "Aux", "con", "NUL", "prn", "COM1", "lpt9", "Com10", "Console" }) world.Add(name);
+        var ids = world.App.Profiles.Select(profile => profile.Id).ToList();
+        Same(8, ids.Count, "profiles");
+        Same("com10 console", string.Join(' ', ids.Where(id => !id.Contains('-'))), "names that are as they were given");
+    }
+
+    private static void HighOrder()
+    {
+        var world = new World();
+        world.Add();
+        var name = world.Files.Contents.Keys.Single(name => name.StartsWith("profiles/"));
+        world.Files.Contents[name] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(world.Files.Contents[name]).Replace("\"order\": 0", "\"order\": 2147483647"));
+        world.Restart();
+        world.Add("Zoo");
+        world.Restart();
+        Same("Work, Zoo", string.Join(", ", world.App.Profiles.Select(profile => profile.Name)), "profiles, a new one not before all others");
+    }
+
+    /// What can be on the disk then: the old file or the new one, beside it a part of the new one, and with a disk that does not do what
+    /// it was asked, a new one full of zeros.
+    private static void PowerLoss()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Folder, "power")).FullName;
+        var before = new World();
+        before.Add();
+        var after = new World(before.Files.Copy(), before.Protector);
+        after.Connect(after.Find("Work"));
+        after.Find("Work").Edit.Execute(null);
+        ((EditState)after.App.Dialog!).Name = "Office";
+        ((EditState)after.App.Dialog!).Save.Execute(null);
+        That(after.Files.Contents.ContainsKey("used-codes") && after.Files.Contents.ContainsKey("session.json"), "there is nothing to lose");
+        foreach (var (name, content) in after.Files.Contents)
+        {
+            foreach (var part in new[] { [], content[..(content.Length / 2)], new byte[content.Length], content })
+            {
+                foreach (var isMoved in new[] { false, true })
+                {
+                    var folder = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N"))).FullName;
+                    var disk = new DiskFiles(folder);
+                    foreach (var (old, there) in before.Files.Contents) disk.Write(old, there);
+                    var path = Path.Combine(folder, name) + (isMoved ? "" : ".tmp");
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(path, part);
+
+                    var copy = new FakeFiles();
+                    foreach (var found in disk.List("profiles").Append("used-codes").Append("session.json"))
+                        if (disk.Read(found) is { } there) copy.Contents[found] = there;
+                    var world = new World(copy, before.Protector);
+                    Same(1, world.App.Profiles.Count + world.App.Damaged.Count, $"profiles after a loss in {name}");
+                    That(!world.App.HasDamaged || isMoved && part != content, $"a part of {name} is taken for the whole");
+                    world.Files.Contents.TryGetValue("used-codes", out var codes);
+                    if (codes == null || world.App.HasDamaged) continue;
+                    world.Connect(world.App.Profiles.Single());
+                    That(!world.Service.Connects.Any(), "a code that may have been sent is sent");
+                }
+            }
+        }
     }
 
     private static void Restarted()
@@ -184,7 +369,8 @@ internal static class ProfileChecks
         {
             ("\"version\": 1", "\"version\": 2"), ("\"version\": 1", "\"version\": \"1\""), ("\"type\": \"openvpn\"", "\"type\": \"other\""),
             ("\"period\": 30", "\"period\": 0"), ("\"digits\": 6", "\"digits\": -1"), ("\"config\": \"", "\"config\": \"?"), ("\"server\": \"", "\"server\": 5, \"x\": \""),
-            ("\"id\": \"work\"", "\"id\": \"other\"")
+            ("\"id\": \"work\"", "\"id\": \"other\""), ("\"order\": 0", "\"order\": 3000000000"), ("\"order\": 0", "\"order\": \"first\""), ("\"digits\": 6", "\"digits\": 99"),
+            ("\"username\": \"alice\"", "\"username\": 5"), ("\"period\": 30", "\"period\": 3000000000")
         })
         {
             That(text.Contains(old), $"{old} is in the file");

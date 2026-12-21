@@ -80,7 +80,9 @@ internal static class ConfigPolicy
             {
                 var more = violations.Length > 1 ? $" (and {violations.Length - 1} more)" : "";
                 throw new RefusedException(
-                    "config_not_allowed", OpenVpnControl.Clean($"line {first.Line}: {first.Directive}: {first.Reason}") + more);
+                    "config_not_allowed", OpenVpnControl.Clean($"line {first.Line}: {first.Directive}: {first.Reason}") + more,
+                    // 0 is the profile as a whole.
+                    first.Line == 0 ? null : new ConfigLine(first.Line, OpenVpnControl.Clean(first.Directive), OpenVpnControl.Clean(first.Reason)));
             }
             if (output == null || windows == null || tlsVersionMin is not { Length: > 0 })
                 throw new InvalidDataException("Unexpected sanitizer result.");

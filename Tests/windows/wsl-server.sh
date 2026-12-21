@@ -140,6 +140,17 @@ pushing_server narrow 11947 tun7 10.85.0.0 <<'EOF2'
 route 10.90.0.0 255.255.255.0
 EOF2
 echo 'local 10.90.0.1' >> narrow-server.conf
+# For the app: a sign-in, a network and names. It does not ask again in the time of the proof.
+pushing_server app 11948 tun8 10.86.0.0 <<'EOF2'
+route 10.99.0.0 255.255.255.0
+dns server 1 address 10.86.0.1
+dns server 1 resolve-domains corp.example
+EOF2
+cat >> app-server.conf <<EOF2
+script-security 2
+auth-user-pass-verify $root/verify.sh via-file
+tmp-dir $root
+EOF2
 touch dns-queries first-packets links
 # When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
 # down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`; `links` shows it). What comes in still arrives, but
@@ -271,12 +282,13 @@ def resolve(place, device, own_address, inside, outside):
 own = (root / 'own-address').read_text().strip()
 ready = threading.Semaphore(0)
 pages = ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'),
-         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'))
+         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'), (b'tun8\0', '10.99.0.1'))
 threads = [threading.Thread(target=target, args=where) for target in (serve, note_first_packets) for where in pages]
 threads.append(threading.Thread(target=watch_link))
 threads += [threading.Thread(target=resolve, args=where)
             for where in (('split', b'tun3\0', '10.81.0.1', '10.99.0.1', '192.0.2.98'), ('full', b'tun4\0', '10.82.0.1', '198.51.100.7', '198.51.100.7'),
                           ('hostile', b'tun5\0', '10.83.0.1', '10.99.0.1', '192.0.2.98'),
+                          ('app', b'tun8\0', '10.86.0.1', '10.99.0.1', '192.0.2.98'),
                           # In the place of a DNS server that Windows had before.
                           ('decoy', b'eth0\0', own, '192.0.2.99', '192.0.2.99'))]
 threads += [threading.Thread(target=serve_plain, args=where)
@@ -287,7 +299,7 @@ for thread in threads:
     ready.acquire()
 (root / 'ready').touch()
 PY
-tcpdump -i any -nn -tttt -l 'udp portrange 11940-11947 or port 53 or portrange 18080-18082 or arp' > "$root/packets.log" 2>&1 &
+tcpdump -i any -nn -tttt -l 'udp portrange 11940-11948 or port 53 or portrange 18080-18082 or arp' > "$root/packets.log" 2>&1 &
 capture=$!
 trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &
@@ -298,7 +310,7 @@ openvpn --config token-server.conf &
 token_server=$!
 servers=("$server" "$sign_in_server" "$token_server")
 logs=(openvpn.log sign-in-server.log token-server.log)
-for name in split full hostile loopback-dns narrow; do
+for name in split full hostile loopback-dns narrow app; do
     openvpn --config "$name-server.conf" &
     servers+=("$!")
     logs+=("$name-server.log")

@@ -37,6 +37,9 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <Border Classes="card" IsVisible="{Binding Outside, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <v:OutsideFilesView DataContext="{Binding Outside}" />
+            </Border>
             <Border Classes="card" IsVisible="{Binding HasSkipped}">
               <StackPanel Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="8" Classes="waiting">
@@ -58,7 +61,7 @@
               </DockPanel>
               <StackPanel Spacing="5">
                 <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
-                <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" />
+                <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" MaxLength="{x:Static s:ProfileState.MaxName}" />
               </StackPanel>
               <StackPanel Spacing="14" IsVisible="{Binding SignsIn}">
                 <StackPanel Spacing="5">

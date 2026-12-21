@@ -11,6 +11,9 @@ public sealed unsafe class WindowsClipboard : IClipboard
 {
     private const uint UnicodeText = 13, Movable = 0x2;
 
+    internal static readonly string[] SecretMarks =
+        ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
+
     /// Of the text a hash is enough to know it again.
     private sealed record Written(uint Sequence, byte[] Hash);
 
@@ -30,27 +33,29 @@ public sealed unsafe class WindowsClipboard : IClipboard
         try
         {
             if (!EmptyClipboard()) return null;
-            // The marks first: a program that watches the clipboard could come between.
-            if (isSecret)
+            // The marks first: without one of them, a secret would be in the history or in the cloud.
+            if (isSecret && !SecretMarks.All(mark => RegisterClipboardFormatW(mark) is not 0 and var format && Set(format, [0, 0, 0, 0]))
+                || !Set(UnicodeText, MemoryMarshal.AsBytes((text + "\0").AsSpan())))
             {
-                Set(RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"), [0, 0, 0, 0]);
-                Set(RegisterClipboardFormatW("CanIncludeInClipboardHistory"), [0, 0, 0, 0]);
-                Set(RegisterClipboardFormatW("CanUploadToCloudClipboard"), [0, 0, 0, 0]);
+                EmptyClipboard();
+                return null;
             }
-            if (!Set(UnicodeText, MemoryMarshal.AsBytes((text + "\0").AsSpan()))) return null;
         }
         finally { CloseClipboard(); }
         return new Written(GetClipboardSequenceNumber(), Hash(text));
     }
 
-    public void Clear(object put)
+    public bool Clear(object put)
     {
+        if (put is not Written written) return true;
         // Held open, so that nothing can come between the look and the clearing.
-        if (put is not Written written || !Open()) return;
+        if (!Open()) return false;
         try
         {
             // The number also changes when Windows adds the text in another format.
-            if (GetClipboardSequenceNumber() == written.Sequence || Read() is { } text && Hash(text).AsSpan().SequenceEqual(written.Hash)) EmptyClipboard();
+            if (GetClipboardSequenceNumber() == written.Sequence) return EmptyClipboard();
+            if (!IsClipboardFormatAvailable(UnicodeText)) return true;
+            return Read() is { } text && (!Hash(text).AsSpan().SequenceEqual(written.Hash) || EmptyClipboard());
         }
         finally { CloseClipboard(); }
     }
@@ -109,6 +114,7 @@ public sealed unsafe class WindowsClipboard : IClipboard
     [DllImport("user32")] private static extern bool OpenClipboard(nint owner);
     [DllImport("user32")] private static extern bool CloseClipboard();
     [DllImport("user32")] private static extern bool EmptyClipboard();
+    [DllImport("user32")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32")] private static extern nint GetClipboardData(uint format);
     [DllImport("user32")] private static extern nint SetClipboardData(uint format, nint memory);
     [DllImport("user32")] private static extern uint GetClipboardSequenceNumber();

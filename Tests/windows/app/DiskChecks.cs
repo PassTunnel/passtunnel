@@ -15,6 +15,8 @@ internal static class DiskChecks
         ("a write that fails leaves the old file", FailedWrite),
         ("a write that is cut off leaves a whole file", CutOff),
         ("one app at a time, and the second shows the first", OneInstance),
+        ("a second start is never lost, however many there are", ManyStarts),
+        ("the app starts when somebody else has the name of its pipe", NameTaken),
         ("the app can start again after a crash", AfterCrash),
         ("the notification area gets the picture of its size", Pictures)
     ];
@@ -24,7 +26,7 @@ internal static class DiskChecks
     /// This program again, in a process of its own.
     private static Process Again(params string[] args)
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true };
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardInput = true };
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") start.ArgumentList.Add(typeof(DiskChecks).Assembly.Location);
         foreach (var arg in args) start.ArgumentList.Add(arg);
         return Process.Start(start)!;
@@ -107,6 +109,47 @@ internal static class DiskChecks
         using var other = SingleInstance.Start(NewFolder(), () => { });
         using var another = SingleInstance.Start(NewFolder(), () => { });
         That(other != null && another != null, "another user cannot start it");
+    }
+
+    private static void ManyStarts()
+    {
+        var folder = NewFolder();
+        var shown = 0;
+        using var first = SingleInstance.Start(folder, () => Interlocked.Increment(ref shown));
+        for (var i = 0; i < 40; i++) That(SingleInstance.Start(folder, () => { }) == null, "two at a time");
+        That(SpinWait.SpinUntil(() => shown == 40, 5000), $"{shown} of 40 were heard");
+    }
+
+    /// For `NameTaken`.
+    public static int TakeName(string folder)
+    {
+        using var pipe = new System.IO.Pipes.NamedPipeServerStream(SingleInstance.PipeOf(folder), System.IO.Pipes.PipeDirection.In, 1);
+        Console.WriteLine("taken");
+        Console.ReadLine();
+        return 0;
+    }
+
+    private static void NameTaken()
+    {
+        var folder = NewFolder();
+        using var other = Again("name", folder);
+        Same("taken", other.StandardOutput.ReadLine(), "the name");
+        using var shown = new ManualResetEventSlim();
+        using var first = SingleInstance.Start(folder, shown.Set);
+        That(first != null, "it does not start");
+        var clock = Stopwatch.StartNew();
+        That(SingleInstance.Start(folder, () => { }) == null, "two at a time");
+        That(clock.Elapsed.TotalSeconds < 5, $"the second waits {clock.Elapsed.TotalSeconds:0} s");
+        // Elsewhere .NET takes the name away from the other one.
+        That(!OperatingSystem.IsWindows() || !shown.IsSet, "the other one was asked, and the first heard it");
+        other.Kill();
+        other.WaitForExit();
+        for (var i = 0; i < 10 && !shown.IsSet; i++)
+        {
+            SingleInstance.Start(folder, () => { });
+            shown.Wait(300);
+        }
+        That(shown.IsSet, "it does not take the name when it is free");
     }
 
     private static void AfterCrash()

@@ -224,7 +224,24 @@ enum Operations {
         func line(_ number: Int, _ directive: String, _ text: String, _ reason: String) -> Output {
             .object(["line": .integer(number), "directive": .string(directive), "text": .string(text), "reason": .string(reason)])
         }
+        // Read from the file as the user wrote it, so that the lines have their numbers. What it refers to is certificates and keys.
+        let windows = OVPNWindowsOptions(r.config.text)
+        let texts = OVPNInliner.lines(r.config.text)
+        func text(_ number: Int) -> String { OVPNSkipRules.displayText(texts[number - 1], firstLine: number == 1) }
         return [
+            "windows": .object([
+                "left_out": .list(
+                    windows.leftOut.map {
+                        .object(["line": .integer($0.line), "directive": .string($0.name), "text": .string(text($0.line))])
+                    }),
+                "refused": .list(windows.refused.map { line($0.line, $0.directive, text($0.line), $0.reason) }),
+                "outside": .list(
+                    report.outside.map {
+                        .object([
+                            "line": .integer($0.line), "directive": .string($0.directive), "text": .string(OVPNSkipRules.displayText($0.path))
+                        ])
+                    })
+            ]),
             "stored": .optional(report.config),
             "skipped": .list(report.skipped.map { line($0.line, $0.directive, $0.text, $0.reason.rawValue) }),
             "blocking": .list(report.blocking.map { line($0.line, $0.directive, $0.text, $0.reason) }),

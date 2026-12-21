@@ -4,6 +4,7 @@
 # 2. The privileged service (docs/WINDOWS_PRIVILEGED_SERVICE.md) connects and signs in for a standard user, refuses
 #    hostile users and profiles, runs OpenVPN with few rights, sets the routes and DNS a server pushes, and cleans up after
 #    crashes. For a few steps all of the runner's traffic goes into the tunnel, for a minute at most.
+# 3. The app connects through the service, without its window (docs/WINDOWS_APP.md).
 #
 # The server runs in the runner's isolated WSL2 Linux VM. Its proof service listens only on the tunnel
 # address, so a successful response cannot be a Windows-host or ordinary WSL-address short circuit.
@@ -17,9 +18,11 @@ on:
       - .github/workflows/windows-openvpn-tunnel.yml
       - Tests/windows/**
       - windows/**
-      # What PassTunnelServiceCore.dll is built from.
+      # What the two libraries are built from.
       - Package.swift
+      - Sources/PassTunnelAppInterface/**
       - Sources/PassTunnelCBoundary/**
+      - Sources/PassTunnelKit/**
       - Sources/PassTunnelServiceInterface/**
       - Sources/PassTunnelVPNConfig/**
       - scripts/*-windows.ps1
@@ -39,7 +42,7 @@ jobs:
   tunnel:
     name: OpenVPN tunnel and privileged service
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 140
     steps:
       - name: Check out the repository
         timeout-minutes: 3
@@ -55,19 +58,21 @@ jobs:
         timeout-minutes: 15
         run: ./scripts/install-swift-windows.ps1
 
-      - name: Build the config check for the service
-        timeout-minutes: 25
+      - name: Build the shared code for the service and the app
+        timeout-minutes: 50
         run: |
-          $scratch = Join-Path $env:RUNNER_TEMP 'swift-service-core'
-          ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product PassTunnelServiceCore --static-swift-stdlib
-          if ($LASTEXITCODE -ne 0) { throw "swift build failed with $LASTEXITCODE" }
-          $dll = Get-ChildItem -LiteralPath $scratch -Filter PassTunnelServiceCore.dll -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (!$dll) { throw 'swift build made no PassTunnelServiceCore.dll' }
-          "SERVICE_CORE=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          $scratch = Join-Path $env:RUNNER_TEMP 'swift-core'
+          foreach ($library in @{ Name = 'PassTunnelServiceCore'; Variable = 'SERVICE_CORE' }, @{ Name = 'PassTunnelAppCore'; Variable = 'APP_CORE' }) {
+            ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $library.Name --static-swift-stdlib
+            if ($LASTEXITCODE -ne 0) { throw "swift build of $($library.Name) failed with $LASTEXITCODE" }
+            $dll = Get-ChildItem -LiteralPath $scratch -Filter "$($library.Name).dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if (!$dll) { throw "swift build made no $($library.Name).dll" }
+            "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          }
 
       - name: Run the isolated-server tunnel proof and the privileged service
-        timeout-minutes: 45
-        run: ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE
+        timeout-minutes: 60
+        run: ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE -AppCore $env:APP_CORE
 
       - name: Remove private key material from logs
         if: always()
@@ -80,7 +85,7 @@ jobs:
             'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
             'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
             'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
-            'split-server.log', 'full-server.log', 'hostile-server.log', 'loopback-dns-server.log', 'narrow-server.log', 'dns-queries.log', 'first-packets.log', 'links.log',
+            'split-server.log', 'full-server.log', 'hostile-server.log', 'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'dns-queries.log', 'first-packets.log', 'links.log',
             'sign-in-server.log', 'token-server.log', 'sign-ins.log', 'service.log', 'service-openvpn.log', 'service-unrelated.log', 'service-other.log',
             'openvpn-version.txt', 'install.json'
           )

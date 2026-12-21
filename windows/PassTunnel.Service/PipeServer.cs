@@ -47,7 +47,7 @@ internal static class Pipe
     });
 
     /// The user at the other end of the pipe. Only valid once a message was read from it.
-    public static string ClientSid(NamedPipeServerStream pipe)
+    public static Caller Client(NamedPipeServerStream pipe)
     {
         _ = Prelinked.Value;
         var thread = Native.GetCurrentThread();
@@ -68,7 +68,10 @@ internal static class Pipe
             if (!opened) throw new RefusedException("unidentified_client");
             using var identity = new WindowsIdentity(token.DangerousGetHandle());
             if (identity.IsAnonymous || identity.User == null) throw new RefusedException("unidentified_client");
-            return identity.User.Value;
+            const int tokenSessionId = 12;
+            var session = new byte[sizeof(uint)];
+            Win32.Check(Native.GetTokenInformation(token, tokenSessionId, session, session.Length, out _));
+            return new Caller(identity.User.Value, BitConverter.ToUInt32(session));
         }
     }
 
@@ -154,7 +157,7 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
             try
             {
                 using (var deadline = Deadline(stop)) request = await Frame.Read<Request>(pipe, deadline.Token);
-                reply = await sessions.Handle(Pipe.ClientSid(pipe), request);
+                reply = await sessions.Handle(Pipe.Client(pipe), request);
             }
             catch (RefusedException e) { reply = e.Reply; }
             finally { request?.Wipe(); }

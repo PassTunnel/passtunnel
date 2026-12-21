@@ -5,9 +5,9 @@ namespace PassTunnel.Service;
 
 /// One run of openvpn.exe, from its start until nothing of it is left. A thread of its own does all of it, so
 /// that a dead process is cleaned up without anybody asking.
-internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state)
+internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state) : ISession
 {
-    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(PipeClient.ConnectSeconds);
     private static readonly TimeSpan LossTimeout = TimeSpan.FromSeconds(3);
 
     private readonly ManualResetEvent stopRequested = new(false);
@@ -15,15 +15,21 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private OpenVpnControl? control;
     private TunnelFilter? filter;
+    private string? stopReason;
 
     public string Owner => owner;
     public Reply Status => connected.Task.IsCompleted ? connected.Task.Result : new Reply("connecting");
 
-    /// The reply to `connect`: connected, or why not (then everything is already cleaned up).
     public Task<Reply> Connected => connected.Task;
     public Task<Reply> Ended => ended.Task;
 
-    public void RequestStop() => stopRequested.Set();
+    public void RequestStop(string reason)
+    {
+        Interlocked.CompareExchange(ref stopReason, reason, null);
+        stopRequested.Set();
+    }
+
+    private Reply Stopped => new("disconnected", Reason: stopReason);
 
     public void Start(Action<Reply> onEnd) => new Thread(() =>
     {
@@ -95,7 +101,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             try { end = Follow(process, adapter, listener, output, pushed); }
             catch (RefusedException e) { end = e.Reply; }
             writing.Wait(TimeSpan.FromSeconds(1));
-            if (log.Refusal != null && control != null && end.Detail?.StartsWith("openvpn_exited") == true)
+            if (log.Refusal != null && control != null && end.Reason is Reasons.OpenVpnExited or Reasons.OpenVpnNotStarted)
                 end = control.Refusal(log.Refusal);
             return end;
         }
@@ -120,10 +126,10 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         using var stream = listener.Accept(peer => IpHelper.ProcessConnectedTo(port, peer) == process.Id, stopRequested, process.Exited);
         if (stream == null)
         {
-            if (stopRequested.WaitOne(0)) return new Reply("disconnected", "requested");
-            if (!process.Exited.WaitOne(0)) return new Reply("connect_failed", "openvpn.exe does not answer");
+            if (stopRequested.WaitOne(0)) return Stopped;
+            if (!process.Exited.WaitOne(0)) return new Reply("connect_failed", "openvpn.exe does not answer", Reason: Reasons.OpenVpnNotStarted);
             output.Finish();
-            return new Reply("connect_failed", $"openvpn_exited 0x{process.ExitCode:X8} at its start");
+            return new Reply("connect_failed", $"openvpn.exe ended with 0x{process.ExitCode:X8}", Reason: Reasons.OpenVpnNotStarted);
         }
 
         var control = this.control = new OpenVpnControl(stream, credentials);
@@ -160,7 +166,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         while (true)
         {
             var signal = WaitHandle.WaitAny([stopRequested, process.Exited, lines.Ready], isConnected ? 500 : 20);
-            if (signal == 0) return new Reply("disconnected", "requested");
+            if (signal == 0) return Stopped;
             // OpenVPN's last words say why it ended.
             if (signal == 1) finish();
 
@@ -169,7 +175,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 control.Handle(line);
                 if (control.IsCompleted) completed ??= clock.Elapsed;
                 if (control.Address is not { } assigned || assigned == address) continue;
-                if (address != null) return new Reply("disconnected", "address_changed");
+                if (address != null) return new Reply("disconnected", Reason: Reasons.AddressChanged);
                 AddressPolicy.Check(assigned, RoutesOfOthers(adapter).Select(route => route.Prefix), control.Routes!.Server?.Address);
                 IpHelper.SetMtu(adapter.Luid, control.Mtu!.Value);
                 state.Journal.Make(new AddressChange(adapter.Luid, assigned.Address.ToString(), assigned.PrefixLength));
@@ -180,11 +186,10 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             if (signal == 1)
             {
                 Log.Write($"openvpn.exe ended with 0x{process.ExitCode:X8}, reason {control.ExitReason ?? "unknown"}");
-                return new Reply(
-                    isConnected ? "disconnected" : "connect_failed", $"openvpn_exited {control.ExitReason}".TrimEnd());
+                return new Reply(isConnected ? "disconnected" : "connect_failed", control.ExitReason, Reason: Reasons.OpenVpnExited);
             }
             if (control.LostReason != null)
-                return new Reply(isConnected ? "disconnected" : "connect_failed", $"server_lost {control.LostReason}");
+                return new Reply(isConnected ? "disconnected" : "connect_failed", control.LostReason, Reason: Reasons.ServerLost);
 
             var goesThroughTunnel = address != null && IpHelper.IsUsable(adapter.Luid, address);
             if (goesThroughTunnel) usable ??= clock.Elapsed;
@@ -192,21 +197,21 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             if (isConnected)
             {
                 // Something else has changed the network. Doing it all again could go on for ever, and with other results, for example
-                // after a move to a network that has one of the routes. So the session ends, and the app can connect again.
-                if ((goesThroughTunnel ? Missing(setup!) : "route_lost") is not { } missing) lost = null;
-                else if (clock.Elapsed - (lost ??= clock.Elapsed) > LossTimeout) return new Reply("disconnected", missing);
+                // after a move to a network that has one of the routes. So the session ends, and the user can connect again.
+                if ((goesThroughTunnel ? Missing(setup!) : Reasons.RouteLost) is not { } missing) lost = null;
+                else if (clock.Elapsed - (lost ??= clock.Elapsed) > LossTimeout) return new Reply("disconnected", Reason: missing);
             }
             // The log tells about DNS, and it can come later than the state.
             else if (goesThroughTunnel && completed != null && pushed.IsCompleted)
             {
                 setup = Apply(adapter, address!, control.Routes!, pushed);
-                if (Missing(setup) is { } missing) return new Reply("connect_failed", missing);
+                if (Missing(setup) is { } missing) return new Reply("connect_failed", Reason: missing);
                 isConnected = true;
                 var detail = $"{address}, usable {(usable!.Value - added).TotalMilliseconds:0} ms after it was added; {setup.Summary}";
                 Log.Write($"connected: {detail}; completed at {completed}, added at {added}");
-                connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut));
+                connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel));
             }
-            else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", "timeout");
+            else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", Reason: Reasons.Timeout);
         }
     }
 
@@ -229,9 +234,9 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     /// What is no longer as the session has set it, or null.
     private string? Missing(TunnelSetup setup)
     {
-        if (filter is { IsInPlace: false }) return "filter_lost";
+        if (filter is { IsInPlace: false }) return Reasons.FilterLost;
         var routes = IpHelper.Routes().ToHashSet();
-        if (!setup.Changes.OfType<RouteChange>().All(change => routes.Contains(change.ToRoute()))) return "route_lost";
-        return setup.Changes.OfType<NameRuleChange>().All(NameResolution.Windows.HasRule) ? null : "dns_lost";
+        if (!setup.Changes.OfType<RouteChange>().All(change => routes.Contains(change.ToRoute()))) return Reasons.RouteLost;
+        return setup.Changes.OfType<NameRuleChange>().All(NameResolution.Windows.HasRule) ? null : Reasons.DnsLost;
     }
 }

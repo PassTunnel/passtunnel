@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
@@ -19,8 +21,15 @@ internal static class WindowsChecks
         ("DPAPI gives back what it encrypted, for the same purpose only", Encrypts),
         ("a copied code stays out of the history and the cloud", Marks),
         ("the clipboard is only cleared while it has the code", Clears),
+        ("a clipboard that another program has open is cleared later", ClipboardInUse),
+        ("whoever has the name of the pipe cannot act as the user", NoImpersonation),
+        ("nothing is sent to a pipe of somebody else", OtherOwner),
+        ("a service that is slow to answer is not waited for without end", SlowServer),
+        ("a report of a crash leaves out the memory", NoHeap),
         ("the icon answers clicks and shows notifications", Tray),
         ("one app at a time, and the second shows the first", () => DiskChecks.All.Single(check => check.Item1.StartsWith("one app")).Item2()),
+        ("a second start is never lost", () => DiskChecks.All.Single(check => check.Item1.StartsWith("a second start")).Item2()),
+        ("the app starts when the name of its pipe is taken", () => DiskChecks.All.Single(check => check.Item1.Contains("the name of its pipe")).Item2()),
         ("a write that is cut off leaves a whole file", () => DiskChecks.All.Single(check => check.Item1.Contains("cut off")).Item2()),
         ("the entry to start with Windows is made and removed", Startup),
         ("the service is asked through its real pipe", Pipe)
@@ -48,17 +57,14 @@ internal static class WindowsChecks
         throw new CheckFailed($"it decrypts {when}");
     }
 
-    private static readonly string[] SecretMarks =
-        ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
-
     private static void Marks()
     {
         var clipboard = new WindowsClipboard();
         That(clipboard.Put("482913", isSecret: true) != null, "it was not copied");
         Same("482913", clipboard.Text, "text");
-        foreach (var mark in SecretMarks) That(IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"no {mark}");
+        foreach (var mark in WindowsClipboard.SecretMarks) That(IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"no {mark}");
         That(clipboard.Put("Profile: Work", isSecret: false) != null, "it was not copied");
-        foreach (var mark in SecretMarks) That(!IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"{mark} for what is no secret");
+        foreach (var mark in WindowsClipboard.SecretMarks) That(!IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"{mark} for what is no secret");
     }
 
     private static void Clears()
@@ -72,6 +78,96 @@ internal static class WindowsChecks
         clipboard.Clear(put);
         Same("a letter", clipboard.Text, "what somebody else copied");
         That(clipboard.Text != null, "it was cleared");
+    }
+
+    private static void ClipboardInUse()
+    {
+        var clipboard = new WindowsClipboard();
+        var put = clipboard.Put("482913", isSecret: true)!;
+        using ManualResetEventSlim isOpen = new(), isEnough = new();
+        var other = new Thread(() =>
+        {
+            That(OpenClipboard(0), "it cannot be opened");
+            isOpen.Set();
+            isEnough.Wait();
+            CloseClipboard();
+        });
+        other.Start();
+        isOpen.Wait();
+        var (cleared, copied) = (clipboard.Clear(put), clipboard.Put("739204", isSecret: true));
+        isEnough.Set();
+        other.Join();
+        That(!cleared && copied == null, "it is said to have worked");
+        Same("482913", clipboard.Text, "text");
+        That(clipboard.Clear(put) && clipboard.Text == null, "it is not cleared afterwards");
+    }
+
+    private static void NoImpersonation()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-checks-").FullName;
+        try
+        {
+            // The first app of this user, but with a pipe that looks at who comes.
+            using var file = new FileStream(Path.Combine(folder, "running"), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            using var pipe = new NamedPipeServerStream(SingleInstance.PipeOf(folder), PipeDirection.In);
+            var second = Task.Run(() => SingleInstance.Start(folder, () => { }));
+            pipe.WaitForConnection();
+            Same(1, pipe.ReadByte(), "what it says");
+            var level = TokenImpersonationLevel.None;
+            pipe.RunAsClient(() => level = WindowsIdentity.GetCurrent(TokenAccessLevels.Query).ImpersonationLevel);
+            Same(TokenImpersonationLevel.Identification, level, "level");
+            That(second.Result == null, "two at a time");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    /// A pipe that this user, and not Windows, has made. What comes in is counted.
+    private static (Exception? Error, int Received) Ask(SecurityIdentifier trusted)
+    {
+        var name = "PassTunnel.Checks." + Guid.NewGuid().ToString("N");
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        var received = 0;
+        var reading = Task.Run(async () =>
+        {
+            await pipe.WaitForConnectionAsync();
+            var buffer = new byte[4096];
+            try { while (await pipe.ReadAsync(buffer) is > 0 and var count) received += count; }
+            catch (IOException) { /* It has left. */ }
+        });
+        Exception? error = null;
+        try
+        {
+            PipeClient.Send(new Request("connect", new byte[1000]), TokenImpersonationLevel.Identification, name, trusted, TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+        }
+        catch (Exception e) { error = e; }
+        That(reading.Wait(5000), "the connection stays open");
+        return (error, received);
+    }
+
+    private static void OtherOwner()
+    {
+        var (error, received) = Ask(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+        That(error is RefusedException { Reply.Code: "server_not_trusted" }, $"{error}");
+        Same(0, received, "bytes it got");
+        That(!PipeService.Explain(error!, () => true).MayHaveSent, "the code counts as sent");
+    }
+
+    private static void SlowServer()
+    {
+        var clock = Stopwatch.StartNew();
+        // Whoever owns what this process makes: the user, or the administrators as a group.
+        var (error, received) = Ask(WindowsIdentity.GetCurrent().Owner!);
+        That(error is OperationCanceledException && received > 1000, $"{received} bytes, {error}");
+        That(clock.Elapsed.TotalSeconds < 5, "it waits longer than it should");
+        That(PipeService.Explain(error!, () => true).MayHaveSent, "the code counts as not sent");
+    }
+
+    private static void NoHeap()
+    {
+        const uint noHeap = 1;
+        Program.KeepMemoryOutOfReports();
+        Same(0, WerGetFlags(Process.GetCurrentProcess().Handle, out var flags), "result");
+        That((flags & noHeap) != 0, "it is in there");
     }
 
     private static void Tray()
@@ -125,6 +221,9 @@ internal static class WindowsChecks
         }
     }
 
+    [DllImport("kernel32")] private static extern int WerGetFlags(nint process, out uint flags);
+    [DllImport("user32")] private static extern bool OpenClipboard(nint owner);
+    [DllImport("user32")] private static extern bool CloseClipboard();
     [DllImport("user32")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string name);

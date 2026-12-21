@@ -241,7 +241,12 @@ internal sealed class FakeClipboard : IClipboard
         return text;
     }
 
-    public void Clear(object put) { if (Text == (string)put) Text = null; }
+    public bool Clear(object put)
+    {
+        if (IsLocked) return false;
+        if (Text == (string)put) Text = null;
+        return true;
+    }
 }
 
 internal sealed class FakeDesktop : IDesktop

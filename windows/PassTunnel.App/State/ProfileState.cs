@@ -221,6 +221,13 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         _ => LongStatus
     };
 
+    /// Longer than any name somebody gives, and short enough for every place that shows it. Also for the text fields.
+    public const int MaxName = 100;
+
+    /// Does not cut a character in two.
+    public static string ShortName(string name) =>
+        name.Length <= MaxName ? name : name[..(char.IsHighSurrogate(name[MaxName - 1]) ? MaxName - 1 : MaxName)];
+
     public static string FormatName(CodeFormat format) => format switch
     {
         CodeFormat.Append => Texts.FormatAppend,

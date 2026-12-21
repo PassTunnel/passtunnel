@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     # PassTunnelServiceCore.dll for the privileged service.
-    [Parameter(Mandatory)] [string]$Core
+    [Parameter(Mandatory)] [string]$Core,
+    # PassTunnelAppCore.dll for the app.
+    [Parameter(Mandatory)] [string]$AppCore
 )
 
 $ErrorActionPreference = 'Stop'
@@ -250,7 +252,7 @@ $key
 
     # The privileged service, against the same server. It must leave the network as it was.
     try {
-        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core
+        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core -AppCore $AppCore
     } catch {
         $failures.Add("privileged service phase failed: $($_.Exception.Message)")
         Write-Evidence "privileged service phase failed: $($_.Exception.Message)"
@@ -281,7 +283,7 @@ $key
                     if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
                 } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
                 foreach ($name in 'sign-in-server.log', 'token-server.log', 'split-server.log', 'full-server.log', 'hostile-server.log',
-                    'loopback-dns-server.log', 'narrow-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
+                    'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
                     & wsl.exe -d $distro -u root --exec cat "$linuxRoot/$name" |
                         Set-Content -Encoding utf8 (Join-Path $proofRoot "$($name -replace '\.log$', '').log")
                 }

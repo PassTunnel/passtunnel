@@ -11,6 +11,9 @@ public static class PipeClient
     /// Windows lets only administrators and SYSTEM create names below this prefix.
     internal const string PipeName = @"ProtectedPrefix\Administrators\PassTunnel";
 
+    /// <summary>How long the service lets a connect take.</summary>
+    public const int ConnectSeconds = 60;
+
     /// Read and write, but not FILE_CREATE_PIPE_INSTANCE, which GENERIC_WRITE would include.
     internal const uint Access = 0x0012019B;
 
@@ -20,13 +23,17 @@ public static class PipeClient
     /// <exception cref="IOException">The service hung up, for example because this user has too many connections open.</exception>
     public static Task<Reply> Send(Request request) => Send(request, TokenImpersonationLevel.Identification);
 
-    internal static async Task<Reply> Send(Request request, TokenImpersonationLevel level)
+    internal static Task<Reply> Send(Request request, TokenImpersonationLevel level) =>
+        Send(request, level, PipeName, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(90));
+
+    /// The checks have a pipe of their own.
+    internal static async Task<Reply> Send(Request request, TokenImpersonationLevel level, string name, SecurityIdentifier trusted, TimeSpan patience)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        await using var pipe = Open(PipeName, level: level);
+        using var deadline = new CancellationTokenSource(patience);
+        await using var pipe = Open(name, level: level);
         // Before anything is sent: a request holds a private key and a password.
         var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
-        if (owner is not SecurityIdentifier sid || !sid.IsWellKnown(WellKnownSidType.LocalSystemSid))
+        if (!trusted.Equals(owner))
             throw new RefusedException("server_not_trusted", $"the pipe belongs to {owner}");
         await Frame.Write(pipe, request, deadline.Token);
         return await Frame.Read<Reply>(pipe, deadline.Token);

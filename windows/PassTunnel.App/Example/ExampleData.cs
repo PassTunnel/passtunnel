@@ -58,12 +58,13 @@ public static class ExampleData
         ? string.Format(Texts.ActivitySendingCode, profile.UserName, "••••••••+" + CodeState.Half(code.Current), code.Seconds)
         : string.Format(Texts.ActivitySending, profile.UserName, "••••••••");
 
-    public static ReviewState Review(AppState app, string fileName = "work.ovpn", string folder = "Downloads")
+    public static ReviewState Review(AppState app, string fileName = "work.ovpn", string folder = "Downloads", string? outside = null)
     {
         var review = new ReviewState(app, app.Actions)
         {
             FileName = fileName, Folder = folder, Server = "vpn.example.com:1194", Transport = "UDP",
-            Certificates = "CA, client certificate and key, inside the file",
+            Certificates = string.Format(outside == null ? Texts.CertificatesInside : Texts.CertificatesOutside, "CA, client certificate and key"),
+            Outside = outside == null ? null : new([outside]),
             Skipped = [new(9, "script-security 2"), new(10, "up /etc/openvpn/update-dns"), new(14, "block-outside-dns")],
             SkipsScripts = true, SkipsWindowsOptions = true,
             Name = "Work", UserName = "alice", Password = "password"

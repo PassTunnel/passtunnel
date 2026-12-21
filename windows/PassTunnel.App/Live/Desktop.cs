@@ -28,18 +28,21 @@ public interface IClipboard
     object? Put(string text, bool isSecret);
 
     /// Empties the clipboard if it still holds exactly what `Put` left there.
-    void Clear(object put);
+    /// <returns>False when that is not known or did not work, because another program has it open.</returns>
+    bool Clear(object put);
 }
 
 /// Copied codes, until they are cleared.
 public sealed class CopiedCode(IClipboard clipboard, TimeProvider time)
 {
+    private static readonly TimeSpan Again = TimeSpan.FromSeconds(1), AtTheEnd = TimeSpan.FromSeconds(10);
     private object? last;
 
     public bool Copy(string text, TimeSpan clearAfter)
     {
-        // What was copied before is gone, and with it its time.
-        if ((last = clipboard.Put(text, isSecret: true)) is not { } put) return false;
+        // If this does not work, what was copied before may still be there, and keeps its time.
+        if (clipboard.Put(text, isSecret: true) is not { } put) return false;
+        last = put;
         _ = ClearLater(put, clearAfter);
         return true;
     }
@@ -47,12 +50,23 @@ public sealed class CopiedCode(IClipboard clipboard, TimeProvider time)
     private async Task ClearLater(object put, TimeSpan after)
     {
         await Task.Delay(after, time);
-        if (last == put) Clear();
+        while (last == put && !Clear()) await Task.Delay(Again, time);
     }
 
-    public void Clear()
+    /// Whether nothing of it is left.
+    public bool Clear()
     {
-        if (last is { } put) clipboard.Clear(put);
-        last = null;
+        if (last is not { } put) return true;
+        if (!clipboard.Clear(put)) return false;
+        // The clearing itself can let other things of the app run.
+        if (last == put) last = null;
+        return last == null;
+    }
+
+    /// Before the app ends: nobody clears it later. It does not wait for ever, because then the user could not end the app.
+    public async Task ClearAtTheEnd()
+    {
+        var start = time.GetTimestamp();
+        while (!Clear() && time.GetElapsedTime(start) < AtTheEnd) await Task.Delay(Again / 4, time);
     }
 }

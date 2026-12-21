@@ -89,6 +89,9 @@ What differs from the fixtures:
 - `ovpn-inliner/inline`, `ovpn-inliner/prepare` and `ovpn-import/review` take `base_dir`, the full path of the config's
   folder, instead of `files` and `binary_files`, and read the files themselves, so that the rules for which files a
   config may name stay in one place. Without `base_dir`, `prepare` and `review` embed no files.
+- The reply of `ovpn-import/review` also has `windows`, with three lists of `line`, `directive` and `text`: `left_out`, the lines that stay in the
+  config but that the service makes comments of, `refused`, those it refuses a config for, with a `reason`, and `outside`, the files that were read from
+  outside `base_dir`, with their full path as `text`. The first two come from the list that the service itself uses (`OVPNWindowsOptions`).
 - On Windows, a config may name a file by a path from `base_dir`, from the root of its drive or share (`/keys/ca.crt`), or
   with a drive letter (`C:\keys\ca.crt`). Everything else is `ovpn_referenced_file`, before any file is opened: network and
   device paths however they are written, names with characters that Windows does not allow or with a space or dot at the end,
@@ -166,7 +169,7 @@ Both ways pass all checks. The slowest call took 2.1 seconds in the service and 
 
 - **Visual C++ runtime.** Both DLLs still import `VCRUNTIME140.dll` and `MSVCP140.dll`. These are Microsoft's and not part of
   Swift; the runner has them. The installer has to make sure that they are there. Everything else they import comes with
-  Windows.
+  Windows. App and service look for them only beside the DLL and in System32, not in `PATH`.
 - **The service has less in it.** On Windows, `PassTunnelVPNConfig` and the service's interface use only
   `FoundationEssentials`. The job fails if the rest of Foundation or ICU gets into the service's DLL.
 - **ARM64.** With `--arch aarch64` the x64 runner builds both DLLs for ARM64, with the Swift runtime linked in: 13.3 MB for the

@@ -1,0 +1,116 @@
+# PassTunnel app for Windows
+
+What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It is not shipped, and there is
+no installer. [APP.md](APP.md) is the spec for the Mac. Here is what is different, or decided anew for Windows.
+
+| Folder | |
+|---|---|
+| `windows/PassTunnel.App/Views`, `State` | the views, and what they show. They know nothing of files, Windows or the service |
+| `windows/PassTunnel.App/Live` | what happens behind them: profiles, codes, connecting |
+| `windows/PassTunnel.App/Windows` | the calls to Windows: DPAPI, clipboard, notification area, registry |
+| `Tests/windows/app`, `app-pictures`, `app-start` | the checks |
+
+It is C#/.NET with Avalonia, and has two parts beside it:
+
+- `PassTunnelAppCore.dll`, built from the Mac app's Swift code ([WINDOWS_C_INTERFACE.md](WINDOWS_C_INTERFACE.md)). It reads `.ovpn` files,
+  decides what a profile may contain, makes the codes and puts password and code together. The app has no rules of its own for any of this.
+- The service, which connects ([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)). The app has no administrator rights, and
+  its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
+  Everything but connecting works all the same.
+
+The app itself never uses the network, except through the service's pipe, which is on this PC.
+
+## Process model
+
+- One app for each user. A second start shows the window of the first and ends.
+- Closing the window keeps the app in the notification area. Quit there ends it, after a question if a connection is up, which then ends too.
+- If the app ends in another way, the connection stays. The next start finds it.
+- A connection ends when its user signs out of Windows. Locking the screen or switching to another user does not end it.
+- "Start with Windows" is an entry of this user in the registry (`Run`), without a window at the start.
+
+## What it stores
+
+Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs with a roaming profile:
+
+| File | |
+|---|---|
+| `profiles\<id>.json` | one profile. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
+| `used-codes` | which codes were sent, encrypted |
+| `session.json` | which profile is connected and since when, for an app that starts again meanwhile |
+| `settings.json` | the settings |
+| `running` | open while the app runs, always empty |
+
+- **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another
+  program of the same user can: Windows has no boundary there.
+- A file is written beside the old one and then takes its place, so it is always the old one or the new one.
+- **A damaged profile** is left as it is, and named in the sidebar. The others work. It counts as damage too if a profile with codes has no
+  code secret, because the app would send the password alone.
+- If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again.
+- Secrets are never in a log or an error. In memory they are overwritten after use where .NET allows it. What is typed into a
+  field is a .NET string, which cannot be. The app asks Windows to leave its memory out of crash reports.
+
+## Adding a profile
+
+The review page shows what the library found in the `.ovpn` file, before anything is stored: servers, certificates, and the lines left out, also those
+that only the service leaves out on Windows. The files the profile names are taken into it.
+
+A profile can name **files outside its own folder**. One from somebody else could take any file of the user that way, and send it to its server. The page
+shows their full paths, and the profile can only be added once the user allows it. The app has read these files by then, but has stored and sent nothing.
+
+## A code is used once
+
+A server takes each one-time code once, and some lock an account after a few that are wrong. So:
+
+- **Before** a code goes to the service, the app writes down that it was used. If it cannot, it does not connect.
+- Whether a code was really sent is what the service says (`signInSent`). Only if it says no, the code can be used again. No answer counts as sent.
+- If the code of this moment was used, the app waits for the next one, also after a restart. "Wait for a fresh code" makes it wait as well when the
+  code is about to end.
+- This belongs to the code secret and not to the profile, because two profiles for one account have the same codes.
+- Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
+  code up to that moment counts as used, and that is stored too.
+- After a sign-in was refused, nothing is tried again by itself.
+
+This holds for one user of one PC. **Two Windows users with the same VPN secret** know nothing of each other, and neither do two PCs or a phone: each can
+send the same code once. The second is refused by the server, and its user has to wait for the next code.
+
+## Connecting
+
+- One connection at a time. To connect another profile the app asks, and ends the first one before.
+- When a connection drops there is a notification, if the setting is on, and the reason on the profile's page. It has no buttons. A
+  connection that the user ended is no drop.
+- Address, routes and DNS come from the service's reply. So does the line of a profile that the service refuses.
+- "Copy details" is for the user's IT team. It has the server and the reason, but no user name, not even inside the server's own words.
+
+## Clipboard
+
+A copied code, or password with code, is marked so that Windows keeps it out of the clipboard history and the cloud. If a mark cannot
+be set, nothing is copied. It is removed after the time in the settings, and when the app ends, but only if it is still there. While another program
+has the clipboard open, the app tries again every second; at the end for 10 seconds, so that it can be closed.
+
+## What it cannot do yet
+
+- FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect. It has OpenVPN and codes only.
+- **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
+- Read a code secret from a picture of a QR code. It takes the text or the `otpauth://` link.
+- Keep the list of what happened to a profile. It is empty after a restart of the app.
+- Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello).
+- What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
+
+## Checks
+
+| Where | What |
+|---|---|
+| `Tests/windows/app` with the library | the logic, with a made-up clock, service and clipboard. Runs on a Mac too |
+| the same with `windows` | the real DPAPI, clipboard, pipe and single instance |
+| the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. A user outside the group, and one whose service is stopped, get the right page |
+| `Tests/windows/app-pictures` | every view in light and dark, with example data |
+| `Tests/windows/app-start` | the real window, for a new user and with a stored profile, in light and dark |
+
+```sh
+PASSTUNNEL_C_INTERFACE=1 swift build -c release --product PassTunnelAppCore
+dotnet run --project Tests/windows/app -- LIBRARY
+dotnet run --project Tests/windows/app-pictures -- FOLDER
+```
+
+The rest runs on GitHub: `whole` in the workflow "Windows OpenVPN tunnel", because it needs a server, and everything else in "Windows".
+**None of the checks that need Windows has run yet** with the app as it is described here.

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PassTunnel.App.Live;
 
@@ -9,15 +10,16 @@ public sealed class UsedCodes
 {
     private const string FileName = "used-codes", Purpose = "used codes";
 
-    /// More than the clock is ever set back by a few codes' time.
-    private const int KeptForEach = 32;
+    /// So many are kept for each secret, and all of the last days. A clock that was wrong is set back by less than that.
+    private const int KeptForEach = 32, KeptSeconds = 3 * 24 * 60 * 60;
+
+    /// <param name="DoubtUntil">When the file could not be read. Every code up to then may have been sent.</param>
+    /// <param name="Used">For each secret, when its codes ended.</param>
+    private sealed record Content(long DoubtUntil, Dictionary<string, List<long>> Used);
 
     private readonly IFiles files;
     private readonly IProtector protector;
-    private Dictionary<string, List<long>> used = [];
-
-    /// When what was remembered could not be read. Every code up to then may have been sent.
-    private readonly long doubtUntil = long.MinValue;
+    private Content content = new(long.MinValue, []);
 
     public UsedCodes(IFiles files, IProtector protector, DateTimeOffset now)
     {
@@ -25,28 +27,43 @@ public sealed class UsedCodes
         try
         {
             if (files.Read(FileName) is { } data)
-                used = JsonSerializer.Deserialize<Dictionary<string, List<long>>>(protector.Unprotect(data, Purpose))
-                    ?? throw new InvalidDataException("empty");
+                content = JsonSerializer.Deserialize<Content>(protector.Unprotect(data, Purpose), Strict) ?? throw new InvalidDataException("empty");
         }
-        catch (Exception e) when (ProfileStore.IsDamage(e)) { doubtUntil = now.ToUnixTimeSeconds(); }
+        catch (Exception e) when (ProfileStore.IsDamage(e))
+        {
+            content = content with { DoubtUntil = now.ToUnixTimeSeconds() };
+            // At once, because the clock could be another one at the next start.
+            try { Save(content); }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or CryptographicException) { /* Then the file is as it was. */ }
+        }
     }
+
+    private static readonly JsonSerializerOptions Strict = new()
+    {
+        RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
 
     /// Names a secret without telling it. Only ever stored encrypted, because a short secret could be found from it.
     public static string NameOf(byte[] secret) => Convert.ToHexStringLower(SHA256.HashData(secret));
 
-    public bool IsUsed(string secret, CodeMoment code) =>
-        code.End - code.Period <= doubtUntil || (used.GetValueOrDefault(secret)?.Contains(code.End) ?? false);
+    public bool IsUsed(string secret, CodeMoment code) => IsInDoubt(code) || (content.Used.GetValueOrDefault(secret)?.Contains(code.End) ?? false);
+
+    /// Only back to a few days before, or a file that was damaged while the clock was years ahead would keep every code from being sent.
+    private bool IsInDoubt(CodeMoment code) => code.End - code.Period <= content.DoubtUntil && code.End > content.DoubtUntil - KeptSeconds;
 
     /// <exception cref="IOException">It could not be written down. Then the code must not be sent.</exception>
-    public void Add(string secret, CodeMoment code) => Change(secret, ends => [.. ends.TakeLast(KeptForEach - 1), code.End]);
+    public void Add(string secret, CodeMoment code) =>
+        Change(secret, ends => [.. ends.Where((end, i) => i > ends.Count - KeptForEach || end > code.End - KeptSeconds), code.End]);
 
     /// The service says that this one was not sent.
     public void Remove(string secret, CodeMoment code) => Change(secret, ends => [.. ends.Where(end => end != code.End)]);
 
-    private void Change(string secret, Func<List<long>, List<long>> change)
+    private void Change(string secret, Func<List<long>, List<long>> change) =>
+        Save(content with { Used = new(content.Used) { [secret] = change(content.Used.GetValueOrDefault(secret) ?? []) } });
+
+    private void Save(Content next)
     {
-        var next = new Dictionary<string, List<long>>(used) { [secret] = change(used.GetValueOrDefault(secret) ?? []) };
         files.Write(FileName, protector.Protect(JsonSerializer.SerializeToUtf8Bytes(next), Purpose));
-        used = next;
+        content = next;
     }
 }

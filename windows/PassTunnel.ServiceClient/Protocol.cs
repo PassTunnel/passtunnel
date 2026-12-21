@@ -35,20 +35,55 @@ public sealed record Request(
 /// <param name="LeftOut">
 /// With <c>connected</c>: routes and DNS servers of the VPN that were not set, each with the reason, for people.
 /// </param>
-/// <param name="Tunnel">With <c>connected</c>: what was set. The service does not send it yet.</param>
+/// <param name="Tunnel">With <c>connected</c>: what was set.</param>
+/// <param name="Reason">With <c>connect_failed</c> and <c>disconnected</c>: which end it was, one of <see cref="Reasons"/>.</param>
+/// <param name="Line">With <c>config_not_allowed</c>: the first line that is not allowed. Null if it is not about one line.</param>
 public sealed record Reply(
-    string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null);
+    string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
+    string? Reason = null, ConfigLine? Line = null);
+
+/// <param name="Reason">For people.</param>
+public sealed record ConfigLine(int Number, string Directive, string Reason);
+
+/// <summary>What <c>Reply.Reason</c> can be. Fixed text, as <c>Code</c>.</summary>
+public static class Reasons
+{
+    /// <summary>Somebody asked for the end, or the service stops.</summary>
+    public const string Requested = "requested";
+
+    /// <summary>The user signed out of the Windows session in which the connection was started.</summary>
+    public const string SignedOut = "signed_out";
+
+    /// <summary>Not connected within <see cref="PipeClient.ConnectSeconds"/>.</summary>
+    public const string Timeout = "timeout";
+
+    /// <summary>The server no longer answers. The detail is OpenVPN's word for how it noticed.</summary>
+    public const string ServerLost = "server_lost";
+
+    /// <summary>OpenVPN has ended by itself. The detail is its reason, if it gave one.</summary>
+    public const string OpenVpnExited = "openvpn_exited";
+
+    /// <summary>OpenVPN did not get as far as talking to the service.</summary>
+    public const string OpenVpnNotStarted = "openvpn_not_started";
+
+    /// <summary>The server gave another address to a connection that was up.</summary>
+    public const string AddressChanged = "address_changed";
+
+    /// <summary>Something else took away what the service had set.</summary>
+    public const string RouteLost = "route_lost", DnsLost = "dns_lost", FilterLost = "filter_lost";
+}
 
 /// <summary>What a connection has, for the app to show.</summary>
 /// <param name="Address">Of this computer in the tunnel, without the prefix: <c>10.8.0.6</c>.</param>
-/// <param name="Routes">With their prefix. <c>0.0.0.0/0</c> alone stands for all traffic.</param>
+/// <param name="Routes">What goes through the tunnel, its own network first, with the prefix. <c>0.0.0.0/0</c> alone stands for all traffic.</param>
+/// <param name="DnsServers">Those the service has set. Empty: DNS is as it was.</param>
 /// <param name="DnsDomains">The only names the DNS servers are asked for. Empty: every name.</param>
 public sealed record TunnelInfo(string Address, string[] Routes, string[] DnsServers, string[] DnsDomains);
 
 /// <summary>Ends an operation with a reply for the client.</summary>
-public sealed class RefusedException(string code, string? detail = null) : Exception($"{code}: {detail}")
+public sealed class RefusedException(string code, string? detail = null, ConfigLine? line = null) : Exception($"{code}: {detail}")
 {
-    public Reply Reply { get; } = new(code, detail);
+    public Reply Reply { get; } = new(code, detail, Line: line);
 }
 
 /// Arrays that the garbage collector does not move, so that wiping one leaves no copy behind.

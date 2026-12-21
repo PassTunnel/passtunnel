@@ -121,6 +121,8 @@ static class FixtureChecks
         var reply = JsonNode.Parse(app.Call(c.Operation, folder.Request))!.AsObject();
         // The file is text, exactly as it is written to disk; the cases compare what is in it.
         if (c.Operation == "share-files/encode" && reply["file"] is JsonValue file) reply["file"] = JsonNode.Parse((string)file!);
+        // For Windows only, so no other system has it, and the fixtures do not either.
+        if (c.Operation == "ovpn-import/review" && reply["error"] == null) Check.That(reply.Remove("windows"), $"{c.Label}: nothing about Windows");
         return reply;
     }
 

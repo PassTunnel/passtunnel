@@ -86,11 +86,21 @@ public sealed class SecretState(IAppActions actions) : Observable
     public Command Remove => new(() => { Forget(); IsRemoved = true; Code = null; });
 }
 
+/// Files that a profile names and that are not in its folder. A profile from somebody else could take any file of the user into itself, and with
+/// that to the server, so the user decides.
+public sealed class OutsideFiles(IReadOnlyList<string> paths) : Observable
+{
+    private bool isAllowed;
+    public string Text { get; } = string.Join('\n', paths);
+    public bool IsAllowed { get => isAllowed; set => Set(ref isAllowed, value); }
+}
+
 /// The review of a file before it becomes a profile.
 public sealed class ReviewState : Observable
 {
     private readonly AppState app;
     private readonly IAppActions actions;
+    private readonly OutsideFiles? outside;
     private string name = "", userName = "", password = "";
     private string? problem;
 
@@ -108,6 +118,13 @@ public sealed class ReviewState : Observable
 
     /// "CA, client certificate and key, inside the file"
     public required string Certificates { get; init; }
+    /// Null when there are none.
+    public OutsideFiles? Outside
+    {
+        get => outside;
+        init { if ((outside = value) != null) outside.PropertyChanged += (_, _) => Changed(); }
+    }
+
     public IReadOnlyList<ProfileLine> Skipped { get; init; } = [];
     public bool SkipsScripts { get; init; }
     public bool SkipsWindowsOptions { get; init; }
@@ -128,7 +145,7 @@ public sealed class ReviewState : Observable
         password = "";
     }
 
-    public string Name { get => name; set => Set(ref name, value); }
+    public string Name { get => name; set => Set(ref name, ProfileState.ShortName(value)); }
     public string UserName { get => userName; set => Set(ref userName, value); }
     public string Password { get => password; set => Set(ref password, value); }
     public SecretState Secret { get; }
@@ -141,6 +158,7 @@ public sealed class ReviewState : Observable
 
     private string?[] Missing =>
     [
+        outside is { IsAllowed: false } ? Texts.AllowOutsideToFinish : null,
         name.Trim().Length == 0 ? Texts.AddNameToFinish : null,
         .. SignsIn ? MissingSignIn : []
     ];
@@ -155,7 +173,7 @@ public sealed class ReviewState : Observable
     public bool IsComplete => Missing.All(text => text == null);
     public string? NextStep => problem ?? Missing.FirstOrDefault(text => text != null);
     public string MissingText => IsComplete ? Texts.NothingMissing
-        : string.Format(Texts.MissingOf, Missing.Count(text => text != null), !SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong ? 4 : 3);
+        : string.Format(Texts.MissingOf, Missing.Count(text => text != null), (outside == null ? 0 : 1) + (!SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong ? 4 : 3));
 
     public Command Add => new(() => { Secret.Finish(); if (IsComplete) app.Selected = actions.Add(this) ?? app.Selected; });
     public Command Cancel => new(app.StartAdd);
@@ -194,7 +212,7 @@ public sealed class EditState : DialogState
 
     public IAppActions Actions => actions;
     public ProfileState Profile { get; }
-    public string Name { get => name; set => Set(ref name, value); }
+    public string Name { get => name; set => Set(ref name, ProfileState.ShortName(value)); }
     public string UserName { get => userName; set => Set(ref userName, value); }
 
     /// Empty: the saved one stays.
@@ -213,10 +231,15 @@ public sealed class EditState : DialogState
     /// A new file as it was read, for whoever read it.
     public IDisposable? Source { get; private set; }
 
-    public void Replace(IDisposable source)
+    /// Of a new file. Null when there are none.
+    public OutsideFiles? Outside { get; private set; }
+
+    public void Replace(IDisposable source, OutsideFiles? outside)
     {
         Source?.Dispose();
-        Source = source;
+        (Source, Outside) = (source, outside);
+        if (outside != null) outside.PropertyChanged += (_, _) => Changed();
+        Changed();
     }
 
     public void Forget()
@@ -236,7 +259,7 @@ public sealed class EditState : DialogState
 
     /// The server has a field of its own for the code, so there is nothing to choose.
     public bool HasFormat => SignsIn && Secret is { IsAdded: true, IsRequired: false };
-    public bool CanSave => name.Trim().Length > 0 && (!SignsIn || CanSignIn);
+    public bool CanSave => Outside is not { IsAllowed: false } && name.Trim().Length > 0 && (!SignsIn || CanSignIn);
 
     /// A profile that had only its certificate has no saved password.
     private bool CanSignIn =>

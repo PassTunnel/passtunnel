@@ -29,7 +29,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly CopiedCode copied;
     private readonly Dictionary<ProfileState, CodeMoment> codes = [];
     private Preferences preferences;
-    private bool isLoading, isChecking, wasChecked;
+    private bool isLoading, isChecking, isLeaving, wasChecked;
     private long lastCheck;
 
     private LiveActions(AppState app, Surroundings from)
@@ -82,6 +82,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
+        profile.LeftOut = stored.LeftOut;
         profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
         codes.Remove(profile);
         ShowCode(profile);
@@ -117,7 +118,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
                     codes[profile] = code = library.Codes(secret, stored.Codes, now);
                 else code = null;
             }
-            catch (CryptographicException) { code = null; }
+            catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { code = null; }
             finally { SecretBytes.Wipe(secret); }
         }
         profile.Code = code?.ToState(now);
@@ -155,11 +156,15 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         isLoading = false;
     }
 
-    private static bool Try(Action action)
+    private static bool Try(Action action) => Problem(action) == null;
+
+    /// Why it did not work, for the user.
+    private static string? Problem(Action action)
     {
         try { action(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException) { return false; }
-        return true;
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException) { return Texts.CannotSave; }
+        catch (Exception e) when (e is RefusedInput or CoreException) { return Texts.CannotSaveText; }
+        return null;
     }
 
     // MARK: adding and changing profiles
@@ -176,8 +181,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var review = new ReviewState(app, this)
         {
             FileName = Path.GetFileName(path), Folder = Path.GetFileName(Path.GetDirectoryName(path)) ?? "", Server = report.Server,
-            Transport = report.Transport, Certificates = Certificates(report), Source = report, SignsIn = report.SignsIn,
-            Skipped = [.. report.Skipped.Select(line => new ProfileLine(line.Line, line.Text))], SkipsScripts = report.Skipped.Count > 0,
+            Transport = report.Transport, Certificates = Certificates(report), Outside = Outside(report), Source = report, SignsIn = report.SignsIn,
+            Skipped = Lines([.. report.Skipped, .. report.LeftOut]), SkipsScripts = report.Skipped.Count > 0, SkipsWindowsOptions = report.LeftOut.Count > 0,
             Name = Path.GetFileNameWithoutExtension(path), UserName = report.Username ?? "", Password = report.Password ?? ""
         };
         review.Secret.IsRequired = report.NeedsCode;
@@ -194,9 +199,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         edit.Problem = refusal == null ? null : string.Format(Texts.CannotAdd, Path.GetFileName(path)) + ". " + refusal;
         if (report == null) return;
-        edit.Replace(report);
+        edit.Replace(report, Outside(report));
         (edit.File, edit.FileText, edit.SignsIn) = (Path.GetFileName(path), $"{report.Server} · {report.Transport}", report.SignsIn);
-        edit.FileNote = report.Skipped.Count switch
+        edit.FileNote = (report.Skipped.Count + report.LeftOut.Count) switch
         {
             0 => null,
             1 => Texts.SkippedOne,
@@ -204,6 +209,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         };
         edit.Secret.IsRequired = report.NeedsCode;
     }
+
+    private static IReadOnlyList<ProfileLine> Lines(IEnumerable<ReportLine> lines) =>
+        [.. lines.OrderBy(line => line.Line).Select(line => new ProfileLine(line.Line, line.Text))];
 
     /// What the library found in a file, or why it cannot be used.
     private async Task<(ImportReport?, string?)> Read(string path)
@@ -263,9 +271,13 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             var name => name
         }).Distinct().ToList();
         if (names.Count == 0) return Texts.CertificatesNone;
-        var isInside = report.Certificates.All(certificate => certificate.File == null);
-        return string.Format(isInside ? Texts.CertificatesInside : Texts.CertificatesFolder, string.Join(", ", names));
+        var place = report.Outside.Count > 0 ? Texts.CertificatesOutside
+            : report.Certificates.Any(certificate => certificate.File != null) ? Texts.CertificatesFolder : Texts.CertificatesInside;
+        return string.Format(place, string.Join(", ", names));
     }
+
+    private static OutsideFiles? Outside(ImportReport report) =>
+        report.Outside.Count == 0 ? null : new([.. report.Outside.Select(file => file.Text).Distinct()]);
 
     public void PasteSecret(SecretState secret)
     {
@@ -291,31 +303,24 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         if (review.Source is not ImportReport report) return null;
         StoredProfile? stored = null;
-        if (!Try(() => stored = store.Add(new ProfileChange
+        review.Problem = Problem(() => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
             Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Format = CodeFormat.Append
-        })))
-        {
-            review.Problem = Texts.CannotSave;
-            return null;
-        }
-        return Insert(stored!);
+        }));
+        return review.Problem == null ? Insert(stored!) : null;
     }
 
     public bool Save(EditState edit)
     {
         var profile = edit.Profile;
         StoredProfile? stored = null;
-        if (!Try(() => stored = store.Change(profile.Id, new ProfileChange
+        edit.Problem = Problem(() => stored = store.Change(profile.Id, new ProfileChange
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, RemovesCode = edit.Secret.IsRemoved, Format = (CodeFormat)edit.FormatIndex
-        })))
-        {
-            edit.Problem = Texts.CannotSave;
-            return false;
-        }
+        }));
+        if (edit.Problem != null) return false;
         Show(stored!, profile);
         return true;
     }
@@ -351,7 +356,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             both = library.Compose(password, code.Current, "combined", stored.Template);
             Copy(System.Text.Encoding.UTF8.GetString(both), isCopied => profile.PasswordCopied = isCopied);
         }
-        catch (CryptographicException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
         finally
         {
             SecretBytes.Wipe(password);
@@ -367,7 +372,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public void CopyDetails(ProfileState profile)
     {
         if (profile.Connection is Connection.Failed failed
-            && clipboard.Put(FailureDetails.Text(profile, failed.Failure, app.Settings.VersionText), isSecret: false) != null)
+            // What the server says is in it, and that is not for the history or the cloud.
+            && clipboard.Put(FailureDetails.Text(profile, failed.Failure, app.Settings.VersionText), isSecret: true) != null)
             ShowCopied(isCopied => profile.DetailsCopied = isCopied);
     }
 
@@ -385,7 +391,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: connecting
 
-    public void Connect(ProfileState profile) => connector.Connect(profile);
+    public void Connect(ProfileState profile)
+    {
+        if (!isLeaving) connector.Connect(profile);
+    }
+
     public void Disconnect(ProfileState profile) => _ = connector.Stop(profile);
 
     /// Whether the service can be used. Also finds a connection that was up before the app started.
@@ -482,9 +492,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// Also when Windows ends the app.
     public void ClearCopied() => copied.Clear();
 
-    private void Leave()
+    private async void Leave()
     {
-        ClearCopied();
+        if (isLeaving) return;
+        isLeaving = true;
+        await copied.ClearAtTheEnd();
         desktop.Exit();
     }
 }

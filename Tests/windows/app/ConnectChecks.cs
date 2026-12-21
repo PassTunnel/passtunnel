@@ -11,13 +11,18 @@ internal static class ConnectChecks
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
         ("a connect sends the sign-in and shows what came of it", Connects),
-        ("a reply without the tunnel still shows the address", NoTunnel),
+        ("a reply without the tunnel says that nothing is known of it", NoTunnel),
         ("a code is never sent twice", NeverTwice),
         ("a code is never sent twice, also after a restart", NeverTwiceAfterRestart),
         ("a code that may have been sent counts as sent", InDoubt),
         ("a code that was not sent can be sent", NotSent),
         ("two profiles with one secret do not send its code twice", SharedSecret),
         ("a lost list of used codes makes the codes until now used", LostList),
+        ("the doubt about a lost list outlives restarts", DoubtStays),
+        ("a damage while the clock was far ahead does not stop the codes", DoubtEnds),
+        ("a clock that is set back brings no code again", ClockBack),
+        ("the list of used codes does not grow for ever", ListIsShort),
+        ("a switch that fails leaves the record of the connection", RecordStays),
         ("a code that cannot be written down is not sent", NotWrittenDown),
         ("a code that is about to end is not sent, if the user wants it so", Ending),
         ("a password without a code can be sent again at once", OnlyPassword),
@@ -77,7 +82,7 @@ internal static class ConnectChecks
         var (world, work) = Ready();
         world.Service.AnswerConnect(world.Service.Status = FakeService.Connected with { Tunnel = null, LeftOut = null });
         world.Connect(work);
-        Same(("10.8.0.6", Texts.NotReported, Texts.NotReported), (work.Address, work.Routes.Single(), work.Dns), "tunnel");
+        Same((Texts.NotReported, Texts.NotReported, Texts.NotReported), (work.Address, work.Routes.Single(), work.Dns), "tunnel");
         world.Disconnect(work);
         world.Pass(30);
         world.Service.AnswerConnect(FakeService.Connected with { Tunnel = new("10.8.0.6", ["0.0.0.0/0"], [], []) });
@@ -120,7 +125,7 @@ internal static class ConnectChecks
         {
             () => Task.FromException<Reply>(new ServiceFailure(null, mayHaveSent: true)),
             () => Task.FromException<Reply>(new IOException("the pipe is broken")),
-            () => Task.FromResult(new Reply("connect_failed", "timeout", SignInSent: true)),
+            () => Task.FromResult(new Reply("connect_failed", SignInSent: true, Reason: Reasons.Timeout)),
             () => Task.FromResult(new Reply("sign_in_refused", null, SignInSent: true)),
             // It was sent, whatever the reply says of it.
             () => Task.FromResult(new Reply("connected", "10.8.0.6/24", SignInSent: false))
@@ -143,7 +148,7 @@ internal static class ConnectChecks
     {
         foreach (var answer in new Func<Task<Reply>>[]
         {
-            () => Task.FromResult(new Reply("connect_failed", "timeout", SignInSent: false)),
+            () => Task.FromResult(new Reply("connect_failed", SignInSent: false, Reason: Reasons.Timeout)),
             () => Task.FromResult(new Reply("in_use")),
             () => Task.FromException<Reply>(new ServiceFailure(ServiceState.NotRunning, mayHaveSent: false))
         })
@@ -181,6 +186,113 @@ internal static class ConnectChecks
         Same(0, world.Service.Connects.Count(), "connects with a code that may have been sent");
         world.Pass(21);
         That(world.Find("Work").IsUp, "it goes on with the next code");
+    }
+
+    private static void DoubtStays()
+    {
+        var world = new World();
+        var slow = world.Add("Slow", secret: "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP&period=60");
+        world.Add("Fast", secret: "otpauth://totp/b?secret=GEZDGNBVGY3TQOJQ&period=15");
+        world.App.Settings.WaitForFreshCode = false;
+        world.Connect(slow);
+        world.Disconnect(slow);
+        world.Files.Contents["used-codes"] = [1];
+        world.Restart();
+        // The other one writes a new list.
+        world.Connect(world.Find("Fast"));
+        world.Pass(12);
+        That(world.Find("Fast").IsUp, "the other one waits too long");
+        world.Disconnect(world.Find("Fast"));
+        world.Restart();
+        world.Connect(world.Find("Slow"));
+        That(world.Find("Slow").Connection is Connection.WaitingForCode, "the code is sent again");
+
+        // Two starts, and the clock is set back in between.
+        (world, _) = Ready();
+        world.Files.Contents["used-codes"] = [1];
+        world.Restart();
+        world.Time.Set(Start.AddMinutes(-10));
+        world.Restart();
+        world.Pass(570);
+        world.Connect(world.Find("Work"));
+        That(world.Find("Work").Connection is Connection.WaitingForCode, "a code from before the damage is sent");
+    }
+
+    private static void DoubtEnds()
+    {
+        var (world, _) = Ready();
+        world.Files.Contents["used-codes"] = [1];
+        world.Time.Set(Start.AddYears(10));
+        world.Restart();
+        world.Time.Set(Start);
+        world.Restart();
+        world.Connect(world.Find("Work"));
+        That(world.Find("Work").IsUp, "no code can be sent for ten years");
+    }
+
+    private static void ClockBack()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        That(world.Files.Contents.ContainsKey("session.json"), "there is no record of the connection");
+        world.Disconnect(work);
+        That(!world.Files.Contents.ContainsKey("session.json"), "the record outlives the connection");
+        for (var i = 0; i < 40; i++)
+        {
+            world.Pass(30);
+            world.Connect(work);
+            world.Disconnect(work);
+        }
+        Same(41, Sent(world).Count, "codes");
+        world.Time.Set(Start);
+        world.Pass(0.25);
+        world.Connect(work);
+        That(work.Connection is Connection.WaitingForCode, "the first code is sent again");
+        Same(41, Sent(world).Distinct().Count(), "different codes");
+    }
+
+    private static void ListIsShort()
+    {
+        var files = new FakeFiles();
+        var used = new UsedCodes(files, new FakeProtector(), Start);
+        CodeMoment At(int i) => new("", "", Start.ToUnixTimeSeconds() + i * 3600L, 30);
+        for (var i = 0; i < 1000; i++) used.Add("a", At(i));
+        // Encrypted, it has nothing but the length to look at.
+        That(files.Contents["used-codes"].Length < 2000, $"{files.Contents["used-codes"].Length} bytes");
+        That(used.IsUsed("a", At(999)) && used.IsUsed("a", At(930)) && !used.IsUsed("a", At(900)), "it keeps the wrong ones");
+
+        // With days between them, the last ones stay all the same.
+        for (var i = 0; i < 100; i++) used.Add("b", At(i * 24 * 10));
+        That(used.IsUsed("b", At(99 * 24 * 10)) && used.IsUsed("b", At(70 * 24 * 10)) && !used.IsUsed("b", At(60 * 24 * 10)), "it keeps the wrong ones of a profile that is seldom used");
+    }
+
+    private static void RecordStays()
+    {
+        var (world, work) = Ready();
+        var lab = world.Add("Lab", secret: null);
+        world.Connect(work);
+        world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
+        world.Actions.Connect(lab);
+        world.Loop.Settle();
+        That(work.IsUp && lab.HasFailure, "the switch worked");
+        world.Service.Reset();
+        world.Service.Status = FakeService.Connected;
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(world.Find("Work").IsUp, "the next start does not know the connection and ends it");
+
+        // Nor may a record that could not be written leave the one before it.
+        world.Disconnect(world.Find("Work"));
+        (world, work) = Ready();
+        lab = world.Add("Lab", secret: null);
+        world.Connect(work);
+        world.Restart();
+        world.Service.Status = new("not_connected");
+        var isDelete = false;
+        world.Files.Fails = name => name == "session.json" && !(isDelete = !isDelete);
+        world.Connect(world.Find("Lab"));
+        That(!world.Files.Contents.ContainsKey("session.json"), "another profile's record is there");
     }
 
     private static void NotWrittenDown()
@@ -237,11 +349,11 @@ internal static class ConnectChecks
     {
         var (world, work) = Ready();
         world.Connect(work);
-        world.Service.Status = new("disconnected", "server_lost ping-exit");
+        world.Service.Status = new("disconnected", "ping-exit", Reason: Reasons.ServerLost);
         world.Pass(900);
         Same(1, world.Service.Connects.Count(), "connects");
         Same(FailureKind.Dropped, Failed(work).Kind, "failure");
-        That(Failed(work).Reason!.Contains("server_lost ping-exit"), "the service's words");
+        Same("the server no longer answers: ping-exit", Failed(work).Reason, "the reason");
 
         (world, work) = Ready();
         world.Connect(work);
@@ -429,7 +541,7 @@ internal static class ConnectChecks
         That(work.IsUp, "it is no longer shown");
         world.Service.AnswersStatus = null;
         world.Pass(15);
-        world.Service.Status = new("disconnected", "openvpn_exited 1");
+        world.Service.Status = new("disconnected", Reason: Reasons.OpenVpnExited);
         world.Pass(5);
         Same(FailureKind.Dropped, Failed(work).Kind, "failure");
     }
@@ -470,10 +582,16 @@ internal static class ConnectChecks
             (new("sign_in_refused", "AUTH_FAILED", true), true, FailureKind.SignInRejected, "AUTH_FAILED"),
             (new("sign_in_expired", null, true), true, FailureKind.SignInExpired, null),
             (new("sign_in_unavailable", null, true), true, FailureKind.Other, "could not check"),
-            (new("connect_failed", "timeout"), false, FailureKind.Unreachable, "60 s"),
-            (new("connect_failed", "server_lost ping-restart"), false, FailureKind.Unreachable, "ping-restart"),
-            (new("connect_failed", "openvpn_exited 1"), false, FailureKind.Unreachable, null),
-            (new("connect_failed", "openvpn_exited 0xC0000135"), false, FailureKind.Other, "0xC0000135"),
+            (new("connect_failed", Reason: Reasons.Timeout), false, FailureKind.Unreachable, "60 s"),
+            (new("connect_failed", "ping-restart", Reason: Reasons.ServerLost), true, FailureKind.Unreachable, "ping-restart"),
+            (new("connect_failed", "server_poll", Reason: Reasons.OpenVpnExited), false, FailureKind.Unreachable, "server_poll"),
+            // It had the sign-in, so a server did answer.
+            (new("connect_failed", "tls-error", Reason: Reasons.OpenVpnExited), true, FailureKind.Other, "tls-error"),
+            (new("connect_failed", "openvpn.exe ended with 0xC0000135", Reason: Reasons.OpenVpnNotStarted), false, FailureKind.Other, "0xC0000135"),
+            (new("connect_failed", Reason: Reasons.RouteLost), true, FailureKind.Other, "changed the routes"),
+            // The detail is for people and decides nothing.
+            (new("connect_failed", "timeout"), false, FailureKind.Other, "timeout"),
+            (new("config_not_allowed", "line 17: cryptoapicert: the service must not use it"), false, FailureKind.ProfileRefused, "line 17"),
             (new("config_too_large"), false, FailureKind.ProfileRefused, null),
             (new("in_use"), false, FailureKind.InUse, null),
             (new("service_stopping"), false, FailureKind.ServiceNotRunning, null),
@@ -486,8 +604,13 @@ internal static class ConnectChecks
             Same((kind, sent), (failure.Kind, failure.SignInSent), $"{reply.Code} {reply.Detail}");
             That(part == null || failure.Reason!.Contains(part), $"{reply.Code}: {failure.Reason}");
         }
-        var refused = Failures.Explain(new("config_not_allowed", "line 17: cryptoapicert: the service must not use it"), false, false);
+        var refused = Failures.Explain(new("config_not_allowed", "for people", Line: new(17, "cryptoapicert", "the service must not use it")), false, false);
         Same((17, "cryptoapicert", "the service must not use it"), (refused.Line!.Number, refused.Line.Text, refused.Reason), "the line of a refused profile");
+        foreach (var reason in typeof(Reasons).GetFields().Select(field => (string)field.GetValue(null)!).Where(reason => reason != Reasons.Timeout))
+        {
+            var said = Failures.Explain(new("disconnected", Reason: reason), true, wasUp: true).Reason!;
+            That(said.Contains(' ') && !said.Contains('_'), $"{reason} has no words: {said}");
+        }
         foreach (var code in new[] { "disconnected", "connect_failed", "in_use", "internal_error" })
             Same(FailureKind.Dropped, Failures.Explain(new(code), true, wasUp: true).Kind, $"{code} of a connection that was up");
     }
@@ -501,8 +624,9 @@ internal static class ConnectChecks
             foreach (var detail in details)
             {
                 var (world, work) = Ready(secret: null);
-                world.Service.AnswerConnect(new(code, detail, random.Next(2) == 0, random.Next(2) == 0 ? null : [""], null));
-                world.Service.Status = new(code, detail);
+                world.Service.AnswerConnect(new(code, detail, random.Next(2) == 0, random.Next(2) == 0 ? null : [""], null, detail,
+                    random.Next(2) == 0 ? null : new(random.Next(-1, 9), detail ?? "", detail ?? "")));
+                world.Service.Status = new(code, detail, Reason: detail);
                 world.Connect(work);
                 world.Pass(5);
                 world.Actions.CopyDetails(work);

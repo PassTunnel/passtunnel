@@ -9,13 +9,16 @@ namespace PassTunnel.App.Live;
 /// A profile as it is on disk. What is secret is only here in its encrypted form.
 /// <param name="Data">`profile.json` as the Mac app has it.</param>
 /// <param name="Config">Encrypted: it has the private key.</param>
+/// <param name="LeftOut">Its lines that the service leaves out, to show them without decrypting it.</param>
 public sealed record StoredProfile(
-    string Id, JsonObject Data, string Server, string Transport, byte[] Config, byte[]? Password, byte[]? CodeSecret)
+    string Id, JsonObject Data, string Server, string Transport, byte[] Config, byte[]? Password, byte[]? CodeSecret,
+    IReadOnlyList<ProfileLine> LeftOut)
 {
     public string Name => (string)Data["name"]!;
     public string UserName => (string?)Data["username"] ?? "";
     public string FileName => (string?)Data["config_source_name"] ?? "";
     public int Order => (int?)Data["order"] ?? 0;
+    public bool HasCodes => (string?)Data["otp_mode"] == "totp";
     public bool SignsIn => (string?)Data["password_mode"] != "none";
     public string Delivery => (string?)Data["otp_delivery"] ?? "combined";
     public bool SendsCodeSeparately => Delivery == "separate";
@@ -75,7 +78,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     /// What reading a file with any content can throw.
     internal static bool IsDamage(Exception e) =>
         e is InvalidDataException or JsonException or InvalidOperationException or FormatException or IOException or UnauthorizedAccessException
-            or KeyNotFoundException or NullReferenceException or ArgumentException or CryptographicException or RefusedInput or CoreInterface.CoreException;
+            or KeyNotFoundException or NullReferenceException or ArgumentException or CryptographicException or OverflowException or RefusedInput or CoreInterface.CoreException;
 
     private StoredProfile Read(string id, byte[] content)
     {
@@ -88,17 +91,23 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             throw new InvalidDataException("another profile");
         var profile = new StoredProfile(
             id, data, (string)file["server"]!, (string)file["transport"]!, Bytes("config") ?? throw new InvalidDataException("no configuration"),
-            Bytes("password"), Bytes("code_secret"));
-        // Its period divides the time.
-        return profile.Codes is { Period: > 0, Digits: > 0 } ? profile : throw new InvalidDataException("no such codes");
+            Bytes("password"), Bytes("code_secret"),
+            [.. (file["left_out"]?.AsArray() ?? []).Select(line => new ProfileLine((int)line!["line"]!, (string)line["text"]!))]);
+        // Everything is read from `Data` once here, where what is wrong with it is this file's damage, and not later in the middle of something.
+        _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Delivery, profile.Template);
+        library.Codes("00"u8.ToArray(), profile.Codes, DateTimeOffset.UnixEpoch);
+        // Without this it would send the password alone, to a server that wants a code with it.
+        if (profile.HasCodes && profile.CodeSecret == null) throw new InvalidDataException("no code secret");
+        return profile;
     }
 
     public StoredProfile Add(ProfileChange change)
     {
         var id = library.NewId(change.Name, IsTaken);
-        var order = profiles.Count == 0 ? 0 : profiles.Values.Max(profile => profile.Order) + 1;
+        var last = profiles.Values.Select(profile => profile.Order).DefaultIfEmpty(-1).Max();
+        var order = last == int.MaxValue ? last : last + 1;
         var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = "openvpn", ["order"] = order };
-        return Save(new StoredProfile(id, data, "", "", [], null, null), change);
+        return Save(new StoredProfile(id, data, "", "", [], null, null, []), change);
     }
 
     public StoredProfile Change(string id, ProfileChange change) => Save(profiles[id], change);
@@ -119,7 +128,11 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         {
             data["config_source_name"] = change.FileName;
             fields.AddRange([("password_mode", report.PasswordMode), ("otp_delivery", report.OtpDelivery)]);
-            profile = profile with { Server = report.Server, Transport = report.Transport, Config = protector.Protect(stored, ConfigPurpose) };
+            profile = profile with
+            {
+                Server = report.Server, Transport = report.Transport, Config = protector.Protect(stored, ConfigPurpose),
+                LeftOut = [.. report.LeftOut.Select(line => new ProfileLine(line.Line, line.Text))]
+            };
         }
         if (change.Password is { Length: > 0 } password)
         {
@@ -133,13 +146,13 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
         }
         else if (change.RemovesCode) profile = profile with { CodeSecret = null };
-        fields.Add(("otp_mode", profile.CodeSecret == null ? "none" : "totp"));
-
         profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
         if (!profile.SignsIn) profile = profile with { Password = null, CodeSecret = null };
+        profile = profile with { Data = library.SaveProfile(profile.Data, ("otp_mode", profile.CodeSecret == null ? "none" : "totp")) };
         var file = new JsonObject
         {
             ["version"] = Version, ["profile"] = profile.Data.DeepClone(), ["server"] = profile.Server, ["transport"] = profile.Transport,
+            ["left_out"] = new JsonArray([.. profile.LeftOut.Select(line => new JsonObject { ["line"] = line.Number, ["text"] = line.Text })]),
             ["config"] = Convert.ToBase64String(profile.Config),
             ["password"] = profile.Password is { } p ? Convert.ToBase64String(p) : null,
             ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null
@@ -166,9 +179,13 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         catch (CryptographicException) { return false; }
     }
 
+    /// Names of devices: up to Windows 10, `aux.json` is one too.
+    private static bool IsDevice(string id) =>
+        id is "con" or "prn" or "aux" or "nul" || id.Length == 4 && id[..3] is "com" or "lpt" && char.IsAsciiDigit(id[^1]);
+
     /// Also by a file that could not be read. Windows does not tell `Acme.json` from `acme.json`.
     private bool IsTaken(string id) =>
-        profiles.ContainsKey(id) || files.List(Folder).Contains(FileOf(id), StringComparer.OrdinalIgnoreCase);
+        IsDevice(id) || profiles.ContainsKey(id) || files.List(Folder).Contains(FileOf(id), StringComparer.OrdinalIgnoreCase);
 
     private static string FileOf(string id) => $"{Folder}/{id}{Extension}";
 }

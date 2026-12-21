@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using PassTunnel.App.State;
 using PassTunnel.ServiceClient;
@@ -44,6 +43,9 @@ public sealed class Connector(
         public long? CodeEnd { get; set; }
         public DateTimeOffset SentAt { get; set; }
         public int? SecondsLeft { get; set; }
+
+        /// Whether the record on disk is this one's.
+        public bool HasRecord { get; set; }
 
         /// Whether the server has the sign-in, or may have it.
         public bool IsSent { get; set; }
@@ -103,7 +105,7 @@ public sealed class Connector(
     public void Adopt(ProfileState profile, SessionRecord record)
     {
         if (IsBusy) return;
-        var attempt = new Attempt(profile) { SentAt = record.SentAt.ToLocalTime(), IsSent = true };
+        var attempt = new Attempt(profile) { SentAt = record.SentAt.ToLocalTime(), IsSent = true, HasRecord = true };
         attempts.Add(attempt);
         profile.Connection = new Connection.Connecting();
         profile.Log(time.GetLocalNow(), Texts.ActivityFound);
@@ -146,8 +148,8 @@ public sealed class Connector(
         if (attempt.IsUnwanted) failure = null;
 
         attempts.Remove(attempt);
-        try { SessionRecord.Delete(files); }
-        catch (Exception) { /* It is over all the same. The next start asks the service before it believes the record. */ }
+        // Not that of another connection, which may still be up: after a switch that did not work, for example.
+        if (attempt.HasRecord) Forget();
         var profile = attempt.Profile;
         profile.NotSet = [];
         profile.Connection = failure == null ? new Connection.None() : new Connection.Failed(failure);
@@ -225,7 +227,7 @@ public sealed class Connector(
             attempt.SecondsLeft = code == null ? null : (int)Math.Ceiling(code.Code.SecondsLeft(attempt.SentAt));
             // In doubt it was sent: whatever goes wrong from here on, only the service's word changes that.
             attempt.IsSent = stored.SignsIn;
-            Remember(profile, attempt.SentAt, attempt.SentAt);
+            Remember(attempt, attempt.SentAt);
             profile.Connection = new Connection.Connecting();
             if (stored.SignsIn) profile.Log(attempt.SentAt, Sending(stored, code?.Code.Current, attempt.SecondsLeft));
 
@@ -251,7 +253,7 @@ public sealed class Connector(
     private sealed record Fresh(string Secret, CodeMoment Code);
 
     /// Null for a profile without codes. A code that may have been sent is never given again, and one that is about to run out only if the
-    /// user wants it so.
+    /// user wants it so. (A profile that should have codes and has no secret is damaged, see `ProfileStore.Read`.)
     private async Task<Fresh?> FreshCode(Attempt attempt, StoredProfile stored)
     {
         for (var hasSaid = false; ; hasSaid = true)
@@ -346,8 +348,8 @@ public sealed class Connector(
     {
         var tunnel = reply.Tunnel;
         attempt.Up = new Connection.Up(
-            since, attempt.SentAt, tunnel?.Address ?? AddressIn(reply.Detail), tunnel?.Routes, tunnel?.DnsServers, tunnel?.DnsDomains ?? []);
-        Remember(attempt.Profile, since, attempt.SentAt);
+            since, attempt.SentAt, tunnel?.Address ?? Texts.NotReported, tunnel?.Routes, tunnel?.DnsServers, tunnel?.DnsDomains ?? []);
+        Remember(attempt, since);
         attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnected, attempt.Up.Address), Tone.Good);
         // Somebody may already want the end.
         if (attempt.IsStopped) return;
@@ -356,14 +358,18 @@ public sealed class Connector(
         events.CameUp(attempt.Profile);
     }
 
-    /// The service does not send `Tunnel` yet. What it says for people starts with the address: "10.8.0.6/24, usable 8 ms after …".
-    private static string AddressIn(string? detail) =>
-        IPAddress.TryParse(detail?.Split(',')[0].Split('/')[0], out var address) ? address.ToString() : Texts.NotReported;
-
-    private void Remember(ProfileState profile, DateTimeOffset since, DateTimeOffset sentAt)
+    private void Remember(Attempt attempt, DateTimeOffset since)
     {
-        try { new SessionRecord(profile.Id, since, sentAt).Save(files); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Only an app that starts again misses it. */ }
+        attempt.HasRecord = true;
+        try { new SessionRecord(attempt.Profile.Id, since, attempt.SentAt).Save(files); }
+        // Only an app that starts again misses it. It must not take this connection for an earlier one.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Forget(); }
+    }
+
+    private void Forget()
+    {
+        try { SessionRecord.Delete(files); }
+        catch (Exception) { /* The next start asks the service before it believes the record. */ }
     }
 
     /// A service that does not answer at all must not hold up the app for ever.

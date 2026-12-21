@@ -84,6 +84,7 @@ internal static class Scenes
             FileName = "work.ovpn", Folder = "Downloads", Server = "vpn.example.com:1194", Transport = "UDP",
             Certificates = "CA, client certificate, key, inside the file", SignsIn = false, Name = "Work"
         }))),
+        new("08-review-outside", () => App(app => Fill(ExampleData.Review(app, outside: OutsideFile), app))),
         new("08-review-typed-secret", () => App(app =>
         {
             var review = ExampleData.Review(app);
@@ -98,6 +99,13 @@ internal static class Scenes
         new("08-review-narrow", () => App(app => app.ShowReview(ExampleData.Review(app))), Narrow),
         new("08-review-narrow-end", () => App(app => Fill(ExampleData.Review(app), app)), Narrow, After: ScrollToEnd),
         new("09-edit", () => Profile(p => p.Edit.Execute(null)), Title: "Edit"),
+        new("09-edit-outside", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            var edit = (EditState)p.App.Dialog!;
+            (edit.File, edit.FileNote) = ("new.ovpn", Texts.SkippedOne);
+            edit.Replace(new MemoryStream(), new OutsideFiles([OutsideFile]));
+        })),
         new("09-edit-narrow", () => Profile(p => { Connect(p); p.Edit.Execute(null); }), Narrow),
         new("09-edit-new-secret", () => Profile(p =>
         {
@@ -143,8 +151,8 @@ internal static class Scenes
             Texts.ActivityRefused)),
         new("12-error-no-access", () => Fail(new(FailureKind.NoAccess), Texts.ActivityAccess)),
         new("12-error-dropped", () => Fail(
-            new(FailureKind.Dropped, true, "the server no longer answers (server_lost ping-exit)"),
-            string.Format(Texts.ActivityDropped, "the server no longer answers (server_lost ping-exit)"))),
+            new(FailureKind.Dropped, true, "the server no longer answers: ping-exit"),
+            string.Format(Texts.ActivityDropped, "the server no longer answers: ping-exit"))),
         new("12-error-unreadable", () => Profile(p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
         new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
             Texts.ActivityFailed)),
@@ -236,6 +244,8 @@ internal static class Scenes
         Connect(profile);
         return Window(app);
     }
+
+    private const string OutsideFile = @"C:\Users\alice\Documents\Acme\certificates\alice.key";
 
     private static void Fill(ReviewState review, AppState app)
     {

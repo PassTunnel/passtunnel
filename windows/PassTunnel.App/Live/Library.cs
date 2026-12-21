@@ -31,9 +31,14 @@ public sealed record CodeMoment(string Current, string Next, long End, int Perio
     public CodeState ToState(DateTimeOffset now) => new(Current, Next, SecondsLeft(now), Period);
 }
 
-/// An .ovpn file as the library read it. `Stored` holds the private key.
+/// <summary>An .ovpn file as the library read it. <c>Stored</c> holds the private key.</summary>
+/// <param name="Skipped">Lines the import leaves out on every system.</param>
+/// <param name="LeftOut">Lines that stay in the profile and that the service leaves out on Windows.</param>
+/// <param name="Outside">Files it has taken in that are not in its folder: their directive, and as the text the full path.</param>
+/// <param name="Blocking">Lines that refuse the file, on every system or only on Windows.</param>
 public sealed record ImportReport(
-    byte[]? Stored, IReadOnlyList<ReportLine> Skipped, IReadOnlyList<ReportLine> Blocking, IReadOnlyList<ReportServer> Servers,
+    byte[]? Stored, IReadOnlyList<ReportLine> Skipped, IReadOnlyList<ReportLine> LeftOut, IReadOnlyList<ReportLine> Outside, IReadOnlyList<ReportLine> Blocking,
+    IReadOnlyList<ReportServer> Servers,
     IReadOnlyList<ReportCertificate> Certificates, string PasswordMode, string OtpMode, string OtpDelivery,
     string? Username, string? Password, IReadOnlyList<string> Needs) : IDisposable
 {
@@ -44,7 +49,8 @@ public sealed record ImportReport(
     public void Dispose() => SecretBytes.Wipe(Stored);
 }
 
-public sealed record ReportLine(int Line, string Directive, string Text, string Reason);
+public sealed record ReportLine(int Line, string Directive, string Text, string Reason = "");
+public sealed record WindowsLines(ReportLine[] LeftOut, ReportLine[] Refused, ReportLine[] Outside);
 public sealed record ReportServer(string Host, string Port, bool Tcp);
 public sealed record ReportCertificate(string Name, string? File);
 
@@ -129,6 +135,7 @@ public sealed class Library(PassTunnelCore core)
                 {
                     case "stored": if (reader.TokenType == JsonTokenType.String) stored = Pinned.ReadString(ref reader); break;
                     case "skipped" or "blocking": others[name] = JsonSerializer.Deserialize<ReportLine[]>(ref reader, Json); break;
+                    case "windows": others[name] = JsonSerializer.Deserialize<WindowsLines>(ref reader, Json); break;
                     case "servers": others[name] = JsonSerializer.Deserialize<ReportServer[]>(ref reader, Json); break;
                     case "certificates": others[name] = JsonSerializer.Deserialize<ReportCertificate[]>(ref reader, Json); break;
                     case "needs": others[name] = JsonSerializer.Deserialize<string[]>(ref reader, Json); break;
@@ -136,8 +143,9 @@ public sealed class Library(PassTunnelCore core)
                 }
             });
             T Get<T>(string name) => (T)(others.GetValueOrDefault(name) ?? throw new InvalidDataException($"no {name} in the reply"));
+            var windows = Get<WindowsLines>("windows");
             return new ImportReport(
-                stored, Get<ReportLine[]>("skipped"), Get<ReportLine[]>("blocking"), Get<ReportServer[]>("servers"),
+                stored, Get<ReportLine[]>("skipped"), windows.LeftOut, windows.Outside, [.. Get<ReportLine[]>("blocking"), .. windows.Refused], Get<ReportServer[]>("servers"),
                 Get<ReportCertificate[]>("certificates"), Get<string>("password_mode"), Get<string>("otp_mode"), Get<string>("otp_delivery"),
                 others.GetValueOrDefault("username") as string, others.GetValueOrDefault("password") as string, Get<string[]>("needs"));
         });

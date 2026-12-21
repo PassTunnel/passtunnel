@@ -23,6 +23,7 @@
     <ProjectReference Include="../PassTunnel.ServiceClient/PassTunnel.ServiceClient.csproj" />
     <Compile Include="../../Tests/windows/core-interface/PassTunnelCore.cs" Link="Live/PassTunnelCore.cs" />
     <InternalsVisibleTo Include="PassTunnel.App.Checks" />
+    <InternalsVisibleTo Include="PassTunnel.App.Start" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />
