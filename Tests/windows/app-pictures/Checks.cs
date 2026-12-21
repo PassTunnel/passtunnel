@@ -14,6 +14,21 @@ internal static class Checks
     private static readonly string[] Surfaces = ["Mica", "Page", "Card", "Inset"];
     private static readonly string[] Texts = ["Text", "Text2", "Text3", "Good", "Waiting", "Bad"];
 
+    /// Says which fonts the pictures are drawn with. On Windows they must be the app's own and not a replacement.
+    public static bool Fonts()
+    {
+        var isFine = true;
+        foreach (var (key, names) in new[] { ("TextFont", "Segoe UI"), ("DisplayFont", "Segoe UI"), ("MonoFont", "Cascadia Mono|Consolas") })
+        {
+            var family = (FontFamily)Application.Current!.FindResource(key)!;
+            var name = FontManager.Current.TryGetGlyphTypeface(new Typeface(family), out var font) ? font.FamilyName : "none";
+            var isRight = !OperatingSystem.IsWindows() || names.Split('|').Any(name.StartsWith);
+            Console.WriteLine($"{key}: {name}" + (isRight ? "" : $"  WRONG, not {names}"));
+            isFine &= isRight;
+        }
+        return isFine;
+    }
+
     /// The ratios of WCAG 2.2: 4.5 for text, 3 for signs and the edges of fields.
     public static bool Contrast()
     {

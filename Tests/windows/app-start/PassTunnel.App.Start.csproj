@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Starts windows/PassTunnel.App on Windows, takes a picture of its window and checks that it logs no error. Not shipped. -->
+  <Import Project="../../../windows/Directory.Build.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../windows/PassTunnel.App/PassTunnel.App.csproj" />
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+    <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="4.14.0" PrivateAssets="all"
+      Condition="$([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '9.0.300'))" />
+  </ItemGroup>
+</Project>

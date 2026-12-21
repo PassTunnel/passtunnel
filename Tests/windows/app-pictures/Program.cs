@@ -18,13 +18,17 @@ AppBuilder.Configure<PassTunnel.App.App>()
     .SetupWithoutStarting();
 
 // The fonts of Windows are not on other systems. Inter is a little wider than Segoe UI: what fits here fits there.
-var resources = Application.Current!.Resources;
-resources["TextFont"] = resources["DisplayFont"] = new FontFamily("fonts:Inter#Inter");
-resources["MonoFont"] = new FontFamily("Menlo, DejaVu Sans Mono, Consolas");
+if (!OperatingSystem.IsWindows())
+{
+    var resources = Application.Current!.Resources;
+    resources["TextFont"] = resources["DisplayFont"] = new FontFamily("fonts:Inter#Inter");
+    resources["MonoFont"] = new FontFamily("Menlo, DejaVu Sans Mono, Consolas");
+}
 
 Directory.CreateDirectory(args[0]);
 var word = args.ElementAtOrDefault(1) ?? "";
-var isFine = Checks.Contrast();
+var isFine = Checks.Fonts();
+isFine &= Checks.Contrast();
 foreach (var picture in Scenes.All.Where(picture => picture.Name.Contains(word)))
     isFine &= Pictures.Draw(picture, args[0]);
 if (word == "") Pictures.DrawOverviews(args[0]);
