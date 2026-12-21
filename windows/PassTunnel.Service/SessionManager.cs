@@ -61,32 +61,60 @@ internal sealed class SessionManager(StateDirectory state, PassTunnelCore core)
             if (Obstacle(user) is { } obstacle) return obstacle;
         if (!checks.TryTake(user)) return new Reply("busy");
         CheckedConfig config;
-        try { config = ConfigPolicy.Check(core, request.Config ?? []); }
+        Credentials? credentials;
+        try { (config, credentials) = Prepare(request, () => ConfigPolicy.Check(core, request.Config ?? [])); }
         finally { checks.Return(user); }
 
-        var credentials = Credentials.From(request);
-        Session session;
-        lock (gate)
+        Session? session = null;
+        try
         {
-            if (Obstacle(user) is { } obstacle)
+            lock (gate)
             {
-                credentials?.Dispose();
-                return obstacle;
-            }
-            session = current = new Session(user, config, credentials, state);
-            session.Start(end =>
-            {
-                Log.Write($"session ended: {end}");
-                lock (gate)
+                if (Obstacle(user) is { } obstacle) return obstacle;
+                var started = new Session(user, config, credentials, state);
+                started.Start(end =>
                 {
-                    current = null;
-                    lastOwner = user;
-                    lastEnd = end;
-                }
-            });
+                    Log.Write($"session ended: {end}");
+                    lock (gate)
+                    {
+                        current = null;
+                        lastOwner = user;
+                        lastEnd = end;
+                    }
+                });
+                session = current = started;
+            }
+        }
+        finally
+        {
+            // From its start on, the session wipes them.
+            if (session == null)
+            {
+                config.Wipe();
+                credentials?.Dispose();
+            }
         }
         Log.Write($"session started for {user}");
         return await session.Connected;
+    }
+
+    /// Takes what a session needs out of the request and wipes the request, which would otherwise live until the session is
+    /// connected.
+    internal static (CheckedConfig, Credentials?) Prepare(Request request, Func<CheckedConfig> check)
+    {
+        CheckedConfig? config = null;
+        try
+        {
+            config = check();
+            var prepared = (config, Credentials.From(request));
+            config = null;
+            return prepared;
+        }
+        finally
+        {
+            config?.Wipe();
+            request.Wipe();
+        }
     }
 
     private Reply? Obstacle(string user) =>

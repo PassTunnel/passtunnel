@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Security.Cryptography;
 using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
@@ -9,12 +8,13 @@ namespace PassTunnel.Service;
 /// that a dead process is cleaned up without anybody asking.
 internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state)
 {
-    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan RouteLossTimeout = TimeSpan.FromSeconds(3);
 
     private readonly ManualResetEvent stopRequested = new(false);
     private readonly TaskCompletionSource<Reply> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private OpenVpnControl? control;
 
     public string Owner => owner;
     public Reply Status => connected.Task.IsCompleted ? connected.Task.Result : new Reply("connecting");
@@ -27,23 +27,37 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
     public void Start(Action<Reply> onEnd) => new Thread(() =>
     {
-        Reply end;
-        try { end = Run(); }
-        catch (RefusedException e) { end = e.Reply; }
-        catch (Exception e)
-        {
-            Log.Write(e.ToString());
-            end = new Reply("internal_error", e.GetType().Name);
-        }
-        finally
-        {
-            credentials?.Dispose();
-            CryptographicOperations.ZeroMemory(config.Text);
-        }
+        var end = Conclude(Run, state.RemoveLeftovers, () => control?.MayHaveSentSignIn ?? false);
+        credentials?.Dispose();
+        config.Wipe();
         onEnd(end);
         connected.TrySetResult(end);
         ended.SetResult(end);
     }) { IsBackground = true }.Start();
+
+    /// However a session ends, its reply has the first reason, and says whether the sign-in was sent.
+    internal static Reply Conclude(Func<Reply> run, Action cleanUp, Func<bool> maySignInBeSent)
+    {
+        var end = Try(run);
+        var cleaned = Try(() => { cleanUp(); return end; });
+        if (cleaned != end)
+        {
+            Log.Write($"cleanup: {cleaned}");
+            if (end.Code != cleaned.Code) end = end with { Detail = $"{end.Detail}; {cleaned.Code} {cleaned.Detail}".TrimStart(' ', ';') };
+        }
+        return end with { SignInSent = maySignInBeSent() };
+
+        static Reply Try(Func<Reply> action)
+        {
+            try { return action(); }
+            catch (RefusedException e) { return e.Reply; }
+            catch (Exception e)
+            {
+                Log.Write(e.ToString());
+                return new Reply("internal_error", e.GetType().Name);
+            }
+        }
+    }
 
     private Reply Run()
     {
@@ -68,14 +82,11 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             try { end = Follow(process, adapter, listener, output, log); }
             catch (RefusedException e) { end = e.Reply; }
             writing.Wait(TimeSpan.FromSeconds(1));
-            if (end.Code == "connect_failed" && log.SignInRefused) end = new Reply("sign_in_refused");
-            return end with { SignInSent = credentials != null && (log.ReachedSignIn || end.Code == "sign_in_refused") };
+            if (log.Refusal != null && control != null && end.Detail?.StartsWith("openvpn_exited") == true)
+                end = control.Refusal(log.Refusal);
+            return end;
         }
-        finally
-        {
-            log.Close();
-            state.RemoveLeftovers();
-        }
+        finally { log.Close(); }
     }
 
     private void WriteConfig(Stream input)
@@ -85,7 +96,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             using (input) input.Write(config.Text);
         }
         catch (IOException) { /* The process has ended, and that is noticed elsewhere. */ }
-        finally { CryptographicOperations.ZeroMemory(config.Text); }
+        finally { config.Wipe(); }
     }
 
     private Reply Follow(
@@ -93,14 +104,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     {
         // The process is alive or its handle is held, so its id belongs to no other.
         var port = listener.Port;
-        bool IsOurs(IPEndPoint peer)
-        {
-            var id = IpHelper.ProcessConnectedTo(port, peer);
-            if (id != process.Id) Log.Write($"process {id} is not openvpn.exe and may not control it");
-            return id == process.Id;
-        }
-
-        using var stream = listener.Accept(IsOurs, stopRequested, process.Exited);
+        using var stream = listener.Accept(peer => IpHelper.ProcessConnectedTo(port, peer) == process.Id, stopRequested, process.Exited);
         if (stream == null)
         {
             if (stopRequested.WaitOne(0)) return new Reply("disconnected", "requested");
@@ -109,9 +113,9 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             return new Reply("connect_failed", $"openvpn_exited 0x{process.ExitCode:X8} at its start");
         }
 
-        var control = new OpenVpnControl(stream, credentials);
+        var control = this.control = new OpenVpnControl(stream, credentials);
         var lines = new LineQueue();
-        var reader = new LineReader(stream, lines.Add);
+        var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); });
         try
         {
             return Watch(process, adapter, control, lines, () => { reader.Finish(); output.Finish(); });
@@ -121,7 +125,12 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             control.RequestExit();
             if (!process.Exited.WaitOne(TimeSpan.FromSeconds(10)))
                 Log.Write("openvpn.exe did not stop in time and is terminated");
-            else output.Finish();
+            else
+            {
+                // Its last lines can still say that the sign-in was sent.
+                reader.Finish();
+                output.Finish();
+            }
         }
     }
 
@@ -161,6 +170,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 return new Reply(
                     isConnected ? "disconnected" : "connect_failed", $"openvpn_exited {control.ExitReason}".TrimEnd());
             }
+            if (control.LostReason != null)
+                return new Reply(isConnected ? "disconnected" : "connect_failed", $"server_lost {control.LostReason}");
 
             var goesThroughTunnel = address != null && IpHelper.IsUsable(adapter.Luid, address);
             if (goesThroughTunnel) usable ??= clock.Elapsed;

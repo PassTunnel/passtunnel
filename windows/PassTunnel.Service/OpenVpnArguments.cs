@@ -38,9 +38,11 @@ internal static class OpenVpnArguments
         Add("--ifconfig-noexec", "--route-noexec", "--script-security", "0");
         Add("--management", "127.0.0.1", managementPort.ToString());
         Add("--management-client", "--management-hold", "--management-query-passwords", "--management-up-down");
-        // One try per connect: a lost server or a refused sign-in ends the process, and nothing is sent again.
-        Add("--auth-nocache", "--auth-retry", "none", "--remap-usr1", "SIGTERM", "--connect-retry-max", "3");
-        Add("--verb", Math.Clamp(config.Verb, 0, 4).ToString());
+        // Forgets the sign-in once it is sent, and tries each server of the profile once. Between two servers OpenVPN waits
+        // for the service (`OpenVpnControl.Hold`).
+        Add("--auth-nocache", "--auth-retry", "none", "--connect-retry-max", "1");
+        // From 4 on, the log has the server's session token.
+        Add("--verb", Math.Clamp(config.Verb, 0, 3).ToString());
         Add(["--tls-version-min", .. config.TlsVersionMin]);
         // Without a file name, OpenVPN asks on the management interface.
         if (signsIn) Add("--auth-user-pass");

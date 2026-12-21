@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using PassTunnel.CoreInterface;
 using PassTunnel.ServiceClient;
 
@@ -37,13 +38,26 @@ internal static class SignInChecks
             Expect("a new code wanted later", Connect(Password + Code, "reneg-sec 5", seconds: 9), "sign_in_expired", attempts: 1);
             Expect("a password wanted later", Connect(Password, "reneg-sec 5", oneTime: false, seconds: 9), "connected", attempts: 2);
             Expect("a code, and later the server's token",
-                Connect(Password + Code, "reneg-sec 5\nauth-gen-token 3600 120", seconds: 9), "connected", attempts: 1);
+                Connect(Password + Code, "reneg-sec 5\nauth-gen-token 3600 120", profileOptions: "verb 4", seconds: 9), "connected", attempts: 1);
+            Expect("a token that is no longer valid", Connect(Password + Code, "reneg-sec 5\nauth-gen-token 3 120", seconds: 12), "sign_in_expired", attempts: 1);
             Expect("a server that is not there", Connect(Password + Code, server: false), "openvpn_exited", attempts: 0);
+            Expect("a server that is not there, and nobody waits", Connect(Password + Code, server: false, stop: Stop.AfterASecond), "stopped", attempts: 0);
+            Expect("a profile that logs nothing", Connect(Password + Code, profileOptions: "verb 0"), "connected", attempts: 1);
+            Expect("a server that takes its time, and nobody waits", Connect(Password + Code, behavior: "slow", stop: Stop.OnceSignedIn), "stopped", attempts: 1);
+            Expect("a server that cannot check the code now", Connect(Password + Code, behavior: "busy"), "sign_in_unavailable", attempts: 1);
+            // Several servers in one profile
+            Expect("the first server is not there", Connect(Password + Code, servers: 2, behavior: "none"), "connected", attempts: 1);
+            Expect("the first server takes the code and is gone", Connect(Password + Code, servers: 2, behavior: "dies"), "server_lost", attempts: 1);
+            Expect("the first server takes the password and is gone",
+                Connect(Password, oneTime: false, servers: 2, behavior: "dies"), "connected", attempts: 2);
         }
         finally { Directory.Delete(folder, recursive: true); }
         Console.WriteLine(failures == 0 ? "every sign-in check passed" : $"{failures} sign-in checks failed");
         return failures == 0 ? 0 : 1;
     }
+
+    /// When the user gives up.
+    private enum Stop { Never, AfterASecond, OnceSignedIn }
 
     private sealed record Result(string Code, bool Sent, string[] Attempts, string Secret, int? Mtu, string Traces);
 
@@ -55,19 +69,25 @@ internal static class SignInChecks
         if (result.Attempts.Any(attempt => attempt != $"alice\t{result.Secret}")) problems.Add($"the server got {string.Join(", ", result.Attempts.Select(attempt => $"{attempt.Length} characters"))}");
         if (code == "connected" && result.Mtu != mtu) problems.Add($"MTU {result.Mtu}");
         if (result.Sent != attempts > 0) problems.Add($"SignInSent is {result.Sent}");
-        if (new[] { result.Secret, Base64(result.Secret), "alice" }.Any(result.Traces.Contains)) problems.Add("the log or command line has a secret");
+        if (new[] { result.Secret, Base64(result.Secret), "alice" }.Any(result.Traces.Contains)
+            || Regex.IsMatch(result.Traces, @"SESS_ID_\w")) problems.Add("the log or command line has a secret");
         if (problems.Count > 0) failures++;
         Console.WriteLine($"{(problems.Count == 0 ? "ok" : "FAILED")} {name}: {(problems.Count == 0 ? result.Code : string.Join("; ", problems))}");
         if (problems.Count > 0) Console.WriteLine($"{result.Traces}\nserver:\n{serverLog}");
     }
 
     private static Result Connect(
-        string secret, string serverOptions = "", bool accept = true, bool oneTime = true, int seconds = 0, bool server = true)
+        string secret, string serverOptions = "", bool accept = true, bool oneTime = true, int seconds = 0, bool server = true,
+        string profileOptions = "", string behavior = "", int servers = 1, Stop stop = Stop.Never)
     {
+        // `behavior` is what the first server does with a sign-in (verify.sh). "none": it is not there.
+        File.WriteAllText($"{folder}/behavior", behavior);
         File.WriteAllText($"{folder}/attempts", "");
         File.WriteAllText($"{folder}/accepted", accept ? secret : "something else");
         var port = FreePort();
-        using var serverProcess = server ? StartServer(port, serverOptions) : null;
+        var secondPort = FreePort();
+        using var second = servers == 2 ? StartServer(secondPort, serverOptions) : null;
+        using var serverProcess = server && behavior != "none" ? StartServer(port, $"{serverOptions}\nsetenv first 1") : null;
         try
         {
             var profile = $"""
@@ -75,10 +95,14 @@ internal static class SignInChecks
                 dev null
                 proto udp4
                 remote 127.0.0.1 {port}
+                {(second == null ? "" : $"remote 127.0.0.1 {secondPort}")}
                 nobind
                 remote-cert-tls server
                 server-poll-timeout 3
                 reneg-sec 0
+                # How long a server may take, and from when on OpenVPN 2.7.10 lets it ask again.
+                hand-window 4
+                {profileOptions}
                 auth-user-pass
                 setenv opt block-outside-dns
                 <ca>
@@ -95,30 +119,34 @@ internal static class SignInChecks
             var log = new OpenVpnLog(logPath);
             var output = new LineReader(client.StandardOutput.BaseStream, log.Write);
             using (var input = client.StandardInput.BaseStream) input.Write(config.Text);
-            var (code, mtu) = Follow(listener, credentials, client, seconds);
+            var (code, mtu, control) = Follow(listener, credentials, client, seconds, stop);
             client.WaitForExit(5000);
             if (!client.HasExited) client.Kill();
             output.Finish();
             log.Close();
-            return new Result(code, log.ReachedSignIn, File.ReadAllLines($"{folder}/attempts"), secret, mtu,
+            return new Result(code, control?.MayHaveSentSignIn ?? false, File.ReadAllLines($"{folder}/attempts"), secret, mtu,
                 File.ReadAllText(logPath) + string.Join(' ', arguments));
         }
         finally
         {
-            serverProcess?.Kill();
-            serverProcess?.WaitForExit();
+            foreach (var process in new[] { serverProcess, second })
+            {
+                process?.Kill();
+                process?.WaitForExit();
+            }
         }
     }
 
     /// The part of `Session` that needs no Windows. After the connection it goes on for `seconds`.
-    private static (string Code, int? Mtu) Follow(ManagementListener listener, Credentials? credentials, Process client, int seconds)
+    private static (string Code, int? Mtu, OpenVpnControl? Control) Follow(
+        ManagementListener listener, Credentials? credentials, Process client, int seconds, Stop stop)
     {
         using var never = new ManualResetEvent(false);
         using var stream = listener.Accept(_ => true, never);
-        if (stream == null) return ("no management connection", null);
+        if (stream == null) return ("no management connection", null, null);
         var control = new OpenVpnControl(stream, credentials);
         var lines = new LineQueue();
-        var reader = new LineReader(stream, lines.Add);
+        var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); });
         var clock = Stopwatch.StartNew();
         TimeSpan? connected = null;
         try
@@ -129,17 +157,21 @@ internal static class SignInChecks
                 var hasExited = client.HasExited;
                 if (hasExited) reader.Finish();
                 foreach (var line in lines.Take()) control.Handle(line);
-                if (hasExited) return ("openvpn_exited", null);
+                if (hasExited) return ("openvpn_exited", null, control);
+                if (control.LostReason != null) return ("server_lost", null, control);
+                if (stop == Stop.AfterASecond && clock.Elapsed > TimeSpan.FromSeconds(1)
+                    || stop == Stop.OnceSignedIn && new FileInfo($"{folder}/attempts").Length > 0) return ("stopped", null, control);
                 if (control.IsCompleted && control.Address != null) connected ??= clock.Elapsed;
-                if (clock.Elapsed - connected >= TimeSpan.FromSeconds(seconds)) return ("connected", control.Mtu);
+                if (clock.Elapsed - connected >= TimeSpan.FromSeconds(seconds)) return ("connected", control.Mtu, control);
             }
-            return ("timeout", null);
+            return ("timeout", null, control);
         }
-        catch (RefusedException e) { return (e.Reply.Code, null); }
+        catch (RefusedException e) { return (e.Reply.Code, null, control); }
         finally
         {
             control.RequestExit();
             client.WaitForExit(5000);
+            reader.Finish();
         }
     }
 
@@ -206,6 +238,13 @@ internal static class SignInChecks
         File.WriteAllText($"{folder}/server.key", key.ExportPkcs8PrivateKeyPem());
         File.WriteAllText($"{folder}/verify.sh", """
             printf '%s\t%s\n' "$username" "$password" >> attempts
+            if [ -n "$first" ]; then
+                case "$(cat behavior)" in
+                    slow) sleep 3 ;;
+                    dies) kill -9 $PPID; exit 1 ;;
+                    busy) printf 'TEMP[backoff 1]:try later' > "$auth_failed_reason_file"; exit 1 ;;
+                esac
+            fi
             [ "$password" = "$(cat accepted)" ]
             """);
     }

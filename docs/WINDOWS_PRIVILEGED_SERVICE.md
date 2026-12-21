@@ -13,9 +13,10 @@ installer yet, and nothing here is shipped.
 It is in this repository so that the C# code and `PassTunnelServiceCore.dll`, built from Swift
 ([WINDOWS_C_INTERFACE.md](WINDOWS_C_INTERFACE.md)), always come from the same commit.
 
-**Status:** the prototype of this service passed on GitHub's `windows-2025` runner on 2026-12-21, with OpenVPN 2.7.10 and
-its ovpn-dco driver. What came after it (the shared config check, limits, sign-in, few rights for OpenVPN) is checked without
-Windows, as [below](#checks), and **has not run on Windows yet**.
+**Status:** the service ran on GitHub's `windows-2025` runner on 2026-12-21, with OpenVPN 2.7.10 and its ovpn-dco driver. All steps
+passed but the two in which the server asks for the sign-in again ([why](#when-the-server-asks-again)). What was changed after that
+run is checked without Windows, as [below](#checks), and **has not run on Windows yet**: those two steps, a session token,
+several servers in a profile, `sign_in_unavailable`, and the stricter reading of configs.
 
 **Not done:** pushed routes and DNS. Until then only the tunnel's own network is reachable, also for a profile that wants all
 traffic in the tunnel, so the service must not be shipped like this. See [Next](#next-routes-and-dns).
@@ -52,11 +53,12 @@ set of rules, and would refuse profiles that the app accepted on import. What re
 
 - **Options that act on Windows only.** `block-outside-dns`, `register-dns`, `ip-win32`, `disable-dco` and others like them would
   change something outside the tunnel or replace what the service does. Many profiles have them, so the service turns
-  such lines into comments (`ConfigPolicy.WithoutEffect`) instead of refusing the profile. On the Mac they have no effect
-  either, or OpenVPN does not know them. `cryptoapicert` is refused, because OpenVPN would look in the machine's
+  such lines into comments instead of refusing the profile. The Swift library names the lines (`WindowsOptions`), because it
+  splits a line as OpenVPN does; a second tokenizer in C# had missed some spaces. On the Mac these options have no effect either, or
+  OpenVPN does not know them. `cryptoapicert` is refused, because OpenVPN would look in the machine's
   certificate store, and so is `block-local`, which cannot be left out without exposing what it is meant to protect.
-- **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try, and the
-  sanitizer's `--tls-version-min`.
+- **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try for each server, a
+  log level of at most 3 (from 4 on, the log has the session token), and the sanitizer's `--tls-version-min`.
 - **Pushed options.** Only those in `OpenVpnArguments.AcceptedPushes` are used, where the Mac accepts all but `verb`: what is not
   handled yet must not have an effect.
 
@@ -68,6 +70,7 @@ folder only root can read.
 - A config has at most 128 KiB; the Mac allows 1 MiB. The slowest one took 0.35 s on a Mac.
 - Each user has one config check at a time and 8 connections to the pipe, of 64 in all. A client has 5 seconds to send its
   request. While a tunnel is up, a connect is refused before its config is looked at.
+- Of what OpenVPN says, the service keeps three variables and at most 1 MiB that it has not handled yet. More ends the session.
 
 ### Sign-in
 
@@ -81,32 +84,59 @@ it has started: Windows tells which process a connection belongs to.
 - **Not on a command line, in a log or on disk.** The secret is sent as Base64 (management version 6, OpenVPN 2.7), which OpenVPN
   does not log. It does log the user name, and the service leaves that line out of the log it keeps. Lines stay below 768
   bytes: OpenVPN loses the start of a longer one and takes the rest for a command.
-- **Never twice.** A secret with a code is given once and wiped. If the server asks again, as many do after an hour, the session ends
-  with `sign_in_expired`, unless the server gave OpenVPN a token for that. A password without a code is kept and given again.
-- **Wiped.** Requests, secrets and configs are kept in arrays that the garbage collector does not move, and are overwritten. .NET and
-  Windows may still have copies in their own buffers, and OpenVPN has its own.
+- **Never twice.** A secret with a code is given to OpenVPN once and wiped, and OpenVPN forgets it when it has sent it
+  (`auth-nocache`). A password without a code is kept and given again.
+- **Several servers.** OpenVPN tries each `remote` of the profile once, for up to 60 seconds in all, and waits for the service before
+  each next one (`management-hold`). Once a server has answered, it may have the code, so no other server is tried
+  with it, even if that one failed for another reason, such as its certificate.
+- **Wiped.** In the service, requests, secrets and configs are kept in arrays that the garbage collector does not move, and are
+  overwritten as soon as they are not needed, also when a connect is refused. .NET, the Swift library and Windows may still have
+  copies in their own buffers, and OpenVPN has its own.
+- **Not in the log.** Session tokens, the user name that comes with one and the state of a challenge are replaced with `[removed]`.
 
 | Reply | |
 |---|---|
 | `sign_in_refused` | the server refused, with its reason if it gave one |
-| `sign_in_expired` | the server asked for a new code |
+| `sign_in_expired` | the server asked for a new code, or no longer accepts its session token |
+| `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
 | `credentials_missing` | the profile wants a sign-in and none was given |
 | `credentials_not_supported` | OpenVPN wants something else: the password of a key or of a proxy |
 | `connect_failed`, `disconnected` | anything else, with OpenVPN's reason |
 
-`signInSent` says whether the sign-in went to the server. If not, the app can use the code again. It follows the same lines of
-OpenVPN's log as the Mac's `VPNLog.credentialsSent`.
+`signInSent` is in every reply that ends a session, whatever ended it. If it is false, the app can use the code again. OpenVPN does not
+tell when it sends the sign-in, and logs its first line about the encryption only after the server's answer to it. So the service
+goes by the state `AUTH`, which comes with the server's very first packet: from there on it says "sent", also if the server was too
+slow or its certificate was refused. It says "not sent" only if OpenVPN has ended by itself without that state.
+
+### When the server asks again
+
+Most servers renew the encryption after an hour (`reneg-sec`, 3600 by default at both ends), and with it ask for the sign-in again.
+
+| Signed in with | Then |
+|---|---|
+| a code, and the server gave OpenVPN a session token (`auth-gen-token`) | the session goes on until the server refuses the token, then `sign_in_expired` |
+| a code, without a token | the session **ends** with `sign_in_expired`; the app has to ask for a new code |
+| a password only | the service gives it again, and the session goes on |
+
+It does not hang. The ovpn-dco driver changes nothing here: OpenVPN itself handles the renewal and gives the driver the new
+keys. In the run of 2026-12-21 the server asked after 20 seconds, and OpenVPN logged each time
+`TLS: refusing premature incoming renegotiation request`. OpenVPN 2.7.10 has a new rule in `ssl.c` that 2.7.9 does not have: a server may
+not ask again in the first `hand-window` seconds of a key (60 by default, or half of the client's `reneg-sec` if that is less). After
+an hour that time is long over. The test profile now has `hand-window 10`. A server that asks earlier than that repeats its request for
+its own `hand-window`; what becomes of a session when that runs out was not tested. No session of an hour was tested either.
 
 ### Few rights for OpenVPN
 
 `openvpn.exe` runs as LOCAL SERVICE, without that account's privileges and with the integrity level of a user's program
 (`LowRights`). It may start no process, and inherits nothing but its two pipes. The Mac runs OpenVPN as root.
 
-Why this should work: the driver's access list lets everybody open it for reading and writing
+Why this works: the driver's access list lets everybody open it for reading and writing
 ([ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win), 2.8.8 to 2.8.15), and OpenVPN's own service for Windows has run it as an
-unprivileged account since 2.7. A token with restricting SIDs would not work: the access list gives such tokens read access only. What
-OpenVPN can no longer do is set the adapter's MTU, so the service does. If Windows refuses any of this, the connect fails. The service
-never falls back to SYSTEM.
+unprivileged account since 2.7. A token with restricting SIDs would not work: the access list gives such tokens read access only.
+
+On the runner it did work: `openvpn.exe` had the user S-1-5-19, medium integrity and one privilege (`SeChangeNotifyPrivilege`), opened the
+driver and carried traffic. It could even set the adapter's MTU. The service sets the MTU as well, because OpenVPN goes on if
+Windows does not let it. If Windows refuses anything else of this, the connect fails. The service never falls back to SYSTEM.
 
 ## The seconds after a reconnect
 
@@ -115,7 +145,7 @@ for the tunnel's network takes the default route meanwhile (measured on the `win
 the address with the state Preferred, which Windows 10 and later accept and then check for duplicates in the background.
 No setting of the adapter is changed for it.
 
-In the prototype's run of 2026-12-21 the address was usable at most 1 ms after it was added, in every connect, and
+In the run of 2026-12-21 the address was usable at most 6 ms after it was added, in every connect, and
 the first request after `connected` went through the tunnel. The reply to `connect` contains this time. Before the address
 is added, traffic for that network still takes the default route, as it does without a VPN.
 
@@ -128,6 +158,8 @@ is added, traffic for that network still takes the default route, as it does wit
 | Runs OpenVPN as root; it sets addresses and routes | Runs it with few rights; the service sets the address |
 | Config and password in files only root can read | Both through pipes and a local connection, never on disk |
 | A code in the file is read again if the server asks again | The session ends instead |
+| Every run of OpenVPN ends after one server; the app starts another run | One run tries the servers of the profile in turn |
+| Whether a code was sent: from OpenVPN's log (`VPNLog.credentialsSent`) | From OpenVPN's state, which comes earlier |
 
 ## Checks
 
@@ -140,10 +172,11 @@ dotnet run --project Tests/windows/privileged-service -- sign-in-checks "$(comma
 ```
 
 `policy-checks` has the hostile inputs. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
-each way to add a code, a refusal, and a server that asks again with and without a token. It needs OpenVPN 2.7. Neither end
+each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, and one that is gone once
+it has the code. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
-On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, two
+On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, three
 servers, and standard users. It covers the above and what only Windows can show: who may use the pipe, planted folders and
 names, the account and rights of `openvpn.exe`, secrets on command lines and in files, another OpenVPN on the
 same adapter, and cleanup after `openvpn.exe` or the service was killed. After a failed step, `evidence.log` has the last lines of the
@@ -151,7 +184,9 @@ service's and OpenVPN's logs.
 
 ## Limits and open points
 
-- Windows has to show that OpenVPN starts and opens the driver with these few rights.
+- LOCAL SERVICE is one account for many services of Windows. `openvpn.exe` shares its profile folder and its part of the registry
+  (`HKEY_USERS\S-1-5-19`) with them, and can read and change what they keep there. An account of its own, such as a virtual service
+  account, would end that; nobody has tried whether the driver and the management connection work with one.
 - Not supported: IPv6, a password for the key, a dynamic challenge, a server with a topology other than `subnet`, and what the
   ovpn-dco driver cannot do (compression, `fragment`, HTTP and SOCKS proxies, ciphers other than AES-GCM and
   ChaCha20-Poly1305). OpenVPN has another driver for the last, which would need a second adapter.

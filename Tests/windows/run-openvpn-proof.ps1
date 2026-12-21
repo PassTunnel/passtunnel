@@ -274,7 +274,7 @@ $key
                         Set-Content -Encoding utf8 (Join-Path $proofRoot 'server.log')
                     if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
                 } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
-                foreach ($name in 'sign-in-server.log', 'sign-ins') {
+                foreach ($name in 'sign-in-server.log', 'token-server.log', 'sign-ins') {
                     & wsl.exe -d $distro -u root --exec cat "$linuxRoot/$name" |
                         Set-Content -Encoding utf8 (Join-Path $proofRoot "$($name -replace '\.log$', '').log")
                 }

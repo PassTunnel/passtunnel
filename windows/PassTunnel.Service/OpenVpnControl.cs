@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -14,8 +13,13 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     /// The first version that takes a password as Base64.
     private const int RequiredVersion = 6;
 
+    /// What the service wants of the environment OpenVPN would give an `up` script. Of the rest nothing is kept.
+    private static readonly string[] Wanted = ["ifconfig_local", "ifconfig_netmask", "tun_mtu"];
+
     private Dictionary<string, string>? environment;
-    private bool isGreeted;
+    private bool isGreeted, hasSessionToken;
+    private volatile bool reachedServer, isEnding;
+    private string? restartReason;
 
     public TunnelAddress? Address { get; private set; }
     public int? Mtu { get; private set; }
@@ -23,6 +27,13 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
 
     /// Why OpenVPN says it is ending.
     public string? ExitReason { get; private set; }
+
+    /// Why this connection is over although OpenVPN could try again.
+    public string? LostReason { get; private set; }
+
+    /// Whether the server has the sign-in, or may have it. OpenVPN sends it without a word, some time after the server's first
+    /// answer (state AUTH). It is certainly not sent only if OpenVPN has ended by itself without such an answer.
+    public bool MayHaveSentSignIn => credentials is { IsGiven: true } && (reachedServer || !isEnding);
 
     [GeneratedRegex(@"\A>INFO:OpenVPN Management Interface Version (\d{1,4}) ")]
     private static partial Regex GreetingPattern();
@@ -33,6 +44,18 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     [GeneratedRegex(@"\A>PASSWORD:Verification Failed: '([^']*)'(?: \['(.*)'\])?")]
     private static partial Regex FailedPattern();
 
+    /// Notes how far OpenVPN got, for every line and as soon as it arrives, also when the session handles no more of them.
+    public void Observe(string line)
+    {
+        if (line.StartsWith(">STATE:"))
+        {
+            var state = line.Split(',', 3).ElementAtOrDefault(1);
+            if (state == "AUTH") reachedServer = true;
+            else if (state == "EXITING") isEnding = true;
+        }
+        else if (line.StartsWith(">FATAL:")) isEnding = true;
+    }
+
     public void Handle(string line)
     {
         if (!isGreeted)
@@ -41,15 +64,26 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
             if (!greeting.Success || int.Parse(greeting.Groups[1].Value) < RequiredVersion)
                 throw new RefusedException("openvpn_not_supported", "its management interface is too old");
             isGreeted = true;
-            // OpenVPN waits for the last of these before it does anything, so no message is missed.
-            Send(() => stream.Write(Encoding.ASCII.GetBytes($"version {RequiredVersion}\nstate on\nhold release\n")));
+            Send(() => stream.Write(Encoding.ASCII.GetBytes($"version {RequiredVersion}\nstate on\n")));
         }
         else if (line.StartsWith(">PASSWORD:")) Password(line);
         else if (line.StartsWith(">UPDOWN:")) UpDown(line[8..]);
         else if (line.StartsWith(">STATE:")) State(line[7..].Split(','));
-        else if (line.StartsWith(">FATAL:")) ExitReason = Clean(line[7..]);
+        else if (line.StartsWith(">HOLD:")) Hold();
+        // The reason of the last try says more than that there are no more servers to try.
+        else if (line.StartsWith(">FATAL:"))
+            ExitReason = restartReason != null && line.Contains("All connections have been") ? restartReason : Clean(line[7..]);
         // Not repeated: an error can quote the command.
         else if (line.StartsWith("ERROR:")) throw new RefusedException("internal_error", "OpenVPN refused a command");
+    }
+
+    /// OpenVPN waits here before it connects, and again before it tries the next server of the profile. A connection that was up
+    /// is not made again, and once a server may have a one-time code, no other server gets the chance to.
+    private void Hold()
+    {
+        if (Address != null || (reachedServer && credentials is { IsOneTime: true, IsGiven: true }))
+            LostReason = restartReason ?? "unknown";
+        else Send(() => stream.Write("hold release\n"u8));
     }
 
     /// Asks OpenVPN to say goodbye to the server and end.
@@ -72,12 +106,30 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
         }
         else if (FailedPattern().Match(line) is { Success: true } failed)
         {
-            var reason = failed.Groups[2].Value;
-            // A dynamic challenge carries a state for the next try, not a text for people.
-            if (reason.StartsWith("CRV1:")) reason = "the server asks for another step, which is not supported";
-            throw new RefusedException("sign_in_refused", reason.Length == 0 ? null : Clean(reason));
+            var refusal = Refusal(failed.Groups[2].Value);
+            throw new RefusedException(refusal.Code, refusal.Detail);
         }
-        // Everything else, such as `Auth-Token:`, is secret and not needed.
+        // The token itself is secret and not needed.
+        else if (line.StartsWith(">PASSWORD:Auth-Token:")) hasSessionToken = true;
+    }
+
+    /// What the server's `AUTH_FAILED` means, from the text after it (OpenVPN's `receive_auth_failed`).
+    public Reply Refusal(string reason)
+    {
+        // `TEMP[backoff 42,advance no]:text`: the server could not check the sign-in.
+        if (reason.StartsWith("TEMP"))
+        {
+            var flags = reason.StartsWith("TEMP[") ? reason.IndexOf(']') : -1;
+            return Because("sign_in_unavailable", reason[(flags < 0 ? 4 : flags + 1)..].TrimStart(':'));
+        }
+        if (reason.StartsWith("SESSION:")) return Because("sign_in_expired", reason[8..]);
+        // OpenVPN sends the token instead of the sign-in from the moment it has one.
+        if (hasSessionToken) return Because("sign_in_expired", reason);
+        // A dynamic challenge carries a state for the next try, not a text for people.
+        if (reason.StartsWith("CRV1:")) reason = "the server asks for another step, which is not supported";
+        return Because("sign_in_refused", reason);
+
+        static Reply Because(string code, string text) => new(code, text.Length == 0 ? null : Clean(text));
     }
 
     /// OpenVPN tells what it would tell an `up` script, one variable per line.
@@ -91,7 +143,8 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
             Mtu = AddressPolicy.ParseMtu(environment.GetValueOrDefault("tun_mtu"));
             environment = null;
         }
-        else if (environment != null && text.StartsWith("ENV,") && text.IndexOf('=') is > 4 and var equals)
+        else if (environment != null && text.StartsWith("ENV,") && text.IndexOf('=') is > 4 and var equals
+            && Wanted.Contains(text[4..equals]))
             environment[text[4..equals]] = text[(equals + 1)..];
     }
 
@@ -100,6 +153,7 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
         if (fields.Length < 3) return;
         // "ROUTE_ERROR" and "ERROR" instead of "SUCCESS" mean that something is missing.
         if (fields[1] == "CONNECTED" && fields[2] == "SUCCESS") IsCompleted = true;
+        if (fields[1] == "RECONNECTING") restartReason = Clean(fields[2]);
         if (fields[1] == "EXITING") ExitReason ??= Clean(fields[2]);
     }
 
@@ -122,22 +176,37 @@ internal sealed class ManagementListener : IDisposable
     public NetworkStream? Accept(Func<IPEndPoint, bool> isOurs, params WaitHandle[] ends)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
+        var hasSaid = false;
         while (DateTime.UtcNow < deadline)
         {
-            if (!listener.Pending())
-            {
-                if (WaitHandle.WaitAny(ends, 10) != WaitHandle.WaitTimeout) return null;
-                continue;
-            }
-            var socket = listener.AcceptSocket();
-            if (isOurs((IPEndPoint)socket.RemoteEndPoint!))
-            {
-                listener.Stop();
-                socket.SendTimeout = 5000;
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            socket.Dispose();
+            var isPending = listener.Pending();
+            if (WaitHandle.WaitAny(ends, isPending ? 0 : 10) != WaitHandle.WaitTimeout) return null;
+            if (!isPending) continue;
+            if (AcceptOurs(isOurs) is { } stream) return stream;
+            // Once: anybody can connect here as often as they like.
+            if (!hasSaid) Log.Write("something other than openvpn.exe connected to its control port and was turned away");
+            hasSaid = true;
         }
+        return null;
+    }
+
+    private NetworkStream? AcceptOurs(Func<IPEndPoint, bool> isOurs)
+    {
+        Socket? socket = null;
+        try
+        {
+            socket = listener.AcceptSocket();
+            if (socket.RemoteEndPoint is IPEndPoint peer && isOurs(peer))
+            {
+                socket.SendTimeout = 5000;
+                var stream = new NetworkStream(socket, ownsSocket: true);
+                socket = null;
+                listener.Stop();
+                return stream;
+            }
+        }
+        catch (SocketException) { /* It is gone again. */ }
+        finally { socket?.Dispose(); }
         return null;
     }
 
@@ -183,48 +252,70 @@ internal sealed class LineReader
 /// Lines for the session's thread, with something to wait on.
 internal sealed class LineQueue
 {
-    /// Far more than a session has. A process that floods the service must not fill its memory.
-    private const int MaxWaiting = 10_000;
+    /// In characters, and far more than OpenVPN sends. A process that floods the service must not fill its memory.
+    internal const int MaxWaiting = 1024 * 1024;
 
-    private readonly ConcurrentQueue<string> lines = new();
+    private readonly object gate = new();
+    private List<string> lines = [];
+    private int waiting;
+    private bool isOver;
     public AutoResetEvent Ready { get; } = new(false);
 
     public void Add(string line)
     {
-        if (lines.Count < MaxWaiting) lines.Enqueue(line);
+        lock (gate)
+        {
+            // With something for the string itself, so that empty lines count too.
+            if (!isOver) waiting += line.Length + 32;
+            if (waiting <= MaxWaiting) lines.Add(line);
+            else
+            {
+                isOver = true;
+                lines = [];
+            }
+        }
         Ready.Set();
     }
 
-    public IEnumerable<string> Take()
+    /// What there is now, and no more, so that the session gets to look at other things too.
+    public List<string> Take()
     {
-        while (lines.TryDequeue(out var line)) yield return line;
+        lock (gate)
+        {
+            if (isOver) throw new RefusedException("internal_error", "OpenVPN sent too much at once");
+            var taken = lines;
+            lines = [];
+            waiting = 0;
+            return taken;
+        }
     }
 }
 
 /// What OpenVPN prints, for administrators, without what could hold a secret.
-internal sealed class OpenVpnLog(string path)
+internal sealed partial class OpenVpnLog(string path)
 {
     private const int MaxLength = 1024 * 1024;
 
-    // OpenVPN sends the user name and password right after the TLS handshake (`VPNLog.credentialsSent` in Swift).
-    private static readonly string[] SentMarkers = ["Control Channel: ", "Peer Connection Initiated"];
+    private const string AuthFailed = "AUTH: Received control message: AUTH_FAILED";
+
+    /// Session tokens, the user name that comes with one, and the state of a dynamic challenge.
+    [GeneratedRegex(@"(?<=auth-token(?:-user)? )[^,']+|(?<=SESS_ID_)[^,' ]+|(?<=CRV1:).*")]
+    private static partial Regex SecretPattern();
 
     private readonly StreamWriter writer = new(path, append: false) { AutoFlush = true };
     private int length;
 
-    public bool ReachedSignIn { get; private set; }
-
-    /// Also said on the management interface, unless that broke off first.
-    public bool SignInRefused { get; private set; }
+    /// What came with the server's refusal, or null without one. The management interface says it too, unless it broke off first.
+    public string? Refusal { get; private set; }
 
     public void Write(string line)
     {
         lock (writer)
         {
-            if (SentMarkers.Any(line.Contains)) ReachedSignIn = true;
-            if (line.Contains("AUTH: Received control message: AUTH_FAILED")) ReachedSignIn = SignInRefused = true;
+            if (line.IndexOf(AuthFailed) is >= 0 and var at) Refusal = line[(at + AuthFailed.Length)..].TrimStart(',');
             // OpenVPN repeats the commands it gets, with the user name.
             if (line.Contains("MANAGEMENT: CMD ") || length > MaxLength || !writer.BaseStream.CanWrite) return;
+            line = SecretPattern().Replace(line, "[removed]");
             length += line.Length + 1;
             try { writer.Write(line + "\n"); }
             catch (IOException) { /* A log that cannot be written must not end a session. */ }

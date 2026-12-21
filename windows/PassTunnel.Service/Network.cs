@@ -59,7 +59,7 @@ internal static class IpHelper
         Win32.Check(Native.CreateUnicastIpAddressEntry(ref row));
     }
 
-    /// OpenVPN may not do it itself. Not undone: the adapter is the service's own, and every session sets it.
+    /// OpenVPN sets it too, but goes on if Windows does not let it. Not undone: the adapter is the service's own, and every session sets it.
     public static void SetMtu(ulong luid, int mtu)
     {
         var row = new Native.InterfaceRow { Family = Ipv4, InterfaceLuid = luid };

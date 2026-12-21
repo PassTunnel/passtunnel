@@ -17,14 +17,19 @@ internal sealed class Credentials : IDisposable
 
     private readonly byte[] username, secret;
     private readonly bool oneTime;
-    private bool isAnswered;
+    private volatile bool isGiven;
 
     private Credentials(byte[] username, byte[] secret, bool oneTime)
     {
-        this.username = Pinned(username);
-        this.secret = Pinned(secret);
+        this.username = Pinned.Copy(username);
+        this.secret = Pinned.Copy(secret);
         this.oneTime = oneTime;
     }
+
+    public bool IsOneTime => oneTime;
+
+    /// Whether OpenVPN has it, or may have it.
+    public bool IsGiven => isGiven;
 
     /// Null for a profile that does not sign in with a password.
     public static Credentials? From(Request request)
@@ -44,8 +49,8 @@ internal sealed class Credentials : IDisposable
     /// Writes the answer to OpenVPN's question. A secret with a one-time code is only ever given once.
     public void Answer(Stream management)
     {
-        if (oneTime && isAnswered) throw new RefusedException("sign_in_expired", "the server asked for a new one-time code");
-        isAnswered = true;
+        if (oneTime && isGiven) throw new RefusedException("sign_in_expired", "the server asked for a new one-time code");
+        isGiven = true;
         var answer = Command();
         try { management.Write(answer); }
         finally { CryptographicOperations.ZeroMemory(answer); }
@@ -96,12 +101,4 @@ internal sealed class Credentials : IDisposable
     }
 
     private static int EscapedLength(byte[] text) => text.Length + text.Count(value => value is (byte)'"' or (byte)'\\');
-
-    /// The garbage collector does not move a pinned array, so it leaves no copies behind.
-    private static byte[] Pinned(byte[] value)
-    {
-        var copy = GC.AllocateArray<byte>(value.Length, pinned: true);
-        value.CopyTo(copy, 0);
-        return copy;
-    }
 }

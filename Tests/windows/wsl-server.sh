@@ -76,6 +76,10 @@ script-security 2
 auth-user-pass-verify $root/verify.sh via-file
 tmp-dir $root
 EOF2
+# The same with a session token, which the client then uses in place of the code when it signs in again.
+sed -e 's/^port .*/port 11942/' -e 's/^dev .*/dev tun2/' -e 's/^server .*/server 10.80.0.0 255.255.255.0/' \
+    -e "s#^log .*#log $root/token-server.log#" sign-in-server.conf > token-server.conf
+echo 'auth-gen-token 3600 120' >> token-server.conf
 cat > proof_server.py <<'PY'
 import os, pathlib, socket, threading
 root = pathlib.Path('/tmp/passtunnel-openvpn-proof')
@@ -106,24 +110,27 @@ def serve(device, own_address):
 
 ready = threading.Semaphore(0)
 threads = [threading.Thread(target=serve, args=where)
-           for where in ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'))]
+           for where in ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'))]
 for thread in threads:
     thread.start()
 for thread in threads:
     ready.acquire()
 (root / 'ready').touch()
 PY
-tcpdump -i any -nn -tttt -l 'udp port 11940 or udp port 11941 or tcp port 18080' > "$root/packets.log" 2>&1 &
+tcpdump -i any -nn -tttt -l 'udp portrange 11940-11942 or tcp port 18080' > "$root/packets.log" 2>&1 &
 capture=$!
 trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &
 server=$!
 openvpn --config sign-in-server.conf &
 sign_in_server=$!
+openvpn --config token-server.conf &
+token_server=$!
 for ((i=0; i<30; i++)); do
-    kill -0 "$server" "$sign_in_server" || exit 1
+    kill -0 "$server" "$sign_in_server" "$token_server" || exit 1
     if grep -q 'Initialization Sequence Completed' openvpn.log 2>/dev/null \
-        && grep -q 'Initialization Sequence Completed' sign-in-server.log 2>/dev/null; then
+        && grep -q 'Initialization Sequence Completed' sign-in-server.log 2>/dev/null \
+        && grep -q 'Initialization Sequence Completed' token-server.log 2>/dev/null; then
         python3 proof_server.py &
         # Keep WSL alive. Any child exiting invalidates the proof.
         wait -n

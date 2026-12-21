@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -28,7 +30,7 @@ public sealed record Request(
 
 /// <summary><c>Code</c> is fixed text a program can compare; <c>Detail</c> is for people.</summary>
 /// <param name="SignInSent">
-/// Whether the user name and secret went to the server. If not, a one-time code is still unused.
+/// Whether the user name and secret went to the server, or may have. If not, a one-time code is still unused.
 /// </param>
 public sealed record Reply(string Code, string? Detail = null, bool SignInSent = false);
 
@@ -36,6 +38,43 @@ public sealed record Reply(string Code, string? Detail = null, bool SignInSent =
 public sealed class RefusedException(string code, string? detail = null) : Exception($"{code}: {detail}")
 {
     public Reply Reply { get; } = new(code, detail);
+}
+
+/// Arrays that the garbage collector does not move, so that wiping one leaves no copy behind.
+internal static class Pinned
+{
+    public static byte[] Copy(ReadOnlySpan<byte> value)
+    {
+        var copy = GC.AllocateUninitializedArray<byte>(value.Length, pinned: true);
+        value.CopyTo(copy);
+        return copy;
+    }
+
+    /// A JSON string as UTF-8.
+    public static byte[] ReadString(ref Utf8JsonReader reader)
+    {
+        var buffer = GC.AllocateArray<byte>(reader.ValueSpan.Length, pinned: true);
+        try { return Copy(buffer.AsSpan(0, reader.CopyString(buffer))); }
+        finally { CryptographicOperations.ZeroMemory(buffer); }
+    }
+
+    /// Base64, as the serializer reads and writes byte arrays.
+    public sealed class Converter : JsonConverter<byte[]>
+    {
+        public override byte[] Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            if (reader.TokenType != JsonTokenType.String) throw new JsonException();
+            var text = ReadString(ref reader);
+            try
+            {
+                return Base64.DecodeFromUtf8InPlace(text, out var length) == OperationStatus.Done
+                    ? Copy(text.AsSpan(0, length)) : throw new JsonException();
+            }
+            finally { CryptographicOperations.ZeroMemory(text); }
+        }
+
+        public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options) => writer.WriteBase64StringValue(value);
+    }
 }
 
 /// One message on the pipe: a 4-byte little-endian length, then that many bytes of UTF-8 JSON.
@@ -49,7 +88,8 @@ internal static class Frame
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
-        MaxDepth = 4
+        MaxDepth = 4,
+        Converters = { new Pinned.Converter() }
     };
 
     public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, Json);

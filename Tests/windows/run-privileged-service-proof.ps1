@@ -115,7 +115,7 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
     "$($Reply.code) $($Reply.detail)".Trim()
 }
 
-# One try and no retry: "connected" has to mean that the tunnel carries traffic. 10.79.0 is the server that wants a sign-in.
+# One try and no retry: "connected" has to mean that the tunnel carries traffic. 10.79.0 and 10.80.0 are the servers that want a sign-in.
 function Assert-Traffic($User, [string]$Network = '10.77.0') {
     $curl = Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', "http://$Network.1:18080/")
     $body = Wait-Output $curl
@@ -236,14 +236,26 @@ function Assert-NoTrace([string[]]$Secrets) {
         $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
         try { $texts += @{ Name = $file.Name; Text = [IO.StreamReader]::new($stream).ReadToEnd() } } finally { $stream.Dispose() }
     }
+    # Session tokens and challenges, but not where only their names are.
+    $tokens = '(?:SESS_ID_|auth-token(?:-user)? |CRV1:)[^\s"''\[,]'
     $wanted = @($Secrets) + @($Secrets | ForEach-Object { Get-Base64 $_ }) + 'PRIVATE KEY'
     foreach ($text in $texts) {
+        if ($text.Text -cmatch $tokens) { throw "A session token or challenge is in: $($text.Name)." }
         foreach ($value in $wanted) { if ($text.Text.Contains($value)) { throw "A secret is in: $($text.Name)." } }
     }
     $names = @($files.Name | Sort-Object)
     $unexpected = @($names | Where-Object { $_ -notin 'journal.json', 'openvpn.log', 'service.log' })
     if ($unexpected.Count) { throw "Unexpected files: $($unexpected -join ', ')." }
     "no secret on $($texts.Count - $files.Count) command lines and in $($names -join ', ')"
+}
+
+# The server asks again after about 20 seconds. Each time, OpenVPN logs the new connection's encryption.
+function Wait-NewSignIn {
+    for ($i = 0; $i -lt 45; $i++) {
+        if (@(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'Control Channel: TLS').Count -gt 1) { return }
+        Start-Sleep 1
+    }
+    throw 'The server did not ask again.'
 }
 
 function Start-OtherOpenVpn {
@@ -305,12 +317,17 @@ try {
     [IO.File]::WriteAllText($validProfile, $validText)
 
     $signInProfile = Join-Path $profileDir 'sign-in.ovpn'
+    $tokenProfile = Join-Path $profileDir 'token.ovpn'
     $deadProfile = Join-Path $profileDir 'dead.ovpn'
-    $signInText = ($validText -replace '(?m)^(remote \S+) 11940$', '$1 11941') + "auth-user-pass`nsetenv opt block-outside-dns`n"
+    $secondProfile = Join-Path $profileDir 'second.ovpn'
+    # OpenVPN 2.7.10 does not let a server ask again in the first `hand-window` seconds of a connection, 60 by default.
+    $signInText = ($validText -replace '(?m)^(remote \S+) 11940$', '$1 11941') + "auth-user-pass`nhand-window 10`nsetenv opt block-outside-dns`n"
     if (!$signInText.Contains(' 11941')) { throw 'The sign-in profile has the wrong port.' }
     [IO.File]::WriteAllText($signInProfile, $signInText)
+    [IO.File]::WriteAllText($tokenProfile, $signInText.Replace(' 11941', ' 11942'))
     # 192.0.2.1 is a documentation address: nobody answers.
     [IO.File]::WriteAllText($deadProfile, ($signInText -replace '(?m)^remote .*$', 'remote 192.0.2.1 1194'))
+    [IO.File]::WriteAllText($secondProfile, ($signInText -replace '(?m)^(remote .*)$', "remote 192.0.2.1 1194`n`$1"))
     $password = Invoke-Linux cat "$linuxRoot/password"
 
     # Somebody else's OpenVPN: it never gets an answer and keeps trying.
@@ -427,6 +444,10 @@ try {
         $cases['after an end tag'] = @($validText.Replace("</ca>`n", "</ca>`nplugin x`n"), 'config_not_allowed', '*plugin*')
         $cases['file argument'] = @(($validText + "ca C:/x`n"), 'config_not_allowed', '*ca*')
         $cases['block-local'] = @(($validText + "redirect-gateway block-local`n"), 'config_not_allowed', '*block-local*')
+        # OpenVPN splits a line at these too, and skips a byte order mark.
+        $cases['vertical tab'] = @(($validText + "`vcryptoapicert x`n"), 'config_not_allowed', '*cryptoapicert: *')
+        $cases['form feed'] = @(($validText + "redirect-gateway def1`fblock-local`n"), 'config_not_allowed', '*block-local*')
+        $cases['byte order mark'] = @(("`u{FEFF}cryptoapicert x`n" + $validText), 'config_not_allowed', 'line 1: cryptoapicert: *')
         $cases['too large'] = @(($validText + ("# filler`n" * 15000)), 'config_too_large', '*')
 
         # One client per profile: Windows allows 1024 characters to start a program as another user.
@@ -445,7 +466,7 @@ try {
         }
         if ($wrong.Count) { throw ($wrong -join '; ') }
         # Written out, so that a case lost on the way here is noticed.
-        if ($checked -ne 33) { throw "Checked $checked profiles instead of 33." }
+        if ($checked -ne 36) { throw "Checked $checked profiles instead of 36." }
         if (Test-Path -LiteralPath (Join-Path $stateDir 'openvpn.log')) { throw 'OpenVPN was started for a refused profile.' }
         "$checked profiles, each with the expected code"
     }
@@ -520,6 +541,14 @@ try {
         Assert-SignIns $before @()
         Wait-Clean
     }
+    Step 'the next server gets the code when the first is not there' {
+        $before = @(Get-SignIns)
+        $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $secondProfile
+        Assert-Reply $reply 'connected' '10.79.0.2/24, *'
+        $null = Assert-SignInSent $reply $true
+        Assert-Traffic $alice '10.79.0'
+        Assert-SignIns $before @('alice appended accepted')
+    }
     Step 'a profile that wants a sign-in, without one' {
         Assert-Reply (Invoke-Client $alice @('connect', $signInProfile)) 'credentials_missing'
         Wait-Clean
@@ -536,10 +565,20 @@ try {
     Step 'a password without a code is' {
         $before = @(Get-SignIns)
         $null = Assert-Reply (Connect-WithSignIn $password 'password') 'connected'
-        for ($i = 0; $i -lt 45 -and @(Get-SignIns).Count -lt $before.Count + 2; $i++) { Start-Sleep 1 }
+        Wait-NewSignIn
         Assert-Reply (Invoke-Client $alice @('status')) 'connected'
         Assert-Traffic $alice '10.79.0'
         Assert-SignIns $before @('alice password accepted', 'alice password accepted')
+        Assert-NoTrace @($password)
+    }
+    Step 'with a session token from the server, the connection goes on' {
+        $before = @(Get-SignIns)
+        $null = Assert-Reply (Connect-WithSignIn "$password$(New-Code)" 'one-time' $tokenProfile) 'connected'
+        if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'auth-token [removed]' -Quiet)) { throw 'There was no token.' }
+        Wait-NewSignIn
+        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+        Assert-Traffic $alice '10.80.0'
+        Assert-SignIns $before @('alice appended accepted')
         Assert-NoTrace @($password)
     }
 

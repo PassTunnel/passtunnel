@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -23,11 +24,17 @@ internal static class PolicyChecks
 
     public static int Run(string? library)
     {
-        WindowsOptions();
-        if (library != null) Sanitizer(new PassTunnelCore(Path.GetFullPath(library)));
+        if (library != null)
+        {
+            var core = new PassTunnelCore(Path.GetFullPath(library));
+            WindowsOptions(core);
+            Sanitizer(core);
+        }
         Arguments();
         SignIn();
         Management();
+        Listener();
+        Endings();
         Addresses();
         Pipe();
         Files();
@@ -45,33 +52,44 @@ internal static class PolicyChecks
         return failures == 0 ? 0 : 1;
     }
 
-    private static void WindowsOptions()
+    private static void WindowsOptions(PassTunnelCore core)
     {
-        static string Windows(string text) => Encoding.UTF8.GetString(ConfigPolicy.ForWindows(Encoding.UTF8.GetBytes(text)));
-        static string[] Active(string text) => [.. Windows(text).Split('\n').Where(line => !line.StartsWith('#'))];
+        const string server = "remote vpn.example.com 1194\n";
+        string Windows(string text) => Encoding.UTF8.GetString(ConfigPolicy.Check(core, Encoding.UTF8.GetBytes(text)).Text);
+        string[] Active(string text) => [.. Windows(text).Split('\n').Where(line => !line.StartsWith('#'))];
+        static string Shown(string line) => string.Concat(line.Trim(' ').Select(c => char.IsControl(c) || c > 126 ? $"\\u{(int)c:X4}" : $"{c}"));
 
-        Check("a profile without Windows options stays as it is", Windows(Valid) == Valid);
         foreach (var line in new[]
         {
             "block-outside-dns", "setenv opt block-outside-dns", "\"block-outside-dns\"", "--block-outside-dns", " \tregister-dns\r",
             "'ip-win32' netsh", "ip-win32 dynamic", "route-method exe", "dhcp-renew", "pause-exit", "windows-driver wintun",
-            "disable-dco", "register-dns # comment", "\\ register-dns"
+            "disable-dco", "register-dns # comment", "\\ register-dns",
+            // OpenVPN splits at everything C's isspace() knows.
+            "setenv\vopt block-outside-dns", "\fregister-dns", "ip-win32\fnetsh", "route-method\rexe"
         })
         {
-            Check($"{line.Trim()} has no effect", Active($"client\n{line}\ndev tun").SequenceEqual(["client", "dev tun"]));
-            Check($"{line.Trim()} at the end", Active($"client\n{line}").SequenceEqual(["client"]));
-            Check($"{line.Trim()} in a connection block",
-                Active($"<connection>\n{line}\n</connection>\n").SequenceEqual(["<connection>", "</connection>", ""]));
+            Check($"{Shown(line)} has no effect", Active($"{server}{line}\ndev tun").SequenceEqual([server.Trim(), "dev tun"]));
+            Check($"{Shown(line)} at the end", Active(server + line).SequenceEqual([server.Trim()]));
+            Check($"{Shown(line)} in a connection block",
+                Active($"<connection>\n{server}{line}\n</connection>\n").SequenceEqual(["<connection>", server.Trim(), "</connection>", ""]));
         }
+        Check("a byte order mark hides nothing", Active($"\uFEFFregister-dns\n{server}").SequenceEqual([server.Trim(), ""]));
+        Check("the right line is left out after one the sanitizer removes",
+            Windows($"static-challenge x 1\n{server}register-dns\ndev tun\n") == $"{server}#{new string(' ', 11)}\ndev tun\n");
         foreach (var line in new[] { "# block-outside-dns", "remote register-dns", "setenv UV_x block-outside-dns", "register-dns-x" })
-            Check($"{line} stays", Windows($"{line}\ndev tun\n") == $"{line}\ndev tun\n");
+            Check($"{line} stays", Windows($"{server}{line}\ndev tun\n") == $"{server}{line}\ndev tun\n");
         foreach (var line in new[]
         {
             "cryptoapicert SUBJ:x", "\"cryptoapicert\" SUBJ:x", "setenv opt cryptoapicert SUBJ:x", "--cryptoapicert SUBJ:x",
-            "redirect-gateway def1 block-local", "redirect-private \"block-local\""
+            "redirect-gateway def1 block-local", "redirect-private \"block-local\"",
+            "\vcryptoapicert SUBJ:x", "cryptoapicert\fSUBJ:x", "cryptoapicert\rSUBJ:x", "redirect-gateway def1\vblock-local",
+            "<cryptoapicert>\nSUBJ:x\n</cryptoapicert>", "<redirect-gateway>\nblock-local\n</redirect-gateway>"
         })
-            Check($"{line} is refused", Code(() => Windows($"client\n{line}\n")) == "config_not_allowed");
-        Check("redirect-gateway stays", Windows("redirect-gateway def1\n") == "redirect-gateway def1\n");
+            Check($"{Shown(line)} is refused", Code(() => Windows($"{server}{line}\n")) == "config_not_allowed");
+        Check("a byte order mark and cryptoapicert", Code(() => Windows($"\uFEFFcryptoapicert SUBJ:x\n{server}")) == "config_not_allowed");
+        Check("redirect-gateway stays", Windows($"{server}redirect-gateway def1\n") == $"{server}redirect-gateway def1\n");
+        Check("a library without the rules for Windows",
+            Throws<InvalidDataException>(() => ConfigPolicy.Read("{\"output\":\"client\",\"tls_version_min\":[\"1.2\"]}"u8)));
     }
 
     private static void Sanitizer(PassTunnelCore core)
@@ -132,7 +150,9 @@ internal static class PolicyChecks
             Array.LastIndexOf(arguments, "--pull-filter") is var last && last < configAt && arguments[last + 1] == "ignore" && arguments[last + 2] == "");
         foreach (var name in new[] { "--script-security", "--ifconfig-noexec", "--route-noexec", "--auth-retry", "--verb", "--dev-node" })
             Check($"{name} wins over the config", Array.IndexOf(arguments, name) > configAt);
-        Check("the log level is limited", arguments[Array.IndexOf(arguments, "--verb") + 1] == "4");
+        // Level 4 has the session token.
+        Check("the log level is limited", arguments[Array.IndexOf(arguments, "--verb") + 1] == "3");
+        Check("each server is tried once", arguments[Array.IndexOf(arguments, "--connect-retry-max") + 1] == "1");
         Check("no argument can end its quotes", !arguments.Any(argument => argument.Contains('"') || argument.EndsWith('\\')));
         Check("without a sign-in, OpenVPN is not told to ask",
             !OpenVpnArguments.For(config, "PassTunnel", 5000, signsIn: false).Contains("--auth-user-pass"));
@@ -186,7 +206,23 @@ internal static class PolicyChecks
         var request = new Request("connect", Bytes("config"), Bytes("alice"), Bytes("secret"), true);
         request.Wipe();
         Check("a request can be wiped", request.Config!.Concat(request.Username!).Concat(request.Secret!).All(value => value == 0));
+
+        CheckedConfig Config() => new(Bytes("private key"), 3, ["1.2"]);
+        static bool IsWiped(Request request, CheckedConfig config) =>
+            request.Config!.Concat(request.Username!).Concat(request.Secret ?? []).All(value => value == 0) && config.Text.All(value => value == 0);
+        Request Asks(byte[]? secret) => new("connect", Bytes("config"), Bytes("alice"), secret, true);
+        var (config, wrong, good) = (Config(), Asks(null), Asks(Bytes("secret")));
+        Check("a refused sign-in leaves nothing behind", Code(() => SessionManager.Prepare(wrong, () => config)) == "bad_request" && IsWiped(wrong, config));
+        Check("nor does a refused config", Code(() => SessionManager.Prepare(good, () => throw new RefusedException("no"))) == "no"
+            && good.Secret!.All(value => value == 0));
+        good = Asks(Bytes("secret"));
+        var (ready, taken) = SessionManager.Prepare(good, Config);
+        Check("a session has what it needs, and the request nothing any more",
+            good.Secret!.All(value => value == 0) && ready.Text.SequenceEqual(Bytes("private key")) && Answer(taken!).Contains(Convert.ToBase64String(Bytes("secret"))));
     }
+
+    /// Pinned arrays count as the oldest generation from the start, others as the youngest.
+    private static bool IsPinned(byte[] array) => GC.GetGeneration(array) == GC.MaxGeneration;
 
     private const string Greeting = ">INFO:OpenVPN Management Interface Version 6 -- type 'help' for more info";
 
@@ -196,7 +232,11 @@ internal static class PolicyChecks
         {
             var sent = new MemoryStream();
             var control = new OpenVpnControl(sent, credentials);
-            if (greeted) control.Handle(Greeting);
+            if (greeted)
+            {
+                control.Handle(Greeting);
+                control.Handle(Hold);
+            }
             return (control, sent);
         }
 
@@ -214,7 +254,7 @@ internal static class PolicyChecks
         }
 
         Check("OpenVPN is released after the greeting",
-            Encoding.ASCII.GetString(New().Sent.ToArray()) == "version 6\nstate on\nhold release\n");
+            Encoding.ASCII.GetString(New().Sent.ToArray()) == "version 6\nstate on\n" + Release);
         Check("an old OpenVPN", Code(() => New(greeted: false).Control.Handle(Greeting.Replace("6", "5"))) == "openvpn_not_supported");
         Check("something else", Code(() => New(greeted: false).Control.Handle("SSH-2.0")) == "openvpn_not_supported");
 
@@ -228,9 +268,56 @@ internal static class PolicyChecks
         Check("the server's reason", Detail(">PASSWORD:Verification Failed: 'Auth' ['wrong \u001B[2J code']") == "wrong ?[2J code");
         Check("a challenge is not shown", !Detail(">PASSWORD:Verification Failed: 'Auth' ['CRV1:R,E:SECRET:YWxpY2U=:Code']").Contains("SECRET"));
         Check("a session token is ignored", After(need, ">PASSWORD:Auth-Token:SESS_ID_x") == "ok");
+        Check("a server that cannot check a sign-in now",
+            After(need, ">PASSWORD:Verification Failed: 'Auth' ['TEMP[backoff 42,advance no]:try later']") == "sign_in_unavailable");
+        Check("its reason", Detail(">PASSWORD:Verification Failed: 'Auth' ['TEMP[backoff 42,advance no]:try later']") == "try later"
+            && Detail(">PASSWORD:Verification Failed: 'Auth' ['TEMP:try later']") == "try later" && Detail(">PASSWORD:Verification Failed: 'Auth' ['TEMP']") == "");
+        Check("a session that the server has ended", After(need, ">PASSWORD:Verification Failed: 'Auth' ['SESSION:token expired']") == "sign_in_expired");
+        Check("a refused session token", After(need, ">PASSWORD:Auth-Token:SESS_ID_x", ">PASSWORD:Verification Failed: 'Auth'") == "sign_in_expired");
         Check("a refused command is not repeated", Detail("ERROR: unknown command [c2VjcmV0]") == "OpenVPN refused a command");
 
+        // What OpenVPN sends from its question on, and whether the sign-in may be with the server then.
+        const string wait = ">STATE:1,WAIT,,,,,,", auth = ">STATE:1,AUTH,,,,,,", exiting = ">STATE:1,EXITING,server_poll,,,,,";
+        static bool Sent(bool isAsked, params string[] lines)
+        {
+            var control = New(Given("alice", "secret")).Control;
+            if (isAsked) control.Handle(need);
+            foreach (var line in lines) control.Observe(line);
+            return control.MayHaveSentSignIn;
+        }
+        Check("not sent: no server answered", !Sent(true, wait, exiting) && !Sent(true, wait, ">FATAL:no route"));
+        Check("not sent: OpenVPN never got it", !Sent(false, wait));
+        Check("sent: the server has answered, and nothing more", Sent(true, wait, auth) && Sent(true, wait, auth, exiting));
+        Check("sent, when in doubt: OpenVPN is gone without a word", Sent(true, wait));
+
+        static (string Sent, string? Lost) Next(bool oneTime, params string[] lines)
+        {
+            var (control, sent) = New(Given("alice", "secret", oneTime));
+            sent.SetLength(0);
+            foreach (var line in lines)
+            {
+                control.Observe(line);
+                control.Handle(line);
+            }
+            var text = Encoding.ASCII.GetString(sent.ToArray());
+            return (text.Contains("password") ? text[(text.IndexOf("END\n") + 4)..] : text, control.LostReason);
+        }
+        const string reconnecting = ">STATE:1,RECONNECTING,server_poll,,,,,";
+        Check("the next server is tried after one that did not answer", Next(true, need, wait, reconnecting, Hold) == (Release, null));
+        Check("not with a code that a server may have", Next(true, need, wait, auth, reconnecting, Hold) == ("", "server_poll"));
+        Check("but with a password", Next(false, need, wait, auth, reconnecting, Hold) == (Release, null));
+        Check("a connection that was up is not made again",
+            Next(false, ">UPDOWN:UP", ">UPDOWN:ENV,ifconfig_local=10.77.0.2", ">UPDOWN:ENV,ifconfig_netmask=255.255.255.0",
+                ">UPDOWN:ENV,tun_mtu=1500", ">UPDOWN:ENV,END", reconnecting, Hold) == ("", "server_poll"));
+        var none = New().Control;
+        foreach (var line in new[] { reconnecting, ">FATAL:All connections have been connect-retry-max (1) times unsuccessful, exiting" }) none.Handle(line);
+        Check("the reason is that of the last server", none.ExitReason == "server_poll");
+
         var (up, _) = New();
+        up.Handle(">UPDOWN:UP");
+        var before = GC.GetTotalMemory(true);
+        for (var i = 0; i < 2000; i++) up.Handle($">UPDOWN:ENV,flood_{i}={new string('x', 8000)}");
+        Check("a flood of variables is not kept", GC.GetTotalMemory(true) - before < 1024 * 1024);
         foreach (var line in new[]
         {
             ">UPDOWN:ENV,ifconfig_local=10.0.0.1", ">UPDOWN:UP", ">UPDOWN:ENV,tun_mtu=1400", ">UPDOWN:ENV,ifconfig_local=10.77.0.2",
@@ -247,9 +334,84 @@ internal static class PolicyChecks
         up.Handle(">STATE:1,EXITING,tls-error,,,,,");
         Check("the reason for the end", up.ExitReason == "tls-error");
 
+        var queue = new LineQueue();
+        queue.Add("one");
+        queue.Add("two");
+        Check("lines wait in order", queue.Take().SequenceEqual(["one", "two"]) && queue.Take().Count == 0);
+        for (var i = 0; i < 100; i++) queue.Add(new string('x', 8000));
+        Check("a large answer is taken", Code(() => queue.Take()) == "ok");
+        for (var i = 0; i < 200; i++) queue.Add(new string('x', 8000));
+        Check("a flood ends the session", Code(() => queue.Take()) == "internal_error");
+        queue = new LineQueue();
+        for (var i = 0; i < 100_000; i++) queue.Add("");
+        Check("a flood of empty lines, too", Code(() => queue.Take()) == "internal_error");
+
         var lines = new List<string>();
         new LineReader(new MemoryStream(Bytes("one\r\n" + new string('x', 9000) + "\ntwo\nnot finished")), lines.Add).Finish();
         Check("lines are split, and long ones cut", lines.Count == 3 && lines[0] == "one" && lines[1].Length == 8192 && lines[2] == "two");
+    }
+
+    private const string Hold = ">HOLD:Waiting for hold release:0", Release = "hold release\n";
+
+    /// Others can connect to the port for OpenVPN too, and go away again at any moment.
+    private static void Listener()
+    {
+        var path = Path.GetTempFileName();
+        Log.Path = path;
+        try
+        {
+            using var listener = new ManagementListener();
+            using var never = new ManualResetEvent(false);
+            Socket Connect()
+            {
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                socket.Connect(IPAddress.Loopback, listener.Port);
+                return socket;
+            }
+            for (var i = 0; i < 20; i++)
+            {
+                using var stranger = Connect();
+                // Closing sends a reset.
+                stranger.LingerState = new LingerOption(true, 0);
+            }
+            using var waiting = Connect();
+            using var ours = Connect();
+            var port = ((IPEndPoint)ours.LocalEndPoint!).Port;
+            NetworkStream? accepted = null;
+            var seen = 0;
+            bool IsOurs(IPEndPoint peer)
+            {
+                // What Windows says about a connection that was reset; macOS does not.
+                if (seen++ == 0) throw new SocketException((int)SocketError.ConnectionReset);
+                return peer.Port == port;
+            }
+            Check("connections that are gone again do not end the session", !Throws<SocketException>(() => accepted = listener.Accept(IsOurs, never)));
+            ours.Send("hello"u8);
+            var buffer = new byte[5];
+            accepted?.ReadExactly(buffer);
+            Check("OpenVPN is let in after others", buffer.SequenceEqual("hello"u8.ToArray()));
+            accepted?.Dispose();
+            Check("others make one line in the log", File.ReadAllLines(path).Length == 1);
+        }
+        finally
+        {
+            Log.Path = null;
+            File.Delete(path);
+        }
+    }
+
+    private static void Endings()
+    {
+        static Reply End(Func<Reply> run, Action? cleanUp = null) => Session.Conclude(run, cleanUp ?? (() => { }), () => true);
+
+        Check("every end says that the sign-in was sent",
+            End(() => new Reply("disconnected", "requested")) == new Reply("disconnected", "requested", true)
+            && End(() => throw new RefusedException("route_conflict", "x")) == new Reply("route_conflict", "x", true)
+            && End(() => throw new System.ComponentModel.Win32Exception(5)) == new Reply("internal_error", "Win32Exception", true));
+        Check("a cleanup that fails does not hide the reason",
+            End(() => throw new RefusedException("sign_in_refused", "wrong code"), () => throw new RefusedException("cleanup_failed", "error 5"))
+                == new Reply("sign_in_refused", "wrong code; cleanup_failed error 5", true)
+            && End(() => new Reply("sign_in_refused"), () => throw new IOException()) == new Reply("sign_in_refused", "internal_error IOException", true));
     }
 
     private static void Addresses()
@@ -285,6 +447,9 @@ internal static class PolicyChecks
         Check("a request survives the pipe format",
             received.Op == sent.Op && received.OneTime == true && received.Config!.SequenceEqual(sent.Config!)
             && received.Username!.SequenceEqual(sent.Username!) && received.Secret!.SequenceEqual(sent.Secret!));
+        Check("no copies of a request are left behind", IsPinned(received.Config!) && IsPinned(received.Username!) && IsPinned(received.Secret!));
+        Check("nor of a config", IsPinned(ConfigPolicy.Read(
+            "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[]}}"u8).Text) && !IsPinned(new byte[6]));
         Check("the largest allowed request fits",
             Code(() => ReadBack(new Request("connect", new byte[ConfigPolicy.MaxBytes], new byte[512], new byte[4095], true))) == "ok");
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");
@@ -307,16 +472,20 @@ internal static class PolicyChecks
         {
             File.WriteAllText(path, "2026-01-01 10:00:00 Control Channel: of the last session\n");
             var log = new OpenVpnLog(path);
-            Check("a log starts empty", new FileInfo(path).Length == 0 && !log.ReachedSignIn);
+            Check("a log starts empty", new FileInfo(path).Length == 0 && log.Refusal == null);
             log.Write("2026-01-01 10:00:00 MANAGEMENT: CMD 'username \"Auth\" \"alice\"'");
-            log.Write("2026-01-01 10:00:00 Control Channel: TLSv1.3");
-            Check("the log tells that the sign-in was sent", log.ReachedSignIn && !log.SignInRefused);
+            log.Write("Pushed option accepted by filter: 'auth-token SESS_ID_TOKEN'");
+            log.Write("PUSH: Received control message: 'PUSH_REPLY,auth-token-user TOKEN,auth-token TOKEN,ping 5'");
+            log.Write("PUSH: Received control message: 'PUSH_REPLY,auth-token SESS_ID_,ping 6'");
+            log.Write("2026-01-01 10:00:00 AUTH: Received control message: AUTH_FAILED,CRV1:R,E:TOKEN:YWxpY2U=:Enter TOKEN");
+            Check("the log tells that the sign-in was refused, and why", log.Refusal!.StartsWith("CRV1:R,E:TOKEN"));
             log.Write("2026-01-01 10:00:00 AUTH: Received control message: AUTH_FAILED");
-            Check("the log tells that it was refused", log.SignInRefused);
+            Check("or without a reason", log.Refusal == "");
             for (var i = 0; i < 200; i++) log.Write(new string('x', 8000));
             log.Close();
             log.Write("after the end");
             var text = File.ReadAllText(path);
+            Check("the log has no token, and what comes after one", !text.Contains("TOKEN") && !text.Contains("YWxpY2U=") && text.Contains(",ping 5'") && text.Contains(",ping 6'"));
             Check("the log has no user name and an end", !text.Contains("alice") && !text.Contains("after") && text.Length is > 1024 * 1024 and < 1100 * 1024);
         }
         finally { File.Delete(path); }
@@ -330,6 +499,13 @@ internal static class PolicyChecks
         try { action(); }
         catch (RefusedException e) { return e.Reply.Code; }
         return "ok";
+    }
+
+    private static bool Throws<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return true; }
+        return false;
     }
 
     private static Request ReadBack<T>(T message)
