@@ -40,8 +40,8 @@ jobs:
       - name: Test PassTunnelKitTests
         run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 test --filter PassTunnelKitTests
 
-  # The C interface for the C# app and service (docs/WINDOWS_C_INTERFACE.md). Started by hand, it also tries
-  # static linking and ARM64.
+  # The C interface for the C# app and service (docs/WINDOWS_C_INTERFACE.md). Started by hand, it also builds
+  # them for ARM64 and with the Swift DLLs.
   interface:
     name: C interface from C#
     runs-on: windows-2025

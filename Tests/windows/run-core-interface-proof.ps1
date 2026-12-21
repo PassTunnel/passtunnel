@@ -1,6 +1,7 @@
-# Builds the two C libraries (docs/WINDOWS_C_INTERFACE.md) on a Windows runner, checks each from C# with only the
-# DLLs next to it that would be shipped, and measures them. -Variants also tries static linking and ARM64, which
-# takes several minutes more and never fails the run. A failed check does not stop the rest: the run fails at the end.
+# Builds the two C libraries (docs/WINDOWS_C_INTERFACE.md) on a Windows runner as they are shipped, with the Swift
+# runtime linked in, checks each from C# with Swift off the PATH, and measures them. -Variants also builds them for ARM64
+# and with the Swift DLLs, which takes several minutes more and never fails the run. A failed check does not stop the rest:
+# the run fails at the end.
 [CmdletBinding()]
 param(
     [switch]$Variants,
@@ -24,16 +25,57 @@ function Write-Evidence([string]$Text) {
 
 function Format-Size([long]$Bytes) { '{0:0.0} MB' -f ($Bytes / 1MB) }
 
-function Build-Library([string]$Name, [string[]]$Options) {
+# The processor a DLL is for: 0x8664 is x64, 0xAA64 is ARM64.
+function Get-Machine([string]$Dll) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Dll))
+    try {
+        $reader.BaseStream.Position = 0x3C
+        $reader.BaseStream.Position = $reader.ReadInt32() + 4
+        '0x{0:X4}' -f $reader.ReadUInt16()
+    } finally {
+        $reader.Dispose()
+    }
+}
+
+# Builds a library in a folder of its own for each label, so that a DLL found there is from no other kind of build. Looks
+# for it itself: for ARM64, --show-bin-path names a folder that does not exist (Swift 6.4.1).
+function Build-Library([string]$Name, [string]$Label, [string]$Machine, [string[]]$Options) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    & "$root/scripts/invoke-swift-windows.ps1" -TimeoutSeconds 1200 build --configuration release --product $Name @Options | Out-Host
+    $scratch = Join-Path $env:RUNNER_TEMP "swift-$Label"
+    & "$root/scripts/invoke-swift-windows.ps1" -TimeoutSeconds 1200 build --configuration release --scratch-path $scratch --product $Name @Options | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "swift build of $Name $Options failed with $LASTEXITCODE" }
-    $bin = & swift build --configuration release --show-bin-path @Options
-    if ($LASTEXITCODE -ne 0) { throw 'no bin path' }
-    $dll = Get-ChildItem -LiteralPath $bin -Filter "$Name.dll" -File -Recurse | Select-Object -First 1
-    if (-not $dll) { throw "$Name.dll is not in $bin" }
-    Write-Evidence ('{0} {1}: built in {2:0} s, {3}' -f $dll.Name, "$Options", $clock.Elapsed.TotalSeconds, (Format-Size $dll.Length))
+    $found = @(Get-ChildItem -LiteralPath $scratch -Filter "$Name.dll" -File -Recurse | Sort-Object LastWriteTime -Descending)
+    $dll = $found | Where-Object { (Get-Machine $_.FullName) -eq $Machine } | Select-Object -First 1
+    if (-not $dll) {
+        throw "no $Name.dll for $Machine in $scratch, only: $(($found | ForEach-Object { "$($_.FullName) ($(Get-Machine $_.FullName))" }) -join ', ')"
+    }
+    Write-Evidence ('{0} ({1}, {2}): built in {3:0} s, {4}' -f $dll.Name, $Label, $Machine, $clock.Elapsed.TotalSeconds, (Format-Size $dll.Length))
+    Write-Evidence "  $($dll.FullName)"
     $dll.FullName
+}
+
+# The parts of Foundation that are in the DLLs of a folder, linked in or as a DLL. Every Swift module leaves its name in the
+# descriptions of its types, and ICU leaves the name of its data.
+function Get-FoundationPart([string]$Folder) {
+    $parts = [ordered]@{
+        Foundation = '(?<![A-Za-z0-9_])Foundation\x00'
+        FoundationInternationalization = '(?<![A-Za-z0-9_])FoundationInternationalization\x00'
+        ICU = 'icudt[0-9]+'
+    }
+    $texts = Get-ChildItem -LiteralPath $Folder -Filter '*.dll' | ForEach-Object { [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($_.FullName)) }
+    $parts.Keys | Where-Object { @($texts) -cmatch $parts[$_] }
+}
+
+# The service must not have what it does not need (Sources/PassTunnelVPNConfig/OVPNSanitizer.swift). The app needs all of
+# it, which shows that the search finds it.
+function Assert-FoundationPart([string]$Folder) {
+    $parts = @(Get-FoundationPart $Folder)
+    Write-Evidence "  besides FoundationEssentials: $(if ($parts) { $parts -join ', ' } else { 'nothing' })"
+    if ((Split-Path $Folder -Leaf) -eq 'PassTunnelServiceCore') {
+        if ($parts) { throw "the service has $($parts -join ', ')" }
+    } elseif ($parts.Count -ne 3) {
+        throw 'the search for the parts of Foundation does not find those of the app, so it proves nothing for the service'
+    }
 }
 
 function Invoke-Checks([string[]]$Arguments) {
@@ -61,6 +103,7 @@ function Test-Library([string]$Dll, [string]$Label) {
     $folder = Join-Path $Output "$Label\$name"
     $null = New-Item -ItemType Directory -Force -Path $folder
     $runtime = @(Invoke-Checks 'load', $Dll | Where-Object { $_.StartsWith($swiftRoot, "OrdinalIgnoreCase") })
+    if ($Label -eq 'static' -and $runtime) { throw "needs Swift DLLs: $($runtime -join ', ')" }
     Copy-Item -LiteralPath (@($Dll) + $runtime) -Destination $folder
     $env:PATH = $pathWithoutSwift
     try {
@@ -73,6 +116,7 @@ function Test-Library([string]$Dll, [string]$Label) {
         Write-Evidence "$name ($Label): $($files.Count) files, $(Format-Size $total), $(Format-Size (Get-Item "$folder.zip").Length) as a zip"
         $files | ForEach-Object { Write-Evidence ('  {0,-40} {1,12:N0} bytes' -f $_.Name, $_.Length) }
         Write-Evidence "  also imports: $((Get-ForeignImport $folder) -join ', ')"
+        Assert-FoundationPart $folder
         $log = Join-Path $Output "$name-$Label.log"
         try {
             Invoke-Checks 'check', $fixtures, $shipped, $log | ForEach-Object { Write-Evidence "  $_" }
@@ -98,26 +142,25 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'the C# checks do not build' }
     $checks = (Get-ChildItem -LiteralPath (Join-Path $artifacts 'bin') -Filter 'PassTunnel.CoreInterface.exe' -Recurse | Select-Object -First 1).FullName
 
+    $static = @('--static-swift-stdlib')
     $failed = @(foreach ($name in $libraries) {
-        if (-not (Test-Step $name { Test-Library (Build-Library $name @()) 'dynamic' })) { $name }
+        if (-not (Test-Step $name { Test-Library (Build-Library $name 'static' '0x8664' $static) 'static' })) { $name }
     })
-    # The service must not load what it does not need (Sources/PassTunnelVPNConfig/OVPNSanitizer.swift).
-    $unneeded = Get-ChildItem -Path "$Output\dynamic\PassTunnelServiceCore\*" -Include 'Foundation.dll', 'FoundationInternationalization.dll', '_FoundationICU.dll'
-    if ($unneeded) {
-        Write-Evidence "PassTunnelServiceCore: FAILED: loads $($unneeded.Name -join ', ')"
-        $failed += 'the parts of Foundation the service loads'
-    }
 
     if ($Variants) {
         foreach ($name in $libraries) {
-            $null = Test-Step "static $name" { Test-Library (Build-Library $name @('--static-swift-stdlib')) 'static' }
+            $null = Test-Step "ARM64 $name" {
+                $dll = Build-Library $name 'arm64' '0xAA64' ($static + '--triple', 'aarch64-unknown-windows-msvc')
+                $folder = Join-Path $Output "arm64\$name"
+                $null = New-Item -ItemType Directory -Force -Path $folder
+                Copy-Item -LiteralPath $dll -Destination $folder
+                Write-Evidence "  imports: $((Get-ForeignImport $folder) -join ', ')"
+                Assert-FoundationPart $folder
+                Write-Evidence '  not run: this machine is x64'
+            }
         }
         foreach ($name in $libraries) {
-            $null = Test-Step "ARM64 $name" {
-                $bytes = [IO.File]::ReadAllBytes((Build-Library $name @('--triple', 'aarch64-unknown-windows-msvc')))
-                $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
-                Write-Evidence ('  machine type 0x{0:X4} (ARM64 is 0xAA64); not run on this machine' -f $machine)
-            }
+            $null = Test-Step "dynamic $name" { Test-Library (Build-Library $name 'dynamic' '0x8664' @()) 'dynamic' }
         }
     }
     if ($failed) { throw "failed: $($failed -join ', ')" }

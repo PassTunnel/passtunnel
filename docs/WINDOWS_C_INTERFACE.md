@@ -67,8 +67,8 @@ leaves no room for these.
 | `verb` | the config's log level; missing when it sets none |
 | `tls_version_min` | the arguments of the `--tls-version-min` the service must pass after the config, as the macOS helper does |
 
-It takes time in proportion to the config. The slowest 1 MiB that the checks found (`up` on every line) took 2.2 seconds of
-processor time on an Apple silicon Mac and gave 18 MB of violations. So the service needs its own, lower limit on the size
+It takes time in proportion to the config. The slowest 1 MiB that the checks found (`up` on every line) took 2.1 seconds on a
+`windows-2025` runner and gave 18 MB of violations. So the service needs its own, lower limit on the size
 of a request and on how many a user may have running.
 
 ### `passtunnel_call`
@@ -119,13 +119,14 @@ reused. That covers passwords, TOTP secrets and private keys in the app, and pri
 
 - every golden case that belongs to it. It fails when a file, a group or a case is not run;
 - hostile input: null pointers for the input and the result, negative and too large lengths, invalid UTF-8, NUL,
-  JSON that is malformed, huge or nested up to a million levels, paths around the limits of Windows, every field missing, of another type or with an extreme number, and over 100,000 changed copies of real inputs.
-  The input ends at a page that cannot be read, so reading past it would end the process;
+  JSON that is malformed, huge or nested up to a million levels, paths around the limits of Windows, every field missing, of
+  another type or with an extreme number, and over 100,000 changed copies of real inputs. The input ends at a page that cannot be read, so reading past it would end the process;
 - on Windows, paths to a server in every spelling we know, with a named pipe that would notice a connection;
 - calls from 8 threads at once, and enough calls to see memory grow.
 
-`Tests/windows/run-core-interface-proof.ps1` runs it on Windows with only the DLLs that would be shipped, and measures them
-(the job "C interface from C#" in the workflow "Windows"). On a Mac:
+`Tests/windows/run-core-interface-proof.ps1` runs it on Windows with the DLLs as they are shipped and Swift off the PATH,
+and measures them (the job "C interface from C#" in the workflow "Windows"). Started by hand, the job also builds the
+DLLs for ARM64 and with the Swift DLLs. On a Mac:
 
 ```sh
 PASSTUNNEL_C_INTERFACE=1 swift build -c release --product PassTunnelAppCore
@@ -137,14 +138,25 @@ The two DLLs are only in `Package.swift` on Windows or with `PASSTUNNEL_C_INTERF
 
 ## What has to be shipped
 
-Each DLL needs the Swift DLLs it loads next to it. Measured on `windows-2025` (x64, Swift 6.4.1, release build), before the
-service was changed to load only `FoundationEssentials`:
+One file for the service and one for the app. The Swift runtime is linked into both:
 
-| | Files | Size | As a zip |
-|---|---|---|---|
-| Service | 16 | 57.5 MB | 22.8 MB |
-| App | 16 | 73.1 MB | 27.5 MB |
+```powershell
+./scripts/invoke-swift-windows.ps1 build --configuration release --product PassTunnelServiceCore --static-swift-stdlib
+```
 
-44.4 MB of each were `_FoundationICU.dll`, `Foundation.dll` and `FoundationInternationalization.dll`. The service should no
-longer need them, and the job fails if it loads one. Static linking and ARM64 are not measured yet. The job writes the
-current list and sizes to its summary.
+So there is no Swift DLL that could be missing, of another version, or replaced next to a service that runs as SYSTEM.
+Measured on `windows-2025` (x64, Swift 6.4.1, release build):
+
+| | Linked in, as shipped | As a zip | With Swift DLLs | As a zip |
+|---|---|---|---|---|
+| Service | 1 file, 14.3 MB | 4.6 MB | 12 files, 15.0 MB | 5.5 MB |
+| App | 1 file, 78.1 MB | 27.8 MB | 16 files, 73.2 MB | 27.5 MB |
+
+Both ways pass all checks. The slowest call took 2.1 seconds in the service and 3.5 seconds in the app.
+
+- **Visual C++ runtime.** Both DLLs still import `VCRUNTIME140.dll` and `MSVCP140.dll`. These are Microsoft's and not part of
+  Swift; the runner has them. The installer has to make sure that they are there. Everything else they import comes with
+  Windows.
+- **The service has less in it.** On Windows, `PassTunnelVPNConfig` and the service's interface use only
+  `FoundationEssentials`. The job fails if the rest of Foundation or ICU gets into the service's DLL.
+- **ARM64.** Swift finishes both builds for ARM64 on the x64 runner. Nothing has run on an ARM64 machine yet.

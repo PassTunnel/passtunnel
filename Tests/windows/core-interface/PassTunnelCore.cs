@@ -53,8 +53,9 @@ public sealed unsafe class PassTunnelCore
     /// Loads a library, which then stays loaded: the Swift runtime cannot be unloaded.
     /// </summary>
     /// <param name="path">
-    /// The full path, so that Windows looks for the Swift DLLs next to it first. All of them have to be there: for one
-    /// that is missing, Windows goes on to the folders in PATH, which is not safe in a service.
+    /// The full path, so that Windows does not search for the library. The Swift runtime is linked into it, so there are no
+    /// Swift DLLs to ship. It does need the Visual C++ runtime (<c>VCRUNTIME140.dll</c>, <c>MSVCP140.dll</c>): for a DLL that
+    /// is missing, Windows goes on to the folders in PATH, which is not safe in a service.
     /// </param>
     /// <exception cref="InvalidOperationException">The library has another interface version.</exception>
     public PassTunnelCore(string path)
