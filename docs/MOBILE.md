@@ -158,8 +158,7 @@ Designed in #226; the Mac's side is G2 in [ARCHITECTURE.md](ARCHITECTURE.md#prof
 2. **Android VPN**: openvpn3, the credential rules above, always-on for profiles without
    confirmation, VPN declaration and demo video.
 3. **iPhone additions**: AutoFill, App Intents and Shortcuts, widgets.
-4. **Later, each decided on its own**: FortiGate on Android, sync between Mac and iPhone, Linux and
-   Windows.
+4. **Later, each decided on its own**: FortiGate on Android and sync between Mac and iPhone.
 
 ## Rules for both apps
 
