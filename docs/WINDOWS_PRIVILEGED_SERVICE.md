@@ -13,10 +13,11 @@ installer yet, and nothing here is shipped.
 It is in this repository so that the C# code and `PassTunnelServiceCore.dll`, built from Swift
 ([WINDOWS_C_INTERFACE.md](WINDOWS_C_INTERFACE.md)), always come from the same commit.
 
-**Status:** the service has run twice on GitHub's `windows-2025` runner on 2026-12-21, with OpenVPN 2.7.10 and its ovpn-dco driver.
-In the second run about every second connect ended with a timeout, because [a message got lost](#one-side-at-a-time), and two
-steps of the proof were wrong themselves. What was changed since is checked without Windows, as [below](#checks), and
-**has not run on Windows yet**.
+**Status:** the service has run three times on GitHub's `windows-2025` runner (amd64) on 2026-12-21, with OpenVPN 2.7.10
+and its ovpn-dco driver. In the second run about every second connect ended with a timeout, because
+[a message got lost](#one-side-at-a-time). In the third every step of the proof passed, with 251 of 251 policy checks, and
+the hang did not come back. Not tried on Windows: a secret longer than about 150 bytes (only the check that imitates
+OpenVPN on Windows covers it), a session of an hour, ARM64, and a computer other than the runner.
 
 **Not done:** pushed routes and DNS. Until then only the tunnel's own network is reachable, also for a profile that wants all
 traffic in the tunnel, so the service must not be shipped like this. See [Next](#next-routes-and-dns).
@@ -132,7 +133,7 @@ Most servers renew the encryption after an hour (`reneg-sec`, 3600 by default at
 | a password only | the service gives it again, and the session goes on |
 
 It does not hang. The ovpn-dco driver changes nothing here: OpenVPN itself handles the renewal and gives the driver the new
-keys. In the run of 2026-12-21 the server asked after 20 seconds, and OpenVPN logged each time
+keys. In the first run of 2026-12-21 the server asked after 20 seconds, and OpenVPN logged each time
 `TLS: refusing premature incoming renegotiation request`. OpenVPN 2.7.10 has a new rule in `ssl.c` that 2.7.9 does not have: a server may
 not ask again in the first `hand-window` seconds of a key (60 by default, or half of the client's `reneg-sec` if that is less). After
 an hour that time is long over. The test profile now has `hand-window 10`. A server that asks earlier than that repeats its request for
@@ -158,7 +159,7 @@ for the tunnel's network takes the default route meanwhile (measured on the `win
 the address with the state Preferred, which Windows 10 and later accept and then check for duplicates in the background.
 No setting of the adapter is changed for it.
 
-In the run of 2026-12-21 the address was usable at most 6 ms after it was added, in every connect, and
+In the runs of 2026-12-21 the address was usable at most 8 ms after it was added, and
 the first request after `connected` went through the tunnel. The reply to `connect` contains this time. Before the address
 is added, traffic for that network still takes the default route, as it does without a VPN.
 
