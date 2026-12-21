@@ -1,0 +1,138 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace PassTunnel.CoreInterface;
+
+/// <summary>Why the library refused a call. The numbers are part of the interface.</summary>
+public enum CoreStatus
+{
+    Ok = 0,
+    /// <summary>A null pointer or a negative length. Cannot happen through <see cref="PassTunnelCore"/>.</summary>
+    InvalidArgument = 1,
+    /// <summary>The input is over the limit, or the result would be.</summary>
+    TooLarge = 2,
+    InvalidUtf8 = 3,
+    /// <summary>Not JSON, nested too deeply, or a field is missing or has the wrong type.</summary>
+    InvalidRequest = 4,
+    UnknownOperation = 5,
+    /// <summary>A defect in the library.</summary>
+    Failed = 6
+}
+
+public sealed class CoreException(CoreStatus status) : Exception($"The PassTunnel core refused the call: {status}.")
+{
+    public CoreStatus Status { get; } = status;
+}
+
+/// <summary>
+/// The shared Swift code, through one of its two C libraries. docs/WINDOWS_C_INTERFACE.md lists the operations.
+/// <list type="bullet">
+/// <item><c>PassTunnelServiceCore</c>, for the privileged service, has <see cref="Sanitize"/> only.</item>
+/// <item><c>PassTunnelAppCore</c>, for the app, has <see cref="Call"/> only.</item>
+/// </list>
+/// Any thread with at least 512 KB of stack may call at any time.
+/// <para>
+/// A refusal that is part of the job (a config that is not allowed, a wrong secret) is in the JSON result. An
+/// input the library cannot read at all is a <see cref="CoreException"/>.
+/// </para>
+/// <para>
+/// Results can hold passwords and private keys. The library's own copy is wiped before it is freed; wipe the
+/// returned array with <c>CryptographicOperations.ZeroMemory</c>, and do not log it.
+/// </para>
+/// </summary>
+public sealed unsafe class PassTunnelCore
+{
+    /// <summary>The interface this file is written for.</summary>
+    public const int InterfaceVersion = 1;
+
+    readonly delegate* unmanaged[Cdecl]<byte*, nint, void> free;
+    readonly delegate* unmanaged[Cdecl]<byte*, nint, byte**, nint*, int> sanitize;
+    readonly delegate* unmanaged[Cdecl]<byte*, nint, byte*, nint, byte**, nint*, int> call;
+
+    /// <summary>
+    /// Loads a library, which then stays loaded: the Swift runtime cannot be unloaded.
+    /// </summary>
+    /// <param name="path">
+    /// The full path, so that Windows looks for the Swift DLLs next to it first. All of them have to be there: for one
+    /// that is missing, Windows goes on to the folders in PATH, which is not safe in a service.
+    /// </param>
+    /// <exception cref="InvalidOperationException">The library has another interface version.</exception>
+    public PassTunnelCore(string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("A full path is required.", nameof(path));
+        var library = NativeLibrary.Load(path);
+        var version = (delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(library, "passtunnel_interface_version");
+        if (version() != InterfaceVersion)
+            throw new InvalidOperationException($"{Path.GetFileName(path)} has interface {version()}, expected {InterfaceVersion}.");
+        free = (delegate* unmanaged[Cdecl]<byte*, nint, void>)NativeLibrary.GetExport(library, "passtunnel_free");
+        if (NativeLibrary.TryGetExport(library, "passtunnel_sanitize", out var export))
+            sanitize = (delegate* unmanaged[Cdecl]<byte*, nint, byte**, nint*, int>)export;
+        if (NativeLibrary.TryGetExport(library, "passtunnel_call", out export))
+            call = (delegate* unmanaged[Cdecl]<byte*, nint, byte*, nint, byte**, nint*, int>)export;
+    }
+
+    /// <summary>Whether this is the service's library, not the app's.</summary>
+    public bool IsForService => sanitize != null;
+
+    /// <summary>Checks an OpenVPN config of at most 1 MiB before it runs with the service's rights.</summary>
+    /// <returns>
+    /// JSON with either <c>output</c>, the config to run, or <c>violations</c> (<c>line</c>, <c>directive</c>,
+    /// <c>reason</c>); <c>verb</c>, when the config sets it; and <c>tls_version_min</c>, the arguments of the
+    /// <c>--tls-version-min</c> to pass to OpenVPN after the config.
+    /// </returns>
+    public byte[] Sanitize(ReadOnlySpan<byte> config)
+    {
+        fixed (byte* start = config)
+        {
+            var status = Sanitize(start, config.Length, out var result);
+            return status == CoreStatus.Ok ? result : throw new CoreException(status);
+        }
+    }
+
+    /// <summary>Runs an operation of the app's library, for example <c>totp/code</c>.</summary>
+    /// <param name="request">
+    /// UTF-8 JSON, at most 8 MiB and 64 levels deep. Write it with <c>JavaScriptEncoder.UnsafeRelaxedJsonEscaping</c>: the default
+    /// encoder makes six bytes of many characters.
+    /// </param>
+    /// <returns>JSON, with <c>error</c> as its only key when the operation refuses the input.</returns>
+    public byte[] Call(string operation, ReadOnlySpan<byte> request)
+    {
+        var name = Encoding.UTF8.GetBytes(operation);
+        fixed (byte* nameStart = name, start = request)
+        {
+            var status = Call(nameStart, name.Length, start, request.Length, out var result);
+            return status == CoreStatus.Ok ? result : throw new CoreException(status);
+        }
+    }
+
+    // The same with raw pointers, for the checks of bad ones.
+
+    internal CoreStatus Sanitize(byte* config, nint length, out byte[] result)
+    {
+        if (sanitize == null) throw new NotSupportedException("This library has no passtunnel_sanitize.");
+        byte* buffer = null;
+        nint size = 0;
+        return Take(sanitize(config, length, &buffer, &size), buffer, size, out result);
+    }
+
+    internal CoreStatus Call(byte* operation, nint operationLength, byte* request, nint length, out byte[] result)
+    {
+        if (call == null) throw new NotSupportedException("This library has no passtunnel_call.");
+        byte* buffer = null;
+        nint size = 0;
+        return Take(call(operation, operationLength, request, length, &buffer, &size), buffer, size, out result);
+    }
+
+    CoreStatus Take(int status, byte* buffer, nint size, out byte[] result)
+    {
+        try
+        {
+            result = new ReadOnlySpan<byte>(buffer, checked((int)size)).ToArray();
+        }
+        finally
+        {
+            free(buffer, size);
+        }
+        return (CoreStatus)status;
+    }
+}

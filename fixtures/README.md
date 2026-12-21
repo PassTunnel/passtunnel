@@ -9,6 +9,9 @@ GlobalProtect portal addresses ([docs/MOBILE.md](../docs/MOBILE.md), "Shared log
   so the files are always what the Mac app does.
 - The Android port reads a copy pinned to a commit of this repository; its check fails when the copy
   is not that commit's `fixtures/`. Update the pin to take new cases.
+- On Windows, a C# program runs them through the C interface to `PassTunnelKit`
+  ([docs/WINDOWS_C_INTERFACE.md](../docs/WINDOWS_C_INTERFACE.md)), without the two files for Cisco AnyConnect and Palo Alto
+  GlobalProtect.
 
 ## Format
 
@@ -113,6 +116,7 @@ Not here, on purpose: FortiGate and openconnect config rendering (neither runs o
    should do but does not: the code is the reference, and a disagreement is a bug to fix in the code
    first.
 3. `swift test` must pass. A new file or group also needs its operation in
-   `Tests/PassTunnelKitTests/FixtureRunner.swift`, and a row in the table above.
+   `Tests/PassTunnelKitTests/FixtureRunner.swift`, one in `Sources/PassTunnelAppInterface/Operations.swift` with its
+   inputs in `Tests/windows/core-interface/FixtureChecks.cs`, and a row in the table above.
 4. Android takes the change by moving its pinned copy to the new commit, and fixes its code until its
    tests pass.

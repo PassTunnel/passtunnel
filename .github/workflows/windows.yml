@@ -40,6 +40,32 @@ jobs:
       - name: Test PassTunnelKitTests
         run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 test --filter PassTunnelKitTests
 
+  # The C interface for the C# app and service (docs/WINDOWS_C_INTERFACE.md). Started by hand, it also tries
+  # static linking and ARM64.
+  interface:
+    name: C interface from C#
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Swift 6.4.1
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build, check and measure the C interface
+        run: ./Tests/windows/run-core-interface-proof.ps1 -Variants:$${{ github.event_name == 'workflow_dispatch' }}
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-core-interface
+          path: ${{ runner.temp }}/passtunnel-core-interface/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
   probes:
     name: Probe Shared, Core and CLI
     runs-on: windows-2025

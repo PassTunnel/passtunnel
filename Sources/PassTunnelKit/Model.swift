@@ -401,11 +401,18 @@ public struct Profile: Codable, Identifiable, Equatable {
     }
 
     /// ISO 8601 (UTC) for dates in profile.json.
-    static let dateFormatter: ISO8601DateFormatter = {
+    #if canImport(Darwin)
+    static let dateFormatter = makeDateFormatter()
+    #else
+    // Foundation elsewhere sets the formatter up on first use without a lock, so threads must not share one.
+    static var dateFormatter: ISO8601DateFormatter { makeDateFormatter() }
+    #endif
+
+    private static func makeDateFormatter() -> ISO8601DateFormatter {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         return f
-    }()
+    }
 }
 
 extension CodingUserInfoKey {

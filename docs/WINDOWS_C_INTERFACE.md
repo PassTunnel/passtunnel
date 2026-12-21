@@ -1,0 +1,130 @@
+# C interface for the Windows app and service
+
+The Windows app and its privileged service are to be written in C#. The rules they share with the other
+apps (profiles, codes, the OpenVPN import and above all the OpenVPN sanitizer) stay in Swift, in `PassTunnelKit` and
+`PassTunnelVPNConfig`. C# reaches them through two DLLs with a C interface (issue #386).
+
+| DLL | For | Links | Functions |
+|---|---|---|---|
+| `PassTunnelServiceCore` | the service (SYSTEM) | `PassTunnelVPNConfig` | `passtunnel_sanitize` |
+| `PassTunnelAppCore` | the app (the user) | `PassTunnelKit`, `PassTunnelVPNConfig`, swift-crypto | `passtunnel_call` |
+
+Both also have `passtunnel_interface_version` and `passtunnel_free`. As on the Mac, the privileged side gets nothing but
+the sanitizer: no profile or JSON parser, no files, no crypto.
+
+From C#, use the class in [`Tests/windows/core-interface/PassTunnelCore.cs`](../Tests/windows/core-interface/PassTunnelCore.cs).
+It loads a DLL, checks its version, and copies, wipes and frees the results.
+
+## Functions
+
+```c
+int32_t passtunnel_interface_version(void);
+void    passtunnel_free(uint8_t *buffer, intptr_t length);
+
+int32_t passtunnel_sanitize(const uint8_t *config, intptr_t length, uint8_t **result, intptr_t *result_length);
+
+int32_t passtunnel_call(const uint8_t *operation, intptr_t operation_length,
+                        const uint8_t *request, intptr_t request_length,
+                        uint8_t **result, intptr_t *result_length);
+```
+
+One function with JSON in and out, instead of one per operation, because the JSON of nearly every operation is already
+defined and tested by `fixtures/`, and a new field or operation then changes no signature. The service passes the
+config as plain text, so that nothing under SYSTEM parses JSON from outside.
+
+- **Text** is UTF-8 with its length in bytes, without a final NUL. A NUL inside is an ordinary character.
+- **Result.** With status 0, `*result` is UTF-8 JSON that belongs to the caller, who gives it back to `passtunnel_free` of
+  the same DLL with the same length. With any other status it is null and 0.
+- **Threads.** Any thread may call at any time. Calls share nothing and do not wait for each other. The checks
+  below run with 512 KB of stack.
+- **Version.** Refuse a DLL whose number is not the one the caller was written for. It is raised with every change that a
+  caller has to follow. It does not tell two builds with the same interface apart.
+- The DLLs cannot be unloaded.
+
+| Status | |
+|---|---|
+| 0 | done; a refusal that is part of the job is in the JSON |
+| 1 | null pointer or negative length |
+| 2 | too large: a config over 1 MiB (in either DLL), a request over 8 MiB, a name over 16 KiB for `slugs/make`, or a `codes/compose` result that could be over 8 MiB |
+| 3 | not valid UTF-8 |
+| 4 | not JSON, nested deeper than 64 levels, or a field is missing or has the wrong type |
+| 5 | unknown operation |
+| 6 | a defect in the library |
+
+A length that is larger than the buffer cannot be noticed. The C# class takes a `ReadOnlySpan`, so it cannot happen there.
+
+### `passtunnel_sanitize`
+
+`OVPNSanitizer.sanitize`. Run it in the service on the config OpenVPN is about to get, whatever the app checked before.
+
+| Key | |
+|---|---|
+| `output` | the config to run |
+| `violations` | instead of `output`: every refused line, with `line` (0: the file as a whole), `directive` and `reason` |
+| `verb` | the config's log level; missing when it sets none |
+| `tls_version_min` | the arguments of the `--tls-version-min` the service must pass after the config, as the macOS helper does |
+
+It takes time in proportion to the config. The slowest 1 MiB that the checks found (`up` on every line) took 2.2 seconds of
+processor time on an Apple silicon Mac and gave 18 MB of violations. So the service needs its own, lower limit on the size
+of a request and on how many a user may have running.
+
+### `passtunnel_call`
+
+An operation is named after a file and group of `fixtures/`: `totp/code` is the group `code` of `totp.json`.
+[fixtures/README.md](../fixtures/README.md) has the inputs, the outputs and the kinds of `error`. An optional input
+may be missing or `null`.
+
+`totp/code` `totp/remaining` `totp/decode_secret` `totp/base32_encode` `otpauth/parse` `codes/presets`
+`codes/validate_template` `codes/compose` `ovpn-sanitizer/tokens` `ovpn-analyzer/analyze` `ovpn-inliner/inline`
+`ovpn-inliner/prepare` `ovpn-inliner/strip_credentials` `ovpn-import/review` `route-entries/parse_list`
+`share-files/decode` `share-files/encode` `slugs/make` `slugs/suffixed` `slugs/is_valid` `profile-merge/merge`
+`profile-json/save` `profile-fields/set`
+
+What differs from the fixtures:
+
+- `ovpn-inliner/inline`, `ovpn-inliner/prepare` and `ovpn-import/review` take `base_dir`, the full path of the config's
+  folder, instead of `files` and `binary_files`, and read the files themselves, so that the rules for which files a
+  config may name stay in one place. Without `base_dir`, `prepare` and `review` embed no files. A path that starts with two
+  slashes or backslashes is refused on Windows: opening it would offer the user's sign-in to a server the config names.
+- `share-files/decode` takes and `share-files/encode` gives `file` as a string, the exact text of the `.passtunnel` file.
+- There are three more kinds of `error`: `file_too_large` (one file over 1 MiB, or 8 MiB for all files of a config),
+  `file_error` and `invalid_file`; `detail` is the name.
+
+Not here: Cisco AnyConnect and Palo Alto GlobalProtect addresses (`anyconnect-servers.json`,
+`globalprotect-servers.json`) and everything FortiGate and openconnect need to connect, because the first Windows version
+has only OpenVPN and codes. Nor what the Mac's `ProfileStore` does: which fields an import takes from a share file, checking
+the config in it (`ovpn-inliner/prepare` without `base_dir`), and storing files.
+
+## Secrets
+
+The DLLs log nothing and keep nothing between calls. A result is wiped before it is freed. The caller wipes its request
+and its copy of the result.
+
+Not wiped: the copies that Swift strings, the JSON coder and the code itself make while a call runs. Swift gives no
+way to wipe them. They are freed when the call returns, and what was in them can stay in the process's memory until it is
+reused. That covers passwords, TOTP secrets and private keys in the app, and private keys in the service.
+
+## Checks
+
+`Tests/windows/core-interface` is a C# program that calls each DLL with
+
+- every golden case that belongs to it. It fails when a file, a group or a case is not run;
+- hostile input: bad pointers and lengths, invalid UTF-8, NUL, JSON that is malformed, huge or nested up to a million
+  levels, every field missing, of another type or with an extreme number, and over 100,000 changed copies of real inputs.
+  The input ends at a page that cannot be read, so reading past it would end the process;
+- calls from 8 threads at once, and enough calls to see memory grow.
+
+`Tests/windows/run-core-interface-proof.ps1` runs it on Windows with only the DLLs that would be shipped, and measures them
+(the job "C interface from C#" in the workflow "Windows"). On a Mac:
+
+```sh
+PASSTUNNEL_C_INTERFACE=1 swift build -c release --product PassTunnelAppCore
+dotnet run --project Tests/windows/core-interface --artifacts-path /tmp/core-interface -- \
+  check fixtures "$(swift build -c release --show-bin-path)/libPassTunnelAppCore.dylib" /tmp/core-interface.log
+```
+
+The two DLLs are only in `Package.swift` on Windows or with `PASSTUNNEL_C_INTERFACE=1`.
+
+## What has to be shipped
+
+Not measured on Windows yet. The job writes it to its summary.
