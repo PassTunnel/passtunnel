@@ -316,7 +316,7 @@ once they lead nowhere (passtunneld on Linux answers that request and removes no
   name, but cannot list, rename or replace anything). The run directory is deleted when the tunnel stops.
 - OpenVPN gets fixed flags after `--config`, so they override anything left in the file:
   `--management <run directory>/mgmt.sock unix`, `--management-client-user <your user name>`,
-  `--verb` (the configuration's `verb`, at most 4; 3 when it sets none), `--auth-nocache`,
+  `--verb` (the configuration's `verb`, at least 3 and at most 4; 3 when it sets none), `--mute 0`, `--auth-nocache`,
   `--remap-usr1 SIGTERM`, `--connect-retry-max 3`, `--tls-version-min 1.2` (`1.3` when the
   `tls-version-min` OpenVPN applies from the configuration is 1.3, read with OpenVPN's own rules so a
   line OpenVPN ignores changes nothing; the flag never lowers it), and explicit
@@ -1174,7 +1174,7 @@ command yourself, limited further by the read-only default.**
   TOTP secret.
 - **Logs.** The VPN tools receive credentials through root-owned files, not on the command line,
   and do not log them or key material at the verbosity the helper allows: OpenVPN always runs with
-  `--verb` at most 4, whatever the configuration says, and openfortivpn runs at its default level
+  `--verb` 3 or 4, whatever the configuration says, and openfortivpn runs at its default level
   (the helper passes no `-v`, and the configuration it writes has no setting for it or for pppd's
   debug output). `get_logs` adds two filters. It leaves out lines that look like key material or
   packet dumps (OpenVPN `TLS: tls_…` traces and any line with a run of 32 or more hex digits, also

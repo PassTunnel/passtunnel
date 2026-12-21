@@ -519,15 +519,47 @@ public enum VPNLog {
 
     // MARK: why an attempt failed
 
-    /// The credentials went to the server: OpenVPN sends them right after the TLS handshake ("Control
-    /// Channel: TLSv1.3, …", then "Peer Connection Initiated"), openfortivpn in its login request once it
-    /// is "Connected to gateway"; or the server answered the sign-in.
+    /// The credentials went to the server, or may have. OpenVPN sends them without a word once the server
+    /// acknowledged its first packet and the TLS handshake allows it; "Control Channel: TLSv1.3, …" and "Peer
+    /// Connection Initiated" follow only after the server's own key message. So the server's first packet counts
+    /// (#393), unless OpenVPN itself stopped the handshake (`openVPNRefusedServer`). openfortivpn sends them in its
+    /// login request once it is "Connected to gateway"; or the server answered the sign-in.
     public static func credentialsSent(_ text: String) -> Bool {
         let markers = [
             "Control Channel: ", "Peer Connection Initiated", "PUSH_REPLY", "Initialization Sequence Completed",
             "Connected to gateway.", "Authenticated.", "has allocated a VPN", "Tunnel is up and running"
         ]
         return markers.contains { text.contains($0) } || isAuthFailure(text)
+            || (text.contains(openVPNFirstPacket) && !openVPNRefusedServer(text))
+    }
+
+    /// OpenVPN's line for the server's first packet, at `verb 3` (`HelperCore.minVerbosity`).
+    static let openVPNFirstPacket = "TLS: Initial packet from "
+
+    /// OpenVPN's lines for a check of the server's certificate that failed, each of which ends the handshake
+    /// before the credentials can be sent (`verify_callback`, `verify_cert` and `verify_peer_cert` in its sources).
+    static let openVPNServerRefusals = [
+        "VERIFY ERROR: ", "VERIFY nsCertType ERROR: ", "VERIFY KU ERROR", "VERIFY EKU ERROR", "VERIFY X509NAME ERROR: ",
+        "TLS Error: --tls-verify/--peer-fingerprint certificate hash verification failed"
+    ]
+
+    /// The log proves that OpenVPN stopped the handshake because of the server's certificate: one of
+    /// `openVPNServerRefusals` starts a line after the server's first packet, and no other such packet is in the log.
+    /// Stricter than `openVPNPeerCheckFailure`: a certificate's name can hold those words, and line separators other
+    /// than the log's, so only a line break of the log starts a line.
+    static func openVPNRefusedServer(_ text: String) -> Bool {
+        var answered = false
+        var refused = false
+        for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+            if raw.contains(openVPNFirstPacket) {
+                if answered { return false }
+                answered = true
+            } else if answered, !refused {
+                let line = withoutTimestamp(raw)
+                refused = openVPNServerRefusals.contains { line.hasPrefix($0) }
+            }
+        }
+        return refused
     }
 
     /// What a failed attempt's log says went wrong, and the tool's words for it.
@@ -689,8 +721,8 @@ public enum VPNLog {
         return hosts
     }
 
-    /// OpenVPN's words when the server's certificate failed one of the config's checks during the handshake (before
-    /// anything was sent): "VERIFY ERROR: depth=0, error=…", "VERIFY X509NAME ERROR: …", "VERIFY KU ERROR",
+    /// OpenVPN's words when the server's certificate failed one of the config's checks during the handshake (whether
+    /// that kept the sign-in back is `credentialsSent`'s to say): "VERIFY ERROR: depth=0, error=…", "VERIFY X509NAME ERROR: …", "VERIFY KU ERROR",
     /// "VERIFY EKU ERROR", a `peer-fingerprint` mismatch, OpenSSL's "certificate verify failed". nil when there is none.
     public static func openVPNPeerCheckFailure(_ text: String) -> String? {
         let markers = [

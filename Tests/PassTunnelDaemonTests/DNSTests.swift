@@ -1330,7 +1330,8 @@ final class DaemonDNSTests: DNSTestCase {
     func testArguments() {
         let common =
             HelperCore.ignoredPushPrefixes.flatMap { ["--pull-filter", "ignore", $0] } + [
-                "--server-poll-timeout", "10", "--config", "/c", "--verb", "3", "--management", "/m", "unix", "--management-client-user", "alice",
+                "--server-poll-timeout", "10", "--config", "/c", "--verb", "3", "--mute", "0", "--management", "/m", "unix",
+                "--management-client-user", "alice",
                 "--auth-nocache", "--remap-usr1", "SIGTERM", "--connect-retry-max", "3", "--tls-version-min", "1.2"
             ]
         XCTAssertEqual(

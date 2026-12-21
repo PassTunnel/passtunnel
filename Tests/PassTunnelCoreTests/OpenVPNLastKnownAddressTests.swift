@@ -188,7 +188,8 @@ extension ConnectionManagerTests {
     func testOpenVPNACertificateFailureAtTheAddressForgetsIt() async throws {
         let r = try await openVPNConnectedOnce()
         let verify =
-            "2026-11-20 09:41:01 VERIFY KU ERROR\n"
+            "2026-11-20 09:41:01 TLS: Initial packet from [AF_INET]203.0.113.5:1194, sid=0a1b2c3d 4e5f6a7b\n"
+            + "2026-11-20 09:41:01 VERIFY KU ERROR\n"
             + "2026-11-20 09:41:01 OpenSSL: error:0A000086:SSL routines::certificate verify failed\n"
             + "2026-11-20 09:41:01 TLS Error: TLS handshake failed\n"
         logs(first: Self.ovpnNotFound, later: verify)
@@ -203,6 +204,23 @@ extension ConnectionManagerTests {
         }
         XCTAssertNil(knownOpenVPN(r.profile))
         XCTAssertFalse(FileManager.default.fileExists(atPath: LastKnownAddress.url(r.profile.id, store: store).path))
+    }
+
+    /// A server at the address answered and ended the connection: it may have the sign-in (#393), so the failure is the
+    /// run's own, not that nothing answered there.
+    func testOpenVPNAnAnswerAtTheAddressMayHaveTheSignIn() async throws {
+        let r = try await openVPNConnectedOnce()
+        logs(first: Self.ovpnNotFound, later: ConnectionFailureTests.quietAfterSignIn)
+        helper.openVPNStateLine = { "\(Int($0.timeIntervalSince1970)),CONNECTING,,,,,,," }
+        do {
+            try await r.manager.connect(r.profile.id)
+            XCTFail("connected")
+        } catch {
+            XCTAssertNotEqual(AutomationErrorCode.of(error), .hostNotFound, "\(error)")
+        }
+        XCTAssertEqual(r.manager.failures[r.profile.id]?.credentialsSent, true)
+        XCTAssertNil(r.manager.failures[r.profile.id]?.lastKnownAddress)
+        XCTAssertNotNil(knownOpenVPN(r.profile), "kept")
     }
 
     /// A helper that predates the question ignores it: the second run goes by the name, nothing is recorded about the

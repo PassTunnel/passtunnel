@@ -35,6 +35,45 @@ final class ConnectionFailureTests: XCTestCase {
 
         """
 
+    /// The server ended the connection after it read the sign-in, before its own key message.
+    static let resetAfterSignIn = """
+        2026-12-21 22:53:41 Attempting to establish TCP connection with [AF_INET]203.0.113.10:443
+        2026-12-21 22:53:41 TCP connection established with [AF_INET]203.0.113.10:443
+        2026-12-21 22:53:41 TCPv4_CLIENT link local: (not bound)
+        2026-12-21 22:53:41 TCPv4_CLIENT link remote: [AF_INET]203.0.113.10:443
+        2026-12-21 22:53:41 TLS: Initial packet from [AF_INET]203.0.113.10:443, sid=5bbf9166 e727ab66
+        2026-12-21 22:53:41 VERIFY OK: depth=1, CN=Acme CA
+        2026-12-21 22:53:41 VERIFY KU OK
+        2026-12-21 22:53:41 VERIFY EKU OK
+        2026-12-21 22:53:41 VERIFY OK: depth=0, CN=vpn.example.com
+        2026-12-21 22:53:42 Connection reset, restarting [0]
+        2026-12-21 22:53:42 SIGTERM[soft,connection-reset] received, process exiting
+
+        """
+
+    /// The server read the sign-in and never answered it.
+    static let quietAfterSignIn = """
+        2026-12-21 22:54:04 UDPv4 link local: (not bound)
+        2026-12-21 22:54:04 UDPv4 link remote: [AF_INET]203.0.113.10:1194
+        2026-12-21 22:54:04 TLS: Initial packet from [AF_INET]203.0.113.10:1194, sid=f5be8752 3ae4f1e7
+        2026-12-21 22:54:04 VERIFY OK: depth=1, CN=Acme CA
+        2026-12-21 22:54:04 VERIFY OK: depth=0, CN=vpn.example.com
+        2026-12-21 22:55:04 TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)
+        2026-12-21 22:55:04 TLS Error: TLS handshake failed
+        2026-12-21 22:55:04 SIGTERM[soft,tls-error] received, process exiting
+
+        """
+
+    static let resetBeforeAnswer = """
+        2026-12-21 22:58:40 Attempting to establish TCP connection with [AF_INET]203.0.113.10:443
+        2026-12-21 22:58:40 TCP connection established with [AF_INET]203.0.113.10:443
+        2026-12-21 22:58:40 TCPv4_CLIENT link local: (not bound)
+        2026-12-21 22:58:40 TCPv4_CLIENT link remote: [AF_INET]203.0.113.10:443
+        2026-12-21 22:58:40 Connection reset, restarting [-1]
+        2026-12-21 22:58:40 SIGTERM[soft,connection-reset] received, process exiting
+
+        """
+
     static let fixtures: [Fixture] = [
         Fixture(
             name: "macOS UDP, no answer",
@@ -132,6 +171,41 @@ final class ConnectionFailureTests: XCTestCase {
                 2026-10-25 09:41:01 TLS Error: TLS handshake failed
                 """, kind: .configuration, reason: "certificate has expired", credentialsSent: false),
         Fixture(
+            name: "server certificate for another name",
+            log: openVPNStart + """
+                2026-12-21 22:54:29 TCPv4_CLIENT link remote: [AF_INET]203.0.113.10:443
+                2026-12-21 22:54:29 TLS: Initial packet from [AF_INET]203.0.113.10:443, sid=0bcff165 8b3cb255
+                2026-12-21 22:54:29 VERIFY OK: depth=1, CN=Acme CA
+                2026-12-21 22:54:29 VERIFY X509NAME ERROR: vpn.example.com, must be other.example.com
+                2026-12-21 22:54:29 OpenSSL: error:0A000086:SSL routines::certificate verify failed:
+                2026-12-21 22:54:29 TLS_ERROR: BIO read tls_read_plaintext error
+                2026-12-21 22:54:29 TLS Error: TLS object -> incoming plaintext read error
+                2026-12-21 22:54:29 TLS Error: TLS handshake failed
+                2026-12-21 22:54:29 Fatal TLS error (check_tls_errors_co), restarting
+                2026-12-21 22:54:29 SIGTERM[soft,tls-error] received, process exiting
+                """, kind: .configuration, reason: "certificate verify failed", credentialsSent: false),
+        // The next four are OpenVPN 2.7.9's own lines (#393). In the first two the server had the code.
+        Fixture(
+            name: "TCP, reset once the server had the sign-in",
+            log: openVPNStart + resetAfterSignIn, kind: nil, reason: nil, credentialsSent: true),
+        Fixture(
+            name: "UDP, answered, then quiet during the handshake",
+            log: openVPNStart + quietAfterSignIn, kind: nil, reason: nil, credentialsSent: true),
+        Fixture(
+            name: "TCP, reset before the server said anything",
+            log: openVPNStart + resetBeforeAnswer, kind: nil, reason: nil, credentialsSent: false),
+        Fixture(
+            name: "the server refuses this computer's certificate",
+            log: openVPNStart + """
+                2026-12-21 22:58:10 TLS: Initial packet from [AF_INET]203.0.113.10:443, sid=4b6044cd 1bb6760a
+                2026-12-21 22:58:11 VERIFY OK: depth=1, CN=Acme CA
+                2026-12-21 22:58:11 VERIFY OK: depth=0, CN=vpn.example.com
+                2026-12-21 22:58:11 OpenSSL: error:0A000418:SSL routines::tlsv1 alert unknown ca:SSL alert number 48
+                2026-12-21 22:58:11 TLS_ERROR: BIO read tls_read_plaintext error
+                2026-12-21 22:58:11 TLS Error: TLS object -> incoming plaintext read error
+                2026-12-21 22:58:11 TLS Error: TLS handshake failed
+                """, kind: nil, reason: nil, credentialsSent: true),
+        Fixture(
             name: "options error",
             log: linuxStart + """
                 2026-10-25 09:41:00 Options error: --cert fails with 'client.crt': No such file or directory (errno=2)
@@ -219,6 +293,30 @@ final class ConnectionFailureTests: XCTestCase {
             XCTAssertEqual(VPNLog.credentialsSent(f.log), f.credentialsSent, f.name)
             if f.kind == .unreachable { XCTAssertEqual(VPNLog.tries(f.log), f.tries, f.name) }
         }
+    }
+
+    /// Only OpenVPN's own line about the server's certificate, after the server's one answer, shows that the sign-in
+    /// did not leave (#393): not a name in a certificate, nor a check that failed before another answer.
+    func testOnlyARefusedServerCertificateKeepsTheSignInBack() {
+        let answer = "2026-12-21 22:54:31 TLS: Initial packet from [AF_INET]203.0.113.10:443, sid=953f9d7e 0358781a\n"
+        for refusal in [
+            "VERIFY ERROR: depth=0, error=certificate has expired: CN=vpn.example.com, serial=4096",
+            "VERIFY nsCertType ERROR: CN=vpn.example.com, require nsCertType=SERVER", "VERIFY KU ERROR", "VERIFY EKU ERROR",
+            "VERIFY X509NAME ERROR: vpn.example.com, must be other.example.com",
+            "TLS Error: --tls-verify/--peer-fingerprint certificate hash verification failed. (got certificate fingerprint: 5f:0e)"
+        ] {
+            let line = "2026-12-21 22:54:31 \(refusal)\n"
+            XCTAssertFalse(VPNLog.credentialsSent(answer + line), refusal)
+            XCTAssertFalse(VPNLog.credentialsSent((answer + line).replacingOccurrences(of: "\n", with: "\r\n")), refusal)
+            XCTAssertTrue(VPNLog.credentialsSent(line + answer), "answered after it: \(refusal)")
+            XCTAssertTrue(VPNLog.credentialsSent(answer + line + answer), "answered again: \(refusal)")
+            XCTAssertTrue(VPNLog.credentialsSent(answer + line + "2026-12-21 22:54:32 Control Channel: TLSv1.3\n"), refusal)
+            // In a certificate's name, also after a line separator other than the log's.
+            for name in ["CN=\(refusal)", "CN=x\u{2028}\(refusal)", "CN=x\u{85}2026-12-21 22:54:31 \(refusal)"] {
+                XCTAssertTrue(VPNLog.credentialsSent(answer + "2026-12-21 22:54:31 VERIFY OK: depth=0, \(name)\n"), name)
+            }
+        }
+        XCTAssertFalse(VPNLog.credentialsSent("2026-12-21 22:54:31 VERIFY KU ERROR\n"))
     }
 
     /// The Mac's and Linux's words for the same thing give the same kind.

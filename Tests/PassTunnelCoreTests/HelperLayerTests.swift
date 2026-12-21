@@ -196,24 +196,27 @@ final class OVPNSanitizerTests: XCTestCase {
     func testVerbosity() {
         let cases: [(String, Int?, Int)] = [
             ("client\n", nil, 3),
-            ("verb 2\n", 2, 2),
+            ("verb 2\n", 2, 3),  // below 3 OpenVPN does not log that the server answered (#393)
             ("verb 11\n", 11, 4),
-            ("verb 7\nverb 1\n", 1, 1),  // the last one wins, as in OpenVPN
+            ("verb 7\nverb 4\n", 4, 4), ("verb 4\nverb 3\n", 3, 3),  // the last one wins, as in OpenVPN
             ("verb 1\n--verb 9\n", 9, 4),
-            ("VERB 0\n", 0, 0),
+            ("VERB 0\n", 0, 3),
             ("setenv opt verb 8\n", 8, 4),
-            ("verb 2\n<ca>\nverb 9\n</ca>\n", 2, 2),  // block content is not a directive
-            ("verb 2\n# verb 9\n; verb 9\n", 2, 2),
+            ("verb 2\n<ca>\nverb 9\n</ca>\n", 2, 3),  // block content is not a directive
+            ("verb 2\n# verb 9\n; verb 9\n", 2, 3),
             ("verb\nverb high\n", nil, 3)
         ]
         for (config, parsed, used) in cases {
             XCTAssertEqual(OVPNSanitizer.verbosity(of: config), parsed, config)
             XCTAssertEqual(HelperCore.openVPNVerbosity(config), used, config)
         }
-        let args = HelperCore.openVPNArguments(
-            configPath: "/c", mgmtSocket: "/s", clientUser: "alice", authFile: nil,
-            dnsUpdown: nil, verbosity: 11)
-        XCTAssertEqual(Array(args.drop { $0 != "--config" }.prefix(4)), ["--config", "/c", "--verb", "4"])
+        for (verbosity, used) in [(11, "4"), (0, "3")] {
+            let args = HelperCore.openVPNArguments(
+                configPath: "/c", mgmtSocket: "/s", clientUser: "alice", authFile: nil,
+                dnsUpdown: nil, verbosity: verbosity)
+            // `--mute 0` after the config: a config's `mute 1` or `mute 2` hides nearly every line.
+            XCTAssertEqual(Array(args.drop { $0 != "--config" }.prefix(6)), ["--config", "/c", "--verb", used, "--mute", "0"])
+        }
     }
 
     /// A server that does not answer is given up on after 10 s (each OpenVPN run tries once: `--remap-usr1
@@ -232,7 +235,7 @@ final class OVPNSanitizerTests: XCTestCase {
         XCTAssertEqual(
             Array(args.suffix(from: start + 2)),
             [
-                "--config", "/c", "--verb", "3", "--management", "/s", "unix", "--management-client-user", "alice",
+                "--config", "/c", "--verb", "3", "--mute", "0", "--management", "/s", "unix", "--management-client-user", "alice",
                 "--auth-nocache", "--remap-usr1", "SIGTERM", "--connect-retry-max", "3", "--tls-version-min", "1.2",
                 "--auth-user-pass", "/a",
                 "--script-security", "2", "--dns-updown", "/d"
@@ -625,7 +628,7 @@ final class HelperCoreTests: XCTestCase {
             [
                 "--pull-filter", "ignore", "verb", "--pull-filter", "ignore", "\"verb", "--pull-filter", "ignore", "'verb",
                 "--pull-filter", "ignore", "\\", "--server-poll-timeout", "10",
-                "--config", plan.runDir + "/config.ovpn", "--verb", "3", "--management", plan.runDir + "/mgmt.sock", "unix",
+                "--config", plan.runDir + "/config.ovpn", "--verb", "3", "--mute", "0", "--management", plan.runDir + "/mgmt.sock", "unix",
                 "--management-client-user", "alice", "--auth-nocache",
                 "--remap-usr1", "SIGTERM", "--connect-retry-max", "3", "--tls-version-min", "1.2",
                 "--auth-user-pass", plan.runDir + "/auth",

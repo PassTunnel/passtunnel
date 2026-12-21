@@ -72,7 +72,7 @@ One binary, two modes:
      <port>` for that name (`OpenVPNRemoteAnswer`), and the config's checks stay as they are. FortiGate has no such
      fallback.
   5. any failure is kept typed in `failures[id]` (`ConnectionFailure`: kind, the server's reply, the tool's
-     reason, whether the sign-in reached the server — the TLS session came up — and whether a code went
+     reason, whether the sign-in reached the server, or may have (`VPNLog.credentialsSent`), and whether a code went
      with it and with how many seconds left, tries); a cancelled attempt too, though it sets no
      `lastError`. When the sign-in never reached the server, the `.last-otp` record this attempt wrote is
      put back as it was (unless another process wrote one since; never after a cancel, whose tool may still
