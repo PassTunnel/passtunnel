@@ -92,12 +92,8 @@ package.targets.append(
 #endif
 
 #if os(Windows)
-// swift test --filter still builds every target. Only the exploratory probes need the
-// layers that don't yet build on Windows.
-var windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
-if Context.environment["PASSTUNNEL_WINDOWS_PROBES"] == "1" {
-    windowsTargets.formUnion(["PassTunnelShared", "PassTunnelCore", "PassTunnelCLI"])
-}
+// swift test --filter still builds every target, and the other layers don't build on Windows.
+let windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
 package.targets.removeAll { !windowsTargets.contains($0.name) }
 package.products.removeAll { !windowsTargets.contains($0.name) }
 #endif

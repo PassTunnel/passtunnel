@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
   [int]$TimeoutSeconds = 900,
-  [string]$LogPath,
   [Parameter(Mandatory = $true, Position = 0)]
   [ValidateSet('build', 'test', 'package')]
   [string]$SwiftCommand,
@@ -41,17 +40,11 @@ foreach ($argument in $arguments) {
 $process = [System.Diagnostics.Process]::new()
 $process.StartInfo = $startInfo
 try {
-  $log = $null
-  if ($LogPath) {
-    $log = [System.IO.StreamWriter]::new($LogPath, $false)
-    $log.AutoFlush = $true
-  }
   if (-not $process.Start()) {
     throw "Unable to start $swift."
   }
 
-  # Keep one read pending per pipe. Write on this thread so the two streams
-  # share a single log safely, including output without a trailing newline.
+  # Keep one read pending per pipe, to pass on output without a trailing newline too.
   $timer = [System.Diagnostics.Stopwatch]::StartNew()
   $timedOut = $false
   $streams = @(
@@ -89,7 +82,6 @@ try {
         continue
       }
       $stream.Writer.Write($stream.Buffer, 0, $count)
-      if ($log) { $log.Write($stream.Buffer, 0, $count) }
       $stream.Read = $stream.Reader.ReadAsync($stream.Buffer, 0, $stream.Buffer.Length)
     }
   }
@@ -97,11 +89,9 @@ try {
   if ($timedOut) {
     $message = "swift $SwiftCommand exceeded the $TimeoutSeconds second Windows CI timeout."
     [Console]::Error.WriteLine($message)
-    if ($log) { $log.WriteLine($message) }
     exit 124
   }
   exit $process.ExitCode
 } finally {
-  if ($log) { $log.Dispose() }
   $process.Dispose()
 }

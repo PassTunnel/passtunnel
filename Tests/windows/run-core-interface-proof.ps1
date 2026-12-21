@@ -1,6 +1,6 @@
 # Builds the two C libraries (docs/WINDOWS_C_INTERFACE.md) on a Windows runner as they are shipped, with the Swift
-# runtime linked in, checks each from C# with Swift off the PATH, and measures them. -Variants also builds them for ARM64
-# and with the Swift DLLs, which takes several minutes more and never fails the run. A failed check does not stop the rest:
+# runtime linked in, checks each from C# with Swift off the PATH, and measures them. -Variants also builds them with
+# the Swift DLLs and tries ARM64, which takes several minutes more and never fails the run. A failed check does not stop the rest:
 # the run fails at the end.
 [CmdletBinding()]
 param(
@@ -37,8 +37,8 @@ function Get-Machine([string]$Dll) {
     }
 }
 
-# Builds a library in a folder of its own for each label, so that a DLL found there is from no other kind of build. Looks
-# for it itself: for ARM64, --show-bin-path names a folder that does not exist (Swift 6.4.1).
+# Builds a library in a folder of its own for each label, so that a DLL found there is from no other kind of build. Checks
+# the processor, because swift build can succeed with a DLL for another one: Swift 6.4.1 ignores --triple here.
 function Build-Library([string]$Name, [string]$Label, [string]$Machine, [string[]]$Options) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $scratch = Join-Path $env:RUNNER_TEMP "swift-$Label"
@@ -150,7 +150,8 @@ try {
     if ($Variants) {
         foreach ($name in $libraries) {
             $null = Test-Step "ARM64 $name" {
-                $dll = Build-Library $name 'arm64' '0xAA64' ($static + '--triple', 'aarch64-unknown-windows-msvc')
+                # --arch sets the processor in SwiftPM's default build system. --triple leaves it at the runner's own.
+                $dll = Build-Library $name 'arm64' '0xAA64' ($static + '--arch', 'aarch64')
                 $folder = Join-Path $Output "arm64\$name"
                 $null = New-Item -ItemType Directory -Force -Path $folder
                 Copy-Item -LiteralPath $dll -Destination $folder

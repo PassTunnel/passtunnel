@@ -125,8 +125,8 @@ reused. That covers passwords, TOTP secrets and private keys in the app, and pri
 - calls from 8 threads at once, and enough calls to see memory grow.
 
 `Tests/windows/run-core-interface-proof.ps1` runs it on Windows with the DLLs as they are shipped and Swift off the PATH,
-and measures them (the job "C interface from C#" in the workflow "Windows"). Started by hand, the job also builds the
-DLLs for ARM64 and with the Swift DLLs. On a Mac:
+and measures them (the job "C interface from C#" in the workflow "Windows"). Started by hand, the job also builds
+them with the Swift DLLs, and tries an ARM64 build. On a Mac:
 
 ```sh
 PASSTUNNEL_C_INTERFACE=1 swift build -c release --product PassTunnelAppCore
@@ -159,4 +159,5 @@ Both ways pass all checks. The slowest call took 2.1 seconds in the service and 
   Windows.
 - **The service has less in it.** On Windows, `PassTunnelVPNConfig` and the service's interface use only
   `FoundationEssentials`. The job fails if the rest of Foundation or ICU gets into the service's DLL.
-- **ARM64.** Swift finishes both builds for ARM64 on the x64 runner. Nothing has run on an ARM64 machine yet.
+- **ARM64.** There is no ARM64 build yet. On the x64 runner Swift 6.4.1 ignored `--triple aarch64-unknown-windows-msvc`
+  and built x64 DLLs. The check now tries `--arch aarch64` and fails that variant unless the DLL is for ARM64.
