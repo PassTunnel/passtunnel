@@ -38,36 +38,94 @@ status $root/status.log 1
 status-version 2
 log $root/openvpn.log
 EOF2
+# A second server that wants a password with a one-time code, or the password alone, and asks again after 20 seconds.
+# It writes down who signed in how, but not the secret.
+touch sign-ins used-codes
+openssl rand -hex 12 > password
+cat > verify.sh <<'SH'
+#!/bin/bash
+cd /tmp/passtunnel-openvpn-proof
+user=$(sed -n 1p "$1")
+secret=$(sed -n 2p "$1")
+password=$(cat password)
+encoded=$(printf %s "$password" | base64 -w0)
+six='[0-9][0-9][0-9][0-9][0-9][0-9]'
+kind=unknown code= result=refused
+case "$secret" in
+    "$password") kind=password ;;
+    "$password"$six) kind=appended code=${secret#"$password"} ;;
+    $six"$password") kind=prepended code=${secret%"$password"} ;;
+    "SCRV1:$encoded:"*) kind=challenge code=$(printf %s "${secret##*:}" | base64 -d) ;;
+esac
+if [ "$kind" = password ]; then
+    result=accepted
+elif [ "$kind" != unknown ] && [ -n "$code" ] && ! grep -qx "$code" used-codes; then
+    echo "$code" >> used-codes
+    result=accepted
+fi
+echo "$user $kind $result" >> sign-ins
+[ "$result" = accepted ]
+SH
+chmod 700 verify.sh
+sed -e 's/^port .*/port 11941/' -e 's/^dev .*/dev tun1/' -e 's/^server .*/server 10.79.0.0 255.255.255.0/' \
+    -e '/^status/d' -e "s#^log .*#log $root/sign-in-server.log#" server.conf > sign-in-server.conf
+cat >> sign-in-server.conf <<EOF2
+tun-mtu 1400
+reneg-sec 20
+script-security 2
+auth-user-pass-verify $root/verify.sh via-file
+tmp-dir $root
+EOF2
 cat > proof_server.py <<'PY'
-import pathlib, socket
+import os, pathlib, socket, threading
 root = pathlib.Path('/tmp/passtunnel-openvpn-proof')
 token = (root / 'token').read_text().strip()
-listener = socket.socket()
-listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'tun0\0')
-listener.bind(('10.77.0.1', 18080))
-listener.listen(4)
+
+def give_up(error):
+    threading.__excepthook__(error)
+    os._exit(1)
+
+threading.excepthook = give_up
+
+def serve(device, own_address):
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device)
+    listener.bind((own_address, 18080))
+    listener.listen(4)
+    ready.release()
+    while True:
+        connection, address = listener.accept()
+        with connection:
+            connection.settimeout(5)
+            if not connection.recv(4096).startswith(b'GET / HTTP/'):
+                continue
+            with (root / 'requests').open('a') as log:
+                print(address[0], file=log)
+            body = f'token={token};source={address[0]}\n'.encode()
+            connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+
+ready = threading.Semaphore(0)
+threads = [threading.Thread(target=serve, args=where)
+           for where in ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'))]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    ready.acquire()
 (root / 'ready').touch()
-while True:
-    connection, address = listener.accept()
-    with connection:
-        connection.settimeout(5)
-        if not connection.recv(4096).startswith(b'GET / HTTP/'):
-            continue
-        with (root / 'requests').open('a') as log:
-            print(address[0], file=log)
-        body = f'token={token};source={address[0]}\n'.encode()
-        connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
 PY
-tcpdump -i any -nn -tttt -l 'udp port 11940 or tcp port 18080' > "$root/packets.log" 2>&1 &
+tcpdump -i any -nn -tttt -l 'udp port 11940 or udp port 11941 or tcp port 18080' > "$root/packets.log" 2>&1 &
 capture=$!
 trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &
 server=$!
+openvpn --config sign-in-server.conf &
+sign_in_server=$!
 for ((i=0; i<30; i++)); do
-    kill -0 "$server" || exit 1
-    if grep -q 'Initialization Sequence Completed' openvpn.log 2>/dev/null; then
+    kill -0 "$server" "$sign_in_server" || exit 1
+    if grep -q 'Initialization Sequence Completed' openvpn.log 2>/dev/null \
+        && grep -q 'Initialization Sequence Completed' sign-in-server.log 2>/dev/null; then
         python3 proof_server.py &
-        # Keep WSL alive. Either child exiting invalidates the proof.
+        # Keep WSL alive. Any child exiting invalidates the proof.
         wait -n
         exit 1
     fi

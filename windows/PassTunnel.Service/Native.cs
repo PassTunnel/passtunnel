@@ -1,23 +1,14 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace PassTunnel.WindowsPrototype;
+namespace PassTunnel.Service;
 
 /// The Win32 calls .NET has no equivalent for.
 internal static class Native
 {
-    public static void Check(bool succeeded)
-    {
-        if (!succeeded) throw new Win32Exception(Marshal.GetLastPInvokeError());
-    }
-
-    public static void Check(uint error)
-    {
-        if (error != 0) throw new Win32Exception((int)error);
-    }
-
     // Pipes and tokens
+
+    public const uint TokenQuery = 0x8;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct SecurityAttributes
@@ -39,10 +30,6 @@ internal static class Native
         string name, uint openMode, uint pipeMode, uint maxInstances, uint outBuffer, uint inBuffer,
         uint defaultTimeout, ref SecurityAttributes security);
 
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern SafePipeHandle CreateFileW(
-        string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool ImpersonateNamedPipeClient(SafePipeHandle pipe);
 
@@ -57,6 +44,38 @@ internal static class Native
 
     [DllImport("kernel32")]
     public static extern IntPtr GetCurrentThread();
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint process);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, uint process);
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool LogonUserW(
+        string user, string domain, string? password, uint type, uint provider, out SafeAccessTokenHandle token);
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool CreateRestrictedToken(
+        SafeAccessTokenHandle existing, uint flags, uint disableCount, IntPtr disable, uint deleteCount, IntPtr delete,
+        uint restrictCount, IntPtr restrict, out SafeAccessTokenHandle token);
+
+    /// TOKEN_MANDATORY_LABEL
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MandatoryLabel
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind, ref MandatoryLabel label, int size);
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, byte[] value, int size, out int needed);
 
     // Processes and jobs
 
@@ -110,15 +129,22 @@ internal static class Native
     [DllImport("kernel32")]
     public static extern void DeleteProcThreadAttributeList(IntPtr list);
 
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool CreateProcessW(
-        string application, char[] commandLine, IntPtr processSecurity, IntPtr threadSecurity, bool inheritHandles,
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateProcessAsUserW(
+        SafeAccessTokenHandle token, string application, char[] commandLine, IntPtr processSecurity, IntPtr threadSecurity, bool inheritHandles,
         uint flags, char[] environment, string directory, ref StartupInfoEx startup, out ProcessInformation process);
 
     [DllImport("kernel32", SetLastError = true)]
     public static extern bool CloseHandle(IntPtr handle);
 
-    // Addresses and routes. Layouts from netioapi.h.
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool GetExitCodeProcess(SafeWaitHandle process, out uint exitCode);
+
+    /// With a full path and flags that keep Windows from searching anywhere else.
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadLibraryExW(string path, IntPtr reserved, uint flags);
+
+    // Addresses, routes and connections. Layouts from netioapi.h and tcpmib.h.
 
     [StructLayout(LayoutKind.Explicit, Size = 28)]
     public struct SockAddrInet
@@ -143,6 +169,33 @@ internal static class Native
         [FieldOffset(12)] public SockAddrInet Prefix;
         [FieldOffset(40)] public byte PrefixLength;
     }
+
+    /// MIB_IPINTERFACE_ROW
+    [StructLayout(LayoutKind.Explicit, Size = 168)]
+    public struct InterfaceRow
+    {
+        [FieldOffset(0)] public ushort Family;
+        [FieldOffset(8)] public ulong InterfaceLuid;
+        [FieldOffset(144)] public uint SitePrefixLength;
+        [FieldOffset(152)] public uint Mtu;
+    }
+
+    /// MIB_TCPROW_OWNER_PID. Addresses and ports are in network order.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TcpRow
+    {
+        public uint State, LocalAddress, LocalPort, RemoteAddress, RemotePort;
+        public int ProcessId;
+    }
+
+    [DllImport("iphlpapi")]
+    public static extern uint GetIpInterfaceEntry(ref InterfaceRow row);
+
+    [DllImport("iphlpapi")]
+    public static extern uint SetIpInterfaceEntry(ref InterfaceRow row);
+
+    [DllImport("iphlpapi")]
+    public static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sorted, uint family, int kind, uint reserved);
 
     [DllImport("iphlpapi")]
     public static extern uint ConvertInterfaceGuidToLuid(ref Guid guid, out ulong luid);

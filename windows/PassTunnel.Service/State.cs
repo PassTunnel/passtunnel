@@ -2,8 +2,9 @@ using System.Net;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
+using PassTunnel.ServiceClient;
 
-namespace PassTunnel.WindowsPrototype;
+namespace PassTunnel.Service;
 
 /// Files that only administrators can change: what SYSTEM runs must not be replaceable by a user.
 internal static class TrustedPath
@@ -47,12 +48,11 @@ internal static class TrustedPath
 /// The one setting a session changes, so that it can be undone after the service died.
 internal sealed record Journal(ulong AdapterLuid, string Address);
 
-/// Where the service keeps the running config (with the private key), the logs and the journal. It is below the
+/// Where the service keeps its logs and the journal; never a config or a password. It is below the
 /// install directory, where a standard user can create nothing, and not in ProgramData, where they can.
 internal sealed class StateDirectory
 {
     public string DirectoryPath { get; } = Path.Combine(AppContext.BaseDirectory, "state");
-    public string ConfigPath => Path.Combine(DirectoryPath, "client.ovpn");
     public string OpenVpnLogPath => Path.Combine(DirectoryPath, "openvpn.log");
     private string JournalPath => Path.Combine(DirectoryPath, "journal.json");
 
@@ -80,12 +80,6 @@ internal sealed class StateDirectory
     /// Runs before and after every session and when the service starts. The journal goes last: while the address
     /// cannot be removed, there is no new session.
     public void RemoveLeftovers()
-    {
-        try { UndoJournal(); }
-        finally { File.Delete(ConfigPath); }
-    }
-
-    private void UndoJournal()
     {
         if (!File.Exists(JournalPath)) return;
         Journal? journal = null;

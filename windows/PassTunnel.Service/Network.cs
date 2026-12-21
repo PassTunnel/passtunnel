@@ -2,13 +2,14 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using PassTunnel.ServiceClient;
 
-namespace PassTunnel.WindowsPrototype;
+namespace PassTunnel.Service;
 
 /// The adapter the installer creates for this service alone. OpenVPN is told to use exactly this one.
 internal sealed record TunnelAdapter(ulong Luid)
 {
-    public const string Name = "PassTunnel Prototype";
+    public const string Name = "PassTunnel";
     private const string Driver = "OpenVPN Data Channel Offload";
     private static readonly IPNetwork LinkLocal = IPNetwork.Parse("169.254.0.0/16");
 
@@ -24,7 +25,7 @@ internal sealed record TunnelAdapter(ulong Luid)
             if (IsIdle(adapter))
             {
                 var guid = Guid.Parse(adapter.Id);
-                Native.Check(Native.ConvertInterfaceGuidToLuid(ref guid, out var luid));
+                Win32.Check(Native.ConvertInterfaceGuidToLuid(ref guid, out var luid));
                 return new TunnelAdapter(luid);
             }
             if (attempt == 20) throw new RefusedException("adapter_in_use", Name);
@@ -55,7 +56,54 @@ internal static class IpHelper
         row.InterfaceLuid = luid;
         row.OnLinkPrefixLength = (byte)address.PrefixLength;
         row.DadState = Preferred;
-        Native.Check(Native.CreateUnicastIpAddressEntry(ref row));
+        Win32.Check(Native.CreateUnicastIpAddressEntry(ref row));
+    }
+
+    /// OpenVPN may not do it itself. Not undone: the adapter is the service's own, and every session sets it.
+    public static void SetMtu(ulong luid, int mtu)
+    {
+        var row = new Native.InterfaceRow { Family = Ipv4, InterfaceLuid = luid };
+        Win32.Check(Native.GetIpInterfaceEntry(ref row));
+        row.SitePrefixLength = 0; // Windows wants this for IPv4.
+        row.Mtu = (uint)mtu;
+        Win32.Check(Native.SetIpInterfaceEntry(ref row));
+    }
+
+    /// The process at the other end of a connection to `localPort` of 127.0.0.1, or null.
+    public static int? ProcessConnectedTo(int localPort, IPEndPoint peer)
+    {
+        const int connectionsWithProcess = 4;
+        const uint insufficientBuffer = 122;
+        var size = 0;
+        var error = Native.GetExtendedTcpTable(IntPtr.Zero, ref size, false, Ipv4, connectionsWithProcess, 0);
+        while (error == insufficientBuffer)
+        {
+            size += 4096; // Room for connections made meanwhile.
+            var table = Marshal.AllocHGlobal(size);
+            try
+            {
+                error = Native.GetExtendedTcpTable(table, ref size, false, Ipv4, connectionsWithProcess, 0);
+                if (error != 0) continue;
+                var count = Marshal.ReadInt32(table);
+                for (var i = 0; i < count; i++)
+                {
+                    var row = Marshal.PtrToStructure<Native.TcpRow>(table + 4 + i * Marshal.SizeOf<Native.TcpRow>());
+                    // The peer's own row: its local end is our remote one.
+                    if (Port(row.LocalPort) == peer.Port && Port(row.RemotePort) == localPort
+                        && new IPAddress(row.LocalAddress).Equals(peer.Address) && IPAddress.IsLoopback(new IPAddress(row.RemoteAddress)))
+                        return row.ProcessId;
+                }
+                return null;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(table);
+            }
+        }
+        Win32.Check(error);
+        return null;
+
+        static int Port(uint value) => (int)((value & 0xFF) << 8 | value >> 8 & 0xFF);
     }
 
     /// Takes the address's routes with it. An address or adapter that is gone already is fine.
@@ -63,7 +111,7 @@ internal static class IpHelper
     {
         var row = new Native.UnicastAddressRow { Address = ToSockAddr(address), InterfaceLuid = luid };
         var error = Native.DeleteUnicastIpAddressEntry(ref row);
-        if (error is not (ErrorNotFound or ErrorFileNotFound)) Native.Check(error);
+        if (error is not (ErrorNotFound or ErrorFileNotFound)) Win32.Check(error);
     }
 
     /// Whether the address can be used now, and Windows would send to the tunnel's network through it.
@@ -78,7 +126,7 @@ internal static class IpHelper
 
     public static List<IPNetwork> RoutesOfOtherAdapters(ulong luid)
     {
-        Native.Check(Native.GetIpForwardTable2(Ipv4, out var table));
+        Win32.Check(Native.GetIpForwardTable2(Ipv4, out var table));
         try
         {
             var routes = new List<IPNetwork>();

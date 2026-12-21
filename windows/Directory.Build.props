@@ -1,14 +1,12 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <!-- A prototype for issue #384. Not shipped, and not part of Package.swift. -->
+<Project>
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
+    <!-- So that it also builds on a Mac or on Linux. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RollForward>Major</RollForward>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <AssemblyName>PassTunnel.WindowsPrototype</AssemblyName>
-    <RootNamespace>PassTunnel.WindowsPrototype</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 </Project>
