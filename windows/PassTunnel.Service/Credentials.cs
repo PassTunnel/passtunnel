@@ -46,15 +46,32 @@ internal sealed class Credentials : IDisposable
         return new Credentials(username, secret, oneTime);
     }
 
-    /// Writes the answer to OpenVPN's question. A secret with a one-time code is only ever given once.
-    public void Answer(Stream management)
+    /// The first half of the answer to OpenVPN's question. The second must wait until OpenVPN has confirmed this one
+    /// (`OpenVpnControl`).
+    public void GiveUsername(Stream management)
+    {
+        RefuseSecondCode();
+        Write(management, UsernameCommand());
+    }
+
+    /// The second half. A secret with a one-time code is only ever given once.
+    public void GiveSecret(Stream management)
+    {
+        RefuseSecondCode();
+        isGiven = true;
+        Write(management, SecretCommand());
+        if (oneTime) Dispose();
+    }
+
+    private void RefuseSecondCode()
     {
         if (oneTime && isGiven) throw new RefusedException("sign_in_expired", "the server asked for a new one-time code");
-        isGiven = true;
-        var answer = Command();
-        try { management.Write(answer); }
-        finally { CryptographicOperations.ZeroMemory(answer); }
-        if (oneTime) Dispose();
+    }
+
+    private static void Write(Stream management, byte[] command)
+    {
+        try { management.Write(command); }
+        finally { CryptographicOperations.ZeroMemory(command); }
     }
 
     public void Dispose()
@@ -63,40 +80,39 @@ internal sealed class Credentials : IDisposable
         CryptographicOperations.ZeroMemory(secret);
     }
 
-    /// The user name quoted as in a config. The secret as Base64 over several lines, which a client of management
-    /// version 6 may use, so that its length and characters do not matter.
-    private byte[] Command()
+    /// The user name quoted as in a config.
+    private byte[] UsernameCommand()
+    {
+        var command = GC.AllocateArray<byte>(EscapedLength(username) + 19, pinned: true);
+        "username \"Auth\" \""u8.CopyTo(command);
+        var length = 17;
+        foreach (var value in username)
+        {
+            if (value is (byte)'"' or (byte)'\\') command[length++] = (byte)'\\';
+            command[length++] = value;
+        }
+        "\"\n"u8.CopyTo(command.AsSpan(length));
+        return command;
+    }
+
+    /// The secret as Base64 over several lines, which a client of management version 6 may use, so that its length and
+    /// characters do not matter.
+    private byte[] SecretCommand()
     {
         const int base64Line = MaxLine / 4 * 3;
         var lines = (secret.Length + base64Line - 1) / base64Line;
-        var buffer = GC.AllocateArray<byte>(
-            EscapedLength(username) + Base64.GetMaxEncodedToUtf8Length(secret.Length) + lines + 64, pinned: true);
-        var length = 0;
-        void Add(ReadOnlySpan<byte> bytes)
-        {
-            bytes.CopyTo(buffer.AsSpan(length));
-            length += bytes.Length;
-        }
-
-        Add("username \"Auth\" \""u8);
-        foreach (var value in username)
-        {
-            if (value is (byte)'"' or (byte)'\\') buffer[length++] = (byte)'\\';
-            buffer[length++] = value;
-        }
-        Add("\"\npassword \"Auth\"\n"u8);
+        // Exactly the text: what follows it would be commands too.
+        var command = GC.AllocateArray<byte>(16 + Base64.GetMaxEncodedToUtf8Length(secret.Length) + lines + 4, pinned: true);
+        "password \"Auth\"\n"u8.CopyTo(command);
+        var length = 16;
         for (var start = 0; start < secret.Length; start += base64Line)
         {
             var part = secret.AsSpan(start, Math.Min(base64Line, secret.Length - start));
-            Base64.EncodeToUtf8(part, buffer.AsSpan(length), out _, out var written);
+            Base64.EncodeToUtf8(part, command.AsSpan(length), out _, out var written);
             length += written;
-            Add("\n"u8);
+            command[length++] = (byte)'\n';
         }
-        Add("END\n"u8);
-        // Exactly the text: what follows it would be commands too.
-        var command = GC.AllocateArray<byte>(length, pinned: true);
-        buffer.AsSpan(0, length).CopyTo(command);
-        CryptographicOperations.ZeroMemory(buffer);
+        "END\n"u8.CopyTo(command.AsSpan(length));
         return command;
     }
 

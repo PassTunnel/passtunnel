@@ -550,6 +550,8 @@ try {
         Assert-SignIns $before @('alice appended accepted')
     }
     Step 'a profile that wants a sign-in, without one' {
+        $null = Invoke-Client $alice @('disconnect')
+        $null = Wait-Clean
         Assert-Reply (Invoke-Client $alice @('connect', $signInProfile)) 'credentials_missing'
         Wait-Clean
     }
@@ -574,7 +576,8 @@ try {
     Step 'with a session token from the server, the connection goes on' {
         $before = @(Get-SignIns)
         $null = Assert-Reply (Connect-WithSignIn "$password$(New-Code)" 'one-time' $tokenProfile) 'connected'
-        if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'auth-token [removed]' -Quiet)) { throw 'There was no token.' }
+        # OpenVPN leaves the token itself out.
+        if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'auth-tokenSESS_ID' -Quiet)) { throw 'There was no token.' }
         Wait-NewSignIn
         Assert-Reply (Invoke-Client $alice @('status')) 'connected'
         Assert-Traffic $alice '10.80.0'

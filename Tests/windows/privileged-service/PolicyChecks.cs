@@ -168,7 +168,8 @@ internal static class PolicyChecks
         static string Answer(Credentials credentials)
         {
             var stream = new MemoryStream();
-            credentials.Answer(stream);
+            credentials.GiveUsername(stream);
+            credentials.GiveSecret(stream);
             return Encoding.UTF8.GetString(stream.ToArray());
         }
 
@@ -199,7 +200,8 @@ internal static class PolicyChecks
         var once = Given("alice", "password123456");
         Answer(once);
         var second = new MemoryStream();
-        Check("a one-time code is not given twice", Code(() => once.Answer(second)) == "sign_in_expired" && second.Length == 0);
+        Check("a one-time code is not given twice", Code(() => once.GiveUsername(second)) == "sign_in_expired"
+            && Code(() => once.GiveSecret(second)) == "sign_in_expired" && second.Length == 0);
         var kept = Given("alice", "password", oneTime: false);
         Check("a password is", Answer(kept) == Answer(kept));
 
@@ -253,27 +255,31 @@ internal static class PolicyChecks
             return "accepted";
         }
 
-        Check("OpenVPN is released after the greeting",
+        var (greeted, early) = New(greeted: false);
+        greeted.Handle(Greeting);
+        Check("nothing is sent before OpenVPN waits", early.Length == 0);
+        Check("then OpenVPN is set up and released",
             Encoding.ASCII.GetString(New().Sent.ToArray()) == "version 6\nstate on\n" + Release);
         Check("an old OpenVPN", Code(() => New(greeted: false).Control.Handle(Greeting.Replace("6", "5"))) == "openvpn_not_supported");
         Check("something else", Code(() => New(greeted: false).Control.Handle("SSH-2.0")) == "openvpn_not_supported");
 
-        const string need = ">PASSWORD:Need 'Auth' username/password";
-        Check("the first question is answered", After(need) == "ok");
-        Check("the second is not", After(need, need) == "sign_in_expired");
+        const string need = ">PASSWORD:Need 'Auth' username/password",
+            entered = "SUCCESS: 'Auth' username entered, but not yet verified";
+        Check("the first question is answered", After(need, entered) == "ok");
+        Check("the second is not", After(need, entered, need) == "sign_in_expired");
         Check("a question without credentials", Code(() => New().Control.Handle(need)) == "credentials_missing");
         Check("a question for the key's password", After(">PASSWORD:Need 'Private Key' password") == "credentials_not_supported");
         Check("a proxy's question", After(">PASSWORD:Need 'HTTP Proxy' username/password") == "credentials_not_supported");
-        Check("a refused sign-in", After(need, ">PASSWORD:Verification Failed: 'Auth'") == "sign_in_refused");
+        Check("a refused sign-in", After(need, entered, ">PASSWORD:Verification Failed: 'Auth'") == "sign_in_refused");
         Check("the server's reason", Detail(">PASSWORD:Verification Failed: 'Auth' ['wrong \u001B[2J code']") == "wrong ?[2J code");
         Check("a challenge is not shown", !Detail(">PASSWORD:Verification Failed: 'Auth' ['CRV1:R,E:SECRET:YWxpY2U=:Code']").Contains("SECRET"));
-        Check("a session token is ignored", After(need, ">PASSWORD:Auth-Token:SESS_ID_x") == "ok");
+        Check("a session token is ignored", After(need, entered, ">PASSWORD:Auth-Token:SESS_ID_x") == "ok");
         Check("a server that cannot check a sign-in now",
-            After(need, ">PASSWORD:Verification Failed: 'Auth' ['TEMP[backoff 42,advance no]:try later']") == "sign_in_unavailable");
+            After(need, entered, ">PASSWORD:Verification Failed: 'Auth' ['TEMP[backoff 42,advance no]:try later']") == "sign_in_unavailable");
         Check("its reason", Detail(">PASSWORD:Verification Failed: 'Auth' ['TEMP[backoff 42,advance no]:try later']") == "try later"
             && Detail(">PASSWORD:Verification Failed: 'Auth' ['TEMP:try later']") == "try later" && Detail(">PASSWORD:Verification Failed: 'Auth' ['TEMP']") == "");
-        Check("a session that the server has ended", After(need, ">PASSWORD:Verification Failed: 'Auth' ['SESSION:token expired']") == "sign_in_expired");
-        Check("a refused session token", After(need, ">PASSWORD:Auth-Token:SESS_ID_x", ">PASSWORD:Verification Failed: 'Auth'") == "sign_in_expired");
+        Check("a session that the server has ended", After(need, entered, ">PASSWORD:Verification Failed: 'Auth' ['SESSION:token expired']") == "sign_in_expired");
+        Check("a refused session token", After(need, entered, ">PASSWORD:Auth-Token:SESS_ID_x", ">PASSWORD:Verification Failed: 'Auth'") == "sign_in_expired");
         Check("a refused command is not repeated", Detail("ERROR: unknown command [c2VjcmV0]") == "OpenVPN refused a command");
 
         // What OpenVPN sends from its question on, and whether the sign-in may be with the server then.
@@ -281,7 +287,11 @@ internal static class PolicyChecks
         static bool Sent(bool isAsked, params string[] lines)
         {
             var control = New(Given("alice", "secret")).Control;
-            if (isAsked) control.Handle(need);
+            if (isAsked)
+            {
+                control.Handle(need);
+                control.Handle(entered);
+            }
             foreach (var line in lines) control.Observe(line);
             return control.MayHaveSentSignIn;
         }
@@ -303,15 +313,22 @@ internal static class PolicyChecks
             return (text.Contains("password") ? text[(text.IndexOf("END\n") + 4)..] : text, control.LostReason);
         }
         const string reconnecting = ">STATE:1,RECONNECTING,server_poll,,,,,";
-        Check("the next server is tried after one that did not answer", Next(true, need, wait, reconnecting, Hold) == (Release, null));
-        Check("not with a code that a server may have", Next(true, need, wait, auth, reconnecting, Hold) == ("", "server_poll"));
-        Check("but with a password", Next(false, need, wait, auth, reconnecting, Hold) == (Release, null));
+        Check("the next server is tried after one that did not answer", Next(true, need, entered, wait, reconnecting, Hold) == (Release, null));
+        Check("not with a code that a server may have", Next(true, need, entered, wait, auth, reconnecting, Hold) == ("", "server_poll"));
+        Check("but with a password", Next(false, need, entered, wait, auth, reconnecting, Hold) == (Release, null));
         Check("a connection that was up is not made again",
             Next(false, ">UPDOWN:UP", ">UPDOWN:ENV,ifconfig_local=10.77.0.2", ">UPDOWN:ENV,ifconfig_netmask=255.255.255.0",
                 ">UPDOWN:ENV,tun_mtu=1500", ">UPDOWN:ENV,END", reconnecting, Hold) == ("", "server_poll"));
         var none = New().Control;
         foreach (var line in new[] { reconnecting, ">FATAL:All connections have been connect-retry-max (1) times unsuccessful, exiting" }) none.Handle(line);
         Check("the reason is that of the last server", none.ExitReason == "server_poll");
+
+        foreach (var size in new[] { 6, 100, 1500, 4095 })
+        {
+            var secret = new string('x', size - 1) + "1";
+            Check($"a slow service signs in on Windows, with a secret of {size} bytes", WindowsOpenVpn.SignIn(secret, isFast: false) == secret);
+            Check($"a fast one, too, with a secret of {size} bytes", WindowsOpenVpn.SignIn(secret, isFast: true) == secret);
+        }
 
         var (up, _) = New();
         up.Handle(">UPDOWN:UP");

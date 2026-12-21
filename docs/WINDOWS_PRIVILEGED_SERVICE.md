@@ -13,10 +13,10 @@ installer yet, and nothing here is shipped.
 It is in this repository so that the C# code and `PassTunnelServiceCore.dll`, built from Swift
 ([WINDOWS_C_INTERFACE.md](WINDOWS_C_INTERFACE.md)), always come from the same commit.
 
-**Status:** the service ran on GitHub's `windows-2025` runner on 2026-12-21, with OpenVPN 2.7.10 and its ovpn-dco driver. All steps
-passed but the two in which the server asks for the sign-in again ([why](#when-the-server-asks-again)). What was changed after that
-run is checked without Windows, as [below](#checks), and **has not run on Windows yet**: those two steps, a session token,
-several servers in a profile, `sign_in_unavailable`, and the stricter reading of configs.
+**Status:** the service has run twice on GitHub's `windows-2025` runner on 2026-12-21, with OpenVPN 2.7.10 and its ovpn-dco driver.
+In the second run about every second connect ended with a timeout, because [a message got lost](#one-side-at-a-time), and two
+steps of the proof were wrong themselves. What was changed since is checked without Windows, as [below](#checks), and
+**has not run on Windows yet**.
 
 **Not done:** pushed routes and DNS. Until then only the tunnel's own network is reachable, also for a profile that wants all
 traffic in the tunnel, so the service must not be shipped like this. See [Next](#next-routes-and-dns).
@@ -107,6 +107,19 @@ it has started: Windows tells which process a connection belongs to.
 tell when it sends the sign-in, and logs its first line about the encryption only after the server's answer to it. So the service
 goes by the state `AUTH`, which comes with the server's very first packet: from there on it says "sent", also if the server was too
 slow or its certificate was refused. It says "not sent" only if OpenVPN has ended by itself without that state.
+
+### One side at a time
+
+The service sends OpenVPN a command only when OpenVPN has said that it waits for it. OpenVPN 2.7.10 on Windows reads before it
+writes (`management_io` in manage.c), and reading drops every message it has not written yet (`man_read`). It sends none twice. On
+macOS and Linux it only writes at that point, so nothing is lost there.
+
+- **At the start** the service answers `>HOLD:`, not the greeting. A command after the greeting could make OpenVPN drop `>HOLD:`, and
+  then both sides waited for ever.
+- **The sign-in** goes in two parts, the secret only once OpenVPN has confirmed the user name. OpenVPN reads 256 bytes at a time, and
+  while it confirms the user name it would read on and mix the next bytes into that line.
+
+`Tests/windows/privileged-service/WindowsOpenVpn.cs` does the same as manage.c, so the checks find this without Windows.
 
 ### When the server asks again
 

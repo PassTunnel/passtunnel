@@ -8,6 +8,10 @@ namespace PassTunnel.Service;
 
 /// The service's end of OpenVPN's management interface (management-notes.txt): signs in, and learns what happens.
 /// The session's thread calls `Handle` with every line OpenVPN sends.
+///
+/// The service sends something only when OpenVPN is waiting for exactly that. OpenVPN on Windows reads before it writes, and
+/// what it reads makes it drop what it has not written yet (manage.c, `management_io` and `man_read`). So a command at another
+/// time can cost a message, and OpenVPN sends none twice. Only `signal SIGTERM` can come at any time.
 internal sealed partial class OpenVpnControl(Stream stream, Credentials? credentials)
 {
     /// The first version that takes a password as Base64.
@@ -17,7 +21,7 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     private static readonly string[] Wanted = ["ifconfig_local", "ifconfig_netmask", "tun_mtu"];
 
     private Dictionary<string, string>? environment;
-    private bool isGreeted, hasSessionToken;
+    private bool isGreeted, isSetUp, isAskedForSecret, hasSessionToken;
     private volatile bool reachedServer, isEnding;
     private string? restartReason;
 
@@ -63,13 +67,18 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
             var greeting = GreetingPattern().Match(line);
             if (!greeting.Success || int.Parse(greeting.Groups[1].Value) < RequiredVersion)
                 throw new RefusedException("openvpn_not_supported", "its management interface is too old");
+            // Nothing is sent yet: OpenVPN may be about to say that it waits (`Hold`).
             isGreeted = true;
-            Send(() => stream.Write(Encoding.ASCII.GetBytes($"version {RequiredVersion}\nstate on\n")));
         }
         else if (line.StartsWith(">PASSWORD:")) Password(line);
         else if (line.StartsWith(">UPDOWN:")) UpDown(line[8..]);
         else if (line.StartsWith(">STATE:")) State(line[7..].Split(','));
         else if (line.StartsWith(">HOLD:")) Hold();
+        else if (isAskedForSecret && line.StartsWith("SUCCESS: 'Auth' username entered"))
+        {
+            isAskedForSecret = false;
+            Send(() => credentials!.GiveSecret(stream));
+        }
         // The reason of the last try says more than that there are no more servers to try.
         else if (line.StartsWith(">FATAL:"))
             ExitReason = restartReason != null && line.Contains("All connections have been") ? restartReason : Clean(line[7..]);
@@ -83,7 +92,13 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     {
         if (Address != null || (reachedServer && credentials is { IsOneTime: true, IsGiven: true }))
             LostReason = restartReason ?? "unknown";
-        else Send(() => stream.Write("hold release\n"u8));
+        else
+        {
+            // The first time OpenVPN has not done anything yet, so no state is missed.
+            var setUp = isSetUp ? "" : $"version {RequiredVersion}\nstate on\n";
+            isSetUp = true;
+            Send(() => stream.Write(Encoding.ASCII.GetBytes(setUp + "hold release\n")));
+        }
     }
 
     /// Asks OpenVPN to say goodbye to the server and end.
@@ -102,7 +117,8 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
             var what = need.Groups[1].Value;
             if (what != "Auth") throw new RefusedException("credentials_not_supported", Clean(what));
             if (credentials == null) throw new RefusedException("credentials_missing");
-            Send(() => credentials.Answer(stream));
+            isAskedForSecret = true;
+            Send(() => credentials.GiveUsername(stream));
         }
         else if (FailedPattern().Match(line) is { Success: true } failed)
         {
