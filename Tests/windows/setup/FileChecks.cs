@@ -19,6 +19,8 @@ internal static class FileChecks
         if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new CheckFailed($"{what}: expected {expected}, found {actual}");
     }
 
+    private static Version? VersionOf(string inf) => DriverFile.Read("oem1.inf", inf)?.Version;
+
     private static void DriverFiles()
     {
         // As in the source of ovpn-dco-win, with what its build fills in.
@@ -42,20 +44,22 @@ internal static class FileChecks
         foreach (var lines in new[] { "\n", "\r\n" })
         {
             var inf = text.ReplaceLineEndings(lines);
-            Same(expected, DriverFile.VersionOf(inf), "version");
-            Same(expected, DriverFile.VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device,OVPN-DCO ; comment")), "version with a comment");
-            Same(expected, DriverFile.VersionOf(inf.Replace("2.8.15.0", "2.8.15.0 ; comment")), "version with a comment behind it");
-            Same(null, DriverFile.VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "tap0901.ndi, root\\tap0901")), "another device");
-            Same(null, DriverFile.VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device, ovpn-dco-other")), "a longer name");
-            Same(null, DriverFile.VersionOf(inf.Replace("%ovpn-dco.DeviceDesc%=", ";%ovpn-dco.DeviceDesc%=")), "a line that is a comment");
-            Same(null, DriverFile.VersionOf(inf.Replace("DriverVer", ";DriverVer")), "no version");
+            Same(expected, VersionOf(inf), "version");
+            Same(expected, VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device,OVPN-DCO ; comment")), "version with a comment");
+            Same(expected, VersionOf(inf.Replace("2.8.15.0", "2.8.15.0 ; comment")), "version with a comment behind it");
+            Same(null, VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "tap0901.ndi, root\\tap0901")), "another device");
+            Same(null, VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device, ovpn-dco-other")), "a longer name");
+            Same(null, VersionOf(inf.Replace("%ovpn-dco.DeviceDesc%=", ";%ovpn-dco.DeviceDesc%=")), "a line that is a comment");
+            Same(null, VersionOf(inf.Replace("DriverVer", ";DriverVer")), "no version");
         }
+        Same(new DateOnly(2026, 5, 13), DriverFile.Read("oem1.inf", text)!.Date, "date");
+        Same(new DateOnly(2026, 5, 3), DriverFile.Read("oem1.inf", text.Replace("05/13/2026,", "5/3/2026 , "))!.Date, "date without zeros");
         // Windows' own files can be UTF-16.
         var path = Path.GetTempFileName();
         try
         {
             File.WriteAllText(path, text, Encoding.Unicode);
-            Same(expected, DriverFile.VersionOf(File.ReadAllText(path)), "version in UTF-16");
+            Same(expected, VersionOf(File.ReadAllText(path)), "version in UTF-16");
         }
         finally { File.Delete(path); }
     }

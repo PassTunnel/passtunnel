@@ -25,7 +25,10 @@ internal static class SetupChecks
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
         ("a driver that somebody else adds meanwhile is not ours", OthersDriverMeanwhile),
-        ("an old driver of somebody else is refused", OthersOldDriver),
+        ("of somebody else's drivers, only one that does harm is refused", OthersOldDriver),
+        ("an adapter that would change the driver of others is not made", OthersOtherDriver),
+        ("an adapter that another installer has moved to its driver stays, and an uninstall takes our package", MovedAdapter),
+        ("an adapter whose driver is gone is made anew", LostDriver),
         ("our own older driver is updated, and a failure keeps the new one", OwnOlderDriver),
         ("a driver that Windows has under another number is not ours", ReusedNumber),
         ("an adapter with our name that is not ours is refused", OthersAdapter),
@@ -205,6 +208,7 @@ internal static class SetupChecks
         ("installed", Installed),
         ("stopped", () => { var machine = Installed(); machine.State = ServiceState.Stopped; return machine; }),
         ("with OpenVPN", () => { var machine = new FakeMachine { HasOpenVpn = true, HasDriverRest = true }; machine.DriverList.Add(new("oem3.inf", new(2, 8, 10, 0))); return machine; }),
+        ("with an older OpenVPN", () => WithOthers(new(1, 3, 3, 0), out _)),
         ("with a group", () => new() { Members = ["admin"] })
     ];
 
@@ -302,7 +306,7 @@ internal static class SetupChecks
             // Without its files there is no uninstaller, and the installer has to be run first.
             if (!machine.Exists(Place.Installed)) continue;
             new Setup(machine).Uninstall(forgets: false);
-            That(machine.State == ServiceState.Missing && machine.Folders.Count == 0 && machine.AdapterList.Count == 0 && machine.Members?.Contains("admin") != false, $"{name}: something is left\n{machine.All}");
+            That(machine.State == ServiceState.Missing && machine.Folders.Count == 0 && machine.AdapterList.All(adapter => adapter.Id == FakeMachine.SomeAdapter) && machine.Members?.Contains("admin") != false, $"{name}: something is left\n{machine.All}");
         }
     }
 
@@ -345,11 +349,88 @@ internal static class SetupChecks
 
     private static void OthersOldDriver()
     {
-        var machine = new FakeMachine();
-        machine.DriverList.Add(new("oem3.inf", new(2, 5, 1, 0)));
-        var before = machine.All;
-        Same(ExitCode.OldDriver, Code(() => Install(machine, V1)), "exit code");
-        Same(before, Settled(machine), "computer");
+        foreach (var (version, isGood) in new[]
+        {
+            ("1.2.1.0", false), ("1.3.0.0", false), ("1.3.1.0", true), ("1.3.3.0", true), ("1.3.4.0", true), ("2.0.0.0", false), ("2.5.8.0", false),
+            ("2.5.9.0", true), ("2.8.0.0", false), ("2.8.1.0", false), ("2.8.2.0", true), ("2.8.7.0", true), ("3.0.1.0", true)
+        })
+        {
+            // Whether or not one of their adapters is there.
+            foreach (var hasAdapter in new[] { true, false })
+            {
+                var machine = WithOthers(Version.Parse(version), out var driver);
+                if (!hasAdapter) machine.AdapterList.Clear();
+                var before = machine.All;
+                Same(isGood ? ExitCode.Ok : ExitCode.OldDriver, Code(() => Install(machine, V1)), $"exit code with {version}");
+                Same(driver, machine.DriverList.Single(), "driver");
+                if (isGood) new Setup(machine).Uninstall(forgets: false);
+                else Same(0, machine.Changes, "changes");
+                Same(before, Settled(machine), $"computer with {version}");
+            }
+        }
+    }
+
+    /// Another OpenVPN with its driver and an adapter on it.
+    private static FakeMachine WithOthers(Version version, out Driver driver)
+    {
+        var machine = new FakeMachine { HasOpenVpn = true, HasDriverRest = true };
+        driver = new("oem3.inf", version) { Date = new(2026, 3, 1) };
+        machine.DriverList.Add(driver);
+        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "OpenVPN Data Channel Offload", true, true, driver.Name));
+        return machine;
+    }
+
+    private static void OthersOtherDriver()
+    {
+        // The date counts more than the version.
+        foreach (var version in new[] { new Version(2, 8, 15, 0), new Version(1, 3, 1, 0) })
+        {
+            var machine = WithOthers(new(1, 3, 3, 0), out _);
+            machine.DriverList.Add(new("oem4.inf", version) { Date = new(2026, 9, 1) });
+            var before = machine.All;
+            Same(ExitCode.OldDriver, Code(() => Install(machine, V1)), $"exit code beside {version}");
+            Same((before, 0), (Settled(machine), machine.Changes), "computer");
+        }
+        // An older one that nobody uses changes nothing.
+        var good = WithOthers(new(1, 3, 3, 0), out var used);
+        good.DriverList.Add(new("oem4.inf", new(2, 8, 15, 0)) { Date = new(2025, 9, 1) });
+        Install(good, V1);
+        Same(used.Name, good.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Driver, "driver of the adapter");
+    }
+
+    private static void MovedAdapter()
+    {
+        var machine = Installed();
+        var ours = machine.DriverList.Single();
+        var theirs = new Driver("oem20.inf", new(1, 3, 3, 0));
+        machine.DriverList.Add(theirs);
+        machine.HasOpenVpn = true;
+        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "OpenVPN Data Channel Offload", true, true));
+        foreach (var id in machine.AdapterList.Select(adapter => adapter.Id).ToList()) machine.UseDriver(id, theirs);
+        var adapter = machine.AdapterList[0];
+        Install(machine, V2);
+        That(machine.AdapterList.Contains(adapter) && machine.DriverList.SequenceEqual([ours, theirs]), "the update changes adapters or drivers");
+        new Setup(machine).Uninstall(forgets: false);
+        Same(theirs, machine.DriverList.Single(), "driver");
+        Same(FakeMachine.SomeAdapter, machine.AdapterList.Single().Id, "adapter");
+    }
+
+    private static void LostDriver()
+    {
+        // The other program's uninstaller takes its driver away from every adapter. Then ours is added.
+        var machine = WithOthers(new(1, 3, 3, 0), out _);
+        Install(machine, V1);
+        var old = machine.Kept.Adapter!.Value;
+        machine.DriverList.Clear();
+        machine.HasOpenVpn = false;
+        machine.AdapterList.RemoveAll(adapter => adapter.Id != old);
+        machine.UseDriver(old, null);
+        Install(machine, V1);
+        var adapter = machine.AdapterList.Single();
+        That(adapter.Id != old && adapter.Id == machine.Kept.Adapter, "no new adapter");
+        Same((machine.DriverList.Single().Name, FakeMachine.Shipped), (adapter.Driver, machine.Kept.Drivers.Single().Version), "driver");
+        new Setup(machine).Uninstall(forgets: false);
+        Same(new FakeMachine().All, machine.All, "computer");
     }
 
     private static void OwnOlderDriver()

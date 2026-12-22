@@ -17,11 +17,19 @@ internal enum ServiceState { Missing, Stopped, Running }
 
 /// A driver package as Windows keeps it.
 /// <param name="Name">Windows' own name for it: `oem12.inf`.</param>
-internal sealed record Driver(string Name, Version Version);
+internal sealed record Driver(string Name, Version Version)
+{
+    /// Only to tell which one Windows prefers. It is not in our record, so two are the same without it.
+    public DateOnly Date { get; init; }
+
+    public bool Equals(Driver? other) => other != null && Name == other.Name && Version == other.Version;
+    public override int GetHashCode() => HashCode.Combine(Name, Version);
+}
 
 /// <param name="IsThere">False when only the name is left in the registry.</param>
 /// <param name="IsOpenVpn">Whether it belongs to the driver ovpn-dco.</param>
-internal sealed record Adapter(Guid Id, string Name, bool IsThere, bool IsOpenVpn);
+/// <param name="Driver">The name of the package it uses. Null when it has none, or when Windows does not say.</param>
+internal sealed record Adapter(Guid Id, string Name, bool IsThere, bool IsOpenVpn, string? Driver = null);
 
 internal sealed record User(string Name, string Sid);
 
@@ -105,6 +113,8 @@ internal interface IMachine
 
     IReadOnlyList<Adapter> Adapters { get; }
     Guid CreateAdapter();
+
+    /// Also one that has lost its driver.
     void DeleteAdapter(Guid id);
 
     bool HasGroup { get; }

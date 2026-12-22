@@ -8,7 +8,8 @@ One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (i
 the hint to sign out, a connection, updates, one that fails, an older version refused, a repair, installing and uninstalling through the windows, an
 installation by an administrator for the person who is there, that person's profiles, a name after `/USER=` on the first page, both ways to uninstall,
 and OpenVPN installed before and after PassTunnel. After each uninstallation the computer was as before. **Not tried on Windows 10 and 11**
-([What stays open](#what-stays-open)), and not part of a release yet.
+([What stays open](#what-stays-open)), and not part of a release yet. Everything about an older ovpn-dco of another program (issue #402) is newer than that run,
+and **not proven on Windows yet**.
 
 | | |
 |---|---|
@@ -18,6 +19,7 @@ and OpenVPN installed before and after PassTunnel. After each uninstallation the
 | `scripts/build-windows-installer.ps1` | builds both on Windows, and puts everything together |
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
+| `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
 
 ## Choices
 
@@ -93,13 +95,32 @@ that package leaves the driver out, because it is offered only after a look at t
 | On the computer | What the installer does |
 |---|---|
 | no ovpn-dco | adds ours, and writes down under which name Windows keeps it |
-| one that somebody else brought, 2.8.8 or later | uses it and adds nothing |
-| one that somebody else brought, older | stops before it changes anything, and asks the user to update OpenVPN first |
+| one that somebody else brought, 1.3.1 to 1.3.4, 2.5.9 to 2.7.x, 2.8.2 or later | makes its adapter on that one and adds nothing |
+| one that somebody else brought, any other | stops before it changes anything |
+| two versions of somebody else, and a new adapter would get another one than theirs have | stops before it changes anything |
 | only ours, older | adds the newer one |
 
-The service runs OpenVPN without rights, which works because the driver lets everybody open it. That was read in the source of 2.8.8 to 2.8.15, so an older
-one is not trusted to. A newer one, 3.x among them, is used but was never tried. The uninstaller removes a driver only if the installer
-added it, no other OpenVPN adapter is left and OpenVPN itself is not installed. It never forces Windows to.
+`DriverChoice.cs` alone decides this. It never tells the user to update, remove or close another program.
+
+- **Why ours is not added beside another.** 1.3.3 and 2.8.15 have the same hardware id, service and file. A new adapter gets the package with the latest date, then the highest
+  version, and Windows then puts that file in the place of the one all adapters use. So another package could change the driver of the other program.
+- **Why some are refused.** With 1.3.0 and older, and with 2.0 to 2.5.8, a program on the computer can crash Windows (CVE-2025-50054). The fix is in 1.3.1 and in 2.5.9. 2.8.0 and 2.8.1
+  write past a buffer with the keys that OpenVPN 2.7 uses from 2.8 on. Both were read in the driver's history. A newer one, 3.x among them, is used but was never tried.
+- **What an older one still has.** 1.3.1 to 1.3.3 can hang Windows (CVE-2026-105390, fixed in 1.3.4 and 2.8.8), and some before 2.8.14 have other known flaws. They are there with or without PassTunnel, which cannot
+  repair the driver of somebody else, but a tunnel of PassTunnel meets them too.
+- **Who may open the adapter** is up to the service: [Few rights for OpenVPN](WINDOWS_PRIVILEGED_SERVICE.md#few-rights-for-openvpn).
+
+What happens later:
+
+| | |
+|---|---|
+| OpenVPN's installer comes after PassTunnel | it moves every adapter to its driver, ours too, even to an older one. PassTunnel goes on with it |
+| OpenVPN is uninstalled | Windows refuses to delete a driver that our adapter uses, so it stays, also after PassTunnel is uninstalled: it is not ours |
+| a program takes the driver away by force | our adapter has none. The app says that it is missing and to install PassTunnel again, which makes a new one, with our driver if no other is left |
+| another OpenVPN takes our idle adapter | the connect is refused until it is free, as before |
+
+The uninstaller always removes our adapter, and never the driver of somebody else. It removes ours only if no adapter of others uses it, and, when it is the only one, OpenVPN itself is
+not installed. It never forces Windows to.
 
 The adapter `PassTunnel` is always our own, known by its GUID. An adapter with that name that is not ours stops the installation.
 
@@ -169,7 +190,7 @@ has to sign in again. The log, `%SystemRoot%\Logs\PassTunnel\setup.log`, says it
 | 1 | another installer or uninstaller runs, or it failed before anything was changed |
 | 2 | the name after `/USER=` is not a user |
 | 20 | a newer version is installed |
-| 21 | an OpenVPN driver that is too old |
+| 21 | another program's OpenVPN driver that PassTunnel cannot use, or only with a change to it |
 | 22 | an adapter with the name `PassTunnel` that is not ours |
 | 23 | the files are not complete |
 | 24 | this Windows is too old or not x64 |
@@ -259,6 +280,17 @@ The workflow "Windows installer" builds three installers: an older version, this
 8. the same while the desktop belongs to a standard user's process and the installer runs as another account: that person gets into the group, the app runs as
    that person, and that person's profiles go. A name after `/USER=` is on the first page
 9. install OpenVPN after PassTunnel, and before it: it must have the same files, driver, adapters and services after PassTunnel is gone
+10. a service named `OpenVPNServiceInteractive` whose program belongs to another product: the same process, settings and file after installing, updating and uninstalling
+
+On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
+
+1. install and connect as a standard user, without another driver package. The evidence has the driver of each adapter, the version that is loaded, the access lists, and who may open what
+2. an adapter that only administrators may open: the service gives it a list, and a standard user still may not open it
+3. connect after every adapter was off and the driver unloaded; update; repair
+4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
+5. a newer package that nobody uses: the installer stops and changes nothing
+6. uninstall OpenVPN 2.6 while PassTunnel is there, then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
+7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1, where the installer stops
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 
@@ -273,3 +305,4 @@ The installer, its hash, the source archive and the pictures are the workflow's 
   that person's Explorer. If Windows does not give the installer the rights of a real one, the app is not started from the last page, and the profiles cannot be deleted.
 - The message to people in other sessions of the same computer.
 - A connection of another program through ovpn-dco while PassTunnel is installed or removed.
+- Beside a driver that is refused, PassTunnel cannot be installed. An adapter with another driver (tap-windows6) would do, and is the next step.

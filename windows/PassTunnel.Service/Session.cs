@@ -85,6 +85,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         TrustedPath.Check(new DirectoryInfo(Path.GetDirectoryName(openvpn)!));
         TrustedPath.Check(new FileInfo(openvpn));
         var adapter = TunnelAdapter.FindIdle();
+        // Its number can be another one after a restart.
+        if (AdapterAccess.Ensure(adapter.Id)) adapter = TunnelAdapter.FindIdle();
 
         var log = new OpenVpnLog(state.OpenVpnLogPath);
         try

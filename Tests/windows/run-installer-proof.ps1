@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory)] [string]$Installers,
     [Parameter(Mandatory)] [string]$OldVersion,
     [Parameter(Mandatory)] [string]$NewVersion,
-    [Parameter(Mandatory)] [string]$BrokenVersion
+    [Parameter(Mandatory)] [string]$BrokenVersion,
+    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own.
+    [ValidateSet('main', 'older-driver')] [string]$Part = 'main'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -399,6 +401,42 @@ function Remove-Rest {
     try { Write-Evidence "Cleaning up: $(Invoke-Uninstaller)" } catch { Write-Evidence "Cleaning up failed: $($_.Exception.Message)" }
 }
 
+# With their own program, as their OpenVPN does it.
+$theirs = Join-Path $env:ProgramFiles 'OpenVPN\bin'
+function Assert-TheirDriver {
+    & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'OpenVPN cannot make an adapter with its driver any more.' }
+    & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
+    'an adapter with its driver'
+}
+
+# A service with the name of OpenVPN's own, whose program belongs to another product.
+$standIn = 'OpenVPNServiceInteractive'
+$standInDir = Join-Path $env:ProgramFiles 'Acme VPN'
+function Add-StandIn {
+    $null = New-Item -ItemType Directory -Force -Path $standInDir
+    $source = Join-Path $proofRoot 'stand-in.cs'
+    [IO.File]::WriteAllText($source, "class StandIn : System.ServiceProcess.ServiceBase { static void Main() { Run(new StandIn { ServiceName = `"$standIn`", AutoLog = false }); } }")
+    # The compiler that is a part of Windows.
+    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /r:System.ServiceProcess.dll "/out:$standInDir\acmeserv.exe" $source | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The program of the other product could not be made.' }
+    $null = New-Service -Name $standIn -DisplayName 'Acme VPN' -BinaryPathName "`"$standInDir\acmeserv.exe`"" -StartupType Automatic
+    Start-Service $standIn
+}
+function Get-StandIn {
+    $service = Get-CimInstance Win32_Service -Filter "Name='$standIn'"
+    "$($service.State) $($service.StartMode) $($service.StartName) $($service.DisplayName) $($service.PathName) process $($service.ProcessId)"
+    "$(& "$system32\sc.exe" sdshow $standIn)"
+    Get-ChildItem -LiteralPath $standInDir -Recurse -File | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
+}
+function Remove-StandIn {
+    if (Get-Service -Name $standIn -ErrorAction SilentlyContinue) {
+        Stop-Service $standIn
+        & "$system32\sc.exe" delete $standIn | Out-Null
+    }
+    if (Test-Path -LiteralPath $standInDir) { Remove-Item -LiteralPath $standInDir -Recurse -Force }
+}
+
 try {
     # ---------------------------------------------------------------- what the tests need
 
@@ -468,6 +506,11 @@ try {
     Write-Evidence "Server ready on $serverAddress"
     $clean = @(Get-MachineState)
     $clean | Set-Content -LiteralPath (Join-Path $results 'before.txt')
+
+    if ($Part -eq 'older-driver') {
+        . "$PSScriptRoot/installer-proof-older-driver.ps1"
+        return
+    }
 
     # ---------------------------------------------------------------- 1. a computer without OpenVPN
 
@@ -636,6 +679,26 @@ try {
     }
     Remove-Rest
 
+    try {
+        Step "somebody else's service with the name of OpenVPN's own is left alone" {
+            Add-StandIn
+            $with = @(Get-MachineState)
+            $before = @(Get-StandIn)
+            if ($before[0] -notlike 'Running *') { throw "It is $($before[0])" }
+            Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
+            Register-Adapter
+            Connect-User $alice
+            "installed: $(Assert-Same $before { Get-StandIn } 0)"
+            Invoke-Installer $NewVersion 0
+            Connect-User $alice
+            "updated: $(Assert-Same $before { Get-StandIn } 0)"
+            Invoke-Uninstaller
+            "uninstalled: $(Assert-Same $before { Get-StandIn } 0)"
+            Assert-Same $with { Get-MachineState }
+        }
+    } finally { Remove-StandIn }
+    Remove-Rest
+
     # ---------------------------------------------------------------- 4. with the windows
 
     $mine = Join-Path $env:LOCALAPPDATA 'PassTunnel'
@@ -715,13 +778,6 @@ try {
 
     # ---------------------------------------------------------------- 6. a computer that has OpenVPN
 
-    $theirs = Join-Path $env:ProgramFiles 'OpenVPN\bin'
-    function Assert-TheirDriver {
-        & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'OpenVPN cannot make an adapter with its driver any more.' }
-        & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
-        'an adapter with its driver'
-    }
     Step 'OpenVPN that comes after PassTunnel keeps the driver when PassTunnel goes' {
         Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
         Register-Adapter
@@ -779,6 +835,7 @@ try {
             { foreach ($user in $users) { $computer.Delete('User', $user.Name) } })) {
         try { $null = & $action } catch { Write-Evidence "Cleanup: $($_.Exception.Message)" }
     }
+    # In here, because one part returns early.
+    if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
+    Write-Evidence "Every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"
 }
-if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
-Write-Evidence "Every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"

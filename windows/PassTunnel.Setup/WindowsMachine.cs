@@ -12,6 +12,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 {
     private const string RecordKey = @"SOFTWARE\PassTunnel";
     private const string Networks = @"SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}";
+    private const string Classes = @"SYSTEM\CurrentControlSet\Control\Class";
     private const string State = "state";
     private static readonly string Programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     private static readonly string System32 = Environment.SystemDirectory;
@@ -294,7 +295,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             var drivers = new List<Driver>();
             foreach (var path in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"))
             {
-                if (DriverFile.VersionOf(File.ReadAllText(path)) is { } version) drivers.Add(new(Path.GetFileName(path).ToLowerInvariant(), version));
+                if (DriverFile.Read(Path.GetFileName(path).ToLowerInvariant(), File.ReadAllText(path)) is { } driver) drivers.Add(driver);
             }
             return drivers;
         }
@@ -303,7 +304,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     private static string DriverPath(Place place) =>
         Path.Combine(FolderOf(place), "driver", Environment.OSVersion.Version.Build >= NewerNetworkFramework ? "win11" : "win10", "ovpn-dco.inf");
 
-    public Version DriverOf(Place place) => DriverFile.VersionOf(File.ReadAllText(DriverPath(place))) ?? throw new InvalidDataException("the driver has no version");
+    public Version DriverOf(Place place) => DriverFile.Read("", File.ReadAllText(DriverPath(place)))?.Version ?? throw new InvalidDataException("the driver has no version");
 
     public void AddDriver(Place place, bool updates)
     {
@@ -346,7 +347,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 using var device = connection.GetValue("PnPInstanceId") is string { Length: > 0 } instance
                     ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}") : null;
                 var isOpenVpn = (device?.GetValue("HardwareID") as string[] ?? []).Contains(DriverFile.HardwareId, StringComparer.OrdinalIgnoreCase);
-                adapters.Add(new(id, title, device != null, isOpenVpn));
+                using var settings = device?.GetValue("Driver") is string { Length: > 0 } number ? Registry.LocalMachine.OpenSubKey($@"{Classes}\{number}") : null;
+                adapters.Add(new(id, title, device != null, isOpenVpn, (settings?.GetValue("InfPath") as string)?.ToLowerInvariant()));
             }
             return adapters;
         }
@@ -362,10 +364,30 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public void DeleteAdapter(Guid id)
     {
-        if (Adapters.Any(adapter => adapter.Id == id && adapter.IsThere)) Run(AdapterTool, ["delete", id.ToString("B")]);
+        if (Adapters.FirstOrDefault(adapter => adapter.Id == id && adapter.IsThere) is { } there)
+        {
+            // Without a driver Windows does not count it as a network adapter, and tapctl does not find it.
+            if (there.Driver != null) Run(AdapterTool, ["delete", id.ToString("B")]);
+            else RemoveDevice(id);
+        }
         // Windows can keep the name, and then gives it to no other adapter.
         if (Adapters.Any(adapter => adapter.Id == id && !adapter.IsThere))
             Registry.LocalMachine.DeleteSubKeyTree($@"{Networks}\{id:B}", throwOnMissingSubKey: false);
+    }
+
+    private static void RemoveDevice(Guid id)
+    {
+        using var connection = Registry.LocalMachine.OpenSubKey($@"{Networks}\{id:B}\Connection");
+        if (connection?.GetValue("PnPInstanceId") is not string instance) return;
+        var devices = Native.SetupDiCreateDeviceInfoList(0, 0);
+        if (devices == -1) throw Native.Failed("the list of devices");
+        try
+        {
+            var device = new Native.DeviceInfo { Size = Marshal.SizeOf<Native.DeviceInfo>() };
+            if (!Native.SetupDiOpenDeviceInfoW(devices, instance, 0, 0, ref device) || !Native.DiUninstallDevice(0, devices, ref device, 0, 0))
+                throw Native.Failed($"the device {instance}");
+        }
+        finally { Native.SetupDiDestroyDeviceInfoList(devices); }
     }
 
     [GeneratedRegex(@"\{[0-9A-Fa-f-]{36}\}")]

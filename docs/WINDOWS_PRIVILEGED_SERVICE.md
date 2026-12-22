@@ -41,7 +41,7 @@ the step for the sign-out hung, so the three steps after it did not run again. *
   anonymous clients are refused by the pipe itself. The client checks that SYSTEM owns the pipe before it sends
   anything, and lets the service learn who it is but not act as it.
 - **Adapter.** One the installer creates for this service, named `PassTunnel`. If something else is using it, it is left
-  alone and the connect is refused.
+  alone and the connect is refused. The service changes who may open it only if `openvpn.exe` could not ([Few rights](#few-rights-for-openvpn)).
 - **Address.** OpenVPN sets none (`ifconfig-noexec`, `route-noexec`, `script-security 0`). It reports the server's address
   and MTU, and the service sets them. The address must be private, its network between /16 and /30, and it may overlap
   no route of another adapter except a default route, nor contain the VPN server.
@@ -231,6 +231,9 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
 | `credentials_missing` | the profile wants a sign-in and none was given |
 | `credentials_not_supported` | OpenVPN wants something else: the password of a key or of a proxy |
+| `adapter_missing` | there is no adapter `PassTunnel`, or it has no driver any more. Installing again makes one |
+| `adapter_in_use` | another program has the adapter open |
+| `adapter_not_usable` | Windows does not let `openvpn.exe` open the adapter, even after the service gave it an access list |
 | `connect_failed`, `disconnected` | anything else, with a `reason`, and in `detail` what OpenVPN says |
 
 `signInSent` is in every reply that ends a session, whatever ended it. If it is false, the app can use the code again. OpenVPN does not
@@ -290,9 +293,22 @@ If the service itself crashes, the tunnel is gone anyway.
 `openvpn.exe` runs as LOCAL SERVICE, without that account's privileges and with the integrity level of a user's program
 (`LowRights`). It may start no process, and inherits nothing but its two pipes. The Mac runs OpenVPN as root.
 
-Why this works: the driver's access list lets everybody open it for reading and writing
-([ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win), 2.8.8 to 2.8.15), and OpenVPN's own service for Windows has run it as an
+Why this works: from 2.8.6 on the driver brings an access list that lets everybody open an adapter for reading and writing
+([ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win)), and OpenVPN's own service for Windows has run it as an
 unprivileged account since 2.7. A token with restricting SIDs would not work: the access list gives such tokens read access only.
+
+**An older driver** can be there because another program brought it ([WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md#the-driver-is-shared-with-everybody)). It brings no list, so
+the adapter has the one of Windows, which on some computers lets only SYSTEM and administrators. Before each session the service opens its adapter once with the
+rights `openvpn.exe` will have (`AdapterAccess`). If Windows refuses, the service gives this one adapter a list and restarts it. The driver, the adapters of others and the rights of `openvpn.exe`
+stay as they are. The service does it and not the installer, because it has these rights to try with, and because another installer can exchange the driver later.
+
+| The adapter's list | What a standard user's program can do with it |
+|---|---|
+| the driver's, from 2.8.6 on | open it while it is idle: hold it, or run a tunnel of its own, but not set addresses or routes. While a session runs, nobody else gets in |
+| Windows' own, which lets everybody | the same |
+| Windows' own, which lets only SYSTEM and administrators, then the service's | nothing. LOCAL SERVICE may read and write, SYSTEM and administrators may do everything |
+
+This is **not proven on Windows yet**: whether an older driver takes the list, and which one Windows gives without it. If the list has no effect, the connect ends with `adapter_not_usable`.
 
 On the runner it did work: `openvpn.exe` had the user S-1-5-19, medium integrity and one privilege (`SeChangeNotifyPrivilege`), opened the
 driver and carried traffic. It could even set the adapter's MTU. The service sets the MTU as well, because OpenVPN goes on if

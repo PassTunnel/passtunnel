@@ -138,7 +138,7 @@ internal static class LowRights
 {
     /// LOCAL SERVICE, which may do little more than a user, without its privileges (it could impersonate others who
     /// connect to it), and with the integrity level of a user's program, so that it cannot change the processes of other
-    /// services with the same account. It can still open the driver, which lets every user do so.
+    /// services with the same account. It can still open the adapter: `AdapterAccess` sees to that.
     public static SafeAccessTokenHandle CreateToken()
     {
         const uint logonService = 5, disableMaxPrivilege = 1, integrityAttribute = 0x20;
