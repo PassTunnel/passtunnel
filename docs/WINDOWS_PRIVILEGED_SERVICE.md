@@ -30,10 +30,8 @@ the step for the sign-out hung, so the three steps after it did not run again. I
 
 **Membership at each request** ([Who may ask](#who-may-ask), issue #403) worked in run 51005523410 on 2026-12-22. A user who was just added connected with the token from before. One who was removed was refused at
 the next request, although the token still had the group, and a tunnel that was up ended after 4 seconds. Strangers, other services and restricted programs were refused, and
-strangers who crowded the second pipe kept no member away. In run 51010414259 on the same day all of this passed again, with 523 of 523 policy checks. 65 steps passed and one failed. New in it: the service
-starts without the second pipe while somebody else has that name, and had it 4.5 seconds after it was free; 320 handles that a client kept, and more of them during a stop, stopped neither
-the service nor its next start. The step that failed was about [a service that is killed](#who-may-ask) meanwhile: the next one started and answered as it should, but the names it was expected to
-find were free. The step now writes down why. **Not proven on Windows yet** is that the service uses a pipe again that is there already.
+strangers who crowded the second pipe kept no member away. In run 51017279342 on the same day all 68 steps passed, with 523 of 523 policy checks, among them
+clients that never close their end while the service runs, stops or is killed, and a second pipe whose name somebody else has. The service had that name 4.5 seconds after it was free (run 51010414259).
 
 ## Design
 
@@ -103,22 +101,15 @@ The client tries the first, and the second only if Windows refuses it there. The
 the connections of everybody who uses the VPN. This way they can only take those of people who were added since their last sign-in. Services, scheduled tasks
 without a sign-in and app containers cannot open the second one, nor can `openvpn.exe`. A client may read and write, but not make another instance of either pipe.
 
-**Clients that never close their end.** By Microsoft's documentation, Windows keeps an instance of a pipe, and with it the name, as long as the service *or* the client has it open. So the service
-disconnects each client before it closes its own end, also when it stops. After that a client's handle holds nothing. A service that was killed could not do that, so the
-next one could find the names still there. It uses such a pipe again if owner, access list and label are exactly those of a pipe it makes for comparison:
+**Clients that never close their end.** By Microsoft's documentation, Windows keeps an instance of a pipe as long as the service *or* the client has it open. So the service disconnects each client
+before it closes its own end, also when it stops. After that a client's handle holds nothing: 320 kept handles stopped neither the service nor its next start. A service that is killed cannot disconnect
+anybody. But run 51017279342 showed that Windows frees the name of a pipe as soon as no server has it open, whatever clients keep: right after a server was killed or had closed its end, and after the
+service was killed with clients still connected. The next one got both names at its first try.
 
-- That shows that SYSTEM made the pipe, and that only SYSTEM can wait for clients at it.
-- It does not show which program of SYSTEM that was. An administrator can give a pipe to SYSTEM on purpose, but can change the service too.
-
-A pipe of anybody else is never used. If that is the first pipe, the service does not start (exit code 4). Without the second one it runs, and tries again every 5 seconds. A pipe that fails
-later is made again in the same way. Neither ends a tunnel. While the second pipe is missing, somebody who was added since the last sign-in gets no answer. The client then says
+**A name that is taken** is never shared: the service only takes a pipe it makes first. If the first name is taken, the service does not start (exit code 4). Windows restarts it by itself only after a
+crash, so it then stays stopped until it is started again. Without the second one it runs, and tries again every 5 seconds. A pipe that fails later is made again in the same way, which has to wait until
+the service's own clients on it are done. Neither ends a tunnel. While the second pipe is missing, somebody who was added since the last sign-in gets no answer. The client then says
 `no_pipe_for_new_members` and not that the service does not run, and the app says what helps.
-
-What run 51010414259 showed: 320 kept handles and a stop with connected clients leave the names free, and a taken name is handled as above. After the service was killed while clients should still have been
-connected, both names were free too, and the next service made both pipes anew. Two explanations are left, and that run cannot tell them apart: Windows frees the name as soon as the service's end is gone,
-whatever a client keeps, or the clients were not connected any more. The proof now writes down when each client was hung up, what is there between the kill and the next start, and what
-Windows keeps of a pipe of its own whose server is killed or closes. **Not proven on Windows yet**: that a pipe that is there already is used again. A step with a pipe that another program of SYSTEM holds is
-new and did not run yet. If Windows always frees the name, no service that was killed ever leaves one, and this part has no use.
 
 What a hostile standard user on the same computer can do, who is not in the group:
 

@@ -122,23 +122,6 @@ internal static class HostileClient
                 }
                 catch (Win32Exception e) when (e.NativeErrorCode == 5) { return new Reply("taken"); }
 
-            // Leaves a pipe as a killed service would: SYSTEM's, with one instance that is not free. Runs without anybody who reads what it prints.
-            case ["stand-in", var name, var kind, var group, var file]:
-                await using (var server = Pipe.CreateInstance(name, kind switch
-                {
-                    "members" => Pipe.SecurityForMembers(group),
-                    "new-members" => Pipe.SecurityForNewMembers,
-                    // As the first, and one more who may read.
-                    _ => Pipe.SecurityForMembers(group) + "(A;;GR;;;IU)"
-                }, Pipe.RejectRemoteClients, first: true))
-                await using (PipeClient.Open(name))
-                {
-                    await server.WaitForConnectionAsync();
-                    File.WriteAllText(file, $"ready {Environment.ProcessId}.");
-                    await Task.Delay(TimeSpan.FromMinutes(5));
-                }
-                return new Reply("stood_in");
-
             // Opens a pipe again and again, as fast as it can.
             case ["flood", var name, var seconds]:
                 return Flood(name, TimeSpan.FromSeconds(int.Parse(seconds)));

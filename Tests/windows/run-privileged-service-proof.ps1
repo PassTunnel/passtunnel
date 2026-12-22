@@ -883,14 +883,6 @@ try {
 
     $serviceLog = Join-Path $stateDir 'service.log'
     function Get-LogCount([string]$End) { @(Get-Content -LiteralPath $serviceLog | Where-Object { $_.EndsWith($End) }).Count }
-    function Get-UsedAgain([string]$Name) { Get-LogCount "${Name}: the pipe of an earlier service is used again" }
-    # What Windows lists for a pipe as its size. Told, not judged.
-    function Get-Instances([string]$Name) {
-        try {
-            $found = @([IO.DirectoryInfo]::new('\\.\pipe\').EnumerateFiles() | Where-Object { $_.FullName.EndsWith("\$Name") })
-            if ($found.Count) { "$($found[0].Length) instances" } else { 'no such name' }
-        } catch { "not known: $($_.Exception.Message)" }
-    }
     $holders = [Collections.Generic.List[object]]::new()
     function Read-Line($Process, [string]$Like) {
         $line = $Process.StandardOutput.ReadLineAsync()
@@ -903,12 +895,11 @@ try {
         $null = Read-Line $process 'opened'
         $process
     }
-    # Only told: which of the two it is decides what a service that was killed leaves to the next one.
-    Step 'what Windows keeps of a pipe whose server is gone and whose client is not' {
+    # A service that is killed cannot disconnect its clients. The next one needs both names, so a client must not be able to keep them.
+    Step 'a client that keeps its end does not keep the name of a pipe whose server is gone' {
         foreach ($end in 'close', 'kill') {
             $name = "PassTunnelProofKept-$end"
             $server = Start-As $null $exe @('hostile', 'serve', $name, $end)
-            $keeper = $null
             try {
                 $null = Read-Line $server 'waiting'
                 $keeper = Start-Holder $null 1 $name
@@ -919,14 +910,10 @@ try {
                     $server.Kill()
                     if (!$server.WaitForExit(5000)) { throw 'The server did not end.' }
                 } else { $null = Read-Line $server 'closed' }
-                $first = (Invoke-Client $null @('hostile', 'claim', $name)).code
+                "${end}: $(Assert-Reply (Invoke-Client $null @('hostile', 'claim', $name)) 'free')"
                 $null = Read-Line $keeper 'holding 1, *'
                 if ($keeper.HasExited) { throw 'The client is gone, so this shows nothing.' }
-                Write-Evidence "  ${end}: with the client's handle still open, the name is $first, and a moment later $((Invoke-Client $null @('hostile', 'claim', $name)).code) ($(Get-Instances $name))"
-                $keeper.Kill()
-                $null = $keeper.WaitForExit(5000)
-                Write-Evidence "  ${end}: without the client: $((Invoke-Client $null @('hostile', 'claim', $name)).code)"
-            } finally { foreach ($process in $server, $keeper) { if ($process -and !$process.HasExited) { $process.Kill() } } }
+            } finally { foreach ($process in @($server) + $holders) { if (!$process.HasExited) { $process.Kill() } } }
         }
     }
     # These never close theirs.
@@ -936,17 +923,14 @@ try {
         try {
             $null = Connect-Alice
             $id = (Get-ServiceEntry).ProcessId
-            "before: $(Get-Instances 'PassTunnelNewMembers')"
             $crowd = Start-Holder $mallory 320 $newMembersPipe
             $null = Read-Line $crowd 'holding 320, *'
-            "320 handles kept after the hang-up: $(Get-Instances 'PassTunnelNewMembers')"
             Assert-Reply (Invoke-Client $alice @('status')) 'connected'
             Assert-Traffic $alice
             Assert-Reply (Invoke-Follower $carolBefore @('status')) 'in_use'
             if ((Get-ServiceEntry).ProcessId -ne $id) { throw 'The service has started again.' }
 
             # A stop, with some that are not hung up yet.
-            $usedAgain = (Get-UsedAgain $pipeName), (Get-UsedAgain $newMembersPipe)
             $null = Start-Holder $mallory 4 $newMembersPipe
             $null = Start-Holder $bob 4 $pipeName
             $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -957,39 +941,27 @@ try {
             Start-OurService
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
             Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
-            if ((Get-UsedAgain $pipeName) -ne $usedAgain[0] -or (Get-UsedAgain $newMembersPipe) -ne $usedAgain[1]) { throw 'After a stop, the names were still there.' }
-            'both names were free after the stop'
 
-            # A service that is killed cannot hang up. By Microsoft's documentation the names are then still there, in run 51010414259 they were not. Either way the
-            # next service has to start at once and to serve the members.
+            # A service that is killed cannot hang up. The next one still has to get both names at its first try: if it is refused the first, it ends and is not started
+            # again, and without the second it serves no new member.
             $old = (Get-ServiceEntry).ProcessId
-            $starts = Get-LogCount 'service starts'
+            $starts, $refused = (Get-LogCount 'service starts'), (Get-LogCount 'tried again until it works')
             $last = (Start-Holder $mallory 4 $newMembersPipe), (Start-Holder $bob 4 $pipeName)
             $killed = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fff')
             Invoke-Tool "$system32\taskkill.exe" /F /PID $old
-            # Windows waits a second before it starts the next one. Written down at once, so that it is there also if the step fails.
-            foreach ($i in 1..4) {
-                Write-Evidence "  at $([DateTime]::UtcNow.ToString('HH:mm:ss.fff')): first pipe $(Get-Instances 'PassTunnel'), second $(Get-Instances 'PassTunnelNewMembers')"
-                Start-Sleep -Milliseconds 150
-            }
             $null = Wait-Service Running $old
-            Write-Evidence "  killed at $killed, the next one: $(@(Get-Content -LiteralPath $serviceLog | Where-Object { $_.EndsWith('service starts') })[-1])"
             foreach ($holder in $last) {
                 $line = Read-Line $holder 'holding 4, *'
                 # Otherwise they were hung up by the service that was still there.
                 if ([string]::CompareOrdinal(($line -split ' ')[4], $killed) -lt 0) { throw "The clients were not connected any more when the service was killed at ${killed}, so this shows nothing: $line" }
-                Write-Evidence "  $line"
+                "killed at ${killed}: $line"
             }
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
             Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
             Assert-Reply (Invoke-Client $mallory @('status')) 'not_a_member'
             foreach ($holder in $holders) { if ($holder.HasExited) { throw 'A client that keeps its end is gone, so this shows nothing.' } }
-            # One that is refused its pipe ends, and Windows starts the next.
             if ((Get-LogCount 'service starts') -ne $starts + 1) { throw 'It took more than one start.' }
-            foreach ($i in 0, 1) {
-                $name, $short = (($pipeName, 'PassTunnel'), ($newMembersPipe, 'PassTunnelNewMembers'))[$i]
-                Write-Evidence "  after the kill, $short was $(if ((Get-UsedAgain $name) -gt $usedAgain[$i]) { 'still there, and is used again' } else { 'free' }): $(Get-Instances $short)"
-            }
+            if ((Get-LogCount 'tried again until it works') -ne $refused) { throw 'The second name was not free.' }
             $null = Connect-Alice
             Assert-Traffic $alice
             Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
@@ -997,66 +969,6 @@ try {
         } finally {
             foreach ($holder in $holders) { if (!$holder.HasExited) { $holder.Kill() } }
             Remove-Member $carol
-        }
-    }
-
-    # The names as a killed service leaves them if Windows keeps them, whether or not it does. A name that is somebody else's was tried above.
-    Step 'a pipe that is there already is used only if it is just like ours' {
-        $task = 'PassTunnelProofStandIn'
-        $folder = Join-Path $proofRoot 'service-stand-in'
-        $null = New-Item -ItemType Directory -Force -Path $folder
-        $standIns = [Collections.Generic.List[object]]::new()
-        function Start-StandIn([string]$Name, [string]$Kind) {
-            $file = Join-Path $folder "$Kind.txt"
-            $action = New-ScheduledTaskAction -Execute $exe -Argument "hostile stand-in $Name $Kind $groupSid `"$file`""
-            $null = Register-ScheduledTask -Force -TaskName "$task-$Kind" -Action $action -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
-            Start-ScheduledTask -TaskName "$task-$Kind"
-            for ($i = 0; $i -lt 60; $i++) {
-                Start-Sleep -Milliseconds 500
-                $said = try { "$(Get-Content -LiteralPath $file -Raw -ErrorAction Stop)" } catch { '' }
-                if ($said -match '^ready (\d+)\.') {
-                    $process = Get-Process -Id $Matches[1]
-                    $standIns.Add($process)
-                    return
-                }
-            }
-            throw "The program of SYSTEM did not start: $((Get-ScheduledTaskInfo -TaskName "$task-$Kind").LastTaskResult)."
-        }
-        function Stop-StandIns {
-            foreach ($process in $standIns) { if (!$process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) } }
-            $standIns.Clear()
-        }
-        Add-Member $carol
-        try {
-            Invoke-Tool "$system32\sc.exe" stop $serviceName
-            $null = Wait-Service Stopped
-            Start-StandIn $pipeName 'other'
-            "SYSTEM's, but one more may read it: $(Assert-StartRefused 4)"
-            Stop-StandIns
-
-            $usedAgain = (Get-UsedAgain $pipeName), (Get-UsedAgain $newMembersPipe)
-            Start-StandIn $pipeName 'members'
-            Start-StandIn $newMembersPipe 'new-members'
-            Start-OurService
-            $id = (Get-ServiceEntry).ProcessId
-            foreach ($round in 'beside the one that was there', 'after that one is gone') {
-                Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
-                Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
-                Assert-Reply (Invoke-Client $mallory @('status')) 'not_a_member'
-                if ((Get-ServiceEntry).ProcessId -ne $id) { throw 'The service has started again.' }
-                "members are served $round"
-                if ($standIns.Count) {
-                    foreach ($process in $standIns) { if ($process.HasExited) { throw 'The program of SYSTEM is gone, so this shows nothing.' } }
-                    if ((Get-UsedAgain $pipeName) -ne $usedAgain[0] + 1 -or (Get-UsedAgain $newMembersPipe) -ne $usedAgain[1] + 1) { throw 'The service did not use the pipes that were there.' }
-                    Stop-StandIns
-                }
-            }
-        } finally {
-            Stop-StandIns
-            Get-ScheduledTask -TaskName "$task-*" -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
-            Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Member $carol
-            if ((Get-ServiceEntry).State -ne 'Running') { Start-OurService }
         }
     }
 

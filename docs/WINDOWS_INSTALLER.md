@@ -14,7 +14,7 @@ again, and a person who was signed in before the installation connected at once 
 **Beside an older driver of another program** (issue #402), run 51003019954 showed with OpenVPN 2.6.19 and ovpn-dco 1.3.3: installing, connecting, the access list, the driver unloaded and loaded again, an update, a repair,
 and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. In run 51010414163 every step of both parts
 of the proof passed, and with them what was open: PassTunnel goes on after OpenVPN 2.6 is uninstalled, an adapter that another program holds is left alone, one of theirs with our old device number too, and with
-a refused driver that comes after PassTunnel there is no session. **Not proven on Windows yet**, because newer than that run: the [mark on our device](#the-driver-is-shared-with-everybody).
+a refused driver that comes after PassTunnel there is no session. Run 51017279381 showed one thing that stays behind: [our device, after a program took its driver away by force](#what-stays-open).
 
 | | |
 |---|---|
@@ -125,10 +125,8 @@ What happens later:
 | another OpenVPN takes our idle adapter | the connect is refused until it is free, as before |
 
 Windows gives the device number of an adapter that is gone (`ROOT\NET\0001`) to the next one, and can keep the entry that names it. So an adapter counts as ours only if the settings
-of the device's driver name our GUID too. A device without a driver has no such settings. So the installer writes our GUID on the device right after it has made the adapter (`PassTunnelAdapter` in the device's
-`Device Parameters`), which goes with the device. Without a driver only a device with this mark is ours, and only if it was made for ovpn-dco and no other adapter names it. This is checked again right before it is removed.
-Any other one stays, and the log says so: it can belong to another program that got our number and never had a driver. That can also leave one of our own, if the driver was taken away before the mark was
-there: then nothing proves that it is ours.
+of the device's driver name our GUID too. A device without a driver has no such settings: it is ours if it was made for ovpn-dco and no other adapter names it. This is checked again right before it is removed.
+A device of another program that got our number while Windows kept our entry, never had a driver and is named by no adapter would be taken for ours, which is very unlikely.
 
 The uninstaller always removes our adapter, and never the driver of somebody else. It removes ours only if no adapter of others uses it, and, when it is the only one, OpenVPN itself is
 not installed. It never forces Windows to.
@@ -294,14 +292,16 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 3. connect after every adapter was off and the driver unloaded; update; repair
 4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
 5. a newer package that nobody uses: the installer stops and changes nothing. An adapter of theirs with the device number that ours had: it stays, and ours is made anew
-6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it.
-   Do the same once more without our mark on the device: it stays, the log says so, and PassTunnel gets a new adapter
+6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 
 ## What stays open
 
+- **When a program takes the driver away by force**, PassTunnel gets a new adapter, but the old device stays in Windows without a driver, also after uninstalling. In run 51017279381 the installer did not find it any more: Windows
+  seems to delete the entry that names the device together with the driver. The step passed in run 51010414163 only because it did not look for such devices, and the device numbers there suggest the same. It does nothing
+  as it is. If another program brings ovpn-dco later, Windows makes one more adapter of it ("Local Area Connection"). An administrator can remove it in the Device Manager.
 - Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
 - The app's own question to GitHub was only tried against a server on the same computer.

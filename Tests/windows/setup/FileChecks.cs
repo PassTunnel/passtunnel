@@ -75,13 +75,9 @@ internal static class FileChecks
         Same(false, Belongs(true, true, other.ToString("B")), "another adapter's");
         Same(false, Belongs(true, true, null), "one whose owner is not known");
         // After its driver was taken away.
-        var mark = ours.ToString("B");
-        Same(true, Belongs(true, false, mark), "one without a driver, with our mark");
-        // It can have got our number and never had a driver.
-        Same(false, Belongs(true, false, null), "one without a driver and without a mark");
-        Same(false, Belongs(true, false, other.ToString("B")), "one without a driver, with the mark of another adapter");
-        Same(false, Belongs(true, false, mark, isNamedByOthers: true), "one without a driver that others name too");
-        Same(false, Belongs(false, false, mark), "one of another kind without a driver");
+        Same(true, Belongs(true, false, null), "one without a driver");
+        Same(false, Belongs(true, false, null, isNamedByOthers: true), "one without a driver that others name too");
+        Same(false, Belongs(false, false, null), "one of another kind without a driver");
     }
 
     private static void Lists()

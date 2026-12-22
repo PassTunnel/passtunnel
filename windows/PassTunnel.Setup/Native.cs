@@ -196,10 +196,6 @@ internal static class Native
     [DllImport("setupapi")]
     public static extern bool SetupDiDestroyDeviceInfoList(nint devices);
 
-    /// -1 if it fails.
-    [DllImport("setupapi", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern nint SetupDiCreateDevRegKeyW(nint devices, ref DeviceInfo device, uint scope, uint hardwareProfile, uint keyType, nint file, nint section);
-
     [DllImport("newdev", SetLastError = true)]
     public static extern bool DiUninstallDevice(nint window, nint devices, ref DeviceInfo device, uint flags, nint needsRestart);
 
