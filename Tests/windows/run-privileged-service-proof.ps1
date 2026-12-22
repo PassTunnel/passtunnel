@@ -949,6 +949,15 @@ try {
 
     # Dangerous profiles: each is the valid profile with one change
     Step 'dangerous profiles are refused' {
+        # Other sessions were there before. Of each, service.log has two lines, and it writes openvpn.log anew.
+        $null = Invoke-Client $alice @('disconnect')
+        $null = Wait-Clean
+        function Get-Traces {
+            $log = Get-Item -LiteralPath (Join-Path $stateDir 'openvpn.log') -ErrorAction SilentlyContinue
+            "sessions and starts: $(@(Get-Content -LiteralPath (Join-Path $stateDir 'service.log') | Where-Object { $_ -match ' (session started for |openvpn\.exe \d+ started)' }).Count), " +
+                "openvpn.log: $(if ($log) { "$($log.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $log.FullName).Hash)" } else { 'none' })"
+        }
+        $before = Get-Traces
         $cases = [ordered]@{}
         foreach ($name in 'up', 'route-up', 'tls-verify', 'auth-user-pass-verify', 'dns-updown', 'script-security', 'plugin',
             'providers', 'pkcs11-providers', 'engine', 'management', 'log', 'log-append', 'status', 'writepid',
@@ -993,7 +1002,8 @@ try {
         if ($wrong.Count) { throw ($wrong -join '; ') }
         # Written out, so that a case lost on the way here is noticed.
         if ($checked -ne 36) { throw "Checked $checked profiles instead of 36." }
-        if (Test-Path -LiteralPath (Join-Path $stateDir 'openvpn.log')) { throw 'OpenVPN was started for a refused profile.' }
+        $after = Get-Traces
+        if ($after -cne $before) { throw "OpenVPN was started for a refused profile: $before; then $after" }
         "$checked profiles, each with the expected code"
     }
 

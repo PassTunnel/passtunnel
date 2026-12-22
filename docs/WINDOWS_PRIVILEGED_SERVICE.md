@@ -25,9 +25,14 @@ split tunnel with its names, a full tunnel with the filters, a hostile server, r
 all traffic, a deleted adapter, every kind of cleanup and the imitated restart. [What the runs do not show](#what-the-runs-do-not-show) says what is left.
 
 **The app's own way through the service**, and `reason`, `line` and `tunnel` in the reply, passed in the fifth run (50920192528). That run did not finish:
-the step for the sign-out hung, so the three steps after it did not run again. **That a session ends at a real [sign-out](#when-the-user-signs-out) is not proved.**
+the step for the sign-out hung, so the three steps after it did not run again. In run 51005523410 it worked: the tunnel stayed when a Remote Desktop was disconnected, and ended at a real
+[sign-out](#when-the-user-signs-out).
 
-**Membership at each request** ([Who may ask](#who-may-ask), issue #403) is newer than these runs and **not proven on Windows yet**.
+**Membership at each request** ([Who may ask](#who-may-ask), issue #403) worked in run 51005523410 on 2026-12-22. A user who was just added connected with the token from before. One who was removed was refused at
+the next request, although the token still had the group, and a tunnel that was up ended after 4 seconds. Strangers, other services and restricted programs were refused, and
+strangers who crowded the second pipe kept no member away. One step of that run failed, "dangerous profiles are refused": it took the log of an earlier session for a new one. No profile had been let
+through. **Not proven on Windows yet** is what came after that run: [clients that never close their end](#who-may-ask), a second pipe whose name is taken, and
+[the driver's name and version](#few-rights-for-openvpn).
 
 ## Design
 
@@ -371,7 +376,9 @@ Before all this it checks the version, with the same rule as the installer: what
 | Windows' own, which lets everybody | the same |
 | Windows' own, which lets only SYSTEM and administrators, then the service's | nothing. LOCAL SERVICE may read and write, SYSTEM and administrators may do everything |
 
-This is **not proven on Windows yet**: whether an older driver takes the list, and which one Windows gives without it. If the list has no effect, the connect ends with `adapter_not_usable`.
+In run 51003019954, with ovpn-dco 1.3.3 on `windows-2025`, Windows' own list let everybody in. After the proof had narrowed it to SYSTEM and administrators, the service's list worked: `openvpn.exe` connected and a standard
+user could not open the adapter, also after the driver was unloaded and loaded again. If the list has no effect, the connect ends with `adapter_not_usable`. **Not proven on Windows yet**, because newer than that run:
+that an adapter in use is told apart from one that is not allowed, the check of the version, and the restart for the driver's name.
 
 On the runner it did work: `openvpn.exe` had the user S-1-5-19, medium integrity and one privilege (`SeChangeNotifyPrivilege`), opened the
 driver and carried traffic. It could even set the adapter's MTU. The service sets the MTU as well, because OpenVPN goes on if
@@ -512,7 +519,7 @@ nothing but the one whole name the step asks for on purpose, which shows that it
 - ARM64, a session of an hour, and a computer other than the runner.
 - Search domains in a full tunnel: nothing was found by a short name there.
 - What Windows sends through the runner's uplink. The decoy sees only what comes through the WSL adapter.
-- A real sign-out: that the tunnel then ends, and that it stays when the screen is only left. The last step tries it, and no run has shown it yet.
+- A locked screen, and switching users. Only a Remote Desktop that was disconnected is shown, and a sign-out from one.
 
 A real restart of Windows cannot be tried on the runner. The proof imitates one: it kills the service, keeps it from starting again, removes
 the routes, cuts off the journal's last line, and then starts the service. A power failure, a full disk and a DNS client that is

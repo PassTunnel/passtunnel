@@ -8,8 +8,12 @@ One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (i
 a connection after a new sign-in, updates, one that fails, an older version refused, a repair, installing and uninstalling through the windows, an
 installation by an administrator for the person who is there, that person's profiles, a name after `/USER=` on the first page, both ways to uninstall,
 and OpenVPN installed before and after PassTunnel. After each uninstallation the computer was as before. **Not tried on Windows 10 and 11**
-([What stays open](#what-stays-open)), and not part of a release yet. Everything about an older ovpn-dco of another program (issue #402) is newer than that run,
-and **not proven on Windows yet**.
+([What stays open](#what-stays-open)), and not part of a release yet. In run 51005523377 all of this passed
+again, and a person who was signed in before the installation connected at once (issue #403).
+
+**Beside an older driver of another program** (issue #402), run 51003019954 showed with OpenVPN 2.6.19 and ovpn-dco 1.3.3: installing, connecting, the access list, the driver unloaded and loaded again, an update, a repair,
+and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. This and the checks added since are
+**not proven on Windows yet**: an adapter that another program holds, one of theirs with our old device number, and a refused driver that comes after PassTunnel.
 
 | | |
 |---|---|
@@ -175,7 +179,7 @@ still knows, the last page and the log say that nobody can connect yet.
 The last page starts the app with the rights of the person whose desktop it is, never with the installer's. If that cannot be done, it says that PassTunnel is in the Start menu.
 
 **The person can connect at once**, without signing out of Windows. Windows itself notices a new member only at the next sign-in, so the service looks who is in the
-group ([Who may ask](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask)). The same goes for somebody who is added by hand later. This is **not proven on Windows yet** (issue #403).
+group ([Who may ask](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask)). The same goes for somebody who is added by hand later.
 
 ### For administrators
 
