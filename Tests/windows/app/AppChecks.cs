@@ -29,7 +29,8 @@ internal static class AppChecks
         ("quitting waits for the disconnect", QuitWaits),
         ("quitting without a connection does not ask", QuitAtOnce),
         ("quitting while it waits for a code sends none", QuitWhileWaiting),
-        ("the app has no network access of its own", NoNetwork),
+        ("a user who is new in the group is told to sign out", NewInGroup),
+        ("the app has one connection to the internet of its own", OneConnection),
         ("each code of the service has words, and each format fits", TextsFit)
     ];
 
@@ -251,6 +252,21 @@ internal static class AppChecks
         Same(ServiceState.Ready, world.App.Settings.Service, "what the settings say");
     }
 
+    private static void NewInGroup()
+    {
+        var world = new World();
+        var work = world.Add();
+        world.Service.Fail(ServiceState.NeedsSignIn);
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        var setup = world.App.Page as SetupState ?? throw new CheckFailed("no page about it");
+        That(setup is { HasCommand: false, Title: var title, Steps: [{ Title: var step }] } && title == Texts.NeedsSignInLong && step == Texts.SetupSignOut, "the page says something else");
+        world.App.Selected = work;
+        world.Connect(work);
+        Same((FailureKind.NeedsSignIn, false), (Failed(work).Kind, Failed(work).SignInSent), "failure of a connect");
+        Same(Texts.NeedsSignInRow, work.RowStatus, "status");
+    }
+
     private static void ServiceMissing()
     {
         var world = new World();
@@ -343,15 +359,23 @@ internal static class AppChecks
         That(world.Desktop.HasExited && !world.Service.Connects.Any(), "a code was sent");
     }
 
-    private static void NoNetwork()
+    private static void OneConnection()
     {
         // `System.Net.Primitives` only has addresses. What connects is in the others.
-        string[] allowed = ["System.Net.Primitives"];
+        string[] allowed = ["System.Net.Primitives", "System.Net.Http"];
         foreach (var assembly in new[] { typeof(App).Assembly, typeof(PipeClient).Assembly })
         {
             var found = assembly.GetReferencedAssemblies().Select(name => name.Name!).Where(name => name.StartsWith("System.Net") || name.Contains("Telemetry")).Except(allowed);
             Same("", string.Join(", ", found), $"network parts in {assembly.GetName().Name}");
         }
+        That(!typeof(PipeClient).Assembly.GetReferencedAssemblies().Any(name => name.Name == "System.Net.Http"), "the service's client uses the network");
+        const System.Reflection.BindingFlags all = (System.Reflection.BindingFlags)(-1) & ~System.Reflection.BindingFlags.IgnoreReturn;
+        var users = typeof(App).Assembly.GetTypes().Where(type => type.GetMethods(all).Where(method => method.DeclaringType == type)
+            .Any(method => method.GetMethodBody()?.LocalVariables.Any(local => local.LocalType.Assembly.GetName().Name == "System.Net.Http") == true)
+            || type.GetFields(all).Any(field => field.FieldType.Assembly.GetName().Name == "System.Net.Http"));
+        // The compiler makes a class of its own for an asynchronous method.
+        Same("GitHubReleases", string.Join(", ", users.Select(type => (type.DeclaringType ?? type).Name).Distinct()), "what connects");
+        Same("https://api.github.com/repos/PassTunnel/passtunnel/releases/latest", GitHubReleases.Address, "address");
     }
 
     private static void TextsFit()

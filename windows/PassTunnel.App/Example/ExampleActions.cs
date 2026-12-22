@@ -61,6 +61,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
         show(false);
     }
 
+    public void CheckForUpdates() { }
     public void OpenDateAndTime() { }
     public void OpenPage(AppPage page) { }
     public void ShowWindow() { }

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks what windows/PassTunnel.Setup decides, on a computer that is not real. Runs on a Mac too. Not shipped. -->
+  <Import Project="../../../windows/Directory.Build.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../windows/PassTunnel.Setup/PassTunnel.Setup.csproj" />
+  </ItemGroup>
+</Project>

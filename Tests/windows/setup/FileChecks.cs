@@ -1,0 +1,96 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace PassTunnel.Setup.Checks;
+
+internal static class FileChecks
+{
+    public static IReadOnlyList<(string, Action)> All { get; } =
+    [
+        ("a driver file is recognized by its hardware", DriverFiles),
+        ("the list of files finds what is missing, different or too many", Lists),
+        ("a version has three numbers and nothing else", Versions)
+    ];
+
+    private static void Same<T>(T expected, T actual, string what)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new CheckFailed($"{what}: expected {expected}, found {actual}");
+    }
+
+    private static void DriverFiles()
+    {
+        // As in the source of ovpn-dco-win, with what its build fills in.
+        const string text = """
+            [Version]
+            Signature="$WINDOWS NT$"
+            Class=Net
+            CatalogFile=ovpn-dco.cat
+            DriverVer = 05/13/2026,2.8.15.0
+
+            [Manufacturer]
+            %ovpn-dco.CompanyName%=%ovpn-dco.Name%,NTamd64
+
+            [ovpn-dco.NTamd64]
+            %ovpn-dco.DeviceDesc%=ovpn-dco_Device, ovpn-dco
+
+            [ovpn-dco_Device.NT.Services]
+            AddService = ovpn-dco,%SPSVCINST_ASSOCSERVICE%, ovpn-dco_Service_Inst
+            """;
+        var expected = new Version(2, 8, 15, 0);
+        foreach (var lines in new[] { "\n", "\r\n" })
+        {
+            var inf = text.ReplaceLineEndings(lines);
+            Same(expected, DriverFile.VersionOf(inf), "version");
+            Same(expected, DriverFile.VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device,OVPN-DCO ; comment")), "version with a comment");
+            Same(expected, DriverFile.VersionOf(inf.Replace("2.8.15.0", "2.8.15.0 ; comment")), "version with a comment behind it");
+            Same(null, DriverFile.VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "tap0901.ndi, root\\tap0901")), "another device");
+            Same(null, DriverFile.VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device, ovpn-dco-other")), "a longer name");
+            Same(null, DriverFile.VersionOf(inf.Replace("%ovpn-dco.DeviceDesc%=", ";%ovpn-dco.DeviceDesc%=")), "a line that is a comment");
+            Same(null, DriverFile.VersionOf(inf.Replace("DriverVer", ";DriverVer")), "no version");
+        }
+        // Windows' own files can be UTF-16.
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, text, Encoding.Unicode);
+            Same(expected, DriverFile.VersionOf(File.ReadAllText(path)), "version in UTF-16");
+        }
+        finally { File.Delete(path); }
+    }
+
+    private static void Lists()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-setup-checks-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(folder, "openvpn"));
+            string[] names = ["PassTunnel.exe", "openvpn/openvpn.exe"];
+            foreach (var name in names) File.WriteAllText(Path.Combine(folder, name), name);
+            var list = Path.Combine(folder, FileList.Name);
+            Same($"{FileList.Name} is missing", FileList.Damage(folder), "no list");
+            File.WriteAllText(list, "");
+            Same($"{FileList.Name} is empty", FileList.Damage(folder), "an empty list");
+            File.WriteAllLines(list, names.Select(name => $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))}  {name}"));
+            File.WriteAllText(Path.Combine(folder, FileList.Uninstaller), "");
+            Same(null, FileList.Damage(folder), "all there");
+            File.WriteAllText(Path.Combine(folder, "openvpn", "version.dll"), "");
+            Same("openvpn/version.dll does not belong there", FileList.Damage(folder), "a file too many");
+            File.Delete(Path.Combine(folder, "openvpn", "version.dll"));
+            File.AppendAllText(Path.Combine(folder, names[1]), "x");
+            Same($"{names[1]} is different", FileList.Damage(folder), "a changed file");
+            File.Delete(Path.Combine(folder, names[1]));
+            Same($"{names[1]} is missing", FileList.Damage(folder), "a missing file");
+            File.AppendAllText(list, "short  file\n");
+            File.WriteAllText(Path.Combine(folder, names[1]), names[1]);
+            Same($"{FileList.Name} has a line that is wrong", FileList.Damage(folder), "a wrong line");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static void Versions()
+    {
+        foreach (var text in new[] { "1.8.11", "0.0.1", "10.20.30" }) Same(text, VersionText.Parse(text)?.ToString(), "version");
+        foreach (var text in new[] { "", "1", "1.2", "1.2.3.4", "v1.2.3", "1.2.3\n", " 1.2.3", "01.2.3", "1.2.-3", "1.2.3-beta", "123456.0.0", "١.٢.٣" })
+            Same(null, VersionText.Parse(text), $"\"{text}\"");
+    }
+}

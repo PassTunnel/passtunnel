@@ -149,7 +149,7 @@ internal static class WindowsChecks
         var (error, received) = Ask(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
         That(error is RefusedException { Reply.Code: "server_not_trusted" }, $"{error}");
         Same(0, received, "bytes it got");
-        That(!PipeService.Explain(error!, () => true).MayHaveSent, "the code counts as sent");
+        That(!PipeService.Explain(error!, () => true, () => false).MayHaveSent, "the code counts as sent");
     }
 
     private static void SlowServer()
@@ -159,7 +159,7 @@ internal static class WindowsChecks
         var (error, received) = Ask(WindowsIdentity.GetCurrent().Owner!);
         That(error is OperationCanceledException && received > 1000, $"{received} bytes, {error}");
         That(clock.Elapsed.TotalSeconds < 5, "it waits longer than it should");
-        That(PipeService.Explain(error!, () => true).MayHaveSent, "the code counts as not sent");
+        That(PipeService.Explain(error!, () => true, () => false).MayHaveSent, "the code counts as not sent");
     }
 
     private static void NoHeap()
@@ -209,7 +209,7 @@ internal static class WindowsChecks
         var isInstalled = ServiceManager.IsInstalled();
         try
         {
-            var reply = new PipeService(ServiceManager.IsInstalled).Send(new Request("status")).GetAwaiter().GetResult();
+            var reply = new PipeService(ServiceManager.IsInstalled, ServiceGroup.HasUser).Send(new Request("status")).GetAwaiter().GetResult();
             That(isInstalled, "a service that is not installed answers");
             Console.WriteLine($"      the service answers {reply.Code}");
         }

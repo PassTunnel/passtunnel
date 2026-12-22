@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    What the installer and the uninstaller do beyond unpacking, docs/WINDOWS_INSTALLER.md. Published as one native program without a
+    runtime beside it, because it replaces the folder that has the runtime.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Only the installer's build names a runtime. The others need no native compiler. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PassTunnel.Setup.Checks" />
+  </ItemGroup>
+</Project>

@@ -608,6 +608,11 @@ repository …` or `error: Couldn't fetch updates …`), and never otherwise. Bo
 same as without them. `release.sh` and `build-app.sh` resolve the dependencies through the same
 script before they build (`swift package resolve`, which changes nothing that is built).
 
+## Windows installer
+
+`scripts/build-windows-installer.ps1` builds it on Windows, and the workflow "Windows installer" tries it. A release does not have it yet:
+[WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md#publishing-it-with-a-release) says what is missing.
+
 ## Verifying a release
 
 The build is repeatable: building the same commit again, with the same Xcode and the same Homebrew

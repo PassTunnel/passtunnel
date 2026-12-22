@@ -1,0 +1,373 @@
+namespace PassTunnel.Setup.Checks;
+
+internal static class SetupChecks
+{
+    private static readonly Version V1 = new(1, 8, 0), V2 = new(1, 9, 0);
+    private static readonly User Alice = new(@"PC\alice", "S-1-5-21-1-2-3-1001"), Bob = new(@"PC\bob", "S-1-5-21-1-2-3-1002");
+
+    public static IReadOnlyList<(string, Action)> All { get; } =
+    [
+        ("the first installation makes everything, and the person has to sign in again", First),
+        ("an update keeps adapter, group, members and logs", Updated),
+        ("an update adds nobody who was not named", UpdateAddsNobody),
+        ("without anybody signed in it says that nobody was added", NobodyThere),
+        ("the same version repairs", Repaired),
+        ("an older version is refused", OlderRefused),
+        ("damaged files and an old Windows are refused before anything changes", RefusedFirst),
+        ("a failure at any point leaves everything as it was", FailsAnywhere),
+        ("a version whose service does not start gives way to the old one", BrokenUpdate),
+        ("what cannot be undone is said", NotUndone),
+        ("a power cut at any point is repaired by the next installer", CutAnywhere),
+        ("a power cut at any point can be uninstalled", CutThenUninstalled),
+        ("a driver of somebody else is used and stays", OthersDriver),
+        ("an old driver of somebody else is refused", OthersOldDriver),
+        ("our own older driver is updated, and a failure keeps the new one", OwnOlderDriver),
+        ("a driver that Windows has under another number is not ours", ReusedNumber),
+        ("an adapter with our name that is not ours is refused", OthersAdapter),
+        ("the name of an adapter that is gone is taken back", AdapterGone),
+        ("uninstalling leaves no trace, but the profiles", Uninstalled),
+        ("the profiles go when the person asks for it", Forgotten),
+        ("uninstalling leaves the driver to others who use it", DriverStays),
+        ("a group that was there before stays", GroupStays),
+        ("an uninstall that fails at any point can be repeated", UninstallAnywhere)
+    ];
+
+    private static void That(bool isTrue, string what)
+    {
+        if (!isTrue) throw new CheckFailed(what);
+    }
+
+    private static void Same<T>(T expected, T actual, string what)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new CheckFailed($"{what}: expected\n{expected}\nfound\n{actual}");
+    }
+
+    private static ExitCode Code(Action action)
+    {
+        try { action(); }
+        catch (SetupFailed e) { return e.Code; }
+        return ExitCode.Ok;
+    }
+
+    private static FakeMachine Unpacked(FakeMachine machine, Version version)
+    {
+        machine.Folders[Place.New] = new(version, IsProtected: false);
+        return machine;
+    }
+
+    private static bool Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false) => new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed);
+
+    /// With an older version that is in use.
+    private static FakeMachine Installed()
+    {
+        var machine = new FakeMachine();
+        Install(machine, V1);
+        machine.AppRuns = machine.HasStartEntry = true;
+        return machine;
+    }
+
+    /// The app is closed in any case, and the installer deletes what it has unpacked.
+    private static string Settled(FakeMachine machine)
+    {
+        machine.Folders.Remove(Place.New);
+        return machine.All;
+    }
+
+    private static void First()
+    {
+        var machine = new FakeMachine();
+        That(Install(machine, V1), "it does not say that the person has to sign in again");
+        Same(ServiceState.Running, machine.State, "service");
+        Same(new Files(V1, HasState: true), machine.Folders.Single().Value, "files");
+        Same(Alice.Name, machine.Members!.Single(), "members");
+        Same(machine.AdapterList.Single().Id, machine.Kept.Adapter, "adapter in the record");
+        Same(machine.DriverList.Single(), machine.Kept.Drivers.Single(), "driver in the record");
+        That(machine.Kept is { IsUnfinished: false, MadeGroup: true } && machine.Kept.Version == V1, "the record is not complete");
+    }
+
+    private static void Updated()
+    {
+        var machine = Installed();
+        var (adapter, driver) = (machine.AdapterList.Single(), machine.DriverList.Single());
+        That(!Install(machine, V2), "a member has to sign in again");
+        Same(new Files(V2, HasState: true), machine.Folders.Single().Value, "files");
+        Same((adapter, driver, ServiceState.Running), (machine.AdapterList.Single(), machine.DriverList.Single(), machine.State), "adapter, driver and service");
+        That(machine.Kept.Version == V2 && machine.HasStartEntry && machine.HasProfiles && !machine.AppRuns, "record, start entry, profiles, app");
+    }
+
+    private static void UpdateAddsNobody()
+    {
+        var machine = Installed();
+        That(!Install(machine, V2, Bob), "somebody has to sign in again");
+        Same(Alice.Name, machine.Members!.Single(), "members");
+        That(Install(machine, V2, Bob, isNamed: true), "the named one does not have to sign in again");
+        Same(2, machine.Members!.Count, "members");
+    }
+
+    private static void NobodyThere()
+    {
+        var machine = Unpacked(new(), V1);
+        That(!new Setup(machine).Install(V1, null), "nobody has to sign in again");
+        That(machine.Members!.Count == 0 && machine.Said.Any(line => line.Contains("nobody was added")), "it does not say it");
+    }
+
+    private static void Repaired()
+    {
+        var machine = Installed();
+        var before = machine.All;
+        machine.State = ServiceState.Missing;
+        machine.Members = null;
+        That(Install(machine, V1), "a new group needs a new sign-in");
+        Same(before, machine.All, "computer");
+    }
+
+    private static void OlderRefused()
+    {
+        var machine = Installed();
+        Install(machine, V2);
+        var before = machine.All;
+        Same(ExitCode.Newer, Code(() => Install(machine, V1)), "exit code");
+        Same(before, Settled(machine), "computer");
+    }
+
+    private static void RefusedFirst()
+    {
+        var machine = Installed();
+        var (before, changes) = (machine.All, machine.Changes);
+        machine.DamageOfNew = "PassTunnel.dll is missing";
+        Same(ExitCode.Damaged, Code(() => Install(machine, V2)), "exit code");
+        machine.Unsupported = "too old";
+        Same(ExitCode.Unsupported, Code(() => Install(machine, V2)), "exit code");
+        Same((before, changes, true), (Settled(machine), machine.Changes, machine.AppRuns), "computer");
+    }
+
+    private static readonly (string Name, Func<FakeMachine> Make)[] Starts =
+    [
+        ("new", () => new()),
+        ("installed", Installed),
+        ("stopped", () => { var machine = Installed(); machine.State = ServiceState.Stopped; return machine; }),
+        ("with OpenVPN", () => { var machine = new FakeMachine { HasOpenVpn = true, HasDriverRest = true }; machine.DriverList.Add(new("oem3.inf", new(2, 8, 10, 0))); return machine; }),
+        ("with a group", () => new() { Members = ["admin"] })
+    ];
+
+    private static void FailsAnywhere()
+    {
+        foreach (var (name, make) in Starts)
+        {
+            var good = make();
+            var first = good.Changes;
+            Install(good, V2);
+            // The last change is that the old files are deleted, and may fail.
+            var last = name is "installed" or "stopped" ? good.Changes - 1 : good.Changes;
+            That(last - first > 5, "hardly anything happened");
+            for (var at = first + 1; at <= last; at++)
+            {
+                var machine = make();
+                var before = machine.All;
+                machine.FailsAt = at;
+                Same(ExitCode.Undone, Code(() => Install(machine, V2)), $"{name}, exit code at change {at - first}");
+                Same(before, Settled(machine), $"{name}, computer after a failure at change {at - first}");
+                // And then it works.
+                machine.FailsAt = 0;
+                Install(machine, V2);
+                That(machine.State == ServiceState.Running && machine.Kept.Version == V2, $"{name}: no installation after a failure at change {at - first}");
+            }
+        }
+    }
+
+    private static void BrokenUpdate()
+    {
+        var machine = Installed();
+        var before = machine.All;
+        machine.Broken = V2;
+        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "exit code");
+        Same(before, Settled(machine), "computer");
+    }
+
+    private static void NotUndone()
+    {
+        var machine = Installed();
+        // The new one does not start, and by then the old one does not either.
+        machine.Broken = V2;
+        var start = machine.Changes;
+        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "exit code");
+        var last = machine.Changes;
+        machine = Installed();
+        machine.Broken = V2;
+        machine.FailsAt = machine.Changes + last - start;
+        Same(ExitCode.NotUndone, Code(() => Install(machine, V2)), "exit code when the old service does not start again");
+        That(machine.Said.Any(line => line.StartsWith("Could not start the service")), "it does not say what is left");
+    }
+
+    private static IEnumerable<(string, FakeMachine)> Cut()
+    {
+        foreach (var (name, make) in Starts)
+        {
+            var good = make();
+            var first = good.Changes;
+            Install(good, V2);
+            for (var at = first + 1; at <= good.Changes; at++)
+            {
+                foreach (var isAfter in new[] { false, true })
+                {
+                    var machine = make();
+                    (machine.CutAt, machine.CutsAfter) = (at, isAfter);
+                    try { Install(machine, V2); }
+                    catch (Exception e) when (e is PowerCut or SetupFailed) { }
+                    machine.PowerOn();
+                    // As Windows starts again: the service with it, if it can.
+                    machine.AppRuns = false;
+                    if (machine.State == ServiceState.Running) machine.State = ServiceState.Stopped;
+                    yield return ($"{name}, power cut {(isAfter ? "after" : "before")} change {at - first}", machine);
+                }
+            }
+        }
+    }
+
+    private static void CutAnywhere()
+    {
+        foreach (var (name, machine) in Cut())
+        {
+            Install(machine, V2);
+            Same((ServiceState.Running, V2, false), (machine.State, machine.Kept.Version, machine.Kept.IsUnfinished), name);
+            Same(new Files(V2, HasState: true), machine.Folders.Single().Value, $"{name}: files");
+            Same(machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Id, machine.Kept.Adapter, $"{name}: adapter");
+        }
+    }
+
+    private static void CutThenUninstalled()
+    {
+        foreach (var (name, machine) in Cut())
+        {
+            // Without its files there is no uninstaller, and the installer has to be run first.
+            if (!machine.Exists(Place.Installed)) continue;
+            new Setup(machine).Uninstall(forgets: false);
+            That(machine.State == ServiceState.Missing && machine.Folders.Count == 0 && machine.AdapterList.Count == 0 && machine.Members?.Contains("admin") != false, $"{name}: something is left\n{machine.All}");
+        }
+    }
+
+    private static void OthersDriver()
+    {
+        var machine = Starts.Single(start => start.Name == "with OpenVPN").Make();
+        var driver = machine.DriverList.Single();
+        Install(machine, V1);
+        Same(driver, machine.DriverList.Single(), "driver");
+        That(machine.Kept.Drivers.Count == 0, "it is in the record as ours");
+        new Setup(machine).Uninstall(forgets: false);
+        That(machine.DriverList.Single() == driver && machine.HasDriverRest, "it is gone");
+    }
+
+    private static void OthersOldDriver()
+    {
+        var machine = new FakeMachine();
+        machine.DriverList.Add(new("oem3.inf", new(2, 5, 1, 0)));
+        var before = machine.All;
+        Same(ExitCode.OldDriver, Code(() => Install(machine, V1)), "exit code");
+        Same(before, Settled(machine), "computer");
+    }
+
+    private static void OwnOlderDriver()
+    {
+        foreach (var fails in new[] { false, true })
+        {
+            var machine = new FakeMachine { ShippedDriver = new(2, 8, 12, 0) };
+            Install(machine, V1);
+            machine.ShippedDriver = FakeMachine.Shipped;
+            if (fails) machine.Broken = V2;
+            Same(fails ? ExitCode.Undone : ExitCode.Ok, Code(() => Install(machine, V2)), "exit code");
+            Same((2, 2), (machine.DriverList.Count, machine.Kept.Drivers.Count), "drivers there and in the record");
+            Same((fails ? V1 : V2, ServiceState.Running), (machine.Kept.Version, machine.State), "version and service");
+            new Setup(machine).Uninstall(forgets: false);
+            Same(0, machine.DriverList.Count, "drivers after the uninstall");
+        }
+    }
+
+    private static void ReusedNumber()
+    {
+        var machine = Installed();
+        // Ours was removed by hand, and another program's got its number.
+        var other = new Driver(machine.DriverList.Single().Name, new(2, 8, 10, 0));
+        machine.DriverList[0] = other;
+        new Setup(machine).Uninstall(forgets: false);
+        Same(other, machine.DriverList.Single(), "driver");
+    }
+
+    private static void OthersAdapter()
+    {
+        var machine = new FakeMachine();
+        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "passtunnel", true, false));
+        var before = machine.All;
+        Same(ExitCode.OtherAdapter, Code(() => Install(machine, V1)), "exit code");
+        Same(before, Settled(machine), "computer");
+    }
+
+    private static void AdapterGone()
+    {
+        var machine = Installed();
+        var old = machine.AdapterList.Single();
+        machine.AdapterList[0] = old with { IsThere = false };
+        Install(machine, V2);
+        That(machine.AdapterList.Single() is { IsThere: true } found && found.Id != old.Id && found.Id == machine.Kept.Adapter, "no new adapter");
+    }
+
+    private static void Uninstalled()
+    {
+        var before = new FakeMachine().All;
+        var machine = Installed();
+        machine.HasNameRule = true;
+        new Setup(machine).Uninstall(forgets: false);
+        Same(before, machine.All, "computer");
+    }
+
+    private static void Forgotten()
+    {
+        var machine = Installed();
+        new Setup(machine).Uninstall(forgets: true);
+        That(!machine.HasProfiles && machine.Folders.Count == 0, "something is left");
+    }
+
+    private static void DriverStays()
+    {
+        foreach (var isInstalled in new[] { true, false })
+        {
+            var machine = Installed();
+            if (isInstalled) machine.HasOpenVpn = true;
+            else machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "OpenVPN Data Channel Offload", true, true));
+            new Setup(machine).Uninstall(forgets: false);
+            That(machine is { HasDriverRest: true, DriverList.Count: 1 }, "the driver is gone");
+            Same(isInstalled ? 0 : 1, machine.AdapterList.Count, "adapters");
+        }
+    }
+
+    private static void GroupStays()
+    {
+        var machine = new FakeMachine { Members = ["admin"] };
+        Install(machine, V1);
+        That(!machine.Kept.MadeGroup, "it is in the record as ours");
+        new Setup(machine).Uninstall(forgets: false);
+        That(machine.Members?.Contains("admin") == true, "it is gone");
+    }
+
+    private static void UninstallAnywhere()
+    {
+        var good = Installed();
+        var first = good.Changes;
+        new Setup(good).Uninstall(forgets: true);
+        for (var at = first + 1; at <= good.Changes; at++)
+        {
+            var machine = Installed();
+            machine.FailsAt = at;
+            var code = Code(() => new Setup(machine).Uninstall(forgets: true));
+            That(machine.Said.Any(line => line.StartsWith("Could not")), $"a failure at change {at - first} is not said");
+            // Only what does no harm may be left without a second try.
+            if (code == ExitCode.Ok)
+            {
+                That(machine.HasDriverRest || machine.Exists(Place.Old), $"a failure at change {at - first} is called a success");
+                continue;
+            }
+            That(machine.Exists(Place.Installed), $"the uninstaller is gone after a failure at change {at - first}");
+            new Setup(machine).Uninstall(forgets: true);
+            Same(good.All, machine.All, $"computer after a failure at change {at - first} and another uninstall");
+        }
+    }
+}

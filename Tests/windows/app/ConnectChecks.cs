@@ -643,6 +643,7 @@ internal static class ConnectChecks
             (new System.ComponentModel.Win32Exception(2), true, ServiceState.NotRunning, false),
             (new System.ComponentModel.Win32Exception(2), false, ServiceState.NotInstalled, false),
             (new System.ComponentModel.Win32Exception(5), true, ServiceState.NoAccess, false),
+            (new System.ComponentModel.Win32Exception(5), false, ServiceState.NeedsSignIn, false),
             (new System.ComponentModel.Win32Exception(231), true, null, false),
             (new RefusedException("server_not_trusted", "the pipe belongs to somebody"), true, null, false),
             (new RefusedException("message_too_large"), true, null, true),
@@ -650,7 +651,7 @@ internal static class ConnectChecks
             (new OperationCanceledException(), true, null, true)
         })
         {
-            var failure = PipeService.Explain(error, () => isInstalled);
+            var failure = PipeService.Explain(error, () => isInstalled, () => !isInstalled);
             Same((state, sent), (failure.State, failure.MayHaveSent), $"{error.GetType().Name} {error.Message}");
         }
     }

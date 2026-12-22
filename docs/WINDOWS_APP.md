@@ -1,7 +1,7 @@
 # PassTunnel app for Windows
 
-What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It is not shipped, and there is
-no installer. [APP.md](APP.md) is the spec for the Mac. Here is what is different, or decided anew for Windows.
+What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It is not shipped yet.
+Its installer is in [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md). [APP.md](APP.md) is the spec for the Mac. Here is what is different, or decided anew for Windows.
 
 | Folder | |
 |---|---|
@@ -16,9 +16,10 @@ It is C#/.NET with Avalonia, and has two parts beside it:
   decides what a profile may contain, makes the codes and puts password and code together. The app has no rules of its own for any of this.
 - The service, which connects ([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)). The app has no administrator rights, and
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
-  Everything but connecting works all the same.
+  Windows notices a new member only at the next sign-in, so for one the page says to sign out once. Everything but connecting works all the same.
 
-The app itself never uses the network, except through the service's pipe, which is on this PC.
+The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on
+([Updates](WINDOWS_INSTALLER.md#updates)). It installs nothing. Everything else goes through the service's pipe, which is on this PC.
 
 ## Process model
 
@@ -38,6 +39,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `used-codes` | which codes were sent, encrypted |
 | `session.json` | which profile is connected and since when, for an app that starts again meanwhile |
 | `settings.json` | the settings |
+| `updates.json` | when it was last asked whether there is a newer version, and which |
 | `running` | open while the app runs, always empty |
 
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another

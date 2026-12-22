@@ -7,7 +7,8 @@ namespace PassTunnel.App.Live;
 
 /// Everything the app needs from outside, so that the checks can give it something else.
 public sealed record Surroundings(
-    IFiles Files, IProtector Protector, Library Library, IService Service, IDesktop Desktop, IClipboard Clipboard, TimeProvider Time);
+    IFiles Files, IProtector Protector, Library Library, IService Service, IDesktop Desktop, IClipboard Clipboard, TimeProvider Time,
+    IReleases Releases);
 
 /// The real app behind the views. Everything runs on the thread of the window.
 public sealed class LiveActions : IAppActions, IConnectorEvents
@@ -28,6 +29,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly Connector connector;
     private readonly CopiedCode copied;
     private readonly Dictionary<ProfileState, CodeMoment> codes = [];
+    private readonly IReleases releases;
+    private Updates? updates;
     private Preferences preferences;
     private bool isLoading, isChecking, isLeaving, wasChecked;
     private long lastCheck;
@@ -36,6 +39,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         this.app = app;
         (files, library, desktop, clipboard, time) = (from.Files, from.Library, from.Desktop, from.Clipboard, from.Time);
+        releases = from.Releases;
         preferences = Preferences.Load(files);
         store = new ProfileStore(files, from.Protector, library);
         copied = new CopiedCode(clipboard, time);
@@ -57,7 +61,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var settings = app.Settings;
         (settings.WaitForFreshCode, settings.NotifyOnDrop) = (preferences.WaitForFreshCode, preferences.NotifyOnDrop);
         (settings.ClearCodeIndex, settings.ThemeIndex) = (Preferences.ClearCodeChoices.ToList().IndexOf(preferences.ClearCodeSeconds), (int)preferences.Theme);
+        settings.CheckForUpdates = preferences.CheckForUpdates;
         settings.StartWithWindows = desktop.StartsWithWindows;
+        updates = new Updates(releases, files, time, settings);
         settings.PropertyChanged += (_, _) => SaveSettings();
         isLoading = false;
 
@@ -100,6 +106,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             ShowCode(profile);
         }
         connector.Tick();
+        updates?.Tick();
         if (app.Dialog is EditState edit) ShowCode(edit.Secret, edit.Profile);
         else if (app.Page is ReviewState review) ShowCode(review.Secret, null);
         if (app.Page is SetupState && time.GetElapsedTime(lastCheck) >= SetupPoll) CheckService();
@@ -141,7 +148,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var settings = app.Settings;
         var next = new Preferences(
             settings.WaitForFreshCode, settings.NotifyOnDrop, Preferences.ClearCodeChoices[Math.Clamp(settings.ClearCodeIndex, 0, Preferences.ClearCodeChoices.Count - 1)],
-            settings.Theme);
+            settings.Theme, settings.CheckForUpdates);
         if (next != preferences)
         {
             preferences = next;
@@ -448,11 +455,15 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: the app itself
 
+    public void CheckForUpdates() => updates?.Check();
+
     public void OpenDateAndTime() => desktop.Open("ms-settings:dateandtime");
 
     public void OpenPage(AppPage page) => desktop.Open(page switch
     {
         AppPage.Licenses => Repository + "/blob/main/THIRD_PARTY_NOTICES.md",
+        // Made here from the number alone, never from what GitHub answered.
+        AppPage.NewVersion => $"{Repository}/releases/tag/v{app.Settings.NewVersion}",
         AppPage.Privacy => "https://passtunnel.github.io/privacy/",
         _ => Repository
     });

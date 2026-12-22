@@ -80,8 +80,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     private Reply Run()
     {
         state.Journal.Undo();
-        var openvpn = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenVPN", "bin", "openvpn.exe");
+        // The installer's own copy, which no other program updates or removes (docs/WINDOWS_INSTALLER.md).
+        var openvpn = Path.Combine(AppContext.BaseDirectory, "openvpn", "openvpn.exe");
         TrustedPath.Check(new DirectoryInfo(Path.GetDirectoryName(openvpn)!));
         TrustedPath.Check(new FileInfo(openvpn));
         var adapter = TunnelAdapter.FindIdle();

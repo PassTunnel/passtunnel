@@ -2,7 +2,8 @@
 
 The app for Windows runs without administrator rights. A small service connects and disconnects OpenVPN for it, and must not
 give a hostile standard user a way to SYSTEM or to another VPN on the machine (issue #392). The app is described in
-[WINDOWS_APP.md](WINDOWS_APP.md). There is no installer yet, and nothing here is shipped.
+[WINDOWS_APP.md](WINDOWS_APP.md). It is installed as [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md) says. Nothing
+here is shipped yet.
 
 | Folder | |
 |---|---|
@@ -29,7 +30,8 @@ the step for the sign-out hung, so the three steps after it did not run again. *
 ## Design
 
 - **Service.** LocalSystem, one tunnel at a time, OpenVPN profiles only. It starts
-  `%ProgramFiles%\OpenVPN\bin\openvpn.exe` in a job that ends the process when the service ends, however that happens.
+  `openvpn\openvpn.exe` in its own folder, which the [installer](WINDOWS_INSTALLER.md) puts there, in a job that ends the
+  process when the service ends, however that happens.
   Processes are never found or stopped by their id.
 - **Who may use it.** Members of the local group `PassTunnel Users`, enforced by the pipe's access list, as the Linux
   daemon does with its group. A session belongs to the user who started it; another member can neither see nor stop it.
@@ -376,8 +378,7 @@ service's and OpenVPN's logs.
 - Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
   address is only added after the service's own OpenVPN has opened the adapter. In the prototype's run the driver refused a
   second open in both orders, so the race ends in a failed connect.
-- An installer, updates, code signing, ARM64, sleep and network changes, and a second OpenVPN connected through another
-  adapter at the same time are not tested.
+- ARM64, sleep and network changes, and a second OpenVPN connected through another adapter at the same time are not tested.
 
 ## The server's link in the proof
 

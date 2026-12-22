@@ -67,6 +67,13 @@
 
     <StackPanel Grid.Row="2" Margin="0,8,0,0" Spacing="2">
       <TextBlock Classes="note waiting" Margin="14,0,12,8" Text="{Binding DamagedText}" IsVisible="{Binding HasDamaged}" />
+      <Button Classes="plain nav" Command="{Binding OpenSettings}" IsVisible="{Binding Settings.HasNewVersion}"
+              AutomationProperties.Name="{Binding Settings.NewVersionText}">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <c:Glyph Data="{StaticResource IconInfo}" />
+          <TextBlock Text="{Binding Settings.NewVersionText}" />
+        </StackPanel>
+      </Button>
       <Button Classes="plain nav" Classes.open="{Binding IsAddOpen}" Command="{Binding OpenAdd}"
               AutomationProperties.Name="{x:Static t:Texts.AddVpn}">
         <StackPanel Orientation="Horizontal" Spacing="12">

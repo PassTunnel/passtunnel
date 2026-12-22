@@ -170,7 +170,7 @@ With the Swift DLLs beside them, the service would be 12 files with 15.0 MB and 
 checked. The slowest call took 2.1 seconds in the service and 3.5 seconds in the app.
 
 - **Visual C++ runtime.** Both DLLs still import `VCRUNTIME140.dll` and `MSVCP140.dll`. These are Microsoft's and not part of
-  Swift; the runner has them. The installer has to make sure that they are there. Everything else they import comes with
+  Swift; the runner has them. The installer puts them beside the DLLs ([WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md)). Everything else they import comes with
   Windows. App and service look for them only beside the DLL and in System32, not in `PATH`.
 - **The service has less in it.** On Windows, `PassTunnelVPNConfig` and the service's interface use only
   `FoundationEssentials`. The job fails if the rest of Foundation or ICU gets into the service's DLL.

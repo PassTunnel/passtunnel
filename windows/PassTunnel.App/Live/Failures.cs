@@ -33,6 +33,7 @@ public static class Failures
     public static Failure Explain(ServiceFailure failure, bool sent) => failure switch
     {
         { State: ServiceState.NoAccess } => new(FailureKind.NoAccess, sent),
+        { State: ServiceState.NeedsSignIn } => new(FailureKind.NeedsSignIn, sent),
         { State: not null } => new(FailureKind.ServiceNotRunning, sent),
         { Code: { } code } => new(FailureKind.Other, sent, Reason(new Reply(code)) + "."),
         _ when sent => new(FailureKind.Other, sent, Texts.ReasonNoReply + "."),

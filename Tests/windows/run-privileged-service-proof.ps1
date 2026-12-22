@@ -540,6 +540,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish of $($target.Project) failed with $LASTEXITCODE." }
     }
     Copy-Item -LiteralPath $Core -Destination $installedCore
+    # The service only starts the OpenVPN in its own folder.
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $installDir 'openvpn')
+    Copy-Item -Path "$openvpnBin\*" -Destination (Join-Path $installDir 'openvpn') -Recurse
     Copy-Item -LiteralPath $AppCore -Destination (Join-Path $appDir 'PassTunnelAppCore.dll')
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544' /T
     Step 'hostile inputs, without the service' {

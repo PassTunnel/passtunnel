@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net9.0-windows</TargetFramework>
+    <!-- The installer is built with .NET 10, which still gets updates (scripts/build-windows-installer.ps1). -->
+    <PassTunnelFramework Condition="'$(PassTunnelFramework)' == ''">net9.0-windows</PassTunnelFramework>
+    <TargetFramework>$(PassTunnelFramework)</TargetFramework>
     <!-- So that it also builds on a Mac or on Linux. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RollForward>Major</RollForward>
