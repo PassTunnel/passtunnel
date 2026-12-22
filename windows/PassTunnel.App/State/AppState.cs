@@ -85,7 +85,7 @@ public sealed class AppState : Observable
     /// Files of profiles that could not be read.
     public IReadOnlyList<string> Damaged { get => damaged; set => Set(ref damaged, value); }
     public bool HasDamaged => damaged.Count > 0;
-    public string DamagedText => string.Format(Texts.DamagedFiles, string.Join(", ", damaged));
+    public string DamagedText => string.Format(damaged.Count == 1 ? Texts.DamagedFilesOne : Texts.DamagedFilesMany, string.Join(", ", damaged));
     public bool HasNoMatch => !IsEmpty && visible.Count == 0;
     public string NoMatchText => string.Format(Texts.NoMatch, search);
     public bool IsAddOpen => page is AddState or ReviewState;

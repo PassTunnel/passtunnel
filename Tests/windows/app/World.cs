@@ -18,26 +18,25 @@ internal sealed class World
     /// Set by `Program`.
     public static Library Library { get; set; } = null!;
 
-    public const string Profile = $"""
-        client
-        dev tun
-        proto udp
-        remote vpn.example.com 1194
-        auth-user-pass
-        script-security 2
-        up /etc/openvpn/update-dns
-        <ca>
-        -----BEGIN CERTIFICATE-----
-        MIIExampleCertificateOfAcme
-        -----END CERTIFICATE-----
-        </ca>
-        <key>
-        -----BEGIN PRIVATE KEY-----
-        {KeyText}
-        -----END PRIVATE KEY-----
-        </key>
-
-        """;
+    /// With \n on every machine: in a """ text the lines end as in this file, and Git gives it CRLF on Windows.
+    public const string Profile =
+        "client\n" +
+        "dev tun\n" +
+        "proto udp\n" +
+        "remote vpn.example.com 1194\n" +
+        "auth-user-pass\n" +
+        "script-security 2\n" +
+        "up /etc/openvpn/update-dns\n" +
+        "<ca>\n" +
+        "-----BEGIN CERTIFICATE-----\n" +
+        "MIIExampleCertificateOfAcme\n" +
+        "-----END CERTIFICATE-----\n" +
+        "</ca>\n" +
+        "<key>\n" +
+        "-----BEGIN PRIVATE KEY-----\n" +
+        $"{KeyText}\n" +
+        "-----END PRIVATE KEY-----\n" +
+        "</key>\n";
 
     public Loop Loop { get; private set; } = new();
     public FakeTime Time { get; }

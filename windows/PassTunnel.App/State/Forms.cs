@@ -92,6 +92,10 @@ public sealed class OutsideFiles(IReadOnlyList<string> paths) : Observable
 {
     private bool isAllowed;
     public string Text { get; } = string.Join('\n', paths);
+    public string Title { get; } = paths.Count == 1 ? Texts.OutsideTitleOne : Texts.OutsideTitleMany;
+    public string Why { get; } = paths.Count == 1 ? Texts.OutsideWhyOne : Texts.OutsideWhyMany;
+    public string Allow { get; } = paths.Count == 1 ? Texts.OutsideAllowOne : Texts.OutsideAllowMany;
+    public string ToFinish { get; } = paths.Count == 1 ? Texts.AllowOutsideToFinishOne : Texts.AllowOutsideToFinishMany;
     public bool IsAllowed { get => isAllowed; set => Set(ref isAllowed, value); }
 }
 
@@ -158,7 +162,7 @@ public sealed class ReviewState : Observable
 
     private string?[] Missing =>
     [
-        outside is { IsAllowed: false } ? Texts.AllowOutsideToFinish : null,
+        outside is { IsAllowed: false } ? outside.ToFinish : null,
         name.Trim().Length == 0 ? Texts.AddNameToFinish : null,
         .. SignsIn ? MissingSignIn : []
     ];

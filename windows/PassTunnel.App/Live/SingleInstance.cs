@@ -45,13 +45,14 @@ public sealed class SingleInstance : IDisposable
         try
         {
             // Whoever has the pipe may learn who this is, but not act as this user: the owner is only checked after the connection is made.
-            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.Out, PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
+            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
             // The first one may only just have started.
             client.Connect(Patience);
-            client.WriteByte(1);
-            client.Flush();
+            // On Windows a write ends when the other side reads. One that hangs, or has only taken the name, never does.
+            using var limit = new CancellationTokenSource(Patience);
+            client.WriteAsync(new byte[] { 1 }, limit.Token).AsTask().GetAwaiter().GetResult();
         }
-        catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException) { /* It is about to end. */ }
+        catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException) { /* It is about to end, or hangs. */ }
     }
 
     private static async Task Listen(string name, Action onSecond, CancellationToken stop)

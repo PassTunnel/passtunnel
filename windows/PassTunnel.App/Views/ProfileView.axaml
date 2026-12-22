@@ -109,7 +109,7 @@
           <c:Glyph Classes="quiet" Size="18" Data="{StaticResource IconInfo}" VerticalAlignment="Top" Margin="0,1,0,0" />
           <StackPanel Grid.Column="1" Spacing="6">
             <TextBlock Classes="strong wrap" Text="{Binding NotSetTitle}" />
-            <TextBlock Classes="note" Text="{x:Static t:Texts.NotSetWhy}" />
+            <TextBlock Classes="note" Text="{Binding NotSetWhy}" />
             <ItemsControl ItemsSource="{Binding NotSet}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
@@ -127,7 +127,7 @@
           <c:Glyph Classes="quiet" Size="18" Data="{StaticResource IconInfo}" VerticalAlignment="Top" Margin="0,1,0,0" />
           <StackPanel Grid.Column="1" Spacing="6">
             <TextBlock Classes="strong wrap" Text="{Binding LeftOutTitle}" />
-            <TextBlock Classes="note" Text="{x:Static t:Texts.LeftOutWhy}" />
+            <TextBlock Classes="note" Text="{Binding LeftOutWhy}" />
             <v:ProfileLines Lines="{Binding LeftOut}" />
           </StackPanel>
         </Grid>

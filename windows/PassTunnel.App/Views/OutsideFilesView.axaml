@@ -1,15 +1,15 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State"
              x:Class="PassTunnel.App.Views.OutsideFilesView" x:DataType="s:OutsideFiles">
   <StackPanel Spacing="8">
     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Classes="waiting">
       <c:Glyph Line="2.1" Data="{StaticResource IconWarning}" />
-      <TextBlock Grid.Column="1" Classes="strong wrap" Text="{x:Static t:Texts.OutsideTitle}" />
+      <TextBlock Grid.Column="1" Classes="strong wrap" Text="{Binding Title}" />
     </Grid>
     <Border Classes="inset" Padding="10,8">
       <SelectableTextBlock FontFamily="{DynamicResource MonoFont}" FontSize="12" TextWrapping="Wrap" Text="{Binding Text}" />
     </Border>
-    <TextBlock Classes="note" Text="{x:Static t:Texts.OutsideWhy}" />
-    <CheckBox Content="{x:Static t:Texts.OutsideAllow}" IsChecked="{Binding IsAllowed}" />
+    <TextBlock Classes="note" Text="{Binding Why}" />
+    <CheckBox Content="{Binding Allow}" IsChecked="{Binding IsAllowed}" />
   </StackPanel>
 </UserControl>
