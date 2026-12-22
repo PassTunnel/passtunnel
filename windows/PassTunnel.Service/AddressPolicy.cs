@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using PassTunnel.ServiceClient;
@@ -8,30 +7,21 @@ namespace PassTunnel.Service;
 internal sealed record TunnelAddress(IPAddress Address, int PrefixLength)
 {
     private uint Mask => uint.MaxValue << (32 - PrefixLength);
-    public IPNetwork Network => new(FromBits(Bits(Address) & Mask), PrefixLength);
+    public IPNetwork Network => new(Ipv4.FromBits(Ipv4.Bits(Address) & Mask), PrefixLength);
 
-    public bool IsHost => Bits(Address) != (Bits(Address) & Mask) && Bits(Address) != (Bits(Address) | ~Mask);
+    public bool IsHost => Ipv4.Bits(Address) != (Ipv4.Bits(Address) & Mask) && Ipv4.Bits(Address) != (Ipv4.Bits(Address) | ~Mask);
 
     /// Some other address in the tunnel's network, to ask Windows which way it would send to it.
     public IPAddress Peer
     {
         get
         {
-            var first = (Bits(Address) & Mask) + 1;
-            return FromBits(first == Bits(Address) ? first + 1 : first);
+            var first = (Ipv4.Bits(Address) & Mask) + 1;
+            return Ipv4.FromBits(first == Ipv4.Bits(Address) ? first + 1 : first);
         }
     }
 
     public override string ToString() => $"{Address}/{PrefixLength}";
-
-    private static uint Bits(IPAddress address) => BinaryPrimitives.ReadUInt32BigEndian(address.GetAddressBytes());
-
-    private static IPAddress FromBits(uint bits)
-    {
-        var bytes = new byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(bytes, bits);
-        return new IPAddress(bytes);
-    }
 }
 
 /// The server chooses the tunnel's address, and the user chooses the server, so the address is hostile input:
@@ -44,11 +34,13 @@ internal static class AddressPolicy
         IPNetwork.Parse("100.64.0.0/10")
     ];
 
-    public static void Check(TunnelAddress tunnel, IEnumerable<IPNetwork> routesOfOtherAdapters)
+    public static void Check(TunnelAddress tunnel, IEnumerable<IPNetwork> routesOfOtherAdapters, IPAddress? server)
     {
         if (tunnel.PrefixLength is < 16 or > 30 || !tunnel.IsHost
             || !PrivateNetworks.Any(network => network.Contains(tunnel.Address)))
             throw new RefusedException("address_not_allowed", tunnel.ToString());
+        if (server is { AddressFamily: AddressFamily.InterNetwork } && tunnel.Network.Contains(server))
+            throw new RefusedException("route_conflict", $"the VPN server {server} is in {tunnel}");
         foreach (var route in routesOfOtherAdapters)
             if (route.PrefixLength > 0
                 && (route.Contains(tunnel.Network.BaseAddress) || tunnel.Network.Contains(route.BaseAddress)))
@@ -63,7 +55,7 @@ internal static class AddressPolicy
         if (!IPAddress.TryParse(local, out var address) || !IPAddress.TryParse(netmask, out var mask)
             || address.AddressFamily != AddressFamily.InterNetwork || mask.AddressFamily != AddressFamily.InterNetwork)
             throw new RefusedException("address_not_allowed", "unreadable");
-        var bits = BinaryPrimitives.ReadUInt32BigEndian(mask.GetAddressBytes());
+        var bits = Ipv4.Bits(mask);
         var length = uint.LeadingZeroCount(~bits);
         if (length < 32 && bits << (int)length != 0) throw new RefusedException("address_not_allowed", $"mask {mask}");
         return new TunnelAddress(address, (int)length);

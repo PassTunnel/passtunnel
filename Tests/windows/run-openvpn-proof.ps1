@@ -47,7 +47,13 @@ function Get-NetworkSnapshot {
         "dns $($_.InterfaceIndex) $($_.AddressFamily) $($_.ServerAddresses -join ',')"
     }
     Get-DnsClient | ForEach-Object {
-        "suffix $($_.InterfaceIndex) $($_.ConnectionSpecificSuffix)"
+        "suffix $($_.InterfaceIndex) $($_.ConnectionSpecificSuffix) search $($_.ConnectionSpecificSuffixSearchList -join ',')"
+    }
+    # The rules for names (NRPT), in both places Windows keeps them.
+    foreach ($place in 'SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig', 'SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig') {
+        Get-ChildItem -LiteralPath "HKLM:\$place" -ErrorAction SilentlyContinue | ForEach-Object {
+            "name rule $($_.Name) $($_.GetValue('Name') -join ' ') at $($_.GetValue('GenericDNSServers'))"
+        }
     }
 }
 
@@ -274,7 +280,8 @@ $key
                         Set-Content -Encoding utf8 (Join-Path $proofRoot 'server.log')
                     if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
                 } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
-                foreach ($name in 'sign-in-server.log', 'token-server.log', 'sign-ins') {
+                foreach ($name in 'sign-in-server.log', 'token-server.log', 'split-server.log', 'full-server.log', 'hostile-server.log',
+                    'loopback-dns-server.log', 'narrow-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
                     & wsl.exe -d $distro -u root --exec cat "$linuxRoot/$name" |
                         Set-Content -Encoding utf8 (Join-Path $proofRoot "$($name -replace '\.log$', '').log")
                 }

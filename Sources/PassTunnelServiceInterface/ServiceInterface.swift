@@ -39,25 +39,58 @@ private struct WindowsOptions: Encodable {
     /// refusing the profile. `show-net-up` is one too, but the sanitizer refuses it.
     static let ignored: Set<String> = [
         "block-outside-dns", "register-dns", "dhcp-renew", "dhcp-release", "dhcp-pre-release", "dhcp-internal",
-        "rdns-internal", "ip-win32", "route-method", "tap-sleep", "pause-exit", "windows-driver", "disable-dco"
+        "rdns-internal", "ip-win32", "route-method", "tap-sleep", "pause-exit", "windows-driver", "disable-dco",
+        // The service reads what OpenVPN prints, so its form is not the profile's to choose.
+        "suppress-timestamps", "machine-readable-output", "errors-to-stderr"
     ]
+
+    struct PullFilter: Encodable {
+        let action: String
+        let text: String
+    }
 
     /// Lines of `output` that must not reach OpenVPN.
     var withoutEffect: [Int] = []
     var refused: [Sanitized.Violation] = []
 
+    /// `pull-filter` in the order of the profile. The service's own filters come first on the command line, so it has to
+    /// put these before them.
+    var pullFilters: [PullFilter] = []
+    /// `client` or `pull`: the server sends options, and OpenVPN's log has to show them.
+    var pullsOptions = false
+    /// `route-nopull`: neither routes nor DNS from the server.
+    var ignoresPushedRoutes = false
+    /// The words of each `dns` and `dhcp-option`: the service sets DNS, not OpenVPN.
+    var dnsOptions: [[String]] = []
+
     init(_ config: String) {
         OVPNSanitizer.forEachDirective(in: config) { directive in
             let isIgnored = Self.ignored.contains(directive.name)
             let isRedirect = directive.name == "redirect-gateway" || directive.name == "redirect-private"
+            let isTakenOver = directive.name == "pull-filter" || directive.name == "dns" || directive.name == "dhcp-option"
             var reason: String?
             if directive.name == "cryptoapicert" {
                 reason = "the service must not use the machine's certificates"
-            } else if directive.isBlock, isIgnored || isRedirect {
+            } else if directive.isBlock, isIgnored || isRedirect || isTakenOver || directive.name == "route-nopull" {
                 reason = "not allowed as a block"
             } else if isRedirect, directive.args.contains("block-local") {
                 reason = "block-local is not supported"
             } else if isIgnored {
+                withoutEffect.append(directive.line)
+            } else if directive.name == "client" || directive.name == "pull" {
+                pullsOptions = true
+            } else if directive.name == "route-nopull" {
+                ignoresPushedRoutes = true
+            } else if directive.name == "pull-filter" {
+                // As OpenVPN reads it (options.c).
+                if directive.args.count == 2, ["accept", "ignore", "reject"].contains(directive.args[0]) {
+                    pullFilters.append(.init(action: directive.args[0], text: directive.args[1]))
+                    withoutEffect.append(directive.line)
+                } else {
+                    reason = "wants accept, ignore or reject, and a text"
+                }
+            } else if isTakenOver {
+                dnsOptions.append([directive.name] + directive.args)
                 withoutEffect.append(directive.line)
             }
             if let reason { refused.append(.init(line: directive.line, directive: directive.name, reason: reason)) }
