@@ -26,16 +26,29 @@ internal static class LocalGroup
 
     public static void Remove() => Check(Native.NetLocalGroupDel(null, Setup.Group), NotFound, NotFoundEither);
 
-    public static bool Contains(string sid)
+    public static bool Contains(string sid) => Members.Any(member => member.Sid == sid);
+
+    /// An account that was deleted stays in the group as a number.
+    public static bool HasKnownMembers => Members.Any(member => member.IsKnown);
+
+    private static List<(string Sid, bool IsKnown)> Members
     {
-        Check(Native.NetLocalGroupGetMembers(null, Setup.Group, 0, out var members, -1, out var count, out _, 0));
-        try
+        get
         {
-            for (var i = 0; i < count; i++)
-                if (new SecurityIdentifier(Marshal.ReadIntPtr(members, i * nint.Size)).Value == sid) return true;
-            return false;
+            const int isDeleted = 6, isInvalid = 7, isUnknown = 8;
+            Check(Native.NetLocalGroupGetMembers(null, Setup.Group, 1, out var members, -1, out var count, out _, 0));
+            try
+            {
+                var found = new List<(string, bool)>();
+                for (var i = 0; i < count; i++)
+                {
+                    var member = Marshal.PtrToStructure<Native.GroupMember>(members + i * Marshal.SizeOf<Native.GroupMember>());
+                    found.Add((new SecurityIdentifier(member.Sid).Value, member.Kind is not (isDeleted or isInvalid or isUnknown)));
+                }
+                return found;
+            }
+            finally { if (members != 0) Native.NetApiBufferFree(members); }
         }
-        finally { if (members != 0) Native.NetApiBufferFree(members); }
     }
 
     public static void AddMember(string sid) => WithSid(sid, pointer => Native.NetLocalGroupAddMembers(null, Setup.Group, 0, ref pointer, 1), IsMemberAlready);

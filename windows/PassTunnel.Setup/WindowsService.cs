@@ -6,7 +6,9 @@ namespace PassTunnel.Setup;
 /// The entry of the service in Windows' service manager, as docs/WINDOWS_PRIVILEGED_SERVICE.md wants it.
 internal static class WindowsService
 {
-    private const uint Connect = 0x1, Create = 0x2, ChangeConfig = 0x2, QueryStatus = 0x4, Start = 0x10, Stop = 0x20, Delete = 0x10000;
+    /// For CreateService it is the account without a name.
+    private const string Account = "LocalSystem";
+    private const uint Connect = 0x1, Create = 0x2, QueryConfig = 0x1, ChangeConfig = 0x2, QueryStatus = 0x4, Start = 0x10, Stop = 0x20, Delete = 0x10000;
     private const uint IsStopped = 1, IsRunning = 4;
     private const int DoesNotExist = 1060, AlreadyRunning = 1056, NotActive = 1062, CannotAccept = 1061, SpecificError = 1066;
 
@@ -17,6 +19,29 @@ internal static class WindowsService
             using var service = Open(Setup.Name, QueryStatus);
             return service == null ? ServiceState.Missing : service.Status.State == IsStopped ? ServiceState.Stopped : ServiceState.Running;
         }
+    }
+
+    public static bool Starts(string program)
+    {
+        const int longest = 8192;
+        using var service = Open(Setup.Name, QueryConfig);
+        if (service == null) return false;
+        var memory = Marshal.AllocHGlobal(longest);
+        try
+        {
+            if (!Native.QueryServiceConfigW(service.Value, memory, longest, out _)) throw Native.Failed("the settings of the service");
+            var settings = Marshal.PtrToStructure<Native.ServiceSettings>(memory);
+            return $"\"{program}\"".Equals(Marshal.PtrToStringUni(settings.Program), StringComparison.OrdinalIgnoreCase)
+                && Account.Equals(Marshal.PtrToStringUni(settings.Account), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Marshal.FreeHGlobal(memory); }
+    }
+
+    public static void Correct(string program)
+    {
+        const uint ownProcess = 0x10, asBefore = uint.MaxValue;
+        using var service = Open(Setup.Name, ChangeConfig) ?? throw new InvalidOperationException("the service is missing");
+        if (!Native.ChangeServiceConfigW(service.Value, ownProcess, asBefore, asBefore, $"\"{program}\"", null, 0, null, Account, "", null)) throw Native.Failed("the settings of the service");
     }
 
     public static void Add(string program)

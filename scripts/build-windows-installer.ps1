@@ -7,36 +7,42 @@
 #   PassTunnel-1.9.0-Windows-SHA256SUMS.txt
 #   PassTunnel-1.9.0-Windows-third-party-source.zip    the source the GPL wants to be offered in the same place
 #
-# Everything that is downloaded has a pinned hash. Nothing is installed on this computer.
-[CmdletBinding()]
+# Everything that is downloaded has a pinned hash: here, or in the lock files beside the projects. Nothing is installed on this computer.
+# With -PackagesOnly it only gets the packages of our programs and checks them, which takes a minute.
+[CmdletBinding(DefaultParameterSetName = 'Installer')]
 param(
     [Parameter(Mandatory)] [ValidatePattern('^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$')] [string]$Version,
     # Both built with --static-swift-stdlib.
-    [Parameter(Mandatory)] [string]$ServiceCore,
-    [Parameter(Mandatory)] [string]$AppCore,
-    [Parameter(Mandatory)] [string]$Output,
+    [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$ServiceCore,
+    [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$AppCore,
+    [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$Output,
     # Downloads and intermediate files. A second build with the same folder downloads nothing.
     [string]$Work = (Join-Path ([IO.Path]::GetTempPath()) 'passtunnel-installer-build'),
     # A script that signs the file whose path it gets.
-    [string]$SignWith,
+    [Parameter(ParameterSetName = 'Installer')] [string]$SignWith,
     # For a test build that nobody else gets.
-    [switch]$NoSource
+    [Parameter(ParameterSetName = 'Installer')] [switch]$NoSource,
+    [Parameter(Mandatory, ParameterSetName = 'Packages')] [switch]$PackagesOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$ServiceCore = (Resolve-Path -LiteralPath $ServiceCore).Path
-$AppCore = (Resolve-Path -LiteralPath $AppCore).Path
-if ($SignWith) { $SignWith = (Resolve-Path -LiteralPath $SignWith).Path }
-$null = New-Item -ItemType Directory -Force -Path $Output, $Work
-$Output = (Resolve-Path -LiteralPath $Output).Path
+if (!$PackagesOnly) {
+    $ServiceCore = (Resolve-Path -LiteralPath $ServiceCore).Path
+    $AppCore = (Resolve-Path -LiteralPath $AppCore).Path
+    if ($SignWith) { $SignWith = (Resolve-Path -LiteralPath $SignWith).Path }
+    $null = New-Item -ItemType Directory -Force -Path $Output
+    $Output = (Resolve-Path -LiteralPath $Output).Path
+}
+$null = New-Item -ItemType Directory -Force -Path $Work
 $Work = (Resolve-Path -LiteralPath $Work).Path
 $tar = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
 
 # ---------------------------------------------------------------- what is pinned
 
-# .NET 10 gets updates until 2028-11-14. A new version needs the hashes of its packages, as nuget.org's catalog has them (SHA-512).
+# .NET 10 gets updates until 2028-11-14. A new version needs the hashes of its packages, as nuget.org's catalog has them (SHA-512). These are
+# the ones that .NET adds by itself and has in no lock file, and the compiler. All others are in packages.*.lock.json beside each project.
 $dotnetVersion = '10.0.16'
 $dotnetPackages = @{
     'microsoft.netcore.app.runtime.win-x64' = 'gnVIqE78xDQTDYvgtPmXeD34YvMTOsNE31MFmnYTA3C+WtfW89ZOdaNaSsA44q5dKJwxEtxy1WKgVhJQmFxW9A=='
@@ -58,10 +64,18 @@ $downloads = @{
     Lz4Source = @('https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz', '683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7')
     Pkcs11Source = @('https://github.com/OpenSC/pkcs11-helper/releases/download/pkcs11-helper-1.31.0/pkcs11-helper-1.31.0.tar.bz2', '46f0067bccd7be2c28f88b8bca775172b9e52fb6fc1280b44ca8bb831433fef9')
 }
-# A commit's name is the hash of its content.
+# Who has signed what is not ours. The whole name, because anybody can get a certificate that has one of these words somewhere in it.
+$openvpnSigner = '^CN=OpenVPN Inc\., O=OpenVPN Inc\., L=[^,=]+, S=[^,=]+, C=US(,|$)'
+$microsoft = 'O=Microsoft Corporation, L=Redmond, S=Washington, C=US$'
+$microsoftSigner = "^CN=(Microsoft Corporation|Microsoft Windows Software Compatibility Publisher), $microsoft"
+$driverSigner = "^CN=Microsoft Windows Hardware Compatibility Publisher, $microsoft"
+# A commit's name is the hash of its content. With what is taken of it, if not everything.
 $repositories = @{
     'openvpn-build' = @('https://github.com/OpenVPN/openvpn-build', 'e212936879e7f25ae08c85ca839d60109c5bb963')
     'ovpn-dco-win' = @('https://github.com/OpenVPN/ovpn-dco-win', 'a9e9f5d546c2beebb07b29867e42692b6241eeb5')
+    # How LZO and LZ4 are built: the commit that openvpn-build has as src/vcpkg.
+    'vcpkg' = @('https://github.com/microsoft/vcpkg', 'fc552522c802fb725096eae0db11a108133b08e7',
+        'LICENSE.txt', 'ports/lzo', 'ports/lz4', 'ports/vcpkg-cmake', 'ports/vcpkg-cmake-config')
 }
 
 # ---------------------------------------------------------------- tools
@@ -98,7 +112,7 @@ function New-EmptyFolder([string]$Path) {
 function Assert-Signature([string]$Path, [string]$Signer) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     $subject = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { 'nobody' }
-    if ($signature.Status -ne 'Valid' -or $subject -notmatch $Signer) { throw "$Path is signed by $subject ($($signature.Status)), expected $Signer." }
+    if ($signature.Status -ne 'Valid' -or $subject -cnotmatch $Signer) { throw "$Path is signed by $subject ($($signature.Status)), expected $Signer." }
     Write-Host "$([IO.Path]::GetFileName($Path)) is signed by $subject"
 }
 
@@ -118,6 +132,7 @@ function Add-Signature([string]$Path) {
 
 $build = New-EmptyFolder (Join-Path $Work "build-$Version")
 $payload = New-EmptyFolder (Join-Path $build 'payload')
+$framework = 'net10.0-windows'
 $packages = Join-Path $Work 'packages'
 
 # The newest SDK on a computer can be a later one, with other rules. `dotnet` looks for this file in the folder it is started in.
@@ -126,26 +141,45 @@ Push-Location $build
 try {
     Write-Host ".NET SDK $(& dotnet --version)"
     # Not `-r`, which means something else for `restore` than for `publish`.
-    $settings = @('-p:RuntimeIdentifier=win-x64', "-p:Version=$Version", '-p:PassTunnelFramework=net10.0-windows', "-p:RuntimeFrameworkVersion=$dotnetVersion",
+    $settings = @('-p:RuntimeIdentifier=win-x64', "-p:Version=$Version", "-p:PassTunnelFramework=$framework", "-p:RuntimeFrameworkVersion=$dotnetVersion",
+        # Otherwise the runtimes of ASP.NET and Windows Forms are downloaded too, and not used.
+        '-p:DisableTransitiveFrameworkReferenceDownloads=true',
         # News about a package must not stop a release. The other builds tell about it, as errors.
         '-p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904', "-p:RestorePackagesPath=$packages", '--artifacts-path', (Join-Path $build 'artifacts'), '--nologo')
     $programs = 'PassTunnel.App', 'PassTunnel.Service', 'PassTunnel.Setup'
     foreach ($program in $programs) {
         $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
-        Invoke-Dotnet (@('restore', "$root/windows/$program/$program.csproj") + $selfContained + $settings)
+        # Fails if a package is not in the lock file, or has another hash.
+        Invoke-Part { Invoke-Dotnet (@('restore', "$root/windows/$program/$program.csproj", '--locked-mode') + $selfContained + $settings) }
     }
-    foreach ($folder in Get-ChildItem -LiteralPath $packages -Directory | Where-Object Name -match '^(microsoft\.netcore\.app\.(?!ref)|(runtime\..*)?microsoft\.dotnet\.ilcompiler)') {
+    Assert-NoProblem 'The lock files (windows/Directory.Build.props says how to renew them)'
+    $locked = @{}
+    foreach ($file in Get-ChildItem -Path "$root/windows/*/packages.$framework.win-x64.lock.json") {
+        foreach ($group in (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable)['dependencies'].Values) {
+            foreach ($name in $group.Keys) { if ($group[$name]['contentHash']) { $locked["$name $($group[$name]['resolved'])".ToLowerInvariant()] = $group[$name]['contentHash'] } }
+        }
+    }
+    # Whatever is there and not pinned was not expected.
+    foreach ($folder in Get-ChildItem -LiteralPath $packages -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory }) {
         Invoke-Part {
-            if (!$dotnetPackages.ContainsKey($folder.Name)) { throw "The build uses the package $($folder.Name), which has no pinned hash." }
-            $restored = @(Get-ChildItem -LiteralPath $folder.FullName -Directory).Name -join ', '
-            if ($restored -ne $dotnetVersion) { throw "The build uses $($folder.Name) $restored, not $dotnetVersion." }
-            $actual = (Get-Content -Raw -LiteralPath (Join-Path $folder.FullName "$dotnetVersion/$($folder.Name).$dotnetVersion.nupkg.sha512")).Trim()
-            if ($actual -cne $dotnetPackages[$folder.Name]) { throw "$($folder.Name) has the SHA-512 $actual." }
-            Write-Host "$($folder.Name) $dotnetVersion has the pinned hash"
+            $name = $folder.Parent.Name
+            $restored = $folder.Name
+            $actual = (Get-Content -Raw -LiteralPath (Join-Path $folder.FullName "$name.$restored.nupkg.sha512")).Trim()
+            if ($dotnetPackages.ContainsKey($name)) {
+                if ($restored -ne $dotnetVersion) { throw "The build uses $name $restored, not $dotnetVersion." }
+                if ($actual -cne $dotnetPackages[$name]) { throw "$name has the SHA-512 $actual." }
+            } else {
+                if (!$locked.ContainsKey("$name $restored")) { throw "The build uses the package $name $restored, which has no pinned hash. Its SHA-512 is $actual." }
+                # Without the signature of nuget.org, as lock files have it.
+                $content = (Get-Content -Raw -LiteralPath (Join-Path $folder.FullName '.nupkg.metadata') | ConvertFrom-Json).contentHash
+                if ($content -cne $locked["$name $restored"]) { throw "$name $restored has another hash than in the lock file." }
+            }
+            Write-Host "$name $restored has the pinned hash"
         }
     }
     Invoke-Part { if (!(Test-Path -LiteralPath (Join-Path $packages 'microsoft.netcore.app.runtime.win-x64'))) { throw 'The runtime does not come from its package.' } }
-    Assert-NoProblem 'The packages of .NET'
+    Assert-NoProblem 'The packages'
+    if ($PackagesOnly) { return }
     foreach ($program in $programs) {
         $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
         Invoke-Part { Invoke-Dotnet (@('publish', "$root/windows/$program/$program.csproj", '-c', 'Release', '--no-restore', '-o', (Join-Path $build $program)) + $selfContained + $settings) }
@@ -183,7 +217,7 @@ if (!$runtime) { throw 'Visual Studio has no Visual C++ runtime.' }
 foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
     Invoke-Part {
         $file = Join-Path $runtime.FullName $name
-        Assert-Signature $file 'O=Microsoft Corporation'
+        Assert-Signature $file $microsoftSigner
         Copy-Item -LiteralPath $file -Destination $payload
     }
 }
@@ -194,7 +228,7 @@ $runtimeVersion = (Get-Item -LiteralPath (Join-Path $payload 'vcruntime140.dll')
 $unpacked = New-EmptyFolder (Join-Path $build 'openvpn')
 Invoke-Part {
     $package = Get-Pinned OpenVpn
-    Assert-Signature $package 'OpenVPN'
+    Assert-Signature $package $openvpnSigner
     # "Administrative": unpacks the files and installs nothing.
     $process = Start-Process -FilePath msiexec.exe -ArgumentList "/a `"$package`" /qn TARGETDIR=`"$unpacked`"" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "msiexec failed with $($process.ExitCode)." }
@@ -205,7 +239,7 @@ foreach ($name in 'openvpn.exe', 'tapctl.exe', 'libcrypto-3-x64.dll', 'libssl-3-
     Invoke-Part {
         $file = Join-Path $unpacked "OpenVPN\bin\$name"
         if (!(Test-Path -LiteralPath $file)) { throw "OpenVPN's package has no $file, but $(@(Get-ChildItem -LiteralPath $unpacked -Filter $name -File -Recurse).FullName -join ', ')." }
-        Assert-Signature $file 'OpenVPN|O=Microsoft Corporation'
+        Assert-Signature $file $(if ($name -eq 'vcruntime140.dll') { $microsoftSigner } else { $openvpnSigner })
         Copy-Item -LiteralPath $file -Destination $openvpn
     }
 }
@@ -218,7 +252,7 @@ foreach ($system in 'win10', 'win11') {
     $target = (New-Item -ItemType Directory -Force -Path (Join-Path $payload "driver\$system")).FullName
     foreach ($name in 'ovpn-dco.inf', 'ovpn-dco.cat', 'ovpn-dco.sys') { Invoke-Part { Copy-Item -LiteralPath (Join-Path $drivers "$system\$name") -Destination $target } }
     # The catalog has the hashes of the other two, which Windows checks when the driver is added.
-    Invoke-Part { Assert-Signature (Join-Path $target 'ovpn-dco.cat') 'Microsoft Windows Hardware Compatibility Publisher' }
+    Invoke-Part { Assert-Signature (Join-Path $target 'ovpn-dco.cat') $driverSigner }
     Invoke-Part {
         if ((Get-Content -Raw -LiteralPath (Join-Path $target 'ovpn-dco.inf')) -notmatch "(?m)^\s*DriverVer\s*=.*,\s*$([regex]::Escape($driverVersion))\b") { throw "The driver for $system is not $driverVersion." }
     }
@@ -260,14 +294,15 @@ $sources = Join-Path $Work 'sources'
 $null = New-Item -ItemType Directory -Force -Path $sources
 foreach ($name in $repositories.Keys) {
     Invoke-Part {
-        $url, $commit = $repositories[$name]
+        $url, $commit, $paths = $repositories[$name]
+        $paths = @($paths | Where-Object { $_ })
         $archive = Join-Path $sources "$name-$($commit.Substring(0, 12)).zip"
         if (Test-Path -LiteralPath $archive) { return }
         $clone = New-EmptyFolder (Join-Path $Work "clone-$name")
         & git init --quiet $clone
         & git -C $clone fetch --quiet --depth 1 $url $commit
         if ($LASTEXITCODE -ne 0) { throw "git fetch of $url failed with $LASTEXITCODE." }
-        & git -c core.autocrlf=false -C $clone archive --format=zip "--prefix=$name/" -o $archive $commit
+        & git -c core.autocrlf=false -C $clone archive --format=zip "--prefix=$name/" -o $archive $commit @paths
         if ($LASTEXITCODE -ne 0) { throw "git archive of $name failed with $LASTEXITCODE." }
     }
 }
@@ -347,7 +382,7 @@ if (!$NoSource) {
     [IO.File]::WriteAllText((Join-Path $bundle 'README.txt'), @"
 Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official releases:
 OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the driver ovpn-dco-win $driverVersion.
-openvpn-build has the scripts OpenVPN's package is built with.
+openvpn-build has the scripts OpenVPN's package is built with, and vcpkg the ones for LZO and LZ4.
 "@)
     $archive = Join-Path $Output "PassTunnel-$Version-Windows-third-party-source.zip"
     Compress-Archive -Path "$bundle\*" -DestinationPath $archive -Force

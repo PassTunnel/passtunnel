@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -27,17 +28,34 @@ internal static class Person
         return string.IsNullOrEmpty(name) ? null : Find($"{Read(session, domainName)}\\{name}");
     }
 
+    /// A person, and no group, computer or service. The name comes back as Windows writes it, and a wrong one is never repeated.
     public static User Find(string name)
     {
-        try
-        {
-            var sid = (SecurityIdentifier)new NTAccount(name).Translate(typeof(SecurityIdentifier));
-            return new(((NTAccount)sid.Translate(typeof(NTAccount))).Value, sid.Value);
-        }
-        catch (Exception e) when (e is IdentityNotMappedException or SystemException) { throw new SetupFailed(ExitCode.Usage, $"Windows does not know the user {name}."); }
+        const int isUser = 1;
+        if (!UserName.IsPlain(name)) throw new SetupFailed(ExitCode.Usage, "The name of the user has characters that no user name has.");
+        var sid = new byte[SecurityIdentifier.MaxBinaryLength];
+        var domain = new char[256];
+        var (sidSize, domainSize) = (sid.Length, domain.Length);
+        if (!Native.LookupAccountNameW(null, name, sid, ref sidSize, domain, ref domainSize, out var kind))
+            throw new SetupFailed(ExitCode.Usage, "Windows does not know this user.");
+        if (kind != isUser) throw new SetupFailed(ExitCode.Usage, "This is the name of a group or of something else, not of a user.");
+        var found = new SecurityIdentifier(sid, 0);
+        try { return new(((NTAccount)found.Translate(typeof(NTAccount))).Value, found.Value); }
+        catch (Exception e) when (e is IdentityNotMappedException or SystemException) { throw new SetupFailed(ExitCode.Usage, "Windows does not know this user."); }
     }
 
-    /// Starts a program with the rights of that person, not the installer's.
+    /// Whether programs can be started as the person at the desktop.
+    public static bool HasDesktop
+    {
+        get
+        {
+            var token = ShellToken();
+            if (token != 0) Native.CloseHandle(token);
+            return token != 0;
+        }
+    }
+
+    /// Starts a program with the rights of that person, never with the installer's.
     public static void Start(string path) => Launch(path, null, waits: false);
 
     /// <returns>Its exit code.</returns>
@@ -48,17 +66,7 @@ internal static class Person
         // A program keeps the folder it starts in busy.
         var directory = Environment.SystemDirectory;
         var token = ShellToken();
-        if (token == 0)
-        {
-            using var self = WindowsIdentity.GetCurrent();
-            if (SignedIn() is { } person && person.Sid != self.User!.Value) throw new InvalidOperationException($"{person.Name} has no desktop here");
-            var start = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = waits, WorkingDirectory = directory };
-            if (argument != null) start.ArgumentList.Add(argument);
-            using var process = Process.Start(start)!;
-            if (!waits) return 0;
-            process.WaitForExit();
-            return process.ExitCode;
-        }
+        if (token == 0) throw new InvalidOperationException("nobody is signed in at a desktop here, or Windows does not let the installer start a program for that person");
         nint environment = 0;
         try
         {
@@ -84,6 +92,13 @@ internal static class Person
         }
     }
 
+    /// Lets an administrator open the processes of other users, unless the rules of the company take that away.
+    public static void ReachOthers()
+    {
+        try { Process.EnterDebugMode(); }
+        catch (Win32Exception) { }
+    }
+
     /// Of the desktop's own process, which has the person's usual rights. 0: there is none.
     private static nint ShellToken()
     {
@@ -91,6 +106,8 @@ internal static class Person
         const int impersonation = 2, primary = 1;
         var window = Native.GetShellWindow();
         if (window == 0) return 0;
+        // It can belong to somebody else than the administrator this runs as.
+        ReachOthers();
         _ = Native.GetWindowThreadProcessId(window, out var id);
         var process = Native.OpenProcess(queryLimited, false, id);
         if (process == 0) return 0;

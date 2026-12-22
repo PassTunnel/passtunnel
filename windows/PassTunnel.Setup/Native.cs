@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
+// Never from the folder of the program or the one it was started in.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace PassTunnel.Setup;
 
 internal static class Native
@@ -28,6 +31,17 @@ internal static class Native
 
     [StructLayout(LayoutKind.Sequential)]
     public struct ServiceDescription { public nint Text; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ServiceSettings { public uint Type, Start, ErrorControl; public nint Program, Group; public uint Tag; public nint Dependencies, Account, DisplayName; }
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool QueryServiceConfigW(nint service, nint settings, int size, out int needed);
+
+    /// `account` "LocalSystem" wants an empty password.
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool ChangeServiceConfigW(nint service, uint type, uint start, uint errorControl, string? path, string? group, nint tag, string? dependencies,
+        string? account, string? password, string? displayName);
 
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern nint OpenSCManagerW(string? machine, string? database, uint access);
@@ -78,6 +92,10 @@ internal static class Native
     [DllImport("netapi32", CharSet = CharSet.Unicode)]
     public static extern int NetLocalGroupGetInfo(string? server, string name, uint level, out nint buffer);
 
+    /// LOCALGROUP_MEMBERS_INFO_1
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GroupMember { public nint Sid; public int Kind; public nint Name; }
+
     /// With level 0, `members` is an array of pointers to security identifiers.
     [DllImport("netapi32", CharSet = CharSet.Unicode)]
     public static extern int NetLocalGroupAddMembers(string? server, string name, uint level, ref nint members, uint count);
@@ -92,6 +110,9 @@ internal static class Native
     public static extern int NetApiBufferFree(nint buffer);
 
     // MARK: processes and people
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool LookupAccountNameW(string? computer, string name, [Out] byte[] sid, ref int sidSize, [Out] char[] domain, ref int domainSize, out int kind);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct StartupInfo
@@ -152,13 +173,39 @@ internal static class Native
     [DllImport("wtsapi32")]
     public static extern void WTSFreeMemory(nint memory);
 
+    /// The sizes are in bytes.
+    [DllImport("wtsapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool WTSSendMessageW(nint server, uint session, string title, int titleSize, string text, int textSize, uint style, uint seconds, out int answer, bool waits);
+
+    /// The times are FILETIME.
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool GetProcessTimes(nint process, out long created, out long ended, out long kernel, out long user);
+
     // MARK: Restart Manager
+
+    /// Its number and the time it was started, in two halves because nothing is aligned to 8 bytes here.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UniqueProcess { public uint Id, StartLow, StartHigh; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct AffectedProgram
+    {
+        public UniqueProcess Process;
+        public fixed char Name[256];
+        public fixed char Service[64];
+        public int Kind;
+        public uint Status, Session;
+        public int CanRestart;
+    }
+
+    [DllImport("rstrtmgr", CharSet = CharSet.Unicode)]
+    public static extern int RmGetList(uint session, out uint needed, ref uint count, [In, Out] AffectedProgram[]? programs, out uint reasons);
 
     [DllImport("rstrtmgr", CharSet = CharSet.Unicode)]
     public static extern int RmStartSession(out uint session, uint flags, [Out] char[] key);
 
     [DllImport("rstrtmgr", CharSet = CharSet.Unicode)]
-    public static extern int RmRegisterResources(uint session, uint files, string[] names, uint applications, nint processes, uint services, nint serviceNames);
+    public static extern int RmRegisterResources(uint session, uint files, string[]? names, uint applications, [In] UniqueProcess[]? processes, uint services, string[]? serviceNames);
 
     [DllImport("rstrtmgr")]
     public static extern int RmShutdown(uint session, uint flags, nint progress);

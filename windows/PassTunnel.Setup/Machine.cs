@@ -36,8 +36,9 @@ internal sealed record Record
     public Guid? Adapter { get; init; }
     public IReadOnlyList<Driver> Drivers { get; init; } = [];
 
-    /// While one is added. That only happens when nobody else has one, so whatever is there then is ours.
-    public bool AddsDriver { get; init; }
+    /// The version of the one that is being added, and what was there before. Whatever else is there then is not ours.
+    public Version? AddsDriver { get; init; }
+    public IReadOnlyList<Driver> DriversBefore { get; init; } = [];
     public bool MadeGroup { get; init; }
 }
 
@@ -67,10 +68,17 @@ internal interface IMachine
     /// From now on only administrators can change it.
     void Protect(Place place);
 
-    /// For every user. Afterwards none of its files is in use.
+    /// The programs that have installed files open and are not ours, by name. Waits a moment for them to finish.
+    IReadOnlyList<string> Holders { get; }
+
+    /// For every user, who is asked or told first. Afterwards the app does not run. No other program is ended.
     void CloseApp();
 
     ServiceState Service { get; }
+
+    /// Whether the service with our name starts our program with the account it needs.
+    bool IsServiceOurs { get; }
+    void CorrectService();
     void CreateService();
     void DeleteService();
 
@@ -86,8 +94,7 @@ internal interface IMachine
     Version DriverOf(Place place);
 
     /// Adds it for new adapters, and with `updates` also for those that are there.
-    /// <returns>Null when Windows had exactly this one already.</returns>
-    Driver? AddDriver(Place place, bool updates);
+    void AddDriver(Place place, bool updates);
     void DeleteDriver(Driver driver);
 
     /// What Windows leaves of ovpn-dco when no package is left: the file and the entry of the kernel service.
@@ -103,6 +110,9 @@ internal interface IMachine
     bool HasGroup { get; }
     void CreateGroup();
     void DeleteGroup();
+
+    /// Whether anybody is in it whom Windows still knows.
+    bool HasMembers { get; }
     bool IsMember(User user);
     void AddMember(User user);
     void RemoveMember(User user);
@@ -113,6 +123,9 @@ internal interface IMachine
     /// "Start with Windows" of every user whose registry is loaded.
     void DeleteStartEntries();
 
-    /// The profiles of the person who is signed in, with that person's rights.
+    /// Whether somebody is signed in at the desktop where this runs.
+    bool HasDesktop { get; }
+
+    /// The profiles of that person, with that person's rights.
     void DeleteProfiles();
 }

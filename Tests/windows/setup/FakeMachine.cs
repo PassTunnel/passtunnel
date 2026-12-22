@@ -16,6 +16,12 @@ internal sealed class FakeMachine : IMachine
     public List<Driver> DriverList { get; } = [];
     public List<Adapter> AdapterList { get; } = [];
     public HashSet<string>? Members { get; set; }
+
+    /// In the group, but Windows has no account for them any more.
+    public HashSet<string> Deleted { get; } = [];
+    public List<string> Programs { get; } = [];
+    public bool HasDesktop { get; set; } = true;
+    public bool IsServiceOurs { get; set; } = true;
     public ServiceState State { get; set; }
     public bool AppRuns { get; set; }
     public bool HasStartEntry { get; set; }
@@ -31,6 +37,12 @@ internal sealed class FakeMachine : IMachine
 
     /// The change with this number fails, the first being 1.
     public int FailsAt { get; set; }
+
+    /// Whether the change was still made when it failed.
+    public bool FailsAfter { get; set; }
+
+    /// Somebody else adds this driver at the same time.
+    public Driver? AddedByOthers { get; set; }
 
     /// From the change with this number on, everything fails.
     public int CutAt { get; set; }
@@ -50,8 +62,8 @@ internal sealed class FakeMachine : IMachine
         Folders.OrderBy(folder => folder.Key).Select(folder => $"{folder.Key}: {folder.Value}")
             .Concat(DriverList.Select(driver => driver.ToString()).Order())
             .Concat(AdapterList.Select(adapter => adapter.ToString()).Order())
-            .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}")
-            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {Kept.MadeGroup}"));
+            .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}")
+            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
 
     public void PowerOn() => (isOff, CutAt, FailsAt) = (false, 0, 0);
 
@@ -59,7 +71,11 @@ internal sealed class FakeMachine : IMachine
     {
         if (isOff) throw new PowerCut();
         Changes++;
-        if (Changes == FailsAt) throw new InvalidOperationException("this fails");
+        if (Changes == FailsAt)
+        {
+            if (FailsAfter) change();
+            throw new InvalidOperationException("this fails");
+        }
         isOff = Changes == CutAt;
         if (!isOff || CutsAfter) change();
         if (isOff) throw new PowerCut();
@@ -109,12 +125,16 @@ internal sealed class FakeMachine : IMachine
     public string? Damage(Place place) => DamageOfNew;
     public void Protect(Place place) => Do(() => Folders[place] = Folders[place] with { IsProtected = true });
 
+    public IReadOnlyList<string> Holders => Programs;
+
     public void CloseApp()
     {
         if (AppRuns) Do(() => AppRuns = false);
     }
 
     public ServiceState Service => State;
+
+    public void CorrectService() => Do(() => IsServiceOurs = true);
 
     public void CreateService() => Do(() =>
     {
@@ -125,6 +145,7 @@ internal sealed class FakeMachine : IMachine
     public void DeleteService() => Do(() =>
     {
         Need(State != ServiceState.Running, "a service that runs is deleted");
+        Need(IsServiceOurs, "the service of somebody else is deleted");
         State = ServiceState.Missing;
     });
 
@@ -132,6 +153,7 @@ internal sealed class FakeMachine : IMachine
     {
         Need(State != ServiceState.Missing, "a missing service is started");
         var files = Folders.GetValueOrDefault(Place.Installed);
+        Need(IsServiceOurs, "another program is started as our service");
         if (files == null || !files.IsProtected || Members == null || files.Version == Broken) throw new InvalidOperationException("the service does not keep running");
         Folders[Place.Installed] = files with { HasState = true };
         State = ServiceState.Running;
@@ -145,22 +167,23 @@ internal sealed class FakeMachine : IMachine
     public IReadOnlyList<Driver> Drivers => [.. DriverList];
     public Version DriverOf(Place place) => ShippedDriver;
 
-    public Driver? AddDriver(Place place, bool updates)
+    public void AddDriver(Place place, bool updates)
     {
         Need(Exists(place), "a driver from nowhere");
-        if (DriverList.Any(driver => driver.Version == ShippedDriver)) return null;
+        if (AddedByOthers is { } other) DriverList.Add(other);
+        if (DriverList.Any(driver => driver.Version == ShippedDriver)) return;
         var added = new Driver($"oem{nextNumber++}.inf", ShippedDriver);
         Do(() =>
         {
             DriverList.Add(added);
             HasDriverRest = true;
         });
-        return added;
     }
 
     public void DeleteDriver(Driver driver) => Do(() =>
     {
         Need(!AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true }), "a driver in use is deleted");
+        Need(driver != AddedByOthers, "the driver of somebody else is deleted");
         DriverList.Remove(driver);
     });
 
@@ -191,6 +214,7 @@ internal sealed class FakeMachine : IMachine
     public bool HasGroup => Members != null;
     public void CreateGroup() => Do(() => Members = []);
     public void DeleteGroup() => Do(() => Members = null);
+    public bool HasMembers => Members!.Except(Deleted).Any();
     public bool IsMember(User user) => Members!.Contains(user.Name);
     public void AddMember(User user) => Do(() => Members!.Add(user.Name));
     public void RemoveMember(User user) => Do(() => Members!.Remove(user.Name));

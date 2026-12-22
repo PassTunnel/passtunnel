@@ -18,10 +18,12 @@ $results = Join-Path $proofRoot 'results'
 $pictures = Join-Path $results 'pictures'
 $null = New-Item -ItemType Directory -Force -Path $pictures
 $evidence = Join-Path $results 'evidence.log'
-$setupLog = Join-Path $results 'setup.log'
+# Always this one, and only administrators can read it.
+$setupLog = Join-Path $env:SystemRoot 'Logs\PassTunnel\setup.log'
 
 $Installers = (Resolve-Path -LiteralPath $Installers).Path
 $installDir = Join-Path $env:ProgramFiles 'PassTunnel'
+$setupDir = "$installDir.setup"
 $toolDir = Join-Path $env:ProgramFiles 'PassTunnelProofTools'
 $shareDir = Join-Path $toolDir 'share'
 $client = Join-Path $toolDir 'client\PassTunnel.Service.Tests.exe'
@@ -145,31 +147,54 @@ function Assert-UserFiles {
 
 function Get-Installer([string]$Version) { Join-Path $Installers "PassTunnel-$Version-Windows-x64.exe" }
 
-function Invoke-Installer([string]$Version, [int]$Expected, [string[]]$Options = @()) {
-    Write-Evidence "Running the installer of $Version"
-    Add-Content -LiteralPath $setupLog -Value "---- install $Version $Options"
-    $process = Start-Process -FilePath (Get-Installer $Version) -ArgumentList (@('/S') + $Options + "/LOG=$setupLog") -PassThru
+# The exit code, or an error if it takes too long.
+function Invoke-Program([string]$File, [string[]]$Arguments) {
+    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
     # Without this, the exit code can be lost.
     $null = $process.Handle
-    if (!$process.WaitForExit(300000)) { $process.Kill($true); throw 'The installer did not end.' }
-    if ($process.ExitCode -ne $Expected) { throw "The installer ended with $($process.ExitCode), expected $Expected." }
+    if (!$process.WaitForExit(300000)) { $process.Kill($true); throw "$([IO.Path]::GetFileName($File)) did not end." }
+    $process.ExitCode
+}
+
+function Invoke-Installer([string]$Version, [int]$Expected, [string[]]$Options = @()) {
+    Write-Evidence "Running the installer of $Version $Options"
+    $code = Invoke-Program (Get-Installer $Version) (@('/S') + $Options)
+    if ($code -ne $Expected) { throw "The installer ended with $code, expected $Expected. $(Get-SetupLogEnd)" }
+    if (Test-Path -LiteralPath $setupDir) { throw "$setupDir is left." }
     "exit code $Expected"
 }
 
-function Get-SetupLogEnd { @(Get-Content -LiteralPath $setupLog)[-1] }
+function Get-SetupLogEnd { if (Test-Path -LiteralPath $setupLog) { @(Get-Content -LiteralPath $setupLog)[-1] } }
 
-function Invoke-Uninstaller([string[]]$Options = @()) {
-    Add-Content -LiteralPath $setupLog -Value "---- uninstall $Options"
+# What the log has got since the script began to run.
+function Get-NewLog([scriptblock]$Body) {
+    $before = if (Test-Path -LiteralPath $setupLog) { @(Get-Content -LiteralPath $setupLog).Count } else { 0 }
+    $null = & $Body
+    if (Test-Path -LiteralPath $setupLog) { @(Get-Content -LiteralPath $setupLog | Select-Object -Skip $before) }
+}
+
+function Invoke-Uninstaller {
     # It goes on as a copy of itself, which -Wait waits for too. The first one's exit code says nothing.
-    Start-Process -FilePath (Join-Path $installDir 'Uninstall.exe') -ArgumentList (@('/S') + $Options + "/LOG=$setupLog") -Wait
+    Start-Process -FilePath (Join-Path $installDir 'Uninstall.exe') -ArgumentList '/S' -Wait
     if ((Get-SetupLogEnd) -notlike '*PassTunnel is removed') { throw "The uninstaller's last words: $(Get-SetupLogEnd)" }
     'uninstalled'
+}
+
+# As docs/WINDOWS_INSTALLER.md tells an administrator who wants the exit code: a copy, which then does not go on as another one.
+function Invoke-UninstallerCopy([int]$Expected) {
+    $copy = Join-Path $toolDir 'Uninstall.exe'
+    Copy-Item -LiteralPath (Join-Path $installDir 'Uninstall.exe') -Destination $copy -Force
+    # The last one, and without quotes although it has a space.
+    $code = Invoke-Program $copy @('/S', "_?=$installDir")
+    if ($code -ne $Expected) { throw "The uninstaller ended with $code, expected $Expected. $(Get-SetupLogEnd)" }
+    if (Test-Path -LiteralPath $setupDir) { throw "$setupDir is left." }
+    "uninstaller's exit code $Expected"
 }
 
 function Assert-Installed([string]$Version) {
     $service = Get-CimInstance Win32_Service -Filter "Name='PassTunnel'"
     if ($service.State -ne 'Running' -or $service.StartMode -ne 'Auto') { throw "The service is $($service.State), $($service.StartMode)." }
-    if ($service.PathName -ne "`"$installDir\PassTunnel.Service.exe`"") { throw "The service is $($service.PathName)." }
+    if ($service.PathName -ne "`"$installDir\PassTunnel.Service.exe`"" -or $service.StartName -ne 'LocalSystem') { throw "The service is $($service.PathName) as $($service.StartName)." }
     foreach ($name in 'PassTunnel.exe', 'PassTunnel.Service.exe') {
         $found = (Get-Item -LiteralPath (Join-Path $installDir $name)).VersionInfo.FileVersion
         if ($found -ne "$Version.0") { throw "$name is $found, not $Version." }
@@ -185,30 +210,63 @@ function Assert-Installed([string]$Version) {
 
 # ---------------------------------------------------------------- the computer, before and after
 
+# Short, and the same for the same content.
+function Get-Digest([string]$Text) { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).Substring(0, 16) }
+
+function Get-AccessList([string]$Path) { Get-Digest (Get-Acl -LiteralPath $Path -ErrorAction SilentlyContinue).Sddl }
+
+# Names and contents.
+function Get-Values($Key) {
+    foreach ($name in $Key.GetValueNames()) {
+        $value = $Key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
+        "value $($Key.Name) $name $(Get-Digest ($value -join '|'))"
+    }
+}
+
 # Lines that an uninstalled PassTunnel must leave as they were.
 function Get-MachineState {
     Get-CimInstance Win32_Service | ForEach-Object { "service $($_.Name -replace '_[0-9a-f]{4,8}$', '')" } | Sort-Object -Unique
-    Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' | ForEach-Object { "service entry $($_.PSChildName -replace '_[0-9a-f]{4,8}$', '')" } | Sort-Object -Unique
+    Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' | ForEach-Object {
+        $entry = $_
+        # Windows itself changes how this one starts.
+        $settings = foreach ($name in 'ImagePath', 'ObjectName', 'Type', 'Start') { if ($name -ne 'Start' -or $entry.PSChildName -ne 'TrustedInstaller') { "$name=$($entry.GetValue($name))" } }
+        # Not even administrators may read it for each.
+        $security = try { $entry.OpenSubKey('Security') } catch { }
+        if ($security) { $settings += "access=$(Get-Digest ($security.GetValue('Security') -join ','))" }
+        "service entry $($entry.PSChildName -replace '_[0-9a-f]{4,8}$', '') $($settings -join ' ')"
+    } | Sort-Object -Unique
     Get-ChildItem "$env:SystemRoot\INF" -Filter 'oem*.inf' | ForEach-Object { "driver package $((Get-FileHash -LiteralPath $_.FullName).Hash) $($_.Name)" }
     Get-ChildItem "$system32\DriverStore\FileRepository" -Directory -Filter 'ovpn*' | ForEach-Object { "driver folder $($_.Name)" }
     Get-ChildItem "$system32\drivers" -File | Where-Object Name -match '^(ovpn|tap)' | ForEach-Object { "driver file $($_.Name) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
     Get-NetAdapter -IncludeHidden | ForEach-Object { "adapter $($_.InterfaceGuid) $($_.Name)" }
     Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}' | ForEach-Object { "adapter entry $($_.PSChildName)" }
     Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\ROOT\NET' -ErrorAction SilentlyContinue | ForEach-Object { "network device $($_.PSChildName)" }
-    Get-LocalGroup | ForEach-Object { "group $($_.Name)" }
+    foreach ($group in Get-LocalGroup) {
+        "group $($group.Name)"
+        Get-LocalGroupMember -Group $group -ErrorAction SilentlyContinue | ForEach-Object { "member of $($group.Name) $($_.SID)" }
+    }
+    Get-LocalUser | ForEach-Object { "user $($_.Name) $($_.Enabled)" }
     foreach ($folder in $env:ProgramFiles, "$env:ProgramFiles\Common Files", ${env:ProgramFiles(x86)}, $env:ProgramData, "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", $env:PUBLIC, "$env:PUBLIC\Desktop") {
+        "access to $folder $(Get-AccessList $folder)"
         Get-ChildItem -LiteralPath $folder -Force | ForEach-Object { "in ${folder}: $($_.Name)" }
     }
+    foreach ($folder in "$env:SystemRoot\Logs", "$env:SystemRoot\INF", "$system32\drivers") { "access to $folder $(Get-AccessList $folder)" }
+    Get-ChildItem -LiteralPath $env:ProgramFiles -Force -Directory | ForEach-Object { "access to $($_.FullName) $(Get-AccessList $_.FullName)" }
+    foreach ($key in 'HKLM:\SOFTWARE', 'HKLM:\SYSTEM\CurrentControlSet\Services', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall') { "access to $key $(Get-AccessList $key)" }
     foreach ($key in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
         'HKLM:\SOFTWARE\Microsoft\SystemCertificates\TrustedPublisher\Certificates', 'HKLM:\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates') {
         Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue | ForEach-Object { "key $($_.Name)" }
     }
     foreach ($key in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run') {
         $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
-        if ($item) { foreach ($name in $item.GetValueNames()) { "value $key $name" } }
+        if ($item) { Get-Values $item }
     }
     foreach ($place in 'SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig', 'SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig') {
-        Get-ChildItem -LiteralPath "HKLM:\$place" -ErrorAction SilentlyContinue | ForEach-Object { "name rule $($_.Name)" }
+        Get-ChildItem -LiteralPath "HKLM:\$place" -ErrorAction SilentlyContinue | ForEach-Object { "name rule $($_.Name)"; Get-Values $_ }
+    }
+    foreach ($key in 'HKLM:\SOFTWARE\OpenVPN', 'HKLM:\SOFTWARE\PassTunnel') {
+        $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+        if ($item) { Get-Values $item }
     }
     Get-NetFirewallRule | Where-Object { !$_.Owner } | ForEach-Object { "firewall rule $($_.Name)" }
     Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' } | ForEach-Object { "task $($_.TaskPath)$($_.TaskName)" }
@@ -247,6 +305,60 @@ function Assert-NoTraceOfUs {
 
 $ourAdapters = [System.Collections.Generic.List[string]]::new()
 function Register-Adapter { (Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel').InterfaceGuid | ForEach-Object { $ourAdapters.Add($_) } }
+
+# What a program of a standard user tries, again and again until $Stop is there. Prints where it was and what it could do.
+$attack = @'
+param([string]$InstallDir, [string]$Log, [string]$Stop)
+$seen = @{}
+$done = @{}
+function Try-It([string]$What, [scriptblock]$Prepare, [scriptblock]$Action) {
+    if ($Prepare) { & $Prepare }
+    try { $null = & $Action; $done[$What] = $true } catch { }
+}
+function Attack([string]$Folder, [string[]]$Names, [scriptblock]$Prepare) {
+    # Nothing here lists a folder of the installer: that would keep it from being renamed for a moment.
+    Try-It "a new file in $Folder" $Prepare { [IO.File]::WriteAllText("$Folder\hers.txt", 'hers') }
+    Try-It "$Folder renamed" $Prepare { [IO.Directory]::Move($Folder, "$Folder-hers") }
+    Try-It "$Folder deleted" $Prepare { [IO.Directory]::Delete($Folder, [bool]$Prepare) }
+    foreach ($name in $Names) {
+        $file = "$Folder\$name"
+        Try-It "$file overwritten" $Prepare { [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]'ReadWrite, Delete').Dispose() }
+        Try-It "$file renamed" $Prepare { [IO.File]::Move($file, "$file.hers") }
+        # Fails for a file that is not there, unlike File.Delete.
+        Try-It "$file deleted" $Prepare { [IO.FileStream]::new($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete', 4096, [IO.FileOptions]::DeleteOnClose).Dispose() }
+        if ($Prepare -or $Folder -eq "$InstallDir.setup") { Try-It "$file held" $Prepare { [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None).Dispose() } }
+    }
+}
+# In a folder of her own all of it works. Otherwise a mistake here would look like a refusal.
+$own = Join-Path $env:TEMP 'attack'
+Attack $own 'file' {
+    foreach ($old in $own, "$own-hers") { if ([IO.Directory]::Exists($old)) { [IO.Directory]::Delete($old, $true) } }
+    $null = [IO.Directory]::CreateDirectory($own)
+    [IO.File]::WriteAllText("$own\file", 'mine')
+}
+$works = $done.Count
+$done.Clear()
+while (!(Test-Path -LiteralPath $Stop)) {
+    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.setup") {
+        if (![IO.Directory]::Exists($folder)) { continue }
+        $seen[$folder] = $true
+        Attack $folder @('PassTunnel.exe', 'PassTunnel.Service.exe', 'PassTunnel.Setup.exe', 'FILES.sha256', 'openvpn.exe', 'service.log', 'result.txt', 'lock')
+    }
+    Try-It "$Log read" $null { [IO.File]::Open($Log, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete').Dispose() }
+}
+ConvertTo-Json -Compress -InputObject @{ works = $works; seen = @($seen.Keys); done = @($done.Keys) }
+'@
+$hold = @'
+param([string]$File, [string]$Stop)
+$open = [IO.File]::Open($File, 'Open', 'Read', 'None')
+'open'
+while (!(Test-Path -LiteralPath $Stop)) { Start-Sleep -Milliseconds 200 }
+$open.Dispose()
+'@
+function Start-Script($User, [string]$Name, [string[]]$Arguments) {
+    Remove-Item -LiteralPath $stop -ErrorAction SilentlyContinue
+    Start-As $User (Get-Process -Id $PID).Path (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $shareDir $Name)) + $Arguments + $stop)
+}
 
 # The rest of a test: the next one begins with a computer without PassTunnel, whatever happened.
 function Remove-Rest {
@@ -298,6 +410,9 @@ try {
     $null = New-Item -ItemType Directory -Force -Path $shareDir
     & "$system32\icacls.exe" $shareDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($alice.Name):(OI)(CI)RX" "$($bob.Name):(OI)(CI)RX" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'icacls failed.' }
+    $stop = Join-Path $shareDir 'stop'
+    [IO.File]::WriteAllText((Join-Path $shareDir 'attack.ps1'), $attack)
+    [IO.File]::WriteAllText((Join-Path $shareDir 'hold.ps1'), $hold)
     $profilePath = Join-Path $shareDir 'client.ovpn'
     $ca = (Invoke-Linux cat "$linuxRoot/ca.crt") -join "`n"
     $cert = (Invoke-Linux cat "$linuxRoot/client.crt") -join "`n"
@@ -323,6 +438,31 @@ try {
 
     # ---------------------------------------------------------------- 1. a computer without OpenVPN
 
+    Step 'what the starter of the installer may not choose' {
+        foreach ($name in 'Everyone', 'Administrators', 'SYSTEM', 'nobody-has-this-name', "$($alice.Name)\", "`"$($alice.Name)`tx`"") {
+            $new = Get-NewLog { Invoke-Installer $OldVersion 2 @("/USER=$name") }
+            if ($new -match [regex]::Escape($name)) { throw 'The name is in the log.' }
+        }
+        $chosen = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp\chosen.cmd'
+        # The one after the option is refused, so nothing is installed here either.
+        Invoke-Installer $OldVersion 2 @("/LOG=$chosen", '/USER=Everyone')
+        if (Test-Path -LiteralPath $chosen) { throw '/LOG= wrote a file.' }
+        Assert-Same $clean { Get-MachineState }
+    }
+    Step "somebody else's service with our name is refused" {
+        $null = New-Service -Name PassTunnel -BinaryPathName "$system32\svchost.exe -k proof" -StartupType Manual
+        $with = @(Get-MachineState)
+        Invoke-Installer $OldVersion 26
+        Assert-Same $with { Get-MachineState }
+        & "$system32\sc.exe" delete PassTunnel | Out-Null
+        Assert-Same $clean { Get-MachineState }
+    }
+    Step 'a first installation that fails leaves nothing' {
+        Invoke-Installer $BrokenVersion 30 @("/USER=$($alice.Name)")
+        Get-SetupLogEnd
+        Assert-NoTraceOfUs
+        Assert-Same $clean { Get-MachineState }
+    }
     Step 'a silent installation for a standard user' {
         Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
         if (!(Select-String -LiteralPath $setupLog -SimpleMatch 'has to sign out of Windows and in again' -Quiet)) { throw 'The log does not say that alice has to sign in again.' }
@@ -393,8 +533,57 @@ try {
     Step 'the same version again repairs' {
         Stop-Service PassTunnel
         Remove-Item -LiteralPath (Join-Path $installDir 'PassTunnelServiceCore.dll')
+        & "$system32\sc.exe" config PassTunnel binPath= "$system32\svchost.exe" obj= 'NT AUTHORITY\LocalService' password= '' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'The service could not be changed.' }
         Invoke-Installer $NewVersion 0
         Assert-Installed $NewVersion
+        Connect-User $alice
+    }
+
+    Step 'a silent update adds nobody, and says so' {
+        Remove-LocalGroupMember -Name $groupName -Member $alice.Name
+        $new = Get-NewLog { Invoke-Installer $NewVersion 0 @("/USER=$($bob.Name)") }
+        $members = @(Get-LocalGroupMember -Name $groupName).Name
+        if ($members) { throw "The group has $members." }
+        foreach ($words in "$env:COMPUTERNAME\$($bob.Name) is not in the group", 'Nobody can connect yet') { if (!($new -like "*$words*")) { throw "The log does not say `"$words`"." } }
+        Add-LocalGroupMember -Name $groupName -Member $alice.Name
+        'neither the named one nor who is there'
+    }
+    Step 'a standard user can change nothing while an update runs' {
+        $attacker = Start-Script $alice 'attack.ps1' @($installDir, $setupLog)
+        Start-Sleep 3
+        Invoke-Installer $NewVersion 0
+        $null = New-Item -ItemType File -Path $stop
+        $result = Wait-Output $attacker | ConvertFrom-Json
+        if ($result.works -ne 7) { throw "In her own folder she could do $($result.works) of 7 things." }
+        if (@($result.done).Count) { throw "She could: $($result.done -join ', ')" }
+        foreach ($folder in $installDir, "$installDir\state", "$installDir.new", "$installDir.old", $setupDir) { if ($folder -notin $result.seen) { throw "She was never in $folder." } }
+        Assert-Installed $NewVersion
+        "nothing written, renamed or deleted in $($result.seen -join ', ')"
+    }
+    Step 'only one installer at a time' {
+        $first = Start-Process -FilePath (Get-Installer $NewVersion) -ArgumentList '/S' -PassThru
+        $null = $first.Handle
+        for ($i = 0; $i -lt 100 -and !(Test-Path -LiteralPath $setupDir); $i++) { Start-Sleep -Milliseconds 100 }
+        $code = Invoke-Program (Get-Installer $NewVersion) @('/S')
+        if (!$first.WaitForExit(300000)) { $first.Kill($true); throw 'The first installer did not end.' }
+        if ($code -ne 1 -or $first.ExitCode -ne 0) { throw "They ended with $($first.ExitCode) and $code." }
+        Assert-Installed $NewVersion
+    }
+    Step 'a program that has a file open is named, and nothing changes' {
+        $holder = Start-Script $alice 'hold.ps1' @((Join-Path $installDir 'licenses\LICENSE.txt'))
+        if ($holder.StandardOutput.ReadLine() -ne 'open') { throw 'She could not open the file.' }
+        $with = @(Get-MachineState)
+        $service = (Get-CimInstance Win32_Service -Filter "Name='PassTunnel'").ProcessId
+        Invoke-Installer $NewVersion 25
+        Get-SetupLogEnd
+        if ((Get-SetupLogEnd) -notlike "*(process $($holder.Id))*") { throw 'The program is not named.' }
+        Invoke-UninstallerCopy 25
+        if ($holder.HasExited) { throw 'The program was ended.' }
+        $null = New-Item -ItemType File -Path $stop
+        $null = Wait-Output $holder
+        if ((Get-CimInstance Win32_Service -Filter "Name='PassTunnel'").ProcessId -ne $service) { throw 'The service was stopped.' }
+        Assert-Same $with { Get-MachineState }
         Connect-User $alice
     }
 
@@ -439,10 +628,85 @@ try {
     Remove-Rest
     if (Test-Path -LiteralPath $mine) { Remove-Item -LiteralPath $mine -Recurse -Force }
 
-    # ---------------------------------------------------------------- 5. a computer that has OpenVPN
+    # ---------------------------------------------------------------- 5. somebody without administrator rights is at the screen
 
-    & "$PSScriptRoot/install-openvpn.ps1"
+    # The desktop belongs to alice's process then, as when she has signed in, and an administrator lets the installer start.
+    $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $restarts = (Get-ItemProperty -LiteralPath $winlogon).AutoRestartShell
+    $session = (Get-Process -Id $PID).SessionId
+    $shell = $null
+    try {
+        Step 'installed by an administrator for the person who is there' {
+            Set-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -Value 0 -Type DWord
+            Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | Stop-Process -Force
+            Remove-Item -LiteralPath $stop -ErrorAction SilentlyContinue
+            $script:shell = Start-As $alice $clicker @('shell', $stop)
+            $said = $shell.StandardOutput.ReadLine()
+            if ($said -ne 'the desktop is mine') { throw "Alice's process says: $said" }
+            & $clicker install (Get-Installer $NewVersion) (Join-Path $pictures 'other-person') | ForEach-Object { Write-Evidence "  $_" }
+            if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages.' }
+            Assert-Installed $NewVersion
+            Register-Adapter
+            $members = @(Get-LocalGroupMember -Name $groupName).Name -join ', '
+            if ($members -ne "$env:COMPUTERNAME\$($alice.Name)") { throw "The group has $members." }
+            for ($i = 0; $i -lt 60 -and !($app = @(Get-CimInstance Win32_Process -Filter "Name='PassTunnel.exe'")).Count; $i++) { Start-Sleep -Milliseconds 500 }
+            if (!$app.Count) { throw "The app was not started: $(Get-SetupLogEnd)" }
+            $owner = (Invoke-CimMethod -InputObject $app[0] -MethodName GetOwner).User
+            if ($owner -ne $alice.Name) { throw "The app runs as $owner." }
+            if (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object Name -like "*\$owner") { throw 'Alice is an administrator.' }
+            "the installer runs as $env:USERNAME, the app as $owner, who is no administrator"
+        }
+        Step 'a user named on the command line is shown, and added after that' {
+            & $clicker install (Get-Installer $NewVersion) (Join-Path $pictures 'named') "/USER=$($bob.Name)" "$env:COMPUTERNAME\$($bob.Name)" | ForEach-Object { Write-Evidence "  $_" }
+            if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages, or did not show the name.' }
+            $members = @(Get-LocalGroupMember -Name $groupName).Name
+            if ("$env:COMPUTERNAME\$($bob.Name)" -notin $members) { throw "The group has $members." }
+            "members: $($members -join ', ')"
+        }
+        Step 'uninstalling deletes the profiles of the person who is there, not of the administrator' {
+            $null = New-Item -ItemType Directory -Force -Path $mine
+            Set-Content -LiteralPath (Join-Path $mine 'mine.txt') -Value 'mine'
+            & $clicker uninstall (Join-Path $installDir 'Uninstall.exe') (Join-Path $pictures 'other-person') --forget | ForEach-Object { Write-Evidence "  $_" }
+            if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages.' }
+            if (@(Get-UserFiles $alice).Count) { throw "Alice's profiles are still there." }
+            if (!(Test-Path -LiteralPath (Join-Path $mine 'mine.txt'))) { throw "The administrator's profiles are gone." }
+            if (($bobFiles -join '|') -cne ((Get-UserFiles $bob) -join '|')) { throw "Bob's files have changed." }
+            Remove-Item -LiteralPath $mine -Recurse -Force
+            Assert-NoTraceOfUs
+            Assert-Same $clean { Get-MachineState }
+        }
+    } finally {
+        $null = New-Item -ItemType File -Force -Path $stop
+        if ($shell -and !$shell.WaitForExit(10000)) { $shell.Kill($true) }
+        if ($null -eq $restarts) { Remove-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -Value $restarts -Type DWord }
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe')
+    }
+    Remove-Rest
+
+    # ---------------------------------------------------------------- 6. a computer that has OpenVPN
+
     $theirs = Join-Path $env:ProgramFiles 'OpenVPN\bin'
+    function Assert-TheirDriver {
+        & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'OpenVPN cannot make an adapter with its driver any more.' }
+        & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
+        'an adapter with its driver'
+    }
+    Step 'OpenVPN that comes after PassTunnel keeps the driver when PassTunnel goes' {
+        Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
+        Register-Adapter
+        & "$PSScriptRoot/install-openvpn.ps1" | Out-Host
+        Start-Sleep 5
+        Connect-User $alice
+        $with = @(Get-MachineState | Where-Object { $_ -match '^(OpenVPN|driver) ' })
+        Invoke-UninstallerCopy 0
+        Assert-NoTraceOfUs
+        Assert-Same $with { Get-MachineState | Where-Object { $_ -match '^(OpenVPN|driver) ' } }
+        Assert-TheirDriver
+    }
+    Remove-Rest
+    if (!(Test-Path -LiteralPath "$theirs\openvpn.exe")) { & "$PSScriptRoot/install-openvpn.ps1" }
     Start-Sleep 5
     $withOpenVpn = @(Get-MachineState)
     if (!@(Compare-Object $clean $withOpenVpn).Count) { throw 'The snapshot does not show OpenVPN.' }
@@ -464,10 +728,7 @@ try {
     Step 'their OpenVPN still works' {
         $version = @(& "$theirs\openvpn.exe" --version)[0]
         if ($version -notlike 'OpenVPN 2.7.10*') { throw "It says $version." }
-        & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'It cannot make an adapter with its driver any more.' }
-        & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
-        'its version, and an adapter with its driver'
+        "$version; $(Assert-TheirDriver)"
     }
     Remove-Rest
 } catch {
@@ -478,6 +739,7 @@ try {
     foreach ($action in @(
             { if ($profilePath -and (Test-Path -LiteralPath $profilePath)) { Remove-Item -LiteralPath $profilePath, $appProfile -ErrorAction SilentlyContinue } }
             { if ($early -and !$early.HasExited) { $early.Kill($true) } }
+            { if (Test-Path -LiteralPath $setupLog) { Copy-Item -LiteralPath $setupLog -Destination (Join-Path $results 'setup.log') } }
             {
                 if ($imported) {
                     & wsl.exe -d $distro -u root --exec tail -n 200 "$linuxRoot/openvpn.log" | Set-Content -LiteralPath (Join-Path $results 'server.log')

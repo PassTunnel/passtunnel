@@ -6,7 +6,7 @@ One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (i
 
 **Status:** works on GitHub's `windows-2025` runner. In run 50943875163 on 2026-12-22 every step of the [proof](#checks) passed: a silent installation, the hint to
 sign out, a connection, updates, one that fails, an older version, a repair, both ways to uninstall, and a computer that has OpenVPN already. After each
-uninstallation the computer was as before. The font, the picture on the first and last page and the check that no box is ticked came after that run. **Not tried on
+uninstallation the computer was as before. What a review changed after that run, and the longer proof, wait for the next one. **Not tried on
 Windows 10 and 11** ([What stays open](#what-stays-open)), and not part of a release yet.
 
 | | |
@@ -37,11 +37,31 @@ NSIS is not on the runner. The build downloads `nsis-3.13.zip` and checks its pi
 the windows and the unpacking. The rest is C# (`PassTunnel.Setup`), compiled ahead of time to one program that needs no runtime: it has to
 run while the folder with the runtime is being replaced.
 
+### What the starter of the installer cannot choose
+
+An administrator who allows the installer to start sees PassTunnel's name, but not with what words it was started, or by which program. So:
+
+- **No path comes from outside.** The log is always `%SystemRoot%\Logs\PassTunnel\setup.log`, in a folder only administrators can read or change. Whoever needs it
+  elsewhere copies it. It stays after uninstalling, and begins anew after 1 MiB.
+- **`/USER=`** takes only a person's account, no group and no `Everyone`. A name with quotes, control characters or letters that are not seen is refused.
+  What was typed is never shown or written down: the first page shows the user as Windows writes it, and says that it came from the command.
+- **Helper**: `PassTunnel.Setup.exe` runs from `%ProgramFiles%\PassTunnel.setup`, which only administrators can even read. A file in it, open for the installer
+  alone, makes sure that only one runs at a time. A standard user can neither change the program nor pretend that an installer is running.
+- **What is left:** NSIS unpacks its own plug-ins and pictures below `%TEMP%` and copies the uninstaller there before it runs. Those folders are writable for administrators
+  alone, but `%TEMP%` itself belongs to the account that elevates. If that is the person's own account, a program that already runs as this person could try to exchange such a
+  folder in the moment before it is used. With another administrator's account it cannot. NSIS has no other place for them.
+
+### Packages
+
+`nuget.config` names nuget.org as the only source. Each Windows project has lock files with the hash of every package, one for .NET 9 and, for what is in the installer, one for
+.NET 10. Every build uses them in locked mode, and one without a lock file fails. What .NET adds outside of lock files (its runtime, the program's
+start file) is pinned in `build-windows-installer.ps1`, which fails for each package that is in neither place. `windows/Directory.Build.props` says how to renew them.
+
 ### OpenVPN: its official parts, in our own folder
 
 `%ProgramFiles%\PassTunnel\openvpn` gets `openvpn.exe`, its DLLs and `tapctl.exe`, taken unchanged from the official
 `OpenVPN-2.7.10-I001-amd64.msi` during the build. The build checks the pinned SHA-256 and the publisher's signature of the package, then
-the signatures of the parts. Running the official installer on the user's computer was the other way:
+the signatures of the parts, with the signer's whole name. Running the official installer on the user's computer was the other way:
 
 | | Our own folder | The official installer |
 |---|---|---|
@@ -61,7 +81,7 @@ would go to `openvpn\ssl\modules`, where the service already [lets `openvpn.exe`
 
 **Licence.** OpenVPN is GPL-2.0 and a program of its own that the service starts, as on the Mac. Its licence text and those of its parts are in
 `%ProgramFiles%\PassTunnel\licenses`. The texts and versions are listed in [THIRD_PARTY_NOTICES.md](../packaging/windows/THIRD_PARTY_NOTICES.md) there. The build makes a second file, `PassTunnel-X.Y.Z-Windows-third-party-source.zip`, with the source of
-OpenVPN, LZO and the driver at the versions used, and OpenVPN's own build scripts. It has to be published beside each installer: that is the
+OpenVPN, LZO and the driver at the versions used, OpenVPN's own build scripts, and vcpkg's recipes for LZO and LZ4. It has to be published beside each installer: that is the
 offer the GPL asks for ("equivalent access to copy the source code from the same place", section 3).
 
 ### The driver is shared with everybody
@@ -103,8 +123,10 @@ and Windows 11, x64. On ARM64 it stops. An ARM64 version needs the ARM64 package
 The folder is always `%ProgramFiles%\PassTunnel`. The service trusts only a folder that administrators alone can change, and a choice would make it easy
 to pick another.
 
-1. Look: the files are complete, no newer version is installed, the driver and the adapter's name are free or ours. Until here nothing is changed.
-2. Close the app of every user. Stop the service, which ends a connection and takes back its routes and DNS.
+1. Look: no other program has an installed file open, the files are complete, no newer version is installed, the driver, the service and the adapter's name are free or ours.
+   Until here nothing is changed. A program that has a file open is named with its process number, and never ended.
+2. Close the app of every user. It is asked first, as Windows does it for an update. Windows cannot ask in another session, so the person there gets a message for half a
+   minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
 3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
 4. Driver, adapter, group, service. Those that are there stay.
 5. Start the service, and see that it keeps running.
@@ -114,12 +136,18 @@ If anything from 2 on fails, everything is undone in the reverse order and the o
 installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 5, the service may not start until the
 installer is run again, which first goes back to the old version.
 
-The same version again repairs an installation. An older one is refused.
+The same version again repairs an installation, also a service that starts another program or as another account. An older one is refused.
 
 ### The group, and the first start
 
 Only members of `PassTunnel Users` may use the service. The installer adds the person who is signed in where it runs, not the
 administrator whose name was typed for the elevation. Without anybody signed in (remote management) it takes `/USER=name`, or adds nobody and says so.
+
+An update adds nobody, because whoever is missing may have been left out on purpose. The exception is a name after `/USER=` that the first page has shown, when the
+administrator then goes on. With `/S` there is no page, so the log says that the user was not added, and the command that does it. If the group has no member that Windows
+still knows, the last page and the log say that nobody can connect yet.
+
+The last page starts the app with the rights of the person whose desktop it is, never with the installer's. If that cannot be done, it says that PassTunnel is in the Start menu.
 
 **Windows gives a member the new rights only at the next sign-in.** Groups are put into the access token when a person signs in, and nothing
 adds one later (<https://learn.microsoft.com/en-us/windows/win32/secauthz/access-tokens>). Letting everybody at the pipe until then would
@@ -132,27 +160,35 @@ An update does not need it.
 
 ### For administrators
 
-`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice] [/LOG=C:\path\setup.log]` installs without a window. The exit code is 0 when it worked, whether or not somebody
-has to sign in again. The log says it.
+`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice]` installs without a window. The exit code is 0 when it worked, whether or not somebody
+has to sign in again. The log, `%SystemRoot%\Logs\PassTunnel\setup.log`, says it.
 
 | Exit code | |
 |---|---|
+| 1 | another installer or uninstaller runs, or it failed before anything was changed |
+| 2 | the name after `/USER=` is not a user |
 | 20 | a newer version is installed |
 | 21 | an OpenVPN driver that is too old |
 | 22 | an adapter with the name `PassTunnel` that is not ours |
 | 23 | the files are not complete |
 | 24 | this Windows is too old or not x64 |
+| 25 | another program has files of PassTunnel open. The log names it |
+| 26 | a service with the name `PassTunnel` that is not ours |
 | 30 | it failed, and everything is as it was |
 | 31 | it failed, and something could not be undone. The log says what |
+
+`"%ProgramFiles%\PassTunnel\Uninstall.exe" /S [/FORGET]` uninstalls. It goes on as a copy of itself and so always ends with 0 at once. Whoever needs the exit code copies
+`Uninstall.exe` to another folder and starts the copy with `/S _?=C:\Program Files\PassTunnel`, at the end and without quotes. It is then 0, 1 or 25.
 
 ## Uninstalling
 
 It ends the app and a connection, and takes away the service, the rules for names, the adapter, the driver under the conditions above, the group if the
 installer made it, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
-rest is, and the entry in "Installed apps" stays, so that it can be tried again.
+rest is, and the entry in "Installed apps" stays, so that it can be tried again. If another program has an installed file open, nothing is removed at all.
 
 - **Profiles and passwords stay**, unless the person ticks "Also delete my profiles and passwords" (`/FORGET` with `/S`), which is off at first. Then the folder
-  `%LOCALAPPDATA%\PassTunnel` of that person goes. It is deleted with the person's own rights, not as administrator, so that a link in it leads nowhere else.
+  `%LOCALAPPDATA%\PassTunnel` of that person goes. It is deleted with the person's own rights, not as administrator, so that a link in it leads nowhere else. If nobody's desktop is there, it stops
+  before it removes anything, instead of deleting the administrator's.
 - **Other users' profiles** always stay. The page says so.
 - **"Start with Windows"** is an entry in each user's registry. It is removed for everybody who is signed in. Windows does not load the registry
   of the others, and the uninstaller does not either: such an entry stays, and does nothing.
@@ -208,14 +244,20 @@ dotnet run --project Tests/windows/setup
 
 The workflow "Windows installer" builds three installers: an older version, this one, and one whose service cannot start. Then, on a fresh runner:
 
-1. install silently for a standard user. The app of that user, signed in since before, says to sign out once. After the next sign-in the user connects
+1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
+2. install silently for a standard user. The app of that user, signed in since before, says to sign out once. After the next sign-in the user connects
    through the installed service to the server in WSL. Start the installed app
-2. update while connected: the connection ends, the network is as before, the profiles stay
-3. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs
-4. uninstall, and compare services, drivers, adapters, groups, folders, registry, rules for names, firewall and certificates with before
-5. install with the windows, with a picture of each, and uninstall the same way: the box for the profiles is off at first, and with a tick the profiles of
+3. update while connected: the connection ends, the network is as before, the profiles stay
+4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
+5. a silent update with a name, which adds nobody. An update while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.setup`
+   and `state`. Two installers at once. A file that a standard user's program has open: it is named and nothing changes, for the uninstaller too, with its exit code
+6. uninstall, and compare with before: services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
+   lists, rules for names, firewall and certificates
+7. install with the windows, with a picture of each, and uninstall the same way: the box for the profiles is off at first, and with a tick the profiles of
    that user go and not those of the others
-6. install OpenVPN first: it must have the same files, driver, adapters and services after PassTunnel came and went
+8. the same while the desktop belongs to a standard user's process and the installer runs as another account: that person gets into the group, the app runs as
+   that person, and that person's profiles go. A name after `/USER=` is on the first page
+9. install OpenVPN after PassTunnel, and before it: it must have the same files, driver, adapters and services after PassTunnel is gone
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 
@@ -226,5 +268,7 @@ The installer, its hash, the source archive and the pictures are the workflow's 
 - The app's own question to GitHub was only tried against a server on the same computer.
 - How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen
   with another one Windows enlarges the window and it is less sharp.
-- SmartScreen, the question for administrator rights with another person's password, and virus scanners other than Defender.
+- SmartScreen, the question for administrator rights with another person's password, and virus scanners other than Defender. In the proof a small program stands for
+  that person's Explorer. If Windows does not give the installer the rights of a real one, the app is not started from the last page, and the profiles cannot be deleted.
+- The message to people in other sessions of the same computer.
 - A connection of another program through ovpn-dco while PassTunnel is installed or removed.

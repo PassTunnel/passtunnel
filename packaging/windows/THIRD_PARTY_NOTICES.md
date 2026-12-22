@@ -18,14 +18,14 @@ aggregation). All files are the unchanged ones of OpenVPN's official releases fo
 | [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | `driver` | MIT | `ovpn-dco-win-COPYRIGHT.MIT.txt` |
 
 **Source code.** `PassTunnel-X.Y.Z-Windows-third-party-source.zip` is published in the same place as the installer. It has the source of OpenVPN, LZO, LZ4,
-pkcs11-helper and ovpn-dco-win at the versions used, and the scripts OpenVPN's package is built with.
+pkcs11-helper and ovpn-dco-win at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
 
 ## Parts of PassTunnel's programs
 
 | Component | License | License text |
 |---|---|---|
 | [.NET](https://github.com/dotnet/runtime) | MIT, with the third-party terms in its notices | `dotnet-LICENSE.txt`, `dotnet-THIRD-PARTY-NOTICES.txt` |
-| [Avalonia](https://github.com/AvaloniaUI/Avalonia) | MIT | `Avalonia-LICENSE.txt` |
+| [Avalonia](https://github.com/AvaloniaUI/Avalonia) | MIT, with the terms of the code it has from others in its notices | `Avalonia-LICENSE.txt`, `Avalonia-NOTICE.txt` |
 | [MicroCom](https://github.com/kekekeks/MicroCom) | MIT | `MicroCom-LICENSE.txt` |
 | [ANGLE](https://chromium.googlesource.com/angle/angle), as built for Avalonia | BSD-3-Clause | `ANGLE-LICENSE.txt` |
 | [SkiaSharp](https://github.com/mono/SkiaSharp) with Skia | MIT, with the third-party terms in its notices | `SkiaSharp-LICENSE.txt`, `SkiaSharp-THIRD-PARTY-NOTICES.txt` |

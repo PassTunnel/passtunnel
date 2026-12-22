@@ -12,15 +12,20 @@ on:
   pull_request:
     branches: [dev]
     paths:
+      # Everything that is in the installer or proves it.
       - .github/workflows/windows-installer.yml
+      - LICENSE
+      - nuget.config
+      - Package.resolved
+      - Package.swift
+      - packaging/linux/licenses/**
       - packaging/windows/**
       - scripts/build-windows-installer.ps1
-      - Tests/windows/installer-windows/**
-      - Tests/windows/run-installer-proof.ps1
-      - Tests/windows/setup/**
-      - windows/Directory.Build.props
-      - windows/PassTunnel.Service/**
-      - windows/PassTunnel.Setup/**
+      - scripts/install-swift-windows.ps1
+      - scripts/invoke-swift-windows.ps1
+      - Sources/**
+      - Tests/windows/**
+      - windows/**
 
 permissions:
   contents: read
@@ -52,6 +57,10 @@ jobs:
       - name: Check the logic of the installer
         timeout-minutes: 10
         run: dotnet run --project Tests/windows/setup --configuration Release
+
+      - name: Check the hashes of all packages
+        timeout-minutes: 10
+        run: ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -PackagesOnly -Work "$env:RUNNER_TEMP/installer-work"
 
       - name: Install Swift 6.4.1
         timeout-minutes: 15

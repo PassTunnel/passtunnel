@@ -1,7 +1,10 @@
 ; The installer for Windows, docs/WINDOWS_INSTALLER.md. It has the windows, unpacks, and makes the shortcut and the entry in "Installed apps".
 ; Everything that can fail half-way is done, and undone, by PassTunnel.Setup.exe. scripts/build-windows-installer.ps1 calls this with:
 ;   /DVERSION=X.Y.Z  /DPAYLOAD=FOLDER  /DOUTPUT=FILE  /DICON=FILE  /DSIZE=KIB  and perhaps  /DSIGN=COMMAND
-; Silent: /S [/USER=DOMAIN\alice] [/LOG=C:\path\setup.log], and /S [/FORGET] [/LOG=...] for the uninstaller.
+; Silent: /S [/USER=DOMAIN\alice], and /S [/FORGET] for the uninstaller.
+;
+; Whoever starts this chooses the words after it, and an administrator who allows it to start does not see them. So no path comes from there, and a
+; name is shown before it is used, as Windows writes it.
 
 Unicode true
 ManifestDPIAware true
@@ -17,6 +20,8 @@ SetCompressorDictSize 64
 !include FileFunc.nsh
 !include x64.nsh
 
+; For PassTunnel.Setup.exe and what it says. Not below %TEMP%, where programs without administrator rights could change them.
+!define TOOLS "$PROGRAMFILES64\PassTunnel.setup"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PassTunnel"
 
 Name "PassTunnel"
@@ -43,6 +48,10 @@ Var Options
 Var Code
 Var Message
 Var FinishText
+Var Who
+Var WhoText
+; 0: not made yet, or taken away
+Var Lock
 Var Forgets
 Var ForgetBox
 
@@ -58,7 +67,7 @@ Var ForgetBox
 !define MUI_CUSTOMFUNCTION_GUIINIT ChoosePicture
 
 !define MUI_WELCOMEPAGE_TITLE "Install PassTunnel ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "PassTunnel connects your VPN and works out the one-time code for it.$\r$\n$\r$\nThis installs the app, a Windows service that connects for it, a network adapter named PassTunnel, and OpenVPN for PassTunnel's own use. An OpenVPN that you have already is not changed.$\r$\n$\r$\nIf PassTunnel is connected now, the connection ends. Your profiles stay."
+!define MUI_WELCOMEPAGE_TEXT "PassTunnel connects your VPN and works out the one-time code for it.$\r$\n$\r$\nThis installs the app, a Windows service that connects for it, a network adapter named PassTunnel, and OpenVPN for PassTunnel's own use. An OpenVPN that you have already is not changed.$\r$\n$\r$\nIf PassTunnel is connected now, the connection ends. Your profiles stay.$WhoText"
 !insertmacro MUI_PAGE_WELCOME
 
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "PassTunnel is installed"
@@ -89,29 +98,79 @@ UninstPage custom un.AskPage un.AskPageLeave
 
 ; ---------------------------------------------------------------- for both
 
-; One installer or uninstaller at a time. The mutex goes with the process.
-!macro ONE_AT_A_TIME
-  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\PassTunnel.Setup") p .r1 ?e'
-  Pop $0
-  ${If} $0 = 183
-    MessageBox MB_OK|MB_ICONSTOP "PassTunnel is being installed or removed already." /SD IDOK
-    SetErrorLevel 1
-    Quit
-  ${EndIf}
+!macro STOP TEXT
+  MessageBox MB_OK|MB_ICONSTOP "${TEXT}" /SD IDOK
+  SetErrorLevel 1
+  Quit
 !macroend
 
-!macro READ_LOG_OPTION
-  ClearErrors
-  ${GetOptions} $R0 "/LOG=" $R1
-  ${IfNot} ${Errors}
-    StrCpy $Options '$Options --log "$R1"'
+; Makes the folder for PassTunnel.Setup.exe, which nobody but administrators can even read, and a file in it that is open as long as this runs. So
+; there is one installer or uninstaller at a time, and nobody else can pretend that there is one, as with a name that every program can take.
+!macro OPEN_TOOLS
+  StrCpy $Lock 0
+  StrCpy $4 "${TOOLS}"
+  StrCpy $2 "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+  System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w r2, i 1, *p .r1, p 0) i .r0'
+  ; SECURITY_ATTRIBUTES of a 32-bit program, which this is
+  System::Call '*(i 12, p r1, i 0) p .r3'
+  System::Call 'kernel32::CreateDirectoryW(w r4, p r3) i .r0 ?e'
+  Pop $5
+  System::Free $3
+  System::Call 'kernel32::LocalFree(p r1)'
+  ; 183: it is there. Only administrators can have made it.
+  ${If} $0 = 0
+  ${AndIf} $5 <> 183
+    !insertmacro STOP "The folder ${TOOLS} cannot be made (error $5)."
+  ${EndIf}
+  ; To write, shared with nobody, and gone when it is closed
+  StrCpy $4 "${TOOLS}\lock"
+  System::Call 'kernel32::CreateFileW(w r4, i 0x40000000, i 0, p 0, i 2, i 0x04000000, p 0) p .r6 ?e'
+  Pop $5
+  ${If} $6 = -1
+    ${If} $5 = 32
+      !insertmacro STOP "PassTunnel is being installed or removed already."
+    ${EndIf}
+    !insertmacro STOP "The folder ${TOOLS} cannot be used (error $5)."
+  ${EndIf}
+  StrCpy $Lock $6
+  ; Left by one that was ended. Its PassTunnel.Setup.exe can still be at work.
+  Delete "${TOOLS}\result.txt"
+  Delete "${TOOLS}\PassTunnel.Setup.exe"
+  ${If} ${FileExists} "${TOOLS}\PassTunnel.Setup.exe"
+    !insertmacro STOP "PassTunnel is being installed or removed already."
+  ${EndIf}
+  SetOutPath "${TOOLS}"
+!macroend
+
+!macro CLOSE_TOOLS
+  ${If} $Lock <> 0
+    ; The folder a program runs in cannot be deleted.
+    SetOutPath "$WINDIR"
+    Delete "${TOOLS}\result.txt"
+    ; A virus scanner can still look at a program that has just ended.
+    ${For} $0 1 20
+      Delete "${TOOLS}\PassTunnel.Setup.exe"
+      ${IfNot} ${FileExists} "${TOOLS}\PassTunnel.Setup.exe"
+        ${ExitFor}
+      ${EndIf}
+      Sleep 250
+    ${Next}
+    System::Call 'kernel32::CloseHandle(p $Lock)'
+    StrCpy $Lock 0
+    ${For} $0 1 20
+      RMDir "${TOOLS}"
+      ${IfNot} ${FileExists} "${TOOLS}\*.*"
+        ${ExitFor}
+      ${EndIf}
+      Sleep 250
+    ${Next}
   ${EndIf}
 !macroend
 
 ; The exit code goes to $Code, and what the person has to know to $Message.
-!macro RUN_SETUP COMMAND
-  Delete "$PLUGINSDIR\result.txt"
-  nsExec::ExecToLog '"$PLUGINSDIR\PassTunnel.Setup.exe" ${COMMAND}$Options --result "$PLUGINSDIR\result.txt"'
+!macro RUN_SETUP HOW WORDS
+  Delete "${TOOLS}\result.txt"
+  nsExec::${HOW} '"${TOOLS}\PassTunnel.Setup.exe" ${WORDS}'
   Pop $Code
   ; A word when it could not be started at all.
   ${If} $Code == "error"
@@ -119,8 +178,8 @@ UninstPage custom un.AskPage un.AskPageLeave
     StrCpy $Code 1
   ${EndIf}
   StrCpy $Message "PassTunnel.Setup.exe ended with $Code."
-  ${If} ${FileExists} "$PLUGINSDIR\result.txt"
-    FileOpen $0 "$PLUGINSDIR\result.txt" r
+  ${If} ${FileExists} "${TOOLS}\result.txt"
+    FileOpen $0 "${TOOLS}\result.txt" r
     FileReadUTF16LE $0 $Message
     FileClose $0
   ${EndIf}
@@ -131,6 +190,7 @@ UninstPage custom un.AskPage un.AskPageLeave
   MessageBox MB_OK|MB_ICONSTOP "$Message" /SD IDOK
   SetErrorLevel $Code
   ${If} ${Silent}
+    !insertmacro CLOSE_TOOLS
     Quit
   ${EndIf}
   Abort
@@ -145,17 +205,71 @@ Function .onInit
     Quit
   ${EndIf}
   SetRegView 64
-  !insertmacro ONE_AT_A_TIME
+  !insertmacro OPEN_TOOLS
+  File "${PAYLOAD}\PassTunnel.Setup.exe"
   ; Whatever /D= says.
   StrCpy $INSTDIR "$PROGRAMFILES64\PassTunnel"
   StrCpy $Options ""
+  StrCpy $Who ""
+  StrCpy $WhoText ""
   ${GetParameters} $R0
-  !insertmacro READ_LOG_OPTION
   ClearErrors
   ${GetOptions} $R0 "/USER=" $R1
   ${IfNot} ${Errors}
-    StrCpy $Options '$Options --user "$R1"'
+    Call FindUser
   ${EndIf}
+FunctionEnd
+
+; Takes the name in $R1, which is never shown: who knows what it says. $Who and $WhoText have the user as Windows writes it.
+Function FindUser
+  Call IsPlain
+  ${If} $0 = 0
+    StrCpy $Code 2
+    StrCpy $Message "The name after /USER= has characters that no user name has."
+  ${Else}
+    !insertmacro RUN_SETUP Exec 'name "$R1"'
+  ${EndIf}
+  ${If} $Code != 0
+    MessageBox MB_OK|MB_ICONSTOP "$Message" /SD IDOK
+    SetErrorLevel $Code
+    !insertmacro CLOSE_TOOLS
+    Quit
+  ${EndIf}
+  StrCpy $Who $Message
+  StrCpy $Options ' --user "$Who"'
+  StrCpy $WhoText "$\r$\n$\r$\nWhoever started this installer wants $Who to be allowed to connect. Cancel if that is not right."
+FunctionEnd
+
+; $0 = 1 if $R1 has no quote, which would end it in the command, no backslash at the end, which would keep it from ending there, and no control
+; character. PassTunnel.Setup.exe looks at it again.
+Function IsPlain
+  StrCpy $0 0
+  StrLen $1 $R1
+  StrCpy $2 $R1 1 -1
+  ${If} $1 = 0
+  ${OrIf} $1 > 512
+  ${OrIf} $2 == "\"
+    Return
+  ${EndIf}
+  IntOp $1 $1 - 1
+  ${For} $3 0 $1
+    StrCpy $2 $R1 1 $3
+    ${If} $2 == '"'
+      Return
+    ${EndIf}
+    ${For} $4 1 31
+      IntFmt $5 "%c" $4
+      ${If} $2 == $5
+        Return
+      ${EndIf}
+    ${Next}
+  ${Next}
+  StrCpy $0 1
+FunctionEnd
+
+; Not called when there are no windows.
+Function .onGUIEnd
+  !insertmacro CLOSE_TOOLS
 FunctionEnd
 
 ; Puts the picture for this scale of Windows in the place of the one for 100%.
@@ -184,18 +298,28 @@ Section "PassTunnel"
   SetOutPath "$INSTDIR.new"
   File /r "${PAYLOAD}\*.*"
   WriteUninstaller "$INSTDIR.new\Uninstall.exe"
-  ; A program that runs, and the folder it runs in, cannot be moved.
-  SetOutPath "$PLUGINSDIR"
-  File "${PAYLOAD}\PassTunnel.Setup.exe"
+  ; The folder a program runs in cannot be moved.
+  SetOutPath "${TOOLS}"
 
-  !insertmacro RUN_SETUP "install ${VERSION}"
+  ${If} $Who != ""
+  ${AndIfNot} ${Silent}
+    ; The first page has shown it.
+    StrCpy $Options "$Options --confirmed"
+  ${EndIf}
+  !insertmacro RUN_SETUP ExecToLog 'install ${VERSION}$Options'
   ${If} $Code != 0
   ${AndIf} $Code != 10
+  ${AndIf} $Code != 11
     RMDir /r "$INSTDIR.new"
     !insertmacro FAIL
   ${EndIf}
   ${If} $Code == 10
+  ${AndIf} $Who != ""
+    StrCpy $FinishText "One more step: $Who has to sign out of Windows and in again before the first connection. Windows notices only then that this user may use the PassTunnel service. Locking the screen is not enough."
+  ${ElseIf} $Code == 10
     StrCpy $FinishText "One more step: sign out of Windows and in again before you connect for the first time. Windows notices only then that you may use the PassTunnel service. Locking the screen is not enough.$\r$\n$\r$\nYou can start PassTunnel and add your profile now."
+  ${ElseIf} $Code == 11
+    StrCpy $FinishText "$Message"
   ${Else}
     StrCpy $FinishText "PassTunnel is ready."
   ${EndIf}
@@ -203,7 +327,7 @@ Section "PassTunnel"
   ; The shortcut starts the app in the folder that is set here.
   SetOutPath "$INSTDIR"
   CreateShortCut "$SMPROGRAMS\PassTunnel.lnk" "$INSTDIR\PassTunnel.exe"
-  SetOutPath "$PLUGINSDIR"
+  SetOutPath "${TOOLS}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "PassTunnel"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\PassTunnel.exe"
@@ -215,30 +339,39 @@ Section "PassTunnel"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" ${SIZE}
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
+  ${If} ${Silent}
+    !insertmacro CLOSE_TOOLS
+  ${EndIf}
   SetErrorLevel 0
 SectionEnd
 
-; Not as the administrator this installer runs as.
+; Not as the administrator this installer runs as. If that cannot be, not at all.
 Function StartApp
-  nsExec::Exec '"$PLUGINSDIR\PassTunnel.Setup.exe" start'
-  Pop $0
+  !insertmacro RUN_SETUP Exec 'start'
+  ${If} $Code != 0
+    MessageBox MB_OK|MB_ICONINFORMATION "PassTunnel could not be started from here. It is in the Start menu."
+  ${EndIf}
 FunctionEnd
 
 ; ---------------------------------------------------------------- the uninstaller
 
 Function un.onInit
   SetRegView 64
-  !insertmacro ONE_AT_A_TIME
+  !insertmacro OPEN_TOOLS
   StrCpy $INSTDIR "$PROGRAMFILES64\PassTunnel"
+  CopyFiles /SILENT "$INSTDIR\PassTunnel.Setup.exe" "${TOOLS}"
   StrCpy $Options ""
   StrCpy $Forgets 0
   ${GetParameters} $R0
-  !insertmacro READ_LOG_OPTION
   ClearErrors
   ${GetOptions} $R0 "/FORGET" $R1
   ${IfNot} ${Errors}
     StrCpy $Forgets 1
   ${EndIf}
+FunctionEnd
+
+Function un.onGUIEnd
+  !insertmacro CLOSE_TOOLS
 FunctionEnd
 
 Function un.AskPage
@@ -274,16 +407,16 @@ FunctionEnd
 Section "Uninstall"
   SetShellVarContext all
   ${If} $Forgets = 1
-    StrCpy $Options "$Options --forget"
+    StrCpy $Options " --forget"
   ${EndIf}
-  InitPluginsDir
-  SetOutPath "$PLUGINSDIR"
-  CopyFiles /SILENT "$INSTDIR\PassTunnel.Setup.exe" "$PLUGINSDIR"
-  !insertmacro RUN_SETUP "uninstall"
+  !insertmacro RUN_SETUP ExecToLog 'uninstall$Options'
   ${If} $Code != 0
     !insertmacro FAIL
   ${EndIf}
   Delete "$SMPROGRAMS\PassTunnel.lnk"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  ${If} ${Silent}
+    !insertmacro CLOSE_TOOLS
+  ${EndIf}
   SetErrorLevel 0
 SectionEnd

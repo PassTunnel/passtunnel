@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net9.0-windows7.0": {
+      "passtunnel.service": {
+        "type": "Project",
+        "dependencies": {
+          "PassTunnel.ServiceClient": "[1.0.0, )"
+        }
+      },
+      "passtunnel.serviceclient": {
+        "type": "Project"
+      }
+    }
+  }
+}

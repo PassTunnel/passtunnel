@@ -19,6 +19,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// Windows Server 2022, and Windows 11: which of the two drivers fits, decided as OpenVPN's own installer does.
     private const int NewerNetworkFramework = 20348;
 
+    /// A folder that only administrators can even read. The installer makes it, runs this program in it and takes it away.
+    public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
+
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
 
     private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", _ => "" });
@@ -48,10 +51,13 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 Version = VersionText.Parse(key.GetValue("Version") as string ?? ""),
                 IsUnfinished = key.GetValue("Unfinished") is not null and not 0,
                 Adapter = Guid.TryParse(key.GetValue("Adapter") as string, out var adapter) ? adapter : null,
-                Drivers = [.. (key.GetValue("Drivers") as string[] ?? []).Select(ReadDriver).OfType<Driver>()],
-                AddsDriver = key.GetValue("AddsDriver") is not null and not 0,
+                Drivers = ReadDrivers("Drivers"),
+                AddsDriver = Version.TryParse(key.GetValue("AddsDriver") as string, out var adds) ? adds : null,
+                DriversBefore = ReadDrivers("DriversBefore"),
                 MadeGroup = key.GetValue("MadeGroup") is not null and not 0
             };
+
+            IReadOnlyList<Driver> ReadDrivers(string name) => [.. (key.GetValue(name) as string[] ?? []).Select(ReadDriver).OfType<Driver>()];
         }
         set
         {
@@ -60,12 +66,17 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             if (value.IsUnfinished) key.SetValue("Unfinished", 1);
             Put("Version", value.Version?.ToString());
             Put("Adapter", value.Adapter?.ToString("B"));
-            Put("Drivers", value.Drivers.Count == 0 ? null : value.Drivers.Select(driver => $"{driver.Name} {driver.Version}").ToArray());
-            Put("AddsDriver", value.AddsDriver ? 1 : null);
+            Put("Drivers", Write(value.Drivers));
+            // The second is useless without the first, not the other way round.
+            Put("DriversBefore", Write(value.DriversBefore));
+            key.Flush();
+            Put("AddsDriver", value.AddsDriver?.ToString());
             Put("MadeGroup", value.MadeGroup ? 1 : null);
             key.Flush();
             if (!value.IsUnfinished) key.DeleteValue("Unfinished", throwOnMissingValue: false);
             key.Flush();
+
+            static string[]? Write(IReadOnlyList<Driver> drivers) => drivers.Count == 0 ? null : [.. drivers.Select(driver => $"{driver.Name} {driver.Version}")];
 
             void Put(string name, object? content)
             {
@@ -83,7 +94,18 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     // MARK: the files
 
     public bool Exists(Place place) => Directory.Exists(FolderOf(place));
-    public void Move(Place from, Place to) => Patiently(() => Directory.Move(FolderOf(from), FolderOf(to)));
+
+    public void Move(Place from, Place to)
+    {
+        try { Patiently(() => Directory.Move(FolderOf(from), FolderOf(to))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Opened since `Holders` was asked.
+            var programs = ProgramsWith(FolderOf(from));
+            throw new IOException(e.Message + (programs.Count == 0 ? " Perhaps a program has one of its folders open, such as a command line." : $" In use by {string.Join(", ", programs)}."), e);
+        }
+    }
+
     public void Delete(Place place) => Patiently(() => { if (Exists(place)) Directory.Delete(FolderOf(place), recursive: true); });
     public string? Damage(Place place) => Exists(place) ? FileList.Damage(FolderOf(place)) : "the folder is missing";
 
@@ -132,40 +154,115 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
+    // MARK: other programs
+
+    public IReadOnlyList<string> Holders
+    {
+        get
+        {
+            // A virus scanner that looks at a file is gone in a moment.
+            for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+            {
+                var programs = ProgramsWith(FolderOf(Place.Installed));
+                if (programs.Count == 0 || clock.Elapsed > TimeSpan.FromSeconds(10)) return programs;
+            }
+        }
+    }
+
+    /// Whoever has a file below this folder open and does not come from the installed one. Windows tells nothing about folders that are open.
+    private static List<string> ProgramsWith(string folder)
+    {
+        const int moreData = 234;
+        if (!Directory.Exists(folder)) return [];
+        string[] files = [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)];
+        if (files.Length == 0) return [];
+        Check(Native.RmStartSession(out var session, 0, new char[33]));
+        try
+        {
+            Check(Native.RmRegisterResources(session, (uint)files.Length, files, 0, null, 0, null));
+            var programs = new Native.AffectedProgram[16];
+            var count = (uint)programs.Length;
+            int error;
+            while ((error = Native.RmGetList(session, out var needed, ref count, programs, out _)) == moreData)
+            {
+                programs = new Native.AffectedProgram[needed + 8];
+                count = (uint)programs.Length;
+            }
+            Check(error);
+            var installed = FolderOf(Place.Installed) + Path.DirectorySeparatorChar;
+            return [.. programs.Take((int)count).Where(program => PathOf(program.Process.Id)?.StartsWith(installed, StringComparison.OrdinalIgnoreCase) != true).Select(NameOf).Distinct()];
+        }
+        finally { _ = Native.RmEndSession(session); }
+
+        static void Check(int error)
+        {
+            if (error != 0) throw Native.Failed("the search for programs that use the files", error);
+        }
+    }
+
+    private static unsafe string NameOf(Native.AffectedProgram program) =>
+        $"{Path.GetFileName(PathOf(program.Process.Id)) ?? new string(program.Name)} (process {program.Process.Id})";
+
     // MARK: the app
 
     public void CloseApp()
     {
-        if (File.Exists(App)) AskToClose(App);
-        // In the sessions of others, and whoever did not listen. Their windows and files belong to other users.
-        Process.EnterDebugMode();
-        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(App)))
+        var running = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(App)).Where(process => App.Equals(PathOf((uint)process.Id), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (running.Count == 0) return;
+        using var self = Process.GetCurrentProcess();
+        AskToClose(running.Where(process => process.SessionId == self.SessionId));
+        foreach (var session in running.Select(process => process.SessionId).Where(session => session != self.SessionId && session != 0).Distinct()) Tell((uint)session);
+        // Whoever did not listen. The windows and files of other people belong to other users.
+        Person.ReachOthers();
+        foreach (var process in running)
         {
             using (process)
             {
-                if (!App.Equals(PathOf(process), StringComparison.OrdinalIgnoreCase)) continue;
+                if (process.WaitForExit(TimeSpan.FromSeconds(1))) continue;
                 process.Kill();
                 if (!process.WaitForExit(TimeSpan.FromSeconds(15))) throw new TimeoutException("the app does not end");
             }
         }
     }
 
-    /// As Windows does before an update, so that the app can still clear a copied code from the clipboard.
-    private static void AskToClose(string path)
+    /// As Windows does before an update, so that the app can still clear a copied code from the clipboard. By their numbers: with the name of the
+    /// file, Windows would also close Explorer, a backup or a virus scanner that has it open. Waits for up to 30 seconds.
+    private static void AskToClose(IEnumerable<Process> processes)
     {
-        const uint evenIfItDoesNotAnswer = 1;
-        if (Native.RmStartSession(out var session, 0, new char[33]) != 0) return;
+        var numbers = processes.Select(NumberOf).OfType<Native.UniqueProcess>().ToArray();
+        if (numbers.Length == 0 || Native.RmStartSession(out var session, 0, new char[33]) != 0) return;
         try
         {
-            if (Native.RmRegisterResources(session, 1, [path], 0, 0, 0, 0) == 0) _ = Native.RmShutdown(session, evenIfItDoesNotAnswer, 0);
+            if (Native.RmRegisterResources(session, 0, null, (uint)numbers.Length, numbers, 0, null) == 0) _ = Native.RmShutdown(session, 0, 0);
         }
         finally { _ = Native.RmEndSession(session); }
     }
 
-    private static string? PathOf(Process process)
+    /// Windows cannot ask a program in another session. So the person there gets a message, and half a minute.
+    private static void Tell(uint session)
+    {
+        const uint isInformation = 0x40;
+        const string text = "An administrator installs or removes PassTunnel on this PC. PassTunnel closes now, and a connection ends.";
+        _ = Native.WTSSendMessageW(0, session, Setup.Name, Setup.Name.Length * sizeof(char), text, text.Length * sizeof(char), isInformation, 30, out _, true);
+    }
+
+    private static Native.UniqueProcess? NumberOf(Process process)
     {
         const uint queryLimited = 0x1000;
         var handle = Native.OpenProcess(queryLimited, false, (uint)process.Id);
+        if (handle == 0) return null;
+        try
+        {
+            return Native.GetProcessTimes(handle, out var created, out _, out _, out _)
+                ? new Native.UniqueProcess { Id = (uint)process.Id, StartLow = (uint)created, StartHigh = (uint)(created >> 32) } : null;
+        }
+        finally { Native.CloseHandle(handle); }
+    }
+
+    private static string? PathOf(uint process)
+    {
+        const uint queryLimited = 0x1000;
+        var handle = Native.OpenProcess(queryLimited, false, process);
         if (handle == 0) return null;
         try
         {
@@ -178,8 +275,11 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     // MARK: the service
 
+    private static string ServiceProgram => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Service.exe");
     public ServiceState Service => WindowsService.State;
-    public void CreateService() => WindowsService.Add(Path.Combine(FolderOf(Place.Installed), "PassTunnel.Service.exe"));
+    public bool IsServiceOurs => WindowsService.Starts(ServiceProgram);
+    public void CorrectService() => WindowsService.Correct(ServiceProgram);
+    public void CreateService() => WindowsService.Add(ServiceProgram);
     public void DeleteService() => WindowsService.Remove(Setup.Name);
     public void StartService() => WindowsService.Run();
     public void StopService() => WindowsService.Halt();
@@ -205,15 +305,12 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public Version DriverOf(Place place) => DriverFile.VersionOf(File.ReadAllText(DriverPath(place))) ?? throw new InvalidDataException("the driver has no version");
 
-    public Driver? AddDriver(Place place, bool updates)
+    public void AddDriver(Place place, bool updates)
     {
         const int nothingToDo = 259;
-        var before = Drivers;
         Run(Path.Combine(System32, "pnputil.exe"), ["/add-driver", DriverPath(place), .. updates ? ["/install"] : Array.Empty<string>()], RestartNeeded, nothingToDo);
-        var after = Drivers;
-        if (after.Except(before).FirstOrDefault() is { } added) return added;
         var version = DriverOf(place);
-        return after.Any(driver => driver.Version == version) ? null : throw new InvalidOperationException("Windows did not take the driver");
+        if (!Drivers.Any(driver => driver.Version == version)) throw new InvalidOperationException("Windows did not take the driver");
     }
 
     public void DeleteDriver(Driver driver) => Run(Path.Combine(System32, "pnputil.exe"), ["/delete-driver", driver.Name], RestartNeeded);
@@ -279,6 +376,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public bool HasGroup => LocalGroup.Exists;
     public void CreateGroup() => LocalGroup.Add();
     public void DeleteGroup() => LocalGroup.Remove();
+    public bool HasMembers => LocalGroup.HasKnownMembers;
     public bool IsMember(User user) => LocalGroup.Contains(user.Sid);
     public void AddMember(User user) => LocalGroup.AddMember(user.Sid);
     public void RemoveMember(User user) => LocalGroup.RemoveMember(user.Sid);
@@ -315,6 +413,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             states?.DeleteValue(Setup.Name, throwOnMissingValue: false);
         }
     }
+
+    public bool HasDesktop => Person.HasDesktop;
 
     public void DeleteProfiles()
     {

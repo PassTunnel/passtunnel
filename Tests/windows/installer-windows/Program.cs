@@ -2,23 +2,27 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PassTunnel.App.Start;
 
-// PassTunnel.Installer.Windows install INSTALLER FOLDER
+// PassTunnel.Installer.Windows install INSTALLER FOLDER [OPTION TEXT]     with an option for the installer, whose first page then has to show the text
 // PassTunnel.Installer.Windows uninstall UNINSTALLER FOLDER [--forget]
 // Clicks what a person would click. Puts pictures of the windows into the folder. Fails if a page does not come, or a message appears.
-if (args is not ([("install" or "uninstall"), _, _] or ["uninstall", _, _, "--forget"]))
+// PassTunnel.Installer.Windows shell FILE
+// Is the desktop's process until the file is there, as Explorer is for the person who has signed in.
+if (args is ["shell", var end]) return Shell.Run(end);
+if (args is not ([("install" or "uninstall"), _, _] or ["install", _, _, _, _] or ["uninstall", _, _, "--forget"]))
 {
     Console.Error.WriteLine("Which installer or uninstaller, and which folder do the pictures go to?");
     return 2;
 }
 var (program, folder) = (Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 Directory.CreateDirectory(folder);
-using var process = Process.Start(new ProcessStartInfo(program) { UseShellExecute = false })!;
+using var process = Process.Start(new ProcessStartInfo(program) { UseShellExecute = false, Arguments = args is ["install", _, _, var option, _] ? option : "" })!;
 var last = new Page(0, []);
 try
 {
     if (args[0] == "install")
     {
         var page = WaitFor("Install PassTunnel", 60);
+        if (args.Length == 5 && !page.Has(args[4])) throw new InvalidOperationException($"the first page does not show {args[4]}");
         Save(page, "1-welcome");
         page.Press(Page.Next);
         Thread.Sleep(1500);
@@ -46,8 +50,12 @@ try
         Save(page, "5-removed");
         page.Press(Page.Next);
     }
-    for (var clock = Stopwatch.StartNew(); Page.Find() != null; Thread.Sleep(200))
+    for (var clock = Stopwatch.StartNew(); Page.Find() is { } left; Thread.Sleep(200))
+    {
+        last = left;
+        if (!left.IsInstaller) throw new InvalidOperationException("a message appeared");
         if (clock.Elapsed.TotalSeconds > 60) throw new InvalidOperationException("the window does not close");
+    }
     return 0;
 }
 catch (InvalidOperationException e)
@@ -86,7 +94,7 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
 
     /// Not a message box, which is a dialog of Windows too.
     public bool IsInstaller => GetDlgItem(window, Branding) != 0;
-    public bool Has(string text) => texts.Any(shown => shown.Contains(text));
+    public bool Has(string text) => texts.Any(shown => shown.Contains(text, StringComparison.OrdinalIgnoreCase));
     public bool CanPress(int button) => GetDlgItem(window, button) is var found and not 0 && IsWindowVisible(found) && IsWindowEnabled(found);
 
     /// Does not wait until the program has done what follows.
@@ -178,4 +186,44 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(nint window, uint message, nint first, nint second);
+}
+
+/// What Windows knows as the desktop, `GetShellWindow`, belongs to the process that has set it, whichever that is.
+internal static partial class Shell
+{
+    public static int Run(string end)
+    {
+        var window = CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        // Explorer may still be ending.
+        for (var clock = Stopwatch.StartNew(); !SetShellWindow(window); Thread.Sleep(200))
+        {
+            if (clock.Elapsed.TotalSeconds < 20) continue;
+            Console.WriteLine($"the desktop belongs to another process, error {Marshal.GetLastPInvokeError()}");
+            return 1;
+        }
+        Console.WriteLine("the desktop is mine");
+        while (!File.Exists(end))
+        {
+            while (PeekMessageW(out var message, 0, 0, 0, 1)) DispatchMessageW(in message);
+            Thread.Sleep(100);
+        }
+        return 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Message { public nint Window; public uint Number; public nint First, Second; public uint Time; public int X, Y; public uint Private; }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateWindowExW(uint extended, string kind, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetShellWindow(nint window);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PeekMessageW(out Message message, nint window, uint first, uint last, uint removes);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint DispatchMessageW(in Message message);
 }

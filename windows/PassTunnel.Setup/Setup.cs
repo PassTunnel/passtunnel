@@ -6,7 +6,10 @@ internal enum ExitCode
 
     /// Installed, and the person is a member of the group only from the next sign-in.
     SignInAgain = 10,
-    Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24,
+
+    /// Installed, but nobody is in the group.
+    NobodyMay = 11,
+    Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26,
 
     /// It failed, and everything is as it was.
     Undone = 30,
@@ -26,6 +29,9 @@ internal sealed class Setup(IMachine machine)
 {
     public const string Name = "PassTunnel", Group = "PassTunnel Users";
 
+    /// Said after an installation that nobody can use yet.
+    public const string NobodyMay = $"Nobody can connect yet: the group \"{Group}\" has no member that Windows knows. An administrator has to add each person who is to connect. That person then signs out of Windows and in again.";
+
     /// The service runs OpenVPN without rights, which needs a driver that lets everybody open it. Read in the source of 2.8.8 to 2.8.15.
     private static readonly Version OldestDriver = new(2, 8, 8);
 
@@ -33,12 +39,14 @@ internal sealed class Setup(IMachine machine)
 
     /// The files are in `Place.New` already.
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
-    /// <param name="isNamed">Whether the administrator has asked for this user, who then also gets into the group on an update.</param>
-    /// <returns>Whether that person has to sign in again first.</returns>
+    /// <param name="isNamed">Whether the user was named when the installer was started.</param>
+    /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
+    /// <returns>`Ok`, `SignInAgain` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
-    public bool Install(Version version, User? user, bool isNamed = false)
+    public ExitCode Install(Version version, User? user, bool isNamed = false, bool isConfirmed = false)
     {
         if (machine.Unsupported is { } reason) throw new SetupFailed(ExitCode.Unsupported, reason);
+        NeedFree();
         Recover();
         var before = machine.Record;
         if (before.Version > version)
@@ -49,7 +57,10 @@ internal sealed class Setup(IMachine machine)
         if (machine.Adapters.Any(adapter => adapter.Id != before.Adapter && adapter.Name.Equals(Name, StringComparison.OrdinalIgnoreCase)))
             throw new SetupFailed(ExitCode.OtherAdapter, $"There is a network adapter named {Name} that this installer has not made. Give it another name or remove it, then try again.");
 
-        try { return Change(version, user, isNamed, before, driver); }
+        if (before.Version == null && machine is { Service: not ServiceState.Missing, IsServiceOurs: false })
+            throw new SetupFailed(ExitCode.OtherService, $"There is a Windows service named {Name} that this installer has not made. Remove it, then try again.");
+
+        try { return Change(version, user, isNamed, isConfirmed, before, driver); }
         catch (Exception e)
         {
             machine.Say($"Failed: {e.Message}");
@@ -60,7 +71,8 @@ internal sealed class Setup(IMachine machine)
         }
     }
 
-    private bool Change(Version version, User? user, bool isNamed, Record before, DriverPlan driver)
+    /// Each undoing is noted before its change, because a change that fails can have happened in part.
+    private ExitCode Change(Version version, User? user, bool isNamed, bool isConfirmed, Record before, DriverPlan driver)
     {
         machine.Protect(Place.New);
         machine.Say("Closing PassTunnel");
@@ -69,15 +81,15 @@ internal sealed class Setup(IMachine machine)
         if (service == ServiceState.Running)
         {
             machine.Say("Stopping the service");
-            // First, because it can also have stopped when this fails.
             undo.Push(("start the service", machine.StartService));
             machine.StopService();
         }
 
         machine.Say("Putting the files in place");
         var record = before with { IsUnfinished = true };
-        // `before` can have a driver more by then.
-        undo.Push(("restore the record", () => RestoreRecord(before)));
+        // A newer driver stays, and is ours.
+        Func<IEnumerable<Driver>> kept = () => [];
+        undo.Push(("restore the record", () => RestoreRecord(before with { Drivers = [.. before.Drivers, .. kept()] })));
         machine.Record = record;
         if (machine.Exists(Place.Installed)) Move(Place.Installed, Place.Old);
         Move(Place.New, Place.Installed);
@@ -87,32 +99,35 @@ internal sealed class Setup(IMachine machine)
         if (driver != DriverPlan.Keep)
         {
             machine.Say("Adding the OpenVPN driver");
-            machine.Record = record with { AddsDriver = true };
-            if (machine.AddDriver(Place.Installed, updates: driver == DriverPlan.Update) is { } added)
-            {
-                // The old version works with a newer driver, and Windows would not take it away from the adapter.
-                if (driver == DriverPlan.Add) undo.Push(("remove the driver", () => DeleteDrivers([added])));
-                else before = before with { Drivers = [.. before.Drivers, added] };
-                record = record with { Drivers = [.. record.Drivers, added] };
-            }
-            machine.Record = record;
+            machine.Record = record with { AddsDriver = machine.DriverOf(Place.Installed), DriversBefore = machine.Drivers };
+            var adding = machine.Record;
+            // The old version works with a newer driver, and Windows would not take it away from the adapter.
+            if (driver == DriverPlan.Update) kept = () => Added(adding);
+            else undo.Push(("remove the driver", () => DeleteDrivers([.. Added(adding)])));
+            machine.AddDriver(Place.Installed, updates: driver == DriverPlan.Update);
+            machine.Record = record = record with { Drivers = [.. record.Drivers, .. Added(adding)] };
         }
         if (machine.Adapters.FirstOrDefault(adapter => adapter.Id == record.Adapter) is not { IsThere: true })
         {
             machine.Say("Adding the network adapter");
             // Windows keeps the name of an adapter that is gone, and would not give it to a new one.
             if (record.Adapter is { } gone) machine.DeleteAdapter(gone);
-            var adapter = machine.CreateAdapter();
-            undo.Push(("remove the network adapter", () => machine.DeleteAdapter(adapter)));
-            machine.Record = record = record with { Adapter = adapter };
+            undo.Push(("remove the network adapter", () => { if (OwnAdapter is { } made) machine.DeleteAdapter(made.Id); }));
+            machine.Record = record = record with { Adapter = machine.CreateAdapter() };
         }
-        var isNewMember = JoinGroup(user, isNamed, ref record);
+        var result = JoinGroup(user, isNamed, isConfirmed, ref record);
 
         if (service == ServiceState.Missing)
         {
             machine.Say("Adding the service");
+            undo.Push(("remove the service", () => { if (machine.Service != ServiceState.Missing) machine.DeleteService(); }));
             machine.CreateService();
-            undo.Push(("remove the service", machine.DeleteService));
+        }
+        else if (!machine.IsServiceOurs)
+        {
+            // Not undone: with this the old version works too.
+            machine.Say("The service starts another program or as another account. Correcting it");
+            machine.CorrectService();
         }
         machine.Say("Starting the service");
         undo.Push(("stop the service", machine.StopService));
@@ -123,8 +138,16 @@ internal sealed class Setup(IMachine machine)
         // The next installer deletes it if this one cannot.
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
-        if (isNewMember) machine.Say($"{user!.Name} has to sign out of Windows and in again before the first connection");
-        return isNewMember;
+        if (result == ExitCode.SignInAgain) machine.Say($"{user!.Name} has to sign out of Windows and in again before the first connection");
+        if (result == ExitCode.NobodyMay) machine.Say(NobodyMay);
+        return result;
+    }
+
+    /// Before anything is changed. The app and the service are not meant: they are closed.
+    private void NeedFree()
+    {
+        if (machine.Holders is not { Count: > 0 } holders) return;
+        throw new SetupFailed(ExitCode.InUse, $"Another program has files of PassTunnel open: {string.Join(", ", holders)}. Close it, then try again. Nothing was changed.");
     }
 
     private void RestoreRecord(Record before)
@@ -133,29 +156,42 @@ internal sealed class Setup(IMachine machine)
         else machine.Record = before;
     }
 
-    private bool JoinGroup(User? user, bool isNamed, ref Record record)
+    private ExitCode JoinGroup(User? user, bool isNamed, bool isConfirmed, ref Record record)
     {
-        // On an update the members are there, and whoever updates may have been left out on purpose.
-        var hasMembers = machine.HasGroup && record.Version != null;
+        // Then the members were chosen before, and whoever is missing may have been left out on purpose.
+        var isChosen = machine.HasGroup && record.Version != null;
         if (!machine.HasGroup)
         {
             machine.Say($"Adding the group {Group}");
             // The record first: if the power goes off in between, nobody has to guess whose group it is.
             machine.Record = record = record with { MadeGroup = true };
+            undo.Push(("remove the group", () => { if (machine.HasGroup) machine.DeleteGroup(); }));
             machine.CreateGroup();
-            undo.Push(("remove the group", machine.DeleteGroup));
         }
         if (user == null)
         {
-            if (!hasMembers) machine.Say($"Nobody is signed in, so nobody was added to the group {Group}. Add each person who is to connect");
-            return false;
+            if (!isChosen) machine.Say($"Nobody is signed in, so nobody was added to the group {Group}. Add each person who is to connect");
         }
-        if (hasMembers && !isNamed || machine.IsMember(user)) return false;
-        machine.Say($"Adding {user.Name} to the group {Group}");
-        machine.AddMember(user);
-        undo.Push(("remove the member", () => machine.RemoveMember(user)));
-        return true;
+        else if (!machine.IsMember(user))
+        {
+            if (!isChosen || isNamed && isConfirmed)
+            {
+                machine.Say($"Adding {user.Name} to the group {Group}");
+                undo.Push(("remove the member", () => machine.RemoveMember(user)));
+                machine.AddMember(user);
+                return ExitCode.SignInAgain;
+            }
+            machine.Say($"{user.Name} is not in the group {Group} and was not added, because an administrator may have left this user out on purpose. " +
+                $"To add the user: net localgroup \"{Group}\" \"{user.Name}\" /add");
+        }
+        return machine.HasMembers ? ExitCode.Ok : ExitCode.NobodyMay;
     }
+
+    /// The one with our name. An installation only begins when no adapter of somebody else has it.
+    private Adapter? OwnAdapter => machine.Adapters.FirstOrDefault(adapter => adapter is { IsOpenVpn: true, Name: Name });
+
+    /// What was added since the record was written: not what somebody else has added meanwhile, unless it is the very same.
+    private IEnumerable<Driver> Added(Record adding) => machine.Drivers.Except(adding.DriversBefore).Where(driver => driver.Version == adding.AddsDriver);
 
     private enum DriverPlan { Keep, Add, Update }
 
@@ -175,8 +211,8 @@ internal sealed class Setup(IMachine machine)
     {
         // Left by an installation that could not delete it.
         if (machine.Exists(to)) machine.Delete(to);
+        undo.Push(("move the files back", () => { if (machine.Exists(to) && !machine.Exists(from)) machine.Move(to, from); }));
         machine.Move(from, to);
-        undo.Push(("move the files back", () => machine.Move(to, from)));
     }
 
     /// After a computer that lost power, or an installer that was ended: back to the version before.
@@ -216,15 +252,18 @@ internal sealed class Setup(IMachine machine)
     private Record Complete(Record record)
     {
         if (!record.IsUnfinished) return record;
-        // An installation only begins when no adapter of somebody else has this name.
-        if (machine.Adapters.FirstOrDefault(adapter => adapter is { IsOpenVpn: true, Name: Name }) is { } made) record = record with { Adapter = made.Id };
-        return record.AddsDriver ? record with { Drivers = machine.Drivers, AddsDriver = false } : record;
+        if (OwnAdapter is { } made) record = record with { Adapter = made.Id };
+        return record.AddsDriver == null ? record : record with { Drivers = [.. record.Drivers.Union(Added(record))], AddsDriver = null, DriversBefore = [] };
     }
 
     /// Goes on after a problem, so that as much as possible is removed.
     /// <exception cref="SetupFailed">Something is left. Then the files stay too, and it can be tried again.</exception>
     public void Uninstall(bool forgets)
     {
+        NeedFree();
+        // With the rights of the installer it would be the folder of another person.
+        if (forgets && !machine.HasDesktop)
+            throw new SetupFailed(ExitCode.Failed, "The profiles can only be deleted with the rights of the person they belong to, who is not signed in at this desktop or cannot be reached. Nothing was removed. Uninstall without deleting the profiles.");
         // An app that runs would write them again.
         var isClean = Try("close PassTunnel", machine.CloseApp);
         if (forgets) isClean &= Try("delete the profiles", machine.DeleteProfiles);
@@ -288,6 +327,7 @@ internal sealed class Setup(IMachine machine)
 
     private void DeleteDrivers(IReadOnlyList<Driver> drivers)
     {
+        if (drivers.Count == 0) return;
         foreach (var driver in drivers) machine.DeleteDriver(driver);
         // Harmless if it stays.
         if (machine.Drivers.Count == 0) Try("remove the rest of the driver", machine.DeleteDriverRest);

@@ -9,7 +9,11 @@ internal static class SetupChecks
     [
         ("the first installation makes everything, and the person has to sign in again", First),
         ("an update keeps adapter, group, members and logs", Updated),
-        ("an update adds nobody who was not named", UpdateAddsNobody),
+        ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
+        ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
+        ("a program that has our files open is named before anything changes", Held),
+        ("a service of somebody else is refused, and a changed one is corrected", OthersService),
+        ("the profiles of nobody are deleted without a person at the desktop", ForgetsNobody),
         ("without anybody signed in it says that nobody was added", NobodyThere),
         ("the same version repairs", Repaired),
         ("an older version is refused", OlderRefused),
@@ -20,6 +24,7 @@ internal static class SetupChecks
         ("a power cut at any point is repaired by the next installer", CutAnywhere),
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
+        ("a driver that somebody else adds meanwhile is not ours", OthersDriverMeanwhile),
         ("an old driver of somebody else is refused", OthersOldDriver),
         ("our own older driver is updated, and a failure keeps the new one", OwnOlderDriver),
         ("a driver that Windows has under another number is not ours", ReusedNumber),
@@ -55,7 +60,9 @@ internal static class SetupChecks
         return machine;
     }
 
-    private static bool Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false) => new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed);
+    /// <returns>Whether the person has to sign in again.</returns>
+    private static bool Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
+        new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed, isConfirmed) == ExitCode.SignInAgain;
 
     /// With an older version that is in use.
     private static FakeMachine Installed()
@@ -100,14 +107,65 @@ internal static class SetupChecks
         var machine = Installed();
         That(!Install(machine, V2, Bob), "somebody has to sign in again");
         Same(Alice.Name, machine.Members!.Single(), "members");
-        That(Install(machine, V2, Bob, isNamed: true), "the named one does not have to sign in again");
+        That(!Install(machine, V2, Bob, isNamed: true), "somebody has to sign in again without a window");
+        Same(Alice.Name, machine.Members!.Single(), "members without a window");
+        That(machine.Said.Any(line => line.Contains(@"""PC\bob"" /add")), "it does not say how to add the user");
+        That(Install(machine, V2, Bob, isNamed: true, isConfirmed: true), "the named one does not have to sign in again");
         Same(2, machine.Members!.Count, "members");
+    }
+
+    private static void NobodyInGroup()
+    {
+        foreach (var deleted in new[] { false, true })
+        {
+            var machine = Installed();
+            // An administrator has removed the only member, or the account is gone.
+            if (deleted) machine.Deleted.Add(Alice.Name);
+            else machine.Members!.Clear();
+            Same(ExitCode.NobodyMay, new Setup(Unpacked(machine, V2)).Install(V2, Bob), "result");
+            That(machine.Said.Contains(Setup.NobodyMay) && !machine.Members!.Contains(Bob.Name), "it does not say it, or adds somebody");
+        }
+    }
+
+    private static void Held()
+    {
+        var machine = Installed();
+        var (before, changes) = (machine.All, machine.Changes);
+        machine.Programs.Add("backup.exe (process 7)");
+        foreach (var action in new Action[] { () => Install(machine, V2), () => new Setup(machine).Uninstall(forgets: true) })
+        {
+            try { action(); }
+            catch (SetupFailed e) { That(e.Code == ExitCode.InUse && e.Message.Contains("backup.exe (process 7)"), $"{e.Code} {e.Message}"); }
+            Same((before, changes, true), (Settled(machine), machine.Changes, machine.AppRuns), "computer");
+        }
+    }
+
+    private static void OthersService()
+    {
+        var machine = new FakeMachine { State = ServiceState.Stopped, IsServiceOurs = false };
+        var before = machine.All;
+        Same(ExitCode.OtherService, Code(() => Install(machine, V1)), "exit code");
+        Same((before, 0), (Settled(machine), machine.Changes), "computer");
+        machine = Installed();
+        machine.IsServiceOurs = false;
+        Install(machine, V1);
+        That(machine is { IsServiceOurs: true, State: ServiceState.Running }, "a repair leaves it");
+    }
+
+    private static void ForgetsNobody()
+    {
+        var machine = Installed();
+        var (before, changes) = (machine.All, machine.Changes);
+        machine.HasDesktop = false;
+        Same(ExitCode.Failed, Code(() => new Setup(machine).Uninstall(forgets: true)), "exit code");
+        Same((before, changes), (machine.All, machine.Changes), "computer");
+        new Setup(machine).Uninstall(forgets: false);
     }
 
     private static void NobodyThere()
     {
         var machine = Unpacked(new(), V1);
-        That(!new Setup(machine).Install(V1, null), "nobody has to sign in again");
+        Same(ExitCode.NobodyMay, new Setup(machine).Install(V1, null), "result");
         That(machine.Members!.Count == 0 && machine.Said.Any(line => line.Contains("nobody was added")), "it does not say it");
     }
 
@@ -160,17 +218,19 @@ internal static class SetupChecks
             // The last change is that the old files are deleted, and may fail.
             var last = name is "installed" or "stopped" ? good.Changes - 1 : good.Changes;
             That(last - first > 5, "hardly anything happened");
-            for (var at = first + 1; at <= last; at++)
+            for (var step = 0; step < 2 * (last - first); step++)
             {
+                var (at, isAfter) = (first + 1 + step / 2, step % 2 == 1);
                 var machine = make();
                 var before = machine.All;
-                machine.FailsAt = at;
-                Same(ExitCode.Undone, Code(() => Install(machine, V2)), $"{name}, exit code at change {at - first}");
-                Same(before, Settled(machine), $"{name}, computer after a failure at change {at - first}");
+                (machine.FailsAt, machine.FailsAfter) = (at, isAfter);
+                var where = $"{name}, {(isAfter ? "after" : "before")} change {at - first}";
+                Same(ExitCode.Undone, Code(() => Install(machine, V2)), $"{where}, exit code");
+                Same(before, Settled(machine), $"{where}, computer");
                 // And then it works.
                 machine.FailsAt = 0;
                 Install(machine, V2);
-                That(machine.State == ServiceState.Running && machine.Kept.Version == V2, $"{name}: no installation after a failure at change {at - first}");
+                That(machine.State == ServiceState.Running && machine.Kept.Version == V2, $"{where}: no installation afterwards");
             }
         }
     }
@@ -255,6 +315,32 @@ internal static class SetupChecks
         That(machine.Kept.Drivers.Count == 0, "it is in the record as ours");
         new Setup(machine).Uninstall(forgets: false);
         That(machine.DriverList.Single() == driver && machine.HasDriverRest, "it is gone");
+    }
+
+    private static void OthersDriverMeanwhile()
+    {
+        foreach (var version in new[] { new Version(2, 8, 10, 0), new Version(3, 0, 1, 0) })
+        {
+            var other = new Driver("oem99.inf", version);
+            // At the end, at a failure and at a power cut.
+            foreach (var isCut in new[] { false, true })
+            {
+                var good = new FakeMachine { AddedByOthers = other };
+                Install(good, V1);
+                That(good.Kept.Drivers.Single().Version == FakeMachine.Shipped, "the driver of somebody else is in the record as ours");
+                for (var at = 1; at <= good.Changes; at++)
+                {
+                    var machine = new FakeMachine { AddedByOthers = other, FailsAt = isCut ? 0 : at, FailsAfter = true, CutAt = isCut ? at : 0, CutsAfter = true };
+                    try { Install(machine, V1); }
+                    catch (Exception e) when (e is PowerCut or SetupFailed) { }
+                    machine.PowerOn();
+                    if (machine.State == ServiceState.Running) machine.State = ServiceState.Stopped;
+                    var wasThere = machine.DriverList.Contains(other);
+                    new Setup(machine).Uninstall(forgets: false);
+                    That(machine.DriverList.SequenceEqual(wasThere ? [other] : []), $"drivers after change {at}: {string.Join(' ', machine.DriverList)}");
+                }
+            }
+        }
     }
 
     private static void OthersOldDriver()

@@ -9,7 +9,9 @@ internal static class FileChecks
     [
         ("a driver file is recognized by its hardware", DriverFiles),
         ("the list of files finds what is missing, different or too many", Lists),
-        ("a version has three numbers and nothing else", Versions)
+        ("a version has three numbers and nothing else", Versions),
+        ("a user's name with quotes, line ends or what is not seen is refused", UserNames),
+        ("a line of the log stays one line", OneLine)
     ];
 
     private static void Same<T>(T expected, T actual, string what)
@@ -86,6 +88,15 @@ internal static class FileChecks
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
+
+    private static void UserNames()
+    {
+        foreach (var name in new[] { "alice", @"ACME\alice", "alice@acme.example", "Alice O'Example", "ayşe", "山田" }) Same(true, UserName.IsPlain(name), $"\"{name}\"");
+        foreach (var name in new[] { "", " ", "alice ", "a\"b", "alice\r\n@start calc", "a\tb", "a\0b", "a\u0085b", "a\u2028b", "alice\u202Eecila", "a\u200Bb", @"alice\", new string('a', 600) })
+            Same(false, UserName.IsPlain(name), $"\"{name}\"");
+    }
+
+    private static void OneLine() => Same("a  b c ", Output.Line("a\t\u0001b\r\nc\0"), "line");
 
     private static void Versions()
     {
