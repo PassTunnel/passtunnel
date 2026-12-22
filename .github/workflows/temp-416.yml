@@ -1,0 +1,55 @@
+name: Temporary, reconnect
+on:
+  push:
+    branches: [fix/416-reconnect]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: temp-416
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq openvpn
+      - run: bash Tests/windows/temp-416/linux.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: linux-results/
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [older, current]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-installer*
+          merge-multiple: true
+          run-id: 51123491609
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/installers
+      - env:
+          PROOF_DRIVER: ${{ matrix.driver }}
+        timeout-minutes: 55
+        run: ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" -OldVersion 0.9.0 -NewVersion 0.9.2 -BrokenVersion 0.9.3 -Part temp-416
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ matrix.driver }}
+          path: ${{ runner.temp }}/passtunnel-installer-proof/results/

@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory)] [string]$NewVersion,
     [Parameter(Mandatory)] [string]$BrokenVersion,
     # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own.
-    [ValidateSet('main', 'older-driver')] [string]$Part = 'main'
+    [ValidateSet('main', 'older-driver', 'temp-416')] [string]$Part = 'main'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -534,6 +534,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     $clean = @(Get-MachineState)
     $clean | Set-Content -LiteralPath (Join-Path $results 'before.txt')
 
+    if ($Part -eq 'temp-416') { . "$PSScriptRoot/temp-416/part.ps1"; return }
     if ($Part -eq 'older-driver') {
         . "$PSScriptRoot/installer-proof-older-driver.ps1"
         return
