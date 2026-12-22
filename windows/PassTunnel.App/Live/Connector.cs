@@ -166,7 +166,7 @@ public sealed class Connector(
         FailureKind.SignInExpired => (Texts.ActivityExpired, Tone.Waiting),
         FailureKind.Unreachable => (Texts.ActivityNoAnswer, Tone.Bad),
         FailureKind.ServiceNotRunning => (Texts.ActivityNoService, Tone.Bad),
-        FailureKind.NoAccess => (Texts.ActivityAccess, Tone.Bad),
+        FailureKind.NoAccess or FailureKind.NeedsSignIn => (Texts.ActivityAccess, Tone.Bad),
         FailureKind.InUse => (Texts.ActivityInUse, Tone.Waiting),
         FailureKind.ProfileRefused => (Texts.ActivityRefused, Tone.Bad),
         FailureKind.Unreadable => (Texts.ActivityUnreadable, Tone.Bad),

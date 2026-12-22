@@ -4,7 +4,8 @@ using PassTunnel.App.State;
 namespace PassTunnel.App.Live;
 
 /// The settings on disk. "Start with Windows" is not here: Windows itself knows it.
-public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop = true, int ClearCodeSeconds = 60, AppTheme Theme = AppTheme.System)
+public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop = true, int ClearCodeSeconds = 60, AppTheme Theme = AppTheme.System,
+    bool CheckForUpdates = true)
 {
     public static readonly IReadOnlyList<int> ClearCodeChoices = [30, 60, 120];
 

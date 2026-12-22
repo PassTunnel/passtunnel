@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <!-- Each SDK would take the version it knows, which the lock files could not follow. The installer's build gives one with RuntimeFrameworkVersion. -->
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="9.0.4" Condition="'$(PassTunnelFramework)' == 'net9.0-windows'" />
+  </ItemGroup>
+</Project>

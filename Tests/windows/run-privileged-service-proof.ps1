@@ -540,6 +540,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish of $($target.Project) failed with $LASTEXITCODE." }
     }
     Copy-Item -LiteralPath $Core -Destination $installedCore
+    # The service only starts the OpenVPN in its own folder.
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $installDir 'openvpn')
+    Copy-Item -Path "$openvpnBin\*" -Destination (Join-Path $installDir 'openvpn') -Recurse
     Copy-Item -LiteralPath $AppCore -Destination (Join-Path $appDir 'PassTunnelAppCore.dll')
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544' /T
     Step 'hostile inputs, without the service' {
@@ -782,6 +785,21 @@ try {
         }
         "driver open and traffic as that account"
         Assert-Traffic $alice
+    }
+    Step 'openvpn.exe takes no OpenSSL configuration from another OpenVPN' {
+        $planted = Join-Path (Split-Path $openvpnBin) 'ssl\openssl.cnf'
+        if (Test-Path -LiteralPath $planted) { throw "$planted is there already." }
+        try {
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $planted)
+            Set-Content -LiteralPath $planted -Encoding ascii -Value 'openssl_conf = a', '[a]', 'ssl_conf = b', '[b]', 'system_default = c', '[c]', 'Ciphersuites = TLS_CHACHA20_POLY1305_SHA256'
+            # First that the file has an effect where it is read.
+            $theirs = Invoke-Limited "$openvpnBin\openvpn.exe" @('--show-tls')
+            if ($theirs -notmatch 'TLS_CHACHA20_POLY1305_SHA256' -or $theirs -match 'TLS_AES_256_GCM_SHA384') { throw 'The other OpenVPN does not read the file, so this shows nothing.' }
+            $null = Connect-Alice
+            $line = (Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'Control Channel: TLS' | Select-Object -Last 1).Line
+            if ($line -notmatch 'TLS_AES_256_GCM_SHA384') { throw "It uses the other one's configuration: $line" }
+            'theirs has only the cipher of the planted file, ours its usual one'
+        } finally { Remove-Item -LiteralPath $planted -Force -ErrorAction Ignore }
     }
 
     # Signing in. The server takes each code once.
@@ -1295,7 +1313,8 @@ try {
                 $stage = 'the sign-in from Linux'
                 # The password goes in by standard input, not on a command line or into a file.
                 $secret = [Net.NetworkCredential]::new('', $alice.Password).Password
-                $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$secret", '/cert:ignore', '/size:1024x768'
+                # Without Kerberos, and u2u is a part of it: there is no server for it, and to look for one takes the client half a minute.
+                $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$secret", '/cert:ignore', '/size:1024x768', '/auth-pkg-list:!kerberos,!u2u'
                 $view = "tr -d '\r' | timeout -k 5 110 xvfb-run -a xfreerdp3 /args-from:stdin > $viewerLog 2>&1"
                 $viewer = Start-As $null "$system32\wsl.exe" @('-d', $distro, '-u', 'root', '--exec', '/bin/bash', '-c', $view) ($lines -join "`n")
                 $remoteDesktop.Viewer = $viewer

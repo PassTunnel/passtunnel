@@ -167,6 +167,13 @@ internal static class PolicyChecks
         Check("no argument can end its quotes", !arguments.Any(argument => argument.Contains('"') || argument.EndsWith('\\')));
         Check("without a sign-in, OpenVPN is not told to ask",
             !OpenVpnArguments.For(config, "PassTunnel", 5000, signsIn: false).Contains("--auth-user-pass"));
+
+        var variables = ChildProcess.Variables(@"C:\Program Files\PassTunnel\openvpn\openvpn.exe", @"C:\Windows").Select(variable => variable.Split('=', 2)).ToArray();
+        foreach (var (name, place) in new[] { ("OPENSSL_CONF", "openssl.cnf"), ("OPENSSL_ENGINES", "engines"), ("OPENSSL_MODULES", "modules") })
+            Check($"{name} is in our own folder", variables.Single(variable => variable[0] == name)[1] == $@"C:\Program Files\PassTunnel\openvpn\ssl\{place}");
+        // Windows wants them sorted. An empty one would count as missing.
+        Check("the environment is sorted and has nothing empty", variables.All(variable => variable[1].Length > 0)
+            && variables.Select(variable => variable[0]).SequenceEqual(variables.Select(variable => variable[0]).Order(StringComparer.OrdinalIgnoreCase)));
     }
 
     private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);

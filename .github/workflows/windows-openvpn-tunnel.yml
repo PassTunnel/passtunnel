@@ -18,6 +18,11 @@ on:
       - .github/workflows/windows-openvpn-tunnel.yml
       - Tests/windows/**
       - windows/**
+      # They have a workflow of their own.
+      - '!Tests/windows/installer-windows/**'
+      - '!Tests/windows/run-installer-proof.ps1'
+      - '!Tests/windows/setup/**'
+      - '!windows/PassTunnel.Setup/**'
       # What the two libraries are built from.
       - Package.swift
       - Sources/PassTunnelAppInterface/**

@@ -33,6 +33,9 @@ public interface IAppActions
 
     /// Asks the service again, and leaves the page `SetupState` when it answers.
     void CheckService();
+
+    /// Asks GitHub now. The settings show the answer.
+    void CheckForUpdates();
     void OpenDateAndTime();
     void OpenPage(AppPage page);
     void ShowWindow();
@@ -43,4 +46,4 @@ public interface IAppActions
 }
 
 /// What the links in the settings open.
-public enum AppPage { Licenses, Privacy, SourceCode }
+public enum AppPage { Licenses, Privacy, SourceCode, NewVersion }

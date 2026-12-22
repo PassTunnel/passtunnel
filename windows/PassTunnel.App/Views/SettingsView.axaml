@@ -72,6 +72,29 @@
           </StackPanel>
         </Grid>
       </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.CheckForUpdates}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.CheckForUpdatesWhy}" />
+          </StackPanel>
+          <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                     Text="{Binding CheckForUpdates, Converter={x:Static v:SettingsView.OnOff}}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding CheckForUpdates}" AutomationProperties.Name="{x:Static t:Texts.CheckForUpdates}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{Binding UpdateText}" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock Classes="note" Text="{Binding LastUpdateCheckText}" />
+            <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.OpenDownload}" Command="{Binding OpenDownload}" HorizontalAlignment="Left"
+                    IsVisible="{Binding HasNewVersion}" />
+          </StackPanel>
+          <Button Grid.Column="1" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.CheckNow}" Command="{Binding CheckNow}"
+                  IsEnabled="{Binding CanCheckForUpdates}" />
+        </Grid>
+      </Border>
       <WrapPanel ItemSpacing="20" LineSpacing="4" Margin="0,12,0,0">
         <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.Licenses}" Command="{Binding OpenLicenses}" />
         <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.Privacy}" Command="{Binding OpenPrivacy}" />

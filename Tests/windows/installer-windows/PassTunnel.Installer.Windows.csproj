@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Clicks through the windows of the installer and the uninstaller, and takes a picture of each. Called by run-installer-proof.ps1. Not shipped. -->
+  <Import Project="../../../windows/Directory.Build.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- System.Drawing -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Compile Include="../app-start/Screen.cs" Link="Screen.cs" />
+  </ItemGroup>
+</Project>

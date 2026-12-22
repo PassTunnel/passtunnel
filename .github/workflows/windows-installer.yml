@@ -1,0 +1,144 @@
+# The installer for Windows (docs/WINDOWS_INSTALLER.md), on Windows Server 2025. This is not a required check.
+#
+# 1. Builds three installers: an older version, the one to try, and one whose service cannot start.
+# 2. On another runner, as a computer without PassTunnel: installs, connects, updates, fails to update and uninstalls, compares the computer
+#    before and after, and takes pictures of the installer's windows.
+#
+# The artifact "windows-installer" is what a release would have, with a version number that is only for trying.
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      # Everything that is in the installer or proves it.
+      - .github/workflows/windows-installer.yml
+      - LICENSE
+      - nuget.config
+      - Package.resolved
+      - Package.swift
+      - packaging/linux/licenses/**
+      - packaging/windows/**
+      - scripts/build-windows-installer.ps1
+      - scripts/install-swift-windows.ps1
+      - scripts/invoke-swift-windows.ps1
+      - Sources/**
+      - Tests/windows/**
+      - windows/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  OLD_VERSION: 0.9.0
+  NEW_VERSION: 0.9.1
+  BROKEN_VERSION: 0.9.2
+
+jobs:
+  build:
+    name: Build the installer
+    runs-on: windows-2025
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # First, because it takes a minute and the rest an hour.
+      - name: Check the logic of the installer
+        timeout-minutes: 10
+        run: dotnet run --project Tests/windows/setup --configuration Release
+
+      - name: Check the hashes of all packages
+        timeout-minutes: 10
+        run: ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -PackagesOnly -Work "$env:RUNNER_TEMP/installer-work"
+
+      - name: Install Swift 6.4.1
+        timeout-minutes: 15
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build the shared code for the service and the app
+        timeout-minutes: 50
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP 'swift-core'
+          foreach ($library in @{ Name = 'PassTunnelServiceCore'; Variable = 'SERVICE_CORE' }, @{ Name = 'PassTunnelAppCore'; Variable = 'APP_CORE' }) {
+            ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $library.Name --static-swift-stdlib
+            if ($LASTEXITCODE -ne 0) { throw "swift build of $($library.Name) failed with $LASTEXITCODE" }
+            $dll = Get-ChildItem -LiteralPath $scratch -Filter "$($library.Name).dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if (!$dll) { throw "swift build made no $($library.Name).dll" }
+            "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          }
+
+      - name: Build the installer
+        timeout-minutes: 20
+        run: |
+          ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE `
+            -Output "$env:RUNNER_TEMP/installer" -Work "$env:RUNNER_TEMP/installer-work"
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/installer/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build an older one, and one whose service cannot start
+        timeout-minutes: 20
+        run: |
+          $broken = Join-Path $env:RUNNER_TEMP 'broken/PassTunnelServiceCore.dll'
+          $null = New-Item -ItemType Directory -Force -Path (Split-Path $broken)
+          [IO.File]::WriteAllBytes($broken, [byte[]]::new(4096))
+          foreach ($test in @{ Version = $env:OLD_VERSION; Core = $env:SERVICE_CORE }, @{ Version = $env:BROKEN_VERSION; Core = $broken }) {
+            ./scripts/build-windows-installer.ps1 -Version $test.Version -ServiceCore $test.Core -AppCore $env:APP_CORE `
+              -Output "$env:RUNNER_TEMP/installer-tests" -Work "$env:RUNNER_TEMP/installer-work" -NoSource
+          }
+
+      - name: Upload the installers for the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-tests
+          path: ${{ runner.temp }}/installer-tests/
+          if-no-files-found: error
+          retention-days: 3
+
+  proof:
+    name: Install, update and uninstall
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-installer*
+          merge-multiple: true
+          path: ${{ runner.temp }}/installers
+
+      - name: Install, connect, update and uninstall
+        timeout-minutes: 65
+        run: |
+          ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" `
+            -OldVersion $env:OLD_VERSION -NewVersion $env:NEW_VERSION -BrokenVersion $env:BROKEN_VERSION
+
+      - name: Upload the evidence and the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-proof
+          path: ${{ runner.temp }}/passtunnel-installer-proof/results/
+          if-no-files-found: warn
+          retention-days: 14

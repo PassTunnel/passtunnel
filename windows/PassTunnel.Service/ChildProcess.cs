@@ -76,10 +76,12 @@ internal sealed class ChildProcess : IDisposable
             startup.Size = Marshal.SizeOf(startup);
             // No argument contains a quote or ends with a backslash.
             var commandLine = string.Join(' ', arguments.Prepend(program).Select(argument => $"\"{argument}\"")) + '\0';
+            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var environment = string.Concat(Variables(program, windows).Select(variable => variable + '\0')) + '\0';
             using var token = LowRights.CreateToken();
             Win32.Check(Native.CreateProcessAsUserW(
                 token, program, commandLine.ToCharArray(), IntPtr.Zero, IntPtr.Zero, true,
-                detachedProcess | unicodeEnvironment | extendedStartupInfo, Environment(), System.Environment.SystemDirectory,
+                detachedProcess | unicodeEnvironment | extendedStartupInfo, environment.ToCharArray(), Environment.SystemDirectory,
                 ref startup, out var process));
             Native.CloseHandle(process.Thread);
             Id = process.ProcessId;
@@ -115,12 +117,19 @@ internal sealed class ChildProcess : IDisposable
 
     /// Nothing of the service's own environment, sorted as Windows wants it. OpenVPN does not start without a folder for
     /// temporary files that it can write to, though it writes none here.
-    private static char[] Environment()
+    ///
+    /// Without the three for OpenSSL, openvpn.exe takes them from `HKLM\SOFTWARE\OpenVPN`, the folder of somebody else's OpenVPN, where a
+    /// configuration could load a library. In our own folder there is nothing at these places, which is no error. An empty value would not do: the
+    /// C library may drop it, and OpenSSL then uses the folder it was built for.
+    internal static string[] Variables(string program, string windows)
     {
-        var windows = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows);
+        var openssl = $@"{program[..program.LastIndexOf('\\')]}\ssl";
         var temporary = $@"{windows}\ServiceProfiles\LocalService\AppData\Local\Temp";
-        return $"PATH={System.Environment.SystemDirectory}\0SystemDrive={Path.GetPathRoot(windows)!.TrimEnd('\\')}\0SystemRoot={windows}\0TEMP={temporary}\0TMP={temporary}\0windir={windows}\0\0"
-            .ToCharArray();
+        return
+        [
+            $@"OPENSSL_CONF={openssl}\openssl.cnf", $@"OPENSSL_ENGINES={openssl}\engines", $@"OPENSSL_MODULES={openssl}\modules",
+            $@"PATH={windows}\System32", $"SystemDrive={windows[..2]}", $"SystemRoot={windows}", $"TEMP={temporary}", $"TMP={temporary}", $"windir={windows}"
+        ];
     }
 }
 

@@ -151,6 +151,10 @@
   <data name="NoAccessRow" xml:space="preserve"><value>Not allowed on this PC</value></data>
   <data name="NoAccessLong" xml:space="preserve"><value>You can’t use the PassTunnel service yet</value></data>
   <data name="NoAccessMessage" xml:space="preserve"><value>Windows lets only members of the group “PassTunnel Users” connect, and this user is not one of them.</value></data>
+  <data name="NeedsSignInRow" xml:space="preserve"><value>Sign out of Windows once</value></data>
+  <data name="NeedsSignInLong" xml:space="preserve"><value>Sign out of Windows once</value></data>
+  <data name="NeedsSignInMessage" xml:space="preserve"><value>This user may connect, but Windows notices that only at the next sign-in.</value></data>
+  <data name="NeedsSignInWhy" xml:space="preserve"><value>Locking the screen is not enough. This is needed only once.</value></data>
   <data name="NoAccessAsk" xml:space="preserve"><value>Ask an administrator of this PC</value></data>
   <data name="NoAccessAskWhy" xml:space="preserve"><value>They add you to the group once. Then sign out of Windows and in again.</value></data>
   <data name="DroppedRow" xml:space="preserve"><value>Connection dropped</value></data>
@@ -337,6 +341,18 @@
   <data name="ServiceRunning" xml:space="preserve"><value>Running</value></data>
   <data name="ServiceStopped" xml:space="preserve"><value>Not running</value></data>
   <data name="ServiceMissing" xml:space="preserve"><value>Not installed</value></data>
+  <data name="ServiceNeedsSignIn" xml:space="preserve"><value>Sign out once</value></data>
+  <data name="Updates" xml:space="preserve"><value>Updates</value></data>
+  <data name="CheckForUpdates" xml:space="preserve"><value>Check for updates automatically</value></data>
+  <data name="CheckForUpdatesWhy" xml:space="preserve"><value>PassTunnel looks for new versions on GitHub once a day. It never installs one by itself.</value></data>
+  <data name="CheckNow" xml:space="preserve"><value>Check now</value></data>
+  <data name="LastChecked" xml:space="preserve"><value>Last checked: {0}</value><comment>{0}: a date and a time, or “Never”</comment></data>
+  <data name="Never" xml:space="preserve"><value>Never</value></data>
+  <data name="UpdateChecking" xml:space="preserve"><value>Checking for updates…</value></data>
+  <data name="UpdateNone" xml:space="preserve"><value>PassTunnel is up to date</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>GitHub didn’t answer</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>Version {0} is available</value></data>
+  <data name="OpenDownload" xml:space="preserve"><value>Open download page</value></data>
   <data name="ServiceNoAccess" xml:space="preserve"><value>No access</value></data>
   <data name="Licenses" xml:space="preserve"><value>Licenses</value></data>
   <data name="Privacy" xml:space="preserve"><value>Privacy policy</value></data>

@@ -2,7 +2,8 @@
 
 The app for Windows runs without administrator rights. A small service connects and disconnects OpenVPN for it, and must not
 give a hostile standard user a way to SYSTEM or to another VPN on the machine (issue #392). The app is described in
-[WINDOWS_APP.md](WINDOWS_APP.md). There is no installer yet, and nothing here is shipped.
+[WINDOWS_APP.md](WINDOWS_APP.md). It is installed as [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md) says. Nothing
+here is shipped yet.
 
 | Folder | |
 |---|---|
@@ -29,7 +30,8 @@ the step for the sign-out hung, so the three steps after it did not run again. *
 ## Design
 
 - **Service.** LocalSystem, one tunnel at a time, OpenVPN profiles only. It starts
-  `%ProgramFiles%\OpenVPN\bin\openvpn.exe` in a job that ends the process when the service ends, however that happens.
+  `openvpn\openvpn.exe` in its own folder, which the [installer](WINDOWS_INSTALLER.md) puts there, in a job that ends the
+  process when the service ends, however that happens.
   Processes are never found or stopped by their id.
 - **Who may use it.** Members of the local group `PassTunnel Users`, enforced by the pipe's access list, as the Linux
   daemon does with its group. A session belongs to the user who started it; another member can neither see nor stop it.
@@ -296,6 +298,24 @@ On the runner it did work: `openvpn.exe` had the user S-1-5-19, medium integrity
 driver and carried traffic. It could even set the adapter's MTU. The service sets the MTU as well, because OpenVPN goes on if
 Windows does not let it. If Windows refuses anything else of this, the connect fails. The service never falls back to SYSTEM.
 
+### Nothing from another OpenVPN
+
+`openvpn.exe` gets an environment made for it (`ChildProcess.Variables`), and nothing of the service's own. Three variables are there because of another
+OpenVPN on the computer. If one is missing, `openvpn.exe` 2.7.10 fills it at its start with a place below the folder in the default value of
+`HKLM\SOFTWARE\OpenVPN`, or below `C:\Windows\System32` without that key. Whoever can write to that folder could then have a library loaded.
+
+| Variable | Our value, below the folder of `openvpn.exe` | What is there |
+|---|---|---|
+| `OPENSSL_CONF` | `ssl\openssl.cnf` | nothing: OpenSSL goes on without a configuration |
+| `OPENSSL_ENGINES` | `ssl\engines` | nothing: only the options `engine` and `show-engines` would look, and no profile may have them |
+| `OPENSSL_MODULES` | `ssl\modules` | nothing: the providers OpenVPN needs are in `libcrypto` |
+
+OpenVPN leaves a value alone that is set. Only administrators can put a file at these places. An empty value is no way to say "none": the C library can lose it,
+and OpenSSL then looks in the folder it was built for.
+
+`openvpn.exe` reads one more value of that key, `plugin_dir`, and only for the option `plugin`, which no profile may have. `exe_path`, `config_dir`, `config_ext`,
+`bin_dir`, `log_dir`, `log_append`, `priority`, `ovpn_admin_group` and `ovpn_service_user` belong to OpenVPN's own service, which PassTunnel neither installs nor starts.
+
 ## The seconds after a reconnect
 
 When OpenVPN sets the address itself, Windows keeps it Tentative for about 2 to 3.5 seconds on a reconnect, and traffic
@@ -376,8 +396,7 @@ service's and OpenVPN's logs.
 - Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
   address is only added after the service's own OpenVPN has opened the adapter. In the prototype's run the driver refused a
   second open in both orders, so the race ends in a failed connect.
-- An installer, updates, code signing, ARM64, sleep and network changes, and a second OpenVPN connected through another
-  adapter at the same time are not tested.
+- ARM64, sleep and network changes, and a second OpenVPN connected through another adapter at the same time are not tested.
 
 ## The server's link in the proof
 

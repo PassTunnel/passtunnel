@@ -6,6 +6,8 @@ linked into the app and shipped as `Contents/Frameworks/Sparkle.framework`. The 
 the Swift runtime, Foundation and swift-crypto instead; their notices are in
 [`packaging/linux/THIRD_PARTY_NOTICES.md`](packaging/linux/THIRD_PARTY_NOTICES.md), which the Linux
 release tarball carries with the license texts.
+The Windows installer has other parts too, OpenVPN among them; see
+[`packaging/windows/THIRD_PARTY_NOTICES.md`](packaging/windows/THIRD_PARTY_NOTICES.md).
 
 The PassTunnel **app bundle** also ships the VPN tools it drives and the libraries they need. They
 are **separate, independent programs** that PassTunnel starts as child processes. They are not

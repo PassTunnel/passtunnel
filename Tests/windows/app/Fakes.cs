@@ -269,3 +269,19 @@ internal sealed class FakeDesktop : IDesktop
         set { if (RefusesStart) throw new UnauthorizedAccessException(); startsWithWindows = value; }
     }
 }
+
+internal sealed class FakeReleases : IReleases
+{
+    /// Null: no answer.
+    public string? Answer { get; set; }
+    public int Asked { get; private set; }
+
+    /// Set while the answer takes its time.
+    public TaskCompletionSource<byte[]?>? Waits { get; set; }
+
+    public Task<byte[]?> Latest()
+    {
+        Asked++;
+        return Waits?.Task ?? Task.FromResult(Answer is { } text ? Encoding.UTF8.GetBytes(text) : null);
+    }
+}

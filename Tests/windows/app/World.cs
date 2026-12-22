@@ -44,6 +44,7 @@ internal sealed class World
     public FakeFiles Files { get; set; } = new();
     public FakeProtector Protector { get; set; } = new();
     public FakeClipboard Clipboard { get; } = new();
+    public FakeReleases Releases { get; } = new();
     public FakeDesktop Desktop { get; private set; } = new();
     public AppState App { get; private set; } = null!;
     public LiveActions Actions => (LiveActions)App.Actions;
@@ -63,7 +64,7 @@ internal sealed class World
         Loop = new();
         SynchronizationContext.SetSynchronizationContext(Loop);
         Desktop = new();
-        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time));
+        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Releases));
         Loop.Settle();
     }
 

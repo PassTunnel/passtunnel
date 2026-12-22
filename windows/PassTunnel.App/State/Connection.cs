@@ -35,6 +35,8 @@ public enum FailureKind
     ServiceNotRunning,
     /// Windows does not let this user talk to the service.
     NoAccess,
+    /// The same, but it will after the next sign-in.
+    NeedsSignIn,
     /// `disconnected`: it was connected, and nobody asked for the end.
     Dropped,
     /// Windows cannot decrypt what was saved.

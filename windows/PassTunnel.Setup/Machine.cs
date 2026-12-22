@@ -1,0 +1,131 @@
+namespace PassTunnel.Setup;
+
+/// The three places of a version, side by side below Program Files, so that one takes the place of another by a new name.
+internal enum Place
+{
+    /// Where the installed version is. The service and the entries of the users name this one.
+    Installed,
+
+    /// Where the installer has unpacked the new version.
+    New,
+
+    /// The version before, until the new one runs.
+    Old
+}
+
+internal enum ServiceState { Missing, Stopped, Running }
+
+/// A driver package as Windows keeps it.
+/// <param name="Name">Windows' own name for it: `oem12.inf`.</param>
+internal sealed record Driver(string Name, Version Version);
+
+/// <param name="IsThere">False when only the name is left in the registry.</param>
+/// <param name="IsOpenVpn">Whether it belongs to the driver ovpn-dco.</param>
+internal sealed record Adapter(Guid Id, string Name, bool IsThere, bool IsOpenVpn);
+
+internal sealed record User(string Name, string Sid);
+
+/// What the installer has made on this computer and has to take away again. In the registry, where only administrators can change it.
+internal sealed record Record
+{
+    /// Null: nothing is installed, or the first installation was cut off.
+    public Version? Version { get; init; }
+
+    /// From before the folders change until the new version runs. If it is found at the start, somebody pulled the plug.
+    public bool IsUnfinished { get; init; }
+    public Guid? Adapter { get; init; }
+    public IReadOnlyList<Driver> Drivers { get; init; } = [];
+
+    /// The version of the one that is being added, and what was there before. Whatever else is there then is not ours.
+    public Version? AddsDriver { get; init; }
+    public IReadOnlyList<Driver> DriversBefore { get; init; } = [];
+    public bool MadeGroup { get; init; }
+}
+
+/// Everything the setup sees and changes, so that the checks can give it a computer that is not real. What fails throws.
+internal interface IMachine
+{
+    /// One line for the person who installs, and for the log.
+    void Say(string text);
+
+    /// Why this Windows cannot run PassTunnel, or null.
+    string? Unsupported { get; }
+
+    /// Empty when there is none.
+    Record Record { get; set; }
+    void DeleteRecord();
+
+    bool Exists(Place place);
+    void Move(Place from, Place to);
+    void Delete(Place place);
+
+    /// The service's folder with its logs, and with the journal of the changes it still has to undo. Nothing happens if there is none.
+    void MoveState(Place from, Place to);
+
+    /// Why the files are not those of the build, or null.
+    string? Damage(Place place);
+
+    /// From now on only administrators can change it.
+    void Protect(Place place);
+
+    /// The programs that have installed files open and are not ours, by name. Waits a moment for them to finish.
+    IReadOnlyList<string> Holders { get; }
+
+    /// For every user, who is asked or told first. Afterwards the app does not run. No other program is ended.
+    void CloseApp();
+
+    ServiceState Service { get; }
+
+    /// Whether the service with our name starts our program with the account it needs.
+    bool IsServiceOurs { get; }
+    void CorrectService();
+    void CreateService();
+    void DeleteService();
+
+    /// Returns when it has kept running for a moment.
+    void StartService();
+
+    /// Returns when its process is gone.
+    void StopService();
+
+    IReadOnlyList<Driver> Drivers { get; }
+
+    /// The one that comes with a version, for this Windows.
+    Version DriverOf(Place place);
+
+    /// Adds it for new adapters, and with `updates` also for those that are there.
+    void AddDriver(Place place, bool updates);
+    void DeleteDriver(Driver driver);
+
+    /// What Windows leaves of ovpn-dco when no package is left: the file and the entry of the kernel service.
+    void DeleteDriverRest();
+
+    /// Whether the official OpenVPN with this driver is installed.
+    bool HasOpenVpn { get; }
+
+    IReadOnlyList<Adapter> Adapters { get; }
+    Guid CreateAdapter();
+    void DeleteAdapter(Guid id);
+
+    bool HasGroup { get; }
+    void CreateGroup();
+    void DeleteGroup();
+
+    /// Whether anybody is in it whom Windows still knows.
+    bool HasMembers { get; }
+    bool IsMember(User user);
+    void AddMember(User user);
+    void RemoveMember(User user);
+
+    /// Rules for names a crashed service has left. The service removes its own when it stops.
+    void DeleteNameRules();
+
+    /// "Start with Windows" of every user whose registry is loaded.
+    void DeleteStartEntries();
+
+    /// Whether somebody is signed in at the desktop where this runs.
+    bool HasDesktop { get; }
+
+    /// The profiles of that person, with that person's rights.
+    void DeleteProfiles();
+}
