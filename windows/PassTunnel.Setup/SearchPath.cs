@@ -3,19 +3,33 @@ using System.Runtime.InteropServices;
 
 namespace PassTunnel.Setup;
 
-/// The raw machine value. Do not expand variables, normalize other entries or pass the string through NSIS.
+/// The PATH of the computer as it is in the registry, with its variables. What others have in it is never changed, not even an empty entry.
+/// <param name="Text">Null when there is none.</param>
 internal sealed record SearchPath(string? Text, RegistryValueKind Kind)
 {
-    public bool Contains(string folder) => Text?.Split(';').Any(entry =>
-        entry.Trim().Trim('"').TrimEnd('\\', '/').Replace('/', '\\').Equals(folder, StringComparison.OrdinalIgnoreCase)) == true;
+    /// The longest that the command line of Windows can work with.
+    public const int Longest = 8191;
+
+    public bool Contains(string folder) => Text?.Split(';').Any(entry => IsSame(entry, folder)) == true;
+
+    /// False too when it is no text: then somebody has done something to it that this program does not understand.
+    public bool HasRoomFor(string folder) =>
+        Kind is RegistryValueKind.String or RegistryValueKind.ExpandString && (Text?.Length ?? 0) + 1 + folder.Length <= Longest;
+
+    /// However it was written.
+    private static bool IsSame(string entry, string folder) => Environment.ExpandEnvironmentVariables(entry.Trim().Trim('"'))
+        .Replace('/', '\\').TrimEnd('\\').Equals(folder, StringComparison.OrdinalIgnoreCase);
 
     public SearchPath Add(string folder) => this with { Text = string.IsNullOrEmpty(Text) ? folder : Text + ";" + folder };
 
+    /// <param name="wasMissing">There was no PATH before.</param>
     public SearchPath Remove(string folder, bool wasMissing)
     {
         if (Text == null) return this;
         var entries = Text.Split(';').ToList();
         var index = entries.LastIndexOf(folder);
+        // A program that edits the PATH may have written it in its own way.
+        if (index < 0) index = entries.FindLastIndex(entry => IsSame(entry, folder));
         if (index < 0) return this;
         entries.RemoveAt(index);
         return this with { Text = wasMissing && entries.Count == 0 ? null : string.Join(';', entries) };
@@ -36,9 +50,7 @@ internal sealed partial class WindowsMachine
             var raw = key.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
             if (raw == null) return new(null, RegistryValueKind.ExpandString);
             var kind = key.GetValueKind("Path");
-            if (raw is not string text || kind is not (RegistryValueKind.String or RegistryValueKind.ExpandString))
-                throw new IOException("Unexpected machine PATH type.");
-            return new(text, kind);
+            return new(kind is RegistryValueKind.String or RegistryValueKind.ExpandString ? (string)raw : null, kind);
         }
         set
         {
@@ -46,7 +58,7 @@ internal sealed partial class WindowsMachine
             if (value.Text == null) key.DeleteValue("Path", throwOnMissingValue: false);
             else key.SetValue("Path", value.Text, value.Kind);
             key.Flush();
-            // Explorer gives the new environment to terminals it starts from now on.
+            // So that Explorer gives it to the terminals that it starts from now on.
             const uint settingChange = 0x1a, abortIfHung = 2;
             _ = SendMessageTimeoutW(0xffff, settingChange, 0, "Environment", abortIfHung, 2000, out _);
         }

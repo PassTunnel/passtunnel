@@ -28,7 +28,7 @@ internal sealed class FakeMachine : IMachine
     public bool HasProfiles { get; set; } = true;
     public bool HasNameRule { get; set; }
     public bool HasDriverRest { get; set; }
-    public string CommandFolder => @"C:\Program Files\PassTunnelin";
+    public string CommandFolder => @"C:\Program Files\PassTunnel\bin";
     private SearchPath path = new(null, Microsoft.Win32.RegistryValueKind.ExpandString);
     public SearchPath MachinePath { get => path; set => Do(() => path = value); }
     public Record Kept { get; set; } = new();
