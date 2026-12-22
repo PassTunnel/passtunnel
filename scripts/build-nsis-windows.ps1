@@ -55,12 +55,13 @@ $masm = Join-Path $build 'scons/SCons/Tool/masm.py'
 Edit-Text $masm "env['AS']        = 'ml'" "env['AS']        = 'ml64'"
 Edit-Text $masm "'`$AS `$ASFLAGS /c /Fo`$TARGET `$SOURCES'" "'`$AS `$ASFLAGS /c /Fo`$TARGET /Ta`$SOURCES'"
 
+# The zlib start file is not used, but the compiler reads it before a script can choose another compression.
 $prefix = Join-Path $build 'made'
 $start = "import sys; sys.path.insert(0, sys.argv.pop(1)); import SCons.Script; SCons.Script.main()"
 Push-Location $source
 try {
     & python -c $start (Join-Path $build 'scons') TARGET_ARCH=amd64 TOOLSET=mslink,msvc,mslib,msvs,masm,install,filesystem VER_MAJOR=3 VER_MINOR=13 "PREFIX=$prefix" SOURCE_DATE_EPOCH=1790522928 `
-        SKIPSTUBS=bzip2,zlib SKIPPLUGINS=AdvSplash,Banner,BgImage,Dialer,InstallOptions,LangDLL,Library/TypeLib,Math,NSISdl,Splash,StartMenu,UserInfo,VPatch/Source/Plugin `
+        SKIPSTUBS=bzip2 SKIPPLUGINS=AdvSplash,Banner,BgImage,Dialer,InstallOptions,LangDLL,Library/TypeLib,Math,NSISdl,Splash,StartMenu,UserInfo,VPatch/Source/Plugin `
         SKIPUTILS=all SKIPMISC=all DOCTYPES=html install-stubs install-plugins | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The build of NSIS failed with $LASTEXITCODE." }
 } finally { Pop-Location }
