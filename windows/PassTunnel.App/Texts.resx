@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- Every text of the app. For another language, add Texts.<language>.resx with the same names. -->
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+
+  <!-- General -->
+  <data name="Profiles" xml:space="preserve"><value>Profiles</value></data>
+  <data name="SearchProfiles" xml:space="preserve"><value>Search profiles</value></data>
+  <data name="NoMatch" xml:space="preserve"><value>No profiles match “{0}”.</value></data>
+  <data name="NoProfilesYet" xml:space="preserve"><value>No profiles yet.</value></data>
+  <data name="AddOneToStart" xml:space="preserve"><value>Add one to get started.</value></data>
+  <data name="AddVpn" xml:space="preserve"><value>Add a VPN</value></data>
+  <data name="Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Edit" xml:space="preserve"><value>Edit</value></data>
+  <data name="EditMore" xml:space="preserve"><value>Edit…</value></data>
+  <data name="Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="DeleteMore" xml:space="preserve"><value>Delete…</value></data>
+  <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Back" xml:space="preserve"><value>Back</value></data>
+  <data name="On" xml:space="preserve"><value>On</value></data>
+  <data name="Off" xml:space="preserve"><value>Off</value></data>
+  <data name="CopyDetails" xml:space="preserve"><value>Copy details</value></data>
+  <data name="Copied" xml:space="preserve"><value>Copied ✓</value></data>
+
+  <!-- Status -->
+  <data name="Connect" xml:space="preserve"><value>Connect</value></data>
+  <data name="Disconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="TryAgain" xml:space="preserve"><value>Try again</value></data>
+  <data name="Disconnected" xml:space="preserve"><value>Disconnected</value></data>
+  <data name="Connecting" xml:space="preserve"><value>Connecting…</value></data>
+  <data name="ConnectingTo" xml:space="preserve"><value>Connecting to {0}…</value></data>
+  <data name="Connected" xml:space="preserve"><value>Connected</value></data>
+  <data name="WaitingRow" xml:space="preserve"><value>Waiting for a fresh code · {0} s</value></data>
+  <data name="WaitingLong" xml:space="preserve"><value>Waiting for a fresh code · sends in {0} s</value></data>
+  <data name="UptimeHours" xml:space="preserve"><value>{0}h {1}m</value></data>
+  <data name="UptimeMinutes" xml:space="preserve"><value>{0} min</value></data>
+  <data name="JustNow" xml:space="preserve"><value>just now</value></data>
+
+  <!-- Code -->
+  <data name="CurrentCode" xml:space="preserve"><value>Current code</value></data>
+  <data name="CodeSpoken" xml:space="preserve"><value>{0}, {1} seconds left, next code {2}</value><comment>{0}: the digits of the code, {2}: the digits of the next one. For screen readers.</comment></data>
+  <data name="Next" xml:space="preserve"><value>Next</value></data>
+  <data name="CopyCode" xml:space="preserve"><value>Copy code</value></data>
+  <data name="CopyPasswordCode" xml:space="preserve"><value>Copy password + code</value></data>
+  <data name="ServerReceives" xml:space="preserve"><value>What the server receives</value></data>
+  <data name="FieldUserName" xml:space="preserve"><value>user name</value><comment>A field of the sign-in, in lower case.</comment></data>
+  <data name="FieldPassword" xml:space="preserve"><value>password</value><comment>A field of the sign-in, in lower case.</comment></data>
+  <data name="FieldCode" xml:space="preserve"><value>code</value><comment>A field of the sign-in, in lower case.</comment></data>
+  <data name="HiddenPassword" xml:space="preserve"><value>hidden password</value><comment>Said by screen readers instead of the bullets.</comment></data>
+  <data name="FormatPreview" xml:space="preserve"><value>Format: {0} · preview with the current code</value></data>
+  <data name="FormatNext" xml:space="preserve"><value>Format: {0} · will send the next code</value></data>
+  <data name="FormatSent" xml:space="preserve"><value>Format: {0} · sent at {1}</value></data>
+  <data name="PasswordOnly" xml:space="preserve"><value>Password only, no one-time code</value></data>
+  <data name="FormatAppend" xml:space="preserve"><value>Append</value></data>
+  <data name="FormatPrepend" xml:space="preserve"><value>Prepend</value></data>
+  <data name="FormatColon" xml:space="preserve"><value>password:code</value></data>
+  <data name="FormatComma" xml:space="preserve"><value>password,code</value></data>
+
+  <!-- Connection -->
+  <data name="Connection" xml:space="preserve"><value>Connection</value></data>
+  <data name="Address" xml:space="preserve"><value>Address</value></data>
+  <data name="Server" xml:space="preserve"><value>Server</value></data>
+  <data name="ConnectedSince" xml:space="preserve"><value>Connected since</value></data>
+  <data name="Routes" xml:space="preserve"><value>Routes</value></data>
+  <data name="Dns" xml:space="preserve"><value>DNS</value></data>
+  <data name="DnsFor" xml:space="preserve"><value>{0} for {1}</value><comment>{0}: DNS servers, {1}: the domains they are asked for.</comment></data>
+  <data name="Activity" xml:space="preserve"><value>Activity</value></data>
+  <data name="NotConnectedYet" xml:space="preserve"><value>Not connected yet</value></data>
+  <data name="ActivityConnecting" xml:space="preserve"><value>Connecting to {0} ({1})</value></data>
+  <data name="ActivitySending" xml:space="preserve"><value>Sending {0} / {1}</value></data>
+  <data name="ActivitySendingCode" xml:space="preserve"><value>Sending {0} / {1} · {2} s left</value></data>
+  <data name="ActivityConnected" xml:space="preserve"><value>Connected, {0}</value></data>
+  <data name="ActivityNoAnswer" xml:space="preserve"><value>No answer</value></data>
+  <data name="ActivityFailed" xml:space="preserve"><value>Could not connect</value></data>
+  <data name="ActivityRejected" xml:space="preserve"><value>Sign-in rejected. Stopped. Not retrying, to avoid a lockout</value></data>
+  <data name="ActivityExpired" xml:space="preserve"><value>The server asked for a new code. Disconnected</value></data>
+  <data name="ActivityWaiting" xml:space="preserve"><value>Code {0} has {1} s left, waiting for the next one</value></data>
+  <data name="ActivityDisconnected" xml:space="preserve"><value>Disconnected by you</value></data>
+  <data name="ActivityRefused" xml:space="preserve"><value>The service refused the profile</value></data>
+  <data name="ActivityNoService" xml:space="preserve"><value>The service did not answer</value></data>
+  <data name="ActivityInUse" xml:space="preserve"><value>Not connected: another user is connected</value></data>
+
+  <!-- Left out -->
+  <data name="LeftOutOne" xml:space="preserve"><value>1 line of this profile is left out</value></data>
+  <data name="LeftOutMany" xml:space="preserve"><value>{0} lines of this profile are left out</value></data>
+  <data name="LeftOutWhy" xml:space="preserve"><value>They would change settings of this PC outside the tunnel. The VPN connects without them.</value></data>
+
+  <!-- Failures -->
+  <data name="NotSent" xml:space="preserve"><value>Your password and code were not sent.</value></data>
+  <data name="RejectedRow" xml:space="preserve"><value>Sign-in rejected</value></data>
+  <data name="RejectedLong" xml:space="preserve"><value>Sign-in rejected by the server</value></data>
+  <data name="RejectedMessage" xml:space="preserve"><value>The server didn’t accept the sign-in. PassTunnel stopped instead of retrying, so your account won’t get locked.</value></data>
+  <data name="RejectedReason" xml:space="preserve"><value>The server answered “{0}”. PassTunnel stopped instead of retrying, so your account won’t get locked.</value></data>
+  <data name="CodeWasFresh" xml:space="preserve"><value>The code was fresh</value></data>
+  <data name="SentWith" xml:space="preserve"><value>Sent with {0} s left</value></data>
+  <data name="CodeWasExpiring" xml:space="preserve"><value>The code was about to expire</value></data>
+  <data name="SentWithFew" xml:space="preserve"><value>Sent with {0} s left, so it may have run out on the way.</value></data>
+  <data name="ChangedPassword" xml:space="preserve"><value>Changed your password at work?</value></data>
+  <data name="UpdateIt" xml:space="preserve"><value>Update it in PassTunnel</value></data>
+  <data name="ClockRight" xml:space="preserve"><value>Is this PC’s clock right?</value></data>
+  <data name="ClockWhy" xml:space="preserve"><value>Codes are worked out from the time, so a wrong clock makes every code wrong.</value></data>
+  <data name="OpenDateTime" xml:space="preserve"><value>Open Date &amp; time</value></data>
+  <data name="UnreachableRow" xml:space="preserve"><value>Unreachable</value></data>
+  <data name="UnreachableLong" xml:space="preserve"><value>Can’t reach the server</value></data>
+  <data name="NoAnswer" xml:space="preserve"><value>No answer.</value></data>
+  <data name="DidNotAnswer" xml:space="preserve"><value>{0} didn’t answer</value></data>
+  <data name="TimedOut" xml:space="preserve"><value>No reply within {0} s</value></data>
+  <data name="GuestNetwork" xml:space="preserve"><value>On a guest or hotel network?</value></data>
+  <data name="GuestNetworkWhy" xml:space="preserve"><value>Some networks block VPN traffic. Try another network or ask your IT team.</value></data>
+  <data name="AddressRight" xml:space="preserve"><value>Is the server’s address right?</value></data>
+  <data name="CheckIt" xml:space="preserve"><value>Check it in PassTunnel</value></data>
+  <data name="ExpiredRow" xml:space="preserve"><value>Sign-in expired</value></data>
+  <data name="ExpiredLong" xml:space="preserve"><value>Disconnected: the server asked for a new code</value></data>
+  <data name="ExpiredMessage" xml:space="preserve"><value>The server asked you to sign in again. PassTunnel never sends a code twice, so the connection ended.</value></data>
+  <data name="ExpiredConnect" xml:space="preserve"><value>Connect again</value></data>
+  <data name="ExpiredConnectWhy" xml:space="preserve"><value>PassTunnel signs in with a fresh code.</value></data>
+  <data name="ExpiredOften" xml:space="preserve"><value>Does this happen every hour?</value></data>
+  <data name="ExpiredOftenWhy" xml:space="preserve"><value>Many servers ask again after an hour. Your IT team can let the server remember the sign-in.</value></data>
+  <data name="NoServiceRow" xml:space="preserve"><value>Service not running</value></data>
+  <data name="NoServiceLong" xml:space="preserve"><value>The PassTunnel service isn’t running</value></data>
+  <data name="NoServiceMessage" xml:space="preserve"><value>PassTunnel connects through its Windows service, which didn’t answer.</value></data>
+  <data name="NoServiceRestart" xml:space="preserve"><value>Restart this PC</value></data>
+  <data name="NoServiceRestartWhy" xml:space="preserve"><value>The service starts with Windows.</value></data>
+  <data name="NoServiceStill" xml:space="preserve"><value>Still not running?</value></data>
+  <data name="NoServiceStillWhy" xml:space="preserve"><value>Start “PassTunnel” in the Services app or install PassTunnel again. Both need administrator rights.</value></data>
+  <data name="InUseRow" xml:space="preserve"><value>Another user is connected</value></data>
+  <data name="InUseLong" xml:space="preserve"><value>Another user of this PC is connected</value></data>
+  <data name="InUseMessage" xml:space="preserve"><value>PassTunnel connects one VPN at a time, and another Windows user on this PC is using it.</value></data>
+  <data name="InUseWait" xml:space="preserve"><value>They have to disconnect first</value></data>
+  <data name="InUseWaitWhy" xml:space="preserve"><value>Signing out of Windows doesn’t end their connection. An administrator can stop it.</value></data>
+  <data name="RefusedRow" xml:space="preserve"><value>Profile refused</value></data>
+  <data name="RefusedLong" xml:space="preserve"><value>This profile can’t be connected</value></data>
+  <data name="RefusedMessage" xml:space="preserve"><value>The PassTunnel service doesn’t allow this line of the profile.</value></data>
+  <data name="RefusedAsk" xml:space="preserve"><value>Ask your IT team for a profile without it</value></data>
+  <data name="RefusedAskWhy" xml:space="preserve"><value>Then replace the configuration of this profile.</value></data>
+  <data name="ReplaceFile" xml:space="preserve"><value>Replace it in PassTunnel</value></data>
+  <data name="OtherRow" xml:space="preserve"><value>Couldn’t connect</value></data>
+  <data name="OtherLong" xml:space="preserve"><value>Couldn’t connect</value></data>
+  <data name="Line" xml:space="preserve"><value>line {0}</value></data>
+  <data name="LineAndReason" xml:space="preserve"><value>line {0}: {1}</value><comment>{0}: a line number, {1}: why it is refused.</comment></data>
+
+  <!-- Add -->
+  <data name="AddFirstVpn" xml:space="preserve"><value>Add your first VPN</value></data>
+  <data name="AddIntro" xml:space="preserve"><value>PassTunnel works out the one-time code and sends it with your password when you connect. No account. Your passwords and secrets stay on this PC.</value></data>
+  <data name="DropFile" xml:space="preserve"><value>Drop an .ovpn file here</value></data>
+  <data name="DropFileHint" xml:space="preserve"><value>The OpenVPN profile your IT team gave you, or one you downloaded from the VPN’s web page.</value></data>
+  <data name="ChooseFile" xml:space="preserve"><value>Choose file…</value></data>
+  <data name="HaveReady" xml:space="preserve"><value>Have these ready</value></data>
+  <data name="ReadyUser" xml:space="preserve"><value>User name and password</value></data>
+  <data name="ReadyUserWhy" xml:space="preserve"><value>The ones you sign in to the VPN with.</value></data>
+  <data name="ReadySecret" xml:space="preserve"><value>Code secret</value></data>
+  <data name="ReadySecretWhy" xml:space="preserve"><value>The text or link behind the QR code of your authenticator app. Only if the VPN asks for a one-time code.</value></data>
+  <data name="CannotAdd" xml:space="preserve"><value>{0} can’t be added</value></data>
+  <data name="CannotAddNotOpenVpn" xml:space="preserve"><value>This is not an OpenVPN profile: it has no line with the server’s address.</value></data>
+
+  <!-- Review -->
+  <data name="Review" xml:space="preserve"><value>Review {0}</value></data>
+  <data name="ReviewFrom" xml:space="preserve"><value>From {0} · OpenVPN · name it below</value></data>
+  <data name="FoundInFile" xml:space="preserve"><value>Found in the file</value></data>
+  <data name="Certificates" xml:space="preserve"><value>Certificates</value></data>
+  <data name="SignIn" xml:space="preserve"><value>Sign-in</value></data>
+  <data name="SignInWithCode" xml:space="preserve"><value>User name and password, plus a one-time code</value></data>
+  <data name="SignInPassword" xml:space="preserve"><value>User name and password</value></data>
+  <data name="SkippedOne" xml:space="preserve"><value>1 line will be skipped</value></data>
+  <data name="SkippedMany" xml:space="preserve"><value>{0} lines will be skipped</value></data>
+  <data name="SkippedScripts" xml:space="preserve"><value>PassTunnel never runs scripts from a profile. DNS comes from what the server sends instead.</value></data>
+  <data name="SkippedWindows" xml:space="preserve"><value>Options that change settings of this PC outside the tunnel are left out too.</value></data>
+  <data name="NeedsYou" xml:space="preserve"><value>Needs you</value></data>
+  <data name="MissingOf" xml:space="preserve"><value>{0} of {1} missing</value></data>
+  <data name="NothingMissing" xml:space="preserve"><value>Nothing missing</value></data>
+  <data name="Name" xml:space="preserve"><value>Name</value></data>
+  <data name="UserName" xml:space="preserve"><value>User name</value></data>
+  <data name="Password" xml:space="preserve"><value>Password</value></data>
+  <data name="CodeSecret" xml:space="preserve"><value>Code secret</value></data>
+  <data name="SavedEncrypted" xml:space="preserve"><value>Saved encrypted on this PC.</value></data>
+  <data name="SecretPlaceholder" xml:space="preserve"><value>Secret or otpauth:// link</value></data>
+  <data name="SecretMissing" xml:space="preserve"><value>Missing. Paste the secret or the otpauth:// link.</value></data>
+  <data name="SecretOptional" xml:space="preserve"><value>Optional. Add it when your VPN asks for a one-time code with the password.</value></data>
+  <data name="SecretAdded" xml:space="preserve"><value>Secret added · {0} digits · {1} s</value></data>
+  <data name="SecretMatch" xml:space="preserve"><value>It should match the code in your authenticator app.</value></data>
+  <data name="SecretWrong" xml:space="preserve"><value>This is not a code secret. Paste the letters and digits under the QR code, or the otpauth:// link.</value></data>
+  <data name="Paste" xml:space="preserve"><value>Paste</value></data>
+  <data name="PasteSecret" xml:space="preserve"><value>Paste the code secret</value></data>
+  <data name="Remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="RemoveSecret" xml:space="preserve"><value>Remove the code secret</value></data>
+  <data name="AddNameToFinish" xml:space="preserve"><value>Add a name to finish.</value></data>
+  <data name="AddUserToFinish" xml:space="preserve"><value>Add the user name to finish.</value></data>
+  <data name="AddPasswordToFinish" xml:space="preserve"><value>Add the password to finish.</value></data>
+  <data name="AddSecretToFinish" xml:space="preserve"><value>Add the code secret to finish.</value></data>
+  <data name="AddProfile" xml:space="preserve"><value>Add profile</value></data>
+
+  <!-- Edit -->
+  <data name="EditProfile" xml:space="preserve"><value>Edit {0}</value></data>
+  <data name="Configuration" xml:space="preserve"><value>Configuration</value></data>
+  <data name="Replace" xml:space="preserve"><value>Replace…</value></data>
+  <data name="OneTimeCode" xml:space="preserve"><value>One-time code</value></data>
+  <data name="CodeFormat" xml:space="preserve"><value>Code format</value></data>
+  <data name="SavedPassword" xml:space="preserve"><value>Saved. Type to replace it</value></data>
+  <data name="EditConnected" xml:space="preserve"><value>Changes apply the next time you connect.</value></data>
+  <data name="DeleteQuestion" xml:space="preserve"><value>Delete “{0}”?</value></data>
+  <data name="DeleteText" xml:space="preserve"><value>The profile, its configuration and its saved password and secret are removed. This cannot be undone.</value></data>
+  <data name="DeleteConnected" xml:space="preserve"><value>It is connected now and will be disconnected.</value></data>
+  <data name="SwitchQuestion" xml:space="preserve"><value>Switch to {0}?</value></data>
+  <data name="SwitchText" xml:space="preserve"><value>{0} is connected. PassTunnel connects one VPN at a time, so it disconnects {0} first.</value></data>
+  <data name="SwitchTo" xml:space="preserve"><value>Switch to {0}</value></data>
+
+  <!-- Settings -->
+  <data name="StartWithWindows" xml:space="preserve"><value>Start with Windows</value></data>
+  <data name="StartWithWindowsWhy" xml:space="preserve"><value>Runs in the notification area, without opening the window</value></data>
+  <data name="FreshCode" xml:space="preserve"><value>Wait for a fresh code</value></data>
+  <data name="FreshCodeWhy" xml:space="preserve"><value>If the current code has 5 s or less left</value></data>
+  <data name="NotifyDrop" xml:space="preserve"><value>Notify when a connection drops</value></data>
+  <data name="ClearCode" xml:space="preserve"><value>Clear copied code</value></data>
+  <data name="ClearCodeWhy" xml:space="preserve"><value>Only if the clipboard still holds what PassTunnel copied</value></data>
+  <data name="After30" xml:space="preserve"><value>After 30 seconds</value></data>
+  <data name="After60" xml:space="preserve"><value>After 1 minute</value></data>
+  <data name="After120" xml:space="preserve"><value>After 2 minutes</value></data>
+  <data name="Theme" xml:space="preserve"><value>Appearance</value></data>
+  <data name="ThemeSystem" xml:space="preserve"><value>System</value></data>
+  <data name="ThemeLight" xml:space="preserve"><value>Light</value></data>
+  <data name="ThemeDark" xml:space="preserve"><value>Dark</value></data>
+  <data name="Service" xml:space="preserve"><value>Windows service</value></data>
+  <data name="ServiceWhy" xml:space="preserve"><value>Connects for PassTunnel, which itself runs without administrator rights</value></data>
+  <data name="ServiceRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="ServiceStopped" xml:space="preserve"><value>Not running</value></data>
+  <data name="Licenses" xml:space="preserve"><value>Licenses</value></data>
+  <data name="Privacy" xml:space="preserve"><value>Privacy policy</value></data>
+  <data name="SourceCode" xml:space="preserve"><value>Source code</value></data>
+  <data name="Version" xml:space="preserve"><value>Version {0}</value></data>
+
+  <!-- Tray and notifications -->
+  <data name="OpenApp" xml:space="preserve"><value>Open PassTunnel</value></data>
+  <data name="Quit" xml:space="preserve"><value>Quit</value></data>
+  <data name="TrayConnected" xml:space="preserve"><value>PassTunnel, connected to {0}</value></data>
+  <data name="TrayNotConnected" xml:space="preserve"><value>PassTunnel, not connected</value></data>
+  <data name="NotConnected" xml:space="preserve"><value>Not connected</value></data>
+  <data name="ConnectedTo" xml:space="preserve"><value>Connected to {0}</value></data>
+  <data name="NoticeDropped" xml:space="preserve"><value>{0} dropped</value></data>
+  <data name="NoticeDroppedText" xml:space="preserve"><value>It will not reconnect automatically.</value></data>
+  <data name="NoticeExpired" xml:space="preserve"><value>{0} disconnected</value></data>
+  <data name="NoticeExpiredText" xml:space="preserve"><value>The server asked for a new code. Connect again to sign in with a fresh one.</value></data>
+  <data name="NoticeFailed" xml:space="preserve"><value>Could not connect {0}</value></data>
+</root>

@@ -1,0 +1,26 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PassTunnel.App.App" Name="PassTunnel" RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="/Theme/Palette.axaml" />
+        <ResourceInclude Source="/Theme/Icons.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <!-- The fonts of Windows 11, then those of Windows 10 -->
+      <FontFamily x:Key="TextFont">Segoe UI Variable Text, Segoe UI Variable, Segoe UI</FontFamily>
+      <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI Variable, Segoe UI</FontFamily>
+      <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas</FontFamily>
+      <CornerRadius x:Key="ControlCornerRadius">4</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">8</CornerRadius>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#0B0B0C" RegionColor="#FBFBFB" />
+        <ColorPaletteResources x:Key="Dark" Accent="#F5F5F7" RegionColor="#0B0B0C" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <StyleInclude Source="/Theme/Styles.axaml" />
+  </Application.Styles>
+</Application>

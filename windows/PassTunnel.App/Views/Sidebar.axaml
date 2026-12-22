@@ -1,0 +1,85 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.Sidebar" x:DataType="s:AppState">
+  <UserControl.Styles>
+    <Style Selector="ListBoxItem" x:DataType="s:ProfileState">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="52" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Margin" Value="0,0,0,2" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+    </Style>
+    <Style Selector="ListBoxItem Border.mark">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="ListBoxItem:selected Border.mark">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="8,4,8,12" AutomationProperties.LandmarkType="Navigation" AutomationProperties.Name="{x:Static t:Texts.Profiles}">
+    <TextBox x:Name="SearchField" Margin="6,2,6,10" Text="{Binding Search}" PlaceholderText="{x:Static t:Texts.SearchProfiles}"
+             AutomationProperties.Name="{x:Static t:Texts.SearchProfiles}" IsVisible="{Binding !IsEmpty}">
+      <TextBox.InnerRightContent>
+        <c:Glyph Classes="quiet" Data="{StaticResource IconSearch}" Margin="0,0,10,0" VerticalAlignment="Center" />
+      </TextBox.InnerRightContent>
+    </TextBox>
+
+    <ListBox x:Name="ProfileList" Grid.Row="1" Background="Transparent" Padding="0" ItemsSource="{Binding Visible}"
+             SelectedItem="{Binding Selected}" AutomationProperties.Name="{x:Static t:Texts.Profiles}"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" DoubleTapped="OnDoubleTapped" KeyDown="OnListKeyDown">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="s:ProfileState">
+          <Panel Background="Transparent">
+            <Panel.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="{Binding ActionText}" Command="{Binding Act}" />
+                <MenuItem Header="{x:Static t:Texts.CopyCode}" Command="{Binding CopyCode}" IsVisible="{Binding HasCode}" />
+                <MenuItem Header="{x:Static t:Texts.CopyPasswordCode}" Command="{Binding CopyPassword}" IsVisible="{Binding HasCode}" />
+                <Separator />
+                <MenuItem Header="{x:Static t:Texts.EditMore}" Command="{Binding Edit}" />
+                <MenuItem Header="{x:Static t:Texts.DeleteMore}" Command="{Binding Delete}" />
+              </ContextMenu>
+            </Panel.ContextMenu>
+            <Border Classes="mark" Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource Text}" HorizontalAlignment="Left" />
+            <!-- The status has the whole width, so that it fits in a narrow list. -->
+            <Grid Margin="14,7,12,7" ColumnDefinitions="*,Auto" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="2" VerticalAlignment="Center">
+              <TextBlock Classes="strong" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding Name}" ToolTip.ShowDelay="900" />
+              <TextBlock Grid.Column="1" Classes="mono" FontSize="14" Text="{Binding Code.Grouped}" VerticalAlignment="Center" />
+              <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <v:StatusDot />
+                <TextBlock Grid.Column="1" FontSize="12" Text="{Binding RowStatus}" TextTrimming="CharacterEllipsis" Classes="quiet"
+                           Classes.good="{Binding ShowsOn}" Classes.waiting="{Binding ShowsWaiting}" Classes.bad="{Binding ShowsError}" />
+              </Grid>
+            </Grid>
+          </Panel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <TextBlock Grid.Row="1" Classes="wrap quiet" Margin="16,28" TextAlignment="Center" IsVisible="{Binding IsEmpty}">
+      <Run Text="{x:Static t:Texts.NoProfilesYet}" /><LineBreak /><Run Text="{x:Static t:Texts.AddOneToStart}" />
+    </TextBlock>
+    <TextBlock Grid.Row="1" Classes="wrap quiet" Margin="16,16" TextAlignment="Center" Text="{Binding NoMatchText}"
+               IsVisible="{Binding HasNoMatch}" AutomationProperties.LiveSetting="Polite" />
+
+    <StackPanel Grid.Row="2" Margin="0,8,0,0" Spacing="2">
+      <Button Classes="plain nav" Classes.open="{Binding IsAddOpen}" Command="{Binding OpenAdd}"
+              AutomationProperties.Name="{x:Static t:Texts.AddVpn}">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <c:Glyph Data="{StaticResource IconAdd}" />
+          <TextBlock Text="{x:Static t:Texts.AddVpn}" />
+        </StackPanel>
+      </Button>
+      <Button Classes="plain nav" Classes.open="{Binding IsSettingsOpen}" Command="{Binding OpenSettings}"
+              AutomationProperties.Name="{x:Static t:Texts.Settings}">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <c:Glyph Data="{StaticResource IconSettings}" />
+          <TextBlock Text="{x:Static t:Texts.Settings}" />
+        </StackPanel>
+      </Button>
+    </StackPanel>
+  </Grid>
+</UserControl>

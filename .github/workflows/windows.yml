@@ -65,3 +65,36 @@ jobs:
           path: ${{ runner.temp }}/passtunnel-core-interface/*.log
           if-no-files-found: warn
           retention-days: 7
+
+  # The app with its example data: the pictures of its views with the fonts of Windows, then the app itself.
+  app:
+    name: App for Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the app
+        id: build
+        timeout-minutes: 8
+        run: dotnet build windows/PassTunnel.App --configuration Release -warnaserror
+
+      - name: Draw and check the views
+        timeout-minutes: 8
+        run: dotnet run --project Tests/windows/app-pictures --configuration Release -- "$env:RUNNER_TEMP/passtunnel-app/views"
+
+      - name: Start the app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: dotnet run --project Tests/windows/app-start --configuration Release -- windows/PassTunnel.App/bin/Release/net9.0-windows/PassTunnel.exe "$env:RUNNER_TEMP/passtunnel-app/window"
+
+      - name: Upload the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app-pictures
+          path: ${{ runner.temp }}/passtunnel-app/
+          if-no-files-found: warn
+          retention-days: 7

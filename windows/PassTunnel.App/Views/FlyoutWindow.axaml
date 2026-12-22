@@ -1,0 +1,6 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:PassTunnel.App.Views"
+        x:Class="PassTunnel.App.Views.FlyoutWindow" Title="PassTunnel" SizeToContent="WidthAndHeight" CanResize="False"
+        WindowDecorations="None" ShowInTaskbar="False" Topmost="True" Background="Transparent" TransparencyLevelHint="Transparent"
+        FontFamily="{DynamicResource TextFont}" FontSize="14" Foreground="{DynamicResource Text}">
+  <v:FlyoutView />
+</Window>

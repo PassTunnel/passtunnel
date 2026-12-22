@@ -1,0 +1,214 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using PassTunnel.App.Example;
+using PassTunnel.App.State;
+using PassTunnel.App.Views;
+
+namespace PassTunnel.App.Pictures;
+
+/// <param name="Title">For the overview, if the picture is in it.</param>
+/// <param name="After">With the view on screen: keys, scrolling.</param>
+internal sealed record Scene(
+    string Name, Func<Control> View, int Width = 1080, int Height = 720, double Scale = 1.5, bool IsWindow = true,
+    string? Title = null, Action<TopLevel>? After = null);
+
+/// Every view in every state, with example data and at a fixed time.
+internal static class Scenes
+{
+    public const int Narrow = 640;
+
+    private const string Long = "Acme Engineering, Production Network and Backup Site Frankfurt (read only)";
+    private static readonly DateTimeOffset Now = new(2026, 12, 21, 9, 41, 12, TimeSpan.Zero);
+    private static readonly DateTimeOffset Since = Now.AddMinutes(-72).AddSeconds(-9);
+
+    public static IReadOnlyList<Scene> All { get; } =
+    [
+        new("01-first-run", () => Window(ExampleData.App(Now, isEmpty: true)), Title: "First start"),
+        new("01-first-run-narrow", () => Window(ExampleData.App(Now, isEmpty: true)), Narrow),
+        new("02-disconnected", () => Profile(), Title: "Profiles and the live code"),
+        new("02-disconnected-code-ending", () => Window(ExampleData.App(Now.AddSeconds(15)))),
+        new("02-disconnected-copied", () => Profile(p => p.CodeCopied = true)),
+        new("02-disconnected-no-code", () => Select(3)),
+        new("02-disconnected-100-percent", () => Profile(), Scale: 1),
+        new("02-search-nothing", () => App(app => app.Search = "Office")),
+        new("03-waiting-for-code", () => Window(Waiting())),
+        new("04-connecting", () => Profile(p =>
+        {
+            p.Connection = new Connection.Connecting();
+            p.Activity = [.. ExampleData.ConnectedActivity(p, Now.AddSeconds(1)).Take(2)];
+        }), Title: "Connecting"),
+        new("05-connected", () => Profile(Connect), Title: "Connected"),
+        new("05-connected-left-out", () => Profile(p => { Connect(p); LeaveOut(p); }), Height: 860),
+        new("05-connected-100-percent", () => Profile(Connect), Scale: 1),
+        new("05-connected-narrow", () => Profile(Connect), Narrow),
+        new("05-connected-narrow-end", () => Profile(p => { Connect(p); LeaveOut(p); }), Narrow, After: ScrollToEnd),
+        new("05-connected-wide", () => Profile(p => { Connect(p); LeaveOut(p); }), 1680, 940, 1),
+        new("06-long-names", () => LongNames(), 1080),
+        new("06-long-names-narrow", () => LongNames(), Narrow),
+        new("07-add", () => App(app => app.StartAdd())),
+        new("07-add-refused", () => App(app =>
+        {
+            app.StartAdd();
+            ((AddState)app.Page).Refuse("notes.ovpn", Texts.CannotAddNotOpenVpn);
+        }), Height: 800),
+        new("08-review-missing", () => App(app => app.ShowReview(ExampleData.Review(app))), Title: "A file before it is added"),
+        new("08-review-ready", () => App(app => Fill(ExampleData.Review(app), app))),
+        new("08-review-wrong-secret", () => App(app =>
+        {
+            var review = ExampleData.Review(app);
+            review.Secret.Text = "482 913";
+            app.ShowReview(review);
+        })),
+        new("08-review-narrow", () => App(app => app.ShowReview(ExampleData.Review(app))), Narrow),
+        new("08-review-narrow-end", () => App(app => Fill(ExampleData.Review(app), app)), Narrow, After: ScrollToEnd),
+        new("09-edit", () => Profile(p => p.Edit.Execute(null)), Title: "Edit"),
+        new("09-edit-narrow", () => Profile(p => { Connect(p); p.Edit.Execute(null); }), Narrow),
+        new("09-edit-new-secret", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            ((EditState)p.App.Dialog!).Secret.Remove.Execute(null);
+        })),
+        new("10-delete", () => Profile(p => p.Delete.Execute(null))),
+        new("10-delete-connected", () => Profile(p => { Connect(p); p.Delete.Execute(null); }), Narrow),
+        new("11-switch", () => App(app =>
+        {
+            Connect(app.Profiles[0]);
+            app.Selected = app.Profiles[1];
+            app.Connect(app.Profiles[1]);
+        })),
+        new("12-error-sign-in-rejected", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected),
+            Title: "Wrong sign-in"),
+        new("12-error-sign-in-rejected-narrow", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected), Narrow),
+        new("12-error-code-expired", () => Fail(new(FailureKind.SignInRejected, true, null, 2), Texts.ActivityRejected, 14)),
+        new("12-error-asked-again", () => Profile(p =>
+        {
+            Failed(p, new(FailureKind.SignInExpired, true));
+            p.Activity = [.. ExampleData.ConnectedActivity(p, Now.AddHours(-1)), new(Now, Texts.ActivityExpired, Tone.Waiting)];
+        })),
+        new("12-error-not-reached", () => Fail(new(FailureKind.Unreachable, Reason: string.Format(Texts.TimedOut, 60)), Texts.ActivityNoAnswer)),
+        new("12-error-service-not-running", () => Fail(new(FailureKind.ServiceNotRunning), Texts.ActivityNoService), Title: "The service is not running"),
+        new("12-error-another-user", () => Fail(new(FailureKind.InUse), Texts.ActivityInUse)),
+        new("12-error-profile-refused", () => Fail(
+            new(FailureKind.ProfileRefused, Reason: "The service must not use the certificates of the PC.", Line: new(17, "cryptoapicert \"SUBJ:alice\"")),
+            Texts.ActivityRefused)),
+        new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
+            Texts.ActivityFailed)),
+        new("13-settings", () => App(app => { app.Settings.StartWithWindows = true; app.OpenSettings.Execute(null); }), Title: "Settings"),
+        new("13-settings-narrow", () => App(app => { app.Settings.IsServiceRunning = false; app.OpenSettings.Execute(null); }), Narrow),
+        new("14-tray", () => Flyout(app => Connect(app.Profiles[0])), 408, 420, 2, false, "The flyout in the notification area"),
+        new("14-tray-not-connected", () => Flyout(app => Failed(app.Profiles[1], new(FailureKind.Unreachable))), 408, 420, 2, false),
+        new("14-tray-long-names", () =>
+        {
+            var app = WithLongNames();
+            Connect(app.Profiles[0]);
+            return Desk(new FlyoutView { DataContext = app });
+        }, 408, 420, 2, false),
+        new("14-tray-empty", () => Desk(new FlyoutView { DataContext = ExampleData.App(Now, isEmpty: true) }), 408, 200, 2, false),
+        new("15-notifications", Notifications, 420, 640, 2, false, "Notifications (drawn by Windows)"),
+        new("16-keyboard-main-button", () => Profile(), After: view => Tab(view, 6)),
+        new("16-keyboard-list", () => Profile(), After: view => Tab(view, 2)),
+        new("16-keyboard-switch", () => App(app => app.OpenSettings.Execute(null)), After: view => Tab(view, 5)),
+        new("16-keyboard-field", () => App(app => app.ShowReview(ExampleData.Review(app))), After: view => Tab(view, 5))
+    ];
+
+    private static Control Window(AppState app) => new MainView { DataContext = app };
+
+    private static Control App(Action<AppState> change)
+    {
+        var app = ExampleData.App(Now);
+        change(app);
+        return Window(app);
+    }
+
+    private static Control Profile(Action<ProfileState>? change = null) => App(app => change?.Invoke(app.Profiles[0]));
+
+    private static Control Select(int index) => App(app => app.Selected = app.Profiles[index]);
+
+    private static void Connect(ProfileState profile)
+    {
+        profile.Connection = ExampleData.Up(Since);
+        profile.Activity = ExampleData.ConnectedActivity(profile, Since);
+    }
+
+    private static void LeaveOut(ProfileState profile) => profile.LeftOut = [new(14, "block-outside-dns"), new(15, "register-dns")];
+
+    private static AppState Waiting()
+    {
+        var now = Now.AddSeconds(14);
+        var app = ExampleData.App(now);
+        var profile = app.Profiles[0];
+        profile.Connection = new Connection.WaitingForCode(4);
+        profile.Activity =
+        [
+            new(now, string.Format(Texts.ActivityConnecting, profile.Server, profile.Transport)),
+            new(now, string.Format(Texts.ActivityWaiting, ExampleData.Half(profile.Code!.Current), 4), Tone.Waiting)
+        ];
+        return app;
+    }
+
+    private static void Failed(ProfileState profile, Failure failure, string text = "", int secondsAgo = 8)
+    {
+        profile.Connection = new Connection.Failed(failure);
+        var began = Now.AddSeconds(-secondsAgo - 1);
+        List<ActivityEntry> activity = [new(began, string.Format(Texts.ActivityConnecting, profile.Server, profile.Transport))];
+        if (failure.SignInSent) activity.Add(new(began.AddSeconds(1), ExampleData.Sending(profile, began.AddSeconds(1))));
+        activity.Add(new(began.AddSeconds(3), text, failure.Kind is FailureKind.InUse or FailureKind.SignInExpired ? Tone.Waiting : Tone.Bad));
+        profile.Activity = activity;
+    }
+
+    private static Control Fail(Failure failure, string text, int secondsAgo = 8) => Profile(p => Failed(p, failure, text, secondsAgo));
+
+    private static AppState WithLongNames()
+    {
+        var app = ExampleData.App(Now, isEmpty: true);
+        ExampleData.Add(app, Long, "frankfurt-production-gateway.vpn.example.com:1194", Now);
+        ExampleData.Add(app, "Work", "vpn.example.com:1194", Now);
+        ExampleData.Add(app, "Acme-Datacenter-Without-Any-Spaces-In-Its-Name", "vpn2.example.com:1194", Now);
+        app.ShowProfile();
+        return app;
+    }
+
+    private static Control LongNames()
+    {
+        var app = WithLongNames();
+        var profile = app.Profiles[0];
+        profile.UserName = "alice.with-a-long-user-name@engineering.example.com";
+        Connect(profile);
+        return Window(app);
+    }
+
+    private static void Fill(ReviewState review, AppState app)
+    {
+        review.Secret.Code = ExampleData.Code("New", Now);
+        app.ShowReview(review);
+    }
+
+    private static Control Flyout(Action<AppState> change)
+    {
+        var app = ExampleData.App(Now);
+        change(app);
+        return Desk(new FlyoutView { DataContext = app });
+    }
+
+    private static Control Notifications()
+    {
+        var profile = ExampleData.App(Now).Profiles[0];
+        Connect(profile);
+        var up = Notice.Connected(profile);
+        Failed(profile, new(FailureKind.Unreachable));
+        var notices = new[] { up, Notice.Dropped(profile), Notice.SignInExpired(profile), Notice.Failed(profile) };
+        var list = new StackPanel { Spacing = 12, Width = 364 };
+        list.Children.AddRange(notices.Select(notice => new Toast { DataContext = notice }));
+        return Desk(list);
+    }
+
+    private static Control Desk(Control view) => new Desk { Content = view };
+
+    private static void Tab(TopLevel view, int times)
+    {
+        for (var i = 0; i < times; i++) view.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+    }
+
+    private static void ScrollToEnd(TopLevel view) => Pictures.Find<ScrollViewer>(view).Last(viewer => viewer.Extent.Height > viewer.Viewport.Height).ScrollToEnd();
+}

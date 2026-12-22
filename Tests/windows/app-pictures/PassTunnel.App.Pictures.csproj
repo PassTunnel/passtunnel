@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Draws every view of windows/PassTunnel.App to PNG files without a window, and checks contrast, names and the keyboard. Not shipped. -->
+  <Import Project="../../../windows/Directory.Build.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../windows/PassTunnel.App/PassTunnel.App.csproj" />
+    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
+    <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="4.14.0" PrivateAssets="all"
+      Condition="$([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '9.0.300'))" />
+  </ItemGroup>
+</Project>

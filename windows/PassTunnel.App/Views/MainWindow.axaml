@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:PassTunnel.App.Views"
+        x:Class="PassTunnel.App.Views.MainWindow" Title="PassTunnel" Icon="/Assets/PassTunnel.ico"
+        Width="1080" Height="720" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterScreen"
+        FontFamily="{DynamicResource TextFont}" FontSize="14" Foreground="{DynamicResource Text}" Background="{DynamicResource Mica}"
+        TransparencyLevelHint="Mica" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="48"
+        WindowDrawnDecorations.TitleBarDecorations="MinimizeButton,MaximizeButton,CloseButton">
+  <!-- Not the title, which MainView has with the icon, and not the button for full screen. Title stays for the taskbar and screen readers. -->
+  <Window.Styles>
+    <!-- Windows draws the background. Not in Windows 10, and not when transparency effects are off. -->
+    <Style Selector="Window.mica">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+  </Window.Styles>
+  <v:MainView />
+</Window>

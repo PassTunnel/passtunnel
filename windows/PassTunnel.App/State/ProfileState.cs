@@ -1,0 +1,203 @@
+using System.Globalization;
+
+namespace PassTunnel.App.State;
+
+/// Where the code goes in what the server receives.
+public enum CodeFormat { Append, Prepend, Colon, Comma }
+
+public enum StatusSign { Off, Busy, Waiting, On, Error, Unreachable, Notice }
+
+/// A saved profile and what it is doing.
+public sealed class ProfileState(AppState app, IAppActions actions) : Observable
+{
+    private string name = "", server = "", transport = "UDP", fileName = "", userName = "";
+    private CodeFormat format;
+    private CodeState? code;
+    private Connection connection = new Connection.None();
+    private DateTimeOffset now;
+    private IReadOnlyList<ProfileLine> leftOut = [];
+    private IReadOnlyList<ActivityEntry> activity = [];
+    private bool codeCopied, passwordCopied, detailsCopied;
+    private FailureCard? failure;
+
+    public AppState App => app;
+
+    public string Name { get => name; set => Set(ref name, value); }
+
+    /// "vpn.example.com:1194"
+    public string Server { get => server; set => Set(ref server, value); }
+    public string Transport { get => transport; set => Set(ref transport, value); }
+    public string FileName { get => fileName; set => Set(ref fileName, value); }
+    public string UserName { get => userName; set => Set(ref userName, value); }
+    public CodeFormat Format { get => format; set => Set(ref format, value); }
+
+    /// Null for a profile without a code secret.
+    public CodeState? Code { get => code; set => Set(ref code, value); }
+
+    /// The lines the service leaves out on Windows, such as `block-outside-dns`.
+    public IReadOnlyList<ProfileLine> LeftOut { get => leftOut; set => Set(ref leftOut, value); }
+
+    /// Oldest first.
+    public IReadOnlyList<ActivityEntry> Activity { get => activity; set => Set(ref activity, value); }
+
+    /// The time the texts are worked out for.
+    public DateTimeOffset Now { get => now; set => Set(ref now, value); }
+
+    // "Copied ✓" on the button for a moment.
+    public bool CodeCopied { get => codeCopied; set => Set(ref codeCopied, value); }
+    public bool PasswordCopied { get => passwordCopied; set => Set(ref passwordCopied, value); }
+    public bool DetailsCopied { get => detailsCopied; set => Set(ref detailsCopied, value); }
+
+    public Connection Connection
+    {
+        get => connection;
+        set
+        {
+            failure = value is Connection.Failed failed ? new FailureCard(failed.Failure, this, actions) : null;
+            Set(ref connection, value);
+        }
+    }
+
+    // MARK: status
+
+    public Connection.Up? Up => connection as Connection.Up;
+    public bool IsUp => Up != null;
+    public bool IsBusy => connection is Connection.Connecting or Connection.WaitingForCode;
+    public bool IsActive => IsUp || IsBusy;
+    public FailureCard? Failure => failure;
+    public bool HasFailure => failure != null;
+    public bool HasNoFailure => failure == null;
+
+    public StatusSign Sign => connection switch
+    {
+        Connection.Up => StatusSign.On,
+        Connection.Connecting => StatusSign.Busy,
+        Connection.WaitingForCode => StatusSign.Waiting,
+        Connection.Failed { Failure.Kind: FailureKind.Unreachable } => StatusSign.Unreachable,
+        Connection.Failed when failure!.IsError => StatusSign.Error,
+        Connection.Failed => StatusSign.Notice,
+        _ => StatusSign.Off
+    };
+
+    public bool ShowsOff => Sign == StatusSign.Off;
+    public bool ShowsOn => Sign == StatusSign.On;
+    public bool ShowsBusy => Sign == StatusSign.Busy;
+    public bool ShowsWaiting => Sign is StatusSign.Waiting or StatusSign.Notice;
+    public bool ShowsError => Sign is StatusSign.Error or StatusSign.Unreachable;
+
+    /// Short, for the list and the tray: "Connected · 1h 12m".
+    public string RowStatus => connection switch
+    {
+        Connection.Up up => Join(Texts.Connected, Uptime(up)),
+        Connection.Connecting => Texts.Connecting,
+        Connection.WaitingForCode waiting => string.Format(Texts.WaitingRow, waiting.Seconds),
+        _ => failure?.Row ?? Texts.Disconnected
+    };
+
+    /// For the profile's page: "Connected · 1h 12m · 10.8.0.6".
+    public string LongStatus => connection switch
+    {
+        Connection.Up up => Join(Texts.Connected, Uptime(up), up.Address),
+        Connection.Connecting => string.Format(Texts.ConnectingTo, server),
+        Connection.WaitingForCode waiting => string.Format(Texts.WaitingLong, waiting.Seconds),
+        _ => failure?.Long ?? Texts.Disconnected
+    };
+
+    public string Subtitle => Join(server, "OpenVPN", transport);
+
+    // MARK: the main button
+
+    public string ActionText => connection switch
+    {
+        Connection.Up => Texts.Disconnect,
+        Connection.Connecting or Connection.WaitingForCode => Texts.Cancel,
+        Connection.Failed { Failure.Kind: FailureKind.SignInExpired } => Texts.Connect,
+        Connection.Failed => Texts.TryAgain,
+        _ => Texts.Connect
+    };
+
+    public bool IsMainAction => !IsBusy;
+    public Command Act => new(() => { if (IsActive) actions.Disconnect(this); else app.Connect(this); });
+
+    /// The switch in the tray's flyout.
+    public bool IsSwitchedOn
+    {
+        get => IsActive;
+        set { if (value != IsActive) Act.Execute(null); }
+    }
+
+    // MARK: cards
+
+    public bool HasCode => code != null;
+    public bool ShowsCode => HasCode && HasNoFailure;
+    public bool HasLeftOut => leftOut.Count > 0 && HasNoFailure;
+    public string LeftOutTitle => leftOut.Count == 1 ? Texts.LeftOutOne : string.Format(Texts.LeftOutMany, leftOut.Count);
+    public bool HasNoActivity => activity.Count == 0;
+
+    private bool SendsNext => connection is Connection.WaitingForCode;
+
+    /// What stands before and after the hidden password: "" and "482913".
+    public string BeforePassword => ShownCode is { } c && format == CodeFormat.Prepend ? c : "";
+    public string AfterPassword => ShownCode is { } c
+        ? format switch { CodeFormat.Append => c, CodeFormat.Colon => ":" + c, CodeFormat.Comma => "," + c, _ => "" }
+        : "";
+
+    private string? ShownCode => code == null ? null : SendsNext ? code.Next : code.Current;
+
+    public string ReceivesNote => code == null ? Texts.PasswordOnly
+        : SendsNext ? string.Format(Texts.FormatNext, FormatName(format))
+        : Up is { } up ? string.Format(Texts.FormatSent, FormatName(format), up.CodeSentAt.ToString("HH:mm:ss"))
+        : string.Format(Texts.FormatPreview, FormatName(format));
+
+    public string ReceivesSpoken =>
+        $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
+        + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, {ReceivesNote}";
+
+    public string? Address => Up?.Address;
+    public string? Since => Up?.Since.ToString("t", CultureInfo.CurrentCulture);
+    public IReadOnlyList<string> Routes => Up?.Routes ?? [];
+    public string? Dns => Up is not { } up ? null
+        : up.DnsDomains.Count == 0 ? string.Join(", ", up.DnsServers)
+        : string.Format(Texts.DnsFor, string.Join(", ", up.DnsServers), string.Join(", ", up.DnsDomains));
+
+    public string CopyCodeText => codeCopied ? Texts.Copied : Texts.CopyCode;
+    public string CopyPasswordText => passwordCopied ? Texts.Copied : Texts.CopyPasswordCode;
+    public string CopyDetailsText => detailsCopied ? Texts.Copied : Texts.CopyDetails;
+
+    // MARK: commands
+
+    public Command CopyCode => new(() => actions.CopyCode(this));
+    public Command CopyPassword => new(() => actions.CopyPasswordAndCode(this));
+    public Command CopyDetails => new(() => actions.CopyDetails(this));
+    public Command Edit => new(() => app.StartEdit(this));
+    public Command Delete => new(() => app.Dialog = new DeleteQuestion(this, app, actions));
+
+    /// "Work, Connected · 1h 12m, 4 8 2 9 1 3, 12 seconds left", for screen readers.
+    public string Spoken => code == null ? $"{name}, {RowStatus}" : $"{name}, {RowStatus}, {code.Spoken}";
+
+    /// On every change of the page, a screen reader would read the seconds aloud. It hears this instead.
+    public string Announced => connection switch
+    {
+        Connection.Up up => Join(Texts.Connected, up.Address),
+        Connection.WaitingForCode => Texts.FreshCode,
+        _ => LongStatus
+    };
+
+    public static string FormatName(CodeFormat format) => format switch
+    {
+        CodeFormat.Append => Texts.FormatAppend,
+        CodeFormat.Prepend => Texts.FormatPrepend,
+        CodeFormat.Colon => Texts.FormatColon,
+        _ => Texts.FormatComma
+    };
+
+    private string Uptime(Connection.Up up)
+    {
+        var time = now - up.Since;
+        return time.TotalHours >= 1 ? string.Format(Texts.UptimeHours, (int)time.TotalHours, time.Minutes)
+            : time.TotalMinutes >= 1 ? string.Format(Texts.UptimeMinutes, time.Minutes)
+            : Texts.JustNow;
+    }
+
+    private static string Join(params string[] parts) => string.Join(" · ", parts.Where(part => part.Length > 0));
+}

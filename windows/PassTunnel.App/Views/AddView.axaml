@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.AddView" x:DataType="s:AddState">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="32,28" Spacing="16" MaxWidth="1000">
+      <Image Source="/Assets/PassTunnel.png" Width="52" Height="52" HorizontalAlignment="Left" IsVisible="{Binding IsFirst}"
+             RenderOptions.BitmapInterpolationMode="HighQuality" AutomationProperties.AccessibilityView="Raw" />
+      <StackPanel Spacing="8">
+        <TextBlock Classes="title" Text="{Binding Title}" />
+        <TextBlock Classes="wrap quiet" MaxWidth="560" HorizontalAlignment="Left" Text="{x:Static t:Texts.AddIntro}" />
+      </StackPanel>
+
+      <Border Classes="card" IsVisible="{Binding HasError}" AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="{Binding ErrorTitle}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <c:Glyph Classes="bad" Size="18" Line="2" Data="{StaticResource IconError}" VerticalAlignment="Top" Margin="0,1,0,0" />
+          <StackPanel Grid.Column="1" Spacing="3">
+            <TextBlock Classes="strong wrap bad" Text="{Binding ErrorTitle}" />
+            <TextBlock Classes="wrap" Text="{Binding ErrorText}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Panel x:Name="DropArea" DragDrop.AllowDrop="True" Background="Transparent">
+        <Rectangle x:Name="DropEdge" Fill="{DynamicResource Inset}" Stroke="{DynamicResource Text3}" StrokeThickness="1.5" StrokeDashArray="3,3" RadiusX="8" RadiusY="8" />
+        <StackPanel Margin="24,28" Spacing="8" HorizontalAlignment="Center">
+          <c:Glyph Classes="quiet" Size="28" Line="1.4" Data="{StaticResource IconFile}" HorizontalAlignment="Center" />
+          <TextBlock Classes="strong wrap" FontSize="16" TextAlignment="Center" Text="{x:Static t:Texts.DropFile}" />
+          <TextBlock Classes="note" TextAlignment="Center" MaxWidth="420" Text="{x:Static t:Texts.DropFileHint}" />
+          <Button Classes="main" MinWidth="130" HorizontalAlignment="Center" Margin="0,8,0,0" Content="{x:Static t:Texts.ChooseFile}" Click="OnChooseFile" />
+        </StackPanel>
+      </Panel>
+
+      <TextBlock Classes="section" Margin="0,4,0,-6" Text="{x:Static t:Texts.HaveReady}" />
+      <c:Columns MinColumnWidth="240">
+        <Border Classes="card">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <c:Glyph Size="20" Line="1.5" Data="{StaticResource IconPerson}" VerticalAlignment="Top" />
+            <StackPanel Grid.Column="1" Spacing="2">
+              <TextBlock Classes="strong wrap" Text="{x:Static t:Texts.ReadyUser}" />
+              <TextBlock Classes="note" Text="{x:Static t:Texts.ReadyUserWhy}" />
+            </StackPanel>
+          </Grid>
+        </Border>
+        <Border Classes="card">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <c:Glyph Size="20" Line="1.5" Data="{StaticResource IconKey}" VerticalAlignment="Top" />
+            <StackPanel Grid.Column="1" Spacing="2">
+              <TextBlock Classes="strong wrap" Text="{x:Static t:Texts.ReadySecret}" />
+              <TextBlock Classes="note" Text="{x:Static t:Texts.ReadySecretWhy}" />
+            </StackPanel>
+          </Grid>
+        </Border>
+      </c:Columns>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

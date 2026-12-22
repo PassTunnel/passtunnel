@@ -1,0 +1,12 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.StatusDot" x:DataType="s:ProfileState">
+  <!-- Full while something is going on or wrong, a ring at rest. -->
+  <Panel Width="8" Height="8" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+    <Ellipse Stroke="{DynamicResource Text3}" StrokeThickness="1.4" IsVisible="{Binding ShowsOff}" />
+    <Ellipse Fill="{DynamicResource Good}" IsVisible="{Binding ShowsOn}" />
+    <Ellipse Fill="{DynamicResource Text}" IsVisible="{Binding ShowsBusy}" />
+    <Ellipse Fill="{DynamicResource WaitingRing}" IsVisible="{Binding ShowsWaiting}" />
+    <Ellipse Fill="{DynamicResource BadDot}" IsVisible="{Binding ShowsError}" />
+  </Panel>
+</UserControl>

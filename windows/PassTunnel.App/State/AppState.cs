@@ -1,0 +1,126 @@
+namespace PassTunnel.App.State;
+
+/// The add page, and why the last file could not be added.
+public sealed class AddState(AppState app) : Observable
+{
+    private string? errorTitle, errorText;
+
+    public bool IsFirst => app.Profiles.Count == 0;
+    public string Title => IsFirst ? Texts.AddFirstVpn : Texts.AddVpn;
+    public string? ErrorTitle => errorTitle;
+    public string? ErrorText => errorText;
+    public bool HasError => errorTitle != null;
+
+    public void Refuse(string fileName, string reason)
+    {
+        (errorTitle, errorText) = (string.Format(Texts.CannotAdd, fileName), reason);
+        Changed();
+    }
+}
+
+/// What the window and the tray's flyout show.
+public sealed class AppState : Observable
+{
+    private readonly IAppActions actions;
+    private readonly List<ProfileState> profiles = [];
+    private IReadOnlyList<ProfileState> visible = [];
+    private ProfileState? selected;
+    private object page;
+    private DialogState? dialog;
+    private string search = "";
+
+    public AppState(Func<AppState, IAppActions> makeActions)
+    {
+        actions = makeActions(this);
+        Settings = new SettingsState(this, actions);
+        page = new AddState(this);
+    }
+
+    public IAppActions Actions => actions;
+    public SettingsState Settings { get; }
+    public IReadOnlyList<ProfileState> Profiles => profiles;
+
+    /// Those that match the search.
+    public IReadOnlyList<ProfileState> Visible => visible;
+
+    public string Search { get => search; set { search = value; Filter(); } }
+
+    /// `ProfileState`, `AddState`, `ReviewState` or `SettingsState`.
+    public object Page { get => page; private set => Set(ref page, value); }
+
+    public DialogState? Dialog { get => dialog; set => Set(ref dialog, value); }
+    public bool HasDialog => dialog != null;
+
+    /// The profile of the page. The list has no selection while the page shows something else.
+    public ProfileState? Selected
+    {
+        get => page as ProfileState;
+        set
+        {
+            if (value == null || value == page) return; // null: the list was filtered or filled again
+            selected = value;
+            Page = value;
+        }
+    }
+
+    public bool IsEmpty => profiles.Count == 0;
+    public bool HasNoMatch => !IsEmpty && visible.Count == 0;
+    public string NoMatchText => string.Format(Texts.NoMatch, search);
+    public bool IsAddOpen => page is AddState or ReviewState;
+    public bool IsSettingsOpen => page is SettingsState;
+
+    /// The one that is connected or about to be.
+    public ProfileState? Active => profiles.Find(profile => profile.IsActive);
+    public string TrayStatus => Active switch
+    {
+        { IsUp: true } profile => string.Format(Texts.ConnectedTo, profile.Name),
+        { } => Texts.Connecting,
+        null => Texts.NotConnected
+    };
+    public string TrayTip => Active is { IsUp: true } profile ? string.Format(Texts.TrayConnected, profile.Name) : Texts.TrayNotConnected;
+
+    public Command OpenAdd => new(StartAdd);
+    public Command OpenSettings => new(() => Page = Settings);
+
+    // From the tray's flyout.
+    public Command OpenWindow => new(actions.ShowWindow);
+    public Command OpenSettingsWindow => new(() => { Page = Settings; actions.ShowWindow(); });
+    public Command Quit => new(actions.Quit);
+
+    public void StartAdd() => Page = new AddState(this);
+    public void ShowReview(ReviewState review) => Page = review;
+    public void StartEdit(ProfileState profile) => Dialog = new EditState(profile, this, actions);
+    public void OpenFile(string path) => actions.OpenFile(path);
+    public void CloseSettings() => ShowProfile();
+
+    public void Connect(ProfileState profile)
+    {
+        if (Active is { } other && other != profile) Dialog = new SwitchQuestion(other, profile, this, actions);
+        else actions.Connect(profile);
+    }
+
+    public void Insert(ProfileState profile)
+    {
+        profiles.Add(profile);
+        profile.PropertyChanged += (_, _) => { Changed(nameof(TrayStatus)); Changed(nameof(TrayTip)); };
+        Filter();
+    }
+
+    public void Remove(ProfileState profile)
+    {
+        profiles.Remove(profile);
+        if (selected == profile) selected = null;
+        ShowProfile();
+        Filter();
+    }
+
+    /// The last profile shown, else the first, else the page to add one.
+    public void ShowProfile() => Page = (object?)selected ?? (object?)profiles.FirstOrDefault() ?? new AddState(this);
+
+    private void Filter()
+    {
+        var text = search.Trim();
+        visible = [.. profiles.Where(profile => profile.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase))];
+        Changed();
+    }
+}
