@@ -521,6 +521,24 @@ the tunnel, where the decoy has to see it, and then for another one with the tun
 nothing but the one whole name the step asks for on purpose, which shows that it would have written down more. In the fourth run it was so, and
 `wpad` was asked for at the decoy only.
 
+## A lost runner
+
+Twice on 2026-12-22 a proof ended with "The hosted runner lost communication with the server", without a log or evidence (issue #418): the installer's in run 51131522118 and this one in run
+51163911460. The machine freezes when WSL starts, with or without PassTunnel:
+
+- **It was seen again with small records that left the machine every 30 seconds** (run 51186086991). One machine that only made a Linux in WSL, without PassTunnel or OpenVPN for Windows, sent nothing after the first 30 seconds. Two with
+  the installer's proof went silent 27 to 57 seconds after the step had begun. WSL starts there after about 45 seconds, and the installer is first run after 104 at the earliest.
+- **The first two fit.** GitHub reports a loss late: two machines that cut off their own network and one that stopped Windows with a bug check were reported 44.4 to 44.6 minutes afterwards (run 51176314085). Counted back,
+  the first machine was gone about 75 seconds after its step had begun and the second about 25, each give or take a minute. The service gets its adapter after 80 seconds at the earliest.
+- **All three new ones had the same processor**, AMD EPYC 9V45: 3 of 6 machines with it that started WSL froze, and none of 19 with another one.
+- **Without WSL nothing froze.** Two machines, one of them with that processor, installed and uninstalled PassTunnel 40 times in 28 minutes, with 280 sessions, 160 of them full tunnels, and with `openvpn.exe` and the service killed 80 times each.
+
+It is a [known fault of the runners](https://github.com/actions/runner-images/issues/14938): on some of Azure's hardware the whole virtual machine can freeze when Hyper-V runs in it. No limit of a step fires on a frozen
+machine. Run the failed job again: it mostly gets another machine.
+
+If another one is lost, count back 44.5 minutes from the end of the job. If that is after PassTunnel's first step, the cause is open. A crash of Windows looks the same from outside, but the machine is back after two
+minutes. A task at its start can then upload what the event log says, which worked for the bug check above.
+
 ## What the runs do not show
 
 - ARM64, a session of an hour, and a computer other than the runner.

@@ -350,6 +350,8 @@ little about a PC with x64, and nothing is installed.
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 
+If the job ends with "The hosted runner lost communication with the server", see [A lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner).
+
 ## What stays open
 
 - **When a program takes the driver away by force**, PassTunnel gets a new adapter, but the old device stays in Windows without a driver, also after uninstalling. In run 51017279381 the installer did not find it any more: Windows
