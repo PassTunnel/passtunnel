@@ -152,8 +152,10 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool ShowsCode => HasCode && HasNoFailure;
     public bool HasLeftOut => leftOut.Count > 0 && HasNoFailure;
     public string LeftOutTitle => leftOut.Count == 1 ? Texts.LeftOutOne : string.Format(Texts.LeftOutMany, leftOut.Count);
+    public string LeftOutWhy => leftOut.Count == 1 ? Texts.LeftOutWhyOne : Texts.LeftOutWhyMany;
     public bool HasNotSet => notSet.Count > 0 && IsUp;
     public string NotSetTitle => notSet.Count == 1 ? Texts.NotSetOne : string.Format(Texts.NotSetMany, notSet.Count);
+    public string NotSetWhy => notSet.Count == 1 ? Texts.NotSetWhyOne : Texts.NotSetWhyMany;
     public bool HasNoActivity => activity.Count == 0;
 
     private bool SendsNext => connection is Connection.WaitingForCode;

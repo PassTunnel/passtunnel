@@ -25,20 +25,22 @@ switch (args)
 
 static int Run(IReadOnlyList<(string Name, Action Check)> checks, string[] words)
 {
+    var limit = TimeSpan.FromSeconds(45);
     var failed = 0;
     var chosen = checks.Where(check => words.All(word => check.Name.Contains(word, StringComparison.OrdinalIgnoreCase))).ToList();
     foreach (var (name, check) in chosen)
     {
         var clock = Stopwatch.StartNew();
-        try
-        {
-            check();
-            Console.WriteLine($"ok    {name} ({clock.ElapsedMilliseconds} ms)");
-        }
-        catch (Exception e)
+        Exception? error = null;
+        // On a thread of its own: one that never ends is named, left behind, and ends with the program.
+        var thread = new Thread(() => { try { check(); } catch (Exception e) { error = e; } }) { IsBackground = true };
+        thread.Start();
+        if (!thread.Join(limit)) error = new CheckFailed($"it was not over after {limit.TotalSeconds} s");
+        if (error == null) Console.WriteLine($"ok    {name} ({clock.ElapsedMilliseconds} ms)");
+        else
         {
             failed++;
-            Console.WriteLine($"FAIL  {name}: {(e is CheckFailed ? e.Message : e)}");
+            Console.WriteLine($"FAIL  {name}: {(error is CheckFailed ? error.Message : error)}");
         }
     }
     Console.WriteLine($"{chosen.Count - failed} of {chosen.Count} checks passed");

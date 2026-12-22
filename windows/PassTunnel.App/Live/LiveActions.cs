@@ -256,7 +256,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             string? refusal = null;
             if (report.Servers.Count == 0) refusal = Texts.CannotAddNotOpenVpn;
             else if (report.Blocking.Count > 0 || report.Stored == null)
-                refusal = Texts.CannotAddLines + "\n" + string.Join('\n', report.Blocking.Select(line =>
+                refusal = (report.Blocking.Count == 1 ? Texts.CannotAddLinesOne : Texts.CannotAddLinesMany) + "\n" + string.Join('\n', report.Blocking.Select(line =>
                     string.Format(Texts.LineAndReason, line.Line, string.Format(Texts.ReasonBecause, line.Text, line.Reason))));
             else if (report.Stored.Length > MaxProfile) refusal = tooLarge;
             if (refusal == null) return (report, null);

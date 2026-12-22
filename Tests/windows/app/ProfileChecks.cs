@@ -13,6 +13,8 @@ internal static class ProfileChecks
     [
         ("a file is reviewed before it is added", Reviewed),
         ("lines the service leaves out are shown, also after a restart", LeftOut),
+        ("the ends of the lines make no difference", LineEnds),
+        ("one is one and two are two in the texts", OneOrMore),
         ("a file that only Windows cannot use is refused", RefusedOnWindows),
         ("a file that cannot be used is refused with a reason", Refused),
         ("a file may name others in its folder", NamesOthers),
@@ -73,6 +75,87 @@ internal static class ProfileChecks
         That(world.Service.Connects.Single().Config!.Contains("register-dns"), "the app left the line out itself");
     }
 
+    /// Many profiles that were made on Windows have CRLF, and some that were edited have both.
+    private static void LineEnds()
+    {
+        const string more = "setenv opt block-outside-dns\ndhcp-option DNS 10.8.0.1\nca acme-ca.crt\n";
+        const string certificate = "-----BEGIN CERTIFICATE-----\nMIIExampleCertificateOfAcme\n-----END CERTIFICATE-----\n";
+        // Without its own `ca`, so that one comes from a file.
+        var start = Profile.IndexOf("<ca>");
+        var profile = "register-dns\n" + Profile.Remove(start, Profile.IndexOf("<key>") - start) + more;
+        var challenge = profile.Replace("auth-user-pass\n", "auth-user-pass\nstatic-challenge \"Code\" 1\n");
+        string Mixed(string text) => string.Concat(text.Split('\n').SkipLast(1).Select((line, i) => line + (i % 2 == 0 ? "\r\n" : "\n")));
+        string Tried(Func<string, string> with)
+        {
+            var said = new List<string?> { new World().Refusal(Write("blocking.ovpn", with(Profile + "redirect-gateway block-local\n"))) };
+            var world = new World();
+            void Say(ReviewState review) => said.AddRange([review.Server, review.Transport, review.Certificates, $"{review.SignsIn} {review.Secret.IsRequired}",
+                .. review.Skipped.Select(line => $"{line.Number} {line.Text}|")]);
+            Write("acme-ca.crt", with(certificate));
+            Say(world.Review(with(profile)));
+            Say(world.Review(with(challenge)));
+            Say(world.Review(with(profile.Replace("auth-user-pass\n", ""))));
+
+            var work = world.Add(text: with(profile));
+            world.Restart();
+            work = world.Find("Work");
+            said.AddRange(work.LeftOut.Select(line => $"{line.Number} {line.Text}|"));
+            world.Connect(work);
+            said.Add(world.Service.Connects.Last().Config);
+            world.Disconnect(work);
+
+            // Changed, then with another file.
+            foreach (var file in new[] { null, with(challenge) })
+            {
+                work.Edit.Execute(null);
+                var edit = (EditState)world.App.Dialog!;
+                edit.Name = file == null ? "Lab" : "Work";
+                if (file != null)
+                {
+                    world.Actions.ReplaceFile(edit, Write("other.ovpn", file));
+                    world.Loop.Until(() => edit.File == "other.ovpn", "the file");
+                    said.AddRange([edit.FileText, edit.FileNote]);
+                }
+                edit.Save.Execute(null);
+                world.Loop.Settle();
+                world.Restart();
+                work = world.Find(file == null ? "Lab" : "Work");
+                world.Pass(60);
+                world.Connect(work);
+                That(work.IsUp, "it does not connect");
+                said.AddRange([world.Service.Connects.Last().Config, world.Service.Connects.Last().Secret?.Split(':')[0]]);
+                world.Disconnect(work);
+            }
+            // One of which nothing is left out or put in.
+            world.Connect(world.Add("Whole", text: with(Profile.Replace("script-security 2\nup /etc/openvpn/update-dns\n", ""))));
+            said.Add(world.Service.Connects.Last().Config);
+            return string.Join('\n', said);
+        }
+        var plain = Tried(text => text);
+        That(plain.Contains("SCRV1") && plain.Contains("1 register-dns|") && plain.Contains("MIIExampleCertificateOfAcme"), "too little was tried");
+        // Also to the byte in what the service gets.
+        Same(plain, Tried(text => text.Replace("\n", "\r\n")), "with CRLF");
+        Same(plain, Tried(Mixed), "with both");
+    }
+
+    /// One line is "it", not "they".
+    private static void OneOrMore()
+    {
+        var world = new World();
+        var work = world.Add();
+        foreach (var count in new[] { 1, 2 })
+        {
+            work.LeftOut = [.. Enumerable.Range(1, count).Select(line => new ProfileLine(line, "register-dns"))];
+            work.NotSet = [.. Enumerable.Repeat("10.30.0.0/16", count)];
+            var outside = new OutsideFiles([.. Enumerable.Repeat("/etc/note", count)]);
+            var blocking = world.Refusal(Write("blocking.ovpn", Profile + string.Concat(Enumerable.Repeat("redirect-gateway block-local\n", count))))!;
+            string[] texts = [work.LeftOutTitle, work.LeftOutWhy, work.NotSetTitle, work.NotSetWhy, outside.Title, outside.Why, outside.Allow, outside.ToFinish, blocking.Split('\n')[0],
+                new CodeState("482913", "739204", count).Spoken];
+            string[] many = ["They", "them", "lines", "settings of the VPN were", "Routes", "files", "seconds"];
+            foreach (var text in texts) That(many.Any(text.Contains) == (count > 1), $"{count}: {text}");
+        }
+    }
+
     private static void RefusedOnWindows()
     {
         var world = new World();
@@ -123,12 +206,12 @@ internal static class ProfileChecks
         That(world.Review("client\nremote vpn.example.com 443 tcp\nca acme-ca.crt\n").Outside == null, "a file of its own folder is taken for another");
 
         // The second `ca` is not among the certificates, which have each kind once.
-        var text = $"client\nremote vpn.example.com 443 tcp\nca acme-ca.crt\nca {path}\n";
+        var text = $"client\nremote vpn.example.com 443 tcp\nca acme-ca.crt\nca '{path}'\n";
         var review = world.Review(text);
         That(review.Outside!.Text.StartsWith('/') || review.Outside.Text.Contains(":\\"), "the path is not in full");
         That(review.Outside.Text.EndsWith("-elsewhere.txt") && !review.Outside.Text.Contains(".."), review.Outside.Text);
         Same("CA, also from outside the folder of the file", review.Certificates, "certificates");
-        That(!review.IsComplete && review.NextStep == Texts.AllowOutsideToFinish, "the user is not asked");
+        That(!review.IsComplete && review.NextStep == Texts.AllowOutsideToFinishOne, "the user is not asked");
         review.Add.Execute(null);
         That(world.App.Profiles.Count == 0 && world.Files.Contents.Count == 0, "it is added without an answer");
         review.Outside.IsAllowed = true;

@@ -10,7 +10,8 @@
   <data name="Profiles" xml:space="preserve"><value>Profiles</value></data>
   <data name="SearchProfiles" xml:space="preserve"><value>Search profiles</value></data>
   <data name="NoMatch" xml:space="preserve"><value>No profiles match “{0}”.</value></data>
-  <data name="DamagedFiles" xml:space="preserve"><value>Can’t be read, and left as it is: {0}</value><comment>{0}: file names</comment></data>
+  <data name="DamagedFilesOne" xml:space="preserve"><value>Can’t be read, and left as it is: {0}</value><comment>{0}: file names</comment></data>
+  <data name="DamagedFilesMany" xml:space="preserve"><value>Can’t be read, and left as they are: {0}</value><comment>{0}: file names</comment></data>
   <data name="NoProfilesYet" xml:space="preserve"><value>No profiles yet.</value></data>
   <data name="AddOneToStart" xml:space="preserve"><value>Add one to get started.</value></data>
   <data name="AddVpn" xml:space="preserve"><value>Add a VPN</value></data>
@@ -44,7 +45,8 @@
 
   <!-- Code -->
   <data name="CurrentCode" xml:space="preserve"><value>Current code</value></data>
-  <data name="CodeSpoken" xml:space="preserve"><value>{0}, {1} seconds left, next code {2}</value><comment>{0}: the digits of the code, {2}: the digits of the next one. For screen readers.</comment></data>
+  <data name="CodeSpokenOne" xml:space="preserve"><value>{0}, 1 second left, next code {2}</value><comment>{0}: the digits of the code, {2}: the digits of the next one. For screen readers.</comment></data>
+  <data name="CodeSpokenMany" xml:space="preserve"><value>{0}, {1} seconds left, next code {2}</value><comment>{0}: the digits of the code, {2}: the digits of the next one. For screen readers.</comment></data>
   <data name="Next" xml:space="preserve"><value>Next</value></data>
   <data name="CopyCode" xml:space="preserve"><value>Copy code</value></data>
   <data name="CopyPasswordCode" xml:space="preserve"><value>Copy password + code</value></data>
@@ -100,10 +102,12 @@
   <!-- Left out -->
   <data name="LeftOutOne" xml:space="preserve"><value>1 line of this profile is left out</value></data>
   <data name="LeftOutMany" xml:space="preserve"><value>{0} lines of this profile are left out</value></data>
-  <data name="LeftOutWhy" xml:space="preserve"><value>They would change settings of this PC outside the tunnel, or do what PassTunnel does itself. The VPN connects without them.</value></data>
+  <data name="LeftOutWhyOne" xml:space="preserve"><value>It would change settings of this PC outside the tunnel, or do what PassTunnel does itself. The VPN connects without it.</value></data>
+  <data name="LeftOutWhyMany" xml:space="preserve"><value>They would change settings of this PC outside the tunnel, or do what PassTunnel does itself. The VPN connects without them.</value></data>
   <data name="NotSetOne" xml:space="preserve"><value>1 setting of the VPN was not applied</value></data>
   <data name="NotSetMany" xml:space="preserve"><value>{0} settings of the VPN were not applied</value></data>
-  <data name="NotSetWhy" xml:space="preserve"><value>Routes and DNS servers that the server asked for. The VPN works without them, but some addresses may not be reached.</value></data>
+  <data name="NotSetWhyOne" xml:space="preserve"><value>A route or a DNS server that the server asked for. The VPN works without it, but some addresses may not be reached.</value></data>
+  <data name="NotSetWhyMany" xml:space="preserve"><value>Routes and DNS servers that the server asked for. The VPN works without them, but some addresses may not be reached.</value></data>
 
   <!-- Failures -->
   <data name="NotSent" xml:space="preserve"><value>Your password and code were not sent.</value></data>
@@ -234,7 +238,8 @@
   <data name="CannotAddLarge" xml:space="preserve"><value>The file is too large. A profile has at most {0} KiB with its certificates.</value></data>
   <data name="CannotAddOpen" xml:space="preserve"><value>Windows could not open the file.</value></data>
   <data name="CannotAddMissing" xml:space="preserve"><value>It refers to the file “{0}”, which is not there or cannot be used. Put it in the same folder, or ask your IT team for a profile that contains everything.</value></data>
-  <data name="CannotAddLines" xml:space="preserve"><value>PassTunnel does not allow these lines, and the VPN would not work without them:</value></data>
+  <data name="CannotAddLinesOne" xml:space="preserve"><value>PassTunnel does not allow this line, and the VPN would not work without it:</value></data>
+  <data name="CannotAddLinesMany" xml:space="preserve"><value>PassTunnel does not allow these lines, and the VPN would not work without them:</value></data>
   <data name="CannotSave" xml:space="preserve"><value>It could not be saved. Is the disk full?</value></data>
   <data name="CannotSaveText" xml:space="preserve"><value>It cannot be saved like this. Check the name and the user name.</value></data>
 
@@ -259,10 +264,13 @@
   <data name="SkippedOne" xml:space="preserve"><value>1 line will be skipped</value></data>
   <data name="SkippedMany" xml:space="preserve"><value>{0} lines will be skipped</value></data>
   <data name="SkippedScripts" xml:space="preserve"><value>PassTunnel never runs scripts from a profile. DNS comes from what the server sends instead.</value></data>
-  <data name="SkippedWindows" xml:space="preserve"><value>Options that change settings of this PC outside the tunnel, or do what PassTunnel does itself, are left out too.</value></data>
-  <data name="OutsideTitle" xml:space="preserve"><value>The profile takes files from other folders</value></data>
-  <data name="OutsideWhy" xml:space="preserve"><value>They would become part of the profile, and PassTunnel would use them with the server. Only go on if you know that the profile needs them.</value></data>
-  <data name="OutsideAllow" xml:space="preserve"><value>Add what is in them to the profile</value></data>
+  <data name="SkippedWindows" xml:space="preserve"><value>Options that change settings of this PC outside the tunnel, or do what PassTunnel does itself, are left out.</value></data>
+  <data name="OutsideTitleOne" xml:space="preserve"><value>The profile takes a file from another folder</value></data>
+  <data name="OutsideTitleMany" xml:space="preserve"><value>The profile takes files from other folders</value></data>
+  <data name="OutsideWhyOne" xml:space="preserve"><value>It would become part of the profile, and PassTunnel would use it with the server. Only go on if you know that the profile needs it.</value></data>
+  <data name="OutsideWhyMany" xml:space="preserve"><value>They would become part of the profile, and PassTunnel would use them with the server. Only go on if you know that the profile needs them.</value></data>
+  <data name="OutsideAllowOne" xml:space="preserve"><value>Add what is in it to the profile</value></data>
+  <data name="OutsideAllowMany" xml:space="preserve"><value>Add what is in them to the profile</value></data>
   <data name="NeedsYou" xml:space="preserve"><value>Needs you</value></data>
   <data name="MissingOf" xml:space="preserve"><value>{0} of {1} missing</value></data>
   <data name="NothingMissing" xml:space="preserve"><value>Nothing missing</value></data>
@@ -286,7 +294,8 @@
   <data name="Remove" xml:space="preserve"><value>Remove</value></data>
   <data name="RemoveSecret" xml:space="preserve"><value>Remove the code secret</value></data>
   <data name="AddNameToFinish" xml:space="preserve"><value>Add a name to finish.</value></data>
-  <data name="AllowOutsideToFinish" xml:space="preserve"><value>Allow the files from other folders to finish.</value></data>
+  <data name="AllowOutsideToFinishOne" xml:space="preserve"><value>Allow the file from another folder to finish.</value></data>
+  <data name="AllowOutsideToFinishMany" xml:space="preserve"><value>Allow the files from other folders to finish.</value></data>
   <data name="AddUserToFinish" xml:space="preserve"><value>Add the user name to finish.</value></data>
   <data name="AddPasswordToFinish" xml:space="preserve"><value>Add the password to finish.</value></data>
   <data name="AddSecretToFinish" xml:space="preserve"><value>Add the code secret to finish.</value></data>
