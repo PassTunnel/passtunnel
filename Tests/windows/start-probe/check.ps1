@@ -69,7 +69,7 @@ try {
     }
     $text -split "`r?`n" | Where-Object { $_ -match '^[^ ]' } | Out-Host
     # It waits for the Enter key.
-    Stop-Process -Id $process.Id -ErrorAction Ignore
+    & taskkill.exe /F /PID $process.Id | Out-Host
     if ($text -match 'NOT DONE|PROBLEM' -or !$text.Contains('The part with administrator rights ended with 0.')) { throw 'The second part did not run as administrator.' }
     if ($text.Contains($user, 'OrdinalIgnoreCase') -or $text.Contains('C:\')) { throw 'The log has a private word.' }
     $parts = $text -split '======== Second part, as administrator'
