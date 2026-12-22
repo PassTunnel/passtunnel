@@ -352,6 +352,8 @@ The installer, its hash, the source archive and the pictures are the workflow's 
 The version of the one to try is 0.9.2. To tell a new build from the one on a computer, start the workflow by hand with another
 X.Y.Z above 0.9.0: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
 
+If the job ends with "The hosted runner lost communication with the server", see [A lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner).
+
 ## What stays open
 
 - **When a program takes the driver away by force**, PassTunnel gets a new adapter, but the old device stays in Windows without a driver, also after uninstalling. In run 51017279381 the installer did not find it any more: Windows
