@@ -393,6 +393,13 @@ function Assert-Same([object[]]$Before, [scriptblock]$State, [int]$Seconds = 60,
     throw "Different: $(($changes | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join ', ')"
 }
 
+# While we are installed: only what is ours may be new, and nothing may be gone. The PATH is one value, so it is compared on its own.
+function Assert-NothingGone([object[]]$Before, [string]$PathBefore) {
+    $gone = @(Compare-Object $Before @(Get-MachineState) | Where-Object SideIndicator -eq '<=' | Where-Object InputObject -notmatch '\\Session Manager\\Environment Path ').InputObject
+    if ($gone) { throw "Changed or gone: $($gone -join ', ')" }
+    if ((Get-RawPath) -cne "$PathBefore;$installDir\bin") { throw 'The PATH is not the old one with the command.' }
+}
+
 function Assert-NoTraceOfUs {
     $left = @(
         # Not the program of the proof that stands for Explorer.
@@ -924,6 +931,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     if (!(Test-Path -LiteralPath "$theirs\openvpn.exe")) { & "$PSScriptRoot/install-openvpn.ps1" }
     Start-Sleep 5
     $withOpenVpn = @(Get-MachineState)
+    $pathWithOpenVpn = Get-RawPath
     if (!@(Compare-Object $clean $withOpenVpn).Count) { throw 'The snapshot does not show OpenVPN.' }
     Step "beside somebody else's OpenVPN" {
         Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
@@ -932,9 +940,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         Connect-User $alice
         $path = (Get-Process -Name openvpn).Path
         if ($path -ne "$installDir\openvpn\openvpn.exe") { throw "It uses $path." }
-        # Only what is ours may be new, and nothing may be gone.
-        $gone = @(Compare-Object $withOpenVpn @(Get-MachineState) | Where-Object SideIndicator -eq '<=').InputObject
-        if ($gone) { throw "Changed or gone: $($gone -join ', ')" }
+        Assert-NothingGone $withOpenVpn $pathWithOpenVpn
         'nothing of it was changed'
         Invoke-Uninstaller
         Assert-NoTraceOfUs
