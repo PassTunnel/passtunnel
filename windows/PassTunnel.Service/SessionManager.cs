@@ -3,39 +3,63 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
-/// One tunnel for the whole machine. It belongs to the user who started it.
-internal sealed class SessionManager(StateDirectory state, PassTunnelCore core)
+/// One run of a tunnel (`Session`).
+internal interface ISession
 {
+    string Owner { get; }
+
+    /// What `status` says.
+    Reply Status { get; }
+
+    /// The reply to `connect`: connected, or why not (then everything is already cleaned up).
+    Task<Reply> Connected { get; }
+    Task<Reply> Ended { get; }
+
+    /// The first reason counts.
+    void RequestStop(string reason);
+    void Start(Action<Reply> onEnd);
+}
+
+/// One tunnel for the whole machine. It belongs to the user who started it, and ends when that user signs out of Windows: otherwise the
+/// next user of the computer could neither end it nor connect. `userOf` is `WindowsSession.UserOf`.
+internal sealed class SessionManager(
+    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, ISession> make, Func<uint, string?> userOf)
+{
+    /// <param name="Place">The Windows session it was started in.</param>
+    /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
+    private sealed record Current(ISession Session, uint Place, string? SignedIn);
+
     private readonly object gate = new();
 
     /// One config at a time for each user: checking one costs processor time.
     private readonly Quota checks = new(perUser: 1, total: 8);
-    private Session? current;
+    private Current? current;
     private bool stopping;
     private string? lastOwner;
     private Reply lastEnd = new("disconnected");
 
-    public async Task<Reply> Handle(string user, Request request)
+    public async Task<Reply> Handle(Caller caller, Request request)
     {
+        var user = caller.User;
         switch (request.Op)
         {
             case "status":
                 lock (gate)
                 {
                     if (current == null) return lastOwner == user ? lastEnd : new Reply("disconnected");
-                    return current.Owner == user ? current.Status : new Reply("in_use");
+                    return current.Session.Owner == user ? current.Session.Status : new Reply("in_use");
                 }
             case "connect":
-                return await Connect(user, request);
+                return await Connect(caller, request);
             case "disconnect":
-                Session session;
+                ISession session;
                 lock (gate)
                 {
                     if (current == null) return new Reply("not_connected");
-                    if (current.Owner != user) return new Reply("not_owner");
-                    session = current;
+                    if (current.Session.Owner != user) return new Reply("not_owner");
+                    session = current.Session;
                 }
-                session.RequestStop();
+                session.RequestStop(Reasons.Requested);
                 return await session.Ended;
             default:
                 return new Reply("bad_request");
@@ -44,18 +68,37 @@ internal sealed class SessionManager(StateDirectory state, PassTunnelCore core)
 
     public void Shutdown()
     {
-        Session? session;
+        ISession? session;
         lock (gate)
         {
             stopping = true;
-            session = current;
+            session = current?.Session;
         }
-        session?.RequestStop();
+        session?.RequestStop(Reasons.Requested);
         session?.Ended.Wait();
     }
 
-    private async Task<Reply> Connect(string user, Request request)
+    /// Windows says that somebody has signed out of a session.
+    public void SignedOut(uint place)
     {
+        lock (gate)
+            if (current?.Place == place) current.Session.RequestStop(Reasons.SignedOut);
+    }
+
+    /// For a sign-out that nobody told the service of, for example because it came before the session was there. Called every few seconds.
+    /// If Windows does not say who is signed in, the session goes on.
+    public void CheckSignedIn()
+    {
+        Current? seen;
+        lock (gate) seen = current;
+        if (seen?.SignedIn != null && userOf(seen.Place) is { } now && now != seen.SignedIn) seen.Session.RequestStop(Reasons.SignedOut);
+    }
+
+    private async Task<Reply> Connect(Caller caller, Request request)
+    {
+        var user = caller.User;
+        // Before anything that takes time, in which the user could sign out.
+        var signedIn = userOf(caller.WindowsSession);
         // Before the config is checked, which is the expensive part.
         lock (gate)
             if (Obstacle(user) is { } obstacle) return obstacle;
@@ -65,13 +108,13 @@ internal sealed class SessionManager(StateDirectory state, PassTunnelCore core)
         try { (config, credentials) = Prepare(request, () => ConfigPolicy.Check(core, request.Config ?? [])); }
         finally { checks.Return(user); }
 
-        Session? session = null;
+        ISession? session = null;
         try
         {
             lock (gate)
             {
                 if (Obstacle(user) is { } obstacle) return obstacle;
-                var started = new Session(user, config, credentials, state);
+                var started = make(user, config, credentials);
                 started.Start(end =>
                 {
                     Log.Write($"session ended: {end}");
@@ -82,7 +125,8 @@ internal sealed class SessionManager(StateDirectory state, PassTunnelCore core)
                         lastEnd = end;
                     }
                 });
-                session = current = started;
+                current = new Current(started, caller.WindowsSession, signedIn);
+                session = started;
             }
         }
         finally
@@ -119,6 +163,6 @@ internal sealed class SessionManager(StateDirectory state, PassTunnelCore core)
 
     private Reply? Obstacle(string user) =>
         stopping ? new Reply("service_stopping")
-        : current != null ? new Reply(current.Owner == user ? "already_connected" : "in_use")
+        : current != null ? new Reply(current.Session.Owner == user ? "already_connected" : "in_use")
         : null;
 }

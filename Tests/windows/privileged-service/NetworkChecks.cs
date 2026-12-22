@@ -222,6 +222,9 @@ internal static class NetworkChecks
         var split = SetUp(Reported("10.99.0.0 255.255.0.0"), [server]);
         Check("a server without domains gets every name, also in a split tunnel", Names(split) == ". at 10.77.0.1" && OnAdapter(split) == "10.77.0.1 ");
         Check("a split tunnel has no filter", split.Filters.Length == 0);
+        static string Told(TunnelSetup setup) => $"{setup.Tunnel.Address}; {string.Join(" ", setup.Tunnel.Routes)}; {string.Join(" ", setup.Tunnel.DnsServers)}; {string.Join(" ", setup.Tunnel.DnsDomains)}";
+        Check($"the reply has the address, the routes and the servers: {Told(split)}", Told(split) == "10.77.0.2; 10.77.0.0/24 10.99.0.0/16; 10.77.0.1; ");
+        Check($"a full tunnel is one route, not its two halves: {Told(SetUp(full, [server]))}", Told(SetUp(full, [server])) == "10.77.0.2; 0.0.0.0/0; 10.77.0.1; ");
         Check("DNS comes after the routes, and the rule for names is there as long as the adapter's settings", split.Changes is [RouteChange, NameRuleChange, AdapterDnsChange]);
         string[] domains = ["dns server 1 address 10.77.0.1", "dns server 1 resolve-domains corp.example"];
         var some = SetUp(Reported(), domains);
@@ -247,6 +250,8 @@ internal static class NetworkChecks
         var shared = SetUp(Reported(), [.. domains, "dns server 1 resolve-domains b.example"], rules: Other(".Corp.example"));
         Check($"a name with somebody else's rule stays there: {Said(shared)}", Names(shared) == "b.example .b.example at 10.77.0.1" && shared.Summary.Contains("for b.example")
             && Said(shared) == "DNS for corp.example (another program has a rule for it)");
+        Check($"the reply has only names that go to the VPN, each once: {Told(shared)}", Told(shared) == "10.77.0.2; 10.77.0.0/24; 10.77.0.1; b.example");
+        Check("and no server if none was set", Told(SetUp(Reported(), domains, rules: Other(".example"))) == "10.77.0.2; 10.77.0.0/24; ; ");
         Check("a rule above it counts, too", SetUp(Reported(), domains, rules: Other(".example")) is { Changes: [], LeftOut.Length: 1 } above && above.Summary.EndsWith("DNS as before"));
         Check("a rule below it does not", Names(SetUp(Reported(), domains, rules: Other(".a.corp.example"))) == "corp.example .corp.example at 10.77.0.1");
         Check("one for the name alone leaves what is below", Names(SetUp(Reported(), domains, rules: Other("corp.example"))) == ".corp.example at 10.77.0.1");

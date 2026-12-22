@@ -7,9 +7,11 @@
     <DataTemplate DataType="s:AddState"><v:AddView /></DataTemplate>
     <DataTemplate DataType="s:ReviewState"><v:ReviewView /></DataTemplate>
     <DataTemplate DataType="s:SettingsState"><v:SettingsView /></DataTemplate>
+    <DataTemplate DataType="s:SetupState"><v:SetupView /></DataTemplate>
     <DataTemplate DataType="s:EditState"><v:EditDialog /></DataTemplate>
     <DataTemplate DataType="s:DeleteQuestion"><v:DeleteDialog /></DataTemplate>
     <DataTemplate DataType="s:SwitchQuestion"><v:SwitchDialog /></DataTemplate>
+    <DataTemplate DataType="s:QuitQuestion"><v:QuitDialog /></DataTemplate>
   </UserControl.DataTemplates>
 
   <UserControl.Styles>

@@ -1,0 +1,59 @@
+using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
+
+namespace PassTunnel.App.Live;
+
+/// What the service's replies mean for the user (docs/WINDOWS_PRIVILEGED_SERVICE.md, "Sign-in").
+public static class Failures
+{
+    /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
+    /// <param name="wasUp">It was connected before.</param>
+    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null)
+    {
+        switch (reply.Code)
+        {
+            case "sign_in_refused": return new(FailureKind.SignInRejected, sent, Shown(reply), secondsLeft);
+            case "sign_in_expired": return new(FailureKind.SignInExpired, sent);
+            case "service_stopping": return new(FailureKind.ServiceNotRunning, sent);
+            case "config_not_allowed" when reply.Line is { } line:
+                return new(FailureKind.ProfileRefused, sent, line.Reason, Line: new ProfileLine(line.Number, line.Directive));
+            case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply));
+            // Somebody else's session can only be there when this one is over.
+            case "in_use" when !wasUp: return new(FailureKind.InUse, sent);
+        }
+        if (wasUp) return new(FailureKind.Dropped, sent, reply.Code == "disconnected" ? Shown(reply) : Reason(reply));
+        if (reply is { Code: "connect_failed", Reason: Reasons.Timeout })
+            return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, PipeClient.ConnectSeconds));
+        // OpenVPN ends without having sent anything when no server answers.
+        if (reply is { Code: "connect_failed", Reason: Reasons.ServerLost } || !sent && reply is { Code: "connect_failed", Reason: Reasons.OpenVpnExited })
+            return new(FailureKind.Unreachable, sent, Words(reply.Detail));
+        return new(FailureKind.Other, sent, Reason(reply) + ".");
+    }
+
+    public static Failure Explain(ServiceFailure failure, bool sent) => failure switch
+    {
+        { State: ServiceState.NoAccess } => new(FailureKind.NoAccess, sent),
+        { State: not null } => new(FailureKind.ServiceNotRunning, sent),
+        { Code: { } code } => new(FailureKind.Other, sent, Reason(new Reply(code)) + "."),
+        _ when sent => new(FailureKind.Other, sent, Texts.ReasonNoReply + "."),
+        _ => new(FailureKind.ServiceNotRunning, sent)
+    };
+
+    /// In the app's words if it has any, with those of the service.
+    private static string Reason(Reply reply)
+    {
+        var text = Texts.ResourceManager.GetString("Reason_" + reply.Code, Texts.Culture) ?? string.Format(Texts.ReasonUnknown, reply.Code);
+        return Shown(reply) is { } detail ? string.Format(Texts.ReasonBecause, text, detail) : text;
+    }
+
+    /// Why it ended, with what OpenVPN or Windows says about it.
+    private static string? Shown(Reply reply)
+    {
+        var detail = Words(reply.Detail);
+        if (Words(reply.Reason) is not { } reason) return detail;
+        var text = Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture) ?? reason;
+        return detail == null ? text : $"{text}: {detail}";
+    }
+
+    private static string? Words(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+}

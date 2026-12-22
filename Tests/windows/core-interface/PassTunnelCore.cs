@@ -54,14 +54,14 @@ public sealed unsafe class PassTunnelCore
     /// </summary>
     /// <param name="path">
     /// The full path, so that Windows does not search for the library. The Swift runtime is linked into it, so there are no
-    /// Swift DLLs to ship. It does need the Visual C++ runtime (<c>VCRUNTIME140.dll</c>, <c>MSVCP140.dll</c>): for a DLL that
-    /// is missing, Windows goes on to the folders in PATH, which is not safe in a service.
+    /// Swift DLLs to ship. It does need the Visual C++ runtime (<c>VCRUNTIME140.dll</c>, <c>MSVCP140.dll</c>), which Windows
+    /// looks for in the library's folder and in System32, and nowhere else.
     /// </param>
     /// <exception cref="InvalidOperationException">The library has another interface version.</exception>
     public PassTunnelCore(string path)
     {
         if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("A full path is required.", nameof(path));
-        var library = NativeLibrary.Load(path);
+        var library = Load(path);
         var version = (delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(library, "passtunnel_interface_version");
         if (version() != InterfaceVersion)
             throw new InvalidOperationException($"{Path.GetFileName(path)} has interface {version()}, expected {InterfaceVersion}.");
@@ -71,6 +71,18 @@ public sealed unsafe class PassTunnelCore
         if (NativeLibrary.TryGetExport(library, "passtunnel_call", out export))
             call = (delegate* unmanaged[Cdecl]<byte*, nint, byte*, nint, byte**, nint*, int>)export;
     }
+
+    static nint Load(string path)
+    {
+        // Without these, Windows goes on to the folders in PATH, where somebody else could put a DLL.
+        const uint searchLibraryFolder = 0x100, searchSystem32 = 0x800;
+        if (!OperatingSystem.IsWindows()) return NativeLibrary.Load(path);
+        var library = LoadLibraryExW(path, 0, searchLibraryFolder | searchSystem32);
+        return library != 0 ? library : throw new DllNotFoundException($"{path}: {Marshal.GetLastPInvokeErrorMessage()}");
+    }
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern nint LoadLibraryExW(string path, nint reserved, uint flags);
 
     /// <summary>Whether this is the service's library, not the app's.</summary>
     public bool IsForService => sanitize != null;

@@ -140,10 +140,6 @@ internal static class Native
     [DllImport("kernel32", SetLastError = true)]
     public static extern bool GetExitCodeProcess(SafeWaitHandle process, out uint exitCode);
 
-    /// With a full path and flags that keep Windows from searching anywhere else.
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern IntPtr LoadLibraryExW(string path, IntPtr reserved, uint flags);
-
     // Addresses, routes and connections. Layouts from netioapi.h and tcpmib.h.
 
     [StructLayout(LayoutKind.Explicit, Size = 28)]
@@ -365,6 +361,12 @@ internal static class Native
 
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr RegisterServiceCtrlHandlerExW(string name, ServiceHandler handler, IntPtr context);
+
+    [DllImport("wtsapi32", SetLastError = true)]
+    public static extern bool WTSQuerySessionInformationW(IntPtr server, uint session, int what, out IntPtr text, out uint size);
+
+    [DllImport("wtsapi32")]
+    public static extern void WTSFreeMemory(IntPtr memory);
 
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool SetServiceStatus(IntPtr service, ref ServiceStatus status);

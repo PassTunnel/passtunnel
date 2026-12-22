@@ -1,7 +1,6 @@
 namespace PassTunnel.App.State;
 
-/// What the views can ask for beyond showing something else. Implemented with example data now (`ExampleActions`), and later by the
-/// part that talks to the service, the profile library and Windows.
+/// What the views can ask for beyond showing something else: `LiveActions` does it, and `ExampleActions` pretends to for the pictures.
 public interface IAppActions
 {
     void Connect(ProfileState profile);
@@ -18,16 +17,29 @@ public interface IAppActions
     /// Checks what was typed into `secret`.
     void ReadSecret(SecretState secret);
 
-    ProfileState Add(ReviewState review);
-    void Save(EditState edit);
+    /// Null when it could not be saved. Then the review says why.
+    ProfileState? Add(ReviewState review);
+
+    /// Reads another .ovpn file for the profile, or says in `edit` why it cannot be used. Nothing is saved yet.
+    void ReplaceFile(EditState edit, string path);
+
+    /// False when it could not be saved. Then `edit` says why.
+    bool Save(EditState edit);
     void Delete(ProfileState profile);
     void CopyCode(ProfileState profile);
     void CopyPasswordAndCode(ProfileState profile);
     void CopyDetails(ProfileState profile);
+    void CopyCommand(SetupState setup);
+
+    /// Asks the service again, and leaves the page `SetupState` when it answers.
+    void CheckService();
     void OpenDateAndTime();
     void OpenPage(AppPage page);
     void ShowWindow();
     void Quit();
+
+    /// After the question whether to disconnect.
+    void DisconnectAndQuit(QuitQuestion question);
 }
 
 /// What the links in the settings open.

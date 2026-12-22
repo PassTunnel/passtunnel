@@ -5,10 +5,6 @@ namespace PassTunnel.App.Example;
 /// Answers every wish of the views at once and in memory. It reads no file, sends nothing and leaves the clipboard alone.
 public sealed class ExampleActions(AppState app) : IAppActions
 {
-    /// Set by the window's side: showing and closing windows is not for the state.
-    public Action? WindowWanted { get; set; }
-    public Action? QuitWanted { get; set; }
-
     public void Connect(ProfileState profile)
     {
         profile.Connection = ExampleData.Up(profile.Now);
@@ -31,25 +27,32 @@ public sealed class ExampleActions(AppState app) : IAppActions
     {
         // Base32, as an authenticator app shows it, or a link. The real check is the library's.
         var text = secret.Text.Replace(" ", "");
+        if (text == "") return;
         var isLink = text.StartsWith("otpauth://", StringComparison.OrdinalIgnoreCase);
         secret.IsWrong = !isLink && text.Any(letter => !(char.IsAsciiLetter(letter) || letter is >= '2' and <= '7' or '='));
         if (!secret.IsWrong && (isLink || text.Length >= 16)) secret.Code = ExampleData.Code("New", DateTimeOffset.Now);
     }
 
-    public ProfileState Add(ReviewState review) =>
+    public ProfileState? Add(ReviewState review) =>
         ExampleData.Add(app, review.Name.Trim(), review.Server, DateTimeOffset.Now, review.Transport, review.Secret.IsAdded);
 
-    public void Save(EditState edit)
+    public void ReplaceFile(EditState edit, string path) => edit.File = Path.GetFileName(path);
+
+    public bool Save(EditState edit)
     {
         var profile = edit.Profile;
         (profile.Name, profile.UserName, profile.FileName) = (edit.Name.Trim(), edit.UserName.Trim(), edit.File);
         (profile.Format, profile.Code) = ((CodeFormat)edit.FormatIndex, edit.Secret.Code);
+        return true;
     }
 
     public void Delete(ProfileState profile) => app.Remove(profile);
     public void CopyCode(ProfileState profile) => ShowCopied(isCopied => profile.CodeCopied = isCopied);
     public void CopyPasswordAndCode(ProfileState profile) => ShowCopied(isCopied => profile.PasswordCopied = isCopied);
     public void CopyDetails(ProfileState profile) => ShowCopied(isCopied => profile.DetailsCopied = isCopied);
+
+    public void CopyCommand(SetupState setup) => ShowCopied(isCopied => setup.CommandCopied = isCopied);
+    public void CheckService() => app.ShowProfile();
 
     private static async void ShowCopied(Action<bool> show)
     {
@@ -60,6 +63,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
 
     public void OpenDateAndTime() { }
     public void OpenPage(AppPage page) { }
-    public void ShowWindow() => WindowWanted?.Invoke();
-    public void Quit() => QuitWanted?.Invoke();
+    public void ShowWindow() { }
+    public void Quit() { }
+    public void DisconnectAndQuit(QuitQuestion question) { }
 }

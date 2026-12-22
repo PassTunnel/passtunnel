@@ -1,12 +1,14 @@
 # Proves the privileged service in windows/PassTunnel.Service (docs/WINDOWS_PRIVILEGED_SERVICE.md) on a disposable Windows
 # runner, with the clients in privileged-service/. Called by run-openvpn-proof.ps1, whose Write-Evidence, Get-NetworkSnapshot,
-# Invoke-Linux, $linuxRoot and $proofRoot it uses. No password or code is ever written to the evidence.
+# Invoke-Linux, $distro, $linuxRoot and $proofRoot it uses. No password or code is ever written to the evidence.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$ProfilePath,
     [Parameter(Mandatory)] [string]$Token,
     # PassTunnelServiceCore.dll with the Swift runtime linked in.
-    [Parameter(Mandatory)] [string]$Core
+    [Parameter(Mandatory)] [string]$Core,
+    # PassTunnelAppCore.dll, the same way.
+    [Parameter(Mandatory)] [string]$AppCore
 )
 $ErrorActionPreference = 'Stop'
 
@@ -21,6 +23,8 @@ $stateDir = Join-Path $installDir 'state'
 $serviceExe = Join-Path $installDir 'PassTunnel.Service.exe'
 $installedCore = Join-Path $installDir 'PassTunnelServiceCore.dll'
 $exe = Join-Path $toolDir 'PassTunnel.Service.Tests.exe'
+$appDir = Join-Path $toolDir 'app'
+$appChecks = Join-Path $appDir 'PassTunnel.App.Checks.exe'
 $openvpnBin = Join-Path $env:ProgramFiles 'OpenVPN\bin'
 $system32 = [Environment]::SystemDirectory
 $profileDir = Join-Path $proofRoot 'service-profiles'
@@ -39,6 +43,10 @@ $testAddress = $null
 $nameRules = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig'
 $policyRules = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
 $policyCreated = $null
+$remoteDesktop = $null
+# When the step that is running has to be over. $null: every program has a limit of its own only.
+$stepEnds = $null
+$notShown = [System.Collections.Generic.List[string]]::new()
 $ruleCreated = $null
 # If the service fails to, so that Windows does not go on asking a server that is gone. It should never find anything.
 $removeNameRules = "Get-ChildItem -LiteralPath '$nameRules', '$policyRules' -ErrorAction SilentlyContinue | Where-Object PSChildName -like 'PassTunnel-*' | " +
@@ -58,7 +66,8 @@ function Step([string]$Title, [scriptblock]$Body) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try {
         $detail = (& $Body) -join '; '
-        Write-Evidence "service PASS ${Title}: $detail ($($clock.Elapsed.TotalSeconds.ToString('0.0'))s)"
+        $result = $detail.StartsWith('NOT SHOWN') ? 'service' : 'service PASS'
+        Write-Evidence "$result ${Title}: $detail ($($clock.Elapsed.TotalSeconds.ToString('0.0'))s)"
     } catch {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "service FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
@@ -87,7 +96,7 @@ function New-ProofUser([string]$Prefix) {
 }
 
 # Without a user, the process runs as the administrator this script runs as.
-function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine) {
+function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine, [switch]$WithProfile) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $info.UseShellExecute = $false
@@ -99,6 +108,8 @@ function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine
         $info.UserName = $User.Name
         $info.Domain = $env:COMPUTERNAME
         $info.Password = $User.Password
+        # With the user's folders, and the keys DPAPI needs.
+        $info.LoadUserProfile = [bool]$WithProfile
     }
     $process = [Diagnostics.Process]::Start($info)
     if ($InputLine) { $process.StandardInput.WriteLine($InputLine); $process.StandardInput.Close() }
@@ -107,8 +118,18 @@ function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine
 
 function Wait-Output($Process) {
     $output = $Process.StandardOutput.ReadToEndAsync()
-    if (!$Process.WaitForExit(120000)) { $Process.Kill(); throw 'A test client did not end.' }
+    $limit = 120000
+    if ($stepEnds) { $limit = [int][Math]::Max(1000, [Math]::Min($limit, ($stepEnds - [DateTime]::UtcNow).TotalMilliseconds)) }
+    if (!$Process.WaitForExit($limit)) { $Process.Kill($true); throw "$([IO.Path]::GetFileName($Process.StartInfo.FileName)) did not end in time." }
     $output.Result.Trim()
+}
+
+# A tool of Windows that could wait for ever.
+function Invoke-Limited([string]$File, [string[]]$Arguments) {
+    $process = Start-As $null $File $Arguments
+    $output = Wait-Output $process
+    if ($process.ExitCode -ne 0) { throw "$File $Arguments failed with $($process.ExitCode): $output" }
+    $output
 }
 
 # The reply to one request.
@@ -119,10 +140,50 @@ function Invoke-Client($User, [string[]]$Arguments, [string]$InputLine) {
 }
 
 function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
-    if ($Reply.code -cne $Code -or "$($Reply.detail)" -cnotlike $Detail) {
-        throw "Expected $Code ($Detail), got $($Reply.code) ($($Reply.detail))."
-    }
-    "$($Reply.code) $($Reply.detail)".Trim()
+    # Why it ended is a word of its own in the reply.
+    $said = "$($Reply.reason) $($Reply.detail)".Trim()
+    if ($Reply.code -cne $Code -or $said -cnotlike $Detail) { throw "Expected $Code ($Detail), got $($Reply.code) ($said)." }
+    "$($Reply.code) $said".Trim()
+}
+
+# What the app shows of a connection. It does not take the text of the reply apart.
+function Assert-Tunnel($Reply, [string]$Expected) {
+    $said = "$($Reply.tunnel.address); $($Reply.tunnel.routes -join ' '); $($Reply.tunnel.dnsServers -join ' '); $($Reply.tunnel.dnsDomains -join ' ')"
+    if ($said -cne $Expected) { throw "The tunnel is '$said', not '$Expected'." }
+}
+
+# The app without its window, as this user: with its files, DPAPI, the service, and codes it makes itself (Tests/windows/app/WholeWay.cs).
+function Invoke-App($User, [string]$Expected) {
+    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, $Expected) $password -WithProfile
+    $output = $process.StandardOutput.ReadToEndAsync()
+    if (!$process.WaitForExit(420000)) { $process.Kill(); throw 'The app did not end.' }
+    Save-ServiceLogs
+    $line = $output.Result -split '\r?\n' | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
+    if (!$line) { throw "The app ended with $($process.ExitCode) and said nothing." }
+    Assert-Reply (ConvertFrom-Json $line) $Expected
+}
+
+# The sessions of Windows in which a user is signed in.
+function Get-WindowsSession($User) {
+    # It ends with 1 when it finds nobody, and sometimes when it does.
+    $lines = (Wait-Output (Start-As $null "$system32\query.exe" @('user', $User.Name))) -split '\r?\n'
+    @($lines | ForEach-Object { if ($_ -match '^[ >]?\S+\s+(?:\S+\s+)?(\d+)\s+(?:Active|Disc)') { [int]$Matches[1] } })
+}
+
+# As the runner was. Each on its own, so that one failure does not keep the rest from being undone; it is thrown at the end.
+function Undo-RemoteDesktop {
+    if (!$remoteDesktop) { return }
+    $stepEnds = [DateTime]::UtcNow.AddSeconds(30)
+    $errors = @(foreach ($action in @(
+                { Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections $remoteDesktop.Denied }
+                { Get-NetFirewallRule -Name $remoteDesktop.Rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
+                { Get-ScheduledTask -TaskName $remoteDesktop.Task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
+                { if ($remoteDesktop.Viewer -and !$remoteDesktop.Viewer.HasExited) { $remoteDesktop.Viewer.Kill($true) } }
+                { foreach ($place in Get-WindowsSession $alice) { $null = Invoke-Limited "$system32\logoff.exe" $place } })) {
+            try { $null = & $action } catch { $_.Exception.Message }
+        })
+    $script:remoteDesktop = $null
+    if ($errors) { throw "Remote Desktop was not undone: $($errors -join '; ')" }
 }
 
 # The server's machine cannot answer for a moment whenever Windows' network has changed, and that is not the tunnel's doing (wsl-server.sh).
@@ -381,6 +442,7 @@ function Invoke-WithFullTunnel([scriptblock]$Body) {
 # Everything a full tunnel promises, at the first try.
 function Assert-FullTunnel {
     Connect-Alice $fullProfile '10.82.0.2/24, *; all IPv4 traffic; DNS 10.82.0.1 for every name'
+    Assert-Tunnel (Invoke-Client $alice @('status')) '10.82.0.2; 0.0.0.0/0; 10.82.0.1; '
     Assert-Traffic $alice '10.82.0' '198.51.100.7'
     $default = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" }) -join ', '
     if ($default -cne $defaultRoutes) { throw "The default routes were $defaultRoutes and are $default." }
@@ -473,11 +535,12 @@ try {
     Invoke-Tool "$system32\icacls.exe" $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544'
     foreach ($target in @{ Project = "$PSScriptRoot/../../windows/PassTunnel.Service"; Folder = $installDir },
-                        @{ Project = "$PSScriptRoot/privileged-service"; Folder = $toolDir }) {
+                        @{ Project = "$PSScriptRoot/privileged-service"; Folder = $toolDir }, @{ Project = "$PSScriptRoot/app"; Folder = $appDir }) {
         & dotnet publish $target.Project -c Release --artifacts-path (Join-Path $proofRoot 'service-build') -o $target.Folder --nologo | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish of $($target.Project) failed with $LASTEXITCODE." }
     }
     Copy-Item -LiteralPath $Core -Destination $installedCore
+    Copy-Item -LiteralPath $AppCore -Destination (Join-Path $appDir 'PassTunnelAppCore.dll')
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544' /T
     Step 'hostile inputs, without the service' {
         $output = & $exe policy-checks $installedCore
@@ -515,6 +578,10 @@ try {
     # 192.0.2.1 is a documentation address: nobody answers.
     [IO.File]::WriteAllText($deadProfile, ($signInText -replace '(?m)^remote .*$', 'remote 192.0.2.1 1194'))
     [IO.File]::WriteAllText($secondProfile, ($signInText -replace '(?m)^(remote .*)$', "remote 192.0.2.1 1194`n`$1"))
+    # For the app, also for the user who is not in the group: it is the service that has to refuse that one.
+    $appProfile = Join-Path $profileDir 'app.ovpn'
+    [IO.File]::WriteAllText($appProfile, $signInText.Replace(' 11941', ' 11948'))
+    Invoke-Tool "$system32\icacls.exe" $appProfile /grant "$($mallory.Name):R"
     $password = Invoke-Linux cat "$linuxRoot/password"
 
     # Somebody else's OpenVPN: it never gets an answer and keeps trying.
@@ -674,6 +741,11 @@ try {
             try {
                 if ($replies.Count -ne 1) { throw "$($replies.Count) replies." }
                 $null = Assert-Reply $replies[0] $code $detail
+                # The app shows the line and the option by themselves.
+                $line = $replies[0].line
+                if ($code -ceq 'config_not_allowed' -and !($line.directive -and "$($replies[0].detail)".StartsWith("line $($line.number): $($line.directive): "))) {
+                    throw "the line is '$($line.number) $($line.directive)', the detail $($replies[0].detail)"
+                }
                 $checked++
             } catch { $wrong += "${name}: $($_.Exception.Message)" }
         }
@@ -689,7 +761,9 @@ try {
         Assert-NoTraffic $alice
         Connect-Alice
         Assert-Traffic $alice
-        Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+        $reply = Invoke-Client $alice @('status')
+        Assert-Reply $reply 'connected'
+        Assert-Tunnel $reply '10.77.0.2; 10.77.0.0/24; ; '
         Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
         Wait-Clean
         Assert-NoTraffic $alice
@@ -810,6 +884,28 @@ try {
         Assert-Traffic $alice
     }
 
+    # The app and the service as one
+    Step 'the app: a file becomes a profile, connects with a one-time code, is found again and disconnects' {
+        $null = Invoke-Client $alice @('disconnect')
+        $null = Wait-Clean
+        $before = @(Get-SignIns)
+        Invoke-App $alice 'connected'
+        # The server takes each code once, so a code sent twice would be refused here.
+        Assert-SignIns $before @('alice appended accepted', 'alice appended accepted')
+        Assert-AllUndone
+        Assert-NoTrace @($password)
+    }
+    Step 'the app of a user outside the group says so' {
+        $before = @(Get-SignIns)
+        Invoke-App $mallory 'NoAccess'
+        Assert-SignIns $before @()
+    }
+    Step 'the app says that the service does not run' {
+        Invoke-Tool "$system32\sc.exe" stop $serviceName
+        $null = Wait-Service Stopped
+        try { Invoke-App $bob 'NotRunning' } finally { Start-OurService }
+    }
+
     # Another OpenVPN on the service's adapter. Its server never answers, so it only holds the adapter.
     Step 'an adapter another OpenVPN has opened is left to it' {
         $null = Invoke-Client $alice @('disconnect')
@@ -903,6 +999,7 @@ try {
         $known = "$(New-Label).corp.example"
         Assert-Name $known '192.0.2.99' 'decoy'
         Connect-Alice $splitProfile $splitDetail
+        Assert-Tunnel (Invoke-Client $alice @('status')) '10.81.0.2; 10.81.0.0/24 10.99.0.0/24; 10.81.0.1; corp.example'
         Assert-Traffic $alice '10.81.0' '10.99.0.1'
         $answer = @(Resolve-DnsName -Name $known -Type A -DnsOnly | Where-Object Type -eq 'A').IPAddress -join ','
         if ($answer -ne '10.99.0.1') { throw "$known is still $answer." }
@@ -1146,7 +1243,7 @@ try {
         }
         Wait-Clean
     }
-    # Last, because Windows then reads its rules for names from another place.
+    # After the steps with names, because Windows then reads its rules for names from another place.
     Step 'next to rules for names from group policy' {
         if (Test-Path -LiteralPath $policyRules) { throw 'The runner has such rules already.' }
         $script:policyCreated = $policyRules
@@ -1172,6 +1269,66 @@ try {
         if ($unrelated.HasExited) { throw "It ended with $($unrelated.ExitCode)." }
         "process $($unrelated.Id) was not touched"
     }
+    # Last, so that it costs no other step anything. A sign-out needs a sign-in, and the runner has no second screen, so the user comes from
+    # Linux by Remote Desktop. Two minutes for all of it. If nobody gets that far, nothing is wrong with the service, and nothing is shown.
+    Step 'a connection outlasts a screen that is left, and ends when its user signs out' {
+        $stepEnds = [DateTime]::UtcNow.AddMinutes(2)
+        $place = $null
+        $stage = 'the start'
+        $secret = $null
+        $viewerLog = "$linuxRoot/remote-desktop.log"
+        try {
+            $left = (Invoke-Client $alice @('status')).code
+            if ($left -cin 'connected', 'connecting') { throw "A session is already there: $left." }
+            # The rules of group policy are still there, and belong to what has to be the same afterwards.
+            $baseline = Get-ComparableState
+            try {
+                $stage = 'Remote Desktop on the runner'
+                $terminalServer = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+                $script:remoteDesktop = @{ Denied = (Get-ItemProperty $terminalServer).fDenyTSConnections; Task = 'PassTunnelProofConnect'; Rule = 'PassTunnelProofRemoteDesktop' }
+                Set-ItemProperty $terminalServer fDenyTSConnections 0
+                $null = New-NetFirewallRule -Name $remoteDesktop.Rule -DisplayName $remoteDesktop.Rule -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress $serverAddress -Action Allow
+                $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-555').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+                ([ADSI]"WinNT://$env:COMPUTERNAME/$members,group").Add("WinNT://$env:COMPUTERNAME/$($alice.Name),user")
+                $here = @(Get-NetIPAddress -InterfaceIndex $wslIndex -AddressFamily IPv4)[0].IPAddress
+
+                $stage = 'the sign-in from Linux'
+                # The password goes in by standard input, not on a command line or into a file.
+                $secret = [Net.NetworkCredential]::new('', $alice.Password).Password
+                $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$secret", '/cert:ignore', '/size:1024x768'
+                $view = "tr -d '\r' | timeout -k 5 110 xvfb-run -a xfreerdp3 /args-from:stdin > $viewerLog 2>&1"
+                $viewer = Start-As $null "$system32\wsl.exe" @('-d', $distro, '-u', 'root', '--exec', '/bin/bash', '-c', $view) ($lines -join "`n")
+                $remoteDesktop.Viewer = $viewer
+                for ($i = 0; $i -lt 40 -and $null -eq $place -and !$viewer.HasExited; $i++) {
+                    Start-Sleep 1
+                    $place = Get-WindowsSession $alice | Select-Object -First 1
+                }
+                if ($null -eq $place) { throw 'nobody was signed in' }
+
+                $stage = 'a connect in that session'
+                $action = New-ScheduledTaskAction -Execute $exe -Argument "connect `"$validProfile`""
+                $null = Register-ScheduledTask -TaskName $remoteDesktop.Task -Action $action -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$($alice.Name)" -LogonType Interactive)
+                Start-ScheduledTask -TaskName $remoteDesktop.Task
+                for ($i = 0; $i -lt 20 -and (Invoke-Client $alice @('status')).code -cne 'connected'; $i++) { Start-Sleep 1 }
+                $null = Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            } catch {
+                $said = try { (Invoke-Limited "$system32\wsl.exe" @('-d', $distro, '-u', 'root', '--exec', 'tail', '-n', '5', $viewerLog)) -replace '\s+', ' ' } catch { 'nothing' }
+                if ($secret) { $said = $said.Replace($secret, '***') }
+                $notShown.Add('the end of a connection at a sign-out')
+                return "NOT SHOWN: $stage did not work: $($_.Exception.Message); the client in Linux said: $said"
+            }
+            Invoke-Limited "$system32\tsdiscon.exe" $place
+            # Longer than the service takes to look for a sign-out it was not told of.
+            Start-Sleep 12
+            if (@(Get-WindowsSession $alice) -notcontains $place) { throw 'The session is gone, so this shows nothing.' }
+            $null = Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Limited "$system32\logoff.exe" $place
+            Wait-Clean
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'signed_out'
+            "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s after the sign-out began"
+        } finally { Undo-RemoteDesktop }
+    }
 } catch {
     $problems.Add("setup: $($_.Exception.Message)")
     Write-Evidence "service FAIL setup: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
@@ -1193,6 +1350,15 @@ try {
         { if ($testRoute) { Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($testAddress) { Remove-NetIPAddress -IPAddress $testAddress -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($unrelated -and !$unrelated.HasExited) { $unrelated.Kill(); $null = $unrelated.WaitForExit(10000) } }
+        { Undo-RemoteDesktop }
+        {
+            # The folders of the test users. Windows needs a moment until it has let go of them.
+            foreach ($user in $users) {
+                $sid = [Security.Principal.NTAccount]::new($env:COMPUTERNAME, $user.Name).Translate([Security.Principal.SecurityIdentifier]).Value
+                for ($i = 0; $i -lt 30 -and (Get-CimInstance Win32_UserProfile -Filter "SID='$sid' AND Loaded=TRUE"); $i++) { Start-Sleep 1 }
+                Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance
+            }
+        }
         { foreach ($user in $users) { $computer.Delete('User', $user.Name) } }
         { if (Get-CimInstance Win32_Group -Filter "LocalAccount=TRUE AND Name='$groupName'") { $computer.Delete('Group', $groupName) } }
         { if ($adapterCreated) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $adapterName } }
@@ -1212,4 +1378,4 @@ try {
     if ($left.Count) { $problems.Add("$($left.Count) test users remain") }
 }
 if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
-Write-Evidence 'service: every step passed'
+Write-Evidence "service: every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"

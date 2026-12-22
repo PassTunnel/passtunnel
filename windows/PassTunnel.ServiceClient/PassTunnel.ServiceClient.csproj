@@ -2,6 +2,8 @@
   <!-- How to talk to the privileged service: for the app, and used by the service itself. -->
   <ItemGroup>
     <InternalsVisibleTo Include="PassTunnel.Service" />
+    <InternalsVisibleTo Include="PassTunnel" />
+    <InternalsVisibleTo Include="PassTunnel.App.Checks" />
     <InternalsVisibleTo Include="PassTunnel.Service.Tests" />
   </ItemGroup>
 </Project>

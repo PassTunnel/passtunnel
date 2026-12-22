@@ -1,8 +1,8 @@
 # Windows privileged service
 
 The app for Windows runs without administrator rights. A small service connects and disconnects OpenVPN for it, and must not
-give a hostile standard user a way to SYSTEM or to another VPN on the machine (issue #392). There is no app and no
-installer yet, and nothing here is shipped.
+give a hostile standard user a way to SYSTEM or to another VPN on the machine (issue #392). The app is described in
+[WINDOWS_APP.md](WINDOWS_APP.md). There is no installer yet, and nothing here is shipped.
 
 | Folder | |
 |---|---|
@@ -19,11 +19,12 @@ and its ovpn-dco driver. In the second run about every second connect ended with
 the hang did not come back. Not tried on Windows: a secret longer than about 150 bytes (only the check that imitates
 OpenVPN on Windows covers it), a session of an hour, ARM64, and a computer other than the runner.
 
-**Pushed routes and DNS** ran on Windows three times, on 2026-12-21. In the third run (50910645131) 50 steps passed, among them a split tunnel with
-its names, a full tunnel with the filters, a hostile server, rules of other programs and of group policy, another VPN with all traffic, a
-deleted adapter, every kind of cleanup and the imitated restart. One failed, on a mistake in the proof: it could not see where Windows asks
-for a [short name](#search-domains). The VPN's server saw no question for one. The changed step has **not run on Windows yet**;
-[What the next run has to show](#what-the-next-run-has-to-show) lists it.
+**Pushed routes and DNS** passed on Windows too. In their fourth run there (50914454395) all 51 steps and 462 of 462 policy checks passed, among them a
+split tunnel with its names, a full tunnel with the filters, a hostile server, rules of other programs and of group policy, another VPN with
+all traffic, a deleted adapter, every kind of cleanup and the imitated restart. [What the runs do not show](#what-the-runs-do-not-show) says what is left.
+
+**The app's own way through the service**, and `reason`, `line` and `tunnel` in the reply, passed in the fifth run (50920192528). That run did not finish:
+the step for the sign-out hung, so the three steps after it did not run again. **That a session ends at a real [sign-out](#when-the-user-signs-out) is not proved.**
 
 ## Design
 
@@ -32,6 +33,8 @@ for a [short name](#search-domains). The VPN's server saw no question for one. T
   Processes are never found or stopped by their id.
 - **Who may use it.** Members of the local group `PassTunnel Users`, enforced by the pipe's access list, as the Linux
   daemon does with its group. A session belongs to the user who started it; another member can neither see nor stop it.
+- **Signing out** of Windows ends the user's session, because the next user could neither end it nor connect. See
+  [When the user signs out](#when-the-user-signs-out).
 - **Pipe.** The name is below `ProtectedPrefix\Administrators`, where only administrators can create pipes. Remote and
   anonymous clients are refused by the pipe itself. The client checks that SYSTEM owns the pipe before it sends
   anything, and lets the service learn who it is but not act as it.
@@ -45,7 +48,7 @@ for a [short name](#search-domains). The VPN's server saw no question for one. T
 - **"Connected"** means that OpenVPN has finished, the address is Preferred, Windows chooses the tunnel adapter and
   that address for the tunnel's network, and routes, DNS and the filter are in place. If something else takes one of them away for
   3 seconds, the session **ends** with `route_lost`, `dns_lost` or `filter_lost`. Setting it again could go on for ever against another
-  program, and after a move to another network the same routes can be wrong, so the app connects again instead. The DNS settings
+  program, and after a move to another network the same routes can be wrong, so the user has to connect again. The DNS settings
   of the adapter itself are not watched.
 - **Cleanup.** Every setting is in a journal, on disk, before it is made: the address, each route, the adapter's DNS and the rule for
   names. The service undoes them one by one, the last first, when OpenVPN exits for any reason, when the service stops, and when it
@@ -66,9 +69,9 @@ set of rules, and would refuse profiles that the app accepted on import. What re
 
 - **Options that act on Windows only.** `block-outside-dns`, `register-dns`, `ip-win32`, `disable-dco` and others like them would
   change something outside the tunnel or replace what the service does. Many profiles have them, so the service turns
-  such lines into comments instead of refusing the profile. The Swift library names the lines (`WindowsOptions`), because it
+  such lines into comments instead of refusing the profile. The Swift library names the lines (`OVPNWindowsOptions`), because it
   splits a line as OpenVPN does; a second tokenizer in C# had missed some spaces. On the Mac these options have no effect either, or
-  OpenVPN does not know them. `dns`, `dhcp-option` and `pull-filter` become comments too, but the service follows them itself.
+  OpenVPN does not know them. The app shows them from the same list before it stores a profile. `dns`, `dhcp-option` and `pull-filter` become comments too, but the service follows them itself.
   Options that change the form of OpenVPN's log go, because the service reads it. `cryptoapicert` is refused, because OpenVPN would look in the machine's
   certificate store, and so is `block-local`, which cannot be left out without exposing what it is meant to protect.
 - **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try for each server, log
@@ -209,14 +212,24 @@ it has started: Windows tells which process a connection belongs to.
   copies in their own buffers, and OpenVPN has its own.
 - **Not in the log.** Session tokens, the user name that comes with one and the state of a challenge are replaced with `[removed]`.
 
-| Reply | |
+A reply has a `code`, and for people a `detail`. What the app has to know besides has a field of its own:
+
+| Field | |
+|---|---|
+| `reason` | with `connect_failed` and `disconnected`: `requested`, `signed_out`, `timeout`, `server_lost`, `openvpn_exited`, `openvpn_not_started`, `address_changed`, `route_lost`, `dns_lost` or `filter_lost` |
+| `line` | with `config_not_allowed`: the number, the directive and why. Not if it is about the profile as a whole |
+| `tunnel` | with `connected`, also as the answer to `status`: address, routes (`0.0.0.0/0` alone for all traffic), DNS servers and the names they are for |
+| `leftOut` | with `connected`: what the session does without |
+| `signInSent` | see below |
+
+| Code | |
 |---|---|
 | `sign_in_refused` | the server refused, with its reason if it gave one |
 | `sign_in_expired` | the server asked for a new code, or no longer accepts its session token |
 | `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
 | `credentials_missing` | the profile wants a sign-in and none was given |
 | `credentials_not_supported` | OpenVPN wants something else: the password of a key or of a proxy |
-| `connect_failed`, `disconnected` | anything else, with OpenVPN's reason |
+| `connect_failed`, `disconnected` | anything else, with a `reason`, and in `detail` what OpenVPN says |
 
 `signInSent` is in every reply that ends a session, whatever ended it. If it is false, the app can use the code again. OpenVPN does not
 tell when it sends the sign-in, and logs its first line about the encryption only after the server's answer to it. So the service
@@ -252,6 +265,23 @@ keys. In the first run of 2026-12-21 the server asked after 20 seconds, and Open
 not ask again in the first `hand-window` seconds of a key (60 by default, or half of the client's `reneg-sec` if that is less). After
 an hour that time is long over. The test profile now has `hand-window 10`. A server that asks earlier than that repeats its request for
 its own `hand-window`; what becomes of a session when that runs out was not tested. No session of an hour was tested either.
+
+### When the user signs out
+
+A session belongs to a user, and to the Windows session its program ran in when it asked to connect. Windows tells a service about sign-outs
+if it asks for that (`SERVICE_ACCEPT_SESSIONCHANGE`): the control `SERVICE_CONTROL_SESSIONCHANGE` with `WTS_SESSION_LOGOFF` and the number of the Windows session. If
+it is that one, the tunnel ends like after `disconnect`, with the reason `signed_out`.
+
+Locking the screen, switching users and a Remote Desktop that is disconnected have other events. The user is still signed in then, and the tunnel stays.
+
+**A sign-out that was missed.** The service could be starting, or the user could sign out while the config is checked. So it notes who is signed in to that Windows session
+before it does anything else (`WTSQuerySessionInformation`), and asks every 5 seconds. If it is somebody else or nobody, the tunnel ends. If Windows
+does not say, it goes on. Two things follow:
+
+- A program that was started as another user (`runas`) counts for the user who is signed in there, and its tunnel ends when that one signs out.
+- If the event is missed and the same user signs in again within 5 seconds and gets the same number, the tunnel stays. It is still that user's.
+
+If the service itself crashes, the tunnel is gone anyway.
 
 ### Few rights for OpenVPN
 
@@ -306,12 +336,16 @@ each way to add a code, a refusal, a server that asks again with and without a t
 it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
-On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, eight
+On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, nine
 servers, and standard users. It covers the above and what only Windows can show: who may use the pipe, planted folders and
 names, the account and rights of `openvpn.exe`, secrets on command lines and in files, another OpenVPN on the
 same adapter, and cleanup after `openvpn.exe` or the service was killed. For routes and DNS it has a network behind the server, split DNS,
 a full tunnel and a hostile server. A decoy takes the place of the runner's DNS servers and writes down every question, so one that does not
 go through the tunnel is seen. After every kind of end it compares routes, DNS, the rules for names and the filters with those before.
+
+The app takes the same way, without its window ([WINDOWS_APP.md](WINDOWS_APP.md#checks)). For a sign-out a user has to be signed in, which the runner
+has no second screen for. So the user signs in from the Linux machine by Remote Desktop. The step is the last one and has two minutes. If the sign-in
+does not work there, it is no failure, but the last line of `evidence.log` says that it was not shown.
 
 With a full tunnel the runner does not reach GitHub. So another process ends the tunnel after 60 seconds, whatever the script does,
 and most such steps should take far less. After a failed step, `evidence.log` has the last lines of the
@@ -325,8 +359,8 @@ service's and OpenVPN's logs.
 - Not supported: IPv6 in the tunnel, a password for the key, a dynamic challenge, a server with a topology other than `subnet`, and what the
   ovpn-dco driver cannot do (compression, `fragment`, HTTP and SOCKS proxies, ciphers other than AES-GCM and
   ChaCha20-Poly1305). OpenVPN has another driver for the last, which would need a second adapter.
-- A member of the group can keep others from connecting by holding the tunnel.
-- A user who signs out stays connected. An administrator can end the session by stopping the service.
+- A member of the group can keep others from connecting by holding the tunnel, also with a locked screen or after switching users. An administrator
+  can end the session by stopping the service or by signing that user out.
 - Sign-ins that Windows treats as network logons (OpenSSH, remote PowerShell) are refused like remote clients.
 - With `resolve-domains`, short names do not work (see [Search domains](#search-domains)). Otherwise the adapter's search domains do nothing if the
   computer has a list of its own for all adapters. In a full tunnel Windows asked for a short name with the suffix of another adapter only, not
@@ -369,13 +403,15 @@ ended after 10 seconds. In a full tunnel the rule for all names sends the same q
 
 So for this one step the WSL adapter gets a suffix of its own, `office.example`, as in an office. The step asks for a short name without
 the tunnel, where the decoy has to see it, and then for another one with the tunnel. The decoy has to see that as well, and the VPN's server
-nothing but the one whole name the step asks for on purpose, which shows that it would have written down more. What goes through the uplink is still not seen.
+nothing but the one whole name the step asks for on purpose, which shows that it would have written down more. In the fourth run it was so, and
+`wpad` was asked for at the decoy only.
 
-## What the next run has to show
+## What the runs do not show
 
-| Question | Step |
-|---|---|
-| Does a short name go to the ordinary DNS server with a split tunnel as without one, and never to the VPN's? The step fails if not. Where Windows looks for a proxy (`wpad`) is only written down | with split DNS, short names are not asked for at the VPN |
+- ARM64, a session of an hour, and a computer other than the runner.
+- Search domains in a full tunnel: nothing was found by a short name there.
+- What Windows sends through the runner's uplink. The decoy sees only what comes through the WSL adapter.
+- A real sign-out: that the tunnel then ends, and that it stays when the screen is only left. The last step tries it, and no run has shown it yet.
 
 A real restart of Windows cannot be tried on the runner. The proof imitates one: it kills the service, keeps it from starting again, removes
 the routes, cuts off the journal's last line, and then starts the service. A power failure, a full disk and a DNS client that is

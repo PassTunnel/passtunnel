@@ -8,7 +8,7 @@
       <StackPanel Margin="24,2,24,20" Spacing="14">
         <StackPanel Spacing="5">
           <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
-          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" />
+          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" MaxLength="{x:Static s:ProfileState.MaxName}" />
         </StackPanel>
         <StackPanel Spacing="5">
           <TextBlock Text="{x:Static t:Texts.Configuration}" />
@@ -22,8 +22,14 @@
               <Button Grid.Column="2" Content="{x:Static t:Texts.Replace}" Click="OnReplaceFile" VerticalAlignment="Center" />
             </Grid>
           </Border>
+          <TextBlock Classes="note" Text="{Binding FileNote}" IsVisible="{Binding FileNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Panel Margin="0,8" IsVisible="{Binding Outside, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <v:OutsideFilesView DataContext="{Binding Outside}" />
+          </Panel>
+          <TextBlock Classes="note bad" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                     AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
-        <c:Columns MinColumnWidth="180">
+        <c:Columns MinColumnWidth="180" IsVisible="{Binding SignsIn}">
           <StackPanel Spacing="5">
             <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
             <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
@@ -33,11 +39,11 @@
             <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" PlaceholderText="{x:Static t:Texts.SavedPassword}" />
           </StackPanel>
         </c:Columns>
-        <StackPanel Spacing="5">
+        <StackPanel Spacing="5" IsVisible="{Binding SignsIn}">
           <TextBlock Text="{x:Static t:Texts.OneTimeCode}" />
           <v:SecretField DataContext="{Binding Secret}" />
         </StackPanel>
-        <StackPanel Spacing="5" IsVisible="{Binding Secret.IsAdded}">
+        <StackPanel Spacing="5" IsVisible="{Binding HasFormat}">
           <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />
           <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeFormat}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
         </StackPanel>

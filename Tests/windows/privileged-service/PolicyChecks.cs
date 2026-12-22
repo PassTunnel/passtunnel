@@ -30,6 +30,7 @@ internal static class PolicyChecks
             WindowsOptions(core);
             Sanitizer(core);
             NetworkChecks.Profile(core);
+            OwnerChecks.Run(core);
         }
         Arguments();
         SignIn();
@@ -111,6 +112,13 @@ internal static class PolicyChecks
         Check("a valid profile passes unchanged", Encoding.UTF8.GetString(valid.Text) == Valid);
         Check("its TLS version is found", valid.TlsVersionMin is ["1.2", ..]);
         Check("line ends of Windows pass", Encoding.UTF8.GetString(Checked(Valid.Replace("\n", "\r\n")).Text).Contains("dev tun\r\n"));
+        Reply? line = null;
+        try { Checked(Valid + "plugin x\nup y\n"); }
+        catch (RefusedException e) { line = e.Reply; }
+        Check($"the first line that is refused has a field of its own: {line?.Line}", line?.Line is { Number: 25, Directive: "plugin", Reason: "not allowed" });
+        try { Checked("client\ndev tun\n"); }
+        catch (RefusedException e) { line = e.Reply; }
+        Check($"a profile that is refused as a whole has no line: {line}", line is { Code: "config_not_allowed", Line: null });
         Check("the static challenge is taken out",
             !Encoding.UTF8.GetString(Checked(Valid + "static-challenge \"Code\" 1\n").Text).Contains("static-challenge"));
         Check("block-outside-dns has no effect",
@@ -425,7 +433,7 @@ internal static class PolicyChecks
         static Reply End(Func<Reply> run, Action? cleanUp = null) => Session.Conclude(run, cleanUp ?? (() => { }), () => true);
 
         Check("every end says that the sign-in was sent",
-            End(() => new Reply("disconnected", "requested")) == new Reply("disconnected", "requested", true)
+            End(() => new Reply("disconnected", Reason: Reasons.Requested)) == new Reply("disconnected", null, true, Reason: Reasons.Requested)
             && End(() => throw new RefusedException("route_conflict", "x")) == new Reply("route_conflict", "x", true)
             && End(() => throw new System.ComponentModel.Win32Exception(5)) == new Reply("internal_error", "Windows error 5", true));
         Check("a cleanup that fails does not hide the reason",
@@ -472,6 +480,9 @@ internal static class PolicyChecks
             "{\"output\":\"client\",\"tls_version_min\":[\"1.2\"],\"windows\":{\"without_effect\":[],\"refused\":[],\"pull_filters\":[],\"pulls_options\":true,\"ignores_pushed_routes\":false,\"dns_options\":[]}}"u8).Text) && !IsPinned(new byte[6]));
         Check("the largest allowed request fits",
             Code(() => ReadBack(new Request("connect", new byte[ConfigPolicy.MaxBytes], new byte[512], new byte[4095], true))) == "ok");
+        var reply = new Reply("connected", "detail", true, ["one"], new("10.8.0.6", [.. Enumerable.Range(0, RoutePolicy.MaxRoutes).Select(i => $"172.16.{i % 256}.0/24")], ["10.8.0.1"], ["corp.example"]),
+            Reasons.Requested, new(1, "up", "not allowed"));
+        Check("a reply with everything survives it, too", Frame.ToJson(ReadBack<Reply, Reply>(reply)) == Frame.ToJson(reply));
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");
         Check("a request without an operation", Code(() => ReadBack(new { config = "" })) == "bad_request");
         Check("a config that is not Base64", Code(() => ReadBack(new { op = "connect", config = "client\n" })) == "bad_request");
@@ -528,12 +539,14 @@ internal static class PolicyChecks
         return false;
     }
 
-    private static Request ReadBack<T>(T message)
+    private static Request ReadBack<T>(T message) => ReadBack<T, Request>(message);
+
+    private static TRead ReadBack<T, TRead>(T message)
     {
         var stream = new MemoryStream();
         Frame.Write(stream, message, default).GetAwaiter().GetResult();
         stream.Position = 0;
-        return Frame.Read<Request>(stream, default).GetAwaiter().GetResult();
+        return Frame.Read<TRead>(stream, default).GetAwaiter().GetResult();
     }
 
     internal static void Check(string name, bool passed)

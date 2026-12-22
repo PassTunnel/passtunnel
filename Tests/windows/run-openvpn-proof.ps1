@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     # PassTunnelServiceCore.dll for the privileged service.
-    [Parameter(Mandatory)] [string]$Core
+    [Parameter(Mandatory)] [string]$Core,
+    # PassTunnelAppCore.dll for the app.
+    [Parameter(Mandatory)] [string]$AppCore
 )
 
 $ErrorActionPreference = 'Stop'
@@ -205,6 +207,10 @@ try {
     Write-Evidence 'Installing Linux server prerequisites'
     Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
     Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openvpn openssl python3 iproute2 tcpdump'
+    # For the last step of the service's proof, which does without it if need be. Now, because later the runner's DNS server is a decoy, and
+    # apt-get then went on asking for 46 minutes.
+    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 240 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null 2>&1 && echo Remote Desktop client installed || echo No Remote Desktop client' |
+        ForEach-Object { Write-Evidence $_ }
     Invoke-Linux dpkg-query -W openvpn openssl python3 iproute2 tcpdump | ForEach-Object { Write-Evidence $_ }
 
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))
@@ -250,7 +256,7 @@ $key
 
     # The privileged service, against the same server. It must leave the network as it was.
     try {
-        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core
+        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core -AppCore $AppCore
     } catch {
         $failures.Add("privileged service phase failed: $($_.Exception.Message)")
         Write-Evidence "privileged service phase failed: $($_.Exception.Message)"
@@ -281,7 +287,7 @@ $key
                     if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
                 } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
                 foreach ($name in 'sign-in-server.log', 'token-server.log', 'split-server.log', 'full-server.log', 'hostile-server.log',
-                    'loopback-dns-server.log', 'narrow-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
+                    'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
                     & wsl.exe -d $distro -u root --exec cat "$linuxRoot/$name" |
                         Set-Content -Encoding utf8 (Join-Path $proofRoot "$($name -replace '\.log$', '').log")
                 }

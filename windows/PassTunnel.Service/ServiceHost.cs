@@ -20,7 +20,9 @@ internal static class ServiceHost
     private static readonly Native.ServiceMain Main = ServiceMain;
     private static readonly Native.ServiceHandler Handler = Control;
     private static readonly CancellationTokenSource Stop = new();
+    private static readonly TimeSpan SignedInCheck = TimeSpan.FromSeconds(5);
     private static IntPtr handle;
+    private static volatile SessionManager? sessions;
 
     public static int Run()
     {
@@ -79,39 +81,52 @@ internal static class ServiceHost
         try { NameResolution.Windows.RemoveStrays(state.Journal.NameRules()); }
         catch (Exception e) { Log.Write(e.Message); }
 
-        var sessions = new SessionManager(state, core);
+        var manager = sessions = new SessionManager(
+            core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf);
         PipeServer server;
-        try { server = new PipeServer(sessions, Pipe.SecurityFor(group)); }
+        try { server = new PipeServer(manager, Pipe.SecurityFor(group)); }
         catch (Win32Exception e)
         {
             Log.Write($"pipe: error {e.NativeErrorCode}");
             return ExitCode.PipeNameTaken;
         }
         using (server)
+        using (new Timer(_ => CheckSignedIn(manager), null, SignedInCheck, SignedInCheck))
         {
             SetStatus(Running);
             try { server.Run(Stop.Token).GetAwaiter().GetResult(); }
-            finally { sessions.Shutdown(); }
+            finally { manager.Shutdown(); }
         }
         return ExitCode.Ok;
     }
 
-    /// Its folder is the service's own, which was checked. Windows may look for the Visual C++ runtime there and in System32,
-    /// but not in PATH, where it would go on by default. Once loaded, the library is found by its path.
+    private static void CheckSignedIn(SessionManager manager)
+    {
+        // An exception on a timer's thread would end the service.
+        try { manager.CheckSignedIn(); }
+        catch (Exception e) { Log.Write($"signed-in user: {e.Message}"); }
+    }
+
+    /// Its folder is the service's own, which was checked. Windows looks for the Visual C++ runtime there and in System32 only.
     private static PassTunnelCore LoadCore()
     {
-        const uint searchLibraryFolder = 0x100, searchSystem32 = 0x800;
         var path = Path.Combine(AppContext.BaseDirectory, CoreName);
         TrustedPath.Check(new FileInfo(path));
-        Win32.Check(Native.LoadLibraryExW(path, IntPtr.Zero, searchLibraryFolder | searchSystem32) != IntPtr.Zero);
         var core = new PassTunnelCore(path);
         return core.IsForService ? core : throw new InvalidOperationException("not the service's library");
     }
 
     private static uint Control(uint control, uint type, IntPtr data, IntPtr context)
     {
-        const uint stop = 1, interrogate = 4, shutdown = 5, notImplemented = 120;
+        const uint stop = 1, interrogate = 4, shutdown = 5, sessionChange = 14, notImplemented = 120;
         if (control == interrogate) return 0;
+        if (control == sessionChange)
+        {
+            // Windows waits for this function and must not wait for a lock.
+            if (WindowsSession.SignedOutOf(type, data) is { } place && sessions is { } manager)
+                ThreadPool.QueueUserWorkItem(_ => manager.SignedOut(place));
+            return 0;
+        }
         if (control is not (stop or shutdown)) return notImplemented;
         SetStatus(StopPending);
         Stop.Cancel();
@@ -120,12 +135,12 @@ internal static class ServiceHost
 
     private static void SetStatus(uint state, ExitCode exit = ExitCode.Ok)
     {
-        const uint ownProcess = 0x10, acceptStop = 0x1, acceptShutdown = 0x4, serviceSpecificError = 1066;
+        const uint ownProcess = 0x10, acceptStop = 0x1, acceptShutdown = 0x4, acceptSessionChange = 0x80, serviceSpecificError = 1066;
         var status = new Native.ServiceStatus
         {
             Type = ownProcess,
             State = state,
-            Accepted = state == Running ? acceptStop | acceptShutdown : 0,
+            Accepted = state == Running ? acceptStop | acceptShutdown | acceptSessionChange : 0,
             ExitCode = exit == ExitCode.Ok ? 0 : serviceSpecificError,
             SpecificExitCode = (uint)exit,
             WaitHint = state is StartPending or StopPending ? 30_000u : 0

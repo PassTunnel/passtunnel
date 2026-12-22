@@ -24,7 +24,8 @@
                         ToolTip.Tip="{Binding CopyCodeText}" AutomationProperties.Name="{Binding CopyCodeText}">
                   <TextBlock Classes="mono" FontSize="14" Text="{Binding Code.Grouped}" />
                 </Button>
-                <ToggleSwitch Grid.Column="3" IsChecked="{Binding IsSwitchedOn}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
+                <ToggleSwitch Grid.Column="3" IsChecked="{Binding IsSwitchedOn}" IsEnabled="{Binding CanAct}"
+                              VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

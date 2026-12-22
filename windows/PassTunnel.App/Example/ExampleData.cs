@@ -44,18 +44,6 @@ public static class ExampleData
         return profile;
     }
 
-    /// One second later, or any other time.
-    public static void Tick(AppState app, DateTimeOffset now)
-    {
-        foreach (var profile in app.Profiles)
-        {
-            profile.Now = now;
-            if (profile.HasCode) profile.Code = Code(profile.Name, now);
-        }
-        var secret = app.Dialog is EditState edit ? edit.Secret : (app.Page as ReviewState)?.Secret;
-        if (secret is { IsAdded: true }) secret.Code = Code(app.Dialog is EditState { Profile: var shown } ? shown.Name : "New", now);
-    }
-
     public static Connection.Up Up(DateTimeOffset since) => new(
         since, since.AddSeconds(-2), "10.8.0.6", ["10.8.0.0/24", "10.20.0.0/16"], ["10.8.0.1"], ["corp.example.com"]);
 
@@ -67,17 +55,16 @@ public static class ExampleData
     ];
 
     public static string Sending(ProfileState profile, DateTimeOffset at) => profile.HasCode && Code(profile.Name, at) is var code
-        ? string.Format(Texts.ActivitySendingCode, profile.UserName, "••••••••+" + Half(code.Current), code.Seconds)
+        ? string.Format(Texts.ActivitySendingCode, profile.UserName, "••••••••+" + CodeState.Half(code.Current), code.Seconds)
         : string.Format(Texts.ActivitySending, profile.UserName, "••••••••");
 
-    public static string Half(string code) => code[..3] + " •••";
-
-    public static ReviewState Review(AppState app, string fileName = "work.ovpn", string folder = "Downloads")
+    public static ReviewState Review(AppState app, string fileName = "work.ovpn", string folder = "Downloads", string? outside = null)
     {
         var review = new ReviewState(app, app.Actions)
         {
             FileName = fileName, Folder = folder, Server = "vpn.example.com:1194", Transport = "UDP",
-            Certificates = "CA, client certificate and key, inside the file",
+            Certificates = string.Format(outside == null ? Texts.CertificatesInside : Texts.CertificatesOutside, "CA, client certificate and key"),
+            Outside = outside == null ? null : new([outside]),
             Skipped = [new(9, "script-security 2"), new(10, "up /etc/openvpn/update-dns"), new(14, "block-outside-dns")],
             SkipsScripts = true, SkipsWindowsOptions = true,
             Name = "Work", UserName = "alice", Password = "password"

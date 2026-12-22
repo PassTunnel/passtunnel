@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The app for Windows: its views, and the state they show. So far with example data only (issue #396). -->
+  <!--
+    The app for Windows (issue #396): State and Views are what it shows, Live is what happens, Windows are the calls that only
+    Windows has. All but the last also runs on a Mac, for the checks in Tests/windows/app. It needs PassTunnelAppCore.dll beside it.
+  -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>PassTunnel</AssemblyName>
@@ -9,6 +12,7 @@
     <Version>0.1.0</Version>
     <NeutralLanguage>en</NeutralLanguage>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
@@ -16,6 +20,10 @@
     <EmbeddedResource Update="Texts.resx" StronglyTypedLanguage="C#" StronglyTypedNamespace="PassTunnel.App"
       StronglyTypedClassName="Texts" StronglyTypedFileName="$(IntermediateOutputPath)Texts.cs" PublicClass="true" />
     <AvaloniaResource Include="Assets/**" />
+    <ProjectReference Include="../PassTunnel.ServiceClient/PassTunnel.ServiceClient.csproj" />
+    <Compile Include="../../Tests/windows/core-interface/PassTunnelCore.cs" Link="Live/PassTunnelCore.cs" />
+    <InternalsVisibleTo Include="PassTunnel.App.Checks" />
+    <InternalsVisibleTo Include="PassTunnel.App.Start" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />

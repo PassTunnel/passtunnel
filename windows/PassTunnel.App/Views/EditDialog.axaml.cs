@@ -16,6 +16,6 @@ public sealed partial class EditDialog : UserControl
         {
             FileTypeFilter = [new FilePickerFileType("OpenVPN") { Patterns = ["*.ovpn", "*.conf"] }]
         });
-        if (files.FirstOrDefault() is { } file) edit.File = file.Name;
+        if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) edit.Actions.ReplaceFile(edit, path);
     }
 }

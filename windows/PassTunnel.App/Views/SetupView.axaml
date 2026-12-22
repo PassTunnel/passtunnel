@@ -1,0 +1,38 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.SetupView" x:DataType="s:SetupState">
+  <!-- Why this user cannot connect with the service, and what to do. -->
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="32,28" Spacing="16" MaxWidth="1000">
+      <StackPanel Spacing="8">
+        <TextBlock Classes="title" TextWrapping="Wrap" Text="{Binding Title}" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock Classes="wrap quiet" MaxWidth="560" HorizontalAlignment="Left" Text="{Binding Text}" />
+      </StackPanel>
+      <Border Classes="card">
+        <StackPanel Spacing="16">
+          <ItemsControl ItemsSource="{Binding Steps}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="14" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="s:SetupStep">
+                <Grid ColumnDefinitions="28,*">
+                  <TextBlock Classes="strong quiet" Text="{Binding Number}" />
+                  <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Classes="strong wrap" Text="{Binding Title}" />
+                    <TextBlock Classes="note" Text="{Binding Detail}" />
+                    <Border Classes="inset" Margin="0,8,0,0" IsVisible="{Binding HasCommand}">
+                      <SelectableTextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" Text="{Binding Command}" />
+                    </Border>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+      <WrapPanel ItemSpacing="8" LineSpacing="8">
+        <Button Classes="main" MinWidth="120" Content="{x:Static t:Texts.CheckAgain}" Command="{Binding CheckAgain}" />
+        <Button MinWidth="140" Content="{Binding CopyText}" Command="{Binding CopyCommand}" IsVisible="{Binding HasCommand}" />
+      </WrapPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

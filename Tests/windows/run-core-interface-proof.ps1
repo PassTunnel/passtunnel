@@ -1,10 +1,9 @@
 # Builds the two C libraries (docs/WINDOWS_C_INTERFACE.md) on a Windows runner as they are shipped, with the Swift
-# runtime linked in, checks each from C# with Swift off the PATH, and measures them. -Variants also builds them with
-# the Swift DLLs and for ARM64, which takes several minutes more and never fails the run. A failed check does not stop the rest:
-# the run fails at the end.
+# runtime linked in, checks each from C# with Swift off the PATH, and measures them. With -Arm64 it only builds them for
+# ARM64 and looks at what is in them, because this machine cannot run them. A failure does not stop the rest: the run fails at the end.
 [CmdletBinding()]
 param(
-    [switch]$Variants,
+    [switch]$Arm64,
     [string]$Output = (Join-Path $env:RUNNER_TEMP 'passtunnel-core-interface')
 )
 $ErrorActionPreference = 'Stop'
@@ -16,7 +15,7 @@ $swiftRoot = Join-Path $env:LOCALAPPDATA 'Programs\Swift'
 $pathWithSwift = $env:PATH
 $pathWithoutSwift = ($env:PATH -split ';' | Where-Object { $_ -and -not $_.StartsWith($swiftRoot, "OrdinalIgnoreCase") }) -join ';'
 $null = New-Item -ItemType Directory -Force -Path $Output
-$evidence = Join-Path $Output 'evidence.log'
+$evidence = Join-Path $Output ($Arm64 ? 'evidence-arm64.log' : 'evidence.log')
 
 function Write-Evidence([string]$Text) {
     Write-Host $Text
@@ -54,7 +53,7 @@ function Build-Library([string]$Name, [string]$Label, [string]$Machine, [string[
     $dll.FullName
 }
 
-# The parts of Foundation that are in the DLLs of a folder, linked in or as a DLL. Every Swift module leaves its name in the
+# The parts of Foundation that are linked into the DLL of a folder. Every Swift module leaves its name in the
 # descriptions of its types, and ICU leaves the name of its data.
 function Get-FoundationPart([string]$Folder) {
     $parts = [ordered]@{
@@ -87,7 +86,7 @@ function Invoke-Checks([string[]]$Arguments) {
     $lines
 }
 
-# The DLLs that a library or its Swift DLLs import and that are not in the folder.
+# The DLLs that a library imports and that are not in the folder.
 function Get-ForeignImport([string]$Folder) {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
@@ -97,27 +96,23 @@ function Get-ForeignImport([string]$Folder) {
     } | Sort-Object -Unique | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Folder $_)) }
 }
 
-# Puts a library and the Swift DLLs it loads into a folder of their own and checks it there, with Swift off the PATH.
-function Test-Library([string]$Dll, [string]$Label) {
+# Puts a library into a folder of its own and checks it there, with Swift off the PATH. One that needs a Swift DLL does not load:
+# Windows looks beside it and in System32 only (core-interface/PassTunnelCore.cs).
+function Test-Library([string]$Dll) {
     $name = [IO.Path]::GetFileNameWithoutExtension($Dll)
-    $folder = Join-Path $Output "$Label\$name"
+    $folder = Join-Path $Output "static\$name"
     $null = New-Item -ItemType Directory -Force -Path $folder
-    $runtime = @(Invoke-Checks 'load', $Dll | Where-Object { $_.StartsWith($swiftRoot, "OrdinalIgnoreCase") })
-    if ($Label -eq 'static' -and $runtime) { throw "needs Swift DLLs: $($runtime -join ', ')" }
-    Copy-Item -LiteralPath (@($Dll) + $runtime) -Destination $folder
+    Copy-Item -LiteralPath $Dll -Destination $folder
     $env:PATH = $pathWithoutSwift
     try {
         $shipped = Join-Path $folder (Split-Path $Dll -Leaf)
         $elsewhere = @(Invoke-Checks 'load', $shipped | Where-Object { $_.StartsWith($swiftRoot, "OrdinalIgnoreCase") })
         if ($elsewhere) { throw "loaded from the toolchain: $elsewhere" }
-        $files = Get-ChildItem -LiteralPath $folder -File | Sort-Object Length -Descending
-        $total = ($files | Measure-Object Length -Sum).Sum
         Compress-Archive -Path "$folder\*" -DestinationPath "$folder.zip" -Force
-        Write-Evidence "$name ($Label): $($files.Count) files, $(Format-Size $total), $(Format-Size (Get-Item "$folder.zip").Length) as a zip"
-        $files | ForEach-Object { Write-Evidence ('  {0,-40} {1,12:N0} bytes' -f $_.Name, $_.Length) }
+        Write-Evidence "${name}: $(Format-Size (Get-Item -LiteralPath $shipped).Length), $(Format-Size (Get-Item "$folder.zip").Length) as a zip"
         Write-Evidence "  also imports: $((Get-ForeignImport $folder) -join ', ')"
         Assert-FoundationPart $folder
-        $log = Join-Path $Output "$name-$Label.log"
+        $log = Join-Path $Output "$name.log"
         try {
             Invoke-Checks 'check', $fixtures, $shipped, $log | ForEach-Object { Write-Evidence "  $_" }
         } catch {
@@ -137,19 +132,10 @@ function Test-Step([string]$Title, [scriptblock]$Body) {
 Push-Location $root
 try {
     Write-Evidence "$(& swift --version | Select-Object -First 1); $([Environment]::OSVersion.VersionString); .NET SDK $(& dotnet --version)"
-    $artifacts = Join-Path $Output 'dotnet'
-    & dotnet build "$PSScriptRoot/core-interface" --configuration Release --artifacts-path $artifacts | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'the C# checks do not build' }
-    $checks = (Get-ChildItem -LiteralPath (Join-Path $artifacts 'bin') -Filter 'PassTunnel.CoreInterface.exe' -Recurse | Select-Object -First 1).FullName
-
     $static = @('--static-swift-stdlib')
-    $failed = @(foreach ($name in $libraries) {
-        if (-not (Test-Step $name { Test-Library (Build-Library $name 'static' '0x8664' $static) 'static' })) { $name }
-    })
-
-    if ($Variants) {
-        foreach ($name in $libraries) {
-            $null = Test-Step "ARM64 $name" {
+    if ($Arm64) {
+        $failed = @(foreach ($name in $libraries) {
+            $isDone = Test-Step $name {
                 # --arch sets the processor in SwiftPM's default build system. --triple leaves it at the runner's own.
                 $dll = Build-Library $name 'arm64' '0xAA64' ($static + '--arch', 'aarch64')
                 $folder = Join-Path $Output "arm64\$name"
@@ -159,10 +145,16 @@ try {
                 Assert-FoundationPart $folder
                 Write-Evidence '  not run: this machine is x64'
             }
-        }
-        foreach ($name in $libraries) {
-            $null = Test-Step "dynamic $name" { Test-Library (Build-Library $name 'dynamic' '0x8664' @()) 'dynamic' }
-        }
+            if (-not $isDone) { $name }
+        })
+    } else {
+        $artifacts = Join-Path $Output 'dotnet'
+        & dotnet build "$PSScriptRoot/core-interface" --configuration Release --artifacts-path $artifacts | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'the C# checks do not build' }
+        $checks = (Get-ChildItem -LiteralPath (Join-Path $artifacts 'bin') -Filter 'PassTunnel.CoreInterface.exe' -Recurse | Select-Object -First 1).FullName
+        $failed = @(foreach ($name in $libraries) {
+            if (-not (Test-Step $name { Test-Library (Build-Library $name 'static' '0x8664' $static) })) { $name }
+        })
     }
     if ($failed) { throw "failed: $($failed -join ', ')" }
 } finally {

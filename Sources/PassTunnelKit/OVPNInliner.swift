@@ -239,22 +239,52 @@ public enum OVPNInliner {
 
     // MARK: files
 
+    /// Where a path in a config leads, in full, if that is outside the config's own folder. nil for a file in it, and for a path that
+    /// `readReferenced` refuses.
+    static func placeOutside(_ path: String, baseDir: URL) -> String? {
+        #if os(Windows)
+        guard let folder = WindowsPath(folder: baseDir.path), let file = WindowsPath(path, in: folder) else { return nil }
+        // As Windows has them: a short name (`RUNNER~1`) or other capitals are the same folder, and hide from the user which one.
+        // If it does not say, a file may be taken for one outside, never the other way round.
+        guard let realFolder = finalPath(of: folder, isFile: false), let realFile = finalPath(of: file, isFile: true) else {
+            return windowsPlaceOutside(file, folder: folder)
+        }
+        return windowsPlaceOutside(realFile, folder: realFolder)
+        #else
+        let file = place(of: path, baseDir: baseDir).path
+        return isInside(file, baseDir) ? nil : file
+        #endif
+    }
+
+    /// In a folder below too. A link cannot lead out of it: `readReferenced` follows none on Windows.
+    static func windowsPlaceOutside(_ file: WindowsPath, folder: WindowsPath) -> String? {
+        file.isInside(folder) ? nil : file.text.replacingOccurrences(of: "/", with: "\\")
+    }
+
+    #if !os(Windows)
+    /// With links followed.
+    private static func place(of path: String, baseDir: URL) -> URL {
+        let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : baseDir.appendingPathComponent(path)
+        return url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    private static func isInside(_ file: String, _ baseDir: URL) -> Bool {
+        let base = baseDir.standardizedFileURL.resolvingSymlinksInPath().path
+        return file.hasPrefix(base.hasSuffix("/") ? base : base + "/")
+    }
+    #endif
+
     static func readReferenced(_ path: String, baseDir: URL, insideBaseDir: Bool = false) throws -> Data {
         // No file name has a NUL; the file system calls below would read only the part before it.
         guard !path.utf8.contains(0) else { throw PTError.ovpnReferencedFile(path) }
         #if os(Windows)
         return try readReferencedOnWindows(path, baseDir: baseDir, insideBaseDir: insideBaseDir)
         #else
-        let url =
-            path.hasPrefix("/")
-            ? URL(fileURLWithPath: path)
-            : baseDir.appendingPathComponent(path)
-        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let resolved = place(of: path, baseDir: baseDir)
         let p = resolved.path
         guard !(p == "/dev" || p.hasPrefix("/dev/")) else { throw PTError.ovpnReferencedFile(path) }
         if insideBaseDir {
-            let base = baseDir.standardizedFileURL.resolvingSymlinksInPath().path
-            guard p.hasPrefix(base.hasSuffix("/") ? base : base + "/") else { throw PTError.ovpnReferencedFile(path) }
+            guard isInside(p, baseDir) else { throw PTError.ovpnReferencedFile(path) }
         }
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: p) else {
             throw PTError.ovpnReferencedFile(path)
@@ -272,7 +302,7 @@ public enum OVPNInliner {
     /// `text` split at every "\n", as `components(separatedBy: "\n")` splits it on Apple platforms: the
     /// "\n" of "\r\n" too (the line keeps the "\r"), and a final "\n" leaves an empty last line.
     /// Foundation on Linux keeps "\r\n" whole, because it is a single Character.
-    static func lines(_ text: String) -> [String] {
+    public static func lines(_ text: String) -> [String] {
         text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String(Substring($0)) }
     }
 
