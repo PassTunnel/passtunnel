@@ -1,0 +1,74 @@
+# Puts together the NSIS that makes 64-bit installers: ./scripts/build-nsis-windows.ps1 -Output FOLDER [-Work FOLDER]
+#
+# NSIS publishes its compiler (makensis.exe) and the 32-bit start files and plug-ins only. The 64-bit ones are in its source and are built here with
+# Visual Studio, unchanged. makensis.exe itself comes from the official package. It is a 32-bit program, but nothing of it gets into an installer.
+[CmdletBinding()]
+param(
+    # Gets the folder that has makensis.exe.
+    [Parameter(Mandatory)] [string]$Output,
+    [string]$Work = (Join-Path ([IO.Path]::GetTempPath()) 'passtunnel-nsis-build')
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$version = '3.13'
+$downloads = @{
+    Package = @("https://downloads.sourceforge.net/project/nsis/NSIS%203/$version/nsis-$version.zip", 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8')
+    Source = @("https://downloads.sourceforge.net/project/nsis/NSIS%203/$version/nsis-$version-src.tar.bz2", 'a8ffe024602d46b6d766f9e1ce30c324ad2a24daeacd3efc2642d436a0c157ac')
+    # What NSIS is built with. A wheel is a zip file.
+    SCons = @('https://files.pythonhosted.org/packages/8e/43/d6285848e893c19682c06e92679dc1a07d37ff7ea148747b1df681ec496c/scons-4.11.1-py3-none-any.whl', '454cef364348053422696e3d2ecb4fa593c96a624f955842eaaea64f95c8d11d')
+}
+
+$null = New-Item -ItemType Directory -Force -Path $Work
+$Work = (Resolve-Path -LiteralPath $Work).Path
+$files = @{}
+foreach ($name in $downloads.Keys) {
+    $url, $hash = $downloads[$name]
+    $file = Join-Path $Work ([IO.Path]::GetFileName(([Uri]$url).LocalPath))
+    if (!(Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $hash) {
+        Invoke-WebRequest -Uri $url -OutFile $file -TimeoutSec 180 -MaximumRetryCount 3 -RetryIntervalSec 5 -UserAgent 'curl/8'
+    }
+    $actual = (Get-FileHash -LiteralPath $file).Hash
+    if ($actual -ne $hash) { throw "$url has the SHA-256 $actual, not $hash." }
+    $files[$name] = $file
+}
+
+$build = Join-Path $Work 'build'
+if (Test-Path -LiteralPath $build) { Remove-Item -LiteralPath $build -Recurse -Force }
+$null = New-Item -ItemType Directory -Path $build
+[IO.Compression.ZipFile]::ExtractToDirectory($files.Package, (Join-Path $build 'package'))
+[IO.Compression.ZipFile]::ExtractToDirectory($files.SCons, (Join-Path $build 'scons'))
+& (Join-Path ([Environment]::SystemDirectory) 'tar.exe') -xf $files.Source -C $build
+if ($LASTEXITCODE -ne 0) { throw "tar failed with $LASTEXITCODE." }
+$source = Join-Path $build "nsis-$version-src"
+
+# Its build asks for zlib, which only the compiler needs, and that is not built here.
+$utils = Join-Path $source 'SCons/utils.py'
+$text = [IO.File]::ReadAllText($utils)
+$head = "def AddZLib(env, platform, alias='install-utils'):"
+if ($text.Split($head).Count -ne 2) { throw 'The build scripts of NSIS have changed.' }
+[IO.File]::WriteAllText($utils, $text.Replace($head, "$head`n`treturn`n"))
+
+$prefix = Join-Path $build 'made'
+$start = "import sys; sys.path.insert(0, sys.argv.pop(1)); import SCons.Script; SCons.Script.main()"
+Push-Location $source
+try {
+    & python -c $start (Join-Path $build 'scons') TARGET_ARCH=amd64 VER_MAJOR=3 VER_MINOR=13 "PREFIX=$prefix" SOURCE_DATE_EPOCH=1790522928 `
+        SKIPSTUBS=bzip2,zlib SKIPUTILS=all SKIPMISC=all DOCTYPES=html install-stubs install-plugins | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "The build of NSIS failed with $LASTEXITCODE." }
+} finally { Pop-Location }
+
+$nsis = Join-Path $build "package/nsis-$version"
+$made = @(Get-ChildItem -Path "$prefix/Stubs/*-amd64-unicode") + @(Get-ChildItem -Path "$prefix/Plugins/amd64-unicode/*.dll")
+foreach ($need in 'lzma_solid-amd64-unicode', 'System.dll', 'nsDialogs.dll', 'nsExec.dll') { if ($need -notin $made.Name) { throw "The build of NSIS made no $need." } }
+$plugins = (New-Item -ItemType Directory -Force -Path "$nsis/Plugins/amd64-unicode").FullName
+foreach ($file in $made) {
+    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+    $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 60) + 4)
+    if ($machine -ne 0x8664) { throw "$($file.Name) is not a 64-bit file (machine $($machine.ToString('x')))." }
+    Copy-Item -LiteralPath $file.FullName -Destination $(if ($file.Extension -eq '.dll') { $plugins } else { "$nsis/Stubs" })
+    Write-Host "$((Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant())  $($file.Name)"
+}
+if (Test-Path -LiteralPath $Output) { Remove-Item -LiteralPath $Output -Recurse -Force }
+$null = New-Item -ItemType Directory -Force -Path (Split-Path $Output)
+Move-Item -LiteralPath $nsis -Destination $Output
