@@ -256,6 +256,10 @@ function Get-MachineState {
     Get-CimInstance Win32_Service | ForEach-Object { "service $($_.Name -replace '_[0-9a-f]{4,8}$', '')" } | Sort-Object -Unique
     Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' | ForEach-Object {
         $entry = $_
+        # Defender's own temporary drivers, which come and go.
+        if ($entry.PSChildName -cmatch '^MpKsl[0-9a-f]{8}$') { return }
+        # Defender updates itself at any time, with another path and other rights. Of its services, only that they are there.
+        if ($entry.PSChildName -in 'MDCoreSvc', 'WdAiNisDrv', 'WdFilter', 'WdNisSvc', 'WinDefend') { return "service entry $($entry.PSChildName)" }
         # Windows itself changes how this one starts.
         $settings = foreach ($name in 'ImagePath', 'ObjectName', 'Type', 'Start') { if ($name -ne 'Start' -or $entry.PSChildName -ne 'TrustedInstaller') { "$name=$($entry.GetValue($name))" } }
         # Not even administrators may read it for each.
