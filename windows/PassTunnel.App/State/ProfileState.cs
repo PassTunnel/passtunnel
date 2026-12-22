@@ -18,15 +18,19 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private DateTimeOffset now;
     private IReadOnlyList<ProfileLine> leftOut = [];
     private IReadOnlyList<ActivityEntry> activity = [];
-    private bool signsIn = true, sendsCodeSeparately;
+    private bool signsIn = true, sendsCodeSeparately, asksPassword, asksCode, hasPassword = true;
     private IReadOnlyList<string> notSet = [];
-    private bool codeCopied, passwordCopied, detailsCopied;
+    private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
     private FailureCard? failure;
 
     public AppState App => app;
 
     /// Of the saved profile. Empty for example data.
     public string Id { get; init; } = "";
+
+    /// A user name, a password and a code to copy, any of them. It has no VPN, so it never connects.
+    public bool IsAccount { get; init; }
+    public bool IsVpn => !IsAccount;
 
     public string Name { get => name; set => Set(ref name, value); }
 
@@ -39,6 +43,14 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     /// False for a profile that has only its certificate.
     public bool SignsIn { get => signsIn; set => Set(ref signsIn, value); }
+
+    // The user types them at each connect.
+    public bool AsksPassword { get => asksPassword; set => Set(ref asksPassword, value); }
+    public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
+    public bool Asks => asksPassword || asksCode;
+
+    /// One is saved.
+    public bool HasPassword { get => hasPassword; set => Set(ref hasPassword, value); }
 
     /// `static-challenge`: the server has a field of its own for the code.
     public bool SendsCodeSeparately { get => sendsCodeSeparately; set => Set(ref sendsCodeSeparately, value); }
@@ -64,6 +76,8 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     // "Copied ✓" on the button for a moment.
     public bool CodeCopied { get => codeCopied; set => Set(ref codeCopied, value); }
     public bool PasswordCopied { get => passwordCopied; set => Set(ref passwordCopied, value); }
+    public bool UserNameCopied { get => userNameCopied; set => Set(ref userNameCopied, value); }
+    public bool PasswordAloneCopied { get => passwordAloneCopied; set => Set(ref passwordAloneCopied, value); }
     public bool DetailsCopied { get => detailsCopied; set => Set(ref detailsCopied, value); }
 
     public Connection Connection
@@ -101,7 +115,10 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         _ => StatusSign.Off
     };
 
-    public bool ShowsOff => Sign == StatusSign.Off;
+    /// An account is not disconnected either: it has a sign of its own in this place.
+    public bool ShowsOff => IsVpn && Sign == StatusSign.Off;
+    public bool ShowsAccount => IsAccount && HasNoFailure;
+    public bool ShowsStatus => !ShowsAccount;
     public bool ShowsOn => Sign == StatusSign.On;
     public bool ShowsBusy => Sign == StatusSign.Busy;
     public bool ShowsWaiting => Sign is StatusSign.Waiting or StatusSign.Notice;
@@ -114,7 +131,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         Connection.Connecting => Texts.Connecting,
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingRow, waiting.Seconds),
-        _ => failure?.Row ?? Texts.Disconnected
+        _ => failure?.Row ?? (IsVpn ? Texts.Disconnected : HasUserName ? userName : Texts.Account)
     };
 
     /// For the profile's page: "Connected · 1h 12m · 10.8.0.6".
@@ -124,10 +141,10 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         Connection.Connecting => string.Format(Texts.ConnectingTo, server),
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingLong, waiting.Seconds),
-        _ => failure?.Long ?? Texts.Disconnected
+        _ => failure?.Long ?? (IsVpn ? Texts.Disconnected : Texts.Account)
     };
 
-    public string Subtitle => Join(server, "OpenVPN", transport);
+    public string Subtitle => IsAccount ? Texts.Account : Join(server, "OpenVPN", transport);
 
     // MARK: the main button
 
@@ -141,19 +158,37 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     };
 
     public bool IsMainAction => !IsBusy;
-    public Command Act => new(() => { if (!CanAct) return; if (IsActive) actions.Disconnect(this); else app.Connect(this); });
+    public Command Act => new(() => { if (!CanAct || IsAccount) return; if (IsActive) actions.Disconnect(this); else app.Connect(this); });
 
     /// The switch in the tray's flyout.
     public bool IsSwitchedOn
     {
         get => IsActive;
-        set { if (value != IsActive) Act.Execute(null); }
+        set
+        {
+            if (value == IsActive) return;
+            Act.Execute(null);
+            // The user was asked something first. The switch shows what is, not what was clicked.
+            if (value != IsActive) Changed(nameof(IsSwitchedOn));
+        }
     }
 
     // MARK: cards
 
     public bool HasCode => code != null;
     public bool ShowsCode => HasCode && HasNoFailure;
+    public bool CanCopyPasswordAndCode => HasCode && hasPassword && IsVpn;
+    public bool HasUserName => userName.Length > 0;
+    public bool HasNoUserName => !HasUserName;
+    public bool HasNoPassword => !hasPassword;
+
+    public bool CanCopyUserName => IsAccount && HasUserName;
+    public bool CanCopyPassword => IsAccount && hasPassword;
+    public bool HasActions => IsVpn || CanCopyUserName || CanCopyPassword || HasCode;
+
+    /// Not beside a code that is all there is.
+    public bool ShowsSignIn => IsAccount && (HasUserName || hasPassword || !HasCode);
+    public bool ShowsNoCode => IsAccount && !HasCode;
     public bool HasLeftOut => leftOut.Count > 0 && HasNoFailure;
     public string LeftOutTitle => leftOut.Count == 1 ? Texts.LeftOutOne : string.Format(Texts.LeftOutMany, leftOut.Count);
     public string LeftOutWhy => leftOut.Count == 1 ? Texts.LeftOutWhyOne : Texts.LeftOutWhyMany;
@@ -165,20 +200,29 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private bool SendsNext => connection is Connection.WaitingForCode;
 
     /// What stands before and after the hidden password: "" and "482913".
-    public string BeforePassword => ShownCode is { } c && !sendsCodeSeparately && format == CodeFormat.Prepend ? c : "";
-    public string AfterPassword => ShownCode is { } c && !sendsCodeSeparately
-        ? format switch { CodeFormat.Append => c, CodeFormat.Colon => ":" + c, CodeFormat.Comma => "," + c, _ => "" }
-        : "";
+    public string BeforePassword => Before(ShownCode);
+    public string AfterPassword => After(ShownCode);
 
     /// For a server that has a field of its own for it.
-    public string? SeparateCode => sendsCodeSeparately ? ShownCode : null;
+    public string? SeparateCode => sendsCodeSeparately ? ShownCode ?? ExampleCode : null;
     public bool HasSeparateCode => SeparateCode != null;
+
+    /// Dimmed in place of a code that nobody knows yet, because the user types it.
+    public string ExampleBefore => Before(ExampleCode);
+    public string ExampleAfter => After(ExampleCode);
+    private string? ExampleCode => asksCode ? "12345678"[..Math.Clamp(codes.Digits, 6, 8)] : null;
+
+    private string Before(string? c) => c != null && !sendsCodeSeparately && format == CodeFormat.Prepend ? c : "";
+    private string After(string? c) => c != null && !sendsCodeSeparately
+        ? format switch { CodeFormat.Append => c, CodeFormat.Colon => ":" + c, CodeFormat.Comma => "," + c, _ => "" }
+        : "";
 
     private string? ShownCode => code == null ? null : SendsNext ? code.Next : code.Current;
 
     private string FormatText => sendsCodeSeparately ? Texts.FormatSeparate : FormatName(format);
 
     public string ReceivesNote => !signsIn ? Texts.CertificateOnly
+        : asksCode ? string.Format(Texts.FormatAsks, FormatText)
         : code == null ? Texts.PasswordOnly
         : SendsNext ? string.Format(Texts.FormatNext, FormatText)
         : Up is { } up ? string.Format(Texts.FormatSent, FormatText, up.CodeSentAt.ToString("HH:mm:ss"))
@@ -187,7 +231,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string ReceivesSpoken => !signsIn ? Texts.CertificateOnly
         : $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
         + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, "
-        + (SeparateCode is { } separate ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
+        + (SeparateCode is { } separate && !asksCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
 
     public string? Address => Up?.Address;
     public string? Since => Up?.Since.ToString("t", CultureInfo.CurrentCulture);
@@ -206,18 +250,25 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public string CopyCodeText => codeCopied ? Texts.Copied : Texts.CopyCode;
     public string CopyPasswordText => passwordCopied ? Texts.Copied : Texts.CopyPasswordCode;
+    public string CopyUserNameText => userNameCopied ? Texts.Copied : Texts.Copy;
+    public string CopyPasswordAloneText => passwordAloneCopied ? Texts.Copied : Texts.Copy;
+    public string CopyUserNameSpoken => userNameCopied ? Texts.Copied : string.Format(Texts.CopyUserNameFor, name);
+    public string CopyPasswordSpoken => passwordAloneCopied ? Texts.Copied : string.Format(Texts.CopyPasswordFor, name);
     public string CopyDetailsText => detailsCopied ? Texts.Copied : Texts.CopyDetails;
 
     // MARK: commands
 
     public Command CopyCode => new(() => actions.CopyCode(this));
     public Command CopyPassword => new(() => actions.CopyPasswordAndCode(this));
+    public Command CopyUserName => new(() => actions.CopyUserName(this));
+    public Command CopyPasswordAlone => new(() => actions.CopyPassword(this));
     public Command CopyDetails => new(() => actions.CopyDetails(this));
     public Command Edit => new(() => app.StartEdit(this));
     public Command Delete => new(() => app.Dialog = new DeleteQuestion(this, app, actions));
 
     /// "Work, Connected · 1h 12m, 4 8 2 9 1 3, 12 seconds left", for screen readers.
-    public string Spoken => code == null ? $"{name}, {RowStatus}" : $"{name}, {RowStatus}, {code.Spoken}";
+    public string Spoken =>
+        $"{name}, " + (ShowsAccount && HasUserName ? Texts.Account + ", " : "") + RowStatus + (code == null ? "" : $", {code.Spoken}");
 
     /// On every change of the page, a screen reader would read the seconds aloud. It hears this instead.
     public string Announced => connection switch

@@ -8,18 +8,25 @@ namespace PassTunnel.App.Live;
 
 /// A profile as it is on disk. What is secret is only here in its encrypted form.
 /// <param name="Data">`profile.json` as the Mac app has it.</param>
-/// <param name="Config">Encrypted: it has the private key.</param>
+/// <param name="Config">Encrypted: it has the private key. Null for an account, which has no VPN.</param>
 /// <param name="LeftOut">Its lines that the service leaves out, to show them without decrypting it.</param>
 public sealed record StoredProfile(
-    string Id, JsonObject Data, string Server, string Transport, byte[] Config, byte[]? Password, byte[]? CodeSecret,
+    string Id, JsonObject Data, string Server, string Transport, byte[]? Config, byte[]? Password, byte[]? CodeSecret,
     IReadOnlyList<ProfileLine> LeftOut)
 {
     public string Name => (string)Data["name"]!;
     public string UserName => (string?)Data["username"] ?? "";
     public string FileName => (string?)Data["config_source_name"] ?? "";
     public int Order => (int?)Data["order"] ?? 0;
+
+    /// `VPNType.code` of the library: a user name, a password and a code, any of them, and nothing to connect.
+    public bool IsAccount => (string?)Data["type"] == "code";
     public bool HasCodes => (string?)Data["otp_mode"] == "totp";
-    public bool SignsIn => (string?)Data["password_mode"] != "none";
+    public bool SignsIn => !IsAccount && (string?)Data["password_mode"] != "none";
+
+    /// The user types it at each connect, and it is never stored.
+    public bool AsksPassword => !IsAccount && (string?)Data["password_mode"] == "ask";
+    public bool AsksCode => SignsIn && (string?)Data["otp_mode"] == "ask";
     public string Delivery => (string?)Data["otp_delivery"] ?? "combined";
     public bool SendsCodeSeparately => Delivery == "separate";
     public string Template => (string?)Data["otp_template"] ?? "";
@@ -30,6 +37,8 @@ public sealed record StoredProfile(
 /// What the editor or the import wants to be saved. Null keeps what there is.
 public sealed record ProfileChange
 {
+    /// For a new one. What a profile is does not change.
+    public bool IsAccount { get; init; }
     public required string Name { get; init; }
     public required string UserName { get; init; }
     public CodeFormat? Format { get; init; }
@@ -43,6 +52,13 @@ public sealed record ProfileChange
     /// Other than those of `CodeKey`, or for the secret that is saved: it stays encrypted as it is.
     public CodeSettings? Codes { get; init; }
     public bool RemovesCode { get; init; }
+
+    /// What is asked at each connect is not kept, even if it is given here or was saved before.
+    public bool? AsksPassword { get; init; }
+    public bool? AsksCode { get; init; }
+
+    /// Of an account, which can be without one.
+    public bool RemovesPassword { get; init; }
 }
 
 /// The profiles, one file for each. So a save is one write, and a damaged file takes nothing else with it.
@@ -90,12 +106,13 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         byte[]? Bytes(string key) => (string?)file[key] is { } text ? Convert.FromBase64String(text) : null;
         // The library reads it too, so that one that it would not take is noticed here and not in the middle of a connect.
         var data = library.SaveProfile(file["profile"]!.AsObject());
-        if ((string?)data["type"] != "openvpn" || (string?)data["id"] != id || string.IsNullOrEmpty((string?)data["name"]))
+        if ((string?)data["type"] is not ("openvpn" or "code") || (string?)data["id"] != id || string.IsNullOrEmpty((string?)data["name"]))
             throw new InvalidDataException("another profile");
         var profile = new StoredProfile(
-            id, data, (string)file["server"]!, (string)file["transport"]!, Bytes("config") ?? throw new InvalidDataException("no configuration"),
+            id, data, (string)file["server"]!, (string)file["transport"]!, Bytes("config"),
             Bytes("password"), Bytes("code_secret"),
             [.. (file["left_out"]?.AsArray() ?? []).Select(line => new ProfileLine((int)line!["line"]!, (string)line["text"]!))]);
+        if (profile.IsAccount != (profile.Config == null)) throw new InvalidDataException("a VPN without a configuration, or an account with one");
         // Everything is read from `Data` once here, where what is wrong with it is this file's damage, and not later in the middle of something.
         _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Delivery, profile.Template);
         library.Codes("00"u8.ToArray(), profile.Codes, DateTimeOffset.UnixEpoch);
@@ -109,8 +126,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         var id = library.NewId(change.Name, IsTaken);
         var last = profiles.Values.Select(profile => profile.Order).DefaultIfEmpty(-1).Max();
         var order = last == int.MaxValue ? last : last + 1;
-        var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = "openvpn", ["order"] = order };
-        return Save(new StoredProfile(id, data, "", "", [], null, null, []), change);
+        var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = change.IsAccount ? "code" : "openvpn", ["order"] = order };
+        return Save(new StoredProfile(id, data, "", "", null, null, null, []), change);
     }
 
     public StoredProfile Change(string id, ProfileChange change) => Save(profiles[id], change);
@@ -130,14 +147,19 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         if (change.Report is { Stored: { } stored } report)
         {
             data["config_source_name"] = change.FileName;
-            fields.AddRange([("password_mode", report.PasswordMode), ("otp_delivery", report.OtpDelivery)]);
+            fields.Add(("otp_delivery", report.OtpDelivery));
             profile = profile with
             {
                 Server = report.Server, Transport = report.Transport, Config = protector.Protect(stored, ConfigPurpose),
                 LeftOut = [.. report.LeftOut.Select(line => new ProfileLine(line.Line, line.Text))]
             };
         }
-        if (change.Password is { Length: > 0 } password)
+        var signsIn = !old.IsAccount && (change.Report?.SignsIn ?? old.SignsIn);
+        var asksPassword = signsIn && (change.AsksPassword ?? old.AsksPassword);
+        var asksCode = signsIn && (change.AsksCode ?? old.AsksCode);
+        // Not only no longer used: what the user does not want saved is not in the new file.
+        if (asksPassword || change.RemovesPassword) profile = profile with { Password = null };
+        else if (change.Password is { Length: > 0 } password)
         {
             var bytes = SecretBytes.From(password);
             profile = profile with { Password = protector.Protect(bytes, PasswordPurpose) };
@@ -145,16 +167,18 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         }
         if ((change.Codes ?? change.CodeKey?.Settings) is { } codes)
             fields.AddRange([("digits", $"{codes.Digits}"), ("period", $"{codes.Period}"), ("algorithm", codes.Algorithm)]);
-        if (change.CodeKey is { } key) profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
+        if (asksCode) profile = profile with { CodeSecret = null };
+        else if (change.CodeKey is { } key) profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
         else if (change.RemovesCode) profile = profile with { CodeSecret = null };
+        if (!old.IsAccount && !signsIn) profile = profile with { Password = null, CodeSecret = null };
+        fields.Add(("password_mode", asksPassword ? "ask" : signsIn || old.IsAccount && profile.Password != null ? "keychain" : "none"));
+        fields.Add(("otp_mode", asksCode ? "ask" : profile.CodeSecret != null ? "totp" : "none"));
         profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
-        if (!profile.SignsIn) profile = profile with { Password = null, CodeSecret = null };
-        profile = profile with { Data = library.SaveProfile(profile.Data, ("otp_mode", profile.CodeSecret == null ? "none" : "totp")) };
         var file = new JsonObject
         {
             ["version"] = Version, ["profile"] = profile.Data.DeepClone(), ["server"] = profile.Server, ["transport"] = profile.Transport,
             ["left_out"] = new JsonArray([.. profile.LeftOut.Select(line => new JsonObject { ["line"] = line.Number, ["text"] = line.Text })]),
-            ["config"] = Convert.ToBase64String(profile.Config),
+            ["config"] = profile.Config is { } config ? Convert.ToBase64String(config) : null,
             ["password"] = profile.Password is { } p ? Convert.ToBase64String(p) : null,
             ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null
         };
@@ -163,7 +187,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     }
 
     /// The caller wipes them.
-    public byte[] Config(StoredProfile profile) => protector.Unprotect(profile.Config, ConfigPurpose);
+    public byte[] Config(StoredProfile profile) =>
+        protector.Unprotect(profile.Config ?? throw new InvalidOperationException("an account has none"), ConfigPurpose);
     public byte[]? Password(StoredProfile profile) => profile.Password is { } data ? protector.Unprotect(data, PasswordPurpose) : null;
     public byte[]? CodeSecret(StoredProfile profile) => profile.CodeSecret is { } data ? protector.Unprotect(data, CodePurpose) : null;
 
@@ -172,7 +197,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     {
         try
         {
-            SecretBytes.Wipe(Config(profile));
+            if (!profile.IsAccount) SecretBytes.Wipe(Config(profile));
             SecretBytes.Wipe(Password(profile));
             SecretBytes.Wipe(CodeSecret(profile));
             return true;

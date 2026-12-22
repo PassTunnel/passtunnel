@@ -24,8 +24,11 @@
                         ToolTip.Tip="{Binding CopyCodeText}" AutomationProperties.Name="{Binding CopyCodeText}">
                   <TextBlock Classes="mono" FontSize="14" Text="{Binding Code.Grouped}" />
                 </Button>
-                <ToggleSwitch Grid.Column="3" IsChecked="{Binding IsSwitchedOn}" IsEnabled="{Binding CanAct}"
-                              VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
+                <!-- As wide without a switch, so that the codes are in one column. -->
+                <Panel Grid.Column="3" MinWidth="40">
+                  <ToggleSwitch IsChecked="{Binding IsSwitchedOn}" IsEnabled="{Binding CanAct}" IsVisible="{Binding IsVpn}"
+                                VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
+                </Panel>
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

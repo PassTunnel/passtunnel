@@ -34,10 +34,12 @@
           <Panel Background="Transparent">
             <Panel.ContextMenu>
               <ContextMenu>
-                <MenuItem Header="{Binding ActionText}" Command="{Binding Act}" IsEnabled="{Binding CanAct}" />
+                <MenuItem Header="{Binding ActionText}" Command="{Binding Act}" IsEnabled="{Binding CanAct}" IsVisible="{Binding IsVpn}" />
+                <MenuItem Header="{x:Static t:Texts.CopyUserName}" Command="{Binding CopyUserName}" IsVisible="{Binding CanCopyUserName}" />
+                <MenuItem Header="{x:Static t:Texts.CopyPassword}" Command="{Binding CopyPasswordAlone}" IsVisible="{Binding CanCopyPassword}" />
                 <MenuItem Header="{x:Static t:Texts.CopyCode}" Command="{Binding CopyCode}" IsVisible="{Binding HasCode}" />
-                <MenuItem Header="{x:Static t:Texts.CopyPasswordCode}" Command="{Binding CopyPassword}" IsVisible="{Binding HasCode}" />
-                <Separator />
+                <MenuItem Header="{x:Static t:Texts.CopyPasswordCode}" Command="{Binding CopyPassword}" IsVisible="{Binding CanCopyPasswordAndCode}" />
+                <Separator IsVisible="{Binding HasActions}" />
                 <MenuItem Header="{x:Static t:Texts.EditMore}" Command="{Binding Edit}" />
                 <MenuItem Header="{x:Static t:Texts.DeleteMore}" Command="{Binding Delete}" />
               </ContextMenu>

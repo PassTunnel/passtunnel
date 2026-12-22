@@ -67,6 +67,7 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
     public bool IsAdded => code != null;
     public bool IsNotAdded => code == null;
     public bool IsMissing => IsRequired && IsNotAdded && !isWrong;
+    public string OptionalText { get; init; } = Texts.SecretOptional;
     public bool IsOptional => !IsRequired && IsNotAdded && !isWrong;
     public string AddedText => string.Format(Texts.SecretAdded, settings.Digits, settings.Period)
         + (settings.Algorithm == new CodeSettings().Algorithm ? "" : " · " + CodeSettings.NameOf(settings.Algorithm));
@@ -163,6 +164,7 @@ public sealed class ReviewState : Observable
     private readonly OutsideFiles? outside;
     private string name = "", userName = "", password = "";
     private string? problem;
+    private bool asksPassword, asksCode;
     private int formatIndex;
 
     public ReviewState(AppState app, IAppActions actions)
@@ -210,11 +212,25 @@ public sealed class ReviewState : Observable
     public string UserName { get => userName; set => Set(ref userName, value); }
     public string Password { get => password; set => Set(ref password, value); }
     public SecretState Secret { get; }
+
+    /// Then nothing of it is saved, and what was typed is gone.
+    public bool AsksPassword
+    {
+        get => asksPassword;
+        set
+        {
+            if (value) password = "";
+            Set(ref asksPassword, value);
+        }
+    }
+    public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
     public IReadOnlyList<string> Formats => ProfileState.FormatNames;
 
+    public string CodeLabel => asksCode ? Texts.OneTimeCode : Texts.CodeSecret;
+
     /// As in `EditState`.
-    public bool HasFormat => SignsIn && Secret is { IsAdded: true, IsRequired: false };
+    public bool HasFormat => SignsIn && !Secret.IsRequired && (asksCode || Secret.IsAdded);
 
     public string Title => string.Format(Texts.Review, FileName);
     public string Subtitle => string.Format(Texts.ReviewFrom, Folder);
@@ -232,8 +248,8 @@ public sealed class ReviewState : Observable
     private string?[] MissingSignIn =>
     [
         userName.Trim().Length == 0 ? Texts.AddUserToFinish : null,
-        password.Length == 0 ? Texts.AddPasswordToFinish : null,
-        Secret.IsWrong || Secret.IsMissing ? Texts.AddSecretToFinish : Secret.IsPeriodWrong ? Texts.CorrectPeriodToFinish : null
+        password.Length == 0 && !asksPassword ? Texts.AddPasswordToFinish : null,
+        asksCode ? null : Secret.IsWrong || Secret.IsMissing ? Texts.AddSecretToFinish : Secret.IsPeriodWrong ? Texts.CorrectPeriodToFinish : null
     ];
 
     public bool IsComplete => Missing.All(text => text == null);
@@ -243,7 +259,7 @@ public sealed class ReviewState : Observable
             Texts.MissingOf, Missing.Count(text => text != null),
             (outside == null ? 0 : 1) + (!SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong || Secret.IsPeriodWrong ? 4 : 3));
 
-    public Command Add => new(() => { Secret.Finish(); if (IsComplete) app.Selected = actions.Add(this) ?? app.Selected; });
+    public Command Add => new(() => { if (!asksCode) Secret.Finish(); if (IsComplete) app.Selected = actions.Add(this) ?? app.Selected; });
     public Command Cancel => new(app.StartAdd);
 }
 
@@ -257,34 +273,66 @@ public abstract class DialogState : Observable
 
     /// Escape, and the button Cancel.
     public abstract Command Close { get; }
+
+    /// Of what was typed, as soon as the dialog is closed.
+    public virtual void Forget() { }
 }
 
-/// The editor of a saved profile. Nothing changes until Save.
-public sealed class EditState : DialogState
+/// A dialog in which a profile is made or changed. Nothing changes until Save.
+public abstract class FormState : DialogState
+{
+    /// Null for a new one.
+    public abstract ProfileState? Profile { get; }
+    public abstract SecretState Secret { get; }
+    public override bool IsWide => true;
+}
+
+/// The editor of a saved profile.
+public sealed class EditState : FormState
 {
     private readonly AppState app;
     private readonly IAppActions actions;
     private string name, userName, password = "", file, fileText;
     private string? fileNote, problem;
-    private bool signsIn;
+    private bool signsIn, asksPassword, asksCode;
     private int formatIndex;
 
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
+        (asksPassword, asksCode) = (profile.AsksPassword, profile.AsksCode);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
         Secret = new SecretState(actions, profile.Codes) { Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
 
     public IAppActions Actions => actions;
-    public ProfileState Profile { get; }
+    public override ProfileState Profile { get; }
     public string Name { get => name; set => Set(ref name, ProfileState.ShortName(value)); }
     public string UserName { get => userName; set => Set(ref userName, value); }
 
     /// Empty: the saved one stays.
     public string Password { get => password; set => Set(ref password, value); }
+    public string PasswordHint => HasSaved ? Texts.SavedPassword : "";
+    public bool IsPasswordMissing => !asksPassword && !HasSaved && password.Length == 0;
+
+    /// Then Save takes away what was saved.
+    public bool AsksPassword
+    {
+        get => asksPassword;
+        set
+        {
+            if (value) password = "";
+            Set(ref asksPassword, value);
+        }
+    }
+    public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
+    public string AskPasswordWhy => Texts.AskPasswordWhy + (HasSaved ? " " + Texts.AskPasswordRemoves : "");
+    public string AskCodeWhy => Texts.AskCodeWhy + (Profile.HasCode ? " " + Texts.AskCodeRemoves : "");
+
+    /// A profile that had only its certificate has none, and neither has one that asked for it.
+    private bool HasSaved => Profile.SignsIn && !Profile.AsksPassword;
     public string File { get => file; set => Set(ref file, value); }
     public string FileText { get => fileText; set => Set(ref fileText, value); }
 
@@ -310,34 +358,32 @@ public sealed class EditState : DialogState
         Changed();
     }
 
-    public void Forget()
+    public override void Forget()
     {
         Source?.Dispose();
         Secret.Forget();
         password = "";
     }
 
-    public SecretState Secret { get; }
+    public override SecretState Secret { get; }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
     public IReadOnlyList<string> Formats => ProfileState.FormatNames;
 
     public override string Title => string.Format(Texts.EditProfile, Profile.Name);
-    public override bool IsWide => true;
     public bool IsActive => Profile.IsActive;
 
     /// The server has a field of its own for the code, so there is nothing to choose.
-    public bool HasFormat => SignsIn && Secret is { IsAdded: true, IsRequired: false };
+    public bool HasFormat => SignsIn && !Secret.IsRequired && (asksCode || Secret.IsAdded);
     public bool CanSave => Outside is not { IsAllowed: false } && name.Trim().Length > 0 && (!SignsIn || CanSignIn);
 
-    /// A profile that had only its certificate has no saved password.
     private bool CanSignIn =>
-        userName.Trim().Length > 0 && (Profile.SignsIn || password.Length > 0) && Secret is { IsWrong: false, IsMissing: false, IsPeriodWrong: false };
+        userName.Trim().Length > 0 && !IsPasswordMissing && (asksCode || Secret is { IsWrong: false, IsMissing: false, IsPeriodWrong: false });
 
     public Command Save => new(() =>
     {
         if (!CanSave) return;
-        Secret.Finish();
-        if (!Secret.IsWrong && actions.Save(this)) app.Dialog = null;
+        if (!asksCode) Secret.Finish();
+        if ((asksCode || !Secret.IsWrong) && actions.Save(this)) app.Dialog = null;
     });
     public Command Delete => Profile.Delete;
     public override Command Close => new(() => app.Dialog = null);
@@ -346,18 +392,19 @@ public sealed class EditState : DialogState
 public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActions actions) : DialogState
 {
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
+    public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;
     public bool IsActive => profile.IsActive;
     public Command Delete => new(() => { app.Dialog = null; actions.Delete(profile); });
     public override Command Close => new(() => app.Dialog = null);
 }
 
 /// Before a second connection: there is one at a time.
-public sealed class SwitchQuestion(ProfileState from, ProfileState to, AppState app, IAppActions actions) : DialogState
+public sealed class SwitchQuestion(ProfileState from, ProfileState to, AppState app) : DialogState
 {
     public override string Title => string.Format(Texts.SwitchQuestion, to.Name);
     public string Text => string.Format(Texts.SwitchText, from.Name);
     public string SwitchText => string.Format(Texts.SwitchTo, to.Name);
-    public Command Switch => new(() => { app.Dialog = null; actions.Disconnect(from); actions.Connect(to); });
+    public Command Switch => new(() => { app.Dialog = null; app.Switch(from, to); });
     public override Command Close => new(() => app.Dialog = null);
 }
 

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using PassTunnel.App.State;
 
 namespace PassTunnel.App.Views;
 
@@ -20,5 +21,6 @@ public sealed partial class MainWindow : Window
         if (e.CloseReason != WindowCloseReason.WindowClosing) return;
         e.Cancel = true;
         Hide();
+        (DataContext as AppState)?.WindowClosed();
     }
 }

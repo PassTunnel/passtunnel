@@ -202,4 +202,10 @@
       </FocusAdornerTemplate>
     </Setter>
   </Style>
+  <!-- On the line of a field's label, which it does not make higher. -->
+  <Style Selector="CheckBox.beside">
+    <Setter Property="Margin" Value="8,-7,0,-7" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
 </Styles>

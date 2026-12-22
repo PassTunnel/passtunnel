@@ -79,7 +79,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private ProfileState Insert(StoredProfile stored)
     {
-        var profile = new ProfileState(app, this) { Id = stored.Id };
+        var profile = new ProfileState(app, this) { Id = stored.Id, IsAccount = stored.IsAccount };
         Show(stored, profile);
         app.Insert(profile);
         return profile;
@@ -91,6 +91,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
+        (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (stored.AsksPassword, stored.AsksCode, stored.Password != null);
         (profile.LeftOut, profile.Codes) = (stored.LeftOut, stored.Codes);
         profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
         codes.Remove(profile);
@@ -110,7 +111,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         connector.Tick();
         updates?.Tick();
-        if (app.Dialog is EditState edit) ShowCode(edit.Secret, edit.Profile);
+        if (app.Dialog is FormState edit) ShowCode(edit.Secret, edit.Profile);
         else if (app.Page is ReviewState review) ShowCode(review.Secret, null);
         if (app.Page is SetupState && time.GetElapsedTime(lastCheck) >= SetupPoll) CheckService();
     }
@@ -153,7 +154,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
     }
 
-    public void ShowCode(SecretState secret) => ShowCode(secret, (app.Dialog as EditState)?.Profile);
+    public void ShowCode(SecretState secret) => ShowCode(secret, (app.Dialog as FormState)?.Profile);
 
     // MARK: settings
 
@@ -330,7 +331,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         review.Problem = Problem(() => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
-            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex
+            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex,
+            AsksPassword = review.AsksPassword, AsksCode = review.AsksCode
         }));
         return review.Problem == null ? Insert(stored!) : null;
     }
@@ -343,11 +345,26 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved,
-            Format = (CodeFormat)edit.FormatIndex
+            Format = (CodeFormat)edit.FormatIndex, AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode
         }));
         if (edit.Problem != null) return false;
         Show(stored!, profile);
         return true;
+    }
+
+    public ProfileState? Save(AccountState edit)
+    {
+        var change = new ProfileChange
+        {
+            IsAccount = true, Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Password = edit.Password, RemovesPassword = edit.RemovesPassword && edit.Password.Length == 0,
+            CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved
+        };
+        StoredProfile? stored = null;
+        edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(old.Id, change) : store.Add(change));
+        if (edit.Problem != null) return null;
+        if (edit.Profile is not { } profile) return Insert(stored!);
+        Show(stored!, profile);
+        return profile;
     }
 
     public async void Delete(ProfileState profile)
@@ -368,6 +385,25 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public void CopyCode(ProfileState profile)
     {
         if (profile.Code is { } code) Copy(code.Current, isCopied => profile.CodeCopied = isCopied);
+    }
+
+    /// No secret, but it says who the user is, so it is treated like one, as on the Mac.
+    public void CopyUserName(ProfileState profile)
+    {
+        if (profile.UserName.Length > 0) Copy(profile.UserName, isCopied => profile.UserNameCopied = isCopied);
+    }
+
+    public void CopyPassword(ProfileState profile)
+    {
+        if (store.Find(profile.Id) is not { } stored) return;
+        byte[]? password = null;
+        try
+        {
+            if ((password = store.Password(stored)) != null)
+                Copy(System.Text.Encoding.UTF8.GetString(password), isCopied => profile.PasswordAloneCopied = isCopied);
+        }
+        catch (CryptographicException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        finally { SecretBytes.Wipe(password); }
     }
 
     public void CopyPasswordAndCode(ProfileState profile)
@@ -416,9 +452,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: connecting
 
-    public void Connect(ProfileState profile)
+    public void Connect(ProfileState profile, string? password = null, string? code = null)
     {
-        if (!isLeaving) connector.Connect(profile);
+        if (!isLeaving) connector.Connect(profile, password, code);
     }
 
     public void Disconnect(ProfileState profile) => _ = connector.Stop(profile);
@@ -449,7 +485,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void Adopt()
     {
-        if (SessionRecord.Load(files) is { } record && app.Profiles.FirstOrDefault(profile => profile.Id == record.Profile) is { } profile)
+        if (SessionRecord.Load(files) is { } record && app.Profiles.FirstOrDefault(profile => profile.Id == record.Profile && !profile.IsAccount) is { } profile)
             connector.Adopt(profile, record);
         else connector.Clear();
     }

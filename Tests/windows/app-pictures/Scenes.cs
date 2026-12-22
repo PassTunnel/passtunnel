@@ -62,6 +62,8 @@ internal static class Scenes
         new("05-disconnecting", () => Profile(p => { Connect(p); p.Connection = new Connection.Disconnecting(); })),
         new("05-certificate-only", () => Profile(p => (p.SignsIn, p.Code) = (false, null))),
         new("05-separate-code", () => Profile(p => p.SendsCodeSeparately = true)),
+        new("05-asks-both", () => Profile(p => Ask(p, true, true))),
+        new("05-asks-code-separately", () => Profile(p => { Ask(p, false, true); p.SendsCodeSeparately = true; })),
         new("06-damaged-profile", () => App(app => app.Damaged = ["home.json"])),
         new("06-long-names", () => LongNames(), 1080),
         new("06-long-names-narrow", () => LongNames(), Narrow),
@@ -144,6 +146,19 @@ internal static class Scenes
             var edit = (EditState)p.App.Dialog!;
             (edit.File, edit.FileText, edit.FileNote) = ("work-2027.ovpn", "vpn.example.com:443 · TCP", string.Format(Texts.SkippedMany, 2));
         })),
+        new("08-review-asks", () => App(app =>
+        {
+            var review = ExampleData.Review(app);
+            (review.AsksPassword, review.AsksCode) = (true, true);
+            app.ShowReview(review);
+        })),
+        new("09-edit-asks", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            var edit = (EditState)p.App.Dialog!;
+            (edit.AsksPassword, edit.AsksCode) = (true, true);
+        }), Title: "Not saved, asked each time"),
+        new("09-edit-asks-narrow", () => Profile(p => { Ask(p, true, false); p.Edit.Execute(null); }), Narrow),
         new("09-edit-problem", () => Profile(p =>
         {
             p.Edit.Execute(null);
@@ -163,6 +178,11 @@ internal static class Scenes
         new("12-error-sign-in-rejected", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected),
             Title: "Wrong sign-in"),
         new("12-error-sign-in-rejected-narrow", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected), Narrow),
+        new("12-error-sign-in-rejected-asks", () => Profile(p =>
+        {
+            Ask(p, true, true);
+            Failed(p, new(FailureKind.SignInRejected, true, "AUTH_FAILED"), Texts.ActivityRejected);
+        })),
         new("12-error-code-expired", () => Fail(new(FailureKind.SignInRejected, true, null, 2), Texts.ActivityRejected, 14)),
         new("12-error-asked-again", () => Profile(p =>
         {
@@ -206,6 +226,25 @@ internal static class Scenes
         }, 408, 420, 2, false),
         new("14-tray-empty", () => Desk(new FlyoutView { DataContext = ExampleData.App(Now, isEmpty: true) }), 408, 200, 2, false),
         new("15-notifications", Notifications, 420, 640, 2, false, "Notifications (drawn by Windows)"),
+        new("17-ask-both", () => Ask(true, true), Title: "Connect, when something is not saved"),
+        new("17-ask-both-typed", () => Ask(true, true, question => (question.Password, question.Code) = ("correct horse", "482 913"))),
+        new("17-ask-password", () => Ask(true, false)),
+        new("17-ask-code-narrow", () => Ask(false, true), Narrow),
+        new("18-account", () => Account(0), Title: "An account without a VPN"),
+        new("18-account-copied", () => Account(0, p => p.PasswordAloneCopied = true)),
+        new("18-account-narrow", () => Account(0), Narrow),
+        new("18-account-no-code", () => Account(1)),
+        new("18-account-only-code", () => Account(2)),
+        new("18-account-unreadable", () => Account(0, p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
+        new("18-account-add", () => App(app => { app.StartAdd(); app.StartAccount(); }), Title: "A new account"),
+        new("18-account-edit", () => Account(0, p => p.Edit.Execute(null)), Height: 760),
+        new("18-account-edit-remove-password-narrow", () => Account(1, p =>
+        {
+            p.Edit.Execute(null);
+            ((AccountState)p.App.Dialog!).RemovesPassword = true;
+        }), Narrow),
+        new("18-account-delete", () => Account(0, p => p.Delete.Execute(null))),
+        new("18-account-tray", () => Desk(new FlyoutView { DataContext = WithAccounts() }), 408, 560, 2, false),
         new("16-keyboard-main-button", () => Profile(), After: view => Tab(view, 6)),
         new("16-keyboard-list", () => Profile(), After: view => Tab(view, 2)),
         new("16-keyboard-switch", () => App(app => app.OpenSettings.Execute(null)), After: view => Tab(view, 5)),
@@ -232,6 +271,37 @@ internal static class Scenes
     }
 
     private static void LeaveOut(ProfileState profile) => profile.LeftOut = [new(14, "block-outside-dns"), new(15, "register-dns")];
+
+    private static void Ask(ProfileState profile, bool password, bool code)
+    {
+        (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (password, code, !password);
+        if (code) profile.Code = null;
+    }
+
+    private static Control Ask(bool password, bool code, Action<CredentialQuestion>? change = null) => Profile(p =>
+    {
+        Ask(p, password, code);
+        p.App.Connect(p);
+        change?.Invoke((CredentialQuestion)p.App.Dialog!);
+    });
+
+    /// With a user name, a password and a code, then without the code, then the code alone.
+    private static AppState WithAccounts()
+    {
+        var app = ExampleData.App(Now);
+        ExampleData.AddAccount(app, "Mail", Now, "alice@example.com", hasPassword: true, hasCode: true);
+        ExampleData.AddAccount(app, "Printer", Now, "alice", hasPassword: true);
+        ExampleData.AddAccount(app, "Issue tracker", Now, hasCode: true);
+        return app;
+    }
+
+    private static Control Account(int index, Action<ProfileState>? change = null)
+    {
+        var app = WithAccounts();
+        app.Selected = app.Profiles.Where(profile => profile.IsAccount).ElementAt(index);
+        change?.Invoke(app.Selected!);
+        return Window(app);
+    }
 
     private static AppState Waiting()
     {

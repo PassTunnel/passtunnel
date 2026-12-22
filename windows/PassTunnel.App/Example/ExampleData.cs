@@ -48,6 +48,17 @@ public static class ExampleData
         return profile;
     }
 
+    public static ProfileState AddAccount(
+        AppState app, string name, DateTimeOffset now, string userName = "", bool hasPassword = false, bool hasCode = false)
+    {
+        var account = new ProfileState(app, app.Actions)
+        {
+            IsAccount = true, Name = name, SignsIn = false, UserName = userName, HasPassword = hasPassword, Now = now, Code = hasCode ? Code(name, now) : null
+        };
+        app.Insert(account);
+        return account;
+    }
+
     public static Connection.Up Up(DateTimeOffset since) => new(
         since, since.AddSeconds(-2), "10.8.0.6", ["10.8.0.0/24", "10.20.0.0/16"], ["10.8.0.1"], ["corp.example.com"]);
 
@@ -60,7 +71,7 @@ public static class ExampleData
 
     public static string Sending(ProfileState profile, DateTimeOffset at) => profile.HasCode && Code(profile.Name, at) is var code
         ? string.Format(Texts.ActivitySendingCode, profile.UserName, "••••••••+" + CodeState.Half(code.Current), code.Seconds)
-        : string.Format(Texts.ActivitySending, profile.UserName, "••••••••");
+        : string.Format(Texts.ActivitySending, profile.UserName, profile.AsksCode ? "••••••••+••• •••" : "••••••••");
 
     public static ReviewState Review(AppState app, string fileName = "work.ovpn", string folder = "Downloads", string? outside = null)
     {

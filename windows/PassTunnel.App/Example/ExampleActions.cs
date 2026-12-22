@@ -5,7 +5,7 @@ namespace PassTunnel.App.Example;
 /// Answers every wish of the views at once and in memory. It reads no file, sends nothing and leaves the clipboard alone.
 public sealed class ExampleActions(AppState app) : IAppActions
 {
-    public void Connect(ProfileState profile)
+    public void Connect(ProfileState profile, string? password = null, string? code = null)
     {
         profile.Connection = ExampleData.Up(profile.Now);
         profile.Activity = ExampleData.ConnectedActivity(profile, profile.Now);
@@ -35,7 +35,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
 
     /// At the time of the example, so that the pictures are always the same.
     public void ShowCode(SecretState secret) => secret.Code = ExampleData.Code(
-        (app.Dialog as EditState)?.Profile.Name ?? "New", app.Profiles.FirstOrDefault()?.Now ?? DateTimeOffset.Now, secret.Settings);
+        (app.Dialog as FormState)?.Profile?.Name ?? "New", app.Profiles.FirstOrDefault()?.Now ?? DateTimeOffset.Now, secret.Settings);
 
     public ProfileState? Add(ReviewState review) =>
         ExampleData.Add(app, review.Name.Trim(), review.Server, DateTimeOffset.Now, review.Transport, review.Secret.IsAdded);
@@ -46,12 +46,23 @@ public sealed class ExampleActions(AppState app) : IAppActions
     {
         var profile = edit.Profile;
         (profile.Name, profile.UserName, profile.FileName) = (edit.Name.Trim(), edit.UserName.Trim(), edit.File);
-        (profile.Format, profile.Code, profile.Codes) = ((CodeFormat)edit.FormatIndex, edit.Secret.Code, edit.Secret.Settings);
+        (profile.Format, profile.Code, profile.Codes) = ((CodeFormat)edit.FormatIndex, edit.AsksCode ? null : edit.Secret.Code, edit.Secret.Settings);
+        (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (edit.AsksPassword, edit.AsksCode, !edit.AsksPassword);
         return true;
+    }
+
+    public ProfileState? Save(AccountState edit)
+    {
+        var profile = edit.Profile ?? ExampleData.AddAccount(app, edit.Name.Trim(), DateTimeOffset.Now);
+        (profile.Name, profile.UserName, profile.Code, profile.Codes) = (edit.Name.Trim(), edit.UserName.Trim(), edit.Secret.Code, edit.Secret.Settings);
+        profile.HasPassword = !edit.RemovesPassword && (edit.Password.Length > 0 || edit.Profile?.HasPassword == true);
+        return profile;
     }
 
     public void Delete(ProfileState profile) => app.Remove(profile);
     public void CopyCode(ProfileState profile) => ShowCopied(isCopied => profile.CodeCopied = isCopied);
+    public void CopyUserName(ProfileState profile) => ShowCopied(isCopied => profile.UserNameCopied = isCopied);
+    public void CopyPassword(ProfileState profile) => ShowCopied(isCopied => profile.PasswordAloneCopied = isCopied);
     public void CopyPasswordAndCode(ProfileState profile) => ShowCopied(isCopied => profile.PasswordCopied = isCopied);
     public void CopyDetails(ProfileState profile) => ShowCopied(isCopied => profile.DetailsCopied = isCopied);
 

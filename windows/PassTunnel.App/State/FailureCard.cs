@@ -46,7 +46,7 @@ public sealed class FailureCard
                         : new(FactKind.Warning, Texts.CodeWasExpiring, string.Format(Texts.SentWithFew, left)));
                     facts.Add(new(FactKind.Hint, Texts.ClockRight, Texts.ClockWhy, Texts.OpenDateTime, new(actions.OpenDateAndTime)));
                 }
-                facts.Add(new(FactKind.Hint, Texts.ChangedPassword, null, Texts.UpdateIt, edit));
+                if (!profile.AsksPassword) facts.Add(new(FactKind.Hint, Texts.ChangedPassword, null, Texts.UpdateIt, edit));
                 Facts = facts;
                 break;
             case FailureKind.Unreachable:
@@ -64,7 +64,7 @@ public sealed class FailureCard
                 Message = Texts.ExpiredMessage;
                 Facts =
                 [
-                    new(FactKind.Hint, Texts.ExpiredConnect, Texts.ExpiredConnectWhy),
+                    new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : Texts.ExpiredConnectWhy),
                     new(FactKind.Hint, Texts.ExpiredOften, Texts.ExpiredOftenWhy)
                 ];
                 IsError = false;
@@ -88,12 +88,12 @@ public sealed class FailureCard
             case FailureKind.Dropped:
                 (Row, Long) = (Texts.DroppedRow, Texts.DroppedLong);
                 Message = failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage;
-                Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.HasCode ? Texts.ExpiredConnectWhy : null)];
+                Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : profile.HasCode ? Texts.ExpiredConnectWhy : null)];
                 break;
             case FailureKind.Unreadable:
                 (Row, Long) = (Texts.UnreadableRow, Texts.UnreadableLong);
                 Message = Texts.UnreadableMessage;
-                Facts = [new(FactKind.Hint, Texts.UnreadableAgain, Texts.UnreadableAgainWhy, Texts.UpdateIt, edit)];
+                Facts = [new(FactKind.Hint, Texts.UnreadableAgain, profile.IsAccount ? Texts.UnreadableAgainAccount : Texts.UnreadableAgainWhy, Texts.UpdateIt, edit)];
                 CanCopyDetails = false;
                 break;
             case FailureKind.InUse:

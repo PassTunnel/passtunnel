@@ -26,7 +26,7 @@ public sealed class Connector(
     private static readonly TimeSpan StatusLimit = TimeSpan.FromSeconds(10), Poll = TimeSpan.FromSeconds(2), Retry = TimeSpan.FromMilliseconds(250);
 
     /// One connect, from the click until nothing of it is left.
-    private sealed class Attempt(ProfileState profile)
+    private sealed class Attempt(ProfileState profile, string? code = null)
     {
         private TaskCompletionSource stop = new();
 
@@ -43,6 +43,17 @@ public sealed class Connector(
         public long? CodeEnd { get; set; }
         public DateTimeOffset SentAt { get; set; }
         public int? SecondsLeft { get; set; }
+
+        /// What the user typed for this connect alone.
+        public byte[]? Password { get; init; }
+        public string? Code { get; private set; } = code;
+
+        /// As soon as it cannot be needed any more, however the connect goes on.
+        public void Forget()
+        {
+            SecretBytes.Wipe(Password);
+            Code = null;
+        }
 
         /// Whether the record on disk is this one's.
         public bool HasRecord { get; set; }
@@ -78,11 +89,12 @@ public sealed class Connector(
 
     public bool IsBusy => attempts.Count > 0;
 
-    public void Connect(ProfileState profile)
+    /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
+    public void Connect(ProfileState profile, string? password = null, string? code = null)
     {
-        if (attempts.Any(attempt => attempt.Profile == profile) || store.Find(profile.Id) is not { } stored) return;
+        if (attempts.Any(attempt => attempt.Profile == profile) || store.Find(profile.Id) is not { IsAccount: false } stored) return;
         var others = attempts.ToList();
-        var attempt = new Attempt(profile);
+        var attempt = new Attempt(profile, code) { Password = password == null ? null : SecretBytes.From(password) };
         attempts.Add(attempt);
         profile.NotSet = [];
         profile.Connection = new Connection.Connecting();
@@ -146,6 +158,7 @@ public sealed class Connector(
         // The kind only: a message could have something of the profile in it.
         catch (Exception e) { failure = new(FailureKind.Other, attempt.IsSent, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
         if (attempt.IsUnwanted) failure = null;
+        attempt.Forget();
 
         attempts.Remove(attempt);
         // Not that of another connection, which may still be up: after a switch that did not work, for example.
@@ -181,12 +194,15 @@ public sealed class Connector(
         for (var isAgain = false; ; isAgain = true)
         {
             var (answer, refusal) = await SignIn(attempt, stored);
+            var isLost = !isAgain && !attempt.IsStopped && answer?.Reply?.Code == "already_connected";
+            if (!isLost) attempt.Forget();
             if (refusal != null) return refusal;
             if (answer!.Reply is not { } reply)
             {
                 // Nothing may be left that nobody knows of.
                 if (answer.Failure!.MayHaveSent) await Ask(new Request("disconnect"), DisconnectLimit);
-                return Failures.Explain(answer.Failure, attempt.IsSent);
+                // The app does not know a code that the user types next, so it cannot wait for another one.
+                return Failures.Explain(answer.Failure, attempt.IsSent, stored.AsksCode ? Texts.ReasonNoReplyAsks : null);
             }
             if (reply.Code == "connected")
             {
@@ -194,7 +210,7 @@ public sealed class Connector(
                 return await Follow(attempt, null);
             }
             // A connection of this user that the app has lost. It was not looked at, let alone given the code.
-            if (reply.Code != "already_connected" || isAgain || attempt.IsStopped)
+            if (!isLost)
                 return Failures.Explain(reply, attempt.IsSent, wasUp: false, attempt.SecondsLeft);
             await Ask(new Request("disconnect"), DisconnectLimit);
         }
@@ -204,15 +220,18 @@ public sealed class Connector(
     private async Task<(Answer?, Failure?)> SignIn(Attempt attempt, StoredProfile stored)
     {
         var profile = attempt.Profile;
-        var code = stored.SignsIn ? await FreshCode(attempt, stored) : null;
+        var code = stored.SignsIn && !stored.AsksCode ? await FreshCode(attempt, stored) : null;
         byte[]? config = null, password = null, secret = null, userName = null;
         try
         {
             config = store.Config(stored);
             if (stored.SignsIn)
             {
-                password = store.Password(stored) ?? throw new CryptographicException();
-                secret = library.Compose(password, code?.Code.Current, stored.Delivery, stored.Template);
+                // `AppState.Connect` has asked for what is missing here.
+                password = stored.AsksPassword ? SecretBytes.Copy(attempt.Password ?? throw new InvalidOperationException("no password was asked for"))
+                    : store.Password(stored) ?? throw new CryptographicException();
+                var sent = stored.AsksCode ? attempt.Code ?? throw new InvalidOperationException("no code was asked for") : code?.Code.Current;
+                secret = library.Compose(password, sent, stored.Delivery, stored.Template);
                 userName = SecretBytes.From(stored.UserName);
             }
             if (code != null)
@@ -231,7 +250,7 @@ public sealed class Connector(
             profile.Connection = new Connection.Connecting();
             if (stored.SignsIn) profile.Log(attempt.SentAt, Sending(stored, code?.Code.Current, attempt.SecondsLeft));
 
-            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null : null));
+            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null));
             attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
             if (code != null && !attempt.IsSent)
             {
@@ -246,8 +265,9 @@ public sealed class Connector(
         }
     }
 
+    /// Of a code that the user typed, not even a part.
     private static string Sending(StoredProfile stored, string? code, int? secondsLeft) => code == null
-        ? string.Format(Texts.ActivitySending, stored.UserName, "••••••••")
+        ? string.Format(Texts.ActivitySending, stored.UserName, stored.AsksCode ? "••••••••+••• •••" : "••••••••")
         : string.Format(Texts.ActivitySendingCode, stored.UserName, "••••••••+" + CodeState.Half(code), secondsLeft);
 
     private sealed record Fresh(string Secret, CodeMoment Code);

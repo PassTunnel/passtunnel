@@ -3,7 +3,8 @@ namespace PassTunnel.App.State;
 /// What the views can ask for beyond showing something else: `LiveActions` does it, and `ExampleActions` pretends to for the pictures.
 public interface IAppActions
 {
-    void Connect(ProfileState profile);
+    /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
+    void Connect(ProfileState profile, string? password = null, string? code = null);
 
     /// Also ends a connect that is under way.
     void Disconnect(ProfileState profile);
@@ -28,7 +29,14 @@ public interface IAppActions
 
     /// False when it could not be saved. Then `edit` says why.
     bool Save(EditState edit);
+
+    /// Adds the account or changes it. Null when it could not be saved. Then `edit` says why.
+    ProfileState? Save(AccountState edit);
     void Delete(ProfileState profile);
+    void CopyUserName(ProfileState profile);
+
+    /// The saved password alone.
+    void CopyPassword(ProfileState profile);
     void CopyCode(ProfileState profile);
     void CopyPasswordAndCode(ProfileState profile);
     void CopyDetails(ProfileState profile);

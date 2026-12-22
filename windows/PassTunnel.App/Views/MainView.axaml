@@ -9,6 +9,8 @@
     <DataTemplate DataType="s:SettingsState"><v:SettingsView /></DataTemplate>
     <DataTemplate DataType="s:SetupState"><v:SetupView /></DataTemplate>
     <DataTemplate DataType="s:EditState"><v:EditDialog /></DataTemplate>
+    <DataTemplate DataType="s:AccountState"><v:AccountDialog /></DataTemplate>
+    <DataTemplate DataType="s:CredentialQuestion"><v:CredentialDialog /></DataTemplate>
     <DataTemplate DataType="s:DeleteQuestion"><v:DeleteDialog /></DataTemplate>
     <DataTemplate DataType="s:SwitchQuestion"><v:SwitchDialog /></DataTemplate>
     <DataTemplate DataType="s:QuitQuestion"><v:QuitDialog /></DataTemplate>
