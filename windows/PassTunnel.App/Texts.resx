@@ -189,6 +189,7 @@
   <data name="Reason_openvpn_not_supported" xml:space="preserve"><value>PassTunnel cannot work with the installed version of OpenVPN. It needs OpenVPN 2.7</value></data>
   <data name="Reason_adapter_missing" xml:space="preserve"><value>The network adapter “PassTunnel” is missing. Install PassTunnel again</value></data>
   <data name="Reason_adapter_in_use" xml:space="preserve"><value>The network adapter “PassTunnel” is in use by another program</value></data>
+  <data name="Reason_driver_not_supported" xml:space="preserve"><value>Another program has changed the OpenVPN driver on this PC to a version that PassTunnel cannot use yet</value></data>
   <data name="Reason_adapter_not_usable" xml:space="preserve"><value>Windows does not let OpenVPN use the network adapter “PassTunnel”. Restart this PC. If that does not help, install PassTunnel again</value></data>
   <data name="Reason_address_not_allowed" xml:space="preserve"><value>The server gave an address that would disturb another network of this PC</value></data>
   <data name="Reason_mtu_not_allowed" xml:space="preserve"><value>The server gave a packet size that is not possible</value></data>

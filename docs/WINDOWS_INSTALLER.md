@@ -98,9 +98,9 @@ that package leaves the driver out, because it is offered only after a look at t
 | one that somebody else brought, 1.3.1 to 1.3.4, 2.5.9 to 2.7.x, 2.8.2 or later | makes its adapter on that one and adds nothing |
 | one that somebody else brought, any other | stops before it changes anything |
 | two versions of somebody else, and a new adapter would get another one than theirs have | stops before it changes anything |
-| only ours, older | adds the newer one |
+| only ours, older | adds the newer one, for every adapter with our driver. If another program has made one of its own on it, that one gets the newer driver too |
 
-`DriverChoice.cs` alone decides this. It never tells the user to update, remove or close another program.
+`DriverChoice.cs` alone decides this, with the versions in `windows/Shared/AdapterDevice.cs`. The service asks for the same versions before every session. It never tells the user to update, remove or close another program.
 
 - **Why ours is not added beside another.** 1.3.3 and 2.8.15 have the same hardware id, service and file. A new adapter gets the package with the latest date, then the highest
   version, and Windows then puts that file in the place of the one all adapters use. So another package could change the driver of the other program.
@@ -114,10 +114,13 @@ What happens later:
 
 | | |
 |---|---|
-| OpenVPN's installer comes after PassTunnel | it moves every adapter to its driver, ours too, even to an older one. PassTunnel goes on with it |
+| OpenVPN's installer comes after PassTunnel | it moves every adapter to its driver, ours too, even to an older one. PassTunnel goes on with it, or refuses to connect if it is one of the refused versions |
 | OpenVPN is uninstalled | Windows refuses to delete a driver that our adapter uses, so it stays, also after PassTunnel is uninstalled: it is not ours |
 | a program takes the driver away by force | our adapter has none. The app says that it is missing and to install PassTunnel again, which makes a new one, with our driver if no other is left |
 | another OpenVPN takes our idle adapter | the connect is refused until it is free, as before |
+
+Windows gives the device number of an adapter that is gone (`ROOT\NET\0001`) to the next one, and can keep the entry that names it. So an adapter counts as ours only if the settings
+of the device's driver name our GUID too. A device without a driver has no such settings: it is ours if it was made for ovpn-dco and no other adapter names it. This is checked again right before it is removed.
 
 The uninstaller always removes our adapter, and never the driver of somebody else. It removes ours only if no adapter of others uses it, and, when it is the only one, OpenVPN itself is
 not installed. It never forces Windows to.
@@ -279,12 +282,12 @@ The workflow "Windows installer" builds three installers: an older version, this
 On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 
 1. install and connect as a standard user, without another driver package. The evidence has the driver of each adapter, the version that is loaded, the access lists, and who may open what
-2. an adapter that only administrators may open: the service gives it a list, and a standard user still may not open it
+2. an adapter that only administrators may open: the service gives it a list, and a standard user still may not open it. One that another program holds: it is in use, and gets none
 3. connect after every adapter was off and the driver unloaded; update; repair
 4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
-5. a newer package that nobody uses: the installer stops and changes nothing
+5. a newer package that nobody uses: the installer stops and changes nothing. An adapter of theirs with the device number that ours had: it stays, and ours is made anew
 6. uninstall OpenVPN 2.6 while PassTunnel is there, then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
-7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1, where the installer stops
+7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 

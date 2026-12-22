@@ -112,6 +112,21 @@ Step 'an adapter that only administrators may open gets an access list, and nobo
     Connect-Once
     "theirs: $(Assert-Same $others { Get-Theirs } 0)"
 }
+Step 'an adapter that another program holds is in use, and nothing about it is changed' {
+    $before = (Get-Ours).List
+    $said = Join-Path $proofRoot 'hold.txt'
+    $holder = Start-Process -FilePath $client -ArgumentList 'adapter', 'PassTunnel', 'hold' -PassThru -RedirectStandardOutput $said
+    try {
+        for ($i = 0; $i -lt 50 -and !(Get-Content -LiteralPath $said -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+        if ((Get-Content -LiteralPath $said) -ne 'held') { throw "The adapter is not held: $(Get-Content -LiteralPath $said)" }
+        $lines = @(Get-Content -LiteralPath $serviceLog).Count
+        Assert-Reply (Invoke-Client $alice @('connect', $profilePath)) 'adapter_in_use'
+        if (Get-Content -LiteralPath $serviceLog | Select-Object -Skip $lines | Where-Object { $_ -like '*gets an access list*' }) { throw 'The service changed the access list.' }
+        if ($holder.HasExited) { throw 'It was not held to the end.' }
+    } finally { if (!$holder.HasExited) { $holder.Kill($true); $holder.WaitForExit() } }
+    if ((Get-Ours).List -ne $before) { throw 'It has another list.' }
+    Connect-Once
+}
 Step 'connected after the driver was unloaded and loaded again' {
     $devices = @((Get-DcoAdapters).Instance)
     try {
@@ -166,6 +181,34 @@ Step 'an adapter that would change their driver is not made' {
     } finally { if ($added) { & "$system32\pnputil.exe" /delete-driver $added.Name | Out-Host } }
     "theirs: $(Assert-Same $others { Get-Theirs } 0)"
 }
+
+Step 'an adapter that got the device number of ours is not taken for ours' {
+    Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
+    Register-Adapter
+    $ours = Get-Ours
+    $entry = "HKLM:\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}\$($ours.Id)\Connection"
+    & "$theirs\tapctl.exe" delete $ours.Id | Out-Host
+    try {
+        & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Host
+        $other = Get-DcoAdapters | Where-Object Name -eq 'ProofOfTheirs'
+        if (!$other) { throw 'OpenVPN made no adapter.' }
+        Say "ours was $($ours.Instance), theirs is $($other.Instance); our entry is left by Windows: $(Test-Path -LiteralPath $entry)"
+        # As Windows can leave it.
+        $null = New-Item -Path $entry -Force
+        $null = New-ItemProperty -LiteralPath $entry -Name Name -Value PassTunnel -Force
+        $null = New-ItemProperty -LiteralPath $entry -Name PnPInstanceId -Value $other.Instance -Force
+        Invoke-Installer $NewVersion 0
+        Assert-Installed $NewVersion
+        Register-Adapter
+        if ((Get-Ours).Id -eq $ours.Id) { throw 'There is no new adapter.' }
+        if ((Get-DcoAdapters | Where-Object Name -eq 'ProofOfTheirs').Id -ne $other.Id) { throw 'Their adapter is gone.' }
+        Connect-Once
+        Invoke-UninstallerCopy 0
+        if ((Get-DcoAdapters | Where-Object Name -eq 'ProofOfTheirs').Id -ne $other.Id) { throw 'Their adapter is gone.' }
+    } finally { & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Host }
+    Assert-Same $with { Get-MachineState }
+}
+Remove-Rest
 
 # ---------------------------------------------------------------- 3. the other program goes while PassTunnel is there
 
@@ -236,5 +279,23 @@ Step 'beside ovpn-dco 1.2.1 it stops before it changes anything' {
     if ($said -notlike '*ovpn-dco 1.2.1*Nothing was changed.' -or $said -match 'update OpenVPN') { throw "It says: $said" }
     $said
     Assert-Same $now { Get-MachineState }
+}
+Remove-Rest
+Step 'an installer that comes later and brings ovpn-dco 1.2.1: no session with it' {
+    if (Test-Path -LiteralPath "$theirs\openvpn.exe") { Remove-OpenVpn 2.6.12 }
+    Remove-Packages
+    Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
+    Register-Adapter
+    Connect-Once
+    & "$PSScriptRoot/install-openvpn.ps1" -Release 2.6.12 | Out-Host
+    Start-Sleep 10
+    Show-Driver 'OpenVPN 2.6.12 after PassTunnel'
+    if ((Get-Ours).Version -notlike '1.2.1*') { throw 'It did not move our adapter, so this shows nothing.' }
+    Assert-Reply (Invoke-Client $alice @('connect', $profilePath)) 'driver_not_supported' 'ovpn-dco 1.2.1*'
+    if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN was started.' }
+    Invoke-Installer $NewVersion 21
+    Assert-Installed $NewVersion
+    Invoke-UninstallerCopy 0
+    if (!(Get-Packages | Where-Object Version -like '1.2.1*')) { throw 'Their driver is gone.' }
 }
 Remove-Rest

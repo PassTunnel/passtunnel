@@ -12,11 +12,9 @@ internal static class AdapterProbe
     [DllImport("advapi32", SetLastError = true)]
     private static extern bool GetKernelObjectSecurity(SafePipeHandle handle, uint parts, byte[] descriptor, int size, out int needed);
 
-    [DllImport("kernel32", SetLastError = true)]
-    private static extern bool DeviceIoControl(SafePipeHandle handle, uint code, IntPtr input, int inputSize, [Out] uint[] output, int outputSize, out int returned, IntPtr overlapped);
-
     /// <param name="denies">First makes the adapter one that only SYSTEM and administrators may open, as an older driver has it on some computers.</param>
-    public static int Run(string name, bool denies)
+    /// <param name="holds">Keeps it open until this program is ended, as another OpenVPN does.</param>
+    public static int Run(string name, bool denies, bool holds)
     {
         var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(found => found.Name == name);
         if (adapter == null)
@@ -25,6 +23,13 @@ internal static class AdapterProbe
             return 1;
         }
         var id = Guid.Parse(adapter.Id);
+        if (holds)
+        {
+            using var handle = Win32.CreateFileW(AdapterAccess.PathOf(id)!, 0xC0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            Console.WriteLine(handle.IsInvalid ? $"error {Marshal.GetLastPInvokeError()}" : "held");
+            if (!handle.IsInvalid) Thread.Sleep(TimeSpan.FromMinutes(2));
+            return 0;
+        }
         if (denies)
         {
             AdapterAccess.SetAccessList(id, "D:P(A;;GA;;;SY)(A;;GA;;;BA)");
@@ -32,7 +37,7 @@ internal static class AdapterProbe
         }
         Console.WriteLine($"open={AdapterAccess.Open(id)}");
         Console.WriteLine($"list={AccessList(id)}");
-        Console.WriteLine($"loaded={LoadedVersion()}");
+        Console.WriteLine($"loaded={AdapterAccess.LoadedVersion()}");
         return 0;
     }
 
@@ -46,15 +51,5 @@ internal static class AdapterProbe
         return GetKernelObjectSecurity(handle, ownerGroupAndList, bytes, bytes.Length, out _)
             ? new RawSecurityDescriptor(bytes, 0).GetSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access)
             : $"error {Marshal.GetLastPInvokeError()}";
-    }
-
-    /// Asks the driver itself, not the files. It answers everybody while any adapter is there.
-    private static string LoadedVersion()
-    {
-        const uint read = 0x80000000, existing = 3, getVersion = 0x22 << 16 | 8 << 2;
-        using var handle = Win32.CreateFileW(@"\\.\ovpn-dco-ver", read, 0, IntPtr.Zero, existing, 0, IntPtr.Zero);
-        if (handle.IsInvalid) return $"error {Marshal.GetLastPInvokeError()}";
-        var numbers = new uint[3];
-        return DeviceIoControl(handle, getVersion, IntPtr.Zero, 0, numbers, 12, out _, IntPtr.Zero) ? string.Join('.', numbers) : $"error {Marshal.GetLastPInvokeError()}";
     }
 }

@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using PassTunnel.Shared;
 
 namespace PassTunnel.Setup;
 
@@ -11,8 +12,6 @@ namespace PassTunnel.Setup;
 internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 {
     private const string RecordKey = @"SOFTWARE\PassTunnel";
-    private const string Networks = @"SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}";
-    private const string Classes = @"SYSTEM\CurrentControlSet\Control\Class";
     private const string State = "state";
     private static readonly string Programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     private static readonly string System32 = Environment.SystemDirectory;
@@ -318,7 +317,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public void DeleteDriverRest()
     {
-        WindowsService.Remove(DriverFile.HardwareId);
+        WindowsService.Remove(AdapterDevice.HardwareId);
         File.Delete(Path.Combine(System32, "drivers", "ovpn-dco.sys"));
     }
 
@@ -337,18 +336,15 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     {
         get
         {
-            using var networks = Registry.LocalMachine.OpenSubKey(Networks);
+            using var networks = Registry.LocalMachine.OpenSubKey(AdapterDevice.Networks);
             var adapters = new List<Adapter>();
             foreach (var name in networks?.GetSubKeyNames() ?? [])
             {
                 if (!Guid.TryParseExact(name, "B", out var id)) continue;
                 using var connection = networks!.OpenSubKey($@"{name}\Connection");
                 if (connection?.GetValue("Name") is not string title) continue;
-                using var device = connection.GetValue("PnPInstanceId") is string { Length: > 0 } instance
-                    ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}") : null;
-                var isOpenVpn = (device?.GetValue("HardwareID") as string[] ?? []).Contains(DriverFile.HardwareId, StringComparer.OrdinalIgnoreCase);
-                using var settings = device?.GetValue("Driver") is string { Length: > 0 } number ? Registry.LocalMachine.OpenSubKey($@"{Classes}\{number}") : null;
-                adapters.Add(new(id, title, device != null, isOpenVpn, (settings?.GetValue("InfPath") as string)?.ToLowerInvariant()));
+                var device = AdapterDevice.Of(id);
+                adapters.Add(new(id, title, device != null, device is { IsOpenVpn: true }, device?.Inf));
             }
             return adapters;
         }
@@ -358,7 +354,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public Guid CreateAdapter()
     {
-        var output = Run(AdapterTool, ["create", "--name", Setup.Name, "--hwid", DriverFile.HardwareId]);
+        var output = Run(AdapterTool, ["create", "--name", Setup.Name, "--hwid", AdapterDevice.HardwareId]);
         return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
     }
 
@@ -372,20 +368,21 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
         // Windows can keep the name, and then gives it to no other adapter.
         if (Adapters.Any(adapter => adapter.Id == id && !adapter.IsThere))
-            Registry.LocalMachine.DeleteSubKeyTree($@"{Networks}\{id:B}", throwOnMissingSubKey: false);
+            Registry.LocalMachine.DeleteSubKeyTree($@"{AdapterDevice.Networks}\{id:B}", throwOnMissingSubKey: false);
     }
 
     private static void RemoveDevice(Guid id)
     {
-        using var connection = Registry.LocalMachine.OpenSubKey($@"{Networks}\{id:B}\Connection");
-        if (connection?.GetValue("PnPInstanceId") is not string instance) return;
+        if (AdapterDevice.Of(id)?.Instance is not { } instance) return;
         var devices = Native.SetupDiCreateDeviceInfoList(0, 0);
         if (devices == -1) throw Native.Failed("the list of devices");
         try
         {
             var device = new Native.DeviceInfo { Size = Marshal.SizeOf<Native.DeviceInfo>() };
-            if (!Native.SetupDiOpenDeviceInfoW(devices, instance, 0, 0, ref device) || !Native.DiUninstallDevice(0, devices, ref device, 0, 0))
-                throw Native.Failed($"the device {instance}");
+            if (!Native.SetupDiOpenDeviceInfoW(devices, instance, 0, 0, ref device)) throw Native.Failed($"the device {instance}");
+            // At the last moment, because the next step cannot be taken back.
+            if (AdapterDevice.Of(id) is not { IsOpenVpn: true } now || now.Instance != instance) throw new InvalidOperationException($"the device {instance} is not the adapter's any more");
+            if (!Native.DiUninstallDevice(0, devices, ref device, 0, 0)) throw Native.Failed($"the device {instance}");
         }
         finally { Native.SetupDiDestroyDeviceInfoList(devices); }
     }

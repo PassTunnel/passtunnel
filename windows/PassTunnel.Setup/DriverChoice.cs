@@ -1,3 +1,5 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup;
 
 internal enum DriverPlan
@@ -12,13 +14,9 @@ internal enum DriverPlan
 
 /// The only place that decides which driver the adapter gets. Windows has one `ovpn-dco.sys` for all programs, so with somebody else's driver nothing is
 /// added or replaced: PassTunnel makes its adapter on that one, or stops.
+/// Which versions are good enough is in `AdapterDevice`, because the service asks that before every session too.
 internal static class DriverChoice
 {
-    /// Read in the source: every user can crash Windows with 1.3.0 and older, and with 2.0 to 2.5.8 (CVE-2025-50054). 2.8.0 and 2.8.1 write past
-    /// a buffer with the keys that OpenVPN 2.7 uses from 2.8 on. Who may open the adapter is no question here: the service sees to that.
-    public static bool IsUsable(Version version) =>
-        version >= new Version(1, 3, 1) && version < new Version(2, 0) || version >= new Version(2, 5, 9) && version < new Version(2, 8, 0) || version >= new Version(2, 8, 2);
-
     /// The one a new adapter would get. Windows compares the date first, then the version.
     public static Driver? Best(IEnumerable<Driver> drivers) => drivers.OrderBy(driver => driver.Date).ThenBy(driver => driver.Version).LastOrDefault();
 
@@ -40,7 +38,7 @@ internal static class DriverChoice
         if (Working(machine, record) == null && used.Find(driver => driver.Version != best.Version) is { } other)
             throw new SetupFailed(ExitCode.OldDriver, $"Another program on this computer uses the OpenVPN driver ovpn-dco {other.Version}, and Windows would give a new network adapter version {best.Version}. " +
                 "PassTunnel cannot be installed beside it yet without changing that program's driver. Nothing was changed.");
-        if ((used.Count == 0 ? [best] : used).Find(driver => !IsUsable(driver.Version)) is { } bad)
+        if ((used.Count == 0 ? [best] : used).Find(driver => !AdapterDevice.IsUsable(driver.Version)) is { } bad)
             throw new SetupFailed(ExitCode.OldDriver, $"Another program on this computer has brought the OpenVPN driver ovpn-dco {bad.Version}, which PassTunnel cannot use yet. Nothing was changed.");
         return DriverPlan.Keep;
     }

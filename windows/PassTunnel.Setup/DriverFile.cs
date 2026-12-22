@@ -6,8 +6,6 @@ namespace PassTunnel.Setup;
 /// Reads the setup information file (.inf) of a driver. `pnputil` could list the drivers too, but in the language of Windows.
 internal static partial class DriverFile
 {
-    public const string HardwareId = "ovpn-dco";
-
     /// Null for every other driver.
     public static Driver? Read(string name, string inf) =>
         Model().IsMatch(inf) && DriverVer().Match(inf) is { Success: true } found && Version.TryParse(found.Groups[2].Value, out var version)

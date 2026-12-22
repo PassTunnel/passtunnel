@@ -28,8 +28,8 @@ static async Task<int> Run(string[] args)
             return PolicyChecks.Run(args.ElementAtOrDefault(1));
         case ["sign-in-checks", var openvpn, var library]:
             return SignInChecks.Run(openvpn, library);
-        case ["adapter", var name, .. var deny]:
-            return AdapterProbe.Run(name, deny is ["deny"]);
+        case ["adapter", var name, .. var what]:
+            return AdapterProbe.Run(name, denies: what is ["deny"], holds: what is ["hold"]);
         case ["hostile", ..]:
             await Print(() => HostileClient.Run(args[1..]));
             return 0;
@@ -40,7 +40,7 @@ static async Task<int> Run(string[] args)
         default:
             Console.Error.WriteLine("""
                 usage: status | disconnect | connect PROFILE [USER one-time|password] | hostile ... | follow
-                       adapter NAME [deny]
+                       adapter NAME [deny|hold]
                        policy-checks [SERVICE_CORE_LIBRARY] | sign-in-checks OPENVPN SERVICE_CORE_LIBRARY
                 """);
             return 2;

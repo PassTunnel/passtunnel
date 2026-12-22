@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using PassTunnel.Shared;
 
 namespace PassTunnel.Setup.Checks;
 
@@ -8,6 +9,7 @@ internal static class FileChecks
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
         ("a driver file is recognized by its hardware", DriverFiles),
+        ("a device is only an adapter's if Windows says so", Devices),
         ("the list of files finds what is missing, different or too many", Lists),
         ("a version has three numbers and nothing else", Versions),
         ("a user's name with quotes, line ends or what is not seen is refused", UserNames),
@@ -62,6 +64,20 @@ internal static class FileChecks
             Same(expected, VersionOf(File.ReadAllText(path)), "version in UTF-16");
         }
         finally { File.Delete(path); }
+    }
+
+    private static void Devices()
+    {
+        var (ours, other) = (FakeMachine.SomeAdapter, Guid.NewGuid());
+        bool Belongs(bool isOpenVpn, bool hasDriver, string? owner, bool isNamedByOthers = false) => AdapterDevice.Belongs(ours, isOpenVpn, hasDriver, owner, () => isNamedByOthers);
+        Same(true, Belongs(true, true, ours.ToString("B").ToUpperInvariant()), "its own");
+        // Windows gave the number to the adapter of another program, whatever that is.
+        Same(false, Belongs(true, true, other.ToString("B")), "another adapter's");
+        Same(false, Belongs(true, true, null), "one whose owner is not known");
+        // After its driver was taken away.
+        Same(true, Belongs(true, false, null), "one without a driver");
+        Same(false, Belongs(true, false, null, isNamedByOthers: true), "one without a driver that others name too");
+        Same(false, Belongs(false, false, null), "one of another kind without a driver");
     }
 
     private static void Lists()
