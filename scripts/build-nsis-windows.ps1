@@ -42,19 +42,26 @@ $null = New-Item -ItemType Directory -Path $build
 if ($LASTEXITCODE -ne 0) { throw "tar failed with $LASTEXITCODE." }
 $source = Join-Path $build "nsis-$version-src"
 
-# Its build asks for zlib, which only the compiler needs, and that is not built here.
-$utils = Join-Path $source 'SCons/utils.py'
-$text = [IO.File]::ReadAllText($utils)
+function Edit-Text([string]$Path, [string]$Old, [string]$New) {
+    $text = [IO.File]::ReadAllText($Path)
+    if ($text.Split($Old).Count -ne 2) { throw "$Path does not have `"$Old`" once." }
+    [IO.File]::WriteAllText($Path, $text.Replace($Old, $New))
+}
+# These change how it is built, not what. The build asks for zlib, which only the compiler needs, and that is not built here.
 $head = "def AddZLib(env, platform, alias='install-utils'):"
-if ($text.Split($head).Count -ne 2) { throw 'The build scripts of NSIS have changed.' }
-[IO.File]::WriteAllText($utils, $text.Replace($head, "$head`n`treturn`n"))
+Edit-Text (Join-Path $source 'SCons/utils.py') $head "$head`n`treturn`n"
+# SCons knows only the name of the 32-bit assembler.
+$masm = Join-Path $build 'scons/SCons/Tool/masm.py'
+Edit-Text $masm "env['AS']        = 'ml'" "env['AS']        = 'ml64'"
+Edit-Text $masm "'`$AS `$ASFLAGS /c /Fo`$TARGET `$SOURCES'" "'`$AS `$ASFLAGS /c /Fo`$TARGET /Ta`$SOURCES'"
 
 $prefix = Join-Path $build 'made'
 $start = "import sys; sys.path.insert(0, sys.argv.pop(1)); import SCons.Script; SCons.Script.main()"
 Push-Location $source
 try {
-    & python -c $start (Join-Path $build 'scons') TARGET_ARCH=amd64 VER_MAJOR=3 VER_MINOR=13 "PREFIX=$prefix" SOURCE_DATE_EPOCH=1790522928 `
-        SKIPSTUBS=bzip2,zlib SKIPUTILS=all SKIPMISC=all DOCTYPES=html install-stubs install-plugins | Out-Host
+    & python -c $start (Join-Path $build 'scons') TARGET_ARCH=amd64 TOOLSET=default,masm VER_MAJOR=3 VER_MINOR=13 "PREFIX=$prefix" SOURCE_DATE_EPOCH=1790522928 `
+        SKIPSTUBS=bzip2,zlib SKIPPLUGINS=AdvSplash,Banner,BgImage,Dialer,InstallOptions,LangDLL,Library/TypeLib,Math,NSISdl,Splash,StartMenu,UserInfo,VPatch/Source/Plugin `
+        SKIPUTILS=all SKIPMISC=all DOCTYPES=html install-stubs install-plugins | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The build of NSIS failed with $LASTEXITCODE." }
 } finally { Pop-Location }
 

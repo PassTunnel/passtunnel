@@ -27,7 +27,7 @@ foreach ($name in 'control-32.exe', 'control-64.exe') {
         foreach ($pattern in 'EXCEPTION 0xc0000005', 'ran memory that must not run', "that is $($test.Place)", "stack +0: 0x[0-9a-f]+, $([regex]::Escape($name))\+0x[0-9a-f]+, called") {
             if ($text -notmatch $pattern) { throw "$name $($test.Word): the log does not have `"$pattern`"." }
         }
-        if ([regex]::Matches($text, '(?m)^control-\S+( with a debugger)?: CRASHED 0xc0000005 before its window').Count -ne 2) { throw "$name $($test.Word): not both starts crashed." }
+        if ([regex]::Matches($text.Substring($text.LastIndexOf('Summary')), '(?m)^control-\S+( with a debugger)?: CRASHED 0xc0000005 before its window').Count -ne 2) { throw "$name $($test.Word): not both starts crashed." }
     }
 }
 
