@@ -145,9 +145,10 @@ internal static class WindowsChecks
         const uint bitmap = 8, files = 15;
         var clipboard = new WindowsClipboard();
         var code = QrChecks.Draw(QrChecks.Link, 3);
-        string? Read() => clipboard.Picture is { Content: { } content } ? QrCode.Read(content) : null;
+        string? Read() => Task.Run(() => clipboard.Picture).Result is { Content: { } content } ? QrCode.Read(content) : null;
 
         PutRaw((RegisterClipboardFormatW("PNG"), QrChecks.Encode(code)));
+        That(clipboard.HasPicture, "it does not see a PNG");
         Same(QrChecks.Link, Read(), "a PNG");
         PutRaw((bitmap, QrChecks.Bitmap(code, 40, 24)));
         Same(QrChecks.Link, Read(), "a bitmap");
@@ -167,7 +168,7 @@ internal static class WindowsChecks
         (list[0], list[16]) = (20, 1);
         PutRaw((files, [.. list, .. Encoding.Unicode.GetBytes(path + "\0" + @"C:\another.png" + "\0\0")]));
         Same(new CopiedPicture(path, null), clipboard.Picture, "files");
-        That(clipboard.Put("482913", isSecret: true) is { } put && clipboard.Picture == null && clipboard.Clear(put), "a picture where there is only text");
+        That(clipboard.Put("482913", isSecret: true) is { } put && clipboard is { HasPicture: false, Picture: null } && clipboard.Clear(put), "a picture where there is only text");
     }
 
     private static void Screens()
@@ -181,7 +182,7 @@ internal static class WindowsChecks
         }
         IReadOnlyList<GrayPicture> Take(params nint[] own)
         {
-            var pictures = ScreenPictures.Take(own);
+            var pictures = ScreenPictures.Take(own, CancellationToken.None);
             while (!pictures.Wait(10)) Pump();
             return pictures.Result;
         }
@@ -207,6 +208,20 @@ internal static class WindowsChecks
             That(Finds(inFront), "it is not found behind the app's own window");
             Same(0, DwmGetWindowAttribute(inFront, cloaked, out var isCloaked, sizeof(int)), "result");
             Same(0, isCloaked, "the own window afterwards");
+
+            // Windows does not answer.
+            using var answer = new ManualResetEventSlim();
+            var late = new GrayPicture(1, 1);
+            var hanging = ScreenPictures.Take([inFront], ScreenPictures.Cloak, _ => { answer.Wait(); return [late]; }, TimeProvider.System, CancellationToken.None);
+            DwmGetWindowAttribute(inFront, cloaked, out isCloaked, sizeof(int));
+            That(isCloaked != 0, "the own window is not cloaked");
+            while (!hanging.IsCompleted) { Pump(); Thread.Sleep(10); }
+            That(hanging.Exception?.InnerException is PictureRefused, "it has a picture");
+            DwmGetWindowAttribute(inFront, cloaked, out isCloaked, sizeof(int));
+            Same(0, isCloaked, "the own window while Windows does not answer");
+            answer.Set();
+            That(SpinWait.SpinUntil(() => { try { Take(); return true; } catch (AggregateException) { return false; } }, 5000), "no more pictures afterwards");
+
             var before = GetGuiResources(Process.GetCurrentProcess().Handle, gdiObjects);
             for (var i = 0; i < 3; i++) Take();
             Same(before, GetGuiResources(Process.GetCurrentProcess().Handle, gdiObjects), "objects of Windows in use");

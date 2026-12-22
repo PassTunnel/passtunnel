@@ -24,6 +24,9 @@ public sealed unsafe class WindowsClipboard : IClipboard
         }
     }
 
+    public bool HasPicture =>
+        new[] { Files, RegisterClipboardFormatW("PNG"), DeviceIndependentBitmap, LaterBitmap }.Any(format => format != 0 && IsClipboardFormatAvailable(format));
+
     public CopiedPicture? Picture
     {
         get
@@ -33,9 +36,10 @@ public sealed unsafe class WindowsClipboard : IClipboard
             {
                 if (GetClipboardData(Files) is not 0 and var files) return FirstFile(files) is { } path ? new(path, null) : null;
                 // Browsers and the Snipping Tool copy a PNG. Every other picture, Windows also gives as a bitmap.
-                var content = Bytes(RegisterClipboardFormatW("PNG"), QrCode.MaxFile) ?? BitmapFile.From(Bytes(DeviceIndependentBitmap, BitmapFile.MaxLength))
+                var content = Bytes(RegisterClipboardFormatW("PNG"), QrCode.MaxFile, SecretBytes.Copy)
+                    ?? Bytes(DeviceIndependentBitmap, BitmapFile.MaxLength, BitmapFile.From)
                     // The form that was copied, if Windows could not make the older one of it.
-                    ?? BitmapFile.From(Bytes(LaterBitmap, BitmapFile.MaxLength));
+                    ?? Bytes(LaterBitmap, BitmapFile.MaxLength, BitmapFile.From);
                 return content == null ? null : new(null, content);
             }
             finally { CloseClipboard(); }
@@ -50,7 +54,8 @@ public sealed unsafe class WindowsClipboard : IClipboard
         fixed (char* start = path) return new string(path, 0, (int)DragQueryFileW(files, 0, start, length + 1));
     }
 
-    private static byte[]? Bytes(uint format, int limit)
+    /// <param name="copy">Copies what is only there for now. It is large, so once.</param>
+    private static byte[]? Bytes(uint format, int limit, Func<ReadOnlySpan<byte>, byte[]?> copy)
     {
         if (format == 0 || !IsClipboardFormatAvailable(format)) return null;
         var memory = GetClipboardData(format);
@@ -59,7 +64,7 @@ public sealed unsafe class WindowsClipboard : IClipboard
         try
         {
             var size = GlobalSize(memory);
-            return size <= (nuint)limit ? SecretBytes.Copy(new ReadOnlySpan<byte>(start, (int)size)) : throw new PictureRefused(PictureProblem.TooLarge);
+            return size <= (nuint)limit ? copy(new ReadOnlySpan<byte>(start, (int)size)) : throw new PictureRefused(PictureProblem.TooLarge);
         }
         finally { GlobalUnlock(memory); }
     }

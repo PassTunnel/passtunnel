@@ -9,7 +9,7 @@ using ZXing.QrCode;
 
 namespace PassTunnel.App.Live;
 
-public enum PictureProblem { Unreadable, TooLarge, NoCode, NoLink, Export, NotAllowed }
+public enum PictureProblem { Unreadable, TooLarge, NoCode, NoLink, Export, NotAllowed, Nothing }
 
 /// There is no code secret to be had from a picture.
 public sealed class PictureRefused(PictureProblem why) : Exception(why.ToString())
@@ -89,35 +89,58 @@ public static class QrCode
     private static readonly HashSet<SKEncodedImageFormat> Formats =
         [SKEncodedImageFormat.Png, SKEncodedImageFormat.Jpeg, SKEncodedImageFormat.Gif, SKEncodedImageFormat.Bmp, SKEncodedImageFormat.Webp];
 
-    public static string ReadFile(string path)
+    public static async Task<string> ReadFile(string path, CancellationToken stop = default)
     {
         byte[] content;
         try
         {
-            using var file = File.OpenRead(path);
-            if (file.Length > MaxFile) throw new PictureRefused(PictureProblem.TooLarge);
-            content = SecretBytes.New((int)file.Length);
-            file.ReadExactly(content);
+            // So that Windows also stops waiting for a network drive.
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 0, FileOptions.Asynchronous);
+            content = await Content(file, stop);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new PictureRefused(PictureProblem.Unreadable); }
-        return Read(content);
+        return Read(content, stop);
+    }
+
+    public static async Task<byte[]> Content(Stream file, CancellationToken stop)
+    {
+        if (file.Length > MaxFile) throw new PictureRefused(PictureProblem.TooLarge);
+        var content = SecretBytes.New((int)file.Length);
+        try
+        {
+            for (var length = 0; length < content.Length;)
+            {
+                var count = await file.ReadAsync(content, length, content.Length - length, stop);
+                length += count > 0 ? count : throw new EndOfStreamException();
+            }
+            return content;
+        }
+        catch
+        {
+            SecretBytes.Wipe(content);
+            throw;
+        }
     }
 
     /// Wipes `content`.
-    public static string Read(byte[] content)
+    public static string Read(byte[] content, CancellationToken stop = default)
     {
         GrayPicture picture;
-        try { picture = Open(content); }
+        try
+        {
+            stop.ThrowIfCancellationRequested();
+            picture = Open(content);
+        }
         finally { SecretBytes.Wipe(content); }
-        return Read([picture]);
+        return Read([picture], stop);
     }
 
-    /// The first link in any of the pictures. Wipes them.
-    public static string Read(IReadOnlyList<GrayPicture> pictures)
+    /// The first link in any of the pictures. Wipes them, also when it is stopped, which takes as long as one attempt.
+    public static string Read(IReadOnlyList<GrayPicture> pictures, CancellationToken stop = default)
     {
         try
         {
-            var texts = Texts(pictures);
+            var texts = Texts(pictures, stop);
             if (texts.Find(text => Is("otpauth", text)) is { } link) return link;
             throw new PictureRefused(
                 texts.Count == 0 ? PictureProblem.NoCode : texts.Exists(text => Is("otpauth-migration", text)) ? PictureProblem.Export : PictureProblem.NoLink);
@@ -163,7 +186,7 @@ public static class QrCode
     private enum Size { Same, Half, Double }
 
     /// What all codes say, until one is a link for an authenticator app. The most likely attempts come first, for all pictures.
-    private static List<string> Texts(IReadOnlyList<GrayPicture> pictures)
+    private static List<string> Texts(IReadOnlyList<GrayPicture> pictures, CancellationToken stop)
     {
         var clock = Stopwatch.StartNew();
         var found = new List<string>();
@@ -171,6 +194,7 @@ public static class QrCode
             foreach (var isInverted in new[] { false, true })
                 foreach (var picture in pictures)
                 {
+                    stop.ThrowIfCancellationRequested();
                     if (clock.Elapsed > MaxSearch) return found;
                     if (size == Size.Double && picture.Width * picture.Height > SmallPixels) continue;
                     var sized = size switch { Size.Half => picture.Half(), Size.Double => picture.Double(), _ => picture };
@@ -178,7 +202,7 @@ public static class QrCode
                     {
                         // Light on dark, as on a dark page.
                         if (isInverted) sized.Invert();
-                        found.AddRange(Texts(sized));
+                        found.AddRange(Texts(sized, stop));
                     }
                     finally
                     {
@@ -190,7 +214,7 @@ public static class QrCode
         return found;
     }
 
-    private static IEnumerable<string> Texts(GrayPicture picture)
+    private static IEnumerable<string> Texts(GrayPicture picture, CancellationToken stop)
     {
         if (Math.Min(picture.Width, picture.Height) < SmallestSide) return [];
         var source = new Source(picture);
@@ -199,22 +223,23 @@ public static class QrCode
         {
             var bitmap = new BinaryBitmap(binarizer);
             // The first knows several codes, the second also one that is not seen from straight ahead.
-            var results = Try(hints => new QRCodeMultiReader().decodeMultiple(bitmap, hints)) ?? [];
-            if (results.Length == 0 && Try(hints => new QRCodeReader().decode(bitmap, hints)) is { } single) results = [single];
+            var results = Try(hints => new QRCodeMultiReader().decodeMultiple(bitmap, hints), stop) ?? [];
+            if (results.Length == 0 && Try(hints => new QRCodeReader().decode(bitmap, hints), stop) is { } single) results = [single];
             var texts = results.Select(result => result.Text?.Trim() ?? "").Where(text => text.Length > 0).ToList();
             if (texts.Count > 0) return texts;
         }
         return [];
     }
 
-    private static T? Try<T>(Func<Dictionary<DecodeHintType, object>, T> decode) where T : class
+    private static T? Try<T>(Func<Dictionary<DecodeHintType, object>, T> decode, CancellationToken stop) where T : class
     {
+        stop.ThrowIfCancellationRequested();
         var marks = 0;
         var hints = new Dictionary<DecodeHintType, object>
         {
             [DecodeHintType.TRY_HARDER] = true,
             [DecodeHintType.CHARACTER_SET] = "UTF-8",
-            [DecodeHintType.NEED_RESULT_POINT_CALLBACK] = new ResultPointCallback(_ => { if (++marks > MaxMarks) throw new InvalidDataException(); })
+            [DecodeHintType.NEED_RESULT_POINT_CALLBACK] = new ResultPointCallback(_ => { if (++marks > MaxMarks || stop.IsCancellationRequested) throw new InvalidDataException(); })
         };
         // Whatever a made-up code does to the decoder, it is no code.
         try { return decode(hints); }

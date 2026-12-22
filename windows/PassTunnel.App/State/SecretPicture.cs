@@ -3,19 +3,33 @@ namespace PassTunnel.App.State;
 /// The code secret from a QR code: in a picture file, in the clipboard, or on the screen.
 public sealed partial class SecretState
 {
-    private object? reading;
+    private CancellationTokenSource? lastReading;
+
+    /// Whatever ends it here also ends the work for it.
+    private CancellationTokenSource? reading
+    {
+        get => lastReading;
+        set
+        {
+            var before = lastReading;
+            lastReading = value;
+            // Last, because this can go on with what waited for it.
+            if (before != value) before?.Cancel();
+        }
+    }
 
     public bool IsReading => reading != null;
 
     /// What is found only counts while `IsStill` says so.
-    public object StartReading()
+    public CancellationTokenSource StartReading()
     {
-        isWrong = false;
-        Set(ref reading, new object(), nameof(IsReading));
-        return reading!;
+        var started = new CancellationTokenSource();
+        (reading, isWrong) = (started, false);
+        Changed();
+        return started;
     }
 
-    public bool IsStill(object started) => reading == started;
+    public bool IsStill(CancellationTokenSource started) => reading == started;
 
     public Command ScanScreen => new(() => actions.ScanScreen(this));
     public void ReadPicture(string path) => actions.ReadPicture(this, path);

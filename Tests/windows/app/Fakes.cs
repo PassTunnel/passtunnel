@@ -230,13 +230,35 @@ internal sealed class FakeService : IService
 
 internal sealed class FakeClipboard : IClipboard
 {
-    public string? Text { get; set; }
+    private string? text;
+
+    public string? Text
+    {
+        get
+        {
+            Rendering?.Invoke();
+            return text;
+        }
+        set => text = value;
+    }
+
+    /// Before anything is given, as when the program that copied makes it only now.
+    public Action? Rendering { get; set; }
     public bool IsSecret { get; private set; }
     public bool IsLocked { get; set; }
 
     /// Made anew each time, because whoever gets it wipes it.
     public Func<CopiedPicture?> Copied { get; set; } = () => null;
-    public CopiedPicture? Picture => Copied();
+    public CopiedPicture? Picture
+    {
+        get
+        {
+            Rendering?.Invoke();
+            return Copied();
+        }
+    }
+
+    public bool HasPicture { get; set; } = true;
 
     public object? Put(string text, bool isSecret)
     {
@@ -269,7 +291,14 @@ internal sealed class FakeDesktop : IDesktop
 
     /// What is on the screens.
     public Func<Task<IReadOnlyList<GrayPicture>>> Screens { get; set; } = () => Task.FromResult<IReadOnlyList<GrayPicture>>([]);
-    public Task<IReadOnlyList<GrayPicture>> TakeScreens() => Screens();
+    public Task<IReadOnlyList<GrayPicture>> TakeScreens(CancellationToken stop)
+    {
+        Stop = stop;
+        return Screens();
+    }
+
+    /// Of the last one.
+    public CancellationToken Stop { get; private set; }
 
     public bool StartsWithWindows
     {

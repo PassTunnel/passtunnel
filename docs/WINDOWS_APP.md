@@ -82,11 +82,14 @@ app's words.
 
 **The picture** can come from anybody. A file has at most 32 MB, and a picture 50 million pixels, which is checked before it is unpacked. The search tries a
 limited number of the marks that a QR code has in its corners, because the time grows with their third power, and begins nothing new after 8 seconds. After 30
-seconds the form goes on without an answer. Nothing is written to a file, and the pixels are overwritten when the search is over. The text of the code is a .NET
+seconds the form goes on without an answer, and the search is stopped, as it is when the user goes on to something else. That takes as long as the attempt it is
+at. Only one picture is read at a time, so the next one waits for it. Text from the clipboard does not. The clipboard is not read on the thread of the window,
+because the program that copied may make the picture only when it is asked for. Nothing is written to a file, and the pixels are overwritten when the search is over. The text of the code is a .NET
 string for a moment, as one that is pasted.
 
 **The screen** is only looked at after a click, once. The app's own windows disappear for about half a second, so that they cover nothing and are not in the picture:
-Windows "cloaks" them, which leaves them where they are, with the keyboard. Every screen is taken in its own pixels. On Windows there is no permission to ask for,
+Windows "cloaks" them, which leaves them where they are, with the keyboard. If Windows gives no picture within 3 seconds they come back without one, and until it has
+answered no other is asked for. Every screen is taken in its own pixels. On Windows there is no permission to ask for,
 and no choice of a window as on the Mac.
 
 [ZXing.Net](https://github.com/micjahn/ZXing.Net) finds the codes (Apache-2.0). It is only managed code, for any processor, and needs no other package. The alternatives with

@@ -623,6 +623,7 @@ internal static class ProfileChecks
         review.Secret.Remove.Execute(null);
         world.Clipboard.Text = "otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256";
         review.Secret.Use.Execute(null);
+        world.Loop.Until(() => !review.Secret.IsReading, "the clipboard");
         Same((new CodeSettings(8, 60, "sha256"), 60), (review.Secret.Settings, review.Secret.Code!.Period), "settings from the link");
     }
 
@@ -638,6 +639,7 @@ internal static class ProfileChecks
         review.Secret.Text = "";
         world.Clipboard.Text = null;
         review.Secret.Use.Execute(null);
+        world.Loop.Until(() => !review.Secret.IsReading, "the clipboard");
         Same(Texts.SecretNothing, review.Secret.WrongText, "an empty clipboard");
     }
 

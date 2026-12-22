@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.App.Windows;
 using SkiaSharp;
 using ZXing;
 using ZXing.QrCode;
@@ -30,7 +31,13 @@ internal static class QrChecks
         ("QR code: damaged files are survived", Damaged),
         ("QR code: nothing is kept", NothingKept),
         ("QR code: what the user does meanwhile counts", Meanwhile),
-        ("QR code: a file that is never read does not keep the form busy", NeverRead)
+        ("QR code: a file that is never read does not keep the form busy", NeverRead),
+        ("QR code: a slow clipboard does not hold up the window", SlowClipboard),
+        ("QR code: one picture at a time, and none for nobody", OneAtATime),
+        ("QR code: a search ends when it is stopped", Stopped),
+        ("QR code: a file that breaks off is not kept", BreaksOff),
+        ("QR code: the app's windows come back when Windows does not answer", WindowsComeBack),
+        ("QR code: the first screens are not kept when another one fails", OtherScreenFails)
     ];
 
     // MARK: pictures
@@ -191,7 +198,6 @@ internal static class QrChecks
             var bitmap = Bitmap(code, header, bits, compression);
             if (header == 124) bitmap[55] = 255; // where the opacity would be, which is 0 everywhere
             var file = BitmapFile.From(bitmap) ?? throw new CheckFailed($"no bitmap: {header}, {bits} bits");
-            That(bitmap.All(part => part == 0), "it was not wiped");
             Same(null, Problem(() => QrCode.Read(file)), $"{header}, {bits} bits, {compression}");
         }
         That(BitmapFile.From(null) == null && BitmapFile.From(new byte[39]) == null && BitmapFile.From(new byte[400]) == null, "what is no bitmap");
@@ -319,7 +325,7 @@ internal static class QrChecks
         Same(PictureProblem.TooLarge, Problem(() => QrCode.Read(Claims(10_000, 5_001))), "a little more than allowed");
         var path = Path.Combine(Folder, "large.png");
         using (var file = File.Create(path)) file.SetLength(QrCode.MaxFile + 1L);
-        Same(PictureProblem.TooLarge, Problem(() => QrCode.ReadFile(path)), "a large file");
+        Same(PictureProblem.TooLarge, Problem(() => QrCode.ReadFile(path).GetAwaiter().GetResult()), "a large file");
         That(GC.GetTotalAllocatedBytes(precise: true) - before < 5_000_000, "memory was taken for it");
         // The largest one that is opened.
         var clock = Stopwatch.StartNew();
@@ -460,6 +466,7 @@ internal static class QrChecks
         review.Secret.Remove.Execute(null);
         screen = Scan(review.Secret);
         review.Cancel.Execute(null);
+        That(world.Desktop.Stop.IsCancellationRequested, "it goes on for a review that was left");
         Answer(screen);
         That(review.Secret is { Key: null, IsNotAdded: true, IsReading: false }, "a review that was left has a secret");
 
@@ -478,8 +485,209 @@ internal static class QrChecks
         world.Desktop.Screens = () => new TaskCompletionSource<IReadOnlyList<GrayPicture>>().Task;
         secret.ScanScreen.Execute(null);
         world.Pass(29);
-        That(secret.IsReading, "it gives up early");
+        That(secret.IsReading && !world.Desktop.Stop.IsCancellationRequested, "it gives up early");
         world.Pass(2);
         That(secret is { IsReading: false, IsWrong: true }, "it still waits");
+        That(world.Desktop.Stop.IsCancellationRequested, "the work goes on");
+    }
+
+    private static void SlowClipboard()
+    {
+        var world = new World();
+        var secret = world.Review().Secret;
+        using var made = new ManualResetEventSlim();
+        var here = Environment.CurrentManagedThreadId;
+        var asked = new List<bool>();
+        world.Clipboard.Rendering = () =>
+        {
+            asked.Add(Environment.CurrentManagedThreadId == here);
+            // On this thread it would never end.
+            if (!asked[^1]) made.Wait();
+        };
+        (world.Clipboard.Text, world.Clipboard.Copied) = (null, () => new(null, Encode(Draw(Link))));
+        secret.Use.Execute(null);
+        That(secret.IsReading, "it does not say that it looks");
+        made.Set();
+        Same(60, Wait(world, secret).Settings.Period, "a picture");
+        That(asked.Count == 2 && !asked.Contains(true), "the clipboard was read on the thread of the window");
+
+        // Nothing at all within the time limit.
+        secret.Remove.Execute(null);
+        made.Reset();
+        secret.Use.Execute(null);
+        world.Pass(31);
+        That(secret is { IsReading: false, IsWrong: true }, "it still waits");
+        made.Set();
+    }
+
+    private static void OneAtATime()
+    {
+        var world = new World();
+        var secret = world.Review().Secret;
+        using var made = new ManualResetEventSlim();
+        using var asked = new ManualResetEventSlim();
+        var content = Encode(Draw(Link));
+        var pictures = 0;
+        (world.Clipboard.Text, world.Clipboard.Copied) = (null, () =>
+        {
+            pictures++;
+            asked.Set();
+            made.Wait();
+            return new(null, content);
+        });
+        secret.Use.Execute(null);
+        world.Loop.Until(() => asked.IsSet, "the clipboard");
+        world.Pass(31);
+        That(secret is { IsReading: false, IsWrong: true }, "it still waits");
+
+        // The first is still at work, and the next ones wait for it, or give up.
+        world.Desktop.Screens = () => { pictures++; return Task.FromResult<IReadOnlyList<GrayPicture>>([Gray(Draw(Link))]); };
+        secret.ScanScreen.Execute(null);
+        world.Pass(31);
+        That(secret is { IsReading: false, IsWrong: true }, "the second still waits");
+        secret.Use.Execute(null);
+        secret.Text = "";
+        secret.Refuse();
+        secret.ReadPicture(Write("next.png", Encode(Draw(Link))));
+        Thread.Sleep(100);
+        world.Loop.Settle();
+        Same((1, true), (pictures, secret.IsReading), "pictures at a time");
+        // Text needs no picture.
+        secret.Text = "";
+        secret.Refuse();
+        (world.Clipboard.HasPicture, world.Clipboard.Text) = (false, Secret);
+        secret.Use.Execute(null);
+        That(Wait(world, secret).IsAdded, "text has to wait");
+
+        secret.Remove.Execute(null);
+        secret.ReadPicture(Write("next.png", Encode(Draw(Link))));
+        made.Set();
+        That(Wait(world, secret).IsAdded, "the next one is never read");
+        That(content.All(part => part == 0), "the late one is kept");
+        Same(1, pictures, "pictures that nobody waited for");
+    }
+
+    private static void Stopped()
+    {
+        bool Stops(Func<CancellationToken, string> read, CancellationToken stop)
+        {
+            try { read(stop); }
+            catch (OperationCanceledException) { return true; }
+            return false;
+        }
+        var (picture, content) = (Gray(Draw(Link)), Encode(Draw(Link)));
+        That(Stops(stop => QrCode.Read([picture], stop), new(true)) && Stops(stop => QrCode.Read(content, stop), new(true)), "it begins");
+        That(picture.Pixels.All(pixel => pixel == 0) && content.All(part => part == 0), "it was not wiped");
+
+        // Without a stop, the attempts for all of these take many seconds.
+        var random = new Random(414);
+        var noise = Enumerable.Range(0, 12).Select(_ => new GrayPicture(3840, 2160)).ToList();
+        foreach (var one in noise) random.NextBytes(one.Pixels);
+        using var soon = new CancellationTokenSource(100);
+        var clock = Stopwatch.StartNew();
+        That(Stops(stop => QrCode.Read(noise, stop), soon.Token), "it goes on");
+        Console.WriteLine($"      stopped after 100 ms, over after {clock.ElapsedMilliseconds} ms");
+        That(clock.Elapsed.TotalSeconds < 2, "it takes too long to end");
+        That(noise.All(one => one.Pixels.All(pixel => pixel == 0)), "the pictures are kept");
+    }
+
+    /// Gives half of what it says it has.
+    private sealed class HalfFile(Exception? error) : MemoryStream(Enumerable.Repeat((byte)7, 1000).ToArray())
+    {
+        public byte[]? Given { get; private set; }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken stop)
+        {
+            Given = buffer;
+            if (offset < 500) return base.ReadAsync(buffer, offset, 500 - offset, stop);
+            That(buffer[0] == 7, "nothing was read");
+            return error == null ? Task.FromResult(0) : Task.FromException<int>(error);
+        }
+    }
+
+    private static void BreaksOff()
+    {
+        foreach (var error in new Exception?[] { null, new IOException(), new OperationCanceledException() })
+        {
+            var file = new HalfFile(error);
+            try
+            {
+                QrCode.Content(file, CancellationToken.None).GetAwaiter().GetResult();
+                throw new CheckFailed("it was read");
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException) { }
+            That(file.Given!.All(part => part == 0), $"the first half is kept: {error}");
+        }
+    }
+
+    private static void WindowsComeBack()
+    {
+        var world = new World();
+        using var answer = new ManualResetEventSlim();
+        using var asked = new ManualResetEventSlim();
+        var hidden = new HashSet<nint>();
+        var (cloaks, failures) = (0, 0);
+        bool Cloak(nint window, bool isOn)
+        {
+            if (isOn) cloaks++;
+            else if (failures-- > 0) return false;
+            return isOn ? hidden.Add(window) : hidden.Remove(window);
+        }
+        Task<IReadOnlyList<GrayPicture>> Take(Func<CancellationToken, IReadOnlyList<GrayPicture>> take, CancellationToken stop = default) =>
+            ScreenPictures.Take([1, 2], Cloak, take, world.Time, stop);
+        bool IsRefused(Task task) => task.Exception?.InnerException is PictureRefused { Why: PictureProblem.NotAllowed };
+
+        var late = Gray(Draw(Link));
+        var taking = Take(_ => { asked.Set(); answer.Wait(); return [late]; });
+        Same(2, hidden.Count, "windows out of the way");
+        world.Pass(0.6);
+        world.Loop.Until(() => asked.IsSet, "the picture");
+        Same(2, hidden.Count, "windows out of the way while the picture is taken");
+        world.Pass(3.1);
+        world.Loop.Until(() => taking.IsCompleted, "the end");
+        That(IsRefused(taking), "what it says");
+        Same(0, hidden.Count, "windows that are gone while Windows does not answer");
+        That(IsRefused(Take(_ => throw new CheckFailed("a second one beside the first"))), "a second one");
+        Same(2, cloaks, "windows cloaked for nothing");
+        answer.Set();
+        world.Loop.Until(() => late.Pixels.All(pixel => pixel == 0), "the late picture is wiped");
+
+        // The user has left the form.
+        using var left = new CancellationTokenSource();
+        taking = Take(_ => throw new CheckFailed("a picture for nobody"), left.Token);
+        left.Cancel();
+        world.Loop.Until(() => taking.IsCompleted, "the end");
+        That(taking.IsCanceled && hidden.Count == 0, "it does not end");
+
+        // Windows does not show them at once.
+        failures = 5;
+        taking = Take(_ => []);
+        world.Pass(0.6);
+        world.Loop.Until(() => taking.IsCompleted, "the picture");
+        Same(2, hidden.Count, "windows that did not come back");
+        world.Pass(1);
+        Same(0, hidden.Count, "windows that never come back");
+    }
+
+    private static void OtherScreenFails()
+    {
+        var first = Gray(Draw(Link));
+        foreach (var stop in new[] { false, true })
+        {
+            first.Pixels.AsSpan().Fill(1);
+            using var source = new CancellationTokenSource();
+            try
+            {
+                ScreenPictures.TakeEach([1, 2], screen =>
+                {
+                    if (screen == 2) throw new OutOfMemoryException();
+                    if (stop) source.Cancel();
+                    return first;
+                }, source.Token);
+                throw new CheckFailed("it goes on");
+            }
+            catch (Exception e) when (e is OutOfMemoryException or OperationCanceledException) { }
+            That(first.Pixels.All(pixel => pixel == 0), "the first one is kept");
+        }
     }
 }

@@ -9,25 +9,86 @@ internal static class ScreenPictures
     /// So long a program that was covered has to draw its window again.
     private static readonly TimeSpan Redraw = TimeSpan.FromMilliseconds(500);
 
+    /// It takes a fraction of a second. After this the app's windows come back, whatever Windows does.
+    private static readonly TimeSpan MaxTaking = TimeSpan.FromSeconds(3), Again = TimeSpan.FromMilliseconds(250);
+
+    /// The last one, which may never have ended. There is no second one beside it.
+    private static Task taking = Task.CompletedTask;
+
     /// <param name="own">Windows to leave out. Called on their thread.</param>
-    public static async Task<IReadOnlyList<GrayPicture>> Take(IReadOnlyList<nint> own)
+    public static Task<IReadOnlyList<GrayPicture>> Take(IReadOnlyList<nint> own, CancellationToken stop) => Take(own, Cloak, TakeNow, TimeProvider.System, stop);
+
+    /// <param name="cloak">False if it did not work.</param>
+    internal static async Task<IReadOnlyList<GrayPicture>> Take(
+        IReadOnlyList<nint> own, Func<nint, bool, bool> cloak, Func<CancellationToken, IReadOnlyList<GrayPicture>> take, TimeProvider time, CancellationToken stop)
     {
-        // Not hidden, which would give the keyboard to another program: Windows draws a cloaked window, but does not show it.
+        if (!taking.IsCompleted) throw new PictureRefused(PictureProblem.NotAllowed);
+        var cloaked = new List<nint>();
+        using var end = CancellationTokenSource.CreateLinkedTokenSource(stop);
         try
         {
-            foreach (var window in own) Cloak(window, true);
-            await Task.Delay(Redraw);
-            return await Task.Run(TakeNow);
+            // Not hidden, which would give the keyboard to another program: Windows draws a cloaked window, but does not show it.
+            foreach (var window in own) if (cloak(window, true)) cloaked.Add(window);
+            await Task.Delay(Redraw, time, stop);
+            var token = end.Token;
+            var pictures = Task.Run(() => take(token));
+            taking = pictures;
+            try { return await pictures.WaitAsync(MaxTaking, time, stop); }
+            catch (Exception e) when (e is TimeoutException or OperationCanceledException)
+            {
+                // Nobody waits for them any more.
+                _ = pictures.ContinueWith(late => Wipe(late.Result), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+                _ = pictures.ContinueWith(late => late.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                end.Cancel();
+                if (e is TimeoutException) throw new PictureRefused(PictureProblem.NotAllowed);
+                throw;
+            }
         }
-        finally { foreach (var window in own) Cloak(window, false); }
+        finally { Show(cloaked, cloak, time); }
     }
 
-    private static List<GrayPicture> TakeNow()
+    /// Until it has worked: otherwise the app would run and never be seen again.
+    private static async void Show(List<nint> cloaked, Func<nint, bool, bool> cloak, TimeProvider time)
+    {
+        while (true)
+        {
+            cloaked.RemoveAll(window => cloak(window, false));
+            if (cloaked.Count == 0) return;
+            await Task.Delay(Again, time);
+        }
+    }
+
+    private static void Wipe(IEnumerable<GrayPicture> pictures)
+    {
+        foreach (var picture in pictures) picture.Dispose();
+    }
+
+    /// Leaves out what cannot be taken. If one fails, those before it are not kept.
+    internal static List<GrayPicture> TakeEach<T>(IEnumerable<T> areas, Func<T, GrayPicture?> take, CancellationToken stop)
+    {
+        var pictures = new List<GrayPicture>();
+        try
+        {
+            foreach (var area in areas)
+            {
+                stop.ThrowIfCancellationRequested();
+                if (take(area) is { } picture) pictures.Add(picture);
+            }
+            return pictures;
+        }
+        catch
+        {
+            Wipe(pictures);
+            throw;
+        }
+    }
+
+    private static List<GrayPicture> TakeNow(CancellationToken stop)
     {
         // The real pixels of each screen, whatever its scale. The app has this anyway.
         var before = SetThreadDpiAwarenessContext(PerMonitorV2);
         var screen = GetDC(0);
-        var pictures = new List<GrayPicture>();
+        List<GrayPicture> pictures;
         try
         {
             var areas = new List<Area>();
@@ -37,7 +98,7 @@ internal static class ScreenPictures
                 return true;
             };
             if (screen != 0) EnumDisplayMonitors(0, 0, add, 0);
-            foreach (var area in areas) if (Take(screen, area) is { } picture) pictures.Add(picture);
+            pictures = TakeEach(areas, area => Take(screen, area), stop);
         }
         finally
         {
@@ -59,13 +120,15 @@ internal static class ScreenPictures
         {
             if (memory == 0 || bitmap == 0) return null;
             var last = SelectObject(memory, bitmap);
-            var isTaken = BitBlt(memory, 0, 0, width, height, screen, area.Left, area.Top, SourceCopy);
-            GdiFlush();
-            SelectObject(memory, last);
             var span = new Span<byte>(pixels, width * height * 4);
-            var picture = isTaken ? GrayPicture.From(span, width, height, isOpaque: true) : null;
-            span.Clear();
-            return picture;
+            try
+            {
+                var isTaken = BitBlt(memory, 0, 0, width, height, screen, area.Left, area.Top, SourceCopy);
+                GdiFlush();
+                SelectObject(memory, last);
+                return isTaken ? GrayPicture.From(span, width, height, isOpaque: true) : null;
+            }
+            finally { span.Clear(); }
         }
         finally
         {
@@ -74,12 +137,9 @@ internal static class ScreenPictures
         }
     }
 
-    private static void Cloak(nint window, bool isOn)
-    {
-        var value = isOn ? 1 : 0;
-        // If it does not work, the window is in the picture, and hides what is behind it.
-        _ = DwmSetWindowAttribute(window, CloakAttribute, value, sizeof(int));
-    }
+    /// If a window cannot be cloaked, it is in the picture, and hides what is behind it. One that is gone needs nothing.
+    internal static bool Cloak(nint window, bool isOn) =>
+        DwmSetWindowAttribute(window, CloakAttribute, isOn ? 1 : 0, sizeof(int)) == 0 || !isOn && !IsWindow(window);
 
     private const nint PerMonitorV2 = -4;
     private const int CloakAttribute = 13;
@@ -102,6 +162,7 @@ internal static class ScreenPictures
     private delegate bool MonitorFound(nint monitor, nint context, ref Area area, nint data);
 
     [DllImport("user32")] private static extern nint SetThreadDpiAwarenessContext(nint context);
+    [DllImport("user32")] private static extern bool IsWindow(nint window);
     [DllImport("user32")] private static extern nint GetDC(nint window);
     [DllImport("user32")] private static extern int ReleaseDC(nint window, nint context);
     [DllImport("user32")] private static extern bool EnumDisplayMonitors(nint context, nint clip, MonitorFound found, nint data);

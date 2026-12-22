@@ -303,48 +303,79 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private static OutsideFiles? Outside(ImportReport report) =>
         report.Outside.Count == 0 ? null : new([.. report.Outside.Select(file => file.Text).Distinct()]);
 
+    /// <param name="Wrong">What to say if it is no secret.</param>
+    private sealed record Found(string Text, string Wrong);
+
     public void PasteSecret(SecretState secret)
     {
-        if (secret.IsReading) return;
-        var text = clipboard.Text is { } copied && !string.IsNullOrWhiteSpace(copied) ? copied : null;
-        CopiedPicture? picture;
-        try { picture = clipboard.Picture; }
-        catch (PictureRefused e) when (text == null)
+        string? text = null;
+        Find(secret, async stop =>
         {
-            secret.Refuse(Explain(e.Why, Texts.NoCodeInImage));
-            return;
-        }
-        catch (PictureRefused) { picture = null; }
-        if (picture is { Path: { } path }) ReadPicture(secret, path);
+            text = await Task.Run(() => clipboard.Text);
+            if (string.IsNullOrWhiteSpace(text)) text = null;
+            // Text alone does not have to wait for a picture that is still being read.
+            if (await Task.Run(() => clipboard.HasPicture))
+            {
+                var link = await Alone(async () =>
+                {
+                    CopiedPicture? picture;
+                    try { picture = clipboard.Picture; }
+                    catch (PictureRefused) when (text != null) { return null; }
+                    if (picture is { Content: { } content }) return QrCode.Read(content, stop);
+                    if (picture is not { Path: { } path }) return null;
+                    // Some programs also copy the name of the file.
+                    text = null;
+                    return await QrCode.ReadFile(path, stop);
+                }, stop);
+                if (link != null) return new(link, Texts.CodeWithWrongLink);
+            }
+            return text != null ? new(text, Texts.SecretWrong) : throw new PictureRefused(PictureProblem.Nothing);
+        }, Texts.NoCodeInImage,
         // Some programs, such as Excel, also copy a picture of the text.
-        else if (picture is { Content: { } content }) Find(secret, () => Task.Run(() => QrCode.Read(content)), Texts.NoCodeInImage, text);
-        else if (text != null) TakeText(secret, text);
-        else secret.Refuse(Texts.SecretNothing);
+        () => text);
     }
 
-    public void ReadPicture(SecretState secret, string path) => Find(secret, () => Task.Run(() => QrCode.ReadFile(path)), Texts.NoCodeInImage);
+    public void ReadPicture(SecretState secret, string path) => Find(secret,
+        async stop => new(await Alone(() => QrCode.ReadFile(path, stop), stop), Texts.CodeWithWrongLink), Texts.NoCodeInImage);
 
-    public void ScanScreen(SecretState secret) => Find(secret, async () =>
+    public void ScanScreen(SecretState secret) => Find(secret, async stop =>
     {
-        var screens = await desktop.TakeScreens();
-        return await Task.Run(() => QrCode.Read(screens));
+        await onePicture.WaitAsync(stop);
+        try
+        {
+            var screens = await desktop.TakeScreens(stop);
+            return new(await Task.Run(() => QrCode.Read(screens, stop)), Texts.CodeWithWrongLink);
+        }
+        finally { onePicture.Release(); }
     }, Texts.NoCodeOnScreen);
 
-    /// <param name="find">Gives the link, not on this thread.</param>
+    /// Pictures are large, so there is one at a time, until the work on it has really ended.
+    private readonly SemaphoreSlim onePicture = new(1);
+
+    /// Not on this thread.
+    private async Task<T> Alone<T>(Func<Task<T>> read, CancellationToken stop)
+    {
+        await onePicture.WaitAsync(stop);
+        try { return await Task.Run(read); }
+        finally { onePicture.Release(); }
+    }
+
+    /// <param name="find">Called on this thread, which it does not hold up.</param>
     /// <param name="otherwise">To use when there is no code.</param>
-    private async void Find(SecretState secret, Func<Task<string>> find, string none, string? otherwise = null)
+    private async void Find(SecretState secret, Func<CancellationToken, Task<Found>> find, string none, Func<string?>? otherwise = null)
     {
         if (secret.IsReading) return;
         var reading = secret.StartReading();
-        string? link = null, refusal = null;
+        string? refusal = null;
+        Found? found = null;
         // The file can be on a network drive that does not answer.
-        try { link = await find().WaitAsync(MaxReading, time); }
+        try { found = await find(reading.Token).WaitAsync(MaxReading, time); }
         catch (PictureRefused e) { refusal = Explain(e.Why, none); }
         catch (Exception) { refusal = Texts.ImageUnreadable; }
-        // The user went on to something else.
+        // The user went on to something else. Otherwise it ends here, and with it the work, which goes on after the time limit.
         if (!secret.IsStill(reading)) return;
-        if (link != null) refusal = Take(secret, link, Texts.CodeWithWrongLink);
-        else if (otherwise != null && Take(secret, otherwise, refusal!) == null) refusal = null;
+        if (found != null) refusal = Take(secret, found.Text, found.Wrong);
+        else if (otherwise?.Invoke() is { } text && Take(secret, text, refusal!) == null) refusal = null;
         if (refusal != null) secret.Refuse(refusal);
     }
 
@@ -355,6 +386,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         PictureProblem.NoLink => Texts.CodeWithoutLink,
         PictureProblem.Export => Texts.CodeOfExport,
         PictureProblem.NotAllowed => Texts.ScreenRefused,
+        PictureProblem.Nothing => Texts.SecretNothing,
         _ => Texts.ImageUnreadable
     };
 

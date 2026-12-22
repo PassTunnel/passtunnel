@@ -16,8 +16,9 @@ public interface IDesktop
     void Open(string address);
 
     /// What every screen shows now, without the app's own windows. For a wish of the user only: this can be anything.
-    /// <exception cref="PictureRefused">Windows does not allow it.</exception>
-    Task<IReadOnlyList<GrayPicture>> TakeScreens();
+    /// To be called on the thread of the windows.
+    /// <exception cref="PictureRefused">Windows does not allow it, or does not answer.</exception>
+    Task<IReadOnlyList<GrayPicture>> TakeScreens(CancellationToken stop);
 
     /// An entry of this user, which Windows keeps.
     bool StartsWithWindows { get; set; }
@@ -25,7 +26,11 @@ public interface IDesktop
 
 public interface IClipboard
 {
+    /// Like `Picture`, not for the thread of the windows: the program that copied may make it only now, for which Windows gives it 30 seconds.
     string? Text { get; }
+
+    /// Whether it is worth asking for `Picture`. Waits for nobody.
+    bool HasPicture { get; }
 
     /// A copied picture or file. Null when there is neither.
     /// <exception cref="PictureRefused">It is too large.</exception>
