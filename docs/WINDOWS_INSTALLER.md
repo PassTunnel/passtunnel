@@ -251,6 +251,7 @@ Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
 - It has the version, the steps and exit codes, nothing about the person or the computer, and begins anew each time: a few hundred bytes. When all went well it is deleted, also by the uninstaller. It stays after an
   installation that failed, was refused or was cancelled.
 - Only administrators can write there. They alone can read it, too, from the second step on. If the folder is new and the first step fails, others can read the two lines that are there.
+  If the file cannot be closed to them, it is deleted, and the installer goes on without it.
 
 ## Uninstalling
 
