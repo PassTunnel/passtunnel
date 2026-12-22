@@ -50,6 +50,8 @@ $driverVersion = '2.8.15'
 $nsisVersion = '3.13'
 $downloads = @{
     OpenVpn = @('https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi', '77b20c83628280422ca04d8979ff61e5871592283231b258eec63afd1e8f3bc3')
+    # What OpenVPN's package is built with, version.m4 in openvpn-build.
+    Driver = @('https://github.com/OpenVPN/ovpn-dco-win/releases/download/2.8.15/ovpn-dco-win-2.8.15-amd64.zip', 'a12f690000b6d9232fa929f2e8a9a3a1f07aa99f29b821aac9d36e08528d5701')
     Nsis = @('https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip', 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8')
     OpenVpnSource = @('https://swupdate.openvpn.org/community/releases/openvpn-2.7.10.tar.gz', '0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63')
     LzoSource = @('https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz', 'c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072')
@@ -63,6 +65,18 @@ $repositories = @{
 }
 
 # ---------------------------------------------------------------- tools
+
+# A build takes long until it gets to the files, so what is wrong with them is collected and told at once.
+$problems = [Collections.Generic.List[string]]::new()
+
+# What a part sets, it alone sees.
+function Invoke-Part([scriptblock]$Part) {
+    try { & $Part | Out-Host } catch { $problems.Add($_.Exception.Message) }
+}
+
+function Assert-NoProblem([string]$Stage) {
+    if ($problems.Count) { throw "${Stage}, problems: $($problems.Count)`n$($problems -join "`n")" }
+}
 
 function Get-Pinned([string]$Name) {
     $url, $hash = $downloads[$Name]
@@ -86,12 +100,6 @@ function Assert-Signature([string]$Path, [string]$Signer) {
     $subject = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { 'nobody' }
     if ($signature.Status -ne 'Valid' -or $subject -notmatch $Signer) { throw "$Path is signed by $subject ($($signature.Status)), expected $Signer." }
     Write-Host "$([IO.Path]::GetFileName($Path)) is signed by $subject"
-}
-
-function Find-One([string]$Folder, [string]$Name) {
-    $found = @(Get-ChildItem -LiteralPath $Folder -Filter $Name -File -Recurse)
-    if ($found.Count -ne 1) { throw "$($found.Count) files $Name in ${Folder}: $(@(Get-ChildItem -LiteralPath $Folder -File -Recurse).FullName -join ', ')" }
-    $found[0].FullName
 }
 
 function Invoke-Dotnet([string[]]$Arguments) {
@@ -127,18 +135,22 @@ try {
         Invoke-Dotnet (@('restore', "$root/windows/$program/$program.csproj") + $selfContained + $settings)
     }
     foreach ($folder in Get-ChildItem -LiteralPath $packages -Directory | Where-Object Name -match '^(microsoft\.netcore\.app\.(?!ref)|(runtime\..*)?microsoft\.dotnet\.ilcompiler)') {
-        if (!$dotnetPackages.ContainsKey($folder.Name)) { throw "The build uses the package $($folder.Name), which has no pinned hash." }
-        $restored = @(Get-ChildItem -LiteralPath $folder.FullName -Directory).Name -join ', '
-        if ($restored -ne $dotnetVersion) { throw "The build uses $($folder.Name) $restored, not $dotnetVersion." }
-        $actual = (Get-Content -Raw -LiteralPath (Join-Path $folder.FullName "$dotnetVersion/$($folder.Name).$dotnetVersion.nupkg.sha512")).Trim()
-        if ($actual -cne $dotnetPackages[$folder.Name]) { throw "$($folder.Name) has the SHA-512 $actual." }
-        Write-Host "$($folder.Name) $dotnetVersion has the pinned hash"
+        Invoke-Part {
+            if (!$dotnetPackages.ContainsKey($folder.Name)) { throw "The build uses the package $($folder.Name), which has no pinned hash." }
+            $restored = @(Get-ChildItem -LiteralPath $folder.FullName -Directory).Name -join ', '
+            if ($restored -ne $dotnetVersion) { throw "The build uses $($folder.Name) $restored, not $dotnetVersion." }
+            $actual = (Get-Content -Raw -LiteralPath (Join-Path $folder.FullName "$dotnetVersion/$($folder.Name).$dotnetVersion.nupkg.sha512")).Trim()
+            if ($actual -cne $dotnetPackages[$folder.Name]) { throw "$($folder.Name) has the SHA-512 $actual." }
+            Write-Host "$($folder.Name) $dotnetVersion has the pinned hash"
+        }
     }
-    if (!(Test-Path -LiteralPath (Join-Path $packages 'microsoft.netcore.app.runtime.win-x64'))) { throw 'The runtime does not come from its package.' }
+    Invoke-Part { if (!(Test-Path -LiteralPath (Join-Path $packages 'microsoft.netcore.app.runtime.win-x64'))) { throw 'The runtime does not come from its package.' } }
+    Assert-NoProblem 'The packages of .NET'
     foreach ($program in $programs) {
         $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
-        Invoke-Dotnet (@('publish', "$root/windows/$program/$program.csproj", '-c', 'Release', '--no-restore', '-o', (Join-Path $build $program)) + $selfContained + $settings)
+        Invoke-Part { Invoke-Dotnet (@('publish', "$root/windows/$program/$program.csproj", '-c', 'Release', '--no-restore', '-o', (Join-Path $build $program)) + $selfContained + $settings) }
     }
+    Assert-NoProblem 'Our programs'
 } finally { Pop-Location }
 
 # App and service share one runtime. What both have must be the same.
@@ -147,7 +159,7 @@ foreach ($program in 'PassTunnel.App', 'PassTunnel.Service') {
     foreach ($file in Get-ChildItem -LiteralPath $from -File -Recurse | Where-Object Extension -ne '.pdb') {
         $target = Join-Path $payload ([IO.Path]::GetRelativePath($from, $file.FullName))
         if (Test-Path -LiteralPath $target) {
-            if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "App and service have different files $($file.Name)." }
+            if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { $problems.Add("App and service have different files $($file.Name).") }
             continue
         }
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $target)
@@ -158,6 +170,8 @@ Copy-Item -LiteralPath (Join-Path $build 'PassTunnel.Setup/PassTunnel.Setup.exe'
 Copy-Item -LiteralPath $ServiceCore -Destination (Join-Path $payload 'PassTunnelServiceCore.dll')
 Copy-Item -LiteralPath $AppCore -Destination (Join-Path $payload 'PassTunnelAppCore.dll')
 
+# From here to the installer, one stage does not need the one before. What is missing after all of them is told together.
+
 # ---------------------------------------------------------------- Visual C++
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -167,36 +181,47 @@ $runtime = Get-ChildItem -LiteralPath (Join-Path $studio 'VC\Redist\MSVC') -Dire
     Sort-Object { [Version]$_.Name } -Descending | ForEach-Object { Get-ChildItem -Path (Join-Path $_.FullName 'x64\Microsoft.VC14*.CRT') -Directory } | Select-Object -First 1
 if (!$runtime) { throw 'Visual Studio has no Visual C++ runtime.' }
 foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
-    $file = Join-Path $runtime.FullName $name
-    Assert-Signature $file 'O=Microsoft Corporation'
-    Copy-Item -LiteralPath $file -Destination $payload
+    Invoke-Part {
+        $file = Join-Path $runtime.FullName $name
+        Assert-Signature $file 'O=Microsoft Corporation'
+        Copy-Item -LiteralPath $file -Destination $payload
+    }
 }
-$runtimeVersion = (Get-Item -LiteralPath (Join-Path $payload 'vcruntime140.dll')).VersionInfo.ProductVersion
+$runtimeVersion = (Get-Item -LiteralPath (Join-Path $payload 'vcruntime140.dll') -ErrorAction Ignore).VersionInfo.ProductVersion
 
 # ---------------------------------------------------------------- OpenVPN and its driver
 
-$package = Get-Pinned OpenVpn
-Assert-Signature $package 'OpenVPN'
-# "Administrative": unpacks the files and installs nothing.
 $unpacked = New-EmptyFolder (Join-Path $build 'openvpn')
-$process = Start-Process -FilePath msiexec.exe -ArgumentList "/a `"$package`" /qn TARGETDIR=`"$unpacked`"" -Wait -PassThru
-if ($process.ExitCode -ne 0) { throw "msiexec failed with $($process.ExitCode)." }
-$openvpn = (New-Item -ItemType Directory -Path (Join-Path $payload 'openvpn')).FullName
-$bin = Split-Path (Find-One $unpacked 'openvpn.exe')
-foreach ($name in 'openvpn.exe', 'tapctl.exe', 'libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libpkcs11-helper-1.dll', 'vcruntime140.dll') {
-    $file = Join-Path $bin $name
-    Assert-Signature $file 'OpenVPN|O=Microsoft Corporation'
-    Copy-Item -LiteralPath $file -Destination $openvpn
+Invoke-Part {
+    $package = Get-Pinned OpenVpn
+    Assert-Signature $package 'OpenVPN'
+    # "Administrative": unpacks the files and installs nothing.
+    $process = Start-Process -FilePath msiexec.exe -ArgumentList "/a `"$package`" /qn TARGETDIR=`"$unpacked`"" -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "msiexec failed with $($process.ExitCode)." }
 }
+$openvpn = (New-Item -ItemType Directory -Path (Join-Path $payload 'openvpn')).FullName
+# ssl\modules\legacy.dll stays out: OpenVPN loads it only for the option `providers`, which no profile may have.
+foreach ($name in 'openvpn.exe', 'tapctl.exe', 'libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libpkcs11-helper-1.dll', 'vcruntime140.dll') {
+    Invoke-Part {
+        $file = Join-Path $unpacked "OpenVPN\bin\$name"
+        if (!(Test-Path -LiteralPath $file)) { throw "OpenVPN's package has no $file, but $(@(Get-ChildItem -LiteralPath $unpacked -Filter $name -File -Recurse).FullName -join ', ')." }
+        Assert-Signature $file 'OpenVPN|O=Microsoft Corporation'
+        Copy-Item -LiteralPath $file -Destination $openvpn
+    }
+}
+
+# Unpacking leaves the driver out, because the package offers it only after a look at the Windows it is installed on. So it comes from
+# its own release, with the variants for both.
+$drivers = New-EmptyFolder (Join-Path $build 'ovpn-dco')
+Invoke-Part { Expand-Archive -LiteralPath (Get-Pinned Driver) -DestinationPath $drivers }
 foreach ($system in 'win10', 'win11') {
-    # The driver for the other Windows must be there too.
-    $folder = @(Get-ChildItem -LiteralPath $unpacked -Directory -Recurse | Where-Object { $_.Name -eq $system -and $_.Parent.Name -eq 'ovpn-dco' })
-    if ($folder.Count -ne 1) { throw "OpenVPN's package has $($folder.Count) drivers for ${system}: $(@(Get-ChildItem -LiteralPath $unpacked -File -Recurse).FullName -join ', ')" }
-    $target = (New-Item -ItemType Directory -Force -Path (Join-Path $payload "driver/$system")).FullName
-    foreach ($name in 'ovpn-dco.inf', 'ovpn-dco.cat', 'ovpn-dco.sys') { Copy-Item -LiteralPath (Join-Path $folder[0].FullName $name) -Destination $target }
+    $target = (New-Item -ItemType Directory -Force -Path (Join-Path $payload "driver\$system")).FullName
+    foreach ($name in 'ovpn-dco.inf', 'ovpn-dco.cat', 'ovpn-dco.sys') { Invoke-Part { Copy-Item -LiteralPath (Join-Path $drivers "$system\$name") -Destination $target } }
     # The catalog has the hashes of the other two, which Windows checks when the driver is added.
-    Assert-Signature (Join-Path $target 'ovpn-dco.cat') 'Microsoft Windows Hardware Compatibility Publisher'
-    if ((Get-Content -Raw -LiteralPath (Join-Path $target 'ovpn-dco.inf')) -notmatch "(?m)^\s*DriverVer\s*=.*,\s*$([regex]::Escape($driverVersion))") { throw "The driver for $system is not $driverVersion." }
+    Invoke-Part { Assert-Signature (Join-Path $target 'ovpn-dco.cat') 'Microsoft Windows Hardware Compatibility Publisher' }
+    Invoke-Part {
+        if ((Get-Content -Raw -LiteralPath (Join-Path $target 'ovpn-dco.inf')) -notmatch "(?m)^\s*DriverVer\s*=.*,\s*$([regex]::Escape($driverVersion))\b") { throw "The driver for $system is not $driverVersion." }
+    }
 }
 
 # ---------------------------------------------------------------- licenses
@@ -206,9 +231,11 @@ Copy-Item -Path "$root/packaging/windows/licenses/*.txt", "$root/packaging/linux
 Copy-Item -LiteralPath "$root/LICENSE" -Destination (Join-Path $licenses 'LICENSE.txt')
 
 function Copy-PackageLicense([string]$Package, [string]$File, [string]$Name) {
-    $versions = @(Get-ChildItem -LiteralPath (Join-Path $packages $Package) -Directory)
-    if ($versions.Count -ne 1) { throw "$($versions.Count) versions of $Package were restored." }
-    Copy-Item -LiteralPath (Join-Path $versions[0].FullName $File) -Destination (Join-Path $licenses $Name)
+    Invoke-Part {
+        $versions = @(Get-ChildItem -LiteralPath (Join-Path $packages $Package) -Directory)
+        if ($versions.Count -ne 1) { throw "$($versions.Count) versions of $Package were restored." }
+        Copy-Item -LiteralPath (Join-Path $versions[0].FullName $File) -Destination (Join-Path $licenses $Name)
+    }
 }
 Copy-PackageLicense 'microsoft.netcore.app.runtime.win-x64' 'LICENSE.TXT' 'dotnet-LICENSE.txt'
 Copy-PackageLicense 'microsoft.netcore.app.runtime.win-x64' 'THIRD-PARTY-NOTICES.TXT' 'dotnet-THIRD-PARTY-NOTICES.txt'
@@ -224,28 +251,36 @@ function Copy-SourceLicense([string]$Archive, [string]$Member, [string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "tar failed with $LASTEXITCODE for $Member." }
     Copy-Item -LiteralPath (Join-Path $folder $Member) -Destination (Join-Path $licenses $Name)
 }
-Copy-SourceLicense (Get-Pinned OpenVpnSource) 'openvpn-2.7.10/COPYING' 'OpenVPN-COPYING.txt'
-Copy-SourceLicense (Get-Pinned OpenVpnSource) 'openvpn-2.7.10/COPYRIGHT.GPL' 'OpenVPN-COPYRIGHT.GPL.txt'
-Copy-SourceLicense (Get-Pinned Pkcs11Source) 'pkcs11-helper-1.31.0/COPYING.BSD' 'pkcs11-helper-COPYING.BSD.txt'
+Invoke-Part { Copy-SourceLicense (Get-Pinned OpenVpnSource) 'openvpn-2.7.10/COPYING' 'OpenVPN-COPYING.txt' }
+Invoke-Part { Copy-SourceLicense (Get-Pinned OpenVpnSource) 'openvpn-2.7.10/COPYRIGHT.GPL' 'OpenVPN-COPYRIGHT.GPL.txt' }
+Invoke-Part { Copy-SourceLicense (Get-Pinned Pkcs11Source) 'pkcs11-helper-1.31.0/COPYING.BSD' 'pkcs11-helper-COPYING.BSD.txt' }
+if (!$NoSource) { foreach ($name in 'LzoSource', 'Lz4Source') { Invoke-Part { $null = Get-Pinned $name } } }
 
 $sources = Join-Path $Work 'sources'
 $null = New-Item -ItemType Directory -Force -Path $sources
 foreach ($name in $repositories.Keys) {
-    $url, $commit = $repositories[$name]
-    $archive = Join-Path $sources "$name-$($commit.Substring(0, 12)).zip"
-    if (Test-Path -LiteralPath $archive) { continue }
-    $clone = New-EmptyFolder (Join-Path $Work "clone-$name")
-    & git init --quiet $clone
-    & git -C $clone fetch --quiet --depth 1 $url $commit
-    if ($LASTEXITCODE -ne 0) { throw "git fetch of $url failed with $LASTEXITCODE." }
-    & git -c core.autocrlf=false -C $clone archive --format=zip "--prefix=$name/" -o $archive $commit
-    if ($LASTEXITCODE -ne 0) { throw "git archive of $name failed with $LASTEXITCODE." }
+    Invoke-Part {
+        $url, $commit = $repositories[$name]
+        $archive = Join-Path $sources "$name-$($commit.Substring(0, 12)).zip"
+        if (Test-Path -LiteralPath $archive) { return }
+        $clone = New-EmptyFolder (Join-Path $Work "clone-$name")
+        & git init --quiet $clone
+        & git -C $clone fetch --quiet --depth 1 $url $commit
+        if ($LASTEXITCODE -ne 0) { throw "git fetch of $url failed with $LASTEXITCODE." }
+        & git -c core.autocrlf=false -C $clone archive --format=zip "--prefix=$name/" -o $archive $commit
+        if ($LASTEXITCODE -ne 0) { throw "git archive of $name failed with $LASTEXITCODE." }
+    }
 }
-Copy-SourceLicense (Join-Path $sources "ovpn-dco-win-$($repositories['ovpn-dco-win'][1].Substring(0, 12)).zip") 'ovpn-dco-win/COPYRIGHT.MIT' 'ovpn-dco-win-COPYRIGHT.MIT.txt'
+Invoke-Part {
+    $archive = Join-Path $sources "ovpn-dco-win-$($repositories['ovpn-dco-win'][1].Substring(0, 12)).zip"
+    Copy-SourceLicense $archive 'ovpn-dco-win/COPYRIGHT.MIT' 'ovpn-dco-win-COPYRIGHT.MIT.txt'
+}
 
 $nsis = New-EmptyFolder (Join-Path $build 'nsis')
-Expand-Archive -LiteralPath (Get-Pinned Nsis) -DestinationPath $nsis
-Copy-Item -LiteralPath (Join-Path $nsis "nsis-$nsisVersion/COPYING") -Destination (Join-Path $licenses 'NSIS-COPYING.txt')
+Invoke-Part {
+    Expand-Archive -LiteralPath (Get-Pinned Nsis) -DestinationPath $nsis
+    Copy-Item -LiteralPath (Join-Path $nsis "nsis-$nsisVersion/COPYING") -Destination (Join-Path $licenses 'NSIS-COPYING.txt')
+}
 
 $notices = [IO.File]::ReadAllText("$root/packaging/windows/THIRD_PARTY_NOTICES.md") + @"
 
@@ -262,26 +297,29 @@ $notices = [IO.File]::ReadAllText("$root/packaging/windows/THIRD_PARTY_NOTICES.m
 "@
 [IO.File]::WriteAllText((Join-Path $licenses 'THIRD_PARTY_NOTICES.md'), $notices.Replace("`r`n", "`n") + "`n")
 foreach ($match in [regex]::Matches($notices, '`([^`\\]+\.txt)`')) {
-    if (!(Test-Path -LiteralPath (Join-Path $licenses $match.Groups[1].Value))) { throw "The license text $($match.Groups[1].Value) is missing." }
+    if (!(Test-Path -LiteralPath (Join-Path $licenses $match.Groups[1].Value))) { $problems.Add("The license text $($match.Groups[1].Value) is missing.") }
 }
 
 # ---------------------------------------------------------------- is anything missing
 
 # This computer has more in System32 than others: a library of Visual C++ or Swift that is not in the folder would not be noticed here.
 $dumpbin = Get-ChildItem -Path (Join-Path $studio 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe') | Select-Object -Last 1
-if (!$dumpbin) { throw 'Visual Studio has no dumpbin.exe.' }
-$missing = @(foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object Extension -in '.dll', '.exe') {
+if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
+    foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object Extension -in '.dll', '.exe') {
         $needed = & $dumpbin.FullName /nologo /dependents $file.FullName | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1] } }
         foreach ($name in $needed | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|vcomp|vccorlib|swift|_?Foundation|BlocksRuntime|dispatch)' }) {
-            if (!(Test-Path -LiteralPath (Join-Path $file.DirectoryName $name))) { "$($file.Name) needs $name" }
+            if (!(Test-Path -LiteralPath (Join-Path $file.DirectoryName $name))) { $problems.Add("$($file.Name) needs $name, which is not beside it.") }
         }
-    })
-if ($missing.Count) { throw ($missing -join '; ') }
+    }
+}
 
 # ---------------------------------------------------------------- signatures, the list of files, the installer
 
+# Nothing is signed while a problem is known. Without signing the installer is still made, though not published, to hear what NSIS says.
+if ($SignWith) { Assert-NoProblem 'The files' }
 foreach ($name in 'PassTunnel.exe', 'PassTunnel.dll', 'PassTunnel.Service.exe', 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll', 'PassTunnel.Setup.exe',
-    'PassTunnelAppCore.dll', 'PassTunnelServiceCore.dll') { Add-Signature (Join-Path $payload $name) }
+    'PassTunnelAppCore.dll', 'PassTunnelServiceCore.dll') { Invoke-Part { Add-Signature (Join-Path $payload $name) } }
+if ($SignWith) { Assert-NoProblem 'The signatures' }
 
 $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
 $lines = $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($payload, $_.FullName).Replace('\', '/'))" }
@@ -289,13 +327,17 @@ $lines = $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Al
 $size = [int](($files | Measure-Object Length -Sum).Sum / 1024)
 Write-Host "$($files.Count) files, $size KiB"
 
-$installer = Join-Path $Output "PassTunnel-$Version-Windows-x64.exe"
+$installer = Join-Path $build "PassTunnel-$Version-Windows-x64.exe"
 $options = @('/V2', '/WX', "/DVERSION=$Version", "/DPAYLOAD=$payload", "/DOUTPUT=$installer", "/DICON=$root\windows\PassTunnel.App\Assets\PassTunnel.ico", "/DSIZE=$size")
 # NSIS makes the uninstaller itself, and calls this for it.
 if ($SignWith) { $options += "/DSIGN=`"$((Get-Process -Id $PID).Path)`" -NoProfile -NonInteractive -File `"$SignWith`"" }
-& (Join-Path $nsis "nsis-$nsisVersion\makensis.exe") @options "$root\packaging\windows\PassTunnel.nsi" | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE." }
+Invoke-Part {
+    & (Join-Path $nsis "nsis-$nsisVersion\makensis.exe") @options "$root\packaging\windows\PassTunnel.nsi" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE. What it says is above." }
+}
+Assert-NoProblem 'The installer'
 Add-Signature $installer
+$installer = (Move-Item -LiteralPath $installer -Destination $Output -Force -PassThru).FullName
 
 $published = @($installer)
 if (!$NoSource) {
@@ -303,8 +345,9 @@ if (!$NoSource) {
     foreach ($name in 'OpenVpnSource', 'LzoSource', 'Lz4Source', 'Pkcs11Source') { Copy-Item -LiteralPath (Get-Pinned $name) -Destination $bundle }
     foreach ($name in $repositories.Keys) { Copy-Item -LiteralPath (Join-Path $sources "$name-$($repositories[$name][1].Substring(0, 12)).zip") -Destination $bundle }
     [IO.File]::WriteAllText((Join-Path $bundle 'README.txt'), @"
-Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official OpenVPN $openvpnVersion package:
-OpenVPN and LZO (GPL-2.0), LZ4, pkcs11-helper and the driver ovpn-dco-win. openvpn-build has the scripts that package is built with.
+Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official releases:
+OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the driver ovpn-dco-win $driverVersion.
+openvpn-build has the scripts OpenVPN's package is built with.
 "@)
     $archive = Join-Path $Output "PassTunnel-$Version-Windows-third-party-source.zip"
     Compress-Archive -Path "$bundle\*" -DestinationPath $archive -Force

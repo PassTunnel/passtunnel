@@ -51,6 +51,11 @@ the signatures of the parts. Running the official installer on the user's comput
 
 A security fix in OpenVPN therefore needs a new PassTunnel, as on the Mac.
 
+**Old encryption.** The package also has OpenSSL's `legacy.dll`, which stays out. OpenVPN loads it only for the option `providers`, which PassTunnel refuses in
+every profile, as on the Mac. So a PKCS #12 file locked with RC2, the default before OpenSSL 3, does not open. The user has to export it again
+with AES. To open such files one day, the service itself would have to ask for `--providers legacy default` and point `OPENSSL_MODULES` at the
+folder: without OpenVPN's registry entry, `openvpn.exe` looks in `C:\Windows\System32\ssl\modules`.
+
 **Licence.** OpenVPN is GPL-2.0 and a program of its own that the service starts, as on the Mac. Its licence text and those of its parts are in
 `%ProgramFiles%\PassTunnel\licenses`. The texts and versions are listed in [THIRD_PARTY_NOTICES.md](../packaging/windows/THIRD_PARTY_NOTICES.md) there. The build makes a second file, `PassTunnel-X.Y.Z-Windows-third-party-source.zip`, with the source of
 OpenVPN, LZO and the driver at the versions used, and OpenVPN's own build scripts. It has to be published beside each installer: that is the
@@ -58,7 +63,8 @@ offer the GPL asks for ("equivalent access to copy the source code from the same
 
 ### The driver is shared with everybody
 
-ovpn-dco 2.8.15 comes from the same package. Windows has one `ovpn-dco.sys` for all programs, so it is not ours alone:
+ovpn-dco 2.8.15 comes from its own official release, also with a pinned SHA-256 and Microsoft's signature. It is the version in OpenVPN's package, but unpacking
+that package leaves the driver out, because it is offered only after a look at the Windows it is installed on. Windows has one `ovpn-dco.sys` for all programs, so it is not ours alone:
 
 | On the computer | What the installer does |
 |---|---|
@@ -212,7 +218,7 @@ The installer, its hash, the source archive and the pictures are the workflow's 
 
 ## What stays open
 
-- Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in the package.
+- Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
 - The app's own question to GitHub was only tried against a server on the same computer.
 - SmartScreen, the question for administrator rights with another person's password, and virus scanners other than Defender.

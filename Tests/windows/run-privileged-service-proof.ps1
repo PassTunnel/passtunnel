@@ -1298,7 +1298,8 @@ try {
                 $stage = 'the sign-in from Linux'
                 # The password goes in by standard input, not on a command line or into a file.
                 $secret = [Net.NetworkCredential]::new('', $alice.Password).Password
-                $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$secret", '/cert:ignore', '/size:1024x768'
+                # Without Kerberos, and u2u is a part of it: there is no server for it, and to look for one takes the client half a minute.
+                $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$secret", '/cert:ignore', '/size:1024x768', '/auth-pkg-list:!kerberos,!u2u'
                 $view = "tr -d '\r' | timeout -k 5 110 xvfb-run -a xfreerdp3 /args-from:stdin > $viewerLog 2>&1"
                 $viewer = Start-As $null "$system32\wsl.exe" @('-d', $distro, '-u', 'root', '--exec', '/bin/bash', '-c', $view) ($lines -join "`n")
                 $remoteDesktop.Viewer = $viewer

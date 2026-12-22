@@ -6,7 +6,7 @@ PassTunnel's own source code is released under the MIT License (`LICENSE.txt`). 
 ## Separate programs
 
 PassTunnel's service starts OpenVPN as a program of its own. It is not linked into PassTunnel's code and is distributed beside it (mere
-aggregation). All files are the unchanged ones of the official OpenVPN package for Windows, with OpenVPN's or Microsoft's signature.
+aggregation). All files are the unchanged ones of OpenVPN's official releases for Windows, with OpenVPN's or Microsoft's signature.
 
 | Component | Files | License | License text |
 |---|---|---|---|
