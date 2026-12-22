@@ -31,44 +31,42 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 
 ## Command line
 
-Open a new terminal after installation. These commands run as the signed-in user, including when the window is closed.
+`passtunnel` says what the app would show, also while the window is closed. The installer puts it on the PATH ([how](WINDOWS_INSTALLER.md#the-command-on-the-path)),
+so it is there in every terminal that is opened afterwards.
 
 ```text
-passtunnel list
-passtunnel list --json
-passtunnel status
-passtunnel status --json
+passtunnel list   [--json]
+passtunnel status [--json]
 ```
 
-The commands use the app's profile reader and never start or activate the window. They do not decrypt saved values.
-JSON on stdout is a UTF-8 array in sidebar order, empty when there are no profiles. Damaged files are skipped with a
-generic warning on stderr. See [CLI JSON](CLI-JSON.md) for the shared fields and exit codes.
+It only reads. It starts no app, does not touch one that runs, and decrypts nothing: no password, code, secret, key or configuration is in what it prints,
+and neither are the words of a server, which can say anything.
 
-- `list` works without the service or group membership. Each summary has `id`, `name`, `type` (`openvpn` or `code`),
-  `username`, `password_mode` and `otp_mode`. The shared profile format calls a saved password `keychain`. Windows uses DPAPI.
-  Like the Mac command, list does not query state.
-- `status` asks the service once. Each row has `id`, `name`, `type` and `state` (`disconnected`, `connecting` or `connected`).
-  Accounts are always disconnected. While connected, `ip` is the tunnel address, `since` the UTC time the tunnel became usable,
-  and `duration_seconds` whole seconds since then, clamped at zero. Dates are ISO 8601 UTC. Time spent waiting for input
-  or a fresh code in the window precedes the service session.
-- Windows adds `connect_milliseconds` for elapsed setup time and `last_end` on the matching profile for the user's most
-  recent session end in this service process. It has `at`, the service result `code`, `reason` when supplied, and
-  `connect_milliseconds` only if the tunnel came up. For example, a normal end has code `disconnected` and reason `requested`.
-  A new connection can have both its own timing and a previous end. A service restart clears history. Local validation
-  and requests refused before a session starts have no end record.
-- For a failed start, the disconnected row includes `error` (fixed reason or code) and `failure` with `at`, `kind`
-  and `credentials_sent` when known. Kinds include `auth_rejected`, `unreachable`, `timeout` and `failed`. Server
-  text, code use, code lifetime, configuration, keys and secrets are never included. Other unavailable Mac fields
-  are omitted, including defaults, pinning, groups, Mac authentication, reconnect and login settings, route policies,
-  health, phase, warnings, notices and retries.
-- Success exits 0. Invalid arguments exit 2 (`invalid_argument`), a read failure 1 (`file_error`). If the service is
-  missing, stopped, inaccessible, silent or cannot identify a live profile, status exits 5 (`helper_not_installed` or
-  `helper_unavailable`). This avoids reporting a false disconnect. JSON errors have the shape
-  `{"error":{"code":"helper_unavailable","message":"…"}}`. Text errors go to stderr.
+The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md)), with fewer fields, because the app for Windows can do less. It is a list in the order of the sidebar,
+empty without profiles. Without `--json` the same is there for people.
 
-The window and command use `Live/TunnelStatus.cs`. Only the service identifies a live profile and supplies its start
-time. The window polls every two seconds while connected. A stale or missing session file cannot move a connection
-to another profile. The window also shows the service's setup time and last end in the profile view.
+- **`list`** needs no service: `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+- **`status`** asks the service once, and gives up after 10 seconds: `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
+
+Only on Windows, because the service there remembers it:
+
+| Field | |
+|---|---|
+| `connect_milliseconds` | how long connecting took, from the moment the service began. Waiting for a fresh code is not in it |
+| `last_end` | how this user's last connection ended, with the profile it was: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
+
+If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
+service's fixed word for it here, not a sentence.
+
+| Exit code | |
+|---|---|
+| 0 | it worked, whether something is connected or not |
+| 1 | the profiles could not be read (`file_error`). Single files that are damaged are left out, with a word about it on stderr |
+| 2 | another command or option (`invalid_argument`) |
+| 5 | there is no service (`helper_not_installed`), or it does not run, does not answer, or refuses this user (`helper_unavailable`). Also if it has a connection of a profile that is not here: better no answer than a wrong "disconnected" |
+
+**The window and the command cannot disagree**: both ask the service which profile is connected and since when (`Live/TunnelStatus.cs`). The window asks every two seconds while
+connected. It also shows how long connecting took and, when nothing is connected, how the last connection ended.
 
 ## What it stores
 
@@ -78,7 +76,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 |---|---|
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
-| `session.json` | when the sign-in was sent, used only if the profile and connection time match the service |
+| `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
 | `settings.json` | the settings |
 | `updates.json` | when it was last asked whether there is a newer version, and which |
 | `running` | open while the app runs, always empty |

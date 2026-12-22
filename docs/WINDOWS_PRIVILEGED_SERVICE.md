@@ -279,20 +279,15 @@ it has started: Windows tells which process a connection belongs to.
   copies in their own buffers, and OpenVPN has its own.
 - **Not in the log.** Session tokens, the user name that comes with one and the state of a challenge are replaced with `[removed]`.
 
-### Reading connection state
+### What it says about a connection
 
-The window sends an optional `profileId` on connect. It is a label of up to 64 lowercase ASCII letters and digits
-with single dashes between groups. It grants no rights and is never used as a file name. The service takes ownership
-from the authenticated pipe caller. Both the window and [command line](WINDOWS_APP.md#command-line) use the same
-`status` request. Admission still applies on every request. A different owner's tunnel is invisible to status, even
-to another group member. A request to start a competing tunnel still gets `in_use`.
+With `connect` the app says which profile it is (`profileId`: up to 64 small letters, digits and dashes). The service only gives it back, to the same user. It is no path and gives no right.
 
-The service thread starts a monotonic clock as the session begins. When network setup succeeds it records UTC
-`since` and elapsed `connectMilliseconds` together with the tunnel. Connecting and connected replies identify the
-profile. After cleanup, the service keeps the most recent result separately for each user SID in memory. A labelled
-session supplies `lastEnd` with its profile id, UTC time, result code, optional reason, whether credentials may have
-been sent and any measured setup time. No free-form detail is kept in this record. Another user's activity cannot
-replace it. The next end for that user replaces it, and restarting the service clears it.
+- **Each user hears only of their own.** While somebody else is connected, `status` says `disconnected`, and nothing of the other's connection, profile or past. Only `connect` has to say `in_use`, and the app then says that
+  another user of this PC is connected.
+- **The last end** (`lastEnd`) is kept for each user until the service stops: one short record, which the next end replaces. It is in memory alone.
+- **Another version.** The installer replaces app and service together, with the app closed. An app that sends no `profileId` is older than these fields and gets replies without them. The app skips what it does not know
+  in a reply. The service refuses a request with something unknown in it, before it looks at anything.
 
 A reply has a `code`, and for people a `detail`. What the app has to know besides has a field of its own:
 
@@ -302,6 +297,9 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `line` | with `config_not_allowed`: the number, the directive and why. Not if it is about the profile as a whole |
 | `tunnel` | with `connected`, also as the answer to `status`: address, routes (`0.0.0.0/0` alone for all traffic), DNS servers and the names they are for |
 | `leftOut` | with `connected`: what the session does without |
+| `profileId` | with `connecting` and `connected`: what the app called the profile |
+| `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
+| `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
 | `signInSent` | see below |
 
 | Code | |
