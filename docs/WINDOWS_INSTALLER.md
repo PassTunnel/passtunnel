@@ -11,6 +11,10 @@ and OpenVPN installed before and after PassTunnel. After each uninstallation the
 ([What stays open](#what-stays-open)), and not part of a release yet. In run 51005523377 all of this passed
 again, and a person who was signed in before the installation connected at once (issue #403).
 
+**The installer is a 64-bit program** since issue #408. In run 51053579612 on 2026-12-22 every step of both parts of the proof passed with it, among them the trace of an installer that is ended in the middle. On
+Windows 11 for ARM64 its first page opened, and a silent installation was refused with exit code 24. In run 51059139779 the first part passed again with the real 32-bit installer of 0.9.1 as the older version.
+Whether it starts on the PC of issue #408 is [open](#what-stays-open).
+
 **Beside an older driver of another program** (issue #402), run 51003019954 showed with OpenVPN 2.6.19 and ovpn-dco 1.3.3: installing, connecting, the access list, the driver unloaded and loaded again, an update, a repair,
 and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. In run 51010414163 every step of both parts
 of the proof passed, and with them what was open: PassTunnel goes on after OpenVPN 2.6 is uninstalled, an adapter that another program holds is left alone, one of theirs with our old device number too, and with
