@@ -32,8 +32,31 @@ public sealed class DiskFiles(string root) : IFiles
 
     public byte[]? Read(string name)
     {
-        try { return File.ReadAllBytes(Full(name)); }
+        try
+        {
+            return Patiently(() =>
+            {
+                // The app and the command line use the same files. Whoever reads must not keep the other from replacing one.
+                using var file = new FileStream(Full(name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var content = new byte[file.Length];
+                file.ReadExactly(content);
+                return content;
+            });
+        }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    /// Windows refuses a file for the moment in which somebody else reads or replaces it.
+    private static T Patiently<T>(Func<T> action)
+    {
+        for (var tries = 1; ; tries++)
+        {
+            try { return action(); }
+            catch (Exception e) when (e is (IOException or UnauthorizedAccessException) and not (FileNotFoundException or DirectoryNotFoundException) && tries < 10)
+            {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     public void Write(string name, ReadOnlySpan<byte> content)
@@ -48,7 +71,7 @@ public sealed class DiskFiles(string root) : IFiles
                 file.Write(content);
                 file.Flush(flushToDisk: true);
             }
-            File.Move(unfinished, path, overwrite: true);
+            Patiently(() => { File.Move(unfinished, path, overwrite: true); return true; });
         }
         catch
         {

@@ -14,6 +14,7 @@ internal static class DiskChecks
     [
         ("a write that fails leaves the old file", FailedWrite),
         ("a write that is cut off leaves a whole file", CutOff),
+        ("whoever only reads keeps nobody from writing", ReadAndWrite),
         ("one app at a time, and the second shows the first", OneInstance),
         ("a second start is never lost, however many there are", ManyStarts),
         ("the app starts when somebody else has the name of its pipe", NameTaken),
@@ -68,6 +69,25 @@ internal static class DiskChecks
             files.Write(Name, Enumerable.Repeat((byte)('a' + i % 26), Length).ToArray());
             if (i == 0) Console.WriteLine("writing");
         }
+    }
+
+    /// The command line reads the profiles while the app saves one.
+    private static void ReadAndWrite()
+    {
+        var folder = NewFolder();
+        var files = new DiskFiles(folder);
+        files.Write(Name, new byte[Length]);
+        using var stop = new CancellationTokenSource();
+        var reading = Task.Run(() =>
+        {
+            var count = 0;
+            for (var other = new DiskFiles(folder); !stop.IsCancellationRequested; count++, Thread.Sleep(1))
+                That(other.Read(Name) is { Length: Length } content && content.All(letter => letter == content[0]), "half a file was read");
+            return count;
+        });
+        for (var i = 1; i <= 100; i++) files.Write(Name, Enumerable.Repeat((byte)i, Length).ToArray());
+        stop.Cancel();
+        That(reading.GetAwaiter().GetResult() > 0, "nothing was read");
     }
 
     private static void CutOff()
