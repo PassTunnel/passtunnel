@@ -24,7 +24,7 @@ internal static class DiskChecks
     private static string NewFolder() => Directory.CreateDirectory(Path.Combine(Folder, Guid.NewGuid().ToString("N"))).FullName;
 
     /// This program again, in a process of its own.
-    private static Process Again(params string[] args)
+    internal static Process Again(params string[] args)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardInput = true };
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") start.ArgumentList.Add(typeof(DiskChecks).Assembly.Location);

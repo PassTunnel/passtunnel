@@ -6,12 +6,14 @@ using PassTunnel.CoreInterface;
 // PassTunnel.App.Checks LIBRARY [WORD]     what the app does, with everything around it made up
 // PassTunnel.App.Checks windows [WORD]     the calls that only Windows has; changes the clipboard and an entry of this user's registry
 // PassTunnel.App.Checks whole LIBRARY PROFILE connected|NoAccess|NotRunning     the app with the real service; the password on standard input
-// Three more are for the checks themselves: they start this program again.
+// Five more are for the checks themselves: they start this program again.
 switch (args)
 {
     case ["write", var folder]: return DiskChecks.WriteForever(folder);
     case ["instance", var folder]: return DiskChecks.Instance(folder);
     case ["name", var folder]: return DiskChecks.TakeName(folder);
+    case ["copy", var text]: return WindowsChecks.Copy(text);
+    case ["hold"]: return WindowsChecks.Hold();
     case ["whole", var library, var profile, var expected]: return WholeWay.Run(library, profile, expected);
     case ["windows", .. var words]: return Run(WindowsChecks.All, words);
     case [var library, .. var words]:

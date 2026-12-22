@@ -14,9 +14,6 @@ public sealed unsafe class WindowsClipboard : IClipboard
     internal static readonly string[] SecretMarks =
         ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
 
-    /// Of the text a hash is enough to know it again.
-    private sealed record Written(uint Sequence, byte[] Hash);
-
     public string? Text
     {
         get
@@ -42,20 +39,20 @@ public sealed unsafe class WindowsClipboard : IClipboard
             }
         }
         finally { CloseClipboard(); }
-        return new Written(GetClipboardSequenceNumber(), Hash(text));
+        // Enough to know the text again. The number of the clipboard's state is not: read after closing, it can be that of what somebody else has
+        // just copied, and before, Windows still changes it.
+        return Hash(text);
     }
 
     public bool Clear(object put)
     {
-        if (put is not Written written) return true;
+        var hash = (byte[])put;
         // Held open, so that nothing can come between the look and the clearing.
         if (!Open()) return false;
         try
         {
-            // The number also changes when Windows adds the text in another format.
-            if (GetClipboardSequenceNumber() == written.Sequence) return EmptyClipboard();
             if (!IsClipboardFormatAvailable(UnicodeText)) return true;
-            return Read() is { } text && (!Hash(text).AsSpan().SequenceEqual(written.Hash) || EmptyClipboard());
+            return Read() is { } text && (!Hash(text).AsSpan().SequenceEqual(hash) || EmptyClipboard());
         }
         finally { CloseClipboard(); }
     }
@@ -67,7 +64,7 @@ public sealed unsafe class WindowsClipboard : IClipboard
     {
         for (var attempt = 0; attempt < 10; attempt++)
         {
-            if (OpenClipboard(Owner.Handle)) return true;
+            if (OpenClipboard(Owner())) return true;
             Thread.Sleep(10);
         }
         return false;
@@ -101,11 +98,15 @@ public sealed unsafe class WindowsClipboard : IClipboard
         return false;
     }
 
-    /// `EmptyClipboard` makes the window that opened the clipboard its owner; without one, `SetClipboardData` fails.
-    private static class Owner
+    [ThreadStatic] private static nint owner;
+
+    /// `EmptyClipboard` makes the window that opened the clipboard its owner; without one, `SetClipboardData` fails. One for each thread, because
+    /// Windows destroys a window with the thread that made it, and then nothing could open the clipboard any more.
+    private static nint Owner()
     {
-        private const nint MessageOnly = -3;
-        public static readonly nint Handle = CreateWindowExW(0, "STATIC", null, 0, 0, 0, 0, 0, MessageOnly, 0, 0, 0);
+        const nint messageOnly = -3;
+        if (owner == 0) owner = CreateWindowExW(0, "STATIC", null, 0, 0, 0, 0, 0, messageOnly, 0, 0, 0);
+        return owner;
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode)]
@@ -117,7 +118,6 @@ public sealed unsafe class WindowsClipboard : IClipboard
     [DllImport("user32")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32")] private static extern nint GetClipboardData(uint format);
     [DllImport("user32")] private static extern nint SetClipboardData(uint format, nint memory);
-    [DllImport("user32")] private static extern uint GetClipboardSequenceNumber();
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
     [DllImport("kernel32")] private static extern nint GlobalAlloc(uint flags, nuint length);
     [DllImport("kernel32")] private static extern void* GlobalLock(nint memory);

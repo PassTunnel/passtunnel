@@ -67,39 +67,57 @@ internal static class WindowsChecks
         foreach (var mark in WindowsClipboard.SecretMarks) That(!IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"{mark} for what is no secret");
     }
 
+    /// For `Clears`: another program that copies something.
+    public static int Copy(string text)
+    {
+        Console.WriteLine(new WindowsClipboard().Put(text, isSecret: false) != null ? "copied" : "not copied");
+        return 0;
+    }
+
+    /// For `ClipboardInUse`: another program that has the clipboard open until it hears something.
+    public static int Hold()
+    {
+        var isOpen = SpinWait.SpinUntil(() => OpenClipboard(0), 5000);
+        Console.WriteLine(isOpen ? "open" : "not open");
+        Console.ReadLine();
+        if (isOpen) CloseClipboard();
+        return 0;
+    }
+
+    /// Asked without opening the clipboard, so that one that cannot be opened is not taken for an empty one.
+    private static bool HasText => IsClipboardFormatAvailable(13);
+
+    private static object PutCode(WindowsClipboard clipboard) => clipboard.Put("482913", isSecret: true) ?? throw new CheckFailed("the code was not copied");
+
     private static void Clears()
     {
         var clipboard = new WindowsClipboard();
-        var put = clipboard.Put("482913", isSecret: true)!;
-        clipboard.Clear(put);
-        Same(null, clipboard.Text, "text after clearing");
-        put = clipboard.Put("482913", isSecret: true)!;
-        clipboard.Put("a letter", isSecret: false);
-        clipboard.Clear(put);
+        // On a thread that is over when the clipboard is used again. First, because Windows asks the thread that owns the clipboard, and this one
+        // does not answer while it waits.
+        var put = Task.Factory.StartNew(() => PutCode(clipboard), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult();
+        Same("482913", clipboard.Text, "text");
+        using var other = DiskChecks.Again("copy", "a letter");
+        Same("copied", other.StandardOutput.ReadLine(), "the other program");
+        other.WaitForExit();
+        That(clipboard.Clear(put), "it does not know that the code is gone");
         Same("a letter", clipboard.Text, "what somebody else copied");
-        That(clipboard.Text != null, "it was cleared");
+
+        put = PutCode(clipboard);
+        That(clipboard.Clear(put) && !HasText, "the code is still there");
     }
 
     private static void ClipboardInUse()
     {
         var clipboard = new WindowsClipboard();
-        var put = clipboard.Put("482913", isSecret: true)!;
-        using ManualResetEventSlim isOpen = new(), isEnough = new();
-        var other = new Thread(() =>
-        {
-            That(OpenClipboard(0), "it cannot be opened");
-            isOpen.Set();
-            isEnough.Wait();
-            CloseClipboard();
-        });
-        other.Start();
-        isOpen.Wait();
+        var put = PutCode(clipboard);
+        using var other = DiskChecks.Again("hold");
+        Same("open", other.StandardOutput.ReadLine(), "the other program");
         var (cleared, copied) = (clipboard.Clear(put), clipboard.Put("739204", isSecret: true));
-        isEnough.Set();
-        other.Join();
+        other.StandardInput.WriteLine();
+        other.WaitForExit();
         That(!cleared && copied == null, "it is said to have worked");
         Same("482913", clipboard.Text, "text");
-        That(clipboard.Clear(put) && clipboard.Text == null, "it is not cleared afterwards");
+        That(clipboard.Clear(put) && !HasText, "it is not cleared afterwards");
     }
 
     private static void NoImpersonation()
