@@ -241,6 +241,15 @@ function Invoke-UninstallerCopy([int]$Expected) {
     "uninstaller's exit code $Expected"
 }
 
+# Windows can say that a service is stopped while its process is still ending, with the files of its program loaded. For a step that changes them.
+function Stop-ServiceAndWait([string]$Name) {
+    $id = (Get-CimInstance Win32_Service -Filter "Name='$Name'").ProcessId
+    # Taken before the stop, so that a later process with the same number is not waited for. 0 is no process.
+    $process = if ($id) { Get-Process -Id $id -ErrorAction SilentlyContinue }
+    Stop-Service $Name
+    if ($process -and !$process.WaitForExit(30000)) { throw "The service $Name is stopped, but its process $id did not end in 30 s." }
+}
+
 function Assert-Installed([string]$Version) {
     $service = Get-CimInstance Win32_Service -Filter "Name='PassTunnel'"
     if ($service.State -ne 'Running' -or $service.StartMode -ne 'Auto') { throw "The service is $($service.State), $($service.StartMode)." }
@@ -451,7 +460,7 @@ function Get-StandIn {
 }
 function Remove-StandIn {
     if (Get-Service -Name $standIn -ErrorAction SilentlyContinue) {
-        Stop-Service $standIn
+        Stop-ServiceAndWait $standIn
         & "$system32\sc.exe" delete $standIn | Out-Null
     }
     if (Test-Path -LiteralPath $standInDir) { Remove-Item -LiteralPath $standInDir -Recurse -Force }
@@ -655,7 +664,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         "`"$last`". The next one has to do with what is left"
     }
     Step 'the same version again repairs' {
-        Stop-Service PassTunnel
+        Stop-ServiceAndWait PassTunnel
         Remove-Item -LiteralPath (Join-Path $installDir 'PassTunnelServiceCore.dll')
         & "$system32\sc.exe" config PassTunnel binPath= "$system32\svchost.exe" obj= 'NT AUTHORITY\LocalService' password= '' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'The service could not be changed.' }
