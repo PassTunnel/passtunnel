@@ -73,6 +73,26 @@ internal static class Scenes
         }), Height: 800),
         new("08-review-missing", () => App(app => app.ShowReview(ExampleData.Review(app))), Title: "A file before it is added"),
         new("08-review-ready", () => App(app => Fill(ExampleData.Review(app), app))),
+        new("08-review-code-settings", () => App(app =>
+        {
+            var review = ExampleData.Review(app);
+            Fill(review, app);
+            review.Secret.IsRequired = false;
+            review.Secret.ToggleSettings.Execute(null);
+        }), Height: 900, After: view => Period(view).SelectedItem = "60"),
+        new("08-review-code-settings-narrow", () => App(app =>
+        {
+            var review = ExampleData.Review(app);
+            Fill(review, app);
+            review.Secret.ToggleSettings.Execute(null);
+        }), Narrow, After: view =>
+        {
+            var field = Pictures.Find<TextBox>(Period(view)).Single();
+            field.Focus();
+            field.SelectAll();
+            view.KeyTextInput("6000");
+            ScrollToEnd(view);
+        }),
         new("08-review-wrong-secret", () => App(app =>
         {
             var review = ExampleData.Review(app);
@@ -99,6 +119,12 @@ internal static class Scenes
         new("08-review-narrow", () => App(app => app.ShowReview(ExampleData.Review(app))), Narrow),
         new("08-review-narrow-end", () => App(app => Fill(ExampleData.Review(app), app)), Narrow, After: ScrollToEnd),
         new("09-edit", () => Profile(p => p.Edit.Execute(null)), Title: "Edit"),
+        new("09-edit-code-settings", () => Profile(p =>
+        {
+            p.Codes = new(Period: 60);
+            p.Code = ExampleData.Code(p.Name, Now, p.Codes);
+            p.Edit.Execute(null);
+        }), Height: 860),
         new("09-edit-outside", () => Profile(p =>
         {
             p.Edit.Execute(null);
@@ -296,6 +322,8 @@ internal static class Scenes
     {
         for (var i = 0; i < times; i++) view.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
     }
+
+    private static ComboBox Period(TopLevel view) => Pictures.Find<ComboBox>(view).Single(field => field.Name == "PeriodField");
 
     private static void ScrollToEnd(TopLevel view) => Pictures.Find<ScrollViewer>(view).Last(viewer => viewer.Extent.Height > viewer.Viewport.Height).ScrollToEnd();
 }

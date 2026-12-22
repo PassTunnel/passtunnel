@@ -14,9 +14,6 @@ public sealed class RefusedInput(string kind, string? detail = null) : Exception
     public string? Detail => detail;
 }
 
-/// How a secret makes codes.
-public sealed record CodeSettings(int Digits = 6, int Period = 30, string Algorithm = "sha1");
-
 /// A code secret as the library reads it: its bytes in hex, as UTF-8.
 public sealed record CodeKey(byte[] Hex, CodeSettings Settings) : IDisposable
 {

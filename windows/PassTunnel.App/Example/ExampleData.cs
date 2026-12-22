@@ -5,19 +5,23 @@ namespace PassTunnel.App.Example;
 /// Profiles, codes and answers to look at the views with. Nothing here connects, and no secret is real.
 public static class ExampleData
 {
-    /// A code for each period of 30 seconds, made up from the name.
-    public static CodeState Code(string name, DateTimeOffset now)
+    /// A code for each period, made up from the name.
+    public static CodeState Code(string name, DateTimeOffset now, CodeSettings? settings = null)
     {
+        settings ??= new();
+        if (settings.Algorithm != "sha1") name += settings.Algorithm;
         var milliseconds = now.ToUnixTimeMilliseconds();
-        var period = milliseconds / 30_000;
-        return new CodeState(Digits(name, period), Digits(name, period + 1), 30 - milliseconds % 30_000 / 1000.0);
+        var length = settings.Period * 1000L;
+        var period = milliseconds / length;
+        return new CodeState(
+            Digits(name, period, settings.Digits), Digits(name, period + 1, settings.Digits), (length - milliseconds % length) / 1000.0, settings.Period);
     }
 
-    private static string Digits(string name, long period)
+    private static string Digits(string name, long period, int count)
     {
         var hash = 2166136261u;
         foreach (var letter in $"{name} {period}") hash = (hash ^ letter) * 16777619u;
-        return (hash % 1_000_000).ToString("D6");
+        return (hash % (uint)Math.Pow(10, count)).ToString($"D{count}");
     }
 
     public static AppState App(DateTimeOffset now, bool isEmpty = false)

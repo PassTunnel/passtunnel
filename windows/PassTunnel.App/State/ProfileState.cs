@@ -13,6 +13,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private string name = "", server = "", transport = "UDP", fileName = "", userName = "";
     private CodeFormat format;
     private CodeState? code;
+    private CodeSettings codes = new();
     private Connection connection = new Connection.None();
     private DateTimeOffset now;
     private IReadOnlyList<ProfileLine> leftOut = [];
@@ -44,6 +45,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     /// Null for a profile without a code secret.
     public CodeState? Code { get => code; set => Set(ref code, value); }
+
+    /// How the code secret makes codes.
+    public CodeSettings Codes { get => codes; set => Set(ref codes, value); }
 
     /// The lines the service leaves out on Windows, such as `block-outside-dns`.
     public IReadOnlyList<ProfileLine> LeftOut { get => leftOut; set => Set(ref leftOut, value); }
@@ -237,6 +241,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         CodeFormat.Colon => Texts.FormatColon,
         _ => Texts.FormatComma
     };
+
+    /// In the order of `CodeFormat`.
+    public static IReadOnlyList<string> FormatNames { get; } = [.. Enum.GetValues<CodeFormat>().Select(FormatName)];
 
     public void Log(DateTimeOffset at, string text, Tone tone = Tone.Normal) =>
         Activity = [.. activity.TakeLast(MaxActivity - 1), new ActivityEntry(at, text, tone)];

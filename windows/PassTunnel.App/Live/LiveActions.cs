@@ -29,6 +29,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly Connector connector;
     private readonly CopiedCode copied;
     private readonly Dictionary<ProfileState, CodeMoment> codes = [];
+
+    /// The code of a saved secret with settings that are not saved.
+    private (SecretState Secret, CodeSettings Settings, CodeMoment Code)? tried;
     private readonly IReleases releases;
     private Updates? updates;
     private Preferences preferences;
@@ -88,7 +91,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
-        profile.LeftOut = stored.LeftOut;
+        (profile.LeftOut, profile.Codes) = (stored.LeftOut, stored.Codes);
         profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
         codes.Remove(profile);
         ShowCode(profile);
@@ -116,19 +119,21 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private void ShowCode(ProfileState profile)
     {
         var now = time.GetUtcNow();
-        if (!codes.TryGetValue(profile, out var code) || !IsNow(code, now))
-        {
-            byte[]? secret = null;
-            try
-            {
-                if (store.Find(profile.Id) is { } stored && (secret = store.CodeSecret(stored)) != null)
-                    codes[profile] = code = library.Codes(secret, stored.Codes, now);
-                else code = null;
-            }
-            catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { code = null; }
-            finally { SecretBytes.Wipe(secret); }
-        }
+        if ((!codes.TryGetValue(profile, out var code) || !IsNow(code, now)) && (code = SavedCode(profile, null, now)) != null) codes[profile] = code;
         profile.Code = code?.ToState(now);
+    }
+
+    /// With the saved settings, or with others to try them. Null when there is no secret that can be read.
+    private CodeMoment? SavedCode(ProfileState profile, CodeSettings? settings, DateTimeOffset now)
+    {
+        byte[]? secret = null;
+        try
+        {
+            return store.Find(profile.Id) is { } stored && (secret = store.CodeSecret(stored)) != null
+                ? library.Codes(secret, settings ?? stored.Codes, now) : null;
+        }
+        catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { return null; }
+        finally { SecretBytes.Wipe(secret); }
     }
 
     /// Also false when the clock was set back.
@@ -136,9 +141,19 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void ShowCode(SecretState secret, ProfileState? saved)
     {
-        if (secret.Key is CodeKey key) secret.Code = library.Codes(key.Hex, key.Settings, time.GetUtcNow()).ToState(time.GetUtcNow());
-        else if (secret.IsAdded) secret.Code = saved?.Code;
+        var now = time.GetUtcNow();
+        if (secret.Key is CodeKey key) secret.Code = library.Codes(key.Hex, secret.Settings, now).ToState(now);
+        else if (!secret.IsAdded || saved == null) return;
+        else if (secret.Settings == saved.Codes) secret.Code = saved.Code;
+        else
+        {
+            if (tried is not { } last || last.Secret != secret || last.Settings != secret.Settings || !IsNow(last.Code, now))
+                tried = SavedCode(saved, secret.Settings, now) is { } code ? (secret, secret.Settings, code) : null;
+            secret.Code = tried?.Code.ToState(now);
+        }
     }
+
+    public void ShowCode(SecretState secret) => ShowCode(secret, (app.Dialog as EditState)?.Profile);
 
     // MARK: settings
 
@@ -300,11 +315,13 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             var key = library.ReadSecret(text);
             var now = time.GetUtcNow();
-            secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings.Digits);
+            secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings);
         }
         catch (RefusedInput e) { secret.Refuse(e.Kind == "hotp_not_supported" ? Texts.SecretCounter : null); }
         catch (CoreException) { secret.Refuse(); }
     }
+
+    private static CodeSettings? Codes(SecretState secret) => secret.IsAdded ? secret.Settings : null;
 
     public ProfileState? Add(ReviewState review)
     {
@@ -313,7 +330,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         review.Problem = Problem(() => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
-            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Format = CodeFormat.Append
+            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex
         }));
         return review.Problem == null ? Insert(stored!) : null;
     }
@@ -325,7 +342,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         edit.Problem = Problem(() => stored = store.Change(profile.Id, new ProfileChange
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
-            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, RemovesCode = edit.Secret.IsRemoved, Format = (CodeFormat)edit.FormatIndex
+            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved,
+            Format = (CodeFormat)edit.FormatIndex
         }));
         if (edit.Problem != null) return false;
         Show(stored!, profile);

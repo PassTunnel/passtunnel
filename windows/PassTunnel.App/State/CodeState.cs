@@ -1,4 +1,23 @@
+using System.Globalization;
+
 namespace PassTunnel.App.State;
+
+/// How a secret makes codes. What is not said is what nearly every server has. The choices are those of the library (`OTPAuthURI`).
+public sealed record CodeSettings(int Digits = 6, int Period = 30, string Algorithm = "sha1")
+{
+    public const int MaxPeriod = 600;
+
+    /// Digits and algorithms in the order in which the user chooses from them.
+    public static IReadOnlyList<int> AllDigits { get; } = [6, 7, 8];
+    public static IReadOnlyList<string> AllAlgorithms { get; } = ["sha1", "sha256", "sha512"];
+
+    /// "SHA-256"
+    public static string NameOf(string algorithm) => algorithm.ToUpperInvariant().Insert(3, "-");
+
+    /// Null for what is no period.
+    public static int? ReadPeriod(string text) =>
+        int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds is >= 1 and <= MaxPeriod ? seconds : null;
+}
 
 /// <summary>The one-time code of one moment.</summary>
 /// <param name="SecondsLeft">Until <paramref name="Next"/> takes its place.</param>

@@ -17,6 +17,7 @@ internal static class ConnectChecks
         ("a code that may have been sent counts as sent", InDoubt),
         ("a code that was not sent can be sent", NotSent),
         ("two profiles with one secret do not send its code twice", SharedSecret),
+        ("a period that is put right does not wait for a code that was never sent", PeriodPutRight),
         ("a lost list of used codes makes the codes until now used", LostList),
         ("the doubt about a lost list outlives restarts", DoubtStays),
         ("a damage while the clock was far ahead does not stop the codes", DoubtEnds),
@@ -176,6 +177,42 @@ internal static class ConnectChecks
         Same(1, world.Service.Connects.Count(), "connects with the same code");
         world.Pass(21);
         That(lab.IsUp, "it goes on with the next code");
+    }
+
+    private static void PeriodPutRight()
+    {
+        var (world, work) = Ready();
+        void Change(string period)
+        {
+            work.Edit.Execute(null);
+            var edit = (EditState)world.App.Dialog!;
+            edit.Secret.Period = period;
+            edit.Save.Execute(null);
+        }
+        // From here to 9:42:00 the codes of 30 and of 60 seconds end together.
+        world.Pass(25);
+        var slow = Code(world.Time.GetUtcNow(), $"otpauth://totp/a?secret={Secret}&period=60");
+        var fast = Code(world.Time.GetUtcNow());
+        world.Service.AnswerConnect(new("sign_in_refused", "AUTH_FAILED", true));
+        world.Connect(work);
+        Change("60");
+        world.Service.Reset();
+        world.Connect(work);
+        That(work.IsUp, "it waits although this code was not sent");
+        Same($"{fast} {slow}", string.Join(' ', Sent(world)), "codes");
+        world.Disconnect(work);
+
+        // Both were sent now, whatever the period is changed to and also after a restart.
+        world.Restart();
+        work = world.Find("Work");
+        foreach (var period in new[] { "30", "60" })
+        {
+            Change(period);
+            world.Connect(work);
+            That(work.Connection is Connection.WaitingForCode, $"the code of {period} s is sent again");
+            world.Disconnect(work);
+        }
+        Same(2, Sent(world).Count, "codes");
     }
 
     private static void LostList()

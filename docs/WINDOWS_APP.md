@@ -59,6 +59,11 @@ that only the service leaves out on Windows. The files the profile names are tak
 A profile can name **files outside its own folder**. One from somebody else could take any file of the user that way, and send it to its server. The page
 shows their full paths, and the profile can only be added once the user allows it. The app has read these files by then, but has stored and sent nothing.
 
+A code secret alone makes codes as nearly every server has them: 6 digits, 30 seconds, SHA-1. An `otpauth://` link brings its own settings. Under
+"Advanced", below the code, the user can choose them, here and in the editor: 6 to 8 digits, a period of 1 to 600 seconds, SHA-1, SHA-256 or SHA-512, as in
+the library. It is open from the start when they are not the usual ones. The code changes at once, to compare it with an authenticator app. For a saved profile
+that needs no secret from the user: the app decrypts the saved one for each code that it shows, as for the profile's page, and saves only the settings.
+
 ## A code is used once
 
 A server takes each one-time code once, and some lock an account after a few that are wrong. So:
@@ -68,6 +73,7 @@ A server takes each one-time code once, and some lock an account after a few tha
 - If the code of this moment was used, the app waits for the next one, also after a restart. "Wait for a fresh code" makes it wait as well when the
   code is about to end.
 - This belongs to the code secret and not to the profile, because two profiles for one account have the same codes.
+- It also belongs to the period. A secret has other codes with another one, so after a wrong period was put right nobody waits for a code that was never sent.
 - Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
   code up to that moment counts as used, and that is stored too.
 - After a sign-in was refused, nothing is tried again by itself.

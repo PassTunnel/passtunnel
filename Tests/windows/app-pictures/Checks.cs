@@ -79,7 +79,8 @@ internal static class Checks
         foreach (var control in Pictures.Find<Control>(scope).Where(control =>
             control is Button or TextBox or ComboBox && control.TemplatedParent == null && control.IsEffectivelyVisible && control.IsEffectivelyEnabled))
         {
-            if (reached.Contains(control)) continue;
+            // In a list that can also be typed into, it is the text field.
+            if (reached.Any(one => one == control || one.TemplatedParent == control)) continue;
             Console.WriteLine($"{name}: {control.GetType().Name} {ControlAutomationPeer.CreatePeerForElement(control).GetName()} is not reached with Tab");
             isFine = false;
         }
