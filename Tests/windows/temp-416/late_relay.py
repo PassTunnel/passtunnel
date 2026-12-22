@@ -1,6 +1,8 @@
 """Stands between a client and the server. Holds the server's answers to a new client for `delay` seconds, then lets them out in order."""
 import selectors, socket, sys, time
 listen, target, delay = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+# Nothing gets through in either direction between these seconds after a client's first packet.
+quiet = tuple(map(float, sys.argv[4:6])) or (0, 0)
 front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 front.bind(('0.0.0.0', listen))
 loop = selectors.DefaultSelector()
@@ -23,12 +25,14 @@ while True:
                 by_socket[back] = address
                 loop.register(back, selectors.EVENT_READ)
             note('client', address, data)
+            if quiet[0] < time.time() - clients[address][1] < quiet[1]: continue
             clients[address][0].send(data)
         else:
             address = by_socket[key.fileobj]
             try: data = key.fileobj.recv(4096)
             except OSError: continue
             note('server', address, data)
+            if quiet[0] < time.time() - clients[address][1] < quiet[1]: continue
             held.append((max(time.time(), clients[address][1] + delay), address, data))
     now = time.time()
     while held and held[0][0] <= now:

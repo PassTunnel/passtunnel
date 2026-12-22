@@ -2,11 +2,11 @@
 $driver = $env:PROOF_DRIVER
 $serviceLog = Join-Path $installDir 'state\service.log'
 $openvpnLog = Join-Path $installDir 'state\openvpn.log'
-if ($driver -eq 'older') { & "$PSScriptRoot/install-openvpn.ps1" -Release 2.6.19 | Out-Host; Start-Sleep 10 }
+if ($driver -eq 'older') { & "$PSScriptRoot/../install-openvpn.ps1" -Release 2.6.19 | Out-Host; Start-Sleep 10 }
 Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
 Write-Evidence "driver $((Get-Item "$system32\drivers\ovpn-dco.sys").VersionInfo.FileVersion) $((Get-FileHash "$system32\drivers\ovpn-dco.sys").Hash)"
 
-[IO.File]::WriteAllText((Join-Path $proofRoot 'late_relay.py'), [IO.File]::ReadAllText("$PSScriptRoot/temp-416/late_relay.py").Replace("`r`n", "`n"))
+[IO.File]::WriteAllText((Join-Path $proofRoot 'late_relay.py'), [IO.File]::ReadAllText("$PSScriptRoot/late_relay.py").Replace("`r`n", "`n"))
 $relay = Start-Process wsl.exe -WorkingDirectory $proofRoot -ArgumentList "-d $distro -u root --exec python3 ./late_relay.py 11950 11940 2.5" -PassThru -RedirectStandardOutput (Join-Path $results 'relay.log') -RedirectStandardError (Join-Path $results 'relay.err')
 $lateProfile = Join-Path $shareDir 'late.ovpn'
 [IO.File]::WriteAllText($lateProfile, $text.Replace(' 11940', ' 11950'))
@@ -36,13 +36,21 @@ function Try-Once([string]$Name, [string]$Path) {
     Write-Evidence "${Name}: $($reply.code) $($reply.reason) in $($took.ToString('0.0')) s, ids $($ids -join ' / '), $lost unroutable"
     if ($reply.code -eq 'connected') { $null = Invoke-Client $alice @('disconnect') }
 }
+function Try-All([string]$Service, [int]$Quick, [int]$Each) {
+    foreach ($i in 1..$Quick) { Try-Once "$Service, gap $($i % 4) s" $profilePath; Start-Sleep ($i % 4) }
+    foreach ($i in 1..$Each) { $null = & $client adapter PassTunnel deny; Start-Sleep 5; Wait-Second 27.2; Try-Once "$Service, after an adapter restart, at the boundary" $profilePath }
+    foreach ($i in 1..$Each) { $null = & $client adapter PassTunnel deny; Start-Sleep 5; Wait-Second 10; Try-Once "$Service, after an adapter restart, mid slot" $profilePath }
+    foreach ($i in 1..$Each) { Start-Sleep 5; Wait-Second 27.8; Try-Once "$Service, late answers, at the boundary" $lateProfile }
+    foreach ($i in 1..$Each) { Start-Sleep 5; Wait-Second 10; Try-Once "$Service, late answers, mid slot" $lateProfile }
+}
 try {
-    foreach ($i in 1..60) { Try-Once "gap $(($i % 4)) s" $profilePath; Start-Sleep ($i % 4) }
-    foreach ($i in 1..6) { Start-Sleep 5; Wait-Second 27.8; Try-Once 'plain, at the boundary' $profilePath }
-    foreach ($i in 1..6) { $null = & $client adapter PassTunnel deny; Start-Sleep 5; Wait-Second 27.2; Try-Once 'after an adapter restart, at the boundary' $profilePath }
-    foreach ($i in 1..6) { $null = & $client adapter PassTunnel deny; Start-Sleep 5; Wait-Second 10; Try-Once 'after an adapter restart, mid slot' $profilePath }
-    foreach ($i in 1..5) { Start-Sleep 5; Wait-Second 27.8; Try-Once 'late answers, at the boundary' $lateProfile }
-    foreach ($i in 1..5) { Start-Sleep 5; Wait-Second 10; Try-Once 'late answers, mid slot' $lateProfile }
+    Try-All 'before' 60 6
+    & dotnet publish "$PSScriptRoot/../../../windows/PassTunnel.Service/PassTunnel.Service.csproj" -c Release -p:RuntimeIdentifier=win-x64 -p:PassTunnelFramework=net10.0-windows --self-contained false --artifacts-path (Join-Path $proofRoot 'fixed') -o (Join-Path $proofRoot 'fixed-out') --nologo | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The service was not built.' }
+    Stop-Service PassTunnel
+    foreach ($name in 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll') { [IO.File]::WriteAllBytes((Join-Path $installDir $name), [IO.File]::ReadAllBytes((Join-Path $proofRoot "fixed-out\$name"))) }
+    Start-Service PassTunnel
+    Try-All 'after' 60 6
 } finally {
     foreach ($name in $tally.Keys) { Write-Evidence "SUM ${name}: $(($tally[$name].GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ', ')" }
     Copy-Item -LiteralPath $serviceLog -Destination (Join-Path $results 'service.log')
