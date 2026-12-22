@@ -1,6 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service.Tests;
@@ -55,11 +58,11 @@ internal static class HostileClient
                 }
 
             // Opens many connections and says nothing on any, until the service hangs up.
-            case ["silent", var count]:
+            case ["silent", var count, .. var where] when where.Length <= 1:
                 var clock = Stopwatch.StartNew();
                 using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 {
-                    var ends = Enumerable.Range(0, int.Parse(count)).Select(_ => End(PipeClient.Open(PipeClient.PipeName))).ToList();
+                    var ends = Enumerable.Range(0, int.Parse(count)).Select(_ => End(PipeClient.Open(where is [var other] ? other : PipeClient.PipeName))).ToList();
                     Console.WriteLine("holding");
                     var seconds = await Task.WhenAll(ends);
                     return new Reply("hung_up", $"{seconds.Count(s => s < 3)} at once, {seconds.Count(s => s >= 3)} after {seconds.Max():0.0} s");
@@ -76,12 +79,86 @@ internal static class HostileClient
                     }
                 }
 
+            // Opens a pipe again and again, as fast as it can.
+            case ["flood", var name, var seconds]:
+                return Flood(name, TimeSpan.FromSeconds(int.Parse(seconds)));
+
+            // A program that has given up rights of its user, as one in a sandbox.
+            case ["weak", var how, var name]:
+                using (var token = Weaker(how))
+                    return await WindowsIdentity.RunImpersonatedAsync(token, () => PipeClient.Send(
+                        new Request("status"), TokenImpersonationLevel.Identification, name, new(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(10)));
+
+            // Whether this process has a group since its user signed in.
+            case ["has-group", var sid]:
+                using (var self = WindowsIdentity.GetCurrent())
+                    return new Reply(self.Groups!.Contains(new SecurityIdentifier(sid)) ? "in_token" : "not_in_token", self.Name);
+
             // The rights of a process, for an administrator: account, integrity level and privileges.
             case ["rights", var id]:
                 return Rights(uint.Parse(id));
 
             default:
                 return new Reply("usage");
+        }
+    }
+
+    private static Reply Flood(string name, TimeSpan time)
+    {
+        var (opened, busy) = (0, 0);
+        Console.WriteLine("flooding");
+        var clock = Stopwatch.StartNew();
+        var threads = Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+        {
+            while (clock.Elapsed < time)
+            {
+                try
+                {
+                    PipeClient.Open(name).Dispose();
+                    Interlocked.Increment(ref opened);
+                }
+                catch (Win32Exception) { Interlocked.Increment(ref busy); }
+            }
+        })).ToList();
+        threads.ForEach(thread => thread.Start());
+        threads.ForEach(thread => thread.Join());
+        return new Reply("flooded", $"{opened} opened, {busy} not");
+    }
+
+    /// This user's own token, with a low integrity level or with a list of the only groups that count.
+    private static SafeAccessTokenHandle Weaker(string how)
+    {
+        const uint assignPrimary = 0x1, duplicate = 0x2, impersonate = 0x4, query = 0x8, adjustDefault = 0x80;
+        const int integrityLevel = 25;
+        using var self = Process.GetCurrentProcess();
+        Win32.Check(Native.OpenProcessToken(self.SafeHandle, assignPrimary | duplicate | impersonate | query | adjustDefault, out var own));
+        using (own)
+        using (var user = WindowsIdentity.GetCurrent())
+        {
+            // Among them the one that may open the pipe, so that only the service itself can refuse.
+            string[] sids = how == "low" ? ["S-1-16-4096"] : [user.User!.Value, "S-1-1-0", "S-1-5-4", "S-1-5-11", "S-1-5-32-545"];
+            var bytes = sids.Select(sid =>
+            {
+                var identifier = new SecurityIdentifier(sid);
+                var binary = GC.AllocateArray<byte>(identifier.BinaryLength, pinned: true);
+                identifier.GetBinaryForm(binary, 0);
+                return binary;
+            }).ToArray();
+            // SID_AND_ATTRIBUTES has the same layout as TOKEN_MANDATORY_LABEL.
+            var entries = GC.AllocateArray<Native.MandatoryLabel>(bytes.Length, pinned: true);
+            for (var i = 0; i < bytes.Length; i++) entries[i].Sid = Marshal.UnsafeAddrOfPinnedArrayElement(bytes[i], 0);
+            var isLow = how == "low";
+            Win32.Check(Native.CreateRestrictedToken(
+                own, 0, 0, 0, 0, 0, isLow ? 0 : (uint)entries.Length, isLow ? 0 : Marshal.UnsafeAddrOfPinnedArrayElement(entries, 0), out var token));
+            if (isLow)
+            {
+                const uint isIntegrity = 0x20;
+                entries[0].Attributes = isIntegrity;
+                Win32.Check(Native.SetTokenInformation(token, integrityLevel, ref entries[0], Marshal.SizeOf<Native.MandatoryLabel>() + bytes[0].Length));
+            }
+            GC.KeepAlive(entries);
+            GC.KeepAlive(bytes);
+            return token;
         }
     }
 

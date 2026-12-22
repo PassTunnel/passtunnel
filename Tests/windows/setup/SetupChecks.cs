@@ -7,7 +7,7 @@ internal static class SetupChecks
 
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
-        ("the first installation makes everything, and the person has to sign in again", First),
+        ("the first installation makes everything, and the person can connect", First),
         ("an update keeps adapter, group, members and logs", Updated),
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
@@ -63,9 +63,8 @@ internal static class SetupChecks
         return machine;
     }
 
-    /// <returns>Whether the person has to sign in again.</returns>
-    private static bool Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
-        new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed, isConfirmed) == ExitCode.SignInAgain;
+    private static ExitCode Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
+        new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed, isConfirmed);
 
     /// With an older version that is in use.
     private static FakeMachine Installed()
@@ -86,7 +85,8 @@ internal static class SetupChecks
     private static void First()
     {
         var machine = new FakeMachine();
-        That(Install(machine, V1), "it does not say that the person has to sign in again");
+        Same(ExitCode.Ok, Install(machine, V1), "result");
+        That(!machine.Said.Any(line => line.Contains("sign out")), "it asks for a sign-out");
         Same(ServiceState.Running, machine.State, "service");
         Same(new Files(V1, HasState: true), machine.Folders.Single().Value, "files");
         Same(Alice.Name, machine.Members!.Single(), "members");
@@ -99,7 +99,7 @@ internal static class SetupChecks
     {
         var machine = Installed();
         var (adapter, driver) = (machine.AdapterList.Single(), machine.DriverList.Single());
-        That(!Install(machine, V2), "a member has to sign in again");
+        Same(ExitCode.Ok, Install(machine, V2), "result");
         Same(new Files(V2, HasState: true), machine.Folders.Single().Value, "files");
         Same((adapter, driver, ServiceState.Running), (machine.AdapterList.Single(), machine.DriverList.Single(), machine.State), "adapter, driver and service");
         That(machine.Kept.Version == V2 && machine.HasStartEntry && machine.HasProfiles && !machine.AppRuns, "record, start entry, profiles, app");
@@ -108,12 +108,12 @@ internal static class SetupChecks
     private static void UpdateAddsNobody()
     {
         var machine = Installed();
-        That(!Install(machine, V2, Bob), "somebody has to sign in again");
+        Same(ExitCode.Ok, Install(machine, V2, Bob), "result");
         Same(Alice.Name, machine.Members!.Single(), "members");
-        That(!Install(machine, V2, Bob, isNamed: true), "somebody has to sign in again without a window");
+        Same(ExitCode.Ok, Install(machine, V2, Bob, isNamed: true), "result without a window");
         Same(Alice.Name, machine.Members!.Single(), "members without a window");
         That(machine.Said.Any(line => line.Contains(@"""PC\bob"" /add")), "it does not say how to add the user");
-        That(Install(machine, V2, Bob, isNamed: true, isConfirmed: true), "the named one does not have to sign in again");
+        Same(ExitCode.Ok, Install(machine, V2, Bob, isNamed: true, isConfirmed: true), "result for the named one");
         Same(2, machine.Members!.Count, "members");
     }
 
@@ -178,7 +178,7 @@ internal static class SetupChecks
         var before = machine.All;
         machine.State = ServiceState.Missing;
         machine.Members = null;
-        That(Install(machine, V1), "a new group needs a new sign-in");
+        Same(ExitCode.Ok, Install(machine, V1), "result with a new group");
         Same(before, machine.All, "computer");
     }
 

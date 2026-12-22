@@ -4,9 +4,6 @@ internal enum ExitCode
 {
     Ok = 0, Failed = 1, Usage = 2,
 
-    /// Installed, and the person is a member of the group only from the next sign-in.
-    SignInAgain = 10,
-
     /// Installed, but nobody is in the group.
     NobodyMay = 11,
     Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26,
@@ -30,7 +27,7 @@ internal sealed class Setup(IMachine machine)
     public const string Name = "PassTunnel", Group = "PassTunnel Users";
 
     /// Said after an installation that nobody can use yet.
-    public const string NobodyMay = $"Nobody can connect yet: the group \"{Group}\" has no member that Windows knows. An administrator has to add each person who is to connect. That person then signs out of Windows and in again.";
+    public const string NobodyMay = $"Nobody can connect yet: the group \"{Group}\" has no member that Windows knows. An administrator has to add each person who is to connect. That person can then connect at once.";
 
     private readonly Stack<(string What, Action Action)> undo = [];
 
@@ -38,7 +35,7 @@ internal sealed class Setup(IMachine machine)
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
     /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
-    /// <returns>`Ok`, `SignInAgain` or `NobodyMay`.</returns>
+    /// <returns>`Ok` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
     public ExitCode Install(Version version, User? user, bool isNamed = false, bool isConfirmed = false)
     {
@@ -135,7 +132,6 @@ internal sealed class Setup(IMachine machine)
         // The next installer deletes it if this one cannot.
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
-        if (result == ExitCode.SignInAgain) machine.Say($"{user!.Name} has to sign out of Windows and in again before the first connection");
         if (result == ExitCode.NobodyMay) machine.Say(NobodyMay);
         return result;
     }
@@ -176,7 +172,7 @@ internal sealed class Setup(IMachine machine)
                 machine.Say($"Adding {user.Name} to the group {Group}");
                 undo.Push(("remove the member", () => machine.RemoveMember(user)));
                 machine.AddMember(user);
-                return ExitCode.SignInAgain;
+                return ExitCode.Ok;
             }
             machine.Say($"{user.Name} is not in the group {Group} and was not added, because an administrator may have left this user out on purpose. " +
                 $"To add the user: net localgroup \"{Group}\" \"{user.Name}\" /add");

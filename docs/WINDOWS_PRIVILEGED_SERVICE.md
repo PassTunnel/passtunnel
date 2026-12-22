@@ -27,18 +27,20 @@ all traffic, a deleted adapter, every kind of cleanup and the imitated restart. 
 **The app's own way through the service**, and `reason`, `line` and `tunnel` in the reply, passed in the fifth run (50920192528). That run did not finish:
 the step for the sign-out hung, so the three steps after it did not run again. **That a session ends at a real [sign-out](#when-the-user-signs-out) is not proved.**
 
+**Membership at each request** ([Who may ask](#who-may-ask), issue #403) is newer than these runs and **not proven on Windows yet**.
+
 ## Design
 
 - **Service.** LocalSystem, one tunnel at a time, OpenVPN profiles only. It starts
   `openvpn\openvpn.exe` in its own folder, which the [installer](WINDOWS_INSTALLER.md) puts there, in a job that ends the
   process when the service ends, however that happens.
   Processes are never found or stopped by their id.
-- **Who may use it.** Members of the local group `PassTunnel Users`, enforced by the pipe's access list, as the Linux
-  daemon does with its group. A session belongs to the user who started it; another member can neither see nor stop it.
+- **Who may use it.** Members of the local group `PassTunnel Users`, and nobody else, administrators included. The service looks at each request
+  who is in the group now, so somebody who was just added connects without signing out. See [Who may ask](#who-may-ask). A session belongs to the user who started it; another member can neither see nor stop it.
 - **Signing out** of Windows ends the user's session, because the next user could neither end it nor connect. See
   [When the user signs out](#when-the-user-signs-out).
-- **Pipe.** The name is below `ProtectedPrefix\Administrators`, where only administrators can create pipes. Remote and
-  anonymous clients are refused by the pipe itself. The client checks that SYSTEM owns the pipe before it sends
+- **Pipes.** There are two, for one and the same service. Their names are below `ProtectedPrefix\Administrators`, where only administrators can
+  create pipes. Remote and anonymous clients are refused by the pipe itself. The client checks that SYSTEM owns the one it has opened before it sends
   anything, and lets the service learn who it is but not act as it.
 - **Adapter.** One the installer creates for this service, named `PassTunnel`. If something else is using it, it is left
   alone and the connect is refused. The service changes who may open it only if `openvpn.exe` could not ([Few rights](#few-rights-for-openvpn)).
@@ -62,6 +64,48 @@ the step for the sign-out hung, so the three steps after it did not run again. *
 - **Files.** Logs and the journal are in `state` below the install directory, where standard users can create nothing.
   Access is for SYSTEM and administrators only. The service does not start if the folder is a link or has another owner or
   access list, nor if its own directory or library can be changed by others.
+
+### Who may ask
+
+Windows puts the groups of a user into the access token at the sign-in and never changes them there. So a token does not know who was added since, nor
+who was removed. The service therefore decides about each request by itself, from what Windows says and never from what the client says:
+
+1. It reads the message, but looks into nothing in it.
+2. It takes the client's token from the pipe: the user, the groups and the restrictions.
+3. It asks Windows for the members the group has now (`NetLocalGroupGetMembers`, security identifiers only). The request goes on if the user is one of them. If not, the
+   message is wiped and the reply is `not_a_member`.
+
+- **Groups in the group**, such as one of a domain: the client goes on if such a member is among the enabled groups of its token. Only the domain's server knows who
+  is in it, and that is often reached through the VPN alone. So somebody who is added to or removed from *that* group needs a new sign-in. If an administrator takes the whole group
+  out of `PassTunnel Users`, that counts at once.
+- **`PassTunnel Users` in the token counts for nothing.** It can be from before a removal.
+- **If Windows does not say** who the members are, the request is refused with `membership_unknown`. If there is no group of that name, nobody is a member.
+- **Programs with fewer rights than their user** get `restricted_client`: with a list of restricting SIDs, in an app container, below medium integrity, or with
+  the user or our group for refusals only. Windows would look at that itself at a pipe that names the group, but the list of members is about the user alone.
+  The usual program of an administrator, without an administrator's rights, is not meant.
+- **The session of somebody who is removed** ends within about 5 seconds, with the reason `not_a_member`: that user could not end it any more. If Windows
+  does not say who the members are, it goes on, and requests are refused.
+
+**Why two pipes.** Somebody who was just added has a token like a stranger's, so a pipe for them has to be open to strangers.
+
+| Pipe | Who can open it | Connections |
+|---|---|---|
+| `PassTunnel` | whose token has the group | 8 for each user, 64 in all |
+| `PassTunnelNewMembers` | everybody who is signed in at a screen or by Remote Desktop (`INTERACTIVE`), with medium integrity or more | 4 for each user, 16 in all |
+
+The client tries the first, and the second only if Windows refuses it there. The decision above is the same at both. With one pipe for all, strangers could take
+the connections of everybody who uses the VPN. This way they can only take those of people who were added since their last sign-in. Services, scheduled tasks
+without a sign-in and app containers cannot open the second one, nor can `openvpn.exe`. A client may read and write, but not make another instance of either pipe.
+
+What a hostile standard user on the same computer can do, who is not in the group:
+
+| | Before | Now |
+|---|---|---|
+| Connect, disconnect, read the state | no | no |
+| Open a pipe of the service | no | the second one: send up to 256 KiB, which are wiped unread, and get a refusal |
+| Keep members from connecting | no | only those added since their last sign-in, with several accounts together or by opening it without a pause |
+| Pretend to be the service | no | no |
+| Go on after a removal from the group | until the next sign-in | no |
 
 ### Config
 
@@ -88,7 +132,7 @@ folder only root can read.
 ### Limits
 
 - A config has at most 128 KiB; the Mac allows 1 MiB. The slowest one took 0.35 s on a Mac.
-- Each user has one config check at a time and 8 connections to the pipe, of 64 in all. A client has 5 seconds to send its
+- Each user has one config check at a time, and a number of connections to each pipe ([Who may ask](#who-may-ask)). A client has 5 seconds to send its
   request. While a tunnel is up, a connect is refused before its config is looked at.
 - Of what OpenVPN says, the service keeps the few variables it needs, at most 64 characters each, and at most 1 MiB that it has not
   handled yet. More ends the session.
@@ -218,7 +262,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 
 | Field | |
 |---|---|
-| `reason` | with `connect_failed` and `disconnected`: `requested`, `signed_out`, `timeout`, `server_lost`, `openvpn_exited`, `openvpn_not_started`, `address_changed`, `route_lost`, `dns_lost` or `filter_lost` |
+| `reason` | with `connect_failed` and `disconnected`: `requested`, `signed_out`, `not_a_member`, `timeout`, `server_lost`, `openvpn_exited`, `openvpn_not_started`, `address_changed`, `route_lost`, `dns_lost` or `filter_lost` |
 | `line` | with `config_not_allowed`: the number, the directive and why. Not if it is about the profile as a whole |
 | `tunnel` | with `connected`, also as the answer to `status`: address, routes (`0.0.0.0/0` alone for all traffic), DNS servers and the names they are for |
 | `leftOut` | with `connected`: what the session does without |
@@ -226,6 +270,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 
 | Code | |
 |---|---|
+| `not_a_member`, `membership_unknown`, `restricted_client` | this client may ask for nothing ([Who may ask](#who-may-ask)). Nothing was looked at |
 | `sign_in_refused` | the server refused, with its reason if it gave one |
 | `sign_in_expired` | the server asked for a new code, or no longer accepts its session token |
 | `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
@@ -367,14 +412,14 @@ dotnet run --project Tests/windows/privileged-service -- policy-checks LIBRARY
 dotnet run --project Tests/windows/privileged-service -- sign-in-checks "$(command -v openvpn)" LIBRARY
 ```
 
-`policy-checks` has the hostile inputs, the rules for routes, DNS and the filter, and the journal cut off at every byte. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
+`policy-checks` has the hostile inputs, who may ask, the rules for routes, DNS and the filter, and the journal cut off at every byte. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
 each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, and one that is gone once
 it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
 On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, nine
 servers, and standard users. It covers the above and what only Windows can show: who may use the pipe, planted folders and
-names, the account and rights of `openvpn.exe`, secrets on command lines and in files, another OpenVPN on the
+names, a user who is added and removed while a program of theirs runs, the account and rights of `openvpn.exe`, secrets on command lines and in files, another OpenVPN on the
 same adapter, and cleanup after `openvpn.exe` or the service was killed. For routes and DNS it has a network behind the server, split DNS,
 a full tunnel and a hostile server. A decoy takes the place of the runner's DNS servers and writes down every question, so one that does not
 go through the tunnel is seen. After every kind of end it compares routes, DNS, the rules for names and the filters with those before.
@@ -397,6 +442,9 @@ service's and OpenVPN's logs.
   ChaCha20-Poly1305). OpenVPN has another driver for the last, which would need a second adapter.
 - A member of the group can keep others from connecting by holding the tunnel, also with a locked screen or after switching users. An administrator
   can end the session by stopping the service or by signing that user out.
+- Until the next sign-in, a new member can be kept from connecting by others who are signed in ([Who may ask](#who-may-ask)).
+- That the list of members needs no server of a domain, also when it has a member from there, is what we expect of it. No computer in a domain was tried,
+  nor one with Microsoft or Entra accounts, nor an app container.
 - Sign-ins that Windows treats as network logons (OpenSSH, remote PowerShell) are refused like remote clients.
 - With `resolve-domains`, short names do not work (see [Search domains](#search-domains)). Otherwise the adapter's search domains do nothing if the
   computer has a list of its own for all adapters. In a full tunnel Windows asked for a short name with the suffix of another adapter only, not

@@ -29,7 +29,6 @@ internal static class AppChecks
         ("quitting waits for the disconnect", QuitWaits),
         ("quitting without a connection does not ask", QuitAtOnce),
         ("quitting while it waits for a code sends none", QuitWhileWaiting),
-        ("a user who is new in the group is told to sign out", NewInGroup),
         ("the app has one connection to the internet of its own", OneConnection),
         ("each code of the service has words, and each format fits", TextsFit)
     ];
@@ -237,6 +236,7 @@ internal static class AppChecks
         world.Loop.Settle();
         var setup = world.App.Page as SetupState ?? throw new CheckFailed("no page about it");
         That(setup.CommandText!.StartsWith("net localgroup \"PassTunnel Users\" \"") && setup.CommandText.EndsWith("\" /add"), setup.CommandText);
+        That(setup.Steps.Count == 1, "there is more to do than to be added");
         setup.CopyCommand.Execute(null);
         That(world.Clipboard.Text == setup.CommandText && !world.Clipboard.IsSecret, "the command is not copied");
 
@@ -250,21 +250,6 @@ internal static class AppChecks
         world.Pass(4);
         That(world.App.Page == work, "the page stays although it works now");
         Same(ServiceState.Ready, world.App.Settings.Service, "what the settings say");
-    }
-
-    private static void NewInGroup()
-    {
-        var world = new World();
-        var work = world.Add();
-        world.Service.Fail(ServiceState.NeedsSignIn);
-        world.Actions.CheckService();
-        world.Loop.Settle();
-        var setup = world.App.Page as SetupState ?? throw new CheckFailed("no page about it");
-        That(setup is { HasCommand: false, Title: var title, Steps: [{ Title: var step }] } && title == Texts.NeedsSignInLong && step == Texts.SetupSignOut, "the page says something else");
-        world.App.Selected = work;
-        world.Connect(work);
-        Same((FailureKind.NeedsSignIn, false), (Failed(work).Kind, Failed(work).SignInSent), "failure of a connect");
-        Same(Texts.NeedsSignInRow, work.RowStatus, "status");
     }
 
     private static void ServiceMissing()
@@ -387,7 +372,7 @@ internal static class AppChecks
         {
             "sign_in_unavailable", "credentials_missing", "credentials_not_supported", "credentials_not_allowed", "untrusted_path",
             "openvpn_not_supported", "adapter_missing", "adapter_in_use", "adapter_not_usable", "address_not_allowed", "mtu_not_allowed", "topology_not_supported", "route_conflict",
-            "route_not_allowed", "dns_not_allowed", "dns_not_supported", "dns_not_reachable", "dns_conflict", "unidentified_client", "cleanup_failed", "busy", "internal_error"
+            "route_not_allowed", "dns_not_allowed", "dns_not_supported", "dns_not_reachable", "dns_conflict", "unidentified_client", "restricted_client", "membership_unknown", "cleanup_failed", "busy", "internal_error"
         }) That(Failures.Explain(new(code), false, false).Reason != string.Format(Texts.ReasonUnknown, code) + ".", $"no words for {code}");
     }
 }

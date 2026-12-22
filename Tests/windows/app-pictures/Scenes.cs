@@ -166,7 +166,6 @@ internal static class Scenes
             (app.Settings.NewVersion, app.Settings.Update, app.Settings.LastUpdateCheck) = (new(1, 9, 0), UpdateState.Available, Now);
             app.OpenSettings.Execute(null);
         }), Narrow),
-        new("13-setup-sign-in-again", () => Setup(ServiceState.NeedsSignIn)),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
         new("14-tray", () => Flyout(app => Connect(app.Profiles[0])), 408, 420, 2, false, "The flyout in the notification area"),

@@ -498,10 +498,17 @@ try {
     # Bob has something in the folder of the app that nobody may touch.
     $null = Wait-Output (Start-As $bob "$system32\cmd.exe" @('/d', '/c', 'mkdir %LOCALAPPDATA%\PassTunnel & echo bob> %LOCALAPPDATA%\PassTunnel\mine.txt'))
     if (!@(Get-UserFiles $bob).Count) { throw "Bob's file was not written." }
-    # Signs in before there is a group. This process waits, and then starts the app with the rights of that moment.
+    # Signs in before there is a group. This process waits, and then starts the app with the rights of that moment: what it starts gets its token.
     $gate = Join-Path $shareDir 'installed'
-    $early = Start-As $alice (Get-Process -Id $PID).Path @('-NoProfile', '-NonInteractive', '-Command',
-        "while (!(Test-Path '$gate')) { Start-Sleep 1 }; 'example' | & '$appChecks' whole '$installDir\PassTunnelAppCore.dll' '$appProfile' NeedsSignIn")
+    [IO.File]::WriteAllText((Join-Path $shareDir 'early.ps1'), @"
+while (!(Test-Path '$gate')) { Start-Sleep 1 }
+`$group = [Security.Principal.NTAccount]::new('$env:COMPUTERNAME', '$groupName').Translate([Security.Principal.SecurityIdentifier])
+"the group is in the token: `$([Security.Principal.WindowsIdentity]::GetCurrent().Groups -contains `$group)"
+`$password | & '$appChecks' whole '$installDir\PassTunnelAppCore.dll' '$appProfile' connected
+"@)
+    # The password comes on standard input: a command line is visible to others.
+    $early = Start-As $alice (Get-Process -Id $PID).Path @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+        "`$password = @(`$input)[0]; . '$shareDir\early.ps1'") (Invoke-Linux cat "$linuxRoot/password")
 
     Write-Evidence "Server ready on $serverAddress"
     $clean = @(Get-MachineState)
@@ -541,7 +548,7 @@ try {
     }
     Step 'a silent installation for a standard user' {
         Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
-        if (!(Select-String -LiteralPath $setupLog -SimpleMatch 'has to sign out of Windows and in again' -Quiet)) { throw 'The log does not say that alice has to sign in again.' }
+        if (Select-String -LiteralPath $setupLog -SimpleMatch 'sign out' -Quiet) { throw 'The log asks for a sign-out.' }
         Assert-Installed $OldVersion
         Register-Adapter
         $members = @(Get-LocalGroupMember -Name $groupName).Name -join ', '
@@ -549,20 +556,24 @@ try {
         $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $installDir 'openvpn\openvpn.exe')
         if ($signature.Status -ne 'Valid') { throw "openvpn.exe: $($signature.Status)" }
     }
-    Step 'the app tells a user who is new in the group to sign out once' {
+    Step 'a user who was signed in before the installation connects with the app at once' {
         $null = New-Item -ItemType File -Path $gate
-        $line = (Wait-Output $early 180) -split '\r?\n' | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
+        # Two connects, each with a code of its own.
+        $lines = (Wait-Output $early 420) -split '\r?\n'
+        $line = $lines | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
         if (!$line) { throw 'The app said nothing.' }
-        Assert-Reply (ConvertFrom-Json $line) 'NeedsSignIn'
+        if ($lines -cnotcontains 'the group is in the token: False') { throw 'This was not the token from before the installation, so it shows nothing.' }
+        'the group is not in the token'
+        Assert-Reply (ConvertFrom-Json $line) 'connected'
     }
     # The profile that app has just stored is what updates and the uninstaller must leave alone.
     $aliceFiles = @(Get-UserFiles $alice)
     $bobFiles = @(Get-UserFiles $bob)
-    Step 'after the next sign-in the user connects through the installed service' {
+    Step 'after the next sign-in the user connects, too, and nobody else' {
         if (!$aliceFiles.Count) { throw 'Alice has no profile, so the later steps show nothing about it.' }
         Connect-User $alice
         Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
-        "bob: $(Assert-Reply (Invoke-Client $bob @('status')) 'win32' '5')"
+        "bob: $(Assert-Reply (Invoke-Client $bob @('status')) 'not_a_member')"
     }
     Step 'the installed app starts, with a picture of its window' {
         & $appStart (Join-Path $installDir 'PassTunnel.exe') (Join-Path $pictures 'app') | ForEach-Object { Write-Evidence "  $_" }

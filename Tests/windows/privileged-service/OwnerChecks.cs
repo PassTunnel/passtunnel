@@ -10,7 +10,8 @@ namespace PassTunnel.Service.Tests;
 internal static class OwnerChecks
 {
     private const uint AlicePlace = 2, BobPlace = 3;
-    private static readonly Caller Alice = new("S-1-5-21-1", AlicePlace), Bob = new("S-1-5-21-2", BobPlace);
+    private const string Staff = "S-1-5-21-9-513";
+    private static readonly Caller Alice = new("S-1-5-21-1", AlicePlace, []), Bob = new("S-1-5-21-2", BobPlace, []);
 
     private sealed class FakeSession(string owner) : ISession
     {
@@ -44,6 +45,7 @@ internal static class OwnerChecks
     private sealed class World
     {
         public Dictionary<uint, string?> SignedIn { get; } = new() { [0] = "", [AlicePlace] = @"PC\alice", [BobPlace] = @"PC\bob" };
+        public HashSet<string>? Members { get; set; } = [Alice.User, Bob.User];
         public FakeSession? Session { get; private set; }
         public SessionManager Manager { get; }
         public Action? WhileChecking { get; set; }
@@ -54,7 +56,7 @@ internal static class OwnerChecks
             {
                 WhileChecking?.Invoke();
                 return Session = new FakeSession(owner);
-            }, place => SignedIn.GetValueOrDefault(place, ""));
+            }, place => SignedIn.GetValueOrDefault(place, ""), () => Members);
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
@@ -70,7 +72,7 @@ internal static class OwnerChecks
         Check("only the owner sees the tunnel", world.Ask(Alice, "status").Code == "connected" && world.Ask(Bob, "status").Code == "in_use");
         Check("nobody else ends it", world.Ask(Bob, "disconnect").Code == "not_owner" && world.Session!.Stopped == null);
         Check("or connects next to it", world.Connect(Bob).Result.Code == "in_use" && world.Connect(Alice).Result.Code == "already_connected");
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         world.Manager.SignedOut(BobPlace);
         Check("it goes on while its user is signed in, also when another signs out", world.Session!.Stopped == null);
         world.Manager.SignedOut(AlicePlace);
@@ -85,27 +87,29 @@ internal static class OwnerChecks
         // Nobody told the service.
         world = new World(core);
         world.SignedIn[AlicePlace] = "";
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         Check("a sign-out that was missed is noticed", world.Session!.Stopped == Reasons.SignedOut);
         world = new World(core);
         world.SignedIn[AlicePlace] = @"PC\bob";
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         Check("also when somebody else has the session by now", world.Session!.Stopped == Reasons.SignedOut);
         world = new World(core, before: world => world.WhileChecking = () => { world.Manager.SignedOut(AlicePlace); world.SignedIn[AlicePlace] = ""; });
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         Check("also one while the profile was being checked", world.Session!.Stopped == Reasons.SignedOut);
         world = new World(core);
         world.SignedIn[AlicePlace] = null;
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         Check("a tunnel goes on when Windows does not say who is signed in", world.Session!.Stopped == null);
         world = new World(core, before: world => world.SignedIn[AlicePlace] = null);
         world.SignedIn[AlicePlace] = @"PC\alice";
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         Check("also when it only did not say so at the start", world.Session!.Stopped == null);
         world = new World(core, by: Alice with { WindowsSession = 0 });
-        world.Manager.CheckSignedIn();
+        world.Manager.CheckOwner();
         Check("so does one of a scheduled task, where nobody signs in", world.Session!.Stopped == null);
-        new SessionManager(core, (_, _, _) => throw new InvalidOperationException(), _ => "").CheckSignedIn();
+        new SessionManager(core, (_, _, _) => throw new InvalidOperationException(), _ => "", () => null).CheckOwner();
+
+        Admission(core);
 
         var notification = Marshal.AllocHGlobal(8);
         try
@@ -117,5 +121,49 @@ internal static class OwnerChecks
                 WindowsSession.SignedOutOf((uint)type, notification) == (type == 6 ? AlicePlace : null)));
         }
         finally { Marshal.FreeHGlobal(notification); }
+    }
+
+    /// Who may ask for something, and what becomes of the tunnel of somebody who no longer may.
+    private static void Admission(PassTunnelCore core)
+    {
+        var world = new World(core);
+        string Answer(Caller caller) => Code(() => world.Manager.Admit(caller));
+
+        Check("a member is admitted with a token from before", Answer(Alice) == "ok");
+        world.Members = [Bob.User];
+        Check("a user who was removed is refused at the next request", Answer(Alice) == "not_a_member");
+        Check("also when the token still has the group", Answer(Alice with { Groups = ["S-1-5-21-3-1001", "S-1-5-4", "S-1-1-0"] }) == "not_a_member");
+        world.Members = [];
+        Check("nobody is in an empty group", Answer(Bob) == "not_a_member");
+        Check("but SYSTEM still may", Answer(new("S-1-5-18", 0, [])) == "ok");
+        world.Members = [Staff];
+        Check("a member of a group that is in the group is admitted", Answer(Alice with { Groups = ["S-1-1-0", Staff] }) == "ok" && Answer(Bob) == "not_a_member");
+        world.Members = [Alice.User[..^1], Alice.User + "1"];
+        Check("a number that is only similar is somebody else's", Answer(Alice) == "not_a_member");
+        world.Members = null;
+        Check("nobody is admitted when Windows does not say who is a member", Answer(Alice) == "membership_unknown");
+        world.Members = [Alice.User];
+        Check("a program with fewer rights than its user is refused", Answer(Alice with { IsRestricted = true }) == "restricted_client");
+
+        world = new World(core);
+        world.Members!.Remove(Alice.User);
+        world.Manager.CheckOwner();
+        Check("the tunnel of a user who was removed ends", world.Session!.Stopped == Reasons.NotAMember);
+        world = new World(core, isUp: false);
+        world.Members!.Clear();
+        world.Manager.CheckOwner();
+        Check("a connect ends, too, and says why", world.Session!.Connected.Result.Reason == Reasons.NotAMember);
+        world = new World(core);
+        world.Members!.Remove(Bob.User);
+        world.Manager.CheckOwner();
+        world.Members = null;
+        world.Manager.CheckOwner();
+        Check("it goes on when another is removed, or Windows does not say who is a member", world.Session!.Stopped == null);
+        world = new World(core, by: Alice with { Groups = [Staff] }, before: world => world.Members = [Staff]);
+        world.Manager.CheckOwner();
+        Check("it goes on while the user's group is a member", world.Session!.Stopped == null);
+        world.Members = [Bob.User];
+        world.Manager.CheckOwner();
+        Check("and ends when that group is removed", world.Session!.Stopped == Reasons.NotAMember);
     }
 }

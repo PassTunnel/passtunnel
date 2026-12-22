@@ -33,10 +33,8 @@ public enum FailureKind
     SignInExpired,
     /// Nobody answers on the service's pipe.
     ServiceNotRunning,
-    /// Windows does not let this user talk to the service.
+    /// This user is not in the group whose members may use the service.
     NoAccess,
-    /// The same, but it will after the next sign-in.
-    NeedsSignIn,
     /// `disconnected`: it was connected, and nobody asked for the end.
     Dropped,
     /// Windows cannot decrypt what was saved.

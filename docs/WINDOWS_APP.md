@@ -16,7 +16,7 @@ It is C#/.NET with Avalonia, and has two parts beside it:
   decides what a profile may contain, makes the codes and puts password and code together. The app has no rules of its own for any of this.
 - The service, which connects ([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)). The app has no administrator rights, and
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
-  Windows notices a new member only at the next sign-in, so for one the page says to sign out once. Everything but connecting works all the same.
+  Somebody who is added can connect at once. Everything but connecting works without the service, too.
 
 The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on
 ([Updates](WINDOWS_INSTALLER.md#updates)). It installs nothing. Everything else goes through the service's pipe, which is on this PC.
@@ -26,7 +26,7 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 - One app for each user. A second start shows the window of the first and ends.
 - Closing the window keeps the app in the notification area. Quit there ends it, after a question if a connection is up, which then ends too.
 - If the app ends in another way, the connection stays. The next start finds it.
-- A connection ends when its user signs out of Windows. Locking the screen or switching to another user does not end it.
+- A connection ends when its user signs out of Windows, or is removed from the group. Locking the screen or switching to another user does not end it.
 - "Start with Windows" is an entry of this user in the registry (`Run`), without a window at the start.
 
 ## What it stores

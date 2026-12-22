@@ -3,8 +3,7 @@ namespace PassTunnel.App.State;
 public enum AppTheme { System, Light, Dark }
 
 /// Whether this user can connect with the Windows service.
-/// `NeedsSignIn`: the user is in the group, but Windows looks at that only when somebody signs in.
-public enum ServiceState { Ready, NotRunning, NotInstalled, NoAccess, NeedsSignIn }
+public enum ServiceState { Ready, NotRunning, NotInstalled, NoAccess }
 
 /// What the last question whether there is a newer version came to.
 public enum UpdateState { Unknown, Checking, UpToDate, Available, Failed }
@@ -37,7 +36,6 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
         ServiceState.Ready => Texts.ServiceRunning,
         ServiceState.NotRunning => Texts.ServiceStopped,
         ServiceState.NotInstalled => Texts.ServiceMissing,
-        ServiceState.NeedsSignIn => Texts.ServiceNeedsSignIn,
         _ => Texts.ServiceNoAccess
     };
     public Command OpenSetup => new(() => app.ShowSetup(service));

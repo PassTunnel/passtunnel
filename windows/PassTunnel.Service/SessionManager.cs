@@ -21,13 +21,14 @@ internal interface ISession
 }
 
 /// One tunnel for the whole machine. It belongs to the user who started it, and ends when that user signs out of Windows: otherwise the
-/// next user of the computer could neither end it nor connect. `userOf` is `WindowsSession.UserOf`.
+/// next user of the computer could neither end it nor connect. It also ends when that user may no longer use the service.
+/// `userOf` is `WindowsSession.UserOf`, and `members` is `Membership.Read`.
 internal sealed class SessionManager(
-    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, ISession> make, Func<uint, string?> userOf)
+    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, ISession> make, Func<uint, string?> userOf, Func<IReadOnlySet<string>?> members)
 {
-    /// <param name="Place">The Windows session it was started in.</param>
+    /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
-    private sealed record Current(ISession Session, uint Place, string? SignedIn);
+    private sealed record Current(ISession Session, Caller Owner, string? SignedIn);
 
     private readonly object gate = new();
 
@@ -37,6 +38,15 @@ internal sealed class SessionManager(
     private bool stopping;
     private string? lastOwner;
     private Reply lastEnd = new("disconnected");
+
+    /// Before every request, whatever it asks for.
+    /// <exception cref="RefusedException">This client may ask for nothing, or Windows does not say whether it may.</exception>
+    public void Admit(Caller caller)
+    {
+        if (caller.IsRestricted) throw new RefusedException("restricted_client");
+        if (members() is not { } now) throw new RefusedException("membership_unknown");
+        if (!Membership.Has(now, caller)) throw new RefusedException("not_a_member");
+    }
 
     public async Task<Reply> Handle(Caller caller, Request request)
     {
@@ -82,16 +92,19 @@ internal sealed class SessionManager(
     public void SignedOut(uint place)
     {
         lock (gate)
-            if (current?.Place == place) current.Session.RequestStop(Reasons.SignedOut);
+            if (current?.Owner.WindowsSession == place) current.Session.RequestStop(Reasons.SignedOut);
     }
 
-    /// For a sign-out that nobody told the service of, for example because it came before the session was there. Called every few seconds.
-    /// If Windows does not say who is signed in, the session goes on.
-    public void CheckSignedIn()
+    /// For what nobody tells the service: a sign-out that came before the session was there, for example, and an owner who was removed from the
+    /// group. Called every few seconds. If Windows does not say, the session goes on.
+    public void CheckOwner()
     {
         Current? seen;
         lock (gate) seen = current;
-        if (seen?.SignedIn != null && userOf(seen.Place) is { } now && now != seen.SignedIn) seen.Session.RequestStop(Reasons.SignedOut);
+        if (seen == null) return;
+        if (seen.SignedIn != null && userOf(seen.Owner.WindowsSession) is { } user && user != seen.SignedIn) seen.Session.RequestStop(Reasons.SignedOut);
+        // The owner cannot end it any more either.
+        else if (members() is { } now && !Membership.Has(now, seen.Owner)) seen.Session.RequestStop(Reasons.NotAMember);
     }
 
     private async Task<Reply> Connect(Caller caller, Request request)
@@ -125,7 +138,7 @@ internal sealed class SessionManager(
                         lastEnd = end;
                     }
                 });
-                current = new Current(started, caller.WindowsSession, signedIn);
+                current = new Current(started, caller, signedIn);
                 session = started;
             }
         }

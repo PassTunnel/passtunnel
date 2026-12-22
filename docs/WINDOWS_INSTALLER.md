@@ -5,7 +5,7 @@ One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (i
 ([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)), the .NET and Visual C++ runtimes, OpenVPN 2.7.10 and its driver.
 
 **Status:** works on GitHub's `windows-2025` runner. In run 50970048016 on 2026-12-22 every step of the [proof](#checks) passed: a silent installation,
-the hint to sign out, a connection, updates, one that fails, an older version refused, a repair, installing and uninstalling through the windows, an
+a connection after a new sign-in, updates, one that fails, an older version refused, a repair, installing and uninstalling through the windows, an
 installation by an administrator for the person who is there, that person's profiles, a name after `/USER=` on the first page, both ways to uninstall,
 and OpenVPN installed before and after PassTunnel. After each uninstallation the computer was as before. **Not tried on Windows 10 and 11**
 ([What stays open](#what-stays-open)), and not part of a release yet. Everything about an older ovpn-dco of another program (issue #402) is newer than that run,
@@ -171,19 +171,13 @@ still knows, the last page and the log say that nobody can connect yet.
 
 The last page starts the app with the rights of the person whose desktop it is, never with the installer's. If that cannot be done, it says that PassTunnel is in the Start menu.
 
-**Windows gives a member the new rights only at the next sign-in.** Groups are put into the access token when a person signs in, and nothing
-adds one later (<https://learn.microsoft.com/en-us/windows/win32/secauthz/access-tokens>). Letting everybody at the pipe until then would
-be a way around the rule that protects it. So after the first installation the person has to sign out of Windows once:
-
-- the installer's last page says so,
-- the app starts, takes profiles and shows codes. It sees that this user is a member and says "Sign out of Windows once", not "ask an administrator".
-
-An update does not need it.
+**The person can connect at once**, without signing out of Windows. Windows itself notices a new member only at the next sign-in, so the service looks who is in the
+group ([Who may ask](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask)). The same goes for somebody who is added by hand later. This is **not proven on Windows yet** (issue #403).
 
 ### For administrators
 
-`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice]` installs without a window. The exit code is 0 when it worked, whether or not somebody
-has to sign in again. The log, `%SystemRoot%\Logs\PassTunnel\setup.log`, says it.
+`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice]` installs without a window. The exit code is 0 when it worked. The log is
+`%SystemRoot%\Logs\PassTunnel\setup.log`.
 
 | Exit code | |
 |---|---|
@@ -267,7 +261,7 @@ dotnet run --project Tests/windows/setup
 The workflow "Windows installer" builds three installers: an older version, this one, and one whose service cannot start. Then, on a fresh runner:
 
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
-2. install silently for a standard user. The app of that user, signed in since before, says to sign out once. After the next sign-in the user connects
+2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
    through the installed service to the server in WSL. Start the installed app
 3. update while connected: the connection ends, the network is as before, the profiles stay
 4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service

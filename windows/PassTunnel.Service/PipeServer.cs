@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using PassTunnel.ServiceClient;
@@ -8,14 +9,18 @@ namespace PassTunnel.Service;
 
 internal static class Pipe
 {
-    /// Members of this local group may use the service. Only an administrator can change it.
-    public const string Group = "PassTunnel Users";
-
     public const uint RejectRemoteClients = 0x8;
 
     /// Owner SYSTEM, which a standard user cannot give to a pipe of their own: the client checks it.
-    public static string SecurityFor(SecurityIdentifier group) =>
-        $"O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;SY)(A;;0x{PipeClient.Access:X};;;{group.Value})";
+    private static readonly string Common = "O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;SY)";
+
+    /// For who was in the group at the sign-in. Nobody else can even open this one, so nobody else can keep the members from it.
+    public static string SecurityForMembers(string group) => $"{Common}(A;;0x{PipeClient.Access:X};;;{group})";
+
+    /// For who was added since, whom Windows cannot tell from others by the token: everybody who is signed in at a screen or by Remote Desktop, but
+    /// no service. The label keeps programs of low integrity out, as Windows does by itself, and from reading too. Opening it gives no
+    /// right: who may ask for something is decided for each request (`SessionManager.Admit`).
+    public static string SecurityForNewMembers { get; } = $"{Common}(A;;0x{PipeClient.Access:X};;;IU)S:(ML;;NWNR;;;ME)";
 
     public static NamedPipeServerStream CreateInstance(string name, string sddl, uint mode, bool first)
     {
@@ -47,7 +52,8 @@ internal static class Pipe
     });
 
     /// The user at the other end of the pipe. Only valid once a message was read from it.
-    public static Caller Client(NamedPipeServerStream pipe)
+    /// <param name="group">The one whose members may use the service.</param>
+    public static Caller Client(NamedPipeServerStream pipe, string group)
     {
         _ = Prelinked.Value;
         var thread = Native.GetCurrentThread();
@@ -68,11 +74,48 @@ internal static class Pipe
             if (!opened) throw new RefusedException("unidentified_client");
             using var identity = new WindowsIdentity(token.DangerousGetHandle());
             if (identity.IsAnonymous || identity.User == null) throw new RefusedException("unidentified_client");
-            const int tokenSessionId = 12;
-            var session = new byte[sizeof(uint)];
-            Win32.Check(Native.GetTokenInformation(token, tokenSessionId, session, session.Length, out _));
-            return new Caller(identity.User.Value, BitConverter.ToUInt32(session));
+            const int tokenGroups = 2, tokenSessionId = 12;
+            var groups = Sids(Information(token, tokenGroups));
+            return new Caller(
+                identity.User.Value, BitConverter.ToUInt32(Information(token, tokenSessionId)),
+                [.. groups.Where(found => (found.Attributes & (Enabled | DenyOnly)) == Enabled).Select(found => found.Sid)],
+                IsRestricted(token) || groups.Any(found => found.Sid == group && (found.Attributes & DenyOnly) != 0));
         }
+    }
+
+    private const uint Enabled = 0x4, DenyOnly = 0x10;
+
+    /// Whether the program has fewer rights than its user, as one in a sandbox. Windows looks at that when such a program opens a pipe that names
+    /// the group. The look at the members of the group is about the user alone, so this has to be asked as well. Not meant is
+    /// the usual program of an administrator, which Windows starts without the rights of one.
+    private static bool IsRestricted(SafeAccessTokenHandle token)
+    {
+        const int tokenUser = 1, tokenRestrictedSids = 11, tokenIntegrityLevel = 25, tokenIsAppContainer = 29, medium = 0x2000;
+        var level = SidAt(Information(token, tokenIntegrityLevel), 0).Sid;
+        return (SidAt(Information(token, tokenUser), 0).Attributes & DenyOnly) != 0
+            || BitConverter.ToUInt32(Information(token, tokenRestrictedSids)) != 0
+            || BitConverter.ToUInt32(Information(token, tokenIsAppContainer)) != 0
+            || uint.Parse(level[(level.LastIndexOf('-') + 1)..]) < medium;
+    }
+
+    /// Pinned, because what Windows writes has pointers into itself.
+    private static byte[] Information(SafeAccessTokenHandle token, int kind)
+    {
+        _ = Native.GetTokenInformation(token, kind, [], 0, out var size);
+        var value = GC.AllocateArray<byte>(Math.Max(size, sizeof(uint)), pinned: true);
+        Win32.Check(Native.GetTokenInformation(token, kind, value, value.Length, out _));
+        return value;
+    }
+
+    /// TOKEN_GROUPS on 64-bit Windows
+    private static List<(string Sid, uint Attributes)> Sids(byte[] groups) =>
+        [.. Enumerable.Range(0, BitConverter.ToInt32(groups)).Select(i => SidAt(groups, 8 + 16 * i))];
+
+    /// SID_AND_ATTRIBUTES
+    private static (string Sid, uint Attributes) SidAt(byte[] value, int offset)
+    {
+        var sid = new SecurityIdentifier((nint)BitConverter.ToInt64(value, offset)).Value;
+        return (sid, BitConverter.ToUInt32(value, offset + 8));
     }
 
     /// The user of the process that opened the pipe, known before it says anything. Good enough to count connections
@@ -112,15 +155,15 @@ internal sealed class Quota(int perUser, int total)
     }
 }
 
-/// Accepts clients until the service stops. Clients are handled side by side, each with its own deadline.
-internal sealed class PipeServer(SessionManager sessions, string sddl) : IDisposable
+/// Accepts clients on one pipe until the service stops. Clients are handled side by side, each with its own deadline.
+/// <param name="group">The one whose members may use the service.</param>
+/// <param name="clients">Fewer in all than Windows allows instances of a pipe, or a crowd could end the service.</param>
+internal sealed class PipeServer(SessionManager sessions, string name, string sddl, string group, Quota clients) : IDisposable
 {
     private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly Quota clients = new(perUser: 8, total: 64);
-
     /// Created with the server, so that a name somebody else already has stops the service from starting.
-    private NamedPipeServerStream listener = Pipe.CreateInstance(PipeClient.PipeName, sddl, Pipe.RejectRemoteClients, first: true);
+    private NamedPipeServerStream listener = Pipe.CreateInstance(name, sddl, Pipe.RejectRemoteClients, first: true);
 
     public async Task Run(CancellationToken stop)
     {
@@ -132,32 +175,37 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
             catch (IOException) { hasLeft = true; }
             var client = listener;
             // The next instance exists before this one can close: the name is never free.
-            listener = Pipe.CreateInstance(PipeClient.PipeName, sddl, Pipe.RejectRemoteClients, first: false);
-            if (hasLeft) await client.DisposeAsync();
-            else _ = Task.Run(() => Handle(client, stop), CancellationToken.None);
+            listener = Pipe.CreateInstance(name, sddl, Pipe.RejectRemoteClients, first: false);
+            // Counted here and not side by side, so that there are never more instances than the quota has.
+            if (hasLeft || Count(client) is not { } user) await client.DisposeAsync();
+            else _ = Task.Run(() => Handle(client, user, stop), CancellationToken.None);
         }
     }
 
     public void Dispose() => listener.Dispose();
 
-    private async Task Handle(NamedPipeServerStream pipe, CancellationToken stop)
+    /// The user this client counts for, or null if it has to go.
+    private string? Count(NamedPipeServerStream pipe)
+    {
+        try { return Pipe.ProcessUser(pipe) is { } user && clients.TryTake(user) ? user : null; }
+        catch (Exception e)
+        {
+            Log.Write($"client: {e}");
+            return null;
+        }
+    }
+
+    private async Task Handle(NamedPipeServerStream pipe, string user, CancellationToken stop)
     {
         await using var _ = pipe;
-        string? user = null;
         try
         {
-            user = Pipe.ProcessUser(pipe);
-            if (user == null || !clients.TryTake(user))
-            {
-                user = null;
-                return;
-            }
             Reply reply;
             Request? request = null;
             try
             {
-                using (var deadline = Deadline(stop)) request = await Frame.Read<Request>(pipe, deadline.Token);
-                reply = await sessions.Handle(Pipe.Client(pipe), request);
+                (var caller, request) = await Receive(pipe, stop);
+                reply = await sessions.Handle(caller, request);
             }
             catch (RefusedException e) { reply = e.Reply; }
             finally { request?.Wipe(); }
@@ -176,10 +224,22 @@ internal sealed class PipeServer(SessionManager sessions, string sddl) : IDispos
         {
             Log.Write($"client: {e}");
         }
-        finally
+        finally { clients.Return(user); }
+    }
+
+    /// Reads the whole message in any case, because a client that is still writing would not get the refusal. But nothing looks into it before it
+    /// is known that the client may ask for something.
+    private async Task<(Caller, Request)> Receive(NamedPipeServerStream pipe, CancellationToken stop)
+    {
+        using var deadline = Deadline(stop);
+        var message = await Frame.ReadMessage(pipe, deadline.Token);
+        try
         {
-            if (user != null) clients.Return(user);
+            var caller = Pipe.Client(pipe, group);
+            sessions.Admit(caller);
+            return (caller, Frame.Parse<Request>(message));
         }
+        finally { CryptographicOperations.ZeroMemory(message); }
     }
 
     private static CancellationTokenSource Deadline(CancellationToken stop)

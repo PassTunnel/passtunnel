@@ -20,7 +20,8 @@ internal static class ServiceHost
     private static readonly Native.ServiceMain Main = ServiceMain;
     private static readonly Native.ServiceHandler Handler = Control;
     private static readonly CancellationTokenSource Stop = new();
-    private static readonly TimeSpan SignedInCheck = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan OwnerCheck = TimeSpan.FromSeconds(5);
+    private static readonly object OwnerCheckRuns = new();
     private static IntPtr handle;
     private static volatile SessionManager? sessions;
 
@@ -63,7 +64,7 @@ internal static class ServiceHost
         SecurityIdentifier group;
         try
         {
-            group = (SecurityIdentifier)new NTAccount(Environment.MachineName, Pipe.Group).Translate(typeof(SecurityIdentifier));
+            group = (SecurityIdentifier)new NTAccount(Environment.MachineName, Membership.Group).Translate(typeof(SecurityIdentifier));
         }
         catch (IdentityNotMappedException) { return ExitCode.NoGroup; }
 
@@ -82,29 +83,39 @@ internal static class ServiceHost
         catch (Exception e) { Log.Write(e.Message); }
 
         var manager = sessions = new SessionManager(
-            core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf);
-        PipeServer server;
-        try { server = new PipeServer(manager, Pipe.SecurityFor(group)); }
+            core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read);
+        PipeServer forMembers, forNewMembers;
+        try
+        {
+            forMembers = new(manager, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
+            // A share of its own: whoever is no member can open this one, and must take nothing from those who are.
+            forNewMembers = new(manager, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
+        }
         catch (Win32Exception e)
         {
             Log.Write($"pipe: error {e.NativeErrorCode}");
             return ExitCode.PipeNameTaken;
         }
-        using (server)
-        using (new Timer(_ => CheckSignedIn(manager), null, SignedInCheck, SignedInCheck))
+        using (forMembers)
+        using (forNewMembers)
+        using (new Timer(_ => CheckOwner(manager), null, OwnerCheck, OwnerCheck))
         {
             SetStatus(Running);
-            try { server.Run(Stop.Token).GetAwaiter().GetResult(); }
+            // The first that ends, so that Windows starts the service again if one pipe fails.
+            try { Task.WhenAny(forMembers.Run(Stop.Token), forNewMembers.Run(Stop.Token)).Unwrap().GetAwaiter().GetResult(); }
             finally { manager.Shutdown(); }
         }
         return ExitCode.Ok;
     }
 
-    private static void CheckSignedIn(SessionManager manager)
+    private static void CheckOwner(SessionManager manager)
     {
+        // Windows can take longer to answer than until the next time.
+        if (!Monitor.TryEnter(OwnerCheckRuns)) return;
         // An exception on a timer's thread would end the service.
-        try { manager.CheckSignedIn(); }
-        catch (Exception e) { Log.Write($"signed-in user: {e.Message}"); }
+        try { manager.CheckOwner(); }
+        catch (Exception e) { Log.Write($"owner of the session: {e.Message}"); }
+        finally { Monitor.Exit(OwnerCheckRuns); }
     }
 
     /// Its folder is the service's own, which was checked. Windows looks for the Visual C++ runtime there and in System32 only.

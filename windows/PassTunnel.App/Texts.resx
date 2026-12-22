@@ -150,13 +150,9 @@
   <data name="WhatToDo" xml:space="preserve"><value>What to do</value></data>
   <data name="NoAccessRow" xml:space="preserve"><value>Not allowed on this PC</value></data>
   <data name="NoAccessLong" xml:space="preserve"><value>You can’t use the PassTunnel service yet</value></data>
-  <data name="NoAccessMessage" xml:space="preserve"><value>Windows lets only members of the group “PassTunnel Users” connect, and this user is not one of them.</value></data>
-  <data name="NeedsSignInRow" xml:space="preserve"><value>Sign out of Windows once</value></data>
-  <data name="NeedsSignInLong" xml:space="preserve"><value>Sign out of Windows once</value></data>
-  <data name="NeedsSignInMessage" xml:space="preserve"><value>This user may connect, but Windows notices that only at the next sign-in.</value></data>
-  <data name="NeedsSignInWhy" xml:space="preserve"><value>Locking the screen is not enough. This is needed only once.</value></data>
+  <data name="NoAccessMessage" xml:space="preserve"><value>Only members of the group “PassTunnel Users” may connect, and this user is not one of them.</value></data>
   <data name="NoAccessAsk" xml:space="preserve"><value>Ask an administrator of this PC</value></data>
-  <data name="NoAccessAskWhy" xml:space="preserve"><value>They add you to the group once. Then sign out of Windows and in again.</value></data>
+  <data name="NoAccessAskWhy" xml:space="preserve"><value>They add you to the group once. After that you can connect at once.</value></data>
   <data name="DroppedRow" xml:space="preserve"><value>Connection dropped</value></data>
   <data name="DroppedLong" xml:space="preserve"><value>The connection dropped</value></data>
   <data name="DroppedMessage" xml:space="preserve"><value>The connection ended without a reason from the service. PassTunnel does not reconnect by itself.</value></data>
@@ -207,6 +203,8 @@
   <data name="Reason_cleanup_failed" xml:space="preserve"><value>Something of the last connection could not be removed. Restart this PC</value></data>
   <data name="Reason_busy" xml:space="preserve"><value>The service is still busy with another request. Try again in a moment</value></data>
   <data name="Reason_server_not_trusted" xml:space="preserve"><value>Another program has taken the place of the PassTunnel service. Nothing was sent. Tell your IT team</value></data>
+  <data name="Reason_membership_unknown" xml:space="preserve"><value>Windows does not say who is in the group “PassTunnel Users”. Try again in a moment</value></data>
+  <data name="Reason_restricted_client" xml:space="preserve"><value>PassTunnel was started with fewer rights than you have. Start it from the Start menu</value></data>
   <data name="Reason_connect_failed" xml:space="preserve"><value>OpenVPN could not connect</value></data>
   <data name="Reason_disconnected" xml:space="preserve"><value>The connection ended</value></data>
   <data name="Detail_server_lost" xml:space="preserve"><value>the server no longer answers</value><comment>These stand inside a sentence.</comment></data>
@@ -214,6 +212,7 @@
   <data name="Detail_openvpn_not_started" xml:space="preserve"><value>OpenVPN did not start</value></data>
   <data name="Detail_requested" xml:space="preserve"><value>another program ended it</value></data>
   <data name="Detail_signed_out" xml:space="preserve"><value>you signed out of Windows</value></data>
+  <data name="Detail_not_a_member" xml:space="preserve"><value>you are no longer in the group “PassTunnel Users”</value></data>
   <data name="Detail_address_changed" xml:space="preserve"><value>the server gave this PC another address</value></data>
   <data name="Detail_route_lost" xml:space="preserve"><value>something else on this PC changed the routes</value></data>
   <data name="Detail_dns_lost" xml:space="preserve"><value>something else on this PC changed the DNS settings</value></data>
@@ -342,7 +341,6 @@
   <data name="ServiceRunning" xml:space="preserve"><value>Running</value></data>
   <data name="ServiceStopped" xml:space="preserve"><value>Not running</value></data>
   <data name="ServiceMissing" xml:space="preserve"><value>Not installed</value></data>
-  <data name="ServiceNeedsSignIn" xml:space="preserve"><value>Sign out once</value></data>
   <data name="Updates" xml:space="preserve"><value>Updates</value></data>
   <data name="CheckForUpdates" xml:space="preserve"><value>Check for updates automatically</value></data>
   <data name="CheckForUpdatesWhy" xml:space="preserve"><value>PassTunnel looks for new versions on GitHub once a day. It never installs one by itself.</value></data>
@@ -369,8 +367,6 @@
   <data name="SetupInstallWhy" xml:space="preserve"><value>The installer sets up the service. It needs administrator rights.</value></data>
   <data name="SetupAddUser" xml:space="preserve"><value>An administrator adds you to the group</value></data>
   <data name="SetupAddUserWhy" xml:space="preserve"><value>With this command in a terminal that runs as administrator:</value></data>
-  <data name="SetupSignOut" xml:space="preserve"><value>Sign out of Windows and in again</value></data>
-  <data name="SetupSignOutWhy" xml:space="preserve"><value>Windows looks at the groups only when you sign in.</value></data>
   <data name="CopyCommand" xml:space="preserve"><value>Copy command</value></data>
   <data name="CheckAgain" xml:space="preserve"><value>Check again</value></data>
 

@@ -308,17 +308,11 @@ Section "PassTunnel"
   ${EndIf}
   !insertmacro RUN_SETUP ExecToLog 'install ${VERSION}$Options'
   ${If} $Code != 0
-  ${AndIf} $Code != 10
   ${AndIf} $Code != 11
     RMDir /r "$INSTDIR.new"
     !insertmacro FAIL
   ${EndIf}
-  ${If} $Code == 10
-  ${AndIf} $Who != ""
-    StrCpy $FinishText "One more step: $Who has to sign out of Windows and in again before the first connection. Windows notices only then that this user may use the PassTunnel service. Locking the screen is not enough."
-  ${ElseIf} $Code == 10
-    StrCpy $FinishText "One more step: sign out of Windows and in again before you connect for the first time. Windows notices only then that you may use the PassTunnel service. Locking the screen is not enough.$\r$\n$\r$\nYou can start PassTunnel and add your profile now."
-  ${ElseIf} $Code == 11
+  ${If} $Code == 11
     StrCpy $FinishText "$Message"
   ${Else}
     StrCpy $FinishText "PassTunnel is ready."

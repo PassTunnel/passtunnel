@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 
 namespace PassTunnel.Service;
 
-/// Whoever sent a request: the user, and the Windows session the program runs in.
-internal sealed record Caller(string User, uint WindowsSession);
+/// Whoever sent a request, as Windows says it: the user, and the Windows session the program runs in.
+/// <param name="Groups">Those the user has had since the sign-in.</param>
+/// <param name="IsRestricted">The program has fewer rights than its user.</param>
+internal sealed record Caller(string User, uint WindowsSession, IReadOnlyCollection<string> Groups, bool IsRestricted = false);
 
 /// The sign-ins of Windows. A session is there from sign-in to sign-out, also while its screen is locked or another user is in front.
 internal static class WindowsSession

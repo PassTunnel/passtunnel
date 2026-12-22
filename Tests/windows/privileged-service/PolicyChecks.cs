@@ -496,6 +496,20 @@ internal static class PolicyChecks
         Check("a huge message is refused by its header", Code(() =>
             Frame.Read<Request>(new MemoryStream([0xFF, 0xFF, 0xFF, 0x7F]), default).GetAwaiter().GetResult()) == "message_too_large");
 
+        // FILE_CREATE_PIPE_INSTANCE, DELETE, WRITE_DAC and WRITE_OWNER: with any of them a client could take the place of the service.
+        Check("a client gets no right to be the server", (PipeClient.Access & (0x4 | 0x10000 | 0x40000 | 0x80000)) == 0);
+        const string group = "S-1-5-21-3-1001";
+        static string[] Allowed(string sddl) => [.. sddl.Split('(', ')').Where(entry => entry.StartsWith("A;")).Select(entry => entry.Split(';')[^1])];
+        var (members, newMembers) = (Service.Pipe.SecurityForMembers(group), Service.Pipe.SecurityForNewMembers);
+        Check("only members can open their pipe", Allowed(members).SequenceEqual(["SY", group]));
+        Check("only who is signed in can open the other one", Allowed(newMembers).SequenceEqual(["SY", "IU"]));
+        Check("neither lets anybody in from the network or without a name, and both belong to SYSTEM",
+            new[] { members, newMembers }.All(sddl => sddl.StartsWith("O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;")));
+        Check("only administrators can make pipes with these names",
+            new[] { PipeClient.PipeName, PipeClient.NewMembersPipeName }.All(name => name.StartsWith(@"ProtectedPrefix\Administrators\")));
+        Check("nothing looks into a message when it is read",
+            Frame.ReadMessage(new MemoryStream([3, 0, 0, 0, 0xFF, 0, 0x7B]), default).GetAwaiter().GetResult() is [0xFF, 0, 0x7B] message && IsPinned(message));
+
         var quota = new Quota(perUser: 2, total: 3);
         Check("a user's share is limited", quota.TryTake("a") && quota.TryTake("a") && !quota.TryTake("a"));
         Check("all shares are limited", quota.TryTake("b") && !quota.TryTake("c"));

@@ -33,7 +33,9 @@ try
         // Can be over already.
         if (Page.Find() is { } now && !now.Has("is installed")) Save(now, "2-installing");
         page = WaitFor("Start PassTunnel", 100);
-        Save(page, page.Has("sign out of Windows") ? "3-finished-sign-out" : "3-finished");
+        Save(page, "3-finished");
+        // Whoever was added can connect at once.
+        if (page.Has("sign out")) throw new InvalidOperationException("the last page asks for a sign-out");
         Press(page);
     }
     else

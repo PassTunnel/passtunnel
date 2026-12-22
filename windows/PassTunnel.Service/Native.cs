@@ -77,6 +77,14 @@ internal static class Native
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, byte[] value, int size, out int needed);
 
+    /// With level 0, `members` is an array of pointers to security identifiers, so no names are needed.
+    [DllImport("netapi32", CharSet = CharSet.Unicode)]
+    public static extern int NetLocalGroupGetMembers(
+        string? server, string name, uint level, out nint members, int size, out int count, out int total, nint resume);
+
+    [DllImport("netapi32")]
+    public static extern int NetApiBufferFree(nint buffer);
+
     // Devices
 
     /// SP_DEVINFO_DATA
