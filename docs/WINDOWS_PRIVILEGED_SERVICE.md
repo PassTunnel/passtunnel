@@ -137,6 +137,12 @@ set of rules, and would refuse profiles that the app accepted on import. What re
   certificate store, and so is `block-local`, which cannot be left out without exposing what it is meant to protect.
 - **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try for each server, log
   level 3 without `mute` (below it DNS would be missing, from 4 on the log has the session token), and the sanitizer's `--tls-version-min`.
+  `--single-session` is for a connect that starts while the network is slow. Over UDP, OpenVPN asks again when no answer came for one or two seconds. A server from 2.6 on
+  keeps nothing until the client's second packet, and makes its session id from the client's address and the time, a new one every 30 seconds (`calculate_session_id_hmac`
+  in ssl_pkt.c). If both answers come late and have two ids, OpenVPN 2.7.10 takes the first, answers it, and then goes over to the second (`tls_pre_decrypt` in ssl.c), but the server stays
+  with the first. Every packet of it is then an `Unroutable control packet`, until the connect ends with `timeout`. With the option the second answer is dropped.
+  It has a price: if the network is away for all of `hand-window` (60 seconds) just when the encryption is renewed, OpenVPN no longer goes on with the old key and the session ends,
+  as it does after every outage longer than `ping-restart`.
 - **Pushed options.** OpenVPN uses only those in `OpenVpnArguments.AcceptedPushes`, where the Mac accepts all but `verb`: what is not
   handled must not have an effect. The profile's own `pull-filter` lines come first and can only narrow that. `route-nopull` drops
   the server's routes and DNS and keeps the profile's.
@@ -439,8 +445,8 @@ dotnet run --project Tests/windows/privileged-service -- sign-in-checks "$(comma
 ```
 
 `policy-checks` has the hostile inputs, who may ask, the rules for routes, DNS and the filter, and the journal cut off at every byte. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
-each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, and one that is gone once
-it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
+each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, one whose first answers come late with
+two session ids, and one that is gone once it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
 On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, nine

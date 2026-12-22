@@ -43,6 +43,10 @@ internal static class OpenVpnArguments
         // Forgets the sign-in once it is sent, and tries each server of the profile once. Between two servers OpenVPN waits
         // for the service (`OpenVpnControl.Hold`).
         Add("--auth-nocache", "--auth-retry", "none", "--connect-retry-max", "1");
+        // Without an answer for one or two seconds OpenVPN asks again. A server from 2.6 on answers each time with a session id that changes every 30
+        // seconds, so two late answers can have two. OpenVPN would go over to the second one, the server stays with the first, and neither
+        // understands the other until the time is up. With this, the first answer counts.
+        Add("--single-session");
         // The service reads the server's DNS settings from what OpenVPN prints at level 3, every line of it. From 4 on, the log has
         // the server's session token.
         Add("--verb", "3", "--mute", "0");

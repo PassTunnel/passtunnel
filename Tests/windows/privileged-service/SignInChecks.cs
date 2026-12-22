@@ -45,6 +45,9 @@ internal static class SignInChecks
             Expect("a profile that logs nothing", Connect(Password + Code, profileOptions: "verb 0"), "connected", attempts: 1);
             Expect("a server that takes its time, and nobody waits", Connect(Password + Code, behavior: "slow", stop: Stop.OnceSignedIn), "stopped", attempts: 1);
             Expect("a server that cannot check the code now", Connect(Password + Code, behavior: "busy"), "sign_in_unavailable", attempts: 1);
+            // The client asks again after two seconds at most, and a server with this `hand-window` has another session id by then.
+            Expect("a server whose first answers come late, with two session ids",
+                Connect(Password + Code, "hand-window 4", profileOptions: "server-poll-timeout 10", lateAnswers: TimeSpan.FromSeconds(3)), "connected", attempts: 1);
             // Several servers in one profile
             Expect("the first server is not there", Connect(Password + Code, servers: 2, behavior: "none"), "connected", attempts: 1);
             Expect("the first server takes the code and is gone", Connect(Password + Code, servers: 2, behavior: "dies"), "server_lost", attempts: 1);
@@ -107,7 +110,8 @@ internal static class SignInChecks
 
     private static Result Connect(
         string secret, string serverOptions = "", bool accept = true, bool oneTime = true, int seconds = 0, bool server = true,
-        string profileOptions = "", string behavior = "", int servers = 1, Stop stop = Stop.Never)
+        string profileOptions = "", string behavior = "", int servers = 1, Stop stop = Stop.Never,
+        TimeSpan lateAnswers = default)
     {
         // `behavior` is what the first server does with a sign-in (verify.sh). "none": it is not there.
         File.WriteAllText($"{folder}/behavior", behavior);
@@ -116,6 +120,7 @@ internal static class SignInChecks
         var port = FreePort();
         var secondPort = FreePort();
         using var second = servers == 2 ? StartServer(secondPort, serverOptions) : null;
+        using var relay = lateAnswers > default(TimeSpan) ? new LateRelay(port, lateAnswers) : null;
         using var serverProcess = server && behavior != "none" ? StartServer(port, $"{serverOptions}\nsetenv first 1") : null;
         try
         {
@@ -123,7 +128,7 @@ internal static class SignInChecks
                 client
                 dev null
                 proto udp4
-                remote 127.0.0.1 {port}
+                remote 127.0.0.1 {relay?.Port ?? port}
                 {(second == null ? "" : $"remote 127.0.0.1 {secondPort}")}
                 nobind
                 remote-cert-tls server
@@ -164,6 +169,46 @@ internal static class SignInChecks
                 process?.Kill();
                 process?.WaitForExit();
             }
+        }
+    }
+
+    /// Between the client and the server. Keeps the server's answers for a time from the client's first packet on, and then lets
+    /// them out in their order.
+    private sealed class LateRelay : IDisposable
+    {
+        private readonly UdpClient front = new(new IPEndPoint(IPAddress.Loopback, 0)), back = new();
+
+        public int Port => ((IPEndPoint)front.Client.LocalEndPoint!).Port;
+
+        public LateRelay(int server, TimeSpan delay)
+        {
+            back.Connect(IPAddress.Loopback, server);
+            var first = new TaskCompletionSource<IPEndPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = Pass(async () =>
+            {
+                var packet = await front.ReceiveAsync();
+                await back.SendAsync(packet.Buffer);
+                first.TrySetResult(packet.RemoteEndPoint);
+            });
+            _ = Pass(async () =>
+            {
+                var client = await first.Task;
+                if (delay > default(TimeSpan)) await Task.Delay(delay);
+                delay = default;
+                await front.SendAsync((await back.ReceiveAsync()).Buffer, client);
+            });
+        }
+
+        private static async Task Pass(Func<Task> one)
+        {
+            try { while (true) await one(); }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException) { /* The end. */ }
+        }
+
+        public void Dispose()
+        {
+            front.Dispose();
+            back.Dispose();
         }
     }
 
