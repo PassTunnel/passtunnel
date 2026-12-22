@@ -25,7 +25,7 @@ public static class Failures
         if (reply is { Code: "connect_failed", Reason: Reasons.Timeout })
             return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, PipeClient.ConnectSeconds));
         // OpenVPN ends without having sent anything when no server answers.
-        if (reply is { Code: "connect_failed", Reason: Reasons.ServerLost } || !sent && reply is { Code: "connect_failed", Reason: Reasons.OpenVpnExited })
+        if (IsNoAnswer(reply.Code, reply.Reason, sent))
             return new(FailureKind.Unreachable, sent, Words(reply.Detail));
         return new(FailureKind.Other, sent, Reason(reply) + ".");
     }
@@ -39,6 +39,27 @@ public static class Failures
         _ when sent => new(FailureKind.Other, sent, (noReply ?? Texts.ReasonNoReply) + "."),
         _ => new(FailureKind.ServiceNotRunning, sent)
     };
+
+    /// Whether no server answered.
+    internal static bool IsNoAnswer(string code, string? reason, bool sent) =>
+        code == "connect_failed" && (reason is Reasons.Timeout or Reasons.ServerLost || !sent && reason == Reasons.OpenVpnExited);
+
+    /// How the last connection ended, for a page that has nothing newer to say. Null for a try that the user has given up.
+    public static LastEnd? Explain(SessionEnd end)
+    {
+        var wasUp = end.ConnectMilliseconds != null;
+        if (!wasUp && end.Code == "disconnected") return null;
+        var why = end switch
+        {
+            { Code: "sign_in_refused" } => Texts.LastRefused,
+            { Code: "sign_in_expired" } => Texts.LastExpired,
+            _ when !wasUp => IsNoAnswer(end.Code, end.Reason, end.SignInSent) ? Texts.LastNoAnswer : null,
+            { Reason: Reasons.Requested } => Texts.LastByYou,
+            { Reason: { } reason } => Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture),
+            _ => null
+        };
+        return new(end.At.ToLocalTime(), wasUp, why);
+    }
 
     /// In the app's words if it has any, with those of the service.
     private static string Reason(Reply reply)

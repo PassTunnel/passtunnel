@@ -1,5 +1,4 @@
 using System.Globalization;
-using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App.State;
 
@@ -23,7 +22,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private IReadOnlyList<string> notSet = [];
     private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
     private FailureCard? failure;
-    private SessionEnd? lastEnd;
+    private LastEnd? lastEnd;
 
     public AppState App => app;
 
@@ -149,6 +148,14 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         _ => failure?.Long ?? (IsVpn ? Texts.Disconnected : Texts.Account)
     };
 
+    public LastEnd? LastEnd { get => lastEnd; set => Set(ref lastEnd, value); }
+
+    /// Below "Disconnected": "Last connection ended at 8:29 AM · you disconnected". A failure has a card of its own.
+    public string? LastLine => connection is Connection.None && lastEnd is { } last
+        ? Join(string.Format(last.WasUp ? Texts.LastEnded : Texts.LastFailed, last.At.ToString(last.At.Date == now.Date ? "t" : "g", CultureInfo.CurrentCulture)), last.Why ?? "")
+        : null;
+    public bool HasLastLine => LastLine != null;
+
     public string Subtitle => IsAccount ? Texts.Account : Join(server, "OpenVPN", transport);
 
     // MARK: the main button
@@ -201,6 +208,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string NotSetTitle => notSet.Count == 1 ? Texts.NotSetOne : string.Format(Texts.NotSetMany, notSet.Count);
     public string NotSetWhy => notSet.Count == 1 ? Texts.NotSetWhyOne : Texts.NotSetWhyMany;
     public bool HasNoActivity => activity.Count == 0;
+    public string NoActivityText => HasLastLine ? Texts.NothingYet : Texts.NotConnectedYet;
 
     private bool SendsNext => connection is Connection.WaitingForCode;
 
@@ -238,15 +246,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, "
         + (SeparateCode is { } separate && !asksCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
 
-    public SessionEnd? LastEnd { get => lastEnd; set => Set(ref lastEnd, value); }
-    public bool HasTiming => Up?.ConnectMilliseconds != null || lastEnd != null;
-    public string Timing => Join(
-        Up?.ConnectMilliseconds is { } ms ? string.Format(Texts.ConnectedIn, ms) : "",
-        lastEnd == null ? "" : string.Format(Texts.LastEnd, lastEnd.At.ToLocalTime(), Join(lastEnd.Code, lastEnd.Reason ?? "")),
-        lastEnd?.ConnectMilliseconds is { } previous ? string.Format(Texts.PreviousSetup, previous) : "");
-
     public string? Address => Up?.Address;
-    public string? Since => Up?.Since.ToString("t", CultureInfo.CurrentCulture);
+    public string? Since => Up is not { } up ? null
+        : Join(up.Since.ToString("t", CultureInfo.CurrentCulture), up.ConnectMilliseconds is { } took ? string.Format(Texts.Took, (took / 1000.0).ToString("0.0", CultureInfo.CurrentCulture)) : "");
     public IReadOnlyList<string> Routes => Up switch
     {
         null => [],

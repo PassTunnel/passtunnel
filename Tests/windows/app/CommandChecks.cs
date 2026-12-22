@@ -12,7 +12,9 @@ internal static class CommandChecks
     [
         ("command line and window use the same tunnel after restart", Connected),
         ("command line lists only local metadata even without the service", Listed),
-        ("command line reports the last end without server text", Ended)
+        ("command line reports the last end without server text", Ended),
+        ("the window says in words how the last connection ended", InWords),
+        ("command line gives up on a service that does not answer", Silent)
     ];
 
     private static string Run(World world, int expected, params string[] args)
@@ -57,7 +59,7 @@ internal static class CommandChecks
         That((string?)row["state"] == "connected" && (string?)row["ip"] == "10.8.0.6"
             && (string?)row["since"] == "2026-12-21T09:40:58Z" && (int?)row["duration_seconds"] == 11
             && (int?)row["connect_milliseconds"] == 357, "wrong connection fields");
-        That(world.Find("Other").Timing.Contains("357 ms") && Run(world, 0, "status").Contains("357 ms"), "missing setup time");
+        That(world.Find("Other").Since!.EndsWith($"took {0.4:0.0} s") && Run(world, 0, "status").Contains("357 ms"), "missing setup time");
         world.Service.Status = new("connecting", ProfileId: first.Id);
         That((string?)Json(world)[0]!["state"] == "connecting", "missing attempt");
         world.Service.Status = new("connected", ProfileId: "missing");
@@ -90,14 +92,82 @@ internal static class CommandChecks
         world.Service.Status = new("connect_failed", "untrusted", LastEnd: new(work.Id, Start, "connect_failed", Reasons.Timeout, null, true));
         world.Actions.CheckService();
         world.Loop.Settle();
-        That(work.Timing.Contains(Reasons.Timeout), "missing end in the window");
         var row = Json(world)[0]!;
         That((string?)row["state"] == "disconnected" && row["since"] == null && row["duration_seconds"] == null
             && (string?)row["failure"]!["kind"] == "timeout" && (bool?)row["failure"]!["credentials_sent"] == true
             && (string?)row["last_end"]!["at"] == "2026-12-21T09:41:10Z"
             && (string?)row["last_end"]!["code"] == "connect_failed", "missing last end");
         That(Run(world, 0, "status").Contains(Reasons.Timeout), "missing reason");
-        world.Service.Status = new("disconnected", LastEnd: new("gone", Start, "disconnected", Reasons.Requested, 777));
+        world.Service.Status = new("disconnected", LastEnd: new("gone", Start, "disconnected", Reasons.Requested, 777, true));
         That(Json(world)[0]!["last_end"] == null, "unrelated history");
+
+        foreach (var (end, kind, error) in new (SessionEnd, string?, string?)[]
+        {
+            (new(work.Id, Start, "disconnected", Reasons.Requested, null, false), "cancelled", null),
+            (new(work.Id, Start, "disconnected", Reasons.ServerLost, 900, true), null, null),
+            (new(work.Id, Start, "sign_in_refused", null, null, true), "auth_rejected", "sign_in_refused"),
+            (new(work.Id, Start, "connect_failed", Reasons.ServerLost, null, false), "unreachable", "server_lost"),
+            (new(work.Id, Start, "connect_failed", Reasons.OpenVpnExited, null, false), "unreachable", "openvpn_exited"),
+            (new(work.Id, Start, "connect_failed", Reasons.OpenVpnExited, null, true), "failed", "openvpn_exited"),
+            (new(work.Id, Start, "route_conflict", null, null, true), "failed", "route_conflict")
+        })
+        {
+            world.Service.Status = new(end.Code, "untrusted", Reason: end.Reason, LastEnd: end);
+            row = Json(world)[0]!;
+            Same(kind, (string?)row["failure"]?["kind"], $"kind of {end.Code} {end.Reason}");
+            Same(error, (string?)row["error"], $"error of {end.Code} {end.Reason}");
+        }
+    }
+
+    private static void InWords()
+    {
+        var world = new World();
+        var work = world.Add();
+        var other = world.Add("Other");
+        foreach (var (code, reason, took, sent, words) in new (string, string?, long?, bool, string?)[]
+        {
+            ("disconnected", Reasons.Requested, 900, true, "Last connection ended at {0} · you disconnected"),
+            ("disconnected", Reasons.SignedOut, 900, true, "Last connection ended at {0} · you signed out of Windows"),
+            ("sign_in_expired", null, 900, true, "Last connection ended at {0} · the server asked for a new code"),
+            ("internal_error", null, 900, true, "Last connection ended at {0}"),
+            ("connect_failed", Reasons.Timeout, null, true, "Last try failed at {0} · the server didn’t answer"),
+            ("sign_in_refused", null, null, true, "Last try failed at {0} · the server rejected the sign-in"),
+            ("route_conflict", null, null, true, "Last try failed at {0}"),
+            ("disconnected", Reasons.Requested, null, false, null)
+        })
+        {
+            world.Service.Status = new(code, "untrusted", Reason: reason, LastEnd: new(work.Id, Start, code, reason, took, sent));
+            world.Actions.CheckService();
+            world.Loop.Settle();
+            Same(words == null ? null : string.Format(words, Start.ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture)), work.LastLine, $"{code} {reason}");
+            That(other.LastLine == null, "another profile has it");
+        }
+        // It is about the past: not beside a connection or a failure that has its own card.
+        world.Service.Status = new("disconnected", LastEnd: new(work.Id, Start, "disconnected", Reasons.Requested, 900, true));
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(work.HasLastLine, "nothing is said");
+        world.Service.Fail(ServiceState.NotRunning);
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(work.HasLastLine, "it is forgotten when the service stops");
+        world.Service.Reset();
+        world.Connect(work);
+        That(work.IsUp && !work.HasLastLine, "it stands beside the connection");
+    }
+
+    private static void Silent()
+    {
+        var world = new World();
+        world.Add();
+        world.Service.AnswersStatus = () => new TaskCompletionSource<Reply>().Task;
+        var output = new StringWriter();
+        var asking = CommandLine.Run(["status", "--json"], () => new(world.Files, world.Protector, World.Library), world.Service, world.Time, output, new StringWriter());
+        world.Pass(9);
+        That(!asking.IsCompleted, "it gives up too early");
+        world.Pass(2);
+        That(asking.Wait(TimeSpan.FromSeconds(5)), "it waits for ever");
+        Same(5, asking.Result, "exit");
+        Same("helper_unavailable", (string?)JsonNode.Parse(output.ToString())!["error"]!["code"], "error");
     }
 }

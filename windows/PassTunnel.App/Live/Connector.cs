@@ -10,7 +10,9 @@ public interface IConnectorEvents
     void CameUp(ProfileState profile);
     void Failed(ProfileState profile, Failure failure, bool wasUp);
     void ServiceSeen(ServiceState state);
-    void History(SessionEnd? last);
+
+    /// How the last connection ended, whichever profile it was. Null if the service knows of none.
+    void Ended(SessionEnd? last);
 }
 
 /// Connects, watches and disconnects, one profile at a time. Everything runs on the thread of the window; between two `await`s nothing
@@ -119,7 +121,8 @@ public sealed class Connector(
     {
         if (IsBusy) return;
         var record = SessionRecord.Load(files);
-        var sent = record?.Profile == profile.Id && record.Since == reply.Since && record.SentAt != default
+        // The record of another connection says nothing about this one. While it is still connecting, the service has no time to compare.
+        var sent = record?.Profile == profile.Id && (reply.Since == null || record.Since == reply.Since) && record.SentAt != default
             ? record.SentAt.ToLocalTime() : default;
         var attempt = new Attempt(profile) { SentAt = sent, IsSent = true, HasRecord = true };
         attempts.Add(attempt);
@@ -326,17 +329,18 @@ public sealed class Connector(
         return await asking;
     }
 
-    /// Start with the same snapshot that identified the profile on restart.
-    private async Task<Failure?> Follow(Attempt attempt, Reply? initial)
+    /// Looks after a connection until it ends.
+    /// <param name="found">For one that the app only finds: what the service said of it.</param>
+    private async Task<Failure?> Follow(Attempt attempt, Reply? found)
     {
         var silent = 0;
         while (true)
         {
-            if (initial == null) await Task.WhenAny(attempt.Stopped, Task.Delay(Poll, time));
+            if (found == null) await Task.WhenAny(attempt.Stopped, Task.Delay(Poll, time));
             if (attempt.IsStopped && await Disconnect(attempt)) return null;
 
-            var answer = initial == null ? await Status() : new Answer(initial);
-            initial = null;
+            var answer = found == null ? await Status() : new Answer(found);
+            found = null;
             if (answer.Reply is { } reply)
             {
                 silent = 0;
@@ -344,7 +348,7 @@ public sealed class Connector(
                 {
                     if (attempt.IsStopped) continue;
                     if (reply.ProfileId != attempt.Profile.Id) return new Failure(FailureKind.Dropped);
-                    if (attempt.Up == null || attempt.Up.Since != reply.Since) ShowUp(attempt, reply);
+                    if (attempt.Up == null || reply.Since is { } since && attempt.Up.Since != since) ShowUp(attempt, reply);
                     // It outlived the wish to end it. If it ends now, that is news.
                     attempt.IsUnwanted = false;
                 }
@@ -378,12 +382,11 @@ public sealed class Connector(
 
     private void ShowUp(Attempt attempt, Reply reply)
     {
-        var status = TunnelStatus.For(store.Find(attempt.Profile.Id)!, reply);
-        var since = status.Since?.ToLocalTime() ?? throw new InvalidDataException();
+        var since = (reply.Since ?? time.GetUtcNow()).ToLocalTime();
         var tunnel = reply.Tunnel;
         attempt.Up = new Connection.Up(
-            since, attempt.SentAt == default ? null : attempt.SentAt, status.Ip ?? Texts.NotReported, tunnel?.Routes, tunnel?.DnsServers, tunnel?.DnsDomains ?? [],
-            status.ConnectMilliseconds);
+            since, attempt.SentAt == default ? null : attempt.SentAt, tunnel?.Address ?? Texts.NotReported, tunnel?.Routes, tunnel?.DnsServers, tunnel?.DnsDomains ?? [],
+            reply.ConnectMilliseconds);
         Remember(attempt, since);
         attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnected, attempt.Up.Address), Tone.Good);
         // Somebody may already want the end.
@@ -408,16 +411,22 @@ public sealed class Connector(
     }
 
     /// A service that does not answer at all must not hold up the app for ever.
-    private Task<Answer> Status() => Ask(() => TunnelStatus.Read(service, time), status: true);
     private Task<Answer> Ask(Request request, TimeSpan limit) => Ask(() => service.Send(request).WaitAsync(limit, time));
 
-    private async Task<Answer> Ask(Func<Task<Reply>> send, bool status = false)
+    private async Task<Answer> Status()
+    {
+        var answer = await Ask(() => TunnelStatus.Read(service, time));
+        if (answer.Reply is { } reply) events.Ended(reply.LastEnd);
+        return answer;
+    }
+
+    private async Task<Answer> Ask(Func<Task<Reply>> send)
     {
         Answer answer;
         try { answer = new(await send()); }
         catch (ServiceFailure failure) { answer = new(null, failure); }
         catch (Exception) { answer = new(null, new ServiceFailure(null, mayHaveSent: true)); }
-        if (status || answer.Reply?.LastEnd != null) events.History(answer.Reply?.LastEnd);
+        if (answer.Reply?.LastEnd is { } last) events.Ended(last);
         if (answer.Failure == null) events.ServiceSeen(ServiceState.Ready);
         else if (answer.Failure.State is { } state) events.ServiceSeen(state);
         return answer;

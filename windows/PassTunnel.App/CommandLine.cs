@@ -9,18 +9,35 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App;
 
+/// `passtunnel status` and `passtunnel list`, for people and, with `--json`, for programs (docs/WINDOWS_APP.md). It reads the profiles and asks the
+/// service, and changes nothing.
 internal static class CommandLine
 {
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
+    /// `bin\passtunnel.exe` runs the same program as `PassTunnel.exe`, but from a console and one folder further down.
+    public static bool IsMeant => string.Equals(
+        Path.GetDirectoryName(Environment.ProcessPath), Path.Combine(AppContext.BaseDirectory, "bin"), StringComparison.OrdinalIgnoreCase);
+
     public static int Start(string[] args)
     {
-        Console.OutputEncoding = new UTF8Encoding(false);
-        return Run(args, () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(),
+        var (output, errors) = (new StringWriter(), new StringWriter());
+        var exit = Run(args, () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(),
             new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))),
-            new PipeService(ServiceManager.IsInstalled), TimeProvider.System, Console.Out, Console.Error).GetAwaiter().GetResult();
+            new PipeService(ServiceManager.IsInstalled), TimeProvider.System, output, errors).GetAwaiter().GetResult();
+        // The code page is the terminal's, and stays after this program has ended.
+        var before = Console.OutputEncoding;
+        try
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            Console.Out.Write(output);
+            Console.Error.Write(errors);
+        }
+        finally { Console.OutputEncoding = before; }
+        return exit;
     }
 
+    /// <returns>The exit code, as on the Mac (docs/CLI-JSON.md).</returns>
     internal static async Task<int> Run(string[] args, Func<ProfileStore> open, IService service, TimeProvider time,
         TextWriter output, TextWriter errors)
     {
@@ -68,6 +85,7 @@ internal static class CommandLine
                 catch (Exception) { return Unavailable(); }
 
                 var rows = profiles.Select(p => (Profile: p, Status: TunnelStatus.For(p, reply))).ToList();
+                // Better no answer than a wrong "disconnected": there is a connection, but of no profile that is here.
                 if (reply.Code is "connecting" or "connected"
                     ? !rows.Any(row => row.Status.State == reply.Code)
                     : reply.Code != "disconnected" && reply.LastEnd == null)
@@ -92,15 +110,15 @@ internal static class CommandLine
     private static string Utc(DateTimeOffset time) =>
         time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
-    // No serialization of a stored profile or a pipe reply. In particular, Detail can contain arbitrary server text.
+    /// Field by field, so that nothing else of a profile or a reply gets out: `Detail` can have the server's own words.
     private static object Report(StoredProfile p, TunnelStatus s, DateTimeOffset now) => new
     {
         connect_milliseconds = s.ConnectMilliseconds,
         duration_seconds = Duration(s, now),
-        error = FailureKindOf(s) == null ? null : s.LastEnd!.Reason ?? s.LastEnd.Code,
+        error = FailureKindOf(s) is null or Cancelled ? null : s.LastEnd!.Reason ?? s.LastEnd.Code,
         failure = FailureKindOf(s) is { } kind ? new
         {
-            at = Utc(s.LastEnd!.At), credentials_sent = s.LastEnd.CredentialsSent, kind
+            at = Utc(s.LastEnd!.At), credentials_sent = s.LastEnd.SignInSent, kind
         } : null,
         id = p.Id,
         ip = s.Ip,
@@ -114,13 +132,16 @@ internal static class CommandLine
         type = TypeOf(p)
     };
 
-    // A drop after the tunnel came up is not a failed connect.
+    private const string Cancelled = "cancelled";
+
+    /// Only of a connect that failed. What ended a connection that was up is in `last_end`.
     private static string? FailureKindOf(TunnelStatus s) => s.State != "disconnected" ? null : s.LastEnd switch
     {
-        null or { ConnectMilliseconds: not null } or { Code: "disconnected" } => null,
+        null or { ConnectMilliseconds: not null } => null,
+        { Code: "disconnected" } => Cancelled,
         { Code: "sign_in_refused" } => "auth_rejected",
-        { Reason: Reasons.Timeout, CredentialsSent: false } => "unreachable",
-        { Reason: Reasons.Timeout, CredentialsSent: true } => "timeout",
+        { SignInSent: false } end when Failures.IsNoAnswer(end.Code, end.Reason, false) => "unreachable",
+        { Reason: Reasons.Timeout } => "timeout",
         _ => "failed"
     };
 

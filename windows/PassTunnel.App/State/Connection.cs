@@ -13,14 +13,19 @@ public abstract record Connection
     /// Until the service says that nothing of the connection is left.
     public sealed record Disconnecting : Connection;
 
-    /// <param name="CodeSentAt">When the sign-in went to the service.</param>
+    /// <param name="CodeSentAt">When the sign-in went to the service. Null when the app found the connection and does not know.</param>
     /// <param name="Routes">Null when the service did not say, as `DnsServers`.</param>
+    /// <param name="ConnectMilliseconds">How long connecting took.</param>
     public sealed record Up(
         DateTimeOffset Since, DateTimeOffset? CodeSentAt, string Address, IReadOnlyList<string>? Routes,
         IReadOnlyList<string>? DnsServers, IReadOnlyList<string> DnsDomains, long? ConnectMilliseconds = null) : Connection;
 
     public sealed record Failed(Failure Failure) : Connection;
 }
+
+/// How the last connection of a profile ended, or the last try. Also from before the app was started.
+/// <param name="Why">In a few words, if they are known.</param>
+public sealed record LastEnd(DateTimeOffset At, bool WasUp, string? Why);
 
 /// Why a connect or a connection ended, grouped by what the user can do about it.
 public enum FailureKind

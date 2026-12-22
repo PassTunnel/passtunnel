@@ -582,10 +582,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
 
-    void IConnectorEvents.History(SessionEnd? last)
+    void IConnectorEvents.Ended(SessionEnd? last)
     {
         foreach (var profile in app.Profiles)
-            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? last : null;
+            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? Failures.Explain(last) : null;
     }
 
     void IConnectorEvents.CameUp(ProfileState profile)

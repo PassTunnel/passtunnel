@@ -60,7 +60,7 @@ public static class ExampleData
     }
 
     public static Connection.Up Up(DateTimeOffset since) => new(
-        since, since.AddSeconds(-2), "10.8.0.6", ["10.8.0.0/24", "10.20.0.0/16"], ["10.8.0.1"], ["corp.example.com"]);
+        since, since.AddSeconds(-2), "10.8.0.6", ["10.8.0.0/24", "10.20.0.0/16"], ["10.8.0.1"], ["corp.example.com"], 1340);
 
     public static IReadOnlyList<ActivityEntry> ConnectedActivity(ProfileState profile, DateTimeOffset since) =>
     [

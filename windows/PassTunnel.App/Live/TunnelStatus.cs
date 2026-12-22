@@ -2,7 +2,7 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App.Live;
 
-/// The pipe supplies the identity as well as the state. A file left by a previous app cannot identify a tunnel.
+/// What the service says about one profile, for the window and the command line alike. Which profile is connected is the service's word alone.
 internal sealed record TunnelStatus(string State, DateTimeOffset? Since, string? Ip, long? ConnectMilliseconds, SessionEnd? LastEnd)
 {
     public static Task<Reply> Read(IService service, TimeProvider time) =>
