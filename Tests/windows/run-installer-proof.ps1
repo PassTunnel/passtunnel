@@ -40,6 +40,7 @@ $notShown = [System.Collections.Generic.List[string]]::new()
 $distro = "InstallerProof-$([guid]::NewGuid())"
 $linuxRoot = '/tmp/passtunnel-openvpn-proof'
 $serverProcess = $null
+$desktop = $null
 $imported = $false
 
 function Write-Evidence([string]$Text) { "[$([DateTime]::UtcNow.ToString('HH:mm:ss'))] $Text" | Tee-Object -FilePath $evidence -Append | Out-Host }
@@ -174,10 +175,37 @@ function Get-NewLog([scriptblock]$Body) {
 }
 
 function Invoke-Uninstaller {
-    # It goes on as a copy of itself, which -Wait waits for too. The first one's exit code says nothing.
-    Start-Process -FilePath (Join-Path $installDir 'Uninstall.exe') -ArgumentList '/S' -Wait
+    # It goes on as a copy of itself, and the first one's exit code says nothing. Not -Wait, which waits for ever.
+    $first = Start-Process -FilePath (Join-Path $installDir 'Uninstall.exe') -ArgumentList '/S' -PassThru
+    $null = $first.Handle
+    if (!$first.WaitForExit(60000)) { $first.Kill($true); throw 'The uninstaller did not go on as a copy.' }
+    foreach ($child in Get-CimInstance Win32_Process -Filter "ParentProcessId=$($first.Id)" | Where-Object CreationDate -ge $first.StartTime) {
+        $copy = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+        if ($copy -and !$copy.WaitForExit(120000)) { $copy.Kill($true); throw "The uninstaller did not end. $(Get-SetupLogEnd)" }
+    }
     if ((Get-SetupLogEnd) -notlike '*PassTunnel is removed') { throw "The uninstaller's last words: $(Get-SetupLogEnd)" }
     'uninstalled'
+}
+
+# Goes through the windows. The end of its output is not waited for: a program that is left can keep that open.
+function Invoke-Clicker([string[]]$Arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new($clicker)
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($info)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $line = $process.StandardOutput.ReadLineAsync()
+    while ($true) {
+        if ($line.Wait(500)) {
+            if ($null -eq $line.Result) { break }
+            Write-Evidence "  $($line.Result)"
+            $line = $process.StandardOutput.ReadLineAsync()
+        } elseif ($process.HasExited) { break }
+        elseif ($clock.Elapsed.TotalSeconds -gt 300) { $process.Kill($true); throw 'The program that goes through the pages did not end.' }
+    }
+    if (!$process.WaitForExit(10000)) { $process.Kill($true); throw 'The program that goes through the pages did not end.' }
+    if ($process.ExitCode -ne 0) { throw 'It did not go through all pages.' }
 }
 
 # As docs/WINDOWS_INSTALLER.md tells an administrator who wants the exit code: a copy, which then does not go on as another one.
@@ -295,7 +323,8 @@ function Assert-Same([object[]]$Before, [scriptblock]$State, [int]$Seconds = 60,
 
 function Assert-NoTraceOfUs {
     $left = @(
-        Get-Process -Name 'PassTunnel*', 'openvpn' -ErrorAction SilentlyContinue | ForEach-Object { "process $($_.Name)" }
+        # Not the program of the proof that stands for Explorer.
+        Get-Process -Name 'PassTunnel*', 'openvpn' -ErrorAction SilentlyContinue | Where-Object { !$desktop -or $_.Id -ne $desktop.Id } | ForEach-Object { "process $($_.Name)" }
         Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' | Where-Object PSChildName -in $ourAdapters | ForEach-Object { "Windows' settings of the adapter $($_.PSChildName)" }
     )
     if ($left -like 'process *') { throw ($left -join ', ') }
@@ -607,8 +636,7 @@ try {
 
     $mine = Join-Path $env:LOCALAPPDATA 'PassTunnel'
     Step 'installing with the windows' {
-        & $clicker install (Get-Installer $NewVersion) $pictures | ForEach-Object { Write-Evidence "  $_" }
-        if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages.' }
+        Invoke-Clicker @('install', (Get-Installer $NewVersion), $pictures)
         Assert-Installed $NewVersion
         Register-Adapter
         "members: $(@(Get-LocalGroupMember -Name $groupName).Name -join ', ')"
@@ -618,8 +646,7 @@ try {
     Step 'uninstalling with the windows, with the profiles of the person who is there' {
         $null = New-Item -ItemType Directory -Force -Path $mine
         Set-Content -LiteralPath (Join-Path $mine 'mine.txt') -Value 'mine'
-        & $clicker uninstall (Join-Path $installDir 'Uninstall.exe') $pictures --forget | ForEach-Object { Write-Evidence "  $_" }
-        if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages.' }
+        Invoke-Clicker @('uninstall', (Join-Path $installDir 'Uninstall.exe'), $pictures, '--forget')
         if (Test-Path -LiteralPath $mine) { throw 'The profiles are still there.' }
         Assert-UserFiles
         Assert-NoTraceOfUs
@@ -634,17 +661,16 @@ try {
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     $restarts = (Get-ItemProperty -LiteralPath $winlogon).AutoRestartShell
     $session = (Get-Process -Id $PID).SessionId
-    $shell = $null
+    $desktop = $null
     try {
         Step 'installed by an administrator for the person who is there' {
             Set-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -Value 0 -Type DWord
             Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | Stop-Process -Force
             Remove-Item -LiteralPath $stop -ErrorAction SilentlyContinue
-            $script:shell = Start-As $alice $clicker @('shell', $stop)
-            $said = $shell.StandardOutput.ReadLine()
+            $script:desktop = Start-As $alice $clicker @('shell', $stop)
+            $said = $desktop.StandardOutput.ReadLine()
             if ($said -ne 'the desktop is mine') { throw "Alice's process says: $said" }
-            & $clicker install (Get-Installer $NewVersion) (Join-Path $pictures 'other-person') | ForEach-Object { Write-Evidence "  $_" }
-            if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages.' }
+            Invoke-Clicker @('install', (Get-Installer $NewVersion), (Join-Path $pictures 'other-person'))
             Assert-Installed $NewVersion
             Register-Adapter
             $members = @(Get-LocalGroupMember -Name $groupName).Name -join ', '
@@ -657,8 +683,7 @@ try {
             "the installer runs as $env:USERNAME, the app as $owner, who is no administrator"
         }
         Step 'a user named on the command line is shown, and added after that' {
-            & $clicker install (Get-Installer $NewVersion) (Join-Path $pictures 'named') "/USER=$($bob.Name)" "$env:COMPUTERNAME\$($bob.Name)" | ForEach-Object { Write-Evidence "  $_" }
-            if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages, or did not show the name.' }
+            Invoke-Clicker @('install', (Get-Installer $NewVersion), (Join-Path $pictures 'named'), "/USER=$($bob.Name)", "$env:COMPUTERNAME\$($bob.Name)")
             $members = @(Get-LocalGroupMember -Name $groupName).Name
             if ("$env:COMPUTERNAME\$($bob.Name)" -notin $members) { throw "The group has $members." }
             "members: $($members -join ', ')"
@@ -666,8 +691,7 @@ try {
         Step 'uninstalling deletes the profiles of the person who is there, not of the administrator' {
             $null = New-Item -ItemType Directory -Force -Path $mine
             Set-Content -LiteralPath (Join-Path $mine 'mine.txt') -Value 'mine'
-            & $clicker uninstall (Join-Path $installDir 'Uninstall.exe') (Join-Path $pictures 'other-person') --forget | ForEach-Object { Write-Evidence "  $_" }
-            if ($LASTEXITCODE -ne 0) { throw 'It did not go through all pages.' }
+            Invoke-Clicker @('uninstall', (Join-Path $installDir 'Uninstall.exe'), (Join-Path $pictures 'other-person'), '--forget')
             if (@(Get-UserFiles $alice).Count) { throw "Alice's profiles are still there." }
             if (!(Test-Path -LiteralPath (Join-Path $mine 'mine.txt'))) { throw "The administrator's profiles are gone." }
             if (($bobFiles -join '|') -cne ((Get-UserFiles $bob) -join '|')) { throw "Bob's files have changed." }
@@ -677,9 +701,10 @@ try {
         }
     } finally {
         $null = New-Item -ItemType File -Force -Path $stop
-        if ($shell -and !$shell.WaitForExit(10000)) { $shell.Kill($true) }
+        if ($desktop -and !$desktop.WaitForExit(10000)) { $desktop.Kill($true) }
         if ($null -eq $restarts) { Remove-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -ErrorAction SilentlyContinue }
         else { Set-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -Value $restarts -Type DWord }
+        $desktop = $null
         Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe')
     }
     Remove-Rest

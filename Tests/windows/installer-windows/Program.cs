@@ -1,10 +1,12 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PassTunnel.App.Start;
 
 // PassTunnel.Installer.Windows install INSTALLER FOLDER [OPTION TEXT]     with an option for the installer, whose first page then has to show the text
 // PassTunnel.Installer.Windows uninstall UNINSTALLER FOLDER [--forget]
-// Clicks what a person would click. Puts pictures of the windows into the folder. Fails if a page does not come, or a message appears.
+// Clicks what a person would click. Puts pictures of the windows into the folder. Fails if a page does not come, or a message appears, and then ends
+// whatever it has started: an installer that is left waits for ever, and keeps the output of this program open for whoever reads it.
 // PassTunnel.Installer.Windows shell FILE
 // Is the desktop's process until the file is there, as Explorer is for the person who has signed in.
 if (args is ["shell", var end]) return Shell.Run(end);
@@ -15,6 +17,8 @@ if (args is not ([("install" or "uninstall"), _, _] or ["install", _, _, _, _] o
 }
 var (program, folder) = (Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 Directory.CreateDirectory(folder);
+// Whatever the installer starts is in it too, also when the first one has ended, as with the uninstaller.
+var started = new Started();
 using var process = Process.Start(new ProcessStartInfo(program) { UseShellExecute = false, Arguments = args is ["install", _, _, var option, _] ? option : "" })!;
 var last = new Page(0, []);
 try
@@ -24,13 +28,13 @@ try
         var page = WaitFor("Install PassTunnel", 60);
         if (args.Length == 5 && !page.Has(args[4])) throw new InvalidOperationException($"the first page does not show {args[4]}");
         Save(page, "1-welcome");
-        page.Press(Page.Next);
+        Press(page);
         Thread.Sleep(1500);
         // Can be over already.
         if (Page.Find() is { } now && !now.Has("is installed")) Save(now, "2-installing");
-        page = WaitFor("Start PassTunnel", 240);
+        page = WaitFor("Start PassTunnel", 100);
         Save(page, page.Has("sign out of Windows") ? "3-finished-sign-out" : "3-finished");
-        page.Press(Page.Next);
+        Press(page);
     }
     else
     {
@@ -41,14 +45,14 @@ try
         Save(page, "4-remove");
         if (args.Length == 4)
         {
-            page.Press(box);
+            page.Tick(box);
             if (!page.IsTicked(box)) throw new InvalidOperationException("the box does not take a tick");
             Save(page, "4-remove-with-profiles");
         }
-        page.Press(Page.Next);
-        page = WaitFor("PassTunnel is removed", 240);
+        Press(page);
+        page = WaitFor("PassTunnel is removed", 100);
         Save(page, "5-removed");
-        page.Press(Page.Next);
+        Press(page);
     }
     for (var clock = Stopwatch.StartNew(); Page.Find() is { } left; Thread.Sleep(200))
     {
@@ -58,14 +62,31 @@ try
     }
     return 0;
 }
-catch (InvalidOperationException e)
+catch (Exception e) when (e is InvalidOperationException or Win32Exception)
 {
     Console.WriteLine($"FAILED: {e.Message}; the window says: {string.Join(" | ", last.Texts)}");
     if (last.Window != 0) Save(last, "failed");
+    started.End();
     return 1;
 }
 
 void Save(Page page, string name) => Screen.Save(page.Window, Path.Combine(folder, $"{name}.png"));
+
+// Once. Says what Windows had in front, and fails at once if the installer did not take it, instead of waiting for the next page.
+void Press(Page page)
+{
+    var before = page.Input;
+    page.Press(Page.Next);
+    var clock = Stopwatch.StartNew();
+    while (Page.Find() is { } now && now.Window == page.Window && now.CanPress(Page.Next) && now.Texts.SequenceEqual(page.Texts))
+    {
+        last = now;
+        // The last page starts the app before it goes.
+        if (clock.Elapsed.TotalSeconds > 30) throw new InvalidOperationException($"the page did not take the press; before: {before}; now: {now.Input}");
+        Thread.Sleep(50);
+    }
+    Console.WriteLine($"pressed, and taken after {clock.ElapsedMilliseconds} ms; before: {before}");
+}
 
 // A page that has this text and can be left.
 Page WaitFor(string text, int seconds)
@@ -87,7 +108,7 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     public const int Next = 1;
     private const int Branding = 1028;
     private const uint AbortIfHung = 2;
-    private const uint GetText = 0xD, GetCheck = 0xF0, Click = 0xF5;
+    private const uint GetText = 0xD, GetCheck = 0xF0, SetCheck = 0xF1, Command = 0x111;
 
     public nint Window => window;
     public IReadOnlyList<string> Texts => texts;
@@ -97,13 +118,45 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     public bool Has(string text) => texts.Any(shown => shown.Contains(text, StringComparison.OrdinalIgnoreCase));
     public bool CanPress(int button) => GetDlgItem(window, button) is var found and not 0 && IsWindowVisible(found) && IsWindowEnabled(found);
 
-    /// Does not wait until the program has done what follows.
-    public void Press(int button) => PostMessageW(GetDlgItem(window, button), Click, 0, 0);
-
-    public void Press(string text)
+    /// Tells the window what its button tells it after a click. Not BM_CLICK, with which the button plays the mouse: Windows documents that this can
+    /// fail while another window is the active one, and the button then has the focus but was not pressed. Does not wait for what follows.
+    public void Press(int button)
     {
-        PostMessageW(Find(text), Click, 0, 0);
+        if (!PostMessageW(window, Command, button, GetDlgItem(window, button))) throw new Win32Exception();
+    }
+
+    /// As a click on a box does it, for the same reason.
+    public void Tick(string text)
+    {
+        var box = Find(text);
+        if (SendMessageTimeoutW(box, SetCheck, 1, null, AbortIfHung, 2000, out _) == 0) throw new InvalidOperationException($"\"{text}\" does not answer");
+        if (!PostMessageW(GetParent(box), Command, GetDlgCtrlID(box), box)) throw new Win32Exception();
         Thread.Sleep(500);
+    }
+
+    /// Which window has the keyboard of the desktop, and which one it would be in the installer.
+    public string Input
+    {
+        get
+        {
+            var front = GetForegroundWindow();
+            _ = GetWindowThreadProcessId(front, out var owner);
+            var state = new ThreadState { Size = Marshal.SizeOf<ThreadState>() };
+            var isKnown = GetGUIThreadInfo(GetWindowThreadProcessId(window, out _), ref state);
+            return $"in front {(front == window ? "the installer" : front == 0 ? "nothing" : $"{NameOf(owner)} ({ClassOf(front)})")}, " +
+                (isKnown ? $"active in the installer {(state.Active == window ? "this window" : state.Active == 0 ? "nothing" : ClassOf(state.Active))}, " +
+                    $"focus {(state.Focus == 0 ? "nothing" : $"\"{TextOf(state.Focus)}\"")}, mouse held by {(state.Capture == 0 ? "nothing" : $"\"{TextOf(state.Capture)}\"")}" : "the installer's state is unknown");
+        }
+    }
+
+    private static string NameOf(uint id)
+    {
+        try
+        {
+            using var process = Process.GetProcessById((int)id);
+            return $"{process.ProcessName} {id}";
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return $"process {id}"; }
     }
 
     public bool IsTicked(string text)
@@ -156,6 +209,25 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
         return SendMessageTimeoutW(window, GetText, text.Length, text, AbortIfHung, 2000, out var length) == 0 ? "" : new string(text, 0, (int)length).Replace("&", "");
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThreadState { public int Size; public uint Flags; public nint Active, Focus, Capture, Menu, Moved, Caret; public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint thread, ref ThreadState state);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetParent(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDlgCtrlID(nint window);
+
     private delegate bool Each(nint window, nint parameter);
 
     [DllImport("user32.dll")]
@@ -183,9 +255,66 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint SendMessageTimeoutW(nint window, uint message, nint size, [Out] char[]? text, uint flags, uint milliseconds, out nint result);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(nint window, uint message, nint first, nint second);
+}
+
+/// This program and all that come from it: Windows puts what a process in a job starts into the same job.
+internal sealed class Started
+{
+    private const int ProcessIds = 3;
+    private const int Most = 256;
+    private readonly nint job = CreateJobObjectW(0, null);
+
+    public Started()
+    {
+        if (job == 0 || !AssignProcessToJobObject(job, GetCurrentProcess())) throw new Win32Exception();
+    }
+
+    /// Ends all but this program.
+    public void End()
+    {
+        for (var clock = Stopwatch.StartNew(); Others() is { Count: > 0 } others && clock.Elapsed.TotalSeconds < 15; Thread.Sleep(200))
+        {
+            foreach (var id in others)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(id);
+                    var name = process.ProcessName;
+                    process.Kill();
+                    Console.WriteLine($"ended {name} {id}");
+                }
+                // It has ended by itself, or is about to.
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { }
+            }
+        }
+        if (Others() is { Count: > 0 } left) Console.WriteLine($"still there: {string.Join(", ", left)}");
+    }
+
+    private List<int> Others()
+    {
+        // Two numbers of 32 bits, and then a list of the size of a pointer each.
+        var list = new nint[1 + Most];
+        if (!QueryInformationJobObject(job, ProcessIds, list, list.Length * nint.Size, 0)) throw new Win32Exception();
+        var count = (int)(list[0] >> 32);
+        return [.. list.Skip(1).Take(count).Select(id => (int)id).Where(id => id != Environment.ProcessId)];
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateJobObjectW(nint security, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(nint job, nint process);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(nint job, int what, [Out] nint[] list, int size, nint needed);
 }
 
 /// What Windows knows as the desktop, `GetShellWindow`, belongs to the process that has set it, whichever that is.

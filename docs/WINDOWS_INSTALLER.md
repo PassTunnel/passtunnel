@@ -6,7 +6,9 @@ One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (i
 
 **Status:** works on GitHub's `windows-2025` runner. In run 50943875163 on 2026-12-22 every step of the [proof](#checks) passed: a silent installation, the hint to
 sign out, a connection, updates, one that fails, an older version, a repair, both ways to uninstall, and a computer that has OpenVPN already. After each
-uninstallation the computer was as before. What a review changed after that run, and the longer proof, wait for the next one. **Not tried on
+uninstallation the computer was as before. What a review changed after that run went through run 50952005542
+up to an installation for a person who is not the administrator. The steps after that one (a name after `/USER=` on the first page, that person's profiles, and OpenVPN
+installed before and after PassTunnel) wait for the next one. **Not tried on
 Windows 10 and 11** ([What stays open](#what-stays-open)), and not part of a release yet.
 
 | | |
