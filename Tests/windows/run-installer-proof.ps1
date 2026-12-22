@@ -289,6 +289,8 @@ function Get-MachineState {
         $entry = $_
         # Defender's own temporary drivers, which come and go.
         if ($entry.PSChildName -cmatch '^MpKsl[0-9a-f]{8}$') { return }
+        # Another one, which it adds by itself. Only from its own folder: anything else with this name counts.
+        if ($entry.PSChildName -eq 'KslD' -and $entry.GetValue('ImagePath') -match '^system32\\drivers\\wd\\[^\\]+$') { return }
         # Defender updates itself at any time, with another path and other rights. Of its services, only that they are there.
         if ($entry.PSChildName -in 'MDCoreSvc', 'WdAiNisDrv', 'WdFilter', 'WdNisSvc', 'WinDefend') { return "service entry $($entry.PSChildName)" }
         # Windows itself changes how this one starts.
