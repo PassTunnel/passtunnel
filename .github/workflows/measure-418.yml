@@ -13,16 +13,58 @@ jobs:
   measure:
     name: ${{ matrix.kind }} ${{ matrix.number }}
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 3
       matrix:
         include:
-          - { kind: product, number: 1, minutes: 12 }
-          - { kind: wsl, number: 1, minutes: 4 }
-          - { kind: product, number: 2, minutes: 12 }
-          - { kind: wsl, number: 2, minutes: 4 }
+          - { kind: cut, number: 3 }
+          - { kind: wsl, number: 10, minutes: 1 }
+          - { kind: wsl, number: 11, minutes: 1 }
+          - { kind: installer, number: 1 }
+          - { kind: wsl, number: 12, minutes: 1 }
+          - { kind: wsl, number: 13, minutes: 1 }
+          - { kind: wsl, number: 14, minutes: 1 }
+          - { kind: wsl, number: 15, minutes: 1 }
+          - { kind: installer, number: 2 }
+          - { kind: wsl, number: 16, minutes: 1 }
+          - { kind: wsl, number: 17, minutes: 1 }
+          - { kind: wsl, number: 18, minutes: 1 }
+          - { kind: wsl, number: 19, minutes: 1 }
+          - { kind: installer, number: 3 }
+          - { kind: wsl, number: 20, minutes: 1 }
+          - { kind: wsl, number: 21, minutes: 1 }
+          - { kind: wsl, number: 22, minutes: 1 }
+          - { kind: wsl, number: 23, minutes: 1 }
+          - { kind: installer, number: 4 }
+          - { kind: wsl, number: 24, minutes: 1 }
+          - { kind: wsl, number: 25, minutes: 1 }
+          - { kind: wsl, number: 26, minutes: 1 }
+          - { kind: wsl, number: 27, minutes: 1 }
+          - { kind: installer, number: 5 }
+          - { kind: wsl, number: 28, minutes: 1 }
+          - { kind: wsl, number: 29, minutes: 1 }
+          - { kind: wsl, number: 30, minutes: 1 }
+          - { kind: wsl, number: 31, minutes: 1 }
+          - { kind: installer, number: 6 }
+          - { kind: wsl, number: 32, minutes: 1 }
+          - { kind: wsl, number: 33, minutes: 1 }
+          - { kind: wsl, number: 34, minutes: 1 }
+          - { kind: wsl, number: 35, minutes: 1 }
+          - { kind: installer, number: 7 }
+          - { kind: wsl, number: 36, minutes: 1 }
+          - { kind: wsl, number: 37, minutes: 1 }
+          - { kind: wsl, number: 38, minutes: 1 }
+          - { kind: wsl, number: 39, minutes: 1 }
+          - { kind: installer, number: 8 }
+          - { kind: wsl, number: 40, minutes: 1 }
+          - { kind: wsl, number: 41, minutes: 1 }
+          - { kind: wsl, number: 42, minutes: 1 }
+          - { kind: wsl, number: 43, minutes: 1 }
+          - { kind: installer, number: 9 }
+          - { kind: wsl, number: 44, minutes: 1 }
+          - { kind: wsl, number: 45, minutes: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,5 +86,18 @@ jobs:
           path: ${{ runner.temp }}/installers
           run-id: 51166135106
           github-token: ${{ github.token }}
+      - name: Get the installers
+        if: matrix.kind == 'installer'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-installer*
+          merge-multiple: true
+          path: ${{ runner.temp }}/installers
+          run-id: 51148734792
+          github-token: ${{ github.token }}
+      - name: Install, connect, update and uninstall
+        if: matrix.kind == 'installer'
+        run: ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" -OldVersion 0.9.0 -NewVersion 0.9.2 -BrokenVersion 0.9.3
       - name: Measure
+        if: matrix.kind != 'installer'
         run: ./Tests/windows/measure-418.ps1 -Kind ${{ matrix.kind }} -Minutes ${{ matrix.minutes || 4 }}
