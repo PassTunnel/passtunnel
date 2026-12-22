@@ -41,3 +41,24 @@ foreach ($part in $parts) {
     if (!$summary.Contains('RESULT: both windows open as administrator')) { throw 'The result is wrong.' }
 }
 if (!$text.Contains('The part with administrator rights ended with 0.')) { throw 'The second part did not end well.' }
+
+# As a person starts it: without administrator rights, and it asks Windows for them. A runner can be set up so that nobody is asked.
+$policy = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+Write-Host "EnableLUA $($policy.EnableLUA), ConsentPromptBehaviorAdmin $($policy.ConsentPromptBehaviorAdmin)"
+& runas.exe /trustlevel:0x20000 "`"$((Resolve-Path (Join-Path $Probe 'Start-probe.exe')).Path)`"" | Out-Host
+$text = ''
+for ($i = 0; $i -lt 300 -and $text -notmatch 'NOT DONE|PROBLEM|The part with administrator rights ended'; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-Path -LiteralPath $log) {
+        $reader = [IO.StreamReader]::new([IO.FileStream]::new($log, 'Open', 'Read', 'ReadWrite'))
+        $text = $reader.ReadToEnd()
+        $reader.Dispose()
+    }
+}
+# It waits for the Enter key.
+Get-Process -Name 'Start-probe' -ErrorAction Ignore | Stop-Process
+$text -split "`n" | Where-Object { $_ -notmatch '^    ' } | Out-Host
+$first, $second = $text -split '======== Second part, as administrator'
+if ([regex]::Matches($first.Substring($first.LastIndexOf('Summary')), '(?m)^\S+( with a debugger)?: window shown.*\[no administrator\]').Count -ne 12) { throw 'Not all 12 starts showed a window without administrator rights.' }
+if (!$first.Contains('The folder for the programs is deleted.')) { throw 'A folder stays behind.' }
+Write-Host "Starts as administrator after the question: $([regex]::Matches($second, '(?m)^\S+( with a debugger)?: window shown.*\[administrator\]').Count / 2) of 12"
