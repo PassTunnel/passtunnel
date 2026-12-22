@@ -84,25 +84,24 @@ internal static class ServiceHost
 
         var manager = sessions = new SessionManager(
             core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read);
-        PipeServer forMembers, forNewMembers;
-        try
-        {
-            forMembers = new(manager, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
-            // A share of its own: whoever is no member can open this one, and must take nothing from those who are.
-            forNewMembers = new(manager, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
-        }
+        var forMembers = new PipeServer(manager, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
+        // A share of its own: whoever is no member can open this one, and must take nothing from those who are.
+        var forNewMembers = new PipeServer(manager, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
+        try { forMembers.Start(); }
         catch (Win32Exception e)
         {
             Log.Write($"pipe: error {e.NativeErrorCode}");
             return ExitCode.PipeNameTaken;
         }
+        // The service starts without the second one, too: members can do without it. `Run` goes on trying, and says why.
+        try { forNewMembers.Start(); }
+        catch (Win32Exception) { }
         using (forMembers)
         using (forNewMembers)
         using (new Timer(_ => CheckOwner(manager), null, OwnerCheck, OwnerCheck))
         {
             SetStatus(Running);
-            // The first that ends, so that Windows starts the service again if one pipe fails.
-            try { Task.WhenAny(forMembers.Run(Stop.Token), forNewMembers.Run(Stop.Token)).Unwrap().GetAwaiter().GetResult(); }
+            try { Task.WhenAll(forMembers.Run(Stop.Token), forNewMembers.Run(Stop.Token)).GetAwaiter().GetResult(); }
             finally { manager.Shutdown(); }
         }
         return ExitCode.Ok;

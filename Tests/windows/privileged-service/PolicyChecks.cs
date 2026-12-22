@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -507,6 +508,15 @@ internal static class PolicyChecks
             new[] { members, newMembers }.All(sddl => sddl.StartsWith("O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;")));
         Check("only administrators can make pipes with these names",
             new[] { PipeClient.PipeName, PipeClient.NewMembersPipeName }.All(name => name.StartsWith(@"ProtectedPrefix\Administrators\")));
+        var (tries, said) = (0, new List<string>());
+        var obtained = PipeServer.Obtain(
+            () => ++tries switch { 1 or 2 => throw new Win32Exception(5), 3 => throw new Win32Exception(1450), _ => "pipe" }, TimeSpan.FromMilliseconds(1), said.Add, default);
+        Check("a pipe that cannot be made is tried again, and each reason said once", obtained.GetAwaiter().GetResult() == "pipe" && tries == 4 && said.Count == 2);
+        using (var stop = new CancellationTokenSource(50))
+        {
+            var trying = PipeServer.Obtain<string>(() => throw new Win32Exception(5), TimeSpan.FromHours(1), _ => { }, stop.Token);
+            Check("until the service stops", Task.WhenAny(trying, Task.Delay(5000)).GetAwaiter().GetResult() == trying && trying.IsCanceled);
+        }
         Check("nothing looks into a message when it is read",
             Frame.ReadMessage(new MemoryStream([3, 0, 0, 0, 0xFF, 0, 0x7B]), default).GetAwaiter().GetResult() is [0xFF, 0, 0x7B] message && IsPinned(message));
 

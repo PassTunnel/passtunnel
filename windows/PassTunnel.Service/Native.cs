@@ -30,6 +30,12 @@ internal static class Native
         string name, uint openMode, uint pipeMode, uint maxInstances, uint outBuffer, uint inBuffer,
         uint defaultTimeout, ref SecurityAttributes security);
 
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool DisconnectNamedPipe(SafePipeHandle pipe);
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool GetKernelObjectSecurity(SafePipeHandle pipe, uint what, byte[] descriptor, int size, out int needed);
+
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool ImpersonateNamedPipeClient(SafePipeHandle pipe);
 

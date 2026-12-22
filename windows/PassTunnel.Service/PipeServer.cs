@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -41,6 +42,55 @@ internal static class Pipe
         {
             Native.LocalFree(descriptor);
         }
+    }
+
+    /// The first instance of a pipe. The name can still be there after a service that was killed: it stays as long as a client of that one keeps
+    /// its end open, and with `first` Windows would refuse until then. So that one is used again, but only if it is the service's.
+    ///
+    /// The owner and the access list belong to the pipe and not to the instance, and come from whoever made the first one. If they are the
+    /// same as those of a pipe made here and now, then SYSTEM made it, and nobody but SYSTEM can add an instance and wait for clients there. Which
+    /// program of SYSTEM it was, this does not say. Nor does it keep out an administrator who gives a pipe to SYSTEM on purpose, and who can
+    /// change this service as well.
+    /// <exception cref="Win32Exception">Also if the pipe is somebody else's.</exception>
+    public static NamedPipeServerStream Take(string name, string sddl)
+    {
+        const int accessDenied = 5;
+        try { return CreateInstance(name, sddl, RejectRemoteClients, first: true); }
+        catch (Win32Exception e) when (e.NativeErrorCode == accessDenied) { /* The name is there. */ }
+        var pipe = CreateInstance(name, sddl, RejectRemoteClients, first: false);
+        try
+        {
+            // Compared with a real one, because Windows does not keep the list as it is written above.
+            using var ours = CreateInstance($"{name}-{Guid.NewGuid():N}", sddl, RejectRemoteClients, first: true);
+            if (!Security(pipe).AsSpan().SequenceEqual(Security(ours))) throw new Win32Exception(accessDenied);
+        }
+        catch
+        {
+            HangUp(pipe);
+            throw;
+        }
+        Log.Write($"{name}: the pipe of an earlier service is used again");
+        return pipe;
+    }
+
+    /// Owner, group, access list and integrity label.
+    private static byte[] Security(NamedPipeServerStream pipe)
+    {
+        const uint what = 0x1 | 0x2 | 0x4 | 0x10;
+        _ = Native.GetKernelObjectSecurity(pipe.SafePipeHandle, what, [], 0, out var size);
+        var descriptor = new byte[size];
+        Win32.Check(Native.GetKernelObjectSecurity(pipe.SafePipeHandle, what, descriptor, size, out _));
+        return descriptor;
+    }
+
+    /// To close our end is not enough: an instance stays as long as either end is open, and the client decides about its own. Only once it is
+    /// disconnected does the client's handle hold nothing any more. What the client has not read yet is lost.
+    public static void HangUp(NamedPipeServerStream pipe)
+    {
+        // Without `NamedPipeServerStream.Disconnect`, which refuses when a client came while nobody waited for one any more.
+        try { _ = Native.DisconnectNamedPipe(pipe.SafePipeHandle); }
+        catch (ObjectDisposedException) { }
+        pipe.Dispose();
     }
 
     /// Under a client's identity the runtime could not load what the calls below need.
@@ -155,34 +205,94 @@ internal sealed class Quota(int perUser, int total)
     }
 }
 
-/// Accepts clients on one pipe until the service stops. Clients are handled side by side, each with its own deadline.
+/// Accepts clients on one pipe until the service stops. Clients are handled side by side, each with its own deadline. Whatever goes wrong with the
+/// pipe is tried again: it must end neither the service nor a tunnel.
 /// <param name="group">The one whose members may use the service.</param>
-/// <param name="clients">Fewer in all than Windows allows instances of a pipe, or a crowd could end the service.</param>
+/// <param name="clients">Windows sets no limit to the instances of a pipe, and each takes memory of the system. With this there is never more than
+/// one besides those that are counted.</param>
 internal sealed class PipeServer(SessionManager sessions, string name, string sddl, string group, Quota clients) : IDisposable
 {
-    private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(5), Pause = TimeSpan.FromSeconds(5), LastReplies = TimeSpan.FromSeconds(1);
 
-    /// Created with the server, so that a name somebody else already has stops the service from starting.
-    private NamedPipeServerStream listener = Pipe.CreateInstance(name, sddl, Pipe.RejectRemoteClients, first: true);
+    private NamedPipeServerStream? listener;
+
+    /// Every client's, until it is hung up.
+    private readonly HashSet<NamedPipeServerStream> open = [];
+
+    /// For a service that must not start without this pipe. Otherwise `Run` does it, and goes on trying.
+    /// <exception cref="Win32Exception">The name is somebody else's.</exception>
+    public void Start() => listener = Pipe.Take(name, sddl);
 
     public async Task Run(CancellationToken stop)
     {
-        while (true)
+        while (!stop.IsCancellationRequested)
         {
-            var hasLeft = false;
-            try { await listener.WaitForConnectionAsync(stop); }
-            catch (OperationCanceledException) { return; }
-            catch (IOException) { hasLeft = true; }
-            var client = listener;
-            // The next instance exists before this one can close: the name is never free.
-            listener = Pipe.CreateInstance(name, sddl, Pipe.RejectRemoteClients, first: false);
-            // Counted here and not side by side, so that there are never more instances than the quota has.
-            if (hasLeft || Count(client) is not { } user) await client.DisposeAsync();
-            else _ = Task.Run(() => Handle(client, user, stop), CancellationToken.None);
+            try
+            {
+                listener ??= await Obtain(() => Pipe.Take(name, sddl), Pause, text => Log.Write($"{name}: {text}"), stop);
+                await Accept(listener, stop);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            catch (Exception e)
+            {
+                Log.Write($"{name}: {e}");
+                if (listener is { } broken) Pipe.HangUp(broken);
+                listener = null;
+                try { await Task.Delay(Pause, stop); }
+                catch (OperationCanceledException) { return; }
+            }
         }
     }
 
-    public void Dispose() => listener.Dispose();
+    /// Tries until it works, and says each reason once.
+    internal static async Task<T> Obtain<T>(Func<T> take, TimeSpan pause, Action<string> say, CancellationToken stop)
+    {
+        for (var said = 0; ;)
+        {
+            stop.ThrowIfCancellationRequested();
+            try { return take(); }
+            catch (Win32Exception e)
+            {
+                if (e.NativeErrorCode != said) say($"error {e.NativeErrorCode}, tried again until it works");
+                said = e.NativeErrorCode;
+            }
+            await Task.Delay(pause, stop);
+        }
+    }
+
+    private async Task Accept(NamedPipeServerStream client, CancellationToken stop)
+    {
+        var hasLeft = false;
+        try { await client.WaitForConnectionAsync(stop); }
+        catch (IOException) { hasLeft = true; }
+        lock (open) open.Add(client);
+        listener = null;
+        // The next instance exists before this one can close: the name is never free, and still ours. If there is none, `Run` looks for one.
+        try { listener = Pipe.CreateInstance(name, sddl, Pipe.RejectRemoteClients, first: false); }
+        catch (Win32Exception e) { Log.Write($"{name}: no other instance, error {e.NativeErrorCode}"); }
+        // Counted here and not side by side, so that there are never more instances than the quota has.
+        if (hasLeft || Count(client) is not { } user) HangUp(client);
+        else _ = Task.Run(() => Handle(client, user, stop), CancellationToken.None);
+    }
+
+    /// After `Run`. A client can still get its last reply. Then the names are free, whatever clients keep open: otherwise the next service would find them taken.
+    public void Dispose()
+    {
+        if (listener is { } waiting) Pipe.HangUp(waiting);
+        listener = null;
+        for (var end = Environment.TickCount64 + (long)LastReplies.TotalMilliseconds; Environment.TickCount64 < end; Thread.Sleep(20))
+            lock (open)
+                if (open.Count == 0) return;
+        NamedPipeServerStream[] left;
+        lock (open) left = [.. open];
+        foreach (var pipe in left) HangUp(pipe);
+    }
+
+    private void HangUp(NamedPipeServerStream pipe)
+    {
+        Pipe.HangUp(pipe);
+        lock (open) open.Remove(pipe);
+    }
 
     /// The user this client counts for, or null if it has to go.
     private string? Count(NamedPipeServerStream pipe)
@@ -197,7 +307,6 @@ internal sealed class PipeServer(SessionManager sessions, string name, string sd
 
     private async Task Handle(NamedPipeServerStream pipe, string user, CancellationToken stop)
     {
-        await using var _ = pipe;
         try
         {
             Reply reply;
@@ -216,15 +325,20 @@ internal sealed class PipeServer(SessionManager sessions, string name, string sd
                 await pipe.ReadAtLeastAsync(new byte[1], 1, throwOnEndOfStream: false, deadline.Token);
             }
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException)
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
         {
-            // The client left, or took too long. A session it started goes on.
+            // The client left or took too long, or the service stops. A session it started goes on.
         }
         catch (Exception e)
         {
             Log.Write($"client: {e}");
         }
-        finally { clients.Return(user); }
+        finally
+        {
+            // Before it no longer counts.
+            HangUp(pipe);
+            clients.Return(user);
+        }
     }
 
     /// Reads the whole message in any case, because a client that is still writing would not get the refusal. But nothing looks into it before it

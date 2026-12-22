@@ -43,10 +43,14 @@ public static class PipeClient
 
     private static async Task<Reply> Send(Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience)
     {
+        const int notConnected = 233;
         using var deadline = new CancellationTokenSource(patience);
         await using var pipe = open();
         // Before anything is sent: a request holds a private key and a password.
-        var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
+        IdentityReference? owner;
+        try { owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)); }
+        // The service has hung up already, as it does with too many at once. As an error of its own kind, because nothing was sent yet.
+        catch (Exception e) when (e is InvalidOperationException or IOException) { throw new Win32Exception(notConnected, e.Message); }
         if (!trusted.Equals(owner))
             throw new RefusedException("server_not_trusted", $"the pipe belongs to {owner}");
         await Frame.Write(pipe, request, deadline.Token);

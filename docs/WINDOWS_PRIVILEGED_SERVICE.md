@@ -35,7 +35,7 @@ the step for the sign-out hung, so the three steps after it did not run again. *
   `openvpn\openvpn.exe` in its own folder, which the [installer](WINDOWS_INSTALLER.md) puts there, in a job that ends the
   process when the service ends, however that happens.
   Processes are never found or stopped by their id.
-- **Who may use it.** Members of the local group `PassTunnel Users`, and nobody else, administrators included. The service looks at each request
+- **Who may use it.** Members of the local group `PassTunnel Users`, and SYSTEM, which can do everything on the computer anyway. Nobody else, administrators included. The service looks at each request
   who is in the group now, so somebody who was just added connects without signing out. See [Who may ask](#who-may-ask). A session belongs to the user who started it; another member can neither see nor stop it.
 - **Signing out** of Windows ends the user's session, because the next user could neither end it nor connect. See
   [When the user signs out](#when-the-user-signs-out).
@@ -72,7 +72,7 @@ who was removed. The service therefore decides about each request by itself, fro
 
 1. It reads the message, but looks into nothing in it.
 2. It takes the client's token from the pipe: the user, the groups and the restrictions.
-3. It asks Windows for the members the group has now (`NetLocalGroupGetMembers`, security identifiers only). The request goes on if the user is one of them. If not, the
+3. It asks Windows for the members the group has now (`NetLocalGroupGetMembers`, security identifiers only). The request goes on if the user is one of them, or SYSTEM. If not, the
    message is wiped and the reply is `not_a_member`.
 
 - **Groups in the group**, such as one of a domain: the client goes on if such a member is among the enabled groups of its token. Only the domain's server knows who
@@ -97,6 +97,16 @@ The client tries the first, and the second only if Windows refuses it there. The
 the connections of everybody who uses the VPN. This way they can only take those of people who were added since their last sign-in. Services, scheduled tasks
 without a sign-in and app containers cannot open the second one, nor can `openvpn.exe`. A client may read and write, but not make another instance of either pipe.
 
+**Clients that never close their end.** Windows keeps an instance of a pipe, and with it the name, as long as the service *or* the client has it open. So the service
+disconnects each client before it closes its own end, also when it stops. After that a client's handle holds nothing. A service that was killed could not do that, and the
+next one can find the names still there. It uses such a pipe again if owner, access list and label are exactly those of a pipe it makes for comparison:
+
+- That shows that SYSTEM made the pipe, and that only SYSTEM can wait for clients at it.
+- It does not show which program of SYSTEM that was. An administrator can give a pipe to SYSTEM on purpose, but can change the service too.
+
+A pipe of anybody else is never used. If that is the first pipe, the service does not start (exit code 4). Without the second one it runs, and tries again every 5 seconds. A pipe that fails
+later is made again in the same way. Neither ends a tunnel. All this follows Microsoft's documentation and is **not proven on Windows yet**.
+
 What a hostile standard user on the same computer can do, who is not in the group:
 
 | | Before | Now |
@@ -104,6 +114,7 @@ What a hostile standard user on the same computer can do, who is not in the grou
 | Connect, disconnect, read the state | no | no |
 | Open a pipe of the service | no | the second one: send up to 256 KiB, which are wiped unread, and get a refusal |
 | Keep members from connecting | no | only those added since their last sign-in, with several accounts together or by opening it without a pause |
+| Keep the service from starting, or end it | no | no |
 | Pretend to be the service | no | no |
 | Go on after a removal from the group | until the next sign-in | no |
 

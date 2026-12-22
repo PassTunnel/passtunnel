@@ -79,6 +79,21 @@ internal static class HostileClient
                     }
                 }
 
+            // Opens many connections and never closes its end, also when the service has hung up.
+            case ["keep", var count, var name, var seconds]:
+                var kept = Enumerable.Range(0, int.Parse(count)).Select(_ => PipeClient.Open(name)).ToList();
+                Console.WriteLine("opened");
+                foreach (var pipe in kept)
+                {
+                    // Zero bytes or an error: this end stays open.
+                    try { _ = await pipe.ReadAsync(new byte[1]); }
+                    catch (IOException) { }
+                }
+                Console.WriteLine($"holding {kept.Count(pipe => !pipe.SafePipeHandle.IsClosed)}");
+                await Task.Delay(TimeSpan.FromSeconds(int.Parse(seconds)));
+                GC.KeepAlive(kept);
+                return new Reply("kept");
+
             // Opens a pipe again and again, as fast as it can.
             case ["flood", var name, var seconds]:
                 return Flood(name, TimeSpan.FromSeconds(int.Parse(seconds)));

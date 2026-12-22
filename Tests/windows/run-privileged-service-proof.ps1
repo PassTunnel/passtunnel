@@ -696,8 +696,16 @@ try {
         $squatter = Start-As $null $exe @('hostile', 'listen', $newMembersPipe, '60')
         try {
             if ($squatter.StandardOutput.ReadLine() -ne 'listening') { throw 'The second squatter did not start.' }
-            Assert-StartRefused 4
+            # The members do without it.
+            Start-OurService
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            Assert-Reply (Invoke-Client $mallory @('status')) 'server_not_trusted'
         } finally { $squatter.Kill(); $null = $squatter.WaitForExit(5000) }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        do { Start-Sleep -Milliseconds 500; $reply = Invoke-Client $mallory @('status') } while ($reply.code -cne 'not_a_member' -and $clock.Elapsed.TotalSeconds -lt 20)
+        "the service has the second name $($clock.Elapsed.TotalSeconds.ToString('0.0')) s after it was free: $(Assert-Reply $reply 'not_a_member')"
+        Invoke-Tool "$system32\sc.exe" stop $serviceName
+        $null = Wait-Service Stopped
     }
     Step 'without its library the service does not start' {
         Rename-Item -LiteralPath $installedCore 'elsewhere.dll'
@@ -869,6 +877,72 @@ try {
             if ((Get-ServiceEntry).State -ne 'Running') { throw 'The service has ended.' }
         } finally {
             foreach ($process in $crowd, $flood) { if ($process -and !$process.HasExited) { $process.Kill() } }
+            Remove-Member $carol
+        }
+    }
+
+    # Windows keeps an instance of a pipe as long as one end is open, and these never close theirs.
+    Step 'clients that never close their end stop neither the service nor its next start' {
+        $serviceLog = Join-Path $stateDir 'service.log'
+        function Get-UsedAgain([string]$Name) { @(Get-Content -LiteralPath $serviceLog | Where-Object { $_.EndsWith("${Name}: the pipe of an earlier service is used again") }).Count }
+        # What Windows lists for a pipe as its size. Told, not judged.
+        function Get-Instances {
+            try { "$(@([IO.DirectoryInfo]::new('\\.\pipe\').EnumerateFiles() | Where-Object { $_.FullName.EndsWith('\PassTunnelNewMembers') })[0].Length) instances" } catch { 'instances not known' }
+        }
+        $holders = [Collections.Generic.List[object]]::new()
+        function Start-Holder($User, [int]$Count, [string]$Name) {
+            $process = Start-As $User $exe @('hostile', 'keep', "$Count", $Name, '600')
+            $holders.Add($process)
+            if ($process.StandardOutput.ReadLine() -ne 'opened') { throw 'A client that keeps its end did not start.' }
+            $process
+        }
+        Add-Member $carol
+        try {
+            $null = Connect-Alice
+            $id = (Get-ServiceEntry).ProcessId
+            "before: $(Get-Instances)"
+            $crowd = Start-Holder $mallory 320 $newMembersPipe
+            $line = $crowd.StandardOutput.ReadLine()
+            if ($line -ne 'holding 320') { throw "It said '$line'." }
+            "320 handles kept after the hang-up: $(Get-Instances)"
+            Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            Assert-Traffic $alice
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'in_use'
+            if ((Get-ServiceEntry).ProcessId -ne $id) { throw 'The service has started again.' }
+
+            # A stop, with some that are not hung up yet.
+            $usedAgain = (Get-UsedAgain $pipeName), (Get-UsedAgain $newMembersPipe)
+            $null = Start-Holder $mallory 4 $newMembersPipe
+            $null = Start-Holder $bob 4 $pipeName
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Tool "$system32\sc.exe" stop $serviceName
+            $service = Wait-Service Stopped
+            if ($service.ExitCode -ne 0) { throw "The service ended with $($service.ExitCode)." }
+            "stopped in $($clock.Elapsed.TotalSeconds.ToString('0.0')) s"
+            Start-OurService
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+            if ((Get-UsedAgain $pipeName) -ne $usedAgain[0] -or (Get-UsedAgain $newMembersPipe) -ne $usedAgain[1]) { throw 'After a stop, the names were still there.' }
+            'both names were free after the stop'
+
+            # A service that is killed cannot hang up.
+            $old = (Get-ServiceEntry).ProcessId
+            $null = Start-Holder $mallory 4 $newMembersPipe
+            $null = Start-Holder $bob 4 $pipeName
+            Invoke-Tool "$system32\taskkill.exe" /F /PID $old
+            $null = Wait-Service Running $old
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+            Assert-Reply (Invoke-Client $mallory @('status')) 'not_a_member'
+            if ((Get-UsedAgain $pipeName) -ne $usedAgain[0] + 1 -or (Get-UsedAgain $newMembersPipe) -ne $usedAgain[1] + 1) { throw 'The names were not there any more, so this shows nothing.' }
+            foreach ($holder in $holders) { if ($holder.HasExited) { throw 'A client that keeps its end is gone, so this shows nothing.' } }
+            "both names were still there after the kill, and used again: $(Get-Instances)"
+            $null = Connect-Alice
+            Assert-Traffic $alice
+            Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+            Wait-Clean
+        } finally {
+            foreach ($holder in $holders) { if (!$holder.HasExited) { $holder.Kill() } }
             Remove-Member $carol
         }
     }
