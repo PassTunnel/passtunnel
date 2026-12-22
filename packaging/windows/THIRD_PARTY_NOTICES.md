@@ -18,7 +18,7 @@ aggregation). All files are the unchanged ones of OpenVPN's official releases fo
 | [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | `driver` | MIT | `ovpn-dco-win-COPYRIGHT.MIT.txt` |
 
 **Source code.** `PassTunnel-X.Y.Z-Windows-third-party-source.zip` is published in the same place as the installer. It has the source of OpenVPN, LZO, LZ4,
-pkcs11-helper and ovpn-dco-win at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
+pkcs11-helper, ovpn-dco-win and NSIS at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
 
 ## Parts of PassTunnel's programs
 
@@ -34,7 +34,7 @@ pkcs11-helper and ovpn-dco-win at the versions used, and the scripts OpenVPN's p
 | [ICU](https://github.com/swiftlang/swift-foundation-icu), used by Foundation | Unicode-3.0, with the third-party terms in its license file | `ICU-LICENSE.txt` |
 | [swift-crypto](https://github.com/apple/swift-crypto) with BoringSSL and fiat-crypto | Apache-2.0 | `swift-crypto-LICENSE.txt`, `swift-crypto-NOTICE.txt` |
 | Microsoft Visual C++ runtime: `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` | [Microsoft's terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files), which allow to distribute them with a program | none needed |
-| [NSIS](https://nsis.sourceforge.io), in the installer and uninstaller | zlib/libpng, with other terms for its compression | `NSIS-COPYING.txt` |
+| [NSIS](https://nsis.sourceforge.io), in the installer and uninstaller: its start file and the plug-ins System, nsDialogs and nsExec, built by PassTunnel for 64 bits from NSIS's unchanged source | zlib/libpng; its LZMA module CPL-1.0, with an exception for what is made with it | `NSIS-COPYING.txt` |
 
 ## Trademarks
 

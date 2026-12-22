@@ -6,7 +6,10 @@
 ; Whoever starts this chooses the words after it, and an administrator who allows it to start does not see them. So no path comes from there, and a
 ; name is shown before it is used, as Windows writes it.
 
+; Nothing of this runs as a 32-bit process: the first version did, and crashed on a computer where 64-bit programs start (issue #408).
+; NSIS's package has no parts for this. scripts/build-nsis-windows.ps1 makes them.
 Unicode true
+Target amd64-unicode
 ManifestDPIAware true
 ; What Windows 10 and 11 use themselves. Without it, NSIS takes the font of Windows XP.
 SetFont "Segoe UI" 9
@@ -18,10 +21,13 @@ SetCompressorDictSize 64
 !include MUI2.nsh
 !include LogicLib.nsh
 !include FileFunc.nsh
-!include x64.nsh
 
 ; For PassTunnel.Setup.exe and what it says. Not below %TEMP%, where programs without administrator rights could change them.
 !define TOOLS "$PROGRAMFILES64\PassTunnel.setup"
+; What this is about to do, for a crash: PassTunnel.Setup.exe has a log, but is not there at first. The file is beside that log, where administrators
+; alone can write. Nothing about the person or the computer goes into it.
+!define TRACE_FOLDER "$WINDIR\Logs\PassTunnel"
+!define TRACE_FILE "${TRACE_FOLDER}\installer.log"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PassTunnel"
 
 Name "PassTunnel"
@@ -54,6 +60,9 @@ Var WhoText
 Var Lock
 Var Forgets
 Var ForgetBox
+; Open as long as this runs. Empty: another one has it, or it cannot be written, which stops nothing.
+Var Trace
+Var IsDone
 
 ; ---------------------------------------------------------------- the windows
 
@@ -98,7 +107,31 @@ UninstPage custom un.AskPage un.AskPageLeave
 
 ; ---------------------------------------------------------------- for both
 
+; Windows has the line at once, so it stays when this program is ended.
+!macro TRACE TEXT
+  FileWrite $Trace "${TEXT}$\r$\n"
+!macroend
+
+; Without a plug-in, because that alone can be what fails. It begins anew each time, so it stays short, and goes when all went well.
+!macro OPEN_TRACE WHAT
+  StrCpy $IsDone 0
+  CreateDirectory "${TRACE_FOLDER}"
+  FileOpen $Trace "${TRACE_FILE}" w
+  ClearErrors
+  !insertmacro TRACE "PassTunnel ${VERSION}, ${WHAT}. If it did not end by itself, the last line is what it was doing."
+!macroend
+
+!macro CLOSE_TRACE
+  ${If} $Trace != ""
+  ${AndIf} $IsDone = 1
+    FileClose $Trace
+    StrCpy $Trace ""
+    Delete "${TRACE_FILE}"
+  ${EndIf}
+!macroend
+
 !macro STOP TEXT
+  !insertmacro TRACE "stopped: ${TEXT}"
   MessageBox MB_OK|MB_ICONSTOP "${TEXT}" /SD IDOK
   SetErrorLevel 1
   Quit
@@ -110,9 +143,14 @@ UninstPage custom un.AskPage un.AskPageLeave
   StrCpy $Lock 0
   StrCpy $4 "${TOOLS}"
   StrCpy $2 "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+  !insertmacro TRACE "the first call of a plug-in"
   System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w r2, i 1, *p .r1, p 0) i .r0'
-  ; SECURITY_ATTRIBUTES of a 32-bit program, which this is
-  System::Call '*(i 12, p r1, i 0) p .r3'
+  ; From here on administrators alone can read the trace too, as the log beside it. 0x80000004: and nothing comes from the folder above.
+  System::Call 'advapi32::SetFileSecurityW(w "${TRACE_FOLDER}", i 0x80000004, p r1) i .r0'
+  System::Call 'advapi32::SetFileSecurityW(w "${TRACE_FILE}", i 0x80000004, p r1) i .r0'
+  !insertmacro TRACE "making the folder for the helper"
+  ; SECURITY_ATTRIBUTES of a 64-bit program: the address has 8 bytes and begins at a multiple of 8.
+  System::Call '*(i 24, i 0, p r1, i 0, i 0) p .r3'
   System::Call 'kernel32::CreateDirectoryW(w r4, p r3) i .r0 ?e'
   Pop $5
   System::Free $3
@@ -122,6 +160,7 @@ UninstPage custom un.AskPage un.AskPageLeave
   ${AndIf} $5 <> 183
     !insertmacro STOP "The folder ${TOOLS} cannot be made (error $5)."
   ${EndIf}
+  !insertmacro TRACE "locking it"
   ; To write, shared with nobody, and gone when it is closed
   StrCpy $4 "${TOOLS}\lock"
   System::Call 'kernel32::CreateFileW(w r4, i 0x40000000, i 0, p 0, i 2, i 0x04000000, p 0) p .r6 ?e'
@@ -140,6 +179,7 @@ UninstPage custom un.AskPage un.AskPageLeave
     !insertmacro STOP "PassTunnel is being installed or removed already."
   ${EndIf}
   SetOutPath "${TOOLS}"
+  !insertmacro TRACE "putting the helper there"
 !macroend
 
 !macro CLOSE_TOOLS
@@ -165,6 +205,7 @@ UninstPage custom un.AskPage un.AskPageLeave
       Sleep 250
     ${Next}
   ${EndIf}
+  !insertmacro CLOSE_TRACE
 !macroend
 
 ; The exit code goes to $Code, and what the person has to know to $Message.
@@ -177,6 +218,7 @@ UninstPage custom un.AskPage un.AskPageLeave
   ${OrIf} $Code == "timeout"
     StrCpy $Code 1
   ${EndIf}
+  !insertmacro TRACE "the helper ended with $Code"
   StrCpy $Message "PassTunnel.Setup.exe ended with $Code."
   ${If} ${FileExists} "${TOOLS}\result.txt"
     FileOpen $0 "${TOOLS}\result.txt" r
@@ -199,11 +241,7 @@ UninstPage custom un.AskPage un.AskPageLeave
 ; ---------------------------------------------------------------- the installer
 
 Function .onInit
-  ${IfNot} ${RunningX64}
-    MessageBox MB_OK|MB_ICONSTOP "PassTunnel needs a 64-bit Windows." /SD IDOK
-    SetErrorLevel 24
-    Quit
-  ${EndIf}
+  !insertmacro OPEN_TRACE "installer"
   SetRegView 64
   !insertmacro OPEN_TOOLS
   File "${PAYLOAD}\PassTunnel.Setup.exe"
@@ -216,8 +254,10 @@ Function .onInit
   ClearErrors
   ${GetOptions} $R0 "/USER=" $R1
   ${IfNot} ${Errors}
+    !insertmacro TRACE "asking the helper who is named"
     Call FindUser
   ${EndIf}
+  !insertmacro TRACE "going to the first page, or without windows to the files"
 FunctionEnd
 
 ; Takes the name in $R1, which is never shown: who knows what it says. $Who and $WhoText have the user as Windows writes it.
@@ -291,6 +331,7 @@ Function ChoosePicture
 FunctionEnd
 
 Section "PassTunnel"
+  !insertmacro TRACE "unpacking the files"
   SetShellVarContext all
   InitPluginsDir
   ; Only administrators can write there, so nobody else can have put anything in it.
@@ -306,6 +347,7 @@ Section "PassTunnel"
     ; The first page has shown it.
     StrCpy $Options "$Options --confirmed"
   ${EndIf}
+  !insertmacro TRACE "the helper installs, which is in setup.log"
   !insertmacro RUN_SETUP ExecToLog 'install ${VERSION}$Options'
   ${If} $Code != 0
   ${AndIf} $Code != 11
@@ -318,6 +360,7 @@ Section "PassTunnel"
     StrCpy $FinishText "PassTunnel is ready."
   ${EndIf}
 
+  !insertmacro TRACE "making the shortcut and the entry"
   ; The shortcut starts the app in the folder that is set here.
   SetOutPath "$INSTDIR"
   CreateShortCut "$SMPROGRAMS\PassTunnel.lnk" "$INSTDIR\PassTunnel.exe"
@@ -333,6 +376,8 @@ Section "PassTunnel"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" ${SIZE}
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
+  !insertmacro TRACE "installed"
+  StrCpy $IsDone 1
   ${If} ${Silent}
     !insertmacro CLOSE_TOOLS
   ${EndIf}
@@ -350,6 +395,7 @@ FunctionEnd
 ; ---------------------------------------------------------------- the uninstaller
 
 Function un.onInit
+  !insertmacro OPEN_TRACE "uninstaller"
   SetRegView 64
   !insertmacro OPEN_TOOLS
   StrCpy $INSTDIR "$PROGRAMFILES64\PassTunnel"
@@ -362,6 +408,7 @@ Function un.onInit
   ${IfNot} ${Errors}
     StrCpy $Forgets 1
   ${EndIf}
+  !insertmacro TRACE "going to the first page, or without windows to the helper"
 FunctionEnd
 
 Function un.onGUIEnd
@@ -403,12 +450,15 @@ Section "Uninstall"
   ${If} $Forgets = 1
     StrCpy $Options " --forget"
   ${EndIf}
+  !insertmacro TRACE "the helper uninstalls, which is in setup.log"
   !insertmacro RUN_SETUP ExecToLog 'uninstall$Options'
   ${If} $Code != 0
     !insertmacro FAIL
   ${EndIf}
   Delete "$SMPROGRAMS\PassTunnel.lnk"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  !insertmacro TRACE "uninstalled"
+  StrCpy $IsDone 1
   ${If} ${Silent}
     !insertmacro CLOSE_TOOLS
   ${EndIf}

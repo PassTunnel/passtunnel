@@ -4,6 +4,7 @@
 # 2. On another runner, as a computer without PassTunnel: installs, connects, updates, fails to update and uninstalls, compares the computer
 #    before and after, and takes pictures of the installer's windows.
 # 3. On a third runner, the same beside an OpenVPN 2.6 with an older driver.
+# 4. Opens the installer on Windows 11, which GitHub has only for ARM64 (Tests/windows/installer-start.ps1).
 #
 # The artifact "windows-installer" is what a release would have, with a version number that is only for trying.
 name: Windows installer
@@ -21,6 +22,8 @@ on:
       - Package.swift
       - packaging/linux/licenses/**
       - packaging/windows/**
+      - scripts/assert-windows-x64.ps1
+      - scripts/build-nsis-windows.ps1
       - scripts/build-windows-installer.ps1
       - scripts/install-swift-windows.ps1
       - scripts/invoke-swift-windows.ps1
@@ -41,8 +44,8 @@ defaults:
 
 env:
   OLD_VERSION: 0.9.0
-  NEW_VERSION: 0.9.1
-  BROKEN_VERSION: 0.9.2
+  NEW_VERSION: 0.9.2
+  BROKEN_VERSION: 0.9.3
 
 jobs:
   build:
@@ -154,3 +157,22 @@ jobs:
           path: ${{ runner.temp }}/passtunnel-installer-proof/results/
           if-no-files-found: warn
           retention-days: 14
+
+  client:
+    name: Open it on Windows 11
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/installer
+
+      - name: Open it
+        run: ./Tests/windows/installer-start.ps1 -Installer "$env:RUNNER_TEMP/installer/PassTunnel-$env:NEW_VERSION-Windows-x64.exe"

@@ -22,6 +22,8 @@ $null = New-Item -ItemType Directory -Force -Path $pictures
 $evidence = Join-Path $results 'evidence.log'
 # Always this one, and only administrators can read it.
 $setupLog = Join-Path $env:SystemRoot 'Logs\PassTunnel\setup.log'
+# What the installer's own window was doing. Only there after one that did not go well.
+$trace = Join-Path $env:SystemRoot 'Logs\PassTunnel\installer.log'
 
 $Installers = (Resolve-Path -LiteralPath $Installers).Path
 $installDir = Join-Path $env:ProgramFiles 'PassTunnel'
@@ -164,7 +166,24 @@ function Invoke-Installer([string]$Version, [int]$Expected, [string[]]$Options =
     $code = Invoke-Program (Get-Installer $Version) (@('/S') + $Options)
     if ($code -ne $Expected) { throw "The installer ended with $code, expected $Expected. $(Get-SetupLogEnd)" }
     if (Test-Path -LiteralPath $setupDir) { throw "$setupDir is left." }
+    # The old one can be from before there was a trace.
+    if ($Version -ne $OldVersion) { Assert-Trace $Expected }
     "exit code $Expected"
+}
+
+function Assert-Trace([int]$Code) {
+    if (!$Code) {
+        if (Test-Path -LiteralPath $trace) { throw "The trace is left: $(@(Get-Content -LiteralPath $trace)[-1])" }
+        return
+    }
+    $lines = @(Get-Content -LiteralPath $trace)
+    if ($Code -ne 1 -and $lines[-1] -ne "the helper ended with $Code") { throw "The trace ends with `"$($lines[-1])`"." }
+    if ((Get-Item -LiteralPath $trace).Length -gt 2048) { throw 'The trace is too long.' }
+    foreach ($private in $alice.Name, $bob.Name, $env:USERNAME, $env:COMPUTERNAME, 'Users\') { if ("$lines".Contains($private, 'OrdinalIgnoreCase')) { throw 'The trace has a private word.' } }
+    foreach ($path in $trace, (Split-Path $trace)) {
+        $others = (Get-Acl -LiteralPath $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544' }
+        if ($others) { throw "$path is open to $($others -join ', ')." }
+    }
 }
 
 function Get-SetupLogEnd { if (Test-Path -LiteralPath $setupLog) { @(Get-Content -LiteralPath $setupLog)[-1] } }
@@ -218,6 +237,7 @@ function Invoke-UninstallerCopy([int]$Expected) {
     $code = Invoke-Program $copy @('/S', "_?=$installDir")
     if ($code -ne $Expected) { throw "The uninstaller ended with $code, expected $Expected. $(Get-SetupLogEnd)" }
     if (Test-Path -LiteralPath $setupDir) { throw "$setupDir is left." }
+    Assert-Trace $Expected
     "uninstaller's exit code $Expected"
 }
 
@@ -580,8 +600,8 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         if ($LASTEXITCODE -ne 0) { throw "The app did not start as it should ($LASTEXITCODE)." }
     }
     Step 'a standard user cannot change what was installed' {
-        foreach ($folder in $installDir, "$installDir\openvpn", "$installDir\driver\win11") { $null = Assert-Reply (Invoke-Client $alice @('hostile', 'mkdir', "$folder\hers")) 'win32' '5' }
-        'three folders refused'
+        foreach ($folder in $installDir, "$installDir\openvpn", "$installDir\driver\win11", (Split-Path $trace), "$env:SystemRoot\Logs") { $null = Assert-Reply (Invoke-Client $alice @('hostile', 'mkdir', "$folder\hers")) 'win32' '5' }
+        'three folders refused, and two for the logs'
     }
 
     # ---------------------------------------------------------------- 2. updates
@@ -603,6 +623,13 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         Connect-User $alice
         Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
     }
+    Step 'nothing that was installed runs as a 32-bit process' {
+        $check = "$PSScriptRoot/../../scripts/assert-windows-x64.ps1"
+        $isSeen = $false
+        try { & $check -Path "$env:SystemRoot\SysWOW64\cmd.exe" } catch { $isSeen = $_.Exception.Message -like '*is a 32-bit program*' }
+        if (!$isSeen) { throw 'The check does not see a 32-bit program.' }
+        & $check -Path $installDir 6>&1
+    }
     Step 'an older version is refused' {
         Invoke-Installer $OldVersion 20
         Get-SetupLogEnd
@@ -616,6 +643,16 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         Assert-UserFiles
         Connect-User $alice
         Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+    }
+    Step 'an installer that is ended in the middle says where that was' {
+        $process = Start-Process -FilePath (Get-Installer $NewVersion) -ArgumentList '/S' -PassThru
+        $null = $process.Handle
+        for ($i = 0; $i -lt 3000 -and !(Test-Path -LiteralPath "$installDir.new"); $i++) { Start-Sleep -Milliseconds 20 }
+        $process.Kill($true)
+        if (!$process.WaitForExit(10000)) { throw 'It did not end.' }
+        $last = @(Get-Content -LiteralPath $trace)[-1]
+        if ($last -ne 'unpacking the files') { throw "The trace ends with `"$last`"." }
+        "`"$last`". The next one has to do with what is left"
     }
     Step 'the same version again repairs' {
         Stop-Service PassTunnel
@@ -649,12 +686,15 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         "nothing written, renamed or deleted in $($result.seen -join ', ')"
     }
     Step 'only one installer at a time' {
-        $first = Start-Process -FilePath (Get-Installer $NewVersion) -ArgumentList '/S' -PassThru
-        $null = $first.Handle
-        for ($i = 0; $i -lt 100 -and !(Test-Path -LiteralPath $setupDir); $i++) { Start-Sleep -Milliseconds 100 }
-        $code = Invoke-Program (Get-Installer $NewVersion) @('/S')
-        if (!$first.WaitForExit(300000)) { $first.Kill($true); throw 'The first installer did not end.' }
-        if ($code -ne 1 -or $first.ExitCode -ne 0) { throw "They ended with $($first.ExitCode) and $code." }
+        # The older one also, which is refused for its version when it is alone.
+        foreach ($pair in @($NewVersion, $NewVersion, 0), @($NewVersion, $OldVersion, 0), @($OldVersion, $NewVersion, 20)) {
+            $first = Start-Process -FilePath (Get-Installer $pair[0]) -ArgumentList '/S' -PassThru
+            $null = $first.Handle
+            for ($i = 0; $i -lt 100 -and !(Test-Path -LiteralPath $setupDir); $i++) { Start-Sleep -Milliseconds 100 }
+            $code = Invoke-Program (Get-Installer $pair[1]) @('/S')
+            if (!$first.WaitForExit(300000)) { $first.Kill($true); throw 'The first installer did not end.' }
+            if ($code -ne 1 -or $first.ExitCode -ne $pair[2]) { throw "$($pair[0]) and $($pair[1]) ended with $($first.ExitCode) and $code." }
+        }
         Assert-Installed $NewVersion
     }
     Step 'a program that has a file open is named, and nothing changes' {
@@ -682,6 +722,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         if (!(Test-Path -LiteralPath $run)) { $null = New-Item -Path $run }
         $null = New-ItemProperty -LiteralPath $run -Name PassTunnel -Value "`"$installDir\PassTunnel.exe`" --background" -Force
         Invoke-Uninstaller
+        Assert-Trace 0
         if ((Get-Item -LiteralPath $run).GetValueNames() -contains 'PassTunnel') { throw 'The entry for the start is left.' }
         Assert-UserFiles
         Assert-NoTraceOfUs
@@ -716,6 +757,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     Step 'installing with the windows' {
         Invoke-Clicker @('install', (Get-Installer $NewVersion), $pictures)
         Assert-Installed $NewVersion
+        Assert-Trace 0
         Register-Adapter
         "members: $(@(Get-LocalGroupMember -Name $groupName).Name -join ', ')"
         for ($i = 0; $i -lt 60 -and !($app = @(Get-Process -Name PassTunnel -ErrorAction SilentlyContinue)).Count; $i++) { Start-Sleep -Milliseconds 500 }
@@ -726,6 +768,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         Set-Content -LiteralPath (Join-Path $mine 'mine.txt') -Value 'mine'
         Invoke-Clicker @('uninstall', (Join-Path $installDir 'Uninstall.exe'), $pictures, '--forget')
         if (Test-Path -LiteralPath $mine) { throw 'The profiles are still there.' }
+        Assert-Trace 0
         Assert-UserFiles
         Assert-NoTraceOfUs
         Assert-Same $clean { Get-MachineState }

@@ -614,7 +614,7 @@ script before they build (`swift package resolve`, which changes nothing that is
 ([WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md#publishing-it-with-a-release)). For that, `release.yml` would have to:
 
 1. have a job on `windows-2025` after **Plan**, which builds the two Swift libraries as that workflow does and runs the script with the planned version.
-   It needs no secret while the installer is unsigned. It takes about 15 minutes, before the approval is asked for;
+   It needs Python, which that runner has, and no secret while the installer is unsigned. It takes about 15 minutes, before the approval is asked for;
 2. hand on the three files it makes: `PassTunnel-X.Y.Z-Windows-x64.exe`, `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt` and
    `PassTunnel-X.Y.Z-Windows-third-party-source.zip`. The last one is not optional: the GPL wants OpenVPN's source in the same place as the installer;
 3. have the job **Build and publish** wait for it, check the files against the hashes, attest them like the Mac's
