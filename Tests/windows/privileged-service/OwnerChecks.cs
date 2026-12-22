@@ -63,6 +63,9 @@ internal static class OwnerChecks
         }
 
         public Task<Reply> Connect(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n"), ProfileId: caller == Alice ? "first" : "second"));
+
+        /// As an app from before the service knew profiles.
+        public Task<Reply> ConnectUnnamed(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n")));
         public Reply Ask(Caller caller, string what) => Manager.Handle(caller, new Request(what)).GetAwaiter().GetResult();
     }
 
@@ -87,7 +90,15 @@ internal static class OwnerChecks
         world.Ask(Bob, "disconnect");
         Check("ending another session does not overwrite it", world.Ask(Alice, "status").LastEnd?.ProfileId == "first"
             && world.Ask(Bob, "status").LastEnd is { ProfileId: "second", ConnectMilliseconds: null });
-        Check("a profile label is bounded", world.Manager.Handle(Alice, new Request("connect", ProfileId: new string('a', 65))).Result.Code == "bad_request");
+        Check("a profile's name is short and has nothing but letters, digits and dashes", new[] { "", new string('a', 65), "Work", "a/b", "a\n", "é" }
+            .All(id => world.Manager.Handle(Alice, new Request("connect", ProfileId: id)).Result.Code == "bad_request"));
+
+        world = new World(core);
+        world.Ask(Alice, "disconnect");
+        var old = world.ConnectUnnamed(Alice);
+        world.Session!.ComeUp();
+        Check("an older app gets only what it knows", new[] { old.Result, world.Ask(Alice, "status"), world.Ask(Alice, "disconnect"), world.Ask(Alice, "status") }
+            .All(reply => reply is { ProfileId: null, Since: null, ConnectMilliseconds: null, LastEnd: null }));
 
         world = new World(core, isUp: false);
         world.Manager.SignedOut(AlicePlace);

@@ -530,6 +530,8 @@ internal static class PolicyChecks
             Reasons.Requested, new(1, "up", "not allowed"), "work", DateTimeOffset.UtcNow, 123,
             new("other", DateTimeOffset.UnixEpoch, "disconnected", Reasons.Requested, 789, false));
         Check("a reply with everything survives it, too", Frame.ToJson(ReadBack<Reply, Reply>(reply)) == Frame.ToJson(reply));
+        Check("a reply with nothing in a field leaves it out, for an older app", Frame.ToJson(new Reply("disconnected")) == "{\"code\":\"disconnected\",\"signInSent\":false}");
+        Check("a newer service may say more", ReadBack<object, Reply>(new { code = "connected", mood = "good" }).Code == "connected");
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");
         Check("a request without an operation", Code(() => ReadBack(new { config = "" })) == "bad_request");
         Check("a config that is not Base64", Code(() => ReadBack(new { op = "connect", config = "client\n" })) == "bad_request");
