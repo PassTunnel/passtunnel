@@ -13,16 +13,16 @@ jobs:
   measure:
     name: ${{ matrix.kind }} ${{ matrix.number }}
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 1
       matrix:
         include:
-          - { kind: cut, number: 1 }
-          - { kind: cut, number: 2 }
-          - { kind: crash, number: 1 }
-          - { kind: product, number: 0 }
+          - { kind: product, number: 1, minutes: 12 }
+          - { kind: wsl, number: 1, minutes: 4 }
+          - { kind: product, number: 2, minutes: 12 }
+          - { kind: wsl, number: 2, minutes: 4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

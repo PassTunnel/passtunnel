@@ -120,7 +120,7 @@ if ($Kind -eq 'product') {
     for ($round = 1; $round -eq 1 -or [DateTime]::UtcNow -lt $end; $round++) {
         $null = Invoke-Timed $installer @('/S', "/USER=$env:USERNAME") 300
         Add-Count "install $LASTEXITCODE"
-        if ($LASTEXITCODE) { Get-Content "$env:SystemRoot\Logs\PassTunnel\setup.log" -Tail 5 | ForEach-Object { Say $_ }; throw 'install' }
+        if ($LASTEXITCODE) { Get-Content "$env:SystemRoot\Logs\PassTunnel\setup.log" -Tail 5 | ForEach-Object { Say $_ }; throw "install $LASTEXITCODE" }
         for ($i = 0; $i -lt 3; $i++) {
             foreach ($name in 'split', 'full') {
                 $reply = Ask @('connect', "$root\$name.ovpn")
@@ -135,8 +135,11 @@ if ($Kind -eq 'product') {
         # While connected.
         $null = Ask @('connect', "$root\full.ovpn")
         Copy-Item "$installDir\Uninstall.exe" "$root\Uninstall.exe" -Force
-        $null = Invoke-Timed "$root\Uninstall.exe" @('/S', "_?=$installDir") 300
-        Add-Count "uninstall $LASTEXITCODE"
+        # The last one without quotes although it has a space: otherwise it goes on as a copy, and nobody waits for that.
+        $process = Start-Process "$root\Uninstall.exe" -ArgumentList '/S', "_?=$installDir" -PassThru
+        $null = $process.Handle
+        if (!$process.WaitForExit(300000)) { throw 'The uninstaller did not end.' }
+        Add-Count "uninstall $($process.ExitCode)"
         Say "round ${round}: $(($counts.GetEnumerator() | ForEach-Object { "$($_.Key) x$($_.Value)" }) -join ', ')"
     }
     Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force
