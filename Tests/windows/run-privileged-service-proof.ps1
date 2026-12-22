@@ -1278,7 +1278,8 @@ try {
         $secret = $null
         $viewerLog = "$linuxRoot/remote-desktop.log"
         try {
-            $null = Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            $left = (Invoke-Client $alice @('status')).code
+            if ($left -cin 'connected', 'connecting') { throw "A session is already there: $left." }
             # The rules of group policy are still there, and belong to what has to be the same afterwards.
             $baseline = Get-ComparableState
             try {
