@@ -350,6 +350,7 @@ if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
 }
 
 Invoke-Part { & "$PSScriptRoot/assert-windows-x64.ps1" -Path $payload }
+Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payload 'PassTunnel.exe') }
 
 # ---------------------------------------------------------------- signatures, the list of files, the installer
 
