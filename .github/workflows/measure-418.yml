@@ -1,0 +1,48 @@
+# Temporary, for issue 418.
+name: Measure 418
+on:
+  push:
+    branches: [fix/418-lost-machine]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  measure:
+    name: ${{ matrix.kind }} ${{ matrix.number }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { kind: cut, number: 1 }
+          - { kind: cut, number: 2 }
+          - { kind: crash, number: 1 }
+          - { kind: product, number: 0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get what sends the records
+        run: |
+          $null = New-Item -ItemType Directory -Force C:\measure418
+          Set-Location C:\measure418
+          npm install --no-audit --no-fund --ignore-scripts --silent '@actions/artifact@6.3.1'
+          if ($LASTEXITCODE) { throw 'npm' }
+      - uses: ./.github/actions/measure-418
+        with:
+          label: ${{ matrix.kind }}-${{ matrix.number }}
+      - name: Get the installer
+        if: matrix.kind == 'product'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/installers
+          run-id: 51166135106
+          github-token: ${{ github.token }}
+      - name: Measure
+        run: ./Tests/windows/measure-418.ps1 -Kind ${{ matrix.kind }} -Minutes ${{ matrix.minutes || 4 }}

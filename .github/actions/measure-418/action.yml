@@ -1,0 +1,8 @@
+name: Heartbeat (temporary, issue 418)
+description: Uploads small records while the job runs, so that they survive the machine.
+inputs:
+  label:
+    required: true
+runs:
+  using: node24
+  main: start.cjs
