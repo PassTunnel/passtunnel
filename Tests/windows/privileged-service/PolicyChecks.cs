@@ -38,6 +38,7 @@ internal static class PolicyChecks
         Listener();
         Endings();
         Addresses();
+        Adapter();
         NetworkChecks.Run();
         Pipe();
         Files();
@@ -48,11 +49,45 @@ internal static class PolicyChecks
             && Marshal.SizeOf<Native.UnicastAddressRow>() == 80 && Marshal.SizeOf<Native.ForwardRow>() == 104
             && Marshal.SizeOf<Native.InterfaceRow>() == 168 && Marshal.SizeOf<Native.TcpRow>() == 24
             && Marshal.SizeOf<Native.MandatoryLabel>() == 16
+            && Marshal.SizeOf<Native.DeviceInfo>() == 32 && Marshal.SizeOf<Native.PropertyChange>() == 20
             && Marshal.SizeOf<Native.ServiceStatus>() == 28 && Marshal.SizeOf<Native.ServiceTableEntry>() == 16);
 
         var scope = library == null ? ", without the sanitizer" : "";
         Console.WriteLine($"{count - failures} of {count} policy checks passed{scope}");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// Who may open the adapter, and with which driver.
+    private static void Adapter()
+    {
+        const int denied = 5;
+        // One letter for each try: o is open, d denied, and the last one goes on for ever. First openvpn.exe's, then SYSTEM's.
+        (AdapterAccess.Finding, int) Judge(string openVpn, string system, int stopsAt = 1000)
+        {
+            var (asOpenVpn, asSystem, waits) = (0, 0, 0);
+            int Next(string tries, ref int at) => tries[Math.Min(at++, tries.Length - 1)] switch { 'o' => 0, 'd' => denied, _ => 2 };
+            return (AdapterAccess.Judge(() => Next(openVpn, ref asOpenVpn), () => Next(system, ref asSystem), () => ++waits == stopsAt), waits);
+        }
+        Check("an adapter openvpn.exe may open is left as it is", Judge("o", "o") == (AdapterAccess.Finding.Fine, 0));
+        Check("so is one that is not there yet", Judge("x", "o") == (AdapterAccess.Finding.Fine, 0));
+        Check("one that lets SYSTEM in only is found after several tries", Judge("d", "o") == (AdapterAccess.Finding.NotAllowed, 3));
+        Check("one that another program holds is in use", Judge("d", "d") == (AdapterAccess.Finding.InUse, 20));
+        Check("one that our last session still held is waited for", Judge("ddddo", "d") == (AdapterAccess.Finding.Fine, 4));
+        Check("a program that takes it between two tries is not a question of rights", Judge("dddo", "ooo") == (AdapterAccess.Finding.Fine, 3));
+        Check("nor is one that comes and goes", Judge("d", string.Concat(Enumerable.Repeat("oood", 20))) is (AdapterAccess.Finding.InUse, _));
+        Check("a stop ends the wait", Judge("d", "d", 2) == (AdapterAccess.Finding.Stopped, 2) && Judge("d", "o", 1) == (AdapterAccess.Finding.Stopped, 1));
+
+        static string Driver(string? written, string? loaded)
+        {
+            try { AdapterAccess.CheckDriver(written == null ? null : Version.Parse(written), loaded == null ? null : Version.Parse(loaded)); }
+            catch (RefusedException e) { return $"{e.Reply.Code} {e.Reply.Detail}"; }
+            return "";
+        }
+        Check("a good driver passes", Driver("1.3.3.0", "1.3.3") == "" && Driver("2.8.15.0", "2.8.15") == "" && Driver("2.8.15.0", null) == "" && Driver(null, "2.8.2") == "");
+        Check("a bad one that was put there later does not",
+            new[] { "1.2.1", "1.3.0", "2.5.8", "2.8.0", "2.8.1" }.All(version => Driver(version + ".0", version) == $"driver_not_supported ovpn-dco {version}.0"));
+        Check("nor one that only runs, or is only written down", Driver("2.8.15.0", "2.8.0") == "driver_not_supported ovpn-dco 2.8.0" && Driver("2.8.0.0", "2.8.15") != "");
+        Check("nor one nobody knows the version of", Driver(null, null) != "");
     }
 
     private static void WindowsOptions(PassTunnelCore core)

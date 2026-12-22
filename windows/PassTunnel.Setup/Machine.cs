@@ -26,7 +26,7 @@ internal sealed record Driver(string Name, Version Version)
     public override int GetHashCode() => HashCode.Combine(Name, Version);
 }
 
-/// <param name="IsThere">False when only the name is left in the registry.</param>
+/// <param name="IsThere">False when only the name is left in the registry, even if its device number now belongs to another adapter.</param>
 /// <param name="IsOpenVpn">Whether it belongs to the driver ovpn-dco.</param>
 /// <param name="Driver">The name of the package it uses. Null when it has none, or when Windows does not say.</param>
 internal sealed record Adapter(Guid Id, string Name, bool IsThere, bool IsOpenVpn, string? Driver = null);

@@ -97,6 +97,10 @@ internal static class Native
         public uint Function, Change, Scope, HardwareProfile;
     }
 
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool DeviceIoControl(
+        SafePipeHandle device, uint code, IntPtr input, int inputSize, [Out] int[] output, int outputSize, out int returned, IntPtr overlapped);
+
     [DllImport("cfgmgr32", CharSet = CharSet.Unicode)]
     public static extern int CM_Get_Device_Interface_ListW(ref Guid kind, string instance, [Out] char[] list, int size, uint flags);
 
