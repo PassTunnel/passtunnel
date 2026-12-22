@@ -1,12 +1,14 @@
 namespace PassTunnel.App.State;
 
 /// The field for the code secret, in the review and in the editor. The secret itself is only in `Text`, and only until it was read.
-public sealed class SecretState(IAppActions actions) : Observable
+public sealed class SecretState(IAppActions actions, CodeSettings? saved = null) : Observable
 {
     private string text = "";
     private CodeState? code;
     private bool isWrong, isRequired;
-    private int digits = 6;
+    private CodeSettings settings = saved ?? new();
+    private string period = $"{(saved ?? new()).Period}";
+    private bool isOpen = IsUnusual(saved ?? new());
     private string? wrongText;
 
     /// A secret that is typed is only read when the user says that it is complete: every 2 letters are a secret, too. One that
@@ -35,10 +37,11 @@ public sealed class SecretState(IAppActions actions) : Observable
     /// The secret itself, for whoever read it.
     public IDisposable? Key { get; private set; }
 
-    public void Accept(IDisposable key, CodeState first, int digitCount)
+    public void Accept(IDisposable key, CodeState first, CodeSettings codes)
     {
         Key?.Dispose();
-        (Key, text, digits, isWrong, IsRemoved) = (key, "", digitCount, false, false);
+        (Key, text, isWrong, IsRemoved) = (key, "", false, false);
+        (settings, period, isOpen) = (codes, $"{codes.Period}", IsUnusual(codes));
         Code = first;
     }
 
@@ -56,7 +59,6 @@ public sealed class SecretState(IAppActions actions) : Observable
 
     /// The code of the secret that was added, to compare with an authenticator app.
     public CodeState? Code { get => code; set => Set(ref code, value); }
-    public int Digits { get => digits; set => Set(ref digits, value); }
     public bool IsWrong { get => isWrong; set => Set(ref isWrong, value); }
 
     /// The profile says that the server asks for a code.
@@ -66,7 +68,8 @@ public sealed class SecretState(IAppActions actions) : Observable
     public bool IsNotAdded => code == null;
     public bool IsMissing => IsRequired && IsNotAdded && !isWrong;
     public bool IsOptional => !IsRequired && IsNotAdded && !isWrong;
-    public string AddedText => string.Format(Texts.SecretAdded, digits, code?.Period);
+    public string AddedText => string.Format(Texts.SecretAdded, settings.Digits, settings.Period)
+        + (settings.Algorithm == new CodeSettings().Algorithm ? "" : " · " + CodeSettings.NameOf(settings.Algorithm));
     public string WrongText => wrongText ?? Texts.SecretWrong;
 
     /// The button beside the field pastes, or takes what was typed.
@@ -84,6 +87,59 @@ public sealed class SecretState(IAppActions actions) : Observable
     /// The user took out the saved one. One that is only not readable has no code to show either, and stays.
     public bool IsRemoved { get; private set; }
     public Command Remove => new(() => { Forget(); IsRemoved = true; Code = null; });
+
+    // MARK: how it makes codes
+
+    /// From the link, from the saved profile, or chosen here.
+    public CodeSettings Settings
+    {
+        get => settings;
+        private set
+        {
+            if (value == settings) return;
+            settings = value;
+            actions.ShowCode(this);
+            Changed();
+        }
+    }
+
+    /// Few users ever need them. Those who do have them in view.
+    public bool ShowsSettings => IsAdded && (isOpen || IsPeriodWrong);
+    public string SettingsSpoken => ShowsSettings ? Texts.AdvancedHide : Texts.AdvancedShow;
+    public Command ToggleSettings => new(() => Set(ref isOpen, !isOpen, nameof(ShowsSettings)));
+    private static bool IsUnusual(CodeSettings settings) => settings != new CodeSettings();
+
+    /// The usual ones to choose from. Any other can be typed.
+    public IReadOnlyList<string> Periods { get; } = ["15", "30", "60"];
+
+    /// As it is in the field. What is no period changes nothing, and has to be put right before the profile is saved.
+    public string? Period
+    {
+        get => period;
+        set
+        {
+            Set(ref period, value ?? "");
+            if (CodeSettings.ReadPeriod(period) is { } seconds) Settings = settings with { Period = seconds };
+        }
+    }
+
+    public bool IsPeriodWrong => IsAdded && CodeSettings.ReadPeriod(period) == null;
+    public string PeriodWrongText => string.Format(Texts.PeriodWrong, CodeSettings.MaxPeriod);
+
+    // A list that is going away says that nothing is chosen.
+    public IReadOnlyList<string> DigitChoices { get; } = [.. CodeSettings.AllDigits.Select(digits => $"{digits}")];
+    public int DigitsIndex
+    {
+        get => CodeSettings.AllDigits.ToList().IndexOf(settings.Digits);
+        set { if (value >= 0) Settings = settings with { Digits = CodeSettings.AllDigits[value] }; }
+    }
+
+    public IReadOnlyList<string> Algorithms { get; } = [.. CodeSettings.AllAlgorithms.Select(CodeSettings.NameOf)];
+    public int AlgorithmIndex
+    {
+        get => CodeSettings.AllAlgorithms.ToList().IndexOf(settings.Algorithm);
+        set { if (value >= 0) Settings = settings with { Algorithm = CodeSettings.AllAlgorithms[value] }; }
+    }
 }
 
 /// Files that a profile names and that are not in its folder. A profile from somebody else could take any file of the user into itself, and with
@@ -107,6 +163,7 @@ public sealed class ReviewState : Observable
     private readonly OutsideFiles? outside;
     private string name = "", userName = "", password = "";
     private string? problem;
+    private int formatIndex;
 
     public ReviewState(AppState app, IAppActions actions)
     {
@@ -153,6 +210,11 @@ public sealed class ReviewState : Observable
     public string UserName { get => userName; set => Set(ref userName, value); }
     public string Password { get => password; set => Set(ref password, value); }
     public SecretState Secret { get; }
+    public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
+    public IReadOnlyList<string> Formats => ProfileState.FormatNames;
+
+    /// As in `EditState`.
+    public bool HasFormat => SignsIn && Secret is { IsAdded: true, IsRequired: false };
 
     public string Title => string.Format(Texts.Review, FileName);
     public string Subtitle => string.Format(Texts.ReviewFrom, Folder);
@@ -171,13 +233,15 @@ public sealed class ReviewState : Observable
     [
         userName.Trim().Length == 0 ? Texts.AddUserToFinish : null,
         password.Length == 0 ? Texts.AddPasswordToFinish : null,
-        Secret.IsWrong || Secret.IsMissing ? Texts.AddSecretToFinish : null
+        Secret.IsWrong || Secret.IsMissing ? Texts.AddSecretToFinish : Secret.IsPeriodWrong ? Texts.CorrectPeriodToFinish : null
     ];
 
     public bool IsComplete => Missing.All(text => text == null);
     public string? NextStep => problem ?? Missing.FirstOrDefault(text => text != null);
     public string MissingText => IsComplete ? Texts.NothingMissing
-        : string.Format(Texts.MissingOf, Missing.Count(text => text != null), (outside == null ? 0 : 1) + (!SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong ? 4 : 3));
+        : string.Format(
+            Texts.MissingOf, Missing.Count(text => text != null),
+            (outside == null ? 0 : 1) + (!SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong || Secret.IsPeriodWrong ? 4 : 3));
 
     public Command Add => new(() => { Secret.Finish(); if (IsComplete) app.Selected = actions.Add(this) ?? app.Selected; });
     public Command Cancel => new(app.StartAdd);
@@ -210,7 +274,7 @@ public sealed class EditState : DialogState
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
-        Secret = new SecretState(actions) { Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
+        Secret = new SecretState(actions, profile.Codes) { Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
 
@@ -255,7 +319,7 @@ public sealed class EditState : DialogState
 
     public SecretState Secret { get; }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
-    public IReadOnlyList<string> Formats { get; } = [.. Enum.GetValues<CodeFormat>().Select(ProfileState.FormatName)];
+    public IReadOnlyList<string> Formats => ProfileState.FormatNames;
 
     public override string Title => string.Format(Texts.EditProfile, Profile.Name);
     public override bool IsWide => true;
@@ -267,7 +331,7 @@ public sealed class EditState : DialogState
 
     /// A profile that had only its certificate has no saved password.
     private bool CanSignIn =>
-        userName.Trim().Length > 0 && (Profile.SignsIn || password.Length > 0) && !Secret.IsWrong && !Secret.IsMissing;
+        userName.Trim().Length > 0 && (Profile.SignsIn || password.Length > 0) && Secret is { IsWrong: false, IsMissing: false, IsPeriodWrong: false };
 
     public Command Save => new(() =>
     {

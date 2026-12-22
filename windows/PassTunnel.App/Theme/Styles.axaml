@@ -172,6 +172,9 @@
     <Setter Property="MinHeight" Value="32" />
     <Setter Property="CornerRadius" Value="4" />
   </Style>
+  <Style Selector="ComboBox.wrong /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
+  </Style>
   <Style Selector="ToggleSwitch">
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="Padding" Value="0" />

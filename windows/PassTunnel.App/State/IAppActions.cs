@@ -17,6 +17,9 @@ public interface IAppActions
     /// Checks what was typed into `secret`.
     void ReadSecret(SecretState secret);
 
+    /// Works out the code of `secret` again, after its settings were changed.
+    void ShowCode(SecretState secret);
+
     /// Null when it could not be saved. Then the review says why.
     ProfileState? Add(ReviewState review);
 

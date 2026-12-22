@@ -77,6 +77,10 @@
                   <TextBlock Text="{x:Static t:Texts.CodeSecret}" />
                   <v:SecretField DataContext="{Binding Secret}" />
                 </StackPanel>
+                <StackPanel Spacing="5" IsVisible="{Binding HasFormat}">
+                  <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />
+                  <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeFormat}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
+                </StackPanel>
               </StackPanel>
             </StackPanel>
           </Border>

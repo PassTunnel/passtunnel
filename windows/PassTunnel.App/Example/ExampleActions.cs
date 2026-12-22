@@ -33,6 +33,10 @@ public sealed class ExampleActions(AppState app) : IAppActions
         if (!secret.IsWrong && (isLink || text.Length >= 16)) secret.Code = ExampleData.Code("New", DateTimeOffset.Now);
     }
 
+    /// At the time of the example, so that the pictures are always the same.
+    public void ShowCode(SecretState secret) => secret.Code = ExampleData.Code(
+        (app.Dialog as EditState)?.Profile.Name ?? "New", app.Profiles.FirstOrDefault()?.Now ?? DateTimeOffset.Now, secret.Settings);
+
     public ProfileState? Add(ReviewState review) =>
         ExampleData.Add(app, review.Name.Trim(), review.Server, DateTimeOffset.Now, review.Transport, review.Secret.IsAdded);
 
@@ -42,7 +46,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
     {
         var profile = edit.Profile;
         (profile.Name, profile.UserName, profile.FileName) = (edit.Name.Trim(), edit.UserName.Trim(), edit.File);
-        (profile.Format, profile.Code) = ((CodeFormat)edit.FormatIndex, edit.Secret.Code);
+        (profile.Format, profile.Code, profile.Codes) = ((CodeFormat)edit.FormatIndex, edit.Secret.Code, edit.Secret.Settings);
         return true;
     }
 

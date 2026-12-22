@@ -286,6 +286,15 @@
   <data name="SecretOptional" xml:space="preserve"><value>Optional. Add it when your VPN asks for a one-time code with the password.</value></data>
   <data name="SecretAdded" xml:space="preserve"><value>Secret added · {0} digits · {1} s</value></data>
   <data name="SecretMatch" xml:space="preserve"><value>It should match the code in your authenticator app.</value></data>
+  <data name="Advanced" xml:space="preserve"><value>Advanced</value></data>
+  <data name="AdvancedShow" xml:space="preserve"><value>Advanced: show period, digits and algorithm</value></data>
+  <data name="AdvancedHide" xml:space="preserve"><value>Advanced: hide period, digits and algorithm</value></data>
+  <data name="Period" xml:space="preserve"><value>Period (s)</value><comment>How many seconds a one-time code lasts. There is little room.</comment></data>
+  <data name="PeriodSpoken" xml:space="preserve"><value>Period in seconds</value></data>
+  <data name="PeriodWrong" xml:space="preserve"><value>The period is a whole number of seconds from 1 to {0}.</value></data>
+  <data name="Digits" xml:space="preserve"><value>Digits</value></data>
+  <data name="Algorithm" xml:space="preserve"><value>Algorithm</value></data>
+  <data name="AdvancedWhy" xml:space="preserve"><value>An otpauth:// link sets these automatically. Change them only if your provider says so, or if the code does not match.</value></data>
   <data name="SecretWrong" xml:space="preserve"><value>This is not a code secret. Paste the letters and digits under the QR code, or the otpauth:// link.</value></data>
   <data name="SecretCounter" xml:space="preserve"><value>This secret is for codes that count instead of following the time. PassTunnel does not support them.</value></data>
   <data name="SecretNothing" xml:space="preserve"><value>Copy the secret or the otpauth:// link first.</value></data>
@@ -301,6 +310,7 @@
   <data name="AddUserToFinish" xml:space="preserve"><value>Add the user name to finish.</value></data>
   <data name="AddPasswordToFinish" xml:space="preserve"><value>Add the password to finish.</value></data>
   <data name="AddSecretToFinish" xml:space="preserve"><value>Add the code secret to finish.</value></data>
+  <data name="CorrectPeriodToFinish" xml:space="preserve"><value>Correct the period of the code to finish.</value></data>
   <data name="AddProfile" xml:space="preserve"><value>Add profile</value></data>
 
   <!-- Edit -->

@@ -39,6 +39,9 @@ public sealed record ProfileChange
     public string? FileName { get; init; }
     public string? Password { get; init; }
     public CodeKey? CodeKey { get; init; }
+
+    /// Other than those of `CodeKey`, or for the secret that is saved: it stays encrypted as it is.
+    public CodeSettings? Codes { get; init; }
     public bool RemovesCode { get; init; }
 }
 
@@ -140,11 +143,9 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             profile = profile with { Password = protector.Protect(bytes, PasswordPurpose) };
             SecretBytes.Wipe(bytes);
         }
-        if (change.CodeKey is { } key)
-        {
-            fields.AddRange([("digits", $"{key.Settings.Digits}"), ("period", $"{key.Settings.Period}"), ("algorithm", key.Settings.Algorithm)]);
-            profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
-        }
+        if ((change.Codes ?? change.CodeKey?.Settings) is { } codes)
+            fields.AddRange([("digits", $"{codes.Digits}"), ("period", $"{codes.Period}"), ("algorithm", codes.Algorithm)]);
+        if (change.CodeKey is { } key) profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
         else if (change.RemovesCode) profile = profile with { CodeSecret = null };
         profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
         if (!profile.SignsIn) profile = profile with { Password = null, CodeSecret = null };

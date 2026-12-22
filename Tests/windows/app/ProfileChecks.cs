@@ -37,6 +37,9 @@ internal static class ProfileChecks
         ("a secret that is typed is read when it is complete", TypedSecret),
         ("a secret that counts, or none, is refused", OtherSecrets),
         ("the code on the page follows the clock", CodeFollows),
+        ("the settings of a code are chosen in the review, and its code follows", ChosenSettings),
+        ("the limits of a code's settings are those of the library", SettingsLimits),
+        ("a saved profile gets another period without its secret", OtherPeriod),
         ("a server with a field for the code gets it there", Separate),
         ("a profile with only a certificate asks for nothing", CertificateOnly)
     ];
@@ -615,7 +618,7 @@ internal static class ProfileChecks
         review.Secret.Remove.Execute(null);
         world.Clipboard.Text = "otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256";
         review.Secret.Use.Execute(null);
-        Same((8, 60.0), (review.Secret.Digits, review.Secret.Code!.Period), "settings from the link");
+        Same((new CodeSettings(8, 60, "sha256"), 60), (review.Secret.Settings, review.Secret.Code!.Period), "settings from the link");
     }
 
     private static void OtherSecrets()
@@ -631,6 +634,127 @@ internal static class ProfileChecks
         world.Clipboard.Text = null;
         review.Secret.Use.Execute(null);
         Same(Texts.SecretNothing, review.Secret.WrongText, "an empty clipboard");
+    }
+
+    /// As a link has them.
+    private static string Link(string settings) => $"otpauth://totp/Acme:alice?secret={Secret}&{settings}";
+
+    private static void ChosenSettings()
+    {
+        var world = new World();
+        var review = world.Review();
+        (review.UserName, review.Password) = ("alice", Password);
+        That(!review.HasFormat, "a format without a code");
+        review.Secret.Text = Secret;
+        Same(new CodeSettings(6, 30, "sha1"), review.Secret.Settings, "settings of a secret alone");
+        That(!review.Secret.ShowsSettings && review.HasFormat, "the settings are in the way");
+
+        review.Secret.ToggleSettings.Execute(null);
+        That(review.Secret.ShowsSettings, "the settings are not shown");
+        review.Secret.Period = "60";
+        Same(Code(Start, Link("period=60")), review.Secret.Code!.Current, "code with another period");
+        review.Secret.DigitsIndex = 2;
+        Same(Code(Start, Link("period=60&digits=8")), review.Secret.Code!.Current, "code with more digits");
+        review.Secret.AlgorithmIndex = 1;
+        var all = Link("period=60&digits=8&algorithm=SHA256");
+        Same(Code(Start, all), review.Secret.Code!.Current, "code with another algorithm");
+        Same(string.Format(Texts.SecretAdded, 8, 60) + " · SHA-256", review.Secret.AddedText, "text");
+        world.Pass(55);
+        Same(Code(Start.AddSeconds(55), all), review.Secret.Code!.Current, "code after a while");
+
+        foreach (var wrong in new[] { "", "0", "601", "-30", "1.5", "99999999999", "a minute" })
+        {
+            review.Secret.Period = wrong;
+            That(review.Secret.IsPeriodWrong && !review.IsComplete, $"“{wrong}” is taken as a period");
+            Same(Texts.CorrectPeriodToFinish, review.NextStep, "next step");
+            Same(60, review.Secret.Settings.Period, "period");
+        }
+        review.Secret.Period = " 60 ";
+        review.FormatIndex = (int)CodeFormat.Prepend;
+        review.Add.Execute(null);
+        world.Restart();
+        var work = world.Find("Work");
+        Same((new CodeSettings(8, 60, "sha256"), CodeFormat.Prepend), (work.Codes, work.Format), "saved settings");
+        world.Connect(work);
+        Same(Code(world.Time.GetUtcNow(), all) + Password, world.Service.Connects.Single().Secret, "sign-in");
+
+        // One that is added after another begins anew, and those of a link are in view.
+        review = world.Review();
+        review.Secret.Text = all;
+        That(review.Secret.ShowsSettings, "the settings of the link are not shown");
+        Same(("60", 2, 1), (review.Secret.Period, review.Secret.DigitsIndex, review.Secret.AlgorithmIndex), "settings of the link");
+        review.Secret.Period = "";
+        review.Secret.Remove.Execute(null);
+        That(!review.Secret.IsPeriodWrong && !review.Secret.ShowsSettings, "settings without a secret");
+        review.Secret.Text = Secret;
+        Same((new CodeSettings(), "30"), (review.Secret.Settings, review.Secret.Period), "settings of the next secret");
+    }
+
+    private static void SettingsLimits()
+    {
+        bool Takes(string settings)
+        {
+            try { return World.Library.ReadSecret(Link(settings)) != null; }
+            catch (RefusedInput) { return false; }
+        }
+        foreach (var period in new[] { 0, 1, CodeSettings.MaxPeriod, CodeSettings.MaxPeriod + 1 })
+            Same(Takes($"period={period}"), CodeSettings.ReadPeriod($"{period}") != null, $"a period of {period} s");
+        Same(string.Join(' ', Enumerable.Range(0, 20).Where(digits => Takes($"digits={digits}"))), string.Join(' ', CodeSettings.AllDigits), "digits");
+        foreach (var algorithm in CodeSettings.AllAlgorithms)
+            Same(algorithm, World.Library.ReadSecret(Link($"algorithm={CodeSettings.NameOf(algorithm)}")).Settings.Algorithm, "algorithm");
+    }
+
+    private static void OtherPeriod()
+    {
+        var world = new World();
+        var work = world.Add();
+        string Stored() => (string)System.Text.Json.Nodes.JsonNode.Parse(world.Files.Contents["profiles/work.json"])!["code_secret"]!;
+        var stored = Stored();
+        var link = Link("period=60");
+
+        work.Edit.Execute(null);
+        var edit = (EditState)world.App.Dialog!;
+        That(!edit.Secret.ShowsSettings, "the settings are in the way");
+        edit.Secret.Period = "60";
+        Same(Code(Start, link), edit.Secret.Code!.Current, "the code in the editor");
+        Same(Code(Start), work.Code!.Current, "the code of the profile before Save");
+        var count = world.Protector.GivenOut.Count;
+        world.Pass(300);
+        That(world.Protector.GivenOut.Count - count <= 17, "the secret is decrypted more often than there are codes");
+        Same(Code(world.Time.GetUtcNow(), link), edit.Secret.Code!.Current, "the code in the editor after a while");
+        edit.Secret.Period = "6000";
+        That(!edit.CanSave, "a wrong period can be saved");
+        edit.Close.Execute(null);
+        Same(new CodeSettings(), work.Codes, "settings after Cancel");
+
+        work.Edit.Execute(null);
+        edit = (EditState)world.App.Dialog!;
+        edit.Secret.Period = "60";
+        edit.Save.Execute(null);
+        Same(Code(world.Time.GetUtcNow(), link), work.Code!.Current, "the code after Save");
+        Same(stored, Stored(), "the encrypted secret");
+        That(world.Protector.GivenOut.All(IsWiped), "something decrypted was not wiped");
+        world.Restart();
+        work = world.Find("Work");
+        Same(new CodeSettings(Period: 60), work.Codes, "settings after a restart");
+        world.Connect(work);
+        Same(Password + Code(world.Time.GetUtcNow(), link), world.Service.Connects.Single().Secret, "sign-in");
+
+        // The editor shows them, and keeps them when something else is changed.
+        work.Edit.Execute(null);
+        edit = (EditState)world.App.Dialog!;
+        Same((true, "60", string.Format(Texts.SecretAdded, 6, 60)), (edit.Secret.ShowsSettings, edit.Secret.Period, edit.Secret.AddedText), "the editor");
+        edit.Name = "Office";
+        edit.Save.Execute(null);
+        Same(60, world.Find("Office").Codes.Period, "period");
+
+        // A new secret alone does not get those of the old one.
+        world.Find("Office").Edit.Execute(null);
+        edit = (EditState)world.App.Dialog!;
+        edit.Secret.Remove.Execute(null);
+        edit.Secret.Text = Secret;
+        edit.Save.Execute(null);
+        Same(new CodeSettings(), world.Find("Office").Codes, "settings of a new secret");
     }
 
     private static void CodeFollows()
