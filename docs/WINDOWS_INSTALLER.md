@@ -28,6 +28,7 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `scripts/build-windows-installer.ps1` | builds both on Windows, and puts everything together |
 | `scripts/build-nsis-windows.ps1` | builds the 64-bit parts of NSIS from its source |
 | `scripts/assert-windows-x64.ps1` | fails if anything in the installer would run as a 32-bit process |
+| `scripts/assert-windows-icon.ps1` | fails if `PassTunnel.exe` has no icon in all sizes Windows asks for |
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
@@ -250,6 +251,7 @@ Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
 - It has the version, the steps and exit codes, nothing about the person or the computer, and begins anew each time: a few hundred bytes. When all went well it is deleted, also by the uninstaller. It stays after an
   installation that failed, was refused or was cancelled.
 - Only administrators can write there. They alone can read it, too, from the second step on. If the folder is new and the first step fails, others can read the two lines that are there.
+  If the file cannot be closed to them, it is deleted, and the installer goes on without it.
 
 ## Uninstalling
 

@@ -350,6 +350,7 @@ if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
 }
 
 Invoke-Part { & "$PSScriptRoot/assert-windows-x64.ps1" -Path $payload }
+Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payload 'PassTunnel.exe') }
 
 # ---------------------------------------------------------------- signatures, the list of files, the installer
 
@@ -384,7 +385,8 @@ if (!$NoSource) {
     $bundle = New-EmptyFolder (Join-Path $build 'source')
     foreach ($name in 'OpenVpnSource', 'LzoSource', 'Lz4Source', 'Pkcs11Source') { Copy-Item -LiteralPath (Get-Pinned $name) -Destination $bundle }
     foreach ($name in $repositories.Keys) { Copy-Item -LiteralPath (Join-Path $sources "$name-$($repositories[$name][1].Substring(0, 12)).zip") -Destination $bundle }
-    Copy-Item -Path (Join-Path $nsisWork 'nsis-*-src.tar.bz2') -Destination $bundle
+    # Only the pinned one: an old work folder has others too. BUILT-WITH.txt begins with its version.
+    Copy-Item -LiteralPath (Join-Path $nsisWork "nsis-$($nsisVersion.Split(',')[0])-src.tar.bz2") -Destination $bundle
     [IO.File]::WriteAllText((Join-Path $bundle 'README.txt'), @"
 Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official releases:
 OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the driver ovpn-dco-win $driverVersion.

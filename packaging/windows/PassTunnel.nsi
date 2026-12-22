@@ -148,6 +148,13 @@ UninstPage custom un.AskPage un.AskPageLeave
   ; From here on administrators alone can read the trace too, as the log beside it. 0x80000004: and nothing comes from the folder above.
   System::Call 'advapi32::SetFileSecurityW(w "${TRACE_FOLDER}", i 0x80000004, p r1) i .r0'
   System::Call 'advapi32::SetFileSecurityW(w "${TRACE_FILE}", i 0x80000004, p r1) i .r0'
+  ; If others can still read it, there is none. One that is not open is another's.
+  ${If} $0 = 0
+  ${AndIf} $Trace != ""
+    FileClose $Trace
+    StrCpy $Trace ""
+    Delete "${TRACE_FILE}"
+  ${EndIf}
   !insertmacro TRACE "making the folder for the helper"
   ; SECURITY_ATTRIBUTES of a 64-bit program: the address has 8 bytes and begins at a multiple of 8.
   System::Call '*(i 24, i 0, p r1, i 0, i 0) p .r3'

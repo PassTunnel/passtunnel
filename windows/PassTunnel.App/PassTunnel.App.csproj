@@ -12,6 +12,8 @@
     <Version>0.1.0</Version>
     <NeutralLanguage>en</NeutralLanguage>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The taskbar, the Start menu and "Installed apps" take it from the exe. -->
+    <ApplicationIcon>Assets/PassTunnel.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
