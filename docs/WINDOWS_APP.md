@@ -35,7 +35,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 
 | File | |
 |---|---|
-| `profiles\<id>.json` | one profile. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
+| `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
 | `session.json` | which profile is connected and since when, for an app that starts again meanwhile |
 | `settings.json` | the settings |
@@ -45,6 +45,8 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another
   program of the same user can: Windows has no boundary there.
 - A file is written beside the old one and then takes its place, so it is always the old one or the new one.
+- **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
+- Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account as a damaged profile and leaves it alone.
 - **A damaged profile** is left as it is, and named in the sidebar. The others work. It counts as damage too if a profile with codes has no
   code secret, because the app would send the password alone.
 - If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again.
@@ -64,6 +66,25 @@ A code secret alone makes codes as nearly every server has them: 6 digits, 30 se
 the library. It is open from the start when they are not the usual ones. The code changes at once, to compare it with an authenticator app. For a saved profile
 that needs no secret from the user: the app decrypts the saved one for each code that it shows, as for the profile's page, and saves only the settings.
 
+## Asked at each connect
+
+"Ask each time", beside the password and the one-time code, leaves either or both out of the profile (`password_mode` and `otp_mode` are `ask`, as on the
+Mac). The code format can still be chosen, except when the server has a field of its own for the code.
+
+- Connect then asks in a dialog in the window, also when it came from the notification area. Nothing is sent before everything is typed.
+- What was typed goes to the service like a saved value. It is for this one connect: not stored, not in the activity, a notification or "Copy details". Of a
+  generated code the activity shows the first half, of a typed one nothing.
+- Cancel, Esc and closing the window end the question, and nothing has happened. If another connection would have to end first, it stays until all is typed.
+- After a refused sign-in nothing is tried again. "Try again" asks anew.
+- If a form is open in the window, a connect from the notification area only shows the window, so that the form is not lost.
+- The user name is always saved. The Mac can ask for that too.
+
+## Accounts
+
+An account is a name with a user name, a password, a one-time code, or any of them, and no VPN (type `code` in the library). "New account…" is on the page
+"Add a VPN". It is in the same list, with a person in the place of the status, and shows its code. It never connects and has no switch in the notification
+area. Each part has a button to copy it, the user name too, and all go [the same way as a code](#clipboard).
+
 ## A code is used once
 
 A server takes each one-time code once, and some lock an account after a few that are wrong. So:
@@ -77,6 +98,7 @@ A server takes each one-time code once, and some lock an account after a few tha
 - Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
   code up to that moment counts as used, and that is stored too.
 - After a sign-in was refused, nothing is tried again by itself.
+- All this is for codes that the app makes. One that the user types is sent as it is, as on the Mac: the app does not know when it ends.
 
 This holds for one user of one PC. **Two Windows users with the same VPN secret** know nothing of each other, and neither do two PCs or a phone: each can
 send the same code once. The second is refused by the server, and its user has to wait for the next code.
@@ -91,7 +113,7 @@ send the same code once. The second is refused by the server, and its user has t
 
 ## Clipboard
 
-A copied code, or password with code, is marked so that Windows keeps it out of the clipboard history and the cloud. If a mark cannot
+A copied code, password with code, or part of an account is marked so that Windows keeps it out of the clipboard history and the cloud. If a mark cannot
 be set, nothing is copied. It is removed after the time in the settings, and when the app ends, but only if it is still there. While another program
 has the clipboard open, the app tries again every second; at the end for 10 seconds, so that it can be closed.
 
@@ -101,7 +123,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 - **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
 - Read a code secret from a picture of a QR code. It takes the text or the `otpauth://` link.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
-- Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello).
+- Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
 ## Checks
