@@ -1,5 +1,5 @@
 # Runs the start probe on a computer where everything works, and checks that it would tell what does not: ./check.ps1 -Probe FOLDER
-# Needs an administrator. The question for administrator rights itself cannot be answered here.
+# Only for a runner that is thrown away: it makes a user who is an administrator, and removes it.
 param([Parameter(Mandatory)] [string]$Probe)
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $Probe 'Start-probe-log.txt'
@@ -42,23 +42,44 @@ foreach ($part in $parts) {
 }
 if (!$text.Contains('The part with administrator rights ended with 0.')) { throw 'The second part did not end well.' }
 
-# As a person starts it: without administrator rights, and it asks Windows for them. A runner can be set up so that nobody is asked.
+# As a person starts it: an administrator whose programs do not have the rights until Windows has asked. This runner says yes by itself
+# (ConsentPromptBehaviorAdmin 0). `runas /trustlevel` would not do: Windows cannot give such a program the rights.
 $policy = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-Write-Host "EnableLUA $($policy.EnableLUA), ConsentPromptBehaviorAdmin $($policy.ConsentPromptBehaviorAdmin)"
-& runas.exe /trustlevel:0x20000 "`"$((Resolve-Path (Join-Path $Probe 'Start-probe.exe')).Path)`"" | Out-Host
-$text = ''
-for ($i = 0; $i -lt 300 -and $text -notmatch 'NOT DONE|PROBLEM|The part with administrator rights ended'; $i++) {
-    Start-Sleep -Seconds 1
-    if (Test-Path -LiteralPath $log) {
-        $reader = [IO.StreamReader]::new([IO.FileStream]::new($log, 'Open', 'Read', 'ReadWrite'))
-        $text = $reader.ReadToEnd()
-        $reader.Dispose()
+if ($policy.EnableLUA -ne 1 -or $policy.ConsentPromptBehaviorAdmin -ne 0) { throw 'This computer would ask, or never asks.' }
+$user = 'alice'
+$password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+$null = New-LocalUser -Name $user -Password $password
+Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $user
+$folder = Join-Path $env:PUBLIC "start-probe-$PID"
+$null = New-Item -ItemType Directory -Path $folder
+& icacls.exe $folder /grant "${user}:(OI)(CI)M" | Out-Null
+Copy-Item -LiteralPath (Join-Path $Probe 'Start-probe.exe') -Destination $folder
+$log = Join-Path $folder 'Start-probe-log.txt'
+try {
+    $process = Start-Process -FilePath "$folder\Start-probe.exe" -WorkingDirectory $folder -Credential ([pscredential]::new($user, $password)) -PassThru
+    $text = ''
+    for ($i = 0; $i -lt 300 -and $text -notmatch 'NOT DONE|PROBLEM|The part with administrator rights ended'; $i++) {
+        Start-Sleep -Seconds 1
+        if (Test-Path -LiteralPath $log) {
+            $reader = [IO.StreamReader]::new([IO.FileStream]::new($log, 'Open', 'Read', 'ReadWrite'))
+            $text = $reader.ReadToEnd()
+            $reader.Dispose()
+        }
     }
+    $text -split "`r?`n" | Where-Object { $_ -match '^[^ ]' } | Out-Host
+    # It waits for the Enter key.
+    $process | Stop-Process -ErrorAction Ignore
+    if ($text -match 'NOT DONE|PROBLEM' -or !$text.Contains('The part with administrator rights ended with 0.')) { throw 'The second part did not run as administrator.' }
+    if ($text.Contains($user, 'OrdinalIgnoreCase') -or $text.Contains('C:\')) { throw 'The log has a private word.' }
+    $parts = $text -split '======== Second part, as administrator'
+    foreach ($part in @{ Text = $parts[0]; Rights = 'no administrator' }, @{ Text = $parts[1]; Rights = 'administrator' }) {
+        $summary = $part.Text.Substring($part.Text.LastIndexOf('Summary'))
+        $good = [regex]::Matches($summary, "(?m)^\S+( with a debugger)?: window shown.*\[$($part.Rights)\]").Count
+        if ($good -ne 12) { throw "$good of 12 starts showed a window with the rights `"$($part.Rights)`"." }
+        if (!$summary.Contains('The folder for the programs is deleted.')) { throw 'A folder stays behind.' }
+    }
+    if (Get-ChildItem -Path "$env:ProgramFiles\PassTunnel.probe-*") { throw 'A folder stays behind.' }
+} finally {
+    Remove-LocalUser -Name $user
 }
-# It waits for the Enter key.
-Get-Process -Name 'Start-probe' -ErrorAction Ignore | Stop-Process
-$text -split "`n" | Where-Object { $_ -notmatch '^    ' } | Out-Host
-$first, $second = $text -split '======== Second part, as administrator'
-if ([regex]::Matches($first.Substring($first.LastIndexOf('Summary')), '(?m)^\S+( with a debugger)?: window shown.*\[no administrator\]').Count -ne 12) { throw 'Not all 12 starts showed a window without administrator rights.' }
-if (!$first.Contains('The folder for the programs is deleted.')) { throw 'A folder stays behind.' }
-Write-Host "Starts as administrator after the question: $([regex]::Matches($second, '(?m)^\S+( with a debugger)?: window shown.*\[administrator\]').Count / 2) of 12"
+Write-Host 'With the question: 12 of 12 starts without administrator rights, and 12 of 12 with them.'
