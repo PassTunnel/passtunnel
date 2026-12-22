@@ -786,6 +786,21 @@ try {
         "driver open and traffic as that account"
         Assert-Traffic $alice
     }
+    Step 'openvpn.exe takes no OpenSSL configuration from another OpenVPN' {
+        $planted = Join-Path (Split-Path $openvpnBin) 'ssl\openssl.cnf'
+        if (Test-Path -LiteralPath $planted) { throw "$planted is there already." }
+        try {
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $planted)
+            Set-Content -LiteralPath $planted -Encoding ascii -Value 'openssl_conf = a', '[a]', 'ssl_conf = b', '[b]', 'system_default = c', '[c]', 'Ciphersuites = TLS_CHACHA20_POLY1305_SHA256'
+            # First that the file has an effect where it is read.
+            $theirs = Invoke-Limited "$openvpnBin\openvpn.exe" @('--show-tls')
+            if ($theirs -notmatch 'TLS_CHACHA20_POLY1305_SHA256' -or $theirs -match 'TLS_AES_256_GCM_SHA384') { throw 'The other OpenVPN does not read the file, so this shows nothing.' }
+            $null = Connect-Alice
+            $line = (Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'Control Channel: TLS' | Select-Object -Last 1).Line
+            if ($line -notmatch 'TLS_AES_256_GCM_SHA384') { throw "It uses the other one's configuration: $line" }
+            'theirs has only the cipher of the planted file, ours its usual one'
+        } finally { Remove-Item -LiteralPath $planted -Force -ErrorAction Ignore }
+    }
 
     # Signing in. The server takes each code once.
     Step 'password and code, in each of the three ways' {

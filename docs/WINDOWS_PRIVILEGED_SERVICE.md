@@ -298,6 +298,24 @@ On the runner it did work: `openvpn.exe` had the user S-1-5-19, medium integrity
 driver and carried traffic. It could even set the adapter's MTU. The service sets the MTU as well, because OpenVPN goes on if
 Windows does not let it. If Windows refuses anything else of this, the connect fails. The service never falls back to SYSTEM.
 
+### Nothing from another OpenVPN
+
+`openvpn.exe` gets an environment made for it (`ChildProcess.Variables`), and nothing of the service's own. Three variables are there because of another
+OpenVPN on the computer. If one is missing, `openvpn.exe` 2.7.10 fills it at its start with a place below the folder in the default value of
+`HKLM\SOFTWARE\OpenVPN`, or below `C:\Windows\System32` without that key. Whoever can write to that folder could then have a library loaded.
+
+| Variable | Our value, below the folder of `openvpn.exe` | What is there |
+|---|---|---|
+| `OPENSSL_CONF` | `ssl\openssl.cnf` | nothing: OpenSSL goes on without a configuration |
+| `OPENSSL_ENGINES` | `ssl\engines` | nothing: only the options `engine` and `show-engines` would look, and no profile may have them |
+| `OPENSSL_MODULES` | `ssl\modules` | nothing: the providers OpenVPN needs are in `libcrypto` |
+
+OpenVPN leaves a value alone that is set. Only administrators can put a file at these places. An empty value is no way to say "none": the C library can lose it,
+and OpenSSL then looks in the folder it was built for.
+
+`openvpn.exe` reads one more value of that key, `plugin_dir`, and only for the option `plugin`, which no profile may have. `exe_path`, `config_dir`, `config_ext`,
+`bin_dir`, `log_dir`, `log_append`, `priority`, `ovpn_admin_group` and `ovpn_service_user` belong to OpenVPN's own service, which PassTunnel neither installs nor starts.
+
 ## The seconds after a reconnect
 
 When OpenVPN sets the address itself, Windows keeps it Tentative for about 2 to 3.5 seconds on a reconnect, and traffic

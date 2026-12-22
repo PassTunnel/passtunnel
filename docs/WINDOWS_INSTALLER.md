@@ -53,8 +53,8 @@ A security fix in OpenVPN therefore needs a new PassTunnel, as on the Mac.
 
 **Old encryption.** The package also has OpenSSL's `legacy.dll`, which stays out. OpenVPN loads it only for the option `providers`, which PassTunnel refuses in
 every profile, as on the Mac. So a PKCS #12 file locked with RC2, the default before OpenSSL 3, does not open. The user has to export it again
-with AES. To open such files one day, the service itself would have to ask for `--providers legacy default` and point `OPENSSL_MODULES` at the
-folder: without OpenVPN's registry entry, `openvpn.exe` looks in `C:\Windows\System32\ssl\modules`.
+with AES. To open such files one day, the service itself would have to ask for `--providers legacy default`, and the file
+would go to `openvpn\ssl\modules`, where the service already [lets `openvpn.exe` look](WINDOWS_PRIVILEGED_SERVICE.md#nothing-from-another-openvpn).
 
 **Licence.** OpenVPN is GPL-2.0 and a program of its own that the service starts, as on the Mac. Its licence text and those of its parts are in
 `%ProgramFiles%\PassTunnel\licenses`. The texts and versions are listed in [THIRD_PARTY_NOTICES.md](../packaging/windows/THIRD_PARTY_NOTICES.md) there. The build makes a second file, `PassTunnel-X.Y.Z-Windows-third-party-source.zip`, with the source of
