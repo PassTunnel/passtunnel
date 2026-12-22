@@ -16,8 +16,8 @@ public abstract record Connection
     /// <param name="CodeSentAt">When the sign-in went to the service.</param>
     /// <param name="Routes">Null when the service did not say, as `DnsServers`.</param>
     public sealed record Up(
-        DateTimeOffset Since, DateTimeOffset CodeSentAt, string Address, IReadOnlyList<string>? Routes,
-        IReadOnlyList<string>? DnsServers, IReadOnlyList<string> DnsDomains) : Connection;
+        DateTimeOffset Since, DateTimeOffset? CodeSentAt, string Address, IReadOnlyList<string>? Routes,
+        IReadOnlyList<string>? DnsServers, IReadOnlyList<string> DnsDomains, long? ConnectMilliseconds = null) : Connection;
 
     public sealed record Failed(Failure Failure) : Connection;
 }

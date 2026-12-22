@@ -47,6 +47,8 @@ internal sealed record Record
     /// The version of the one that is being added, and what was there before. Whatever else is there then is not ours.
     public Version? AddsDriver { get; init; }
     public IReadOnlyList<Driver> DriversBefore { get; init; } = [];
+    public bool AddedPath { get; init; }
+    public bool PathWasMissing { get; init; }
     public bool MadeGroup { get; init; }
 }
 
@@ -61,6 +63,8 @@ internal interface IMachine
 
     /// Empty when there is none.
     Record Record { get; set; }
+    string CommandFolder { get; }
+    SearchPath MachinePath { get; set; }
     void DeleteRecord();
 
     bool Exists(Place place);

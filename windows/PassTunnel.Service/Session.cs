@@ -10,6 +10,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(PipeClient.ConnectSeconds);
     private static readonly TimeSpan LossTimeout = TimeSpan.FromSeconds(3);
 
+    private readonly Stopwatch connecting = new();
     private readonly ManualResetEvent stopRequested = new(false);
     private readonly TaskCompletionSource<Reply> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -33,6 +34,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
     public void Start(Action<Reply> onEnd) => new Thread(() =>
     {
+        connecting.Start();
         var end = Conclude(Run, CleanUp, () => control?.MayHaveSentSignIn ?? false);
         credentials?.Dispose();
         config.Wipe();
@@ -218,7 +220,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 isConnected = true;
                 var detail = $"{address}, usable {(usable!.Value - added).TotalMilliseconds:0} ms after it was added; {setup.Summary}";
                 Log.Write($"connected: {detail}; completed at {completed}, added at {added}");
-                connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel));
+                connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel,
+                    Since: DateTimeOffset.UtcNow, ConnectMilliseconds: connecting.ElapsedMilliseconds));
             }
             else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", Reason: Reasons.Timeout);
         }

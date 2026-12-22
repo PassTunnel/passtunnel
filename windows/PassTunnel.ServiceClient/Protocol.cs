@@ -18,7 +18,7 @@ namespace PassTunnel.ServiceClient;
 /// Without a code the service keeps the password for when the server asks again, usually after an hour.
 /// </param>
 public sealed record Request(
-    string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null)
+    string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null)
 {
     public void Wipe()
     {
@@ -40,7 +40,11 @@ public sealed record Request(
 /// <param name="Line">With <c>config_not_allowed</c>: the first line that is not allowed. Null if it is not about one line.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
-    string? Reason = null, ConfigLine? Line = null);
+    string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
+    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null);
+
+/// Only fixed codes, never the server's text. The last run may have failed before coming up.
+public sealed record SessionEnd(string ProfileId, DateTimeOffset At, string Code, string? Reason, long? ConnectMilliseconds, bool? CredentialsSent = null);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);

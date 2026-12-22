@@ -1,4 +1,5 @@
 using System.Globalization;
+using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App.State;
 
@@ -22,6 +23,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private IReadOnlyList<string> notSet = [];
     private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
     private FailureCard? failure;
+    private SessionEnd? lastEnd;
 
     public AppState App => app;
 
@@ -228,13 +230,20 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         : asksCode ? string.Format(Texts.FormatAsks, FormatText)
         : code == null ? Texts.PasswordOnly
         : SendsNext ? string.Format(Texts.FormatNext, FormatText)
-        : Up is { } up ? string.Format(Texts.FormatSent, FormatText, up.CodeSentAt.ToString("HH:mm:ss"))
+        : Up?.CodeSentAt is { } sent ? string.Format(Texts.FormatSent, FormatText, sent.ToString("HH:mm:ss"))
         : string.Format(Texts.FormatPreview, FormatText);
 
     public string ReceivesSpoken => !signsIn ? Texts.CertificateOnly
         : $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
         + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, "
         + (SeparateCode is { } separate && !asksCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
+
+    public SessionEnd? LastEnd { get => lastEnd; set => Set(ref lastEnd, value); }
+    public bool HasTiming => Up?.ConnectMilliseconds != null || lastEnd != null;
+    public string Timing => Join(
+        Up?.ConnectMilliseconds is { } ms ? string.Format(Texts.ConnectedIn, ms) : "",
+        lastEnd == null ? "" : string.Format(Texts.LastEnd, lastEnd.At.ToLocalTime(), Join(lastEnd.Code, lastEnd.Reason ?? "")),
+        lastEnd?.ConnectMilliseconds is { } previous ? string.Format(Texts.PreviousSetup, previous) : "");
 
     public string? Address => Up?.Address;
     public string? Since => Up?.Since.ToString("t", CultureInfo.CurrentCulture);

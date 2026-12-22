@@ -279,6 +279,21 @@ it has started: Windows tells which process a connection belongs to.
   copies in their own buffers, and OpenVPN has its own.
 - **Not in the log.** Session tokens, the user name that comes with one and the state of a challenge are replaced with `[removed]`.
 
+### Reading connection state
+
+The window sends an optional `profileId` on connect. It is a label of up to 64 lowercase ASCII letters and digits
+with single dashes between groups. It grants no rights and is never used as a file name. The service takes ownership
+from the authenticated pipe caller. Both the window and [command line](WINDOWS_APP.md#command-line) use the same
+`status` request. Admission still applies on every request. A different owner's tunnel is invisible to status, even
+to another group member. A request to start a competing tunnel still gets `in_use`.
+
+The service thread starts a monotonic clock as the session begins. When network setup succeeds it records UTC
+`since` and elapsed `connectMilliseconds` together with the tunnel. Connecting and connected replies identify the
+profile. After cleanup, the service keeps the most recent result separately for each user SID in memory. A labelled
+session supplies `lastEnd` with its profile id, UTC time, result code, optional reason, whether credentials may have
+been sent and any measured setup time. No free-form detail is kept in this record. Another user's activity cannot
+replace it. The next end for that user replaces it, and restarting the service clears it.
+
 A reply has a `code`, and for people a `detail`. What the app has to know besides has a field of its own:
 
 | Field | |

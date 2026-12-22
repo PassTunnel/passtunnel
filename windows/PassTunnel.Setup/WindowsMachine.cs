@@ -54,6 +54,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 Drivers = ReadDrivers("Drivers"),
                 AddsDriver = Version.TryParse(key.GetValue("AddsDriver") as string, out var adds) ? adds : null,
                 DriversBefore = ReadDrivers("DriversBefore"),
+                AddedPath = key.GetValue("AddedPath") is 1,
+                PathWasMissing = key.GetValue("PathWasMissing") is 1,
                 MadeGroup = key.GetValue("MadeGroup") is not null and not 0
             };
 
@@ -71,6 +73,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             Put("DriversBefore", Write(value.DriversBefore));
             key.Flush();
             Put("AddsDriver", value.AddsDriver?.ToString());
+            Put("PathWasMissing", value.PathWasMissing ? 1 : null);
+            Put("AddedPath", value.AddedPath ? 1 : null);
             Put("MadeGroup", value.MadeGroup ? 1 : null);
             key.Flush();
             if (!value.IsUnfinished) key.DeleteValue("Unfinished", throwOnMissingValue: false);

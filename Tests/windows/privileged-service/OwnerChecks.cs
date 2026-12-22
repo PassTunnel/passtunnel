@@ -24,7 +24,7 @@ internal static class OwnerChecks
         public Task<Reply> Ended => ended.Task;
         public string? Stopped { get; private set; }
         public void Start(Action<Reply> end) => onEnd = end;
-        public void ComeUp() => connected.TrySetResult(new("connected"));
+        public void ComeUp() => connected.TrySetResult(new("connected", Since: DateTimeOffset.UtcNow, ConnectMilliseconds: 125));
 
         public void RequestStop(string reason)
         {
@@ -62,14 +62,15 @@ internal static class OwnerChecks
             if (isUp) Session!.ComeUp();
         }
 
-        public Task<Reply> Connect(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n")));
+        public Task<Reply> Connect(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n"), ProfileId: caller == Alice ? "first" : "second"));
         public Reply Ask(Caller caller, string what) => Manager.Handle(caller, new Request(what)).GetAwaiter().GetResult();
     }
 
     public static void Run(PassTunnelCore core)
     {
         var world = new World(core);
-        Check("only the owner sees the tunnel", world.Ask(Alice, "status").Code == "connected" && world.Ask(Bob, "status").Code == "in_use");
+        Check("only the owner sees the tunnel", world.Ask(Alice, "status") is { Code: "connected", ProfileId: "first", Since: not null, ConnectMilliseconds: 125 }
+            && world.Ask(Bob, "status") == new Reply("disconnected"));
         Check("nobody else ends it", world.Ask(Bob, "disconnect").Code == "not_owner" && world.Session!.Stopped == null);
         Check("or connects next to it", world.Connect(Bob).Result.Code == "in_use" && world.Connect(Alice).Result.Code == "already_connected");
         world.Manager.CheckOwner();
@@ -79,6 +80,14 @@ internal static class OwnerChecks
         world.Session.Ended.Wait();
         Check("it ends when its user signs out", world.Ask(Alice, "status") is { Code: "disconnected", Reason: Reasons.SignedOut });
         Check("then the next user can connect", !world.Connect(Bob).IsCompleted && world.Session!.Owner == Bob.User);
+
+        Check("each user sees only their own history", world.Ask(Alice, "status").LastEnd is
+            { ProfileId: "first", Reason: Reasons.SignedOut, ConnectMilliseconds: 125 }
+            && world.Ask(Bob, "status") is { ProfileId: "second", Code: "connecting", LastEnd: null });
+        world.Ask(Bob, "disconnect");
+        Check("ending another session does not overwrite it", world.Ask(Alice, "status").LastEnd?.ProfileId == "first"
+            && world.Ask(Bob, "status").LastEnd is { ProfileId: "second", ConnectMilliseconds: null });
+        Check("a profile label is bounded", world.Manager.Handle(Alice, new Request("connect", ProfileId: new string('a', 65))).Result.Code == "bad_request");
 
         world = new World(core, isUp: false);
         world.Manager.SignedOut(AlicePlace);

@@ -356,7 +356,7 @@ Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payloa
 
 # Nothing is signed while a problem is known. Without signing the installer is still made, though not published, to hear what NSIS says.
 if ($SignWith) { Assert-NoProblem 'The files' }
-foreach ($name in 'PassTunnel.exe', 'PassTunnel.dll', 'PassTunnel.Service.exe', 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll', 'PassTunnel.Setup.exe',
+foreach ($name in 'PassTunnel.exe', 'bin/passtunnel.exe', 'PassTunnel.dll', 'PassTunnel.Service.exe', 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll', 'PassTunnel.Setup.exe',
     'PassTunnelAppCore.dll', 'PassTunnelServiceCore.dll') { Invoke-Part { Add-Signature (Join-Path $payload $name) } }
 if ($SignWith) { Assert-NoProblem 'The signatures' }
 

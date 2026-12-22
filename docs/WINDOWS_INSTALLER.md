@@ -34,6 +34,24 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
 | `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
 
+## Command on PATH
+
+The app publish makes a second x64 console host, `bin\passtunnel.exe`, which runs the same `PassTunnel.dll`
+as the window. Its local runtime loader is in `bin`. The build signs the command and includes it in the file
+manifest. Only this subdirectory goes on the machine PATH, so the window's `PassTunnel.exe` does not take
+the command's place. See [Windows commands](WINDOWS_APP.md#command-line).
+
+Setup reads the raw Path value under `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`.
+It keeps the registry type and every other entry, including variable references, quotes, empty entries and long
+strings. The value never passes through NSIS. Setup records ownership before appending a missing entry.
+Updates and repairs reuse it. Rollback and uninstall remove one owned entry from the current value, preserving
+later changes. A pre-existing entry stays. Setup broadcasts `WM_SETTINGCHANGE` for the environment after a write.
+Existing shells keep their own environment. Start a fresh terminal from the desktop.
+
+The setup checks cover long values, missing and empty values, repairs, pre-existing entries and later edits.
+The installer proof runs both commands in both formats from a fresh standard-user shell after the app quits,
+checks another user's refusal and empty list, and compares PATH across installation, update and removal.
+
 ## Choices
 
 Sources were read on 2026-12-22 unless another date is given.

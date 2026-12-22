@@ -7,6 +7,7 @@ internal static class SetupChecks
 
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
+        ("the command owns just its PATH entry across repair and uninstall", Command),
         ("the first installation makes everything, and the person can connect", First),
         ("an update keeps adapter, group, members and logs", Updated),
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
@@ -80,6 +81,27 @@ internal static class SetupChecks
     {
         machine.Folders.Remove(Place.New);
         return machine.All;
+    }
+
+    private static void Command()
+    {
+        var folder = new FakeMachine().CommandFolder;
+        var longPath = string.Concat(Enumerable.Repeat(@"%SystemRoot%\tools;;", 900)) + @"C:\elsewhere";
+        foreach (var text in new[] { null, "", longPath, longPath + ";", "one;\"" + folder.ToLowerInvariant() + "\\\";two" })
+        {
+            var machine = new FakeMachine();
+            var before = machine.MachinePath = new(text, Microsoft.Win32.RegistryValueKind.String);
+            Install(machine, V1);
+            Install(machine, V2);
+            var expected = string.IsNullOrEmpty(text) ? folder : text.StartsWith("one;") ? text : text + ";" + folder;
+            That(machine.MachinePath == before with { Text = expected }, "PATH or its kind changed on repair");
+            new Setup(machine).Uninstall(false);
+            That(machine.MachinePath == before, "PATH was not restored");
+        }
+        var installed = Installed();
+        installed.MachinePath = installed.MachinePath with { Text = "first;" + folder + ";;last" };
+        new Setup(installed).Uninstall(false);
+        That(installed.MachinePath.Text == "first;;last", "uninstall lost a later edit");
     }
 
     private static void First()

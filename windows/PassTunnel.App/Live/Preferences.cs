@@ -25,7 +25,7 @@ public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop
     public void Save(IFiles files) => files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
 }
 
-/// Which profile the service is connecting, for an app that starts again while the connection is up. The service does not know profiles.
+/// Only to recover when the sign-in was sent. The service identifies the connection and reports its start.
 public sealed record SessionRecord(string Profile, DateTimeOffset Since, DateTimeOffset SentAt)
 {
     private const string FileName = "session.json";

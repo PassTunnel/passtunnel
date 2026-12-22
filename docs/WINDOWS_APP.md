@@ -29,6 +29,47 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 - A connection ends when its user signs out of Windows, or is removed from the group. Locking the screen or switching to another user does not end it.
 - "Start with Windows" is an entry of this user in the registry (`Run`), without a window at the start.
 
+## Command line
+
+Open a new terminal after installation. These commands run as the signed-in user, including when the window is closed.
+
+```text
+passtunnel list
+passtunnel list --json
+passtunnel status
+passtunnel status --json
+```
+
+The commands use the app's profile reader and never start or activate the window. They do not decrypt saved values.
+JSON on stdout is a UTF-8 array in sidebar order, empty when there are no profiles. Damaged files are skipped with a
+generic warning on stderr. See [CLI JSON](CLI-JSON.md) for the shared fields and exit codes.
+
+- `list` works without the service or group membership. Each summary has `id`, `name`, `type` (`openvpn` or `code`),
+  `username`, `password_mode` and `otp_mode`. The shared profile format calls a saved password `keychain`. Windows uses DPAPI.
+  Like the Mac command, list does not query state.
+- `status` asks the service once. Each row has `id`, `name`, `type` and `state` (`disconnected`, `connecting` or `connected`).
+  Accounts are always disconnected. While connected, `ip` is the tunnel address, `since` the UTC time the tunnel became usable,
+  and `duration_seconds` whole seconds since then, clamped at zero. Dates are ISO 8601 UTC. Time spent waiting for input
+  or a fresh code in the window precedes the service session.
+- Windows adds `connect_milliseconds` for elapsed setup time and `last_end` on the matching profile for the user's most
+  recent session end in this service process. It has `at`, the service result `code`, `reason` when supplied, and
+  `connect_milliseconds` only if the tunnel came up. For example, a normal end has code `disconnected` and reason `requested`.
+  A new connection can have both its own timing and a previous end. A service restart clears history. Local validation
+  and requests refused before a session starts have no end record.
+- For a failed start, the disconnected row includes `error` (fixed reason or code) and `failure` with `at`, `kind`
+  and `credentials_sent` when known. Kinds include `auth_rejected`, `unreachable`, `timeout` and `failed`. Server
+  text, code use, code lifetime, configuration, keys and secrets are never included. Other unavailable Mac fields
+  are omitted, including defaults, pinning, groups, Mac authentication, reconnect and login settings, route policies,
+  health, phase, warnings, notices and retries.
+- Success exits 0. Invalid arguments exit 2 (`invalid_argument`), a read failure 1 (`file_error`). If the service is
+  missing, stopped, inaccessible, silent or cannot identify a live profile, status exits 5 (`helper_not_installed` or
+  `helper_unavailable`). This avoids reporting a false disconnect. JSON errors have the shape
+  `{"error":{"code":"helper_unavailable","message":"…"}}`. Text errors go to stderr.
+
+The window and command use `Live/TunnelStatus.cs`. Only the service identifies a live profile and supplies its start
+time. The window polls every two seconds while connected. A stale or missing session file cannot move a connection
+to another profile. The window also shows the service's setup time and last end in the profile view.
+
 ## What it stores
 
 Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs with a roaming profile:
@@ -37,7 +78,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 |---|---|
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
-| `session.json` | which profile is connected and since when, for an app that starts again meanwhile |
+| `session.json` | when the sign-in was sent, used only if the profile and connection time match the service |
 | `settings.json` | the settings |
 | `updates.json` | when it was last asked whether there is a newer version, and which |
 | `running` | open while the app runs, always empty |
@@ -156,7 +197,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 - **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
-- Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
+- Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
 ## Checks

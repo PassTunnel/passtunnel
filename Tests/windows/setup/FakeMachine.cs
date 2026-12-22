@@ -28,6 +28,9 @@ internal sealed class FakeMachine : IMachine
     public bool HasProfiles { get; set; } = true;
     public bool HasNameRule { get; set; }
     public bool HasDriverRest { get; set; }
+    public string CommandFolder => @"C:\Program Files\PassTunnelin";
+    private SearchPath path = new(null, Microsoft.Win32.RegistryValueKind.ExpandString);
+    public SearchPath MachinePath { get => path; set => Do(() => path = value); }
     public Record Kept { get; set; } = new();
     public List<string> Said { get; } = [];
 
@@ -63,6 +66,7 @@ internal sealed class FakeMachine : IMachine
             .Concat(DriverList.Select(driver => driver.ToString()).Order())
             .Concat(AdapterList.Select(adapter => adapter.ToString()).Order())
             .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}")
+            .Append($"path {path} {Kept.AddedPath} {Kept.PathWasMissing}")
             .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
 
     public void PowerOn() => (isOff, CutAt, FailsAt) = (false, 0, 0);

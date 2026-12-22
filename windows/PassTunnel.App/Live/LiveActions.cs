@@ -565,21 +565,28 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             else
             {
                 if (app.Page is SetupState) app.ShowProfile();
-                if (reply!.Code is "connected" or "connecting" && !connector.IsBusy) Adopt();
+                if (reply!.Code is "connected" or "connecting" && !connector.IsBusy) Adopt(reply);
             }
             wasChecked = true;
         }
         finally { isChecking = false; }
     }
 
-    private void Adopt()
+    private void Adopt(Reply reply)
     {
-        if (SessionRecord.Load(files) is { } record && app.Profiles.FirstOrDefault(profile => profile.Id == record.Profile && !profile.IsAccount) is { } profile)
-            connector.Adopt(profile, record);
+        if (app.Profiles.FirstOrDefault(p => store.Find(p.Id) is { } stored
+            && TunnelStatus.For(stored, reply).State != "disconnected") is { } profile)
+            connector.Adopt(profile, reply);
         else connector.Clear();
     }
 
     void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
+
+    void IConnectorEvents.History(SessionEnd? last)
+    {
+        foreach (var profile in app.Profiles)
+            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? last : null;
+    }
 
     void IConnectorEvents.CameUp(ProfileState profile)
     {

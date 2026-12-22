@@ -15,6 +15,12 @@ internal static class Program
     public static void Main(string[] args)
     {
         KeepMemoryOutOfReports();
+        // The console host is in bin. Do not start the desktop or signal an existing window.
+        if (string.Equals(Path.GetFileName(Path.GetDirectoryName(Environment.ProcessPath)), "bin", StringComparison.OrdinalIgnoreCase))
+        {
+            Environment.ExitCode = CommandLine.Start(args);
+            return;
+        }
         WindowsDesktop.LetOthersComeToFront();
         using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst);
         if (instance == null) return;

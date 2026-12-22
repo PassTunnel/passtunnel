@@ -76,6 +76,9 @@
   <data name="Connection" xml:space="preserve"><value>Connection</value></data>
   <data name="Address" xml:space="preserve"><value>Address</value></data>
   <data name="Server" xml:space="preserve"><value>Server</value></data>
+  <data name="ConnectedIn" xml:space="preserve"><value>Connected in {0} ms</value></data>
+  <data name="LastEnd" xml:space="preserve"><value>Last end {0:G} · {1}</value></data>
+  <data name="PreviousSetup" xml:space="preserve"><value>Previous connection took {0} ms to open</value></data>
   <data name="ConnectedSince" xml:space="preserve"><value>Connected since</value></data>
   <data name="Routes" xml:space="preserve"><value>Routes</value></data>
   <data name="Dns" xml:space="preserve"><value>DNS</value></data>

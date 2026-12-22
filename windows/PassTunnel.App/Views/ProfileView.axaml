@@ -26,6 +26,8 @@
         </Grid>
       </Border>
 
+      <TextBlock Classes="note wrap" IsVisible="{Binding HasTiming}" Text="{Binding Timing}" />
+
       <v:FailureView DataContext="{Binding}" IsVisible="{Binding HasFailure}" />
 
       <c:Columns IsVisible="{Binding HasNoFailure}">

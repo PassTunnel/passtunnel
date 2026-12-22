@@ -127,6 +127,13 @@ internal sealed class Setup(IMachine machine)
         undo.Push(("stop the service", machine.StopService));
         machine.StartService();
 
+        var path = machine.MachinePath;
+        if (!path.Contains(machine.CommandFolder))
+        {
+            machine.Record = record = record with { AddedPath = true, PathWasMissing = path.Text == null };
+            undo.Push(("remove the command from PATH", () => RemovePath(record)));
+            machine.MachinePath = path.Add(machine.CommandFolder);
+        }
         machine.Record = record with { Version = version, IsUnfinished = false };
         undo.Clear();
         // The next installer deletes it if this one cannot.
@@ -276,6 +283,7 @@ internal sealed class Setup(IMachine machine)
             else machine.Say($"The group {Group} stays: it was there before PassTunnel");
         }
         isClean &= Try("remove \"Start with Windows\"", machine.DeleteStartEntries);
+        if (record.AddedPath) isClean &= Try("remove the command from PATH", () => RemovePath(record));
         if (!isClean || keepsFiles || !Try("delete the record", machine.DeleteRecord)) return false;
         machine.Say("Deleting the files");
         DeleteOld();
@@ -283,6 +291,13 @@ internal sealed class Setup(IMachine machine)
         if (machine.Exists(Place.Installed) && !Try("delete the files", () => machine.Move(Place.Installed, Place.Old))) return false;
         DeleteOld();
         return true;
+    }
+
+    private void RemovePath(Record record)
+    {
+        var path = machine.MachinePath;
+        var changed = path.Remove(machine.CommandFolder, record.PathWasMissing);
+        if (changed != path) machine.MachinePath = changed;
     }
 
     /// If it cannot be deleted now, the next installer does it.
