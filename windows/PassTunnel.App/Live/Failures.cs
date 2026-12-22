@@ -30,12 +30,13 @@ public static class Failures
         return new(FailureKind.Other, sent, Reason(reply) + ".");
     }
 
-    public static Failure Explain(ServiceFailure failure, bool sent) => failure switch
+    /// <param name="noReply">Other words for a request without a reply.</param>
+    public static Failure Explain(ServiceFailure failure, bool sent, string? noReply = null) => failure switch
     {
         { State: ServiceState.NoAccess } => new(FailureKind.NoAccess, sent),
         { Code: { } code } => new(FailureKind.Other, sent, Reason(new Reply(code)) + "."),
         { State: not null } => new(FailureKind.ServiceNotRunning, sent),
-        _ when sent => new(FailureKind.Other, sent, Texts.ReasonNoReply + "."),
+        _ when sent => new(FailureKind.Other, sent, (noReply ?? Texts.ReasonNoReply) + "."),
         _ => new(FailureKind.ServiceNotRunning, sent)
     };
 

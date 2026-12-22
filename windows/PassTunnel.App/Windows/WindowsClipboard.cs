@@ -9,7 +9,7 @@ namespace PassTunnel.App.Windows;
 /// look at whether it still holds what the app put there.
 public sealed unsafe class WindowsClipboard : IClipboard
 {
-    private const uint UnicodeText = 13, Movable = 0x2;
+    private const uint UnicodeText = 13, DeviceIndependentBitmap = 8, LaterBitmap = 17, Files = 15, Movable = 0x2;
 
     internal static readonly string[] SecretMarks =
         ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
@@ -22,6 +22,51 @@ public sealed unsafe class WindowsClipboard : IClipboard
             try { return Read(); }
             finally { CloseClipboard(); }
         }
+    }
+
+    public bool HasPicture =>
+        new[] { Files, RegisterClipboardFormatW("PNG"), DeviceIndependentBitmap, LaterBitmap }.Any(format => format != 0 && IsClipboardFormatAvailable(format));
+
+    public CopiedPicture? Picture
+    {
+        get
+        {
+            if (!Open()) return null;
+            try
+            {
+                if (GetClipboardData(Files) is not 0 and var files) return FirstFile(files) is { } path ? new(path, null) : null;
+                // Browsers and the Snipping Tool copy a PNG. Every other picture, Windows also gives as a bitmap.
+                var content = Bytes(RegisterClipboardFormatW("PNG"), QrCode.MaxFile, SecretBytes.Copy)
+                    ?? Bytes(DeviceIndependentBitmap, BitmapFile.MaxLength, BitmapFile.From)
+                    // The form that was copied, if Windows could not make the older one of it.
+                    ?? Bytes(LaterBitmap, BitmapFile.MaxLength, BitmapFile.From);
+                return content == null ? null : new(null, content);
+            }
+            finally { CloseClipboard(); }
+        }
+    }
+
+    private static string? FirstFile(nint files)
+    {
+        var length = DragQueryFileW(files, 0, null, 0);
+        if (length == 0) return null;
+        var path = new char[length + 1];
+        fixed (char* start = path) return new string(path, 0, (int)DragQueryFileW(files, 0, start, length + 1));
+    }
+
+    /// <param name="copy">Copies what is only there for now. It is large, so once.</param>
+    private static byte[]? Bytes(uint format, int limit, Func<ReadOnlySpan<byte>, byte[]?> copy)
+    {
+        if (format == 0 || !IsClipboardFormatAvailable(format)) return null;
+        var memory = GetClipboardData(format);
+        var start = memory == 0 ? null : GlobalLock(memory);
+        if (start == null) return null;
+        try
+        {
+            var size = GlobalSize(memory);
+            return size <= (nuint)limit ? copy(new ReadOnlySpan<byte>(start, (int)size)) : throw new PictureRefused(PictureProblem.TooLarge);
+        }
+        finally { GlobalUnlock(memory); }
     }
 
     public object? Put(string text, bool isSecret)
@@ -119,6 +164,7 @@ public sealed unsafe class WindowsClipboard : IClipboard
     [DllImport("user32")] private static extern nint GetClipboardData(uint format);
     [DllImport("user32")] private static extern nint SetClipboardData(uint format, nint memory);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern uint DragQueryFileW(nint files, uint index, char* path, uint length);
     [DllImport("kernel32")] private static extern nint GlobalAlloc(uint flags, nuint length);
     [DllImport("kernel32")] private static extern void* GlobalLock(nint memory);
     [DllImport("kernel32")] private static extern bool GlobalUnlock(nint memory);

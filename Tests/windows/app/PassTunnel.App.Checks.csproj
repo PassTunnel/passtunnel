@@ -9,6 +9,8 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <!-- What version 0.9.2 wrote for four profiles and one connect, with the made-up encryption of these checks. Not to be changed. -->
+    <None Update="store-0.9.2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../windows/PassTunnel.App/Assets/*.ico" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../../windows/PassTunnel.App/PassTunnel.App.csproj" />
     <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />

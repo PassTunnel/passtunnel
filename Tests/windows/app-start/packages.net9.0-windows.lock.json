@@ -136,6 +136,11 @@
         "resolved": "3.119.4",
         "contentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg=="
       },
+      "ZXing.Net": {
+        "type": "Transitive",
+        "resolved": "0.16.11",
+        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+      },
       "PassTunnel": {
         "type": "Project",
         "dependencies": {
@@ -144,7 +149,8 @@
           "Avalonia.Skia": "[12.2.2, )",
           "Avalonia.Themes.Fluent": "[12.2.2, )",
           "Avalonia.Win32": "[12.2.2, )",
-          "PassTunnel.ServiceClient": "[1.0.0, )"
+          "PassTunnel.ServiceClient": "[1.0.0, )",
+          "ZXing.Net": "[0.16.11, )"
         }
       },
       "passtunnel.serviceclient": {

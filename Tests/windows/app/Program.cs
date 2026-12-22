@@ -18,7 +18,7 @@ switch (args)
     case ["windows", .. var words]: return Run(WindowsChecks.All, words);
     case [var library, .. var words]:
         World.Library = new Library(new PassTunnelCore(Path.GetFullPath(library)));
-        try { return Run([.. ProfileChecks.All, .. ConnectChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. DiskChecks.All], words); }
+        try { return Run([.. ProfileChecks.All, .. ConnectChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
         finally { Directory.Delete(World.Folder, recursive: true); }
     default:
         Console.Error.WriteLine("PassTunnel.App.Checks LIBRARY|windows [WORD]");

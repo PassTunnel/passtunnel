@@ -80,6 +80,9 @@
       <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="Card" />
       <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="Card" />
       <StaticResource x:Key="ToolTipBackground" ResourceKey="Card" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="OnMain" />
       <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="FieldEdge" />
       <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="FieldEdge" />
       <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="FieldEdge" />
@@ -176,6 +179,9 @@
       <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="Card" />
       <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="Card" />
       <StaticResource x:Key="ToolTipBackground" ResourceKey="Card" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="OnMain" />
       <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="FieldEdge" />
       <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="FieldEdge" />
       <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="FieldEdge" />

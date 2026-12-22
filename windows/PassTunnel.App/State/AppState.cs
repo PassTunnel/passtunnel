@@ -5,6 +5,7 @@ public sealed class AddState(AppState app) : Observable
 {
     private string? errorTitle, errorText;
 
+    public Command NewAccount => new(app.StartAccount);
     public bool IsFirst => app.Profiles.Count == 0;
     public string Title => IsFirst ? Texts.AddFirstVpn : Texts.AddVpn;
     public string? ErrorTitle => errorTitle;
@@ -62,7 +63,7 @@ public sealed class AppState : Observable
         get => dialog;
         set
         {
-            if (value != dialog) (dialog as EditState)?.Forget();
+            if (value != dialog) dialog?.Forget();
             Set(ref dialog, value);
         }
     }
@@ -113,7 +114,8 @@ public sealed class AppState : Observable
 
     public void StartAdd() => Page = new AddState(this);
     public void ShowReview(ReviewState review) => Page = review;
-    public void StartEdit(ProfileState profile) => Dialog = new EditState(profile, this, actions);
+    public void StartEdit(ProfileState profile) => Dialog = profile.IsAccount ? new AccountState(profile, this, actions) : new EditState(profile, this, actions);
+    public void StartAccount() => Dialog = new AccountState(null, this, actions);
     public void OpenFile(string path) => actions.OpenFile(path);
     public void CloseSettings() => ShowProfile();
 
@@ -121,10 +123,40 @@ public sealed class AppState : Observable
     public void ShowSetup(ServiceState problem) => ShowSetup(new SetupState(problem, actions));
     public void ShowSetup(SetupState setup) => Page = setup;
 
-    public void Connect(ProfileState profile)
+    public void Connect(ProfileState profile) => Connect(profile, null);
+
+    /// Asks one thing after the other until there is nothing left to ask. Each answer comes here again, because meanwhile another profile can have
+    /// been connected from the tray.
+    /// <param name="agreed">The connection that the user has agreed to end for this one. It stays until there is all that this one needs.</param>
+    /// <param name="typed">What the profile does not save.</param>
+    public void Connect(ProfileState profile, ProfileState? agreed, (string? Password, string? Code)? typed = null)
     {
-        if (Active is { CanAct: true } other && other != profile) Dialog = new SwitchQuestion(other, profile, this, actions);
-        else actions.Connect(profile);
+        if (profile.IsAccount) return;
+        if (profiles.Find(other => other is { IsActive: true, CanAct: true } && other != profile && other != agreed) is { } active)
+            Ask(new SwitchQuestion(active, profile, this));
+        else if (profile.Asks && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
+        else
+        {
+            if (agreed is { IsActive: true }) actions.Disconnect(agreed);
+            actions.Connect(profile, typed?.Password, typed?.Code);
+        }
+    }
+
+    /// The connect may come from the tray, with the window hidden. A form that is open there keeps what was typed into it: the user sees it, and
+    /// can connect when it is closed. So does the same question.
+    private void Ask(DialogState question)
+    {
+        actions.ShowWindow();
+        if (dialog is FormState || dialog is CredentialQuestion old && question is CredentialQuestion same && old.Profile == same.Profile) return;
+        // Closed first, so that the keyboard goes into the new one.
+        Dialog = null;
+        Dialog = question;
+    }
+
+    /// The window was closed, which cancels a connect that waits for something typed. It must not stay in a window that nobody sees.
+    public void WindowClosed()
+    {
+        if (dialog is CredentialQuestion) Dialog = null;
     }
 
     public void Insert(ProfileState profile)

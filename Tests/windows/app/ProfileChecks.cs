@@ -382,14 +382,7 @@ internal static class ProfileChecks
         var shown = world.Clipboard.Text + string.Join('\n', work.Activity.Select(entry => entry.Text));
         That(shown.Contains("AUTH_FAILED"), "the details are there");
         That(!world.Clipboard.Text!.Contains("alice"), "the details do not name the user");
-        foreach (var (name, content) in world.Files.Contents)
-        {
-            var text = Encoding.Latin1.GetString(content);
-            // What is encrypted is in Base64.
-            foreach (var part in text.Split('"').Where(part => part.Length > 40))
-                if (Convert.TryFromBase64String(part, new byte[part.Length], out var length) && length > 0) text += Encoding.Latin1.GetString(Convert.FromBase64String(part));
-            foreach (var secret in secrets) That(!text.Contains(secret, StringComparison.OrdinalIgnoreCase), $"a secret is in {name}");
-        }
+        NotOnDisk(world, secrets);
         foreach (var secret in secrets) That(!shown.Contains(secret), "a secret is in a text");
 
         // Wherever something goes wrong, the app shows the kind and not the words.
@@ -401,6 +394,18 @@ internal static class ProfileChecks
         world.Files.Fails = _ => throw new InvalidOperationException(Password);
         world.Connect(work);
         That(!Failed(work).Reason!.Contains(Password), "the words of a defect are shown");
+    }
+
+    internal static void NotOnDisk(World world, params string[] secrets)
+    {
+        foreach (var (name, content) in world.Files.Contents)
+        {
+            var text = Encoding.Latin1.GetString(content);
+            // What is encrypted is in Base64.
+            foreach (var part in text.Split('"').Where(part => part.Length > 40))
+                if (Convert.TryFromBase64String(part, new byte[part.Length], out var length) && length > 0) text += Encoding.Latin1.GetString(Convert.FromBase64String(part));
+            foreach (var secret in secrets) That(!text.Contains(secret, StringComparison.OrdinalIgnoreCase), $"a secret is in {name}");
+        }
     }
 
     private static void Wiped()
@@ -425,7 +430,7 @@ internal static class ProfileChecks
         That(IsWiped(source.Stored!) && IsWiped(key.Hex), "a review that was left was not wiped");
     }
 
-    private static bool IsWiped(byte[] value) => value.All(part => part == 0);
+    internal static bool IsWiped(byte[] value) => value.All(part => part == 0);
 
     private static void Damaged()
     {
@@ -618,6 +623,7 @@ internal static class ProfileChecks
         review.Secret.Remove.Execute(null);
         world.Clipboard.Text = "otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256";
         review.Secret.Use.Execute(null);
+        world.Loop.Until(() => !review.Secret.IsReading, "the clipboard");
         Same((new CodeSettings(8, 60, "sha256"), 60), (review.Secret.Settings, review.Secret.Code!.Period), "settings from the link");
     }
 
@@ -633,6 +639,7 @@ internal static class ProfileChecks
         review.Secret.Text = "";
         world.Clipboard.Text = null;
         review.Secret.Use.Execute(null);
+        world.Loop.Until(() => !review.Secret.IsReading, "the clipboard");
         Same(Texts.SecretNothing, review.Secret.WrongText, "an empty clipboard");
     }
 

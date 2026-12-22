@@ -69,13 +69,23 @@
                   <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
                 </StackPanel>
                 <StackPanel Spacing="5">
-                  <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" />
-                  <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" />
-                  <TextBlock Classes="note" Text="{x:Static t:Texts.SavedEncrypted}" />
+                  <DockPanel>
+                    <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksPassword}"
+                              AutomationProperties.Name="{x:Static t:Texts.AskPasswordEachTime}" />
+                    <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" IsVisible="{Binding !AsksPassword}" />
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.SavedEncrypted}" IsVisible="{Binding !AsksPassword}" />
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.AskPasswordWhy}" IsVisible="{Binding AsksPassword}" />
                 </StackPanel>
                 <StackPanel Spacing="5">
-                  <TextBlock Text="{x:Static t:Texts.CodeSecret}" />
-                  <v:SecretField DataContext="{Binding Secret}" />
+                  <DockPanel>
+                    <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksCode}"
+                              AutomationProperties.Name="{x:Static t:Texts.AskCodeEachTime}" />
+                    <TextBlock Text="{Binding CodeLabel}" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Panel IsVisible="{Binding !AsksCode}"><v:SecretField DataContext="{Binding Secret}" /></Panel>
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.AskCodeWhy}" IsVisible="{Binding AsksCode}" />
                 </StackPanel>
                 <StackPanel Spacing="5" IsVisible="{Binding HasFormat}">
                   <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />

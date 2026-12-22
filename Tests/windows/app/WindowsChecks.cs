@@ -22,6 +22,8 @@ internal static class WindowsChecks
         ("a copied code stays out of the history and the cloud", Marks),
         ("the clipboard is only cleared while it has the code", Clears),
         ("a clipboard that another program has open is cleared later", ClipboardInUse),
+        ("a picture and a file are taken from the clipboard", CopiedPictures),
+        ("the screen is read without the app's own window", Screens),
         ("whoever has the name of the pipe cannot act as the user", NoImpersonation),
         ("nothing is sent to a pipe of somebody else", OtherOwner),
         ("a service that is slow to answer is not waited for without end", SlowServer),
@@ -118,6 +120,117 @@ internal static class WindowsChecks
         That(!cleared && copied == null, "it is said to have worked");
         Same("482913", clipboard.Text, "text");
         That(clipboard.Clear(put) && !HasText, "it is not cleared afterwards");
+    }
+
+    /// As other programs copy: several forms of one thing.
+    private static void PutRaw(params (uint Format, byte[] Content)[] forms)
+    {
+        That(SpinWait.SpinUntil(() => OpenClipboard(0), 5000), "the clipboard is in use");
+        try
+        {
+            EmptyClipboard();
+            foreach (var (format, content) in forms)
+            {
+                var memory = GlobalAlloc(0x2, (nuint)content.Length);
+                Marshal.Copy(content, 0, GlobalLock(memory), content.Length);
+                GlobalUnlock(memory);
+                That(SetClipboardData(format, memory) != 0, $"format {format} was not copied");
+            }
+        }
+        finally { CloseClipboard(); }
+    }
+
+    private static void CopiedPictures()
+    {
+        const uint bitmap = 8, files = 15;
+        var clipboard = new WindowsClipboard();
+        var code = QrChecks.Draw(QrChecks.Link, 3);
+        string? Read() => Task.Run(() => clipboard.Picture).Result is { Content: { } content } ? QrCode.Read(content) : null;
+
+        PutRaw((RegisterClipboardFormatW("PNG"), QrChecks.Encode(code)));
+        That(clipboard.HasPicture, "it does not see a PNG");
+        Same(QrChecks.Link, Read(), "a PNG");
+        PutRaw((bitmap, QrChecks.Bitmap(code, 40, 24)));
+        Same(QrChecks.Link, Read(), "a bitmap");
+        // As browsers copy. Windows makes the older form of it.
+        var later = QrChecks.Bitmap(code, 124, 32, 3);
+        "BGRs"u8.CopyTo(later.AsSpan(56));
+        PutRaw((17, later));
+        Same(QrChecks.Link, Read(), "a bitmap with a long header");
+        // Without its color space, Windows does not make it.
+        PutRaw((17, QrChecks.Bitmap(code, 124, 32, 3)));
+        Same(QrChecks.Link, Read(), "a bitmap with a long header and no color space");
+        PutRaw((bitmap, new byte[10]));
+        Same(null, Read(), "what is no bitmap");
+
+        var path = @"C:\Users\alice\Pictures\Şifre.png";
+        var list = new byte[20];
+        (list[0], list[16]) = (20, 1);
+        PutRaw((files, [.. list, .. Encoding.Unicode.GetBytes(path + "\0" + @"C:\another.png" + "\0\0")]));
+        Same(new CopiedPicture(path, null), clipboard.Picture, "files");
+        That(clipboard.Put("482913", isSecret: true) is { } put && clipboard is { HasPicture: false, Picture: null } && clipboard.Clear(put), "a picture where there is only text");
+    }
+
+    private static void Screens()
+    {
+        const uint popup = 0x80000000, visible = 0x10000000, topmost = 0x8, toolWindow = 0x80;
+        const int cloaked = 14, gdiObjects = 0;
+        nint Window(int size) => CreateWindowExW(topmost | toolWindow, "STATIC", null, popup | visible, 40, 40, size, size, 0, 0, 0, 0);
+        void Pump()
+        {
+            while (PeekMessageW(out var message, 0, 0, 0, 1)) DispatchMessageW(message);
+        }
+        IReadOnlyList<GrayPicture> Take(params nint[] own)
+        {
+            var pictures = ScreenPictures.Take(own, CancellationToken.None);
+            while (!pictures.Wait(10)) Pump();
+            return pictures.Result;
+        }
+        bool Finds(params nint[] own)
+        {
+            try { return QrCode.Read(Take(own)) == QrChecks.Link; }
+            catch (PictureRefused) { return false; }
+        }
+
+        var code = QrChecks.Draw(QrChecks.Link, 4);
+        var (behind, inFront) = (Window(code.Width), (nint)0);
+        try
+        {
+            Pump();
+            var bitmap = QrChecks.Bitmap(code, 40, 32);
+            var context = GetDC(behind);
+            SetDIBitsToDevice(context, 0, 0, (uint)code.Width, (uint)code.Height, 0, 0, 0, (uint)code.Height, bitmap[40..], bitmap[..40], 0);
+            ReleaseDC(behind, context);
+            foreach (var picture in Take()) Console.WriteLine($"      a screen of {picture.Width} x {picture.Height}");
+            That(Finds(), "a code on the screen is not found");
+            inFront = Window(code.Width);
+            That(!Finds(), "it is found although a window covers it");
+            That(Finds(inFront), "it is not found behind the app's own window");
+            Same(0, DwmGetWindowAttribute(inFront, cloaked, out var isCloaked, sizeof(int)), "result");
+            Same(0, isCloaked, "the own window afterwards");
+
+            // Windows does not answer.
+            using var answer = new ManualResetEventSlim();
+            var late = new GrayPicture(1, 1);
+            var hanging = ScreenPictures.Take([inFront], ScreenPictures.Cloak, _ => { answer.Wait(); return [late]; }, TimeProvider.System, CancellationToken.None);
+            DwmGetWindowAttribute(inFront, cloaked, out isCloaked, sizeof(int));
+            That(isCloaked != 0, "the own window is not cloaked");
+            while (!hanging.IsCompleted) { Pump(); Thread.Sleep(10); }
+            That(hanging.Exception?.InnerException is PictureRefused, "it has a picture");
+            DwmGetWindowAttribute(inFront, cloaked, out isCloaked, sizeof(int));
+            Same(0, isCloaked, "the own window while Windows does not answer");
+            answer.Set();
+            That(SpinWait.SpinUntil(() => { try { Take(); return true; } catch (AggregateException) { return false; } }, 5000), "no more pictures afterwards");
+
+            var before = GetGuiResources(Process.GetCurrentProcess().Handle, gdiObjects);
+            for (var i = 0; i < 3; i++) Take();
+            Same(before, GetGuiResources(Process.GetCurrentProcess().Handle, gdiObjects), "objects of Windows in use");
+        }
+        finally
+        {
+            DestroyWindow(behind);
+            if (inFront != 0) DestroyWindow(inFront);
+        }
     }
 
     private static void NoImpersonation()
@@ -242,6 +355,35 @@ internal static class WindowsChecks
     [DllImport("kernel32")] private static extern int WerGetFlags(nint process, out uint flags);
     [DllImport("user32")] private static extern bool OpenClipboard(nint owner);
     [DllImport("user32")] private static extern bool CloseClipboard();
+    [DllImport("user32")] private static extern bool EmptyClipboard();
+    [DllImport("user32")] private static extern nint SetClipboardData(uint format, nint memory);
+    [DllImport("kernel32")] private static extern nint GlobalAlloc(uint flags, nuint length);
+    [DllImport("kernel32")] private static extern nint GlobalLock(nint memory);
+    [DllImport("kernel32")] private static extern bool GlobalUnlock(nint memory);
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    private static extern nint CreateWindowExW(
+        uint exStyle, string className, string? name, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint data);
+    [DllImport("user32")] private static extern bool DestroyWindow(nint window);
+    [DllImport("user32")] private static extern bool PeekMessageW(out Message message, nint window, uint first, uint last, uint remove);
+    [DllImport("user32")] private static extern nint DispatchMessageW(in Message message);
+    [DllImport("user32")] private static extern nint GetDC(nint window);
+    [DllImport("user32")] private static extern int ReleaseDC(nint window, nint context);
+    [DllImport("user32")] private static extern uint GetGuiResources(nint process, uint which);
+    [DllImport("gdi32")]
+    private static extern int SetDIBitsToDevice(
+        nint context, int x, int y, uint width, uint height, int fromX, int fromY, uint firstRow, uint rows, byte[] pixels, byte[] header, uint usage);
+    [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Message
+    {
+        public nint Window;
+        public uint Number;
+        public nint Wide, Long;
+        public uint Time;
+        public int X, Y;
+    }
+
     [DllImport("user32")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string name);

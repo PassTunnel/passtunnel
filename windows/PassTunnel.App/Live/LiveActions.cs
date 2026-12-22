@@ -17,7 +17,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private const int MaxProfile = 128 * 1024, MaxFile = 1024 * 1024;
 
     private const string Repository = "https://github.com/PassTunnel/passtunnel";
-    private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3), MaxReading = TimeSpan.FromSeconds(30);
 
     private readonly AppState app;
     private readonly IFiles files;
@@ -79,7 +79,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private ProfileState Insert(StoredProfile stored)
     {
-        var profile = new ProfileState(app, this) { Id = stored.Id };
+        var profile = new ProfileState(app, this) { Id = stored.Id, IsAccount = stored.IsAccount };
         Show(stored, profile);
         app.Insert(profile);
         return profile;
@@ -91,6 +91,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
+        (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (stored.AsksPassword, stored.AsksCode, stored.Password != null);
+        profile.HasSecret = stored.CodeSecret != null;
         (profile.LeftOut, profile.Codes) = (stored.LeftOut, stored.Codes);
         profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
         codes.Remove(profile);
@@ -110,7 +112,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         connector.Tick();
         updates?.Tick();
-        if (app.Dialog is EditState edit) ShowCode(edit.Secret, edit.Profile);
+        if (app.Dialog is FormState edit) ShowCode(edit.Secret, edit.Profile);
         else if (app.Page is ReviewState review) ShowCode(review.Secret, null);
         if (app.Page is SetupState && time.GetElapsedTime(lastCheck) >= SetupPoll) CheckService();
     }
@@ -153,7 +155,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
     }
 
-    public void ShowCode(SecretState secret) => ShowCode(secret, (app.Dialog as EditState)?.Profile);
+    public void ShowCode(SecretState secret) => ShowCode(secret, (app.Dialog as FormState)?.Profile);
 
     // MARK: settings
 
@@ -301,24 +303,112 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private static OutsideFiles? Outside(ImportReport report) =>
         report.Outside.Count == 0 ? null : new([.. report.Outside.Select(file => file.Text).Distinct()]);
 
+    /// <param name="Wrong">What to say if it is no secret.</param>
+    private sealed record Found(string Text, string Wrong);
+
     public void PasteSecret(SecretState secret)
     {
-        if (clipboard.Text is { } text && !string.IsNullOrWhiteSpace(text)) Take(secret, text);
-        else secret.Refuse(Texts.SecretNothing);
+        string? text = null;
+        Find(secret, async stop =>
+        {
+            text = await Task.Run(() => clipboard.Text);
+            if (string.IsNullOrWhiteSpace(text)) text = null;
+            // Text alone does not have to wait for a picture that is still being read.
+            if (await Task.Run(() => clipboard.HasPicture))
+            {
+                var link = await Alone(async () =>
+                {
+                    CopiedPicture? picture;
+                    try { picture = clipboard.Picture; }
+                    catch (PictureRefused) when (text != null) { return null; }
+                    if (picture is { Content: { } content }) return QrCode.Read(content, stop);
+                    if (picture is not { Path: { } path }) return null;
+                    // Some programs also copy the name of the file.
+                    text = null;
+                    return await QrCode.ReadFile(path, stop);
+                }, stop);
+                if (link != null) return new(link, Texts.CodeWithWrongLink);
+            }
+            return text != null ? new(text, Texts.SecretWrong) : throw new PictureRefused(PictureProblem.Nothing);
+        }, Texts.NoCodeInImage,
+        // Some programs, such as Excel, also copy a picture of the text.
+        () => text);
     }
 
-    public void ReadSecret(SecretState secret) => Take(secret, secret.Text);
+    public void ReadPicture(SecretState secret, string path) => Find(secret,
+        async stop => new(await Alone(() => QrCode.ReadFile(path, stop), stop), Texts.CodeWithWrongLink), Texts.NoCodeInImage);
 
-    private void Take(SecretState secret, string text)
+    public void ScanScreen(SecretState secret) => Find(secret, async stop =>
+    {
+        await onePicture.WaitAsync(stop);
+        try
+        {
+            var screens = await desktop.TakeScreens(stop);
+            return new(await Task.Run(() => QrCode.Read(screens, stop)), Texts.CodeWithWrongLink);
+        }
+        finally { onePicture.Release(); }
+    }, Texts.NoCodeOnScreen);
+
+    /// Pictures are large, so there is one at a time, until the work on it has really ended.
+    private readonly SemaphoreSlim onePicture = new(1);
+
+    /// Not on this thread.
+    private async Task<T> Alone<T>(Func<Task<T>> read, CancellationToken stop)
+    {
+        await onePicture.WaitAsync(stop);
+        try { return await Task.Run(read); }
+        finally { onePicture.Release(); }
+    }
+
+    /// <param name="find">Called on this thread, which it does not hold up.</param>
+    /// <param name="otherwise">To use when there is no code.</param>
+    private async void Find(SecretState secret, Func<CancellationToken, Task<Found>> find, string none, Func<string?>? otherwise = null)
+    {
+        if (secret.IsReading) return;
+        var reading = secret.StartReading();
+        string? refusal = null;
+        Found? found = null;
+        // The file can be on a network drive that does not answer.
+        try { found = await find(reading.Token).WaitAsync(MaxReading, time); }
+        catch (PictureRefused e) { refusal = Explain(e.Why, none); }
+        catch (Exception) { refusal = Texts.ImageUnreadable; }
+        // The user went on to something else. Otherwise it ends here, and with it the work, which goes on after the time limit.
+        if (!secret.IsStill(reading)) return;
+        if (found != null) refusal = Take(secret, found.Text, found.Wrong);
+        else if (otherwise?.Invoke() is { } text && Take(secret, text, refusal!) == null) refusal = null;
+        if (refusal != null) secret.Refuse(refusal);
+    }
+
+    private static string Explain(PictureProblem why, string none) => why switch
+    {
+        PictureProblem.TooLarge => Texts.ImageTooLarge,
+        PictureProblem.NoCode => none,
+        PictureProblem.NoLink => Texts.CodeWithoutLink,
+        PictureProblem.Export => Texts.CodeOfExport,
+        PictureProblem.NotAllowed => Texts.ScreenRefused,
+        PictureProblem.Nothing => Texts.SecretNothing,
+        _ => Texts.ImageUnreadable
+    };
+
+    public void ReadSecret(SecretState secret) => TakeText(secret, secret.Text);
+
+    private void TakeText(SecretState secret, string text)
+    {
+        if (Take(secret, text, Texts.SecretWrong) is { } refusal) secret.Refuse(refusal);
+    }
+
+    /// Null, or why it is not taken: `wrong` for what is no secret.
+    private string? Take(SecretState secret, string text, string wrong)
     {
         try
         {
             var key = library.ReadSecret(text);
             var now = time.GetUtcNow();
             secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings);
+            return null;
         }
-        catch (RefusedInput e) { secret.Refuse(e.Kind == "hotp_not_supported" ? Texts.SecretCounter : null); }
-        catch (CoreException) { secret.Refuse(); }
+        catch (RefusedInput e) { return e.Kind == "hotp_not_supported" ? Texts.SecretCounter : wrong; }
+        catch (CoreException) { return wrong; }
     }
 
     private static CodeSettings? Codes(SecretState secret) => secret.IsAdded ? secret.Settings : null;
@@ -330,7 +420,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         review.Problem = Problem(() => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
-            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex
+            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex,
+            AsksPassword = review.AsksPassword, AsksCode = review.AsksCode
         }));
         return review.Problem == null ? Insert(stored!) : null;
     }
@@ -343,11 +434,26 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved,
-            Format = (CodeFormat)edit.FormatIndex
+            Format = (CodeFormat)edit.FormatIndex, AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode
         }));
         if (edit.Problem != null) return false;
         Show(stored!, profile);
         return true;
+    }
+
+    public ProfileState? Save(AccountState edit)
+    {
+        var change = new ProfileChange
+        {
+            IsAccount = true, Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Password = edit.Password, RemovesPassword = edit.RemovesPassword && edit.Password.Length == 0,
+            CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved
+        };
+        StoredProfile? stored = null;
+        edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(old.Id, change) : store.Add(change));
+        if (edit.Problem != null) return null;
+        if (edit.Profile is not { } profile) return Insert(stored!);
+        Show(stored!, profile);
+        return profile;
     }
 
     public async void Delete(ProfileState profile)
@@ -368,6 +474,25 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public void CopyCode(ProfileState profile)
     {
         if (profile.Code is { } code) Copy(code.Current, isCopied => profile.CodeCopied = isCopied);
+    }
+
+    /// No secret, but it says who the user is, so it is treated like one, as on the Mac.
+    public void CopyUserName(ProfileState profile)
+    {
+        if (profile.UserName.Length > 0) Copy(profile.UserName, isCopied => profile.UserNameCopied = isCopied);
+    }
+
+    public void CopyPassword(ProfileState profile)
+    {
+        if (store.Find(profile.Id) is not { } stored) return;
+        byte[]? password = null;
+        try
+        {
+            if ((password = store.Password(stored)) != null)
+                Copy(System.Text.Encoding.UTF8.GetString(password), isCopied => profile.PasswordAloneCopied = isCopied);
+        }
+        catch (CryptographicException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        finally { SecretBytes.Wipe(password); }
     }
 
     public void CopyPasswordAndCode(ProfileState profile)
@@ -416,9 +541,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: connecting
 
-    public void Connect(ProfileState profile)
+    public void Connect(ProfileState profile, string? password = null, string? code = null)
     {
-        if (!isLeaving) connector.Connect(profile);
+        if (!isLeaving) connector.Connect(profile, password, code);
     }
 
     public void Disconnect(ProfileState profile) => _ = connector.Stop(profile);
@@ -449,7 +574,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void Adopt()
     {
-        if (SessionRecord.Load(files) is { } record && app.Profiles.FirstOrDefault(profile => profile.Id == record.Profile) is { } profile)
+        if (SessionRecord.Load(files) is { } record && app.Profiles.FirstOrDefault(profile => profile.Id == record.Profile && !profile.IsAccount) is { } profile)
             connector.Adopt(profile, record);
         else connector.Clear();
     }
