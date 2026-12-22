@@ -49,7 +49,13 @@ function Get-Probe([string]$Adapter, $User) {
 function Connect-Once {
     $before = if (Test-Path -LiteralPath $serviceLog) { @(Get-Content -LiteralPath $serviceLog).Count } else { 0 }
     try { Connect-User $alice }
-    finally { if (Test-Path -LiteralPath $serviceLog) { Get-Content -LiteralPath $serviceLog | Select-Object -Skip $before | Where-Object { $_ -match 'adapter|access list|Win32Exception' } | ForEach-Object { Say "service.log: $_" } } }
+    catch {
+        # Whether OpenVPN has found the driver, which it says at the start.
+        Get-Content -LiteralPath (Join-Path $installDir 'state\openvpn.log') -ErrorAction SilentlyContinue | Where-Object { $_ -match 'dco|offload|tap-windows' } | ForEach-Object { Say "openvpn.log: $_" }
+        $null = Get-Probe 'PassTunnel'
+        throw
+    }
+    finally { if (Test-Path -LiteralPath $serviceLog) { Get-Content -LiteralPath $serviceLog | Select-Object -Skip $before | Where-Object { $_ -match 'adapter|access list|driver|Win32Exception' } | ForEach-Object { Say "service.log: $_" } } }
     $null = Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
     Start-Sleep 2
 }
@@ -220,7 +226,20 @@ Step 'OpenVPN 2.6 is uninstalled, and PassTunnel still connects' {
     Start-Sleep 5
     Show-Driver 'OpenVPN uninstalled'
     # If its uninstaller did take the driver away, the next step is about that.
-    if (Get-Ours) { Connect-Once } else { $notShown.Add('a connection after OpenVPN 2.6 was uninstalled'); 'NOT SHOWN: our adapter has no driver now' }
+    if (Get-Ours) {
+        # The name went with their adapter if theirs was the first, and then the service has to get it back.
+        $before = (Get-Probe 'PassTunnel').name
+        Connect-Once
+        $after = (Get-Probe 'PassTunnel').name
+        if ($before -notin '0', '5') {
+            if (!(Select-String -LiteralPath $serviceLog -SimpleMatch "the driver's name went away" -Quiet)) { throw 'The service did not restart the adapter, so something else has brought the name back.' }
+        } else { $notShown.Add('the name of the driver gone with the adapter of the other OpenVPN') }
+        if ($after -ne '0') { throw "The name cannot be opened: $after" }
+        $restarts = @(Select-String -LiteralPath $serviceLog -SimpleMatch 'is restarted to get it').Count
+        Connect-Once
+        if (@(Select-String -LiteralPath $serviceLog -SimpleMatch 'is restarted to get it').Count -ne $restarts) { throw 'The adapter was restarted again.' }
+        "the name before: $before, after: $after"
+    } else { $notShown.Add('a connection after OpenVPN 2.6 was uninstalled'); 'NOT SHOWN: our adapter has no driver now' }
 }
 Step 'the driver is taken away, the user is told, and the installer repairs it' {
     Remove-Packages
@@ -259,6 +278,8 @@ Step 'OpenVPN 2.6 comes after PassTunnel, which still connects, and its package 
     $isNeeded = @(Get-DcoAdapters | Where-Object { $_.Name -ne 'PassTunnel' -and $_.Version -like $shipped }).Count -gt 0
     Invoke-UninstallerCopy 0
     Show-Driver 'PassTunnel uninstalled'
+    # The same the other way round: what is left for their adapter if ours was the first. Told, not judged.
+    foreach ($adapter in Get-DcoAdapters) { $null = Get-Probe $adapter.Name }
     if (@(Get-Packages | Where-Object Version -like '1.3.3*').Count -ne 1) { throw 'Their driver is gone.' }
     if ([bool](Get-Packages | Where-Object Version -like $shipped) -ne $isNeeded) { throw "Our driver: an adapter of theirs uses it: $isNeeded" }
     Assert-TheirDriver

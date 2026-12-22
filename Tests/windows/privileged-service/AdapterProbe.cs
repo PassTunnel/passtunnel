@@ -32,10 +32,12 @@ internal static class AdapterProbe
         }
         if (denies)
         {
-            AdapterAccess.SetAccessList(id, "D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+            AdapterAccess.Restart(id, "D:P(A;;GA;;;SY)(A;;GA;;;BA)");
             for (var i = 0; i < 40 && AdapterAccess.Open(id) != 0; i++) Thread.Sleep(250);
         }
         Console.WriteLine($"open={AdapterAccess.Open(id)}");
+        // What OpenVPN asks first, to know whether there is a driver: 0 or 5 is yes.
+        Console.WriteLine($"name={AdapterAccess.OpenName()}");
         Console.WriteLine($"list={AccessList(id)}");
         Console.WriteLine($"loaded={AdapterAccess.LoadedVersion()}");
         return 0;

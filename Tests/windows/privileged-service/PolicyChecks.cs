@@ -63,14 +63,16 @@ internal static class PolicyChecks
     {
         const int denied = 5;
         // One letter for each try: o is open, d denied, and the last one goes on for ever. First openvpn.exe's, then SYSTEM's.
-        (AdapterAccess.Finding, int) Judge(string openVpn, string system, int stopsAt = 1000)
+        (AdapterAccess.Finding, int) Judge(string openVpn, string system, int stopsAt = 1000, string name = "o")
         {
-            var (asOpenVpn, asSystem, waits) = (0, 0, 0);
+            var (asOpenVpn, asName, asSystem, waits) = (0, 0, 0, 0);
             int Next(string tries, ref int at) => tries[Math.Min(at++, tries.Length - 1)] switch { 'o' => 0, 'd' => denied, _ => 2 };
-            return (AdapterAccess.Judge(() => Next(openVpn, ref asOpenVpn), () => Next(system, ref asSystem), () => ++waits == stopsAt), waits);
+            return (AdapterAccess.Judge(() => Next(openVpn, ref asOpenVpn), () => Next(name, ref asName), () => Next(system, ref asSystem), () => ++waits == stopsAt), waits);
         }
         Check("an adapter openvpn.exe may open is left as it is", Judge("o", "o") == (AdapterAccess.Finding.Fine, 0));
-        Check("so is one that is not there yet", Judge("x", "o") == (AdapterAccess.Finding.Fine, 0));
+        Check("so is one that is not there yet", Judge("x", "o", name: "x") == (AdapterAccess.Finding.NotThere, 0));
+        Check("one without the name OpenVPN looks for has to start again", Judge("o", "o", name: "x") == (AdapterAccess.Finding.NoName, 0) && Judge("ddo", "d", name: "x") == (AdapterAccess.Finding.NoName, 2));
+        Check("not when another adapter that is in use has the name", Judge("o", "o", name: "d") == (AdapterAccess.Finding.Fine, 0));
         Check("one that lets SYSTEM in only is found after several tries", Judge("d", "o") == (AdapterAccess.Finding.NotAllowed, 3));
         Check("one that another program holds is in use", Judge("d", "d") == (AdapterAccess.Finding.InUse, 20));
         Check("one that our last session still held is waited for", Judge("ddddo", "d") == (AdapterAccess.Finding.Fine, 4));
