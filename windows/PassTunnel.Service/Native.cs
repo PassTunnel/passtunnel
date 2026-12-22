@@ -30,6 +30,9 @@ internal static class Native
         string name, uint openMode, uint pipeMode, uint maxInstances, uint outBuffer, uint inBuffer,
         uint defaultTimeout, ref SecurityAttributes security);
 
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool DisconnectNamedPipe(SafePipeHandle pipe);
+
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool ImpersonateNamedPipeClient(SafePipeHandle pipe);
 
@@ -76,6 +79,59 @@ internal static class Native
 
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, byte[] value, int size, out int needed);
+
+    /// With level 0, `members` is an array of pointers to security identifiers, so no names are needed.
+    [DllImport("netapi32", CharSet = CharSet.Unicode)]
+    public static extern int NetLocalGroupGetMembers(
+        string? server, string name, uint level, out nint members, int size, out int count, out int total, nint resume);
+
+    [DllImport("netapi32")]
+    public static extern int NetApiBufferFree(nint buffer);
+
+    // Devices
+
+    /// SP_DEVINFO_DATA
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DeviceInfo
+    {
+        public int Size;
+        public Guid Class;
+        public uint Device;
+        public IntPtr Reserved;
+    }
+
+    /// SP_PROPCHANGE_PARAMS. The size is that of its first two fields.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PropertyChange
+    {
+        public int HeaderSize;
+        public uint Function, Change, Scope, HardwareProfile;
+    }
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool DeviceIoControl(
+        SafePipeHandle device, uint code, IntPtr input, int inputSize, [Out] int[] output, int outputSize, out int returned, IntPtr overlapped);
+
+    [DllImport("cfgmgr32", CharSet = CharSet.Unicode)]
+    public static extern int CM_Get_Device_Interface_ListW(ref Guid kind, string instance, [Out] char[] list, int size, uint flags);
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern IntPtr SetupDiCreateDeviceInfoList(IntPtr deviceClass, IntPtr window);
+
+    [DllImport("setupapi", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiOpenDeviceInfoW(IntPtr devices, string instance, IntPtr window, uint flags, ref DeviceInfo device);
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr devices, ref DeviceInfo device, uint property, byte[] value, int size);
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern bool SetupDiSetClassInstallParamsW(IntPtr devices, ref DeviceInfo device, ref PropertyChange change, int size);
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern bool SetupDiCallClassInstaller(uint function, IntPtr devices, ref DeviceInfo device);
+
+    [DllImport("setupapi")]
+    public static extern bool SetupDiDestroyDeviceInfoList(IntPtr devices);
 
     // Processes and jobs
 

@@ -166,7 +166,7 @@ public sealed class Connector(
         FailureKind.SignInExpired => (Texts.ActivityExpired, Tone.Waiting),
         FailureKind.Unreachable => (Texts.ActivityNoAnswer, Tone.Bad),
         FailureKind.ServiceNotRunning => (Texts.ActivityNoService, Tone.Bad),
-        FailureKind.NoAccess or FailureKind.NeedsSignIn => (Texts.ActivityAccess, Tone.Bad),
+        FailureKind.NoAccess => (Texts.ActivityAccess, Tone.Bad),
         FailureKind.InUse => (Texts.ActivityInUse, Tone.Waiting),
         FailureKind.ProfileRefused => (Texts.ActivityRefused, Tone.Bad),
         FailureKind.Unreadable => (Texts.ActivityUnreadable, Tone.Bad),
@@ -321,6 +321,9 @@ public sealed class Connector(
                 }
                 else if (reply.Code != "connecting") return Failures.Explain(reply, attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
             }
+            // The service ends the connection of a user who was removed from the group, but does not answer that user any more.
+            else if (answer.Failure!.State == ServiceState.NoAccess)
+                return new Failure(attempt.Up == null ? FailureKind.NoAccess : FailureKind.Dropped, attempt.IsSent, Texts.Detail_not_a_member);
             // Without the service there is no connection: OpenVPN ends with it. Twice, because it could just be starting again.
             else if (answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled)
             {
@@ -336,7 +339,7 @@ public sealed class Connector(
         // The reply is what ended the session, whatever that was. These are the ones that do not speak of its end.
         var isOver = answer.Reply is { } reply
             ? reply.Code is not ("bad_request" or "unidentified_client" or "busy" or "connecting" or "connected")
-            : answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled;
+            : answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled or ServiceState.NoAccess;
         if (isOver) return true;
         attempt.Profile.Log(time.GetLocalNow(), Texts.ActivityStillUp, Tone.Bad);
         attempt.Profile.Connection = (Connection?)attempt.Up ?? new Connection.Connecting();

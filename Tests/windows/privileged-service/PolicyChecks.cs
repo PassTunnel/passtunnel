@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -38,6 +39,7 @@ internal static class PolicyChecks
         Listener();
         Endings();
         Addresses();
+        Adapter();
         NetworkChecks.Run();
         Pipe();
         Files();
@@ -48,11 +50,47 @@ internal static class PolicyChecks
             && Marshal.SizeOf<Native.UnicastAddressRow>() == 80 && Marshal.SizeOf<Native.ForwardRow>() == 104
             && Marshal.SizeOf<Native.InterfaceRow>() == 168 && Marshal.SizeOf<Native.TcpRow>() == 24
             && Marshal.SizeOf<Native.MandatoryLabel>() == 16
+            && Marshal.SizeOf<Native.DeviceInfo>() == 32 && Marshal.SizeOf<Native.PropertyChange>() == 20
             && Marshal.SizeOf<Native.ServiceStatus>() == 28 && Marshal.SizeOf<Native.ServiceTableEntry>() == 16);
 
         var scope = library == null ? ", without the sanitizer" : "";
         Console.WriteLine($"{count - failures} of {count} policy checks passed{scope}");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// Who may open the adapter, and with which driver.
+    private static void Adapter()
+    {
+        const int denied = 5;
+        // One letter for each try: o is open, d denied, and the last one goes on for ever. First openvpn.exe's, then SYSTEM's.
+        (AdapterAccess.Finding, int) Judge(string openVpn, string system, int stopsAt = 1000, string name = "o")
+        {
+            var (asOpenVpn, asName, asSystem, waits) = (0, 0, 0, 0);
+            int Next(string tries, ref int at) => tries[Math.Min(at++, tries.Length - 1)] switch { 'o' => 0, 'd' => denied, _ => 2 };
+            return (AdapterAccess.Judge(() => Next(openVpn, ref asOpenVpn), () => Next(name, ref asName), () => Next(system, ref asSystem), () => ++waits == stopsAt), waits);
+        }
+        Check("an adapter openvpn.exe may open is left as it is", Judge("o", "o") == (AdapterAccess.Finding.Fine, 0));
+        Check("so is one that is not there yet", Judge("x", "o", name: "x") == (AdapterAccess.Finding.NotThere, 0));
+        Check("one without the name OpenVPN looks for has to start again", Judge("o", "o", name: "x") == (AdapterAccess.Finding.NoName, 0) && Judge("ddo", "d", name: "x") == (AdapterAccess.Finding.NoName, 2));
+        Check("not when another adapter that is in use has the name", Judge("o", "o", name: "d") == (AdapterAccess.Finding.Fine, 0));
+        Check("one that lets SYSTEM in only is found after several tries", Judge("d", "o") == (AdapterAccess.Finding.NotAllowed, 3));
+        Check("one that another program holds is in use", Judge("d", "d") == (AdapterAccess.Finding.InUse, 20));
+        Check("one that our last session still held is waited for", Judge("ddddo", "d") == (AdapterAccess.Finding.Fine, 4));
+        Check("a program that takes it between two tries is not a question of rights", Judge("dddo", "ooo") == (AdapterAccess.Finding.Fine, 3));
+        Check("nor is one that comes and goes", Judge("d", string.Concat(Enumerable.Repeat("oood", 20))) is (AdapterAccess.Finding.InUse, _));
+        Check("a stop ends the wait", Judge("d", "d", 2) == (AdapterAccess.Finding.Stopped, 2) && Judge("d", "o", 1) == (AdapterAccess.Finding.Stopped, 1));
+
+        static string Driver(string? written, string? loaded)
+        {
+            try { AdapterAccess.CheckDriver(written == null ? null : Version.Parse(written), loaded == null ? null : Version.Parse(loaded)); }
+            catch (RefusedException e) { return $"{e.Reply.Code} {e.Reply.Detail}"; }
+            return "";
+        }
+        Check("a good driver passes", Driver("1.3.3.0", "1.3.3") == "" && Driver("2.8.15.0", "2.8.15") == "" && Driver("2.8.15.0", null) == "" && Driver(null, "2.8.2") == "");
+        Check("a bad one that was put there later does not",
+            new[] { "1.2.1", "1.3.0", "2.5.8", "2.8.0", "2.8.1" }.All(version => Driver(version + ".0", version) == $"driver_not_supported ovpn-dco {version}.0"));
+        Check("nor one that only runs, or is only written down", Driver("2.8.15.0", "2.8.0") == "driver_not_supported ovpn-dco 2.8.0" && Driver("2.8.0.0", "2.8.15") != "");
+        Check("nor one nobody knows the version of", Driver(null, null) != "");
     }
 
     private static void WindowsOptions(PassTunnelCore core)
@@ -495,6 +533,29 @@ internal static class PolicyChecks
         Check("a config that is not Base64", Code(() => ReadBack(new { op = "connect", config = "client\n" })) == "bad_request");
         Check("a huge message is refused by its header", Code(() =>
             Frame.Read<Request>(new MemoryStream([0xFF, 0xFF, 0xFF, 0x7F]), default).GetAwaiter().GetResult()) == "message_too_large");
+
+        // FILE_CREATE_PIPE_INSTANCE, DELETE, WRITE_DAC and WRITE_OWNER: with any of them a client could take the place of the service.
+        Check("a client gets no right to be the server", (PipeClient.Access & (0x4 | 0x10000 | 0x40000 | 0x80000)) == 0);
+        const string group = "S-1-5-21-3-1001";
+        static string[] Allowed(string sddl) => [.. sddl.Split('(', ')').Where(entry => entry.StartsWith("A;")).Select(entry => entry.Split(';')[^1])];
+        var (members, newMembers) = (Service.Pipe.SecurityForMembers(group), Service.Pipe.SecurityForNewMembers);
+        Check("only members can open their pipe", Allowed(members).SequenceEqual(["SY", group]));
+        Check("only who is signed in can open the other one", Allowed(newMembers).SequenceEqual(["SY", "IU"]));
+        Check("neither lets anybody in from the network or without a name, and both belong to SYSTEM",
+            new[] { members, newMembers }.All(sddl => sddl.StartsWith("O:SYG:SYD:P(D;;GA;;;NU)(D;;GA;;;AN)(A;")));
+        Check("only administrators can make pipes with these names",
+            new[] { PipeClient.PipeName, PipeClient.NewMembersPipeName }.All(name => name.StartsWith(@"ProtectedPrefix\Administrators\")));
+        var (tries, said) = (0, new List<string>());
+        var obtained = PipeServer.Obtain(
+            () => ++tries switch { 1 or 2 => throw new Win32Exception(5), 3 => throw new Win32Exception(1450), _ => "pipe" }, TimeSpan.FromMilliseconds(1), said.Add, default);
+        Check("a pipe that cannot be made is tried again, and each reason said once", obtained.GetAwaiter().GetResult() == "pipe" && tries == 4 && said.Count == 2);
+        using (var stop = new CancellationTokenSource(50))
+        {
+            var trying = PipeServer.Obtain<string>(() => throw new Win32Exception(5), TimeSpan.FromHours(1), _ => { }, stop.Token);
+            Check("until the service stops", Task.WhenAny(trying, Task.Delay(5000)).GetAwaiter().GetResult() == trying && trying.IsCanceled);
+        }
+        Check("nothing looks into a message when it is read",
+            Frame.ReadMessage(new MemoryStream([3, 0, 0, 0, 0xFF, 0, 0x7B]), default).GetAwaiter().GetResult() is [0xFF, 0, 0x7B] message && IsPinned(message));
 
         var quota = new Quota(perUser: 2, total: 3);
         Check("a user's share is limited", quota.TryTake("a") && quota.TryTake("a") && !quota.TryTake("a"));

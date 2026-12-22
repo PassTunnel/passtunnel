@@ -4,9 +4,6 @@ internal enum ExitCode
 {
     Ok = 0, Failed = 1, Usage = 2,
 
-    /// Installed, and the person is a member of the group only from the next sign-in.
-    SignInAgain = 10,
-
     /// Installed, but nobody is in the group.
     NobodyMay = 11,
     Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26,
@@ -30,10 +27,7 @@ internal sealed class Setup(IMachine machine)
     public const string Name = "PassTunnel", Group = "PassTunnel Users";
 
     /// Said after an installation that nobody can use yet.
-    public const string NobodyMay = $"Nobody can connect yet: the group \"{Group}\" has no member that Windows knows. An administrator has to add each person who is to connect. That person then signs out of Windows and in again.";
-
-    /// The service runs OpenVPN without rights, which needs a driver that lets everybody open it. Read in the source of 2.8.8 to 2.8.15.
-    private static readonly Version OldestDriver = new(2, 8, 8);
+    public const string NobodyMay = $"Nobody can connect yet: the group \"{Group}\" has no member that Windows knows. An administrator has to add each person who is to connect. That person can then connect at once.";
 
     private readonly Stack<(string What, Action Action)> undo = [];
 
@@ -41,7 +35,7 @@ internal sealed class Setup(IMachine machine)
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
     /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
-    /// <returns>`Ok`, `SignInAgain` or `NobodyMay`.</returns>
+    /// <returns>`Ok` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
     public ExitCode Install(Version version, User? user, bool isNamed = false, bool isConfirmed = false)
     {
@@ -53,12 +47,12 @@ internal sealed class Setup(IMachine machine)
             throw new SetupFailed(ExitCode.Newer, $"PassTunnel {before.Version} is installed, which is newer than {version}. Uninstall it first if you want the older one. Your profiles stay.");
         if (machine.Damage(Place.New) is { } damage)
             throw new SetupFailed(ExitCode.Damaged, $"The files are not complete: {damage}. Download the installer again, and check whether a virus scanner has taken something away.");
-        var driver = PlanDriver(before);
+        var driver = DriverChoice.Plan(machine, before);
         if (machine.Adapters.Any(adapter => adapter.Id != before.Adapter && adapter.Name.Equals(Name, StringComparison.OrdinalIgnoreCase)))
-            throw new SetupFailed(ExitCode.OtherAdapter, $"There is a network adapter named {Name} that this installer has not made. Give it another name or remove it, then try again.");
+            throw new SetupFailed(ExitCode.OtherAdapter, $"There is a network adapter named {Name} that this installer has not made. PassTunnel needs this name for its own. Nothing was changed.");
 
         if (before.Version == null && machine is { Service: not ServiceState.Missing, IsServiceOurs: false })
-            throw new SetupFailed(ExitCode.OtherService, $"There is a Windows service named {Name} that this installer has not made. Remove it, then try again.");
+            throw new SetupFailed(ExitCode.OtherService, $"There is a Windows service named {Name} that this installer has not made. PassTunnel needs this name for its own. Nothing was changed.");
 
         try { return Change(version, user, isNamed, isConfirmed, before, driver); }
         catch (Exception e)
@@ -107,7 +101,7 @@ internal sealed class Setup(IMachine machine)
             machine.AddDriver(Place.Installed, updates: driver == DriverPlan.Update);
             machine.Record = record = record with { Drivers = [.. record.Drivers, .. Added(adding)] };
         }
-        if (machine.Adapters.FirstOrDefault(adapter => adapter.Id == record.Adapter) is not { IsThere: true })
+        if (DriverChoice.Working(machine, record) == null)
         {
             machine.Say("Adding the network adapter");
             // Windows keeps the name of an adapter that is gone, and would not give it to a new one.
@@ -138,7 +132,6 @@ internal sealed class Setup(IMachine machine)
         // The next installer deletes it if this one cannot.
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
-        if (result == ExitCode.SignInAgain) machine.Say($"{user!.Name} has to sign out of Windows and in again before the first connection");
         if (result == ExitCode.NobodyMay) machine.Say(NobodyMay);
         return result;
     }
@@ -147,7 +140,7 @@ internal sealed class Setup(IMachine machine)
     private void NeedFree()
     {
         if (machine.Holders is not { Count: > 0 } holders) return;
-        throw new SetupFailed(ExitCode.InUse, $"Another program has files of PassTunnel open: {string.Join(", ", holders)}. Close it, then try again. Nothing was changed.");
+        throw new SetupFailed(ExitCode.InUse, $"Another program has files of PassTunnel open: {string.Join(", ", holders)}. Nothing was changed. Try again when it is done with them, or after a restart of the computer.");
     }
 
     private void RestoreRecord(Record before)
@@ -179,7 +172,7 @@ internal sealed class Setup(IMachine machine)
                 machine.Say($"Adding {user.Name} to the group {Group}");
                 undo.Push(("remove the member", () => machine.RemoveMember(user)));
                 machine.AddMember(user);
-                return ExitCode.SignInAgain;
+                return ExitCode.Ok;
             }
             machine.Say($"{user.Name} is not in the group {Group} and was not added, because an administrator may have left this user out on purpose. " +
                 $"To add the user: net localgroup \"{Group}\" \"{user.Name}\" /add");
@@ -192,20 +185,6 @@ internal sealed class Setup(IMachine machine)
 
     /// What was added since the record was written: not what somebody else has added meanwhile, unless it is the very same.
     private IEnumerable<Driver> Added(Record adding) => machine.Drivers.Except(adding.DriversBefore).Where(driver => driver.Version == adding.AddsDriver);
-
-    private enum DriverPlan { Keep, Add, Update }
-
-    private DriverPlan PlanDriver(Record record)
-    {
-        var there = machine.Drivers;
-        if (there.Count == 0) return DriverPlan.Add;
-        var best = there.Max(driver => driver.Version)!;
-        // With somebody else's, all adapters stay as they are.
-        if (there.Any(driver => !record.Drivers.Contains(driver)))
-            return best >= OldestDriver ? DriverPlan.Keep
-                : throw new SetupFailed(ExitCode.OldDriver, $"OpenVPN on this computer has the driver ovpn-dco {best}. PassTunnel needs {OldestDriver} or later. Update OpenVPN, then try again.");
-        return best >= machine.DriverOf(Place.New) ? DriverPlan.Keep : DriverPlan.Update;
-    }
 
     private void Move(Place from, Place to)
     {
@@ -316,7 +295,7 @@ internal sealed class Setup(IMachine machine)
     {
         var ours = machine.Drivers.Intersect(record.Drivers).ToList();
         if (ours.Count == 0) return true;
-        if (machine.HasOpenVpn || machine.Adapters.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true } && adapter.Id != record.Adapter))
+        if (DriverChoice.IsNeeded(machine, record, ours))
         {
             machine.Say("The OpenVPN driver stays: another program uses it");
             return true;

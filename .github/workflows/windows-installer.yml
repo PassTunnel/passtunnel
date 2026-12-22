@@ -3,6 +3,7 @@
 # 1. Builds three installers: an older version, the one to try, and one whose service cannot start.
 # 2. On another runner, as a computer without PassTunnel: installs, connects, updates, fails to update and uninstalls, compares the computer
 #    before and after, and takes pictures of the installer's windows.
+# 3. On a third runner, the same beside an OpenVPN 2.6 with an older driver.
 #
 # The artifact "windows-installer" is what a release would have, with a version number that is only for trying.
 name: Windows installer
@@ -112,9 +113,20 @@ jobs:
           retention-days: 3
 
   proof:
-    name: Install, update and uninstall
+    name: ${{ matrix.name }}
     needs: build
     runs-on: windows-2025
+    strategy:
+      # A failure of one says nothing about the other.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Install, update and uninstall
+            part: main
+            evidence: windows-installer-proof
+          - name: Beside an older OpenVPN driver
+            part: older-driver
+            evidence: windows-installer-proof-older-driver
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,13 +144,13 @@ jobs:
         timeout-minutes: 65
         run: |
           ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" `
-            -OldVersion $env:OLD_VERSION -NewVersion $env:NEW_VERSION -BrokenVersion $env:BROKEN_VERSION
+            -OldVersion $env:OLD_VERSION -NewVersion $env:NEW_VERSION -BrokenVersion $env:BROKEN_VERSION -Part ${{ matrix.part }}
 
       - name: Upload the evidence and the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-installer-proof
+          name: ${{ matrix.evidence }}
           path: ${{ runner.temp }}/passtunnel-installer-proof/results/
           if-no-files-found: warn
           retention-days: 14

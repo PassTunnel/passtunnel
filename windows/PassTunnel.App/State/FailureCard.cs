@@ -85,12 +85,6 @@ public sealed class FailureCard
                 Facts = [new(FactKind.Hint, Texts.NoAccessAsk, Texts.NoAccessAskWhy, Texts.WhatToDo, new(() => profile.App.ShowSetup(ServiceState.NoAccess)))];
                 CanCopyDetails = false;
                 break;
-            case FailureKind.NeedsSignIn:
-                (Row, Long) = (Texts.NeedsSignInRow, Texts.NeedsSignInLong);
-                Message = Texts.NeedsSignInMessage + notSent;
-                Facts = [new(FactKind.Hint, Texts.SetupSignOut, Texts.NeedsSignInWhy)];
-                CanCopyDetails = false;
-                break;
             case FailureKind.Dropped:
                 (Row, Long) = (Texts.DroppedRow, Texts.DroppedLong);
                 Message = failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage;

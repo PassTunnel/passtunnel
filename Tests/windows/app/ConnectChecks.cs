@@ -39,6 +39,7 @@ internal static class ConnectChecks
         ("a disconnect that is not confirmed is said", DisconnectUnconfirmed),
         ("a service that goes away ends the connection", ServiceGone),
         ("a service that is only slow does not", ServiceSlow),
+        ("a user who is removed from the group loses the connection", Removed),
         ("a connection is found again after a restart", Adopted),
         ("a connection that belongs to no profile is ended", Unknown),
         ("each reply is explained", Explained),
@@ -546,6 +547,26 @@ internal static class ConnectChecks
         Same(FailureKind.Dropped, Failed(work).Kind, "failure");
     }
 
+    private static void Removed()
+    {
+        var (world, work) = Ready();
+        world.Connect(work);
+        // The service refuses, but cannot say why. The connection may be there.
+        world.Service.AnswersStatus = () => Task.FromException<Reply>(new ServiceFailure(null, false, "membership_unknown"));
+        world.Pass(10);
+        That(work.IsUp, "a doubt ends it");
+        world.Service.Fail(ServiceState.NoAccess);
+        world.Pass(3);
+        Same((FailureKind.Dropped, Texts.Detail_not_a_member), (Failed(work).Kind, Failed(work).Reason), "failure");
+        Same(ServiceState.NoAccess, world.App.Settings.Service, "what the settings say");
+
+        (world, work) = Ready();
+        world.Connect(work);
+        world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(ServiceState.NoAccess, false));
+        world.Disconnect(work);
+        That(work.Connection is Connection.None, $"a disconnect of a removed user leaves {work.Connection}");
+    }
+
     private static void Adopted()
     {
         var (world, work) = Ready();
@@ -643,16 +664,51 @@ internal static class ConnectChecks
             (new System.ComponentModel.Win32Exception(2), true, ServiceState.NotRunning, false),
             (new System.ComponentModel.Win32Exception(2), false, ServiceState.NotInstalled, false),
             (new System.ComponentModel.Win32Exception(5), true, ServiceState.NoAccess, false),
-            (new System.ComponentModel.Win32Exception(5), false, ServiceState.NeedsSignIn, false),
             (new System.ComponentModel.Win32Exception(231), true, null, false),
             (new RefusedException("server_not_trusted", "the pipe belongs to somebody"), true, null, false),
+            (new RefusedException("no_pipe_for_new_members"), true, ServiceState.Limited, false),
             (new RefusedException("message_too_large"), true, null, true),
             (new IOException("the pipe is broken"), true, null, true),
             (new OperationCanceledException(), true, null, true)
         })
         {
-            var failure = PipeService.Explain(error, () => isInstalled, () => !isInstalled);
+            var failure = PipeService.Explain(error, () => isInstalled);
             Same((state, sent), (failure.State, failure.MayHaveSent), $"{error.GetType().Name} {error.Message}");
         }
+        foreach (var (code, state) in new (string, ServiceState?)[] { ("not_a_member", ServiceState.NoAccess), ("membership_unknown", null), ("restricted_client", null) })
+        {
+            var refusal = PipeService.Refusal(new(code))!;
+            Same((state, false), (refusal.State, refusal.MayHaveSent), code);
+            Same(state == null ? FailureKind.Other : FailureKind.NoAccess, Failures.Explain(refusal, false).Kind, $"failure of {code}");
+        }
+        foreach (var code in new[] { "connected", "disconnected", "in_use", "unidentified_client" }) That(PipeService.Refusal(new(code)) == null, $"{code} is taken for a refusal");
+        SecondPipe();
+    }
+
+    /// What Windows says at the two pipes, and what it means. 0: it can be opened.
+    private static void SecondPipe()
+    {
+        foreach (var (first, second, expected) in new[]
+        {
+            (0, 0, "first"), (5, 0, "second"), (2, 0, "2"), (231, 0, "231"), (5, 5, "5"), (5, 231, "231"), (5, 2, "no_pipe_for_new_members")
+        })
+        {
+            string result;
+            try
+            {
+                result = PipeClient.OpenEither(name =>
+                {
+                    var error = name == PipeClient.PipeName ? first : second;
+                    return error == 0 ? name == PipeClient.PipeName ? "first" : "second" : throw new System.ComponentModel.Win32Exception(error);
+                });
+            }
+            catch (System.ComponentModel.Win32Exception e) { result = $"{e.NativeErrorCode}"; }
+            catch (RefusedException e) { result = e.Reply.Code; }
+            Same(expected, result, $"error {first} at the first pipe and {second} at the second");
+        }
+        var failure = PipeService.Explain(new RefusedException("no_pipe_for_new_members"), () => true);
+        var said = Failures.Explain(failure, false);
+        Same(ServiceState.Limited, failure.State, "state");
+        That(said.Kind == FailureKind.Other && said.Reason!.Contains("service is running") && said.Reason.Contains("again"), $"it says: {said.Reason}");
     }
 }

@@ -16,6 +16,8 @@ $serviceName = 'PassTunnel'
 $groupName = 'PassTunnel Users'
 $adapterName = 'PassTunnel'
 $pipeName = 'ProtectedPrefix\Administrators\PassTunnel'
+# For who was added to the group since the last sign-in.
+$newMembersPipe = 'ProtectedPrefix\Administrators\PassTunnelNewMembers'
 $controlPipe = 'ProtectedPrefix\Administrators\PassTunnelControl'
 $installDir = Join-Path $env:ProgramFiles 'PassTunnel'
 $toolDir = Join-Path $env:ProgramFiles 'PassTunnelProofTools'
@@ -96,13 +98,13 @@ function New-ProofUser([string]$Prefix) {
 }
 
 # Without a user, the process runs as the administrator this script runs as.
-function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine, [switch]$WithProfile) {
+function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine, [switch]$WithProfile, [switch]$KeepsInput) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
-    $info.RedirectStandardInput = [bool]$InputLine
+    $info.RedirectStandardInput = $KeepsInput -or [bool]$InputLine
     $info.WorkingDirectory = $toolDir
     if ($User) {
         $info.UserName = $User.Name
@@ -138,6 +140,32 @@ function Invoke-Client($User, [string[]]$Arguments, [string]$InputLine) {
     if (!$text) { throw "The client printed nothing for '$Arguments'." }
     $text -split '\r?\n' | Where-Object { $_.StartsWith('{') } | ForEach-Object { ConvertFrom-Json $_ }
 }
+
+# One process for many requests, so with the groups its user had when it was started: a token does not change after that.
+$followers = [System.Collections.Generic.List[object]]::new()
+function Start-Follower($User) {
+    $process = Start-As $User $exe @('follow') -KeepsInput
+    $followers.Add($process)
+    $process
+}
+
+function Invoke-Follower($Process, [string[]]$Arguments) {
+    $Process.StandardInput.WriteLine($Arguments -join "`t")
+    $Process.StandardInput.Flush()
+    $line = $Process.StandardOutput.ReadLineAsync()
+    if (!$line.Wait(90000) -or !$line.Result) { throw "The client that stays did not answer '$Arguments'." }
+    ConvertFrom-Json $line.Result
+}
+
+# What the token of that process says, and that Windows itself goes by it.
+function Assert-Token($Process, [bool]$HasGroup) {
+    $token = Assert-Reply (Invoke-Follower $Process @('hostile', 'has-group', $groupSid)) ($HasGroup ? 'in_token' : 'not_in_token')
+    $code, $detail = $HasGroup ? @('opened', '*') : @('win32', '5')
+    "$token, the members' pipe: $(Assert-Reply (Invoke-Follower $Process @('hostile', 'open', '.', $pipeName)) $code $detail)"
+}
+
+function Add-Member($User) { Add-LocalGroupMember -Name $groupName -Member $User.Name }
+function Remove-Member($User) { Remove-LocalGroupMember -Name $groupName -Member $User.Name }
 
 function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
     # Why it ended is a word of its own in the reply.
@@ -559,12 +587,15 @@ try {
     $alice = New-ProofUser 'ptalice'
     $bob = New-ProofUser 'ptbob'
     $mallory = New-ProofUser 'ptmallory'
+    # Not in the group before the service runs, and signed in before that.
+    $carol = New-ProofUser 'ptcarol'
+    $groupSid = (Get-LocalGroup -Name $groupName).SID.Value
     foreach ($member in $alice, $bob) { $group.Add("WinNT://$env:COMPUTERNAME/$($member.Name),user") }
     $null = New-Service -Name $serviceName -BinaryPathName "`"$serviceExe`"" -StartupType Manual
     Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= restart/1000
 
     $null = New-Item -ItemType Directory -Force -Path $profileDir
-    Invoke-Tool "$system32\icacls.exe" $profileDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($alice.Name):(OI)(CI)R" "$($bob.Name):(OI)(CI)R"
+    Invoke-Tool "$system32\icacls.exe" $profileDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($alice.Name):(OI)(CI)R" "$($bob.Name):(OI)(CI)R" "$($carol.Name):(OI)(CI)R"
     $validText = [IO.File]::ReadAllText($ProfilePath).Replace("`r`n", "`n")
     $validProfile = Join-Path $profileDir 'valid.ovpn'
     [IO.File]::WriteAllText($validProfile, $validText)
@@ -650,7 +681,7 @@ try {
         } finally { [IO.Directory]::Delete($stateDir) }
     }
     Step 'a standard user cannot take the pipe name' {
-        Assert-Reply (Invoke-Client $alice @('hostile', 'listen', $pipeName, '0')) 'win32' '5'
+        foreach ($name in $pipeName, $newMembersPipe) { Assert-Reply (Invoke-Client $alice @('hostile', 'listen', $name, '0')) 'win32' '5' }
         Assert-Reply (Invoke-Client $alice @('hostile', 'listen', 'PassTunnelOrdinaryName', '0')) 'listened'
     }
     Step 'a taken pipe name is noticed by the client and by the service' {
@@ -661,6 +692,20 @@ try {
             Assert-Reply (Invoke-Client $alice @('connect', $validProfile)) 'server_not_trusted'
             Assert-StartRefused 4
         } finally { $squatter.Kill(); $null = $squatter.WaitForExit(5000) }
+        # The other name alone.
+        $squatter = Start-As $null $exe @('hostile', 'listen', $newMembersPipe, '60')
+        try {
+            if ($squatter.StandardOutput.ReadLine() -ne 'listening') { throw 'The second squatter did not start.' }
+            # The members do without it.
+            Start-OurService
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            Assert-Reply (Invoke-Client $mallory @('status')) 'server_not_trusted'
+        } finally { $squatter.Kill(); $null = $squatter.WaitForExit(5000) }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        do { Start-Sleep -Milliseconds 500; $reply = Invoke-Client $mallory @('status') } while ($reply.code -cne 'not_a_member' -and $clock.Elapsed.TotalSeconds -lt 20)
+        "the service has the second name $($clock.Elapsed.TotalSeconds.ToString('0.0')) s after it was free: $(Assert-Reply $reply 'not_a_member')"
+        Invoke-Tool "$system32\sc.exe" stop $serviceName
+        $null = Wait-Service Stopped
     }
     Step 'without its library the service does not start' {
         Rename-Item -LiteralPath $installedCore 'elsewhere.dll'
@@ -674,23 +719,62 @@ try {
         Assert-Reply (Invoke-Client $alice @('hostile', 'open', '.', $pipeName)) 'opened'
     }
     Step 'a user outside the group is refused' {
-        Assert-Reply (Invoke-Client $mallory @('status')) 'win32' '5'
+        foreach ($arguments in @('status'), @('disconnect'), @('connect', $appProfile)) { Assert-Reply (Invoke-Client $mallory $arguments) 'not_a_member' }
+        "the members' pipe: $(Assert-Reply (Invoke-Client $mallory @('hostile', 'open', '.', $pipeName)) 'win32' '5')"
     }
-    $control = Start-As $null $exe @('hostile', 'listen', $controlPipe, '60')
+    Step 'an administrator outside the group is refused' {
+        $reply = Invoke-Client $null @('status')
+        # Whether Windows lets the runner's own account open the second pipe depends on how that was signed in.
+        if ($reply.code -cne 'not_a_member') { Assert-Reply $reply 'win32' '5' } else { $reply.code }
+    }
+    Step 'a user cannot become a member by oneself' {
+        $add = Start-As $mallory "$system32\net.exe" @('localgroup', $groupName, $mallory.Name, '/add')
+        $null = Wait-Output $add
+        if ($add.ExitCode -eq 0 -or (Get-LocalGroupMember -Name $groupName).Name -contains "$env:COMPUTERNAME\$($mallory.Name)") { throw 'It worked.' }
+        "net.exe ended with $($add.ExitCode)"
+    }
+    $control = Start-As $null $exe @('hostile', 'listen', $controlPipe, '120')
     try {
         if ($control.StandardOutput.ReadLine() -ne 'listening') { throw 'The control pipe did not start.' }
         Step 'an anonymous client is refused' {
-            Assert-Reply (Invoke-Client $alice @('hostile', 'open-anonymous', $pipeName)) 'win32' '5'
+            foreach ($name in $pipeName, $newMembersPipe) { Assert-Reply (Invoke-Client $alice @('hostile', 'open-anonymous', $name)) 'win32' '5' }
             $open = Invoke-Client $alice @('hostile', 'open-anonymous', $controlPipe)
             "for comparison, a pipe open to anonymous: $($open.code) $($open.detail)"
         }
         Step 'a remote client is refused' {
             $null = Assert-Reply (Invoke-Client $alice @('hostile', 'open', 'localhost', $controlPipe)) 'opened'
-            $reply = Invoke-Client $alice @('hostile', 'open', 'localhost', $pipeName)
-            $null = Assert-Reply $reply 'win32'
-            # Not found, no network path, no share, and failed sign-ins would be other reasons.
-            if ($reply.detail -in '2', '53', '67', '1326', '1385') { throw "Refused for another reason ($($reply.detail))." }
-            "error $($reply.detail) over the network, where an open pipe accepts the same user"
+            foreach ($name in $pipeName, $newMembersPipe) {
+                $reply = Invoke-Client $alice @('hostile', 'open', 'localhost', $name)
+                $null = Assert-Reply $reply 'win32'
+                # Not found, no network path, no share, and failed sign-ins would be other reasons.
+                if ($reply.detail -in '2', '53', '67', '1326', '1385') { throw "Refused for another reason ($($reply.detail))." }
+                "error $($reply.detail) over the network, where an open pipe accepts the same user"
+            }
+        }
+        # LOCAL SERVICE, the account openvpn.exe has too.
+        Step 'another service is refused' {
+            $task = 'PassTunnelProofOtherService'
+            $folder = Join-Path $proofRoot 'service-other-account'
+            $null = New-Item -ItemType Directory -Force -Path $folder
+            Invoke-Tool "$system32\icacls.exe" $folder /grant '*S-1-5-19:(OI)(CI)M'
+            try {
+                foreach ($case in @{ Name = $controlPipe; Code = 'opened'; Detail = '*' }, @{ Name = $pipeName; Code = 'win32'; Detail = '5' }, @{ Name = $newMembersPipe; Code = 'win32'; Detail = '5' }) {
+                    $file = Join-Path $folder "$([Guid]::NewGuid().ToString('N')).txt"
+                    $action = New-ScheduledTaskAction -Execute "$system32\cmd.exe" -Argument "/d /c `"`"$exe`" hostile open . $($case.Name) > `"$file`" 2>&1`""
+                    $null = Register-ScheduledTask -Force -TaskName $task -Action $action -Principal (New-ScheduledTaskPrincipal -UserId 'LOCALSERVICE' -LogonType ServiceAccount)
+                    Start-ScheduledTask -TaskName $task
+                    $said = ''
+                    for ($i = 0; $i -lt 60 -and $said -notlike '*}*'; $i++) {
+                        Start-Sleep -Milliseconds 500
+                        if (Test-Path -LiteralPath $file) { $said = try { "$(Get-Content -LiteralPath $file -Raw)" } catch { '' } }
+                    }
+                    if ($said -notlike '{*}*') { throw "It said '$said'." }
+                    "$($case.Name.Split('\')[-1]): $(Assert-Reply (ConvertFrom-Json $said) $case.Code $case.Detail)"
+                }
+            } finally {
+                Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     } finally { $control.Kill() }
     Step 'a client that hides who it is gets a refusal' {
@@ -709,8 +793,196 @@ try {
         Assert-Reply (Wait-Output $silent | ConvertFrom-Json) 'hung_up' '32 at once, 8 after *'
     }
 
+    Step 'a program with fewer rights than its user is refused' {
+        foreach ($name in $pipeName, $newMembersPipe) { "low integrity: $(Assert-Reply (Invoke-Client $alice @('hostile', 'weak', 'low', $name)) 'win32' '5')" }
+        # Windows lets this one open the second pipe, so here it is the service that refuses.
+        "restricted token: $(Assert-Reply (Invoke-Client $alice @('hostile', 'weak', 'restricted', $pipeName)) 'win32' '5')"
+        Assert-Reply (Invoke-Client $alice @('hostile', 'weak', 'restricted', $newMembersPipe)) 'restricted_client'
+    }
+
+    # Membership counts at the moment of the request, not at the sign-in
+    Step 'a user who is added connects at once, with the token from before' {
+        $script:carolBefore = Start-Follower $carol
+        Assert-Reply (Invoke-Follower $carolBefore @('status')) 'not_a_member'
+        Add-Member $carol
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $null = Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+        "answered $($clock.ElapsedMilliseconds) ms after that"
+        Assert-Token $carolBefore $false
+        $null = Wait-Clean
+        Assert-Reply (Invoke-Follower $carolBefore @('connect', $validProfile)) 'connected' '10.77.0.2/24, *'
+        Assert-Traffic $carol
+        Assert-Reply (Invoke-Client $alice @('status')) 'in_use'
+    }
+    Step 'a user who is removed while connected loses the connection, and is refused at the next request' {
+        $null = Assert-Reply (Invoke-Follower $carolBefore @('status')) 'connected'
+        Remove-Member $carol
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Assert-Reply (Invoke-Follower $carolBefore @('disconnect')) 'not_a_member'
+        "$(Wait-Clean), $($clock.Elapsed.TotalSeconds.ToString('0.0')) s after the removal"
+        if ($clock.Elapsed.TotalSeconds -gt 20) { throw 'That took too long.' }
+        Assert-NoTraffic $carol
+        # Only the owner is told why, and for that has to be a member again.
+        Add-Member $carol
+        try { Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected' 'not_a_member*' } finally { Remove-Member $carol }
+        Assert-Reply (Invoke-Follower $carolBefore @('connect', $validProfile)) 'not_a_member'
+        if (@(Get-ServiceOpenVpn).Count) { throw 'OpenVPN was started.' }
+        Save-ServiceLogs
+    }
+    Step 'a user who was removed is refused although the token still has the group' {
+        $before = Start-Follower $bob
+        $null = Assert-Reply (Invoke-Follower $before @('status')) 'disconnected'
+        Remove-Member $bob
+        try {
+            Assert-Reply (Invoke-Follower $before @('status')) 'not_a_member'
+            Assert-Token $before $true
+            Assert-Reply (Invoke-Follower $before @('connect', $validProfile)) 'not_a_member'
+        } finally { Add-Member $bob }
+        Assert-Reply (Invoke-Follower $before @('status')) 'disconnected'
+    }
+    Step 'when the group is not there under its name, nobody is admitted' {
+        Rename-LocalGroup -Name $groupName -NewName 'PassTunnel Proof'
+        try { Assert-Reply (Invoke-Client $alice @('status')) 'not_a_member' } finally { Rename-LocalGroup -Name 'PassTunnel Proof' -NewName $groupName }
+        Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+    }
+    # Everybody who is signed in can open the second pipe, so this is what a user outside the group can do with it.
+    Step 'a user outside the group keeps no member away' {
+        Add-Member $carol
+        $crowd = $flood = $null
+        try {
+            $crowd = Start-As $mallory $exe @('hostile', 'silent', '20', $newMembersPipe)
+            if ($crowd.StandardOutput.ReadLine() -ne 'holding') { throw 'The silent client did not start.' }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $null = Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+            if ($crowd.HasExited) { throw 'The silent connections were already gone.' }
+            "with silent connections, a new member was answered after $($clock.ElapsedMilliseconds) ms"
+            Assert-Reply (Wait-Output $crowd | ConvertFrom-Json) 'hung_up' '16 at once, 4 after *'
+
+            $flood = Start-As $mallory $exe @('hostile', 'flood', $newMembersPipe, '15')
+            if ($flood.StandardOutput.ReadLine() -ne 'flooding') { throw 'The flood did not start.' }
+            Start-Sleep 1
+            $times = foreach ($i in 1..5) {
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                $null = Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+                $clock.Elapsed.TotalSeconds
+            }
+            $slowest = ($times | Measure-Object -Maximum).Maximum
+            # Told, not judged: until the next sign-in, a new member has no pipe that is kept from others.
+            $reply = Invoke-Follower $carolBefore @('status')
+            if ($flood.HasExited) { throw 'The flood was already over.' }
+            "during a flood, alice was answered 5 times, within $($slowest.ToString('0.0')) s; a new member got: $($reply.code) $($reply.detail)"
+            if ($slowest -gt 10) { throw 'That took too long.' }
+            Assert-Reply (Wait-Output $flood | ConvertFrom-Json) 'flooded'
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+            if ((Get-ServiceEntry).State -ne 'Running') { throw 'The service has ended.' }
+        } finally {
+            foreach ($process in $crowd, $flood) { if ($process -and !$process.HasExited) { $process.Kill() } }
+            Remove-Member $carol
+        }
+    }
+
+    $serviceLog = Join-Path $stateDir 'service.log'
+    function Get-LogCount([string]$End) { @(Get-Content -LiteralPath $serviceLog | Where-Object { $_.EndsWith($End) }).Count }
+    $holders = [Collections.Generic.List[object]]::new()
+    function Read-Line($Process, [string]$Like) {
+        $line = $Process.StandardOutput.ReadLineAsync()
+        if (!$line.Wait(60000) -or $line.Result -notlike $Like) { throw "Expected '$Like' from process $($Process.Id), got '$(if ($line.IsCompleted) { $line.Result })'." }
+        $line.Result
+    }
+    function Start-Holder($User, [int]$Count, [string]$Name) {
+        $process = Start-As $User $exe @('hostile', 'keep', "$Count", $Name, '600')
+        $holders.Add($process)
+        $null = Read-Line $process 'opened'
+        $process
+    }
+    # A service that is killed cannot disconnect its clients. The next one needs both names, so a client must not be able to keep them.
+    Step 'a client that keeps its end does not keep the name of a pipe whose server is gone' {
+        foreach ($end in 'close', 'kill') {
+            $name = "PassTunnelProofKept-$end"
+            $server = Start-As $null $exe @('hostile', 'serve', $name, $end)
+            try {
+                $null = Read-Line $server 'waiting'
+                $keeper = Start-Holder $null 1 $name
+                if ($end -eq 'kill') {
+                    $null = Read-Line $server 'connected'
+                    # Shows that a name that is there is noticed.
+                    $null = Assert-Reply (Invoke-Client $null @('hostile', 'claim', $name)) 'taken'
+                    $server.Kill()
+                    if (!$server.WaitForExit(5000)) { throw 'The server did not end.' }
+                } else { $null = Read-Line $server 'closed' }
+                "${end}: $(Assert-Reply (Invoke-Client $null @('hostile', 'claim', $name)) 'free')"
+                $null = Read-Line $keeper 'holding 1, *'
+                if ($keeper.HasExited) { throw 'The client is gone, so this shows nothing.' }
+            } finally { foreach ($process in @($server) + $holders) { if (!$process.HasExited) { $process.Kill() } } }
+        }
+    }
+    # These never close theirs.
+    Step 'clients that never close their end stop neither the service nor its next start' {
+        $holders.Clear()
+        Add-Member $carol
+        try {
+            $null = Connect-Alice
+            $id = (Get-ServiceEntry).ProcessId
+            $crowd = Start-Holder $mallory 320 $newMembersPipe
+            $null = Read-Line $crowd 'holding 320, *'
+            Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            Assert-Traffic $alice
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'in_use'
+            if ((Get-ServiceEntry).ProcessId -ne $id) { throw 'The service has started again.' }
+
+            # A stop, with some that are not hung up yet.
+            $null = Start-Holder $mallory 4 $newMembersPipe
+            $null = Start-Holder $bob 4 $pipeName
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Tool "$system32\sc.exe" stop $serviceName
+            $service = Wait-Service Stopped
+            if ($service.ExitCode -ne 0) { throw "The service ended with $($service.ExitCode)." }
+            "stopped in $($clock.Elapsed.TotalSeconds.ToString('0.0')) s"
+            Start-OurService
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+
+            # A service that is killed cannot hang up. The next one still has to get both names at its first try: if it is refused the first, it ends and is not started
+            # again, and without the second it serves no new member.
+            $old = (Get-ServiceEntry).ProcessId
+            $starts, $refused = (Get-LogCount 'service starts'), (Get-LogCount 'tried again until it works')
+            $last = (Start-Holder $mallory 4 $newMembersPipe), (Start-Holder $bob 4 $pipeName)
+            $killed = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fff')
+            Invoke-Tool "$system32\taskkill.exe" /F /PID $old
+            $null = Wait-Service Running $old
+            foreach ($holder in $last) {
+                $line = Read-Line $holder 'holding 4, *'
+                # Otherwise they were hung up by the service that was still there.
+                if ([string]::CompareOrdinal(($line -split ' ')[4], $killed) -lt 0) { throw "The clients were not connected any more when the service was killed at ${killed}, so this shows nothing: $line" }
+                "killed at ${killed}: $line"
+            }
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
+            Assert-Reply (Invoke-Client $mallory @('status')) 'not_a_member'
+            foreach ($holder in $holders) { if ($holder.HasExited) { throw 'A client that keeps its end is gone, so this shows nothing.' } }
+            if ((Get-LogCount 'service starts') -ne $starts + 1) { throw 'It took more than one start.' }
+            if ((Get-LogCount 'tried again until it works') -ne $refused) { throw 'The second name was not free.' }
+            $null = Connect-Alice
+            Assert-Traffic $alice
+            Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+            Wait-Clean
+        } finally {
+            foreach ($holder in $holders) { if (!$holder.HasExited) { $holder.Kill() } }
+            Remove-Member $carol
+        }
+    }
+
     # Dangerous profiles: each is the valid profile with one change
     Step 'dangerous profiles are refused' {
+        # Other sessions were there before. Of each, service.log has two lines, and it writes openvpn.log anew.
+        $null = Invoke-Client $alice @('disconnect')
+        $null = Wait-Clean
+        function Get-Traces {
+            $log = Get-Item -LiteralPath (Join-Path $stateDir 'openvpn.log') -ErrorAction SilentlyContinue
+            "sessions and starts: $(@(Get-Content -LiteralPath (Join-Path $stateDir 'service.log') | Where-Object { $_ -match ' (session started for |openvpn\.exe \d+ started)' }).Count), " +
+                "openvpn.log: $(if ($log) { "$($log.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $log.FullName).Hash)" } else { 'none' })"
+        }
+        $before = Get-Traces
         $cases = [ordered]@{}
         foreach ($name in 'up', 'route-up', 'tls-verify', 'auth-user-pass-verify', 'dns-updown', 'script-security', 'plugin',
             'providers', 'pkcs11-providers', 'engine', 'management', 'log', 'log-append', 'status', 'writepid',
@@ -755,7 +1027,8 @@ try {
         if ($wrong.Count) { throw ($wrong -join '; ') }
         # Written out, so that a case lost on the way here is noticed.
         if ($checked -ne 36) { throw "Checked $checked profiles instead of 36." }
-        if (Test-Path -LiteralPath (Join-Path $stateDir 'openvpn.log')) { throw 'OpenVPN was started for a refused profile.' }
+        $after = Get-Traces
+        if ($after -cne $before) { throw "OpenVPN was started for a refused profile: $before; then $after" }
         "$checked profiles, each with the expected code"
     }
 
@@ -896,7 +1169,7 @@ try {
         Assert-Reply (Invoke-Client $bob @('connect', $validProfile)) 'in_use'
         Assert-Reply (Invoke-Client $bob @('status')) 'in_use'
         Assert-Reply (Invoke-Client $bob @('disconnect')) 'not_owner'
-        Assert-Reply (Invoke-Client $mallory @('disconnect')) 'win32' '5'
+        Assert-Reply (Invoke-Client $mallory @('disconnect')) 'not_a_member'
         Assert-Reply (Invoke-Client $alice @('hostile', 'read', $validProfile)) 'read'
         Assert-Reply (Invoke-Client $alice @('hostile', 'read', (Join-Path $stateDir 'openvpn.log'))) 'win32' '5'
         Assert-Traffic $alice
@@ -1368,6 +1641,7 @@ try {
         { if ($policyCreated -and (Test-Path -LiteralPath $policyCreated)) { Remove-Item -LiteralPath $policyCreated -Recurse } }
         { if ($testRoute) { Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($testAddress) { Remove-NetIPAddress -IPAddress $testAddress -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
+        { foreach ($process in $followers) { if (!$process.HasExited) { $process.Kill(); $null = $process.WaitForExit(10000) } } }
         { if ($unrelated -and !$unrelated.HasExited) { $unrelated.Kill(); $null = $unrelated.WaitForExit(10000) } }
         { Undo-RemoteDesktop }
         {

@@ -21,6 +21,7 @@ on:
       # They have a workflow of their own.
       - '!Tests/windows/installer-windows/**'
       - '!Tests/windows/run-installer-proof.ps1'
+      - '!Tests/windows/installer-proof-older-driver.ps1'
       - '!Tests/windows/setup/**'
       - '!windows/PassTunnel.Setup/**'
       # What the two libraries are built from.

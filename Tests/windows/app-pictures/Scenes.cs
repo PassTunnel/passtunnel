@@ -166,9 +166,10 @@ internal static class Scenes
             (app.Settings.NewVersion, app.Settings.Update, app.Settings.LastUpdateCheck) = (new(1, 9, 0), UpdateState.Available, Now);
             app.OpenSettings.Execute(null);
         }), Narrow),
-        new("13-setup-sign-in-again", () => Setup(ServiceState.NeedsSignIn)),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
+        new("13-setup-limited", () => Setup(ServiceState.Limited)),
+        new("13-settings-limited", () => App(app => { app.Settings.Service = ServiceState.Limited; app.OpenSettings.Execute(null); }), Narrow),
         new("14-tray", () => Flyout(app => Connect(app.Profiles[0])), 408, 420, 2, false, "The flyout in the notification area"),
         new("14-tray-not-connected", () => Flyout(app => Failed(app.Profiles[1], new(FailureKind.Unreachable))), 408, 420, 2, false),
         new("14-tray-long-names", () =>

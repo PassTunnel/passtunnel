@@ -11,6 +11,10 @@ public static class PipeClient
     /// Windows lets only administrators and SYSTEM create names below this prefix.
     internal const string PipeName = @"ProtectedPrefix\Administrators\PassTunnel";
 
+    /// Until the next sign-in, Windows does not know a user as a member of the group who was added to it since the last one, and refuses the first
+    /// pipe. At this one the service itself looks who is in the group.
+    internal const string NewMembersPipeName = @"ProtectedPrefix\Administrators\PassTunnelNewMembers";
+
     /// <summary>How long the service lets a connect take.</summary>
     public const int ConnectSeconds = 60;
 
@@ -18,21 +22,41 @@ public static class PipeClient
     internal const uint Access = 0x0012019B;
 
     /// <summary>Sends a request and waits for the reply; <c>connect</c> replies when the tunnel is up or has failed.</summary>
-    /// <exception cref="RefusedException"><c>server_not_trusted</c>: the pipe is not the service's. Nothing was sent.</exception>
-    /// <exception cref="Win32Exception">The service does not run (2), or this user may not use it (5).</exception>
+    /// <exception cref="RefusedException"><c>server_not_trusted</c>: the pipe is not the service's. <c>no_pipe_for_new_members</c>: the service runs, but only
+    /// takes requests of those who were members at their sign-in now. Nothing was sent.</exception>
+    /// <exception cref="Win32Exception">The service does not run (2), or Windows lets this program not even ask (5).</exception>
     /// <exception cref="IOException">The service hung up, for example because this user has too many connections open.</exception>
     public static Task<Reply> Send(Request request) => Send(request, TokenImpersonationLevel.Identification);
 
     internal static Task<Reply> Send(Request request, TokenImpersonationLevel level) =>
-        Send(request, level, PipeName, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(90));
+        Send(request, () => OpenService(level), new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(90));
 
     /// The checks have a pipe of their own.
-    internal static async Task<Reply> Send(Request request, TokenImpersonationLevel level, string name, SecurityIdentifier trusted, TimeSpan patience)
+    internal static Task<Reply> Send(Request request, TokenImpersonationLevel level, string name, SecurityIdentifier trusted, TimeSpan patience) =>
+        Send(request, () => Open(name, level: level), trusted, patience);
+
+    private static NamedPipeClientStream OpenService(TokenImpersonationLevel level) => OpenEither(name => Open(name, level: level));
+
+    internal static T OpenEither<T>(Func<string, T> open)
     {
+        const int notFound = 2, accessDenied = 5;
+        try { return open(PipeName); }
+        catch (Win32Exception e) when (e.NativeErrorCode == accessDenied) { /* The first one is there, but not for this user. */ }
+        try { return open(NewMembersPipeName); }
+        // The service goes on without this one and tries to get it back, so "not found" does not mean here that nothing runs.
+        catch (Win32Exception e) when (e.NativeErrorCode == notFound) { throw new RefusedException("no_pipe_for_new_members"); }
+    }
+
+    private static async Task<Reply> Send(Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience)
+    {
+        const int notConnected = 233;
         using var deadline = new CancellationTokenSource(patience);
-        await using var pipe = Open(name, level: level);
+        await using var pipe = open();
         // Before anything is sent: a request holds a private key and a password.
-        var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
+        IdentityReference? owner;
+        try { owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)); }
+        // The service has hung up already, as it does with too many at once. As an error of its own kind, because nothing was sent yet.
+        catch (Exception e) when (e is InvalidOperationException or IOException) { throw new Win32Exception(notConnected, e.Message); }
         if (!trusted.Equals(owner))
             throw new RefusedException("server_not_trusted", $"the pipe belongs to {owner}");
         await Frame.Write(pipe, request, deadline.Token);

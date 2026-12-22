@@ -177,12 +177,20 @@ internal sealed class FakeMachine : IMachine
         {
             DriverList.Add(added);
             HasDriverRest = true;
+            foreach (var adapter in Adapters.Where(adapter => updates && adapter is { IsOpenVpn: true, IsThere: true })) UseDriver(adapter.Id, added);
         });
+    }
+
+    /// As another program's installer does it, too.
+    public void UseDriver(Guid adapter, Driver? driver)
+    {
+        var at = AdapterList.FindIndex(found => found.Id == adapter);
+        AdapterList[at] = AdapterList[at] with { Driver = driver?.Name };
     }
 
     public void DeleteDriver(Driver driver) => Do(() =>
     {
-        Need(!AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true }), "a driver in use is deleted");
+        Need(!AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true } && (adapter.Driver ?? driver.Name) == driver.Name), "a driver in use is deleted");
         Need(driver != AddedByOthers, "the driver of somebody else is deleted");
         DriverList.Remove(driver);
     });
@@ -200,8 +208,10 @@ internal sealed class FakeMachine : IMachine
         Need(Exists(Place.Installed), "no program to make an adapter with");
         Need(DriverList.Count > 0, "an adapter without a driver");
         Need(AdapterList.All(adapter => adapter.Name != "PassTunnel"), "the name of the adapter is taken");
-        var id = Guid.NewGuid();
-        Do(() => AdapterList.Add(new(id, "PassTunnel", true, true)));
+        var (id, driver) = (Guid.NewGuid(), DriverChoice.Best(DriverList)!);
+        // Windows has one file for all: with another version it would change under the adapters of others.
+        Need(!AdapterList.Any(adapter => DriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the driver of somebody else's adapter is replaced");
+        Do(() => AdapterList.Add(new(id, "PassTunnel", true, true, driver.Name)));
         return id;
     }
 

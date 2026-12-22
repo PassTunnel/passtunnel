@@ -12,6 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/AdapterDevice.cs" Link="AdapterDevice.cs" />
     <InternalsVisibleTo Include="PassTunnel.Setup.Checks" />
   </ItemGroup>
 </Project>

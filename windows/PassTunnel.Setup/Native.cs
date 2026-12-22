@@ -181,6 +181,24 @@ internal static class Native
     [DllImport("kernel32", SetLastError = true)]
     public static extern bool GetProcessTimes(nint process, out long created, out long ended, out long kernel, out long user);
 
+    // MARK: devices
+
+    /// SP_DEVINFO_DATA
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DeviceInfo { public int Size; public Guid Class; public uint Device; public nint Reserved; }
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern nint SetupDiCreateDeviceInfoList(nint deviceClass, nint window);
+
+    [DllImport("setupapi", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiOpenDeviceInfoW(nint devices, string instance, nint window, uint flags, ref DeviceInfo device);
+
+    [DllImport("setupapi")]
+    public static extern bool SetupDiDestroyDeviceInfoList(nint devices);
+
+    [DllImport("newdev", SetLastError = true)]
+    public static extern bool DiUninstallDevice(nint window, nint devices, ref DeviceInfo device, uint flags, nint needsRestart);
+
     // MARK: Restart Manager
 
     /// Its number and the time it was started, in two halves because nothing is aligned to 8 bytes here.

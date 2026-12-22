@@ -26,7 +26,7 @@ internal static class WholeWay
         {
             SynchronizationContext.SetSynchronizationContext(loop);
             State = LiveActions.Start(new(
-                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled, ServiceGroup.HasUser), desktop, new FakeClipboard(), TimeProvider.System, new FakeReleases()));
+                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled), desktop, new FakeClipboard(), TimeProvider.System, new FakeReleases()));
             Actions.CheckService();
         }
 
@@ -172,7 +172,7 @@ internal static class WholeWay
         app.State.Connect(work);
         app.Until(() => work.HasFailure, "the refusal", 60);
         var failure = Failed(work);
-        var kind = state switch { ServiceState.NoAccess => FailureKind.NoAccess, ServiceState.NeedsSignIn => FailureKind.NeedsSignIn, _ => FailureKind.ServiceNotRunning };
+        var kind = state == ServiceState.NoAccess ? FailureKind.NoAccess : FailureKind.ServiceNotRunning;
         Same((kind, false), (failure.Kind, failure.SignInSent), "failure");
         return $"{setup.Title}; {work.Failure!.Long}";
     }

@@ -54,6 +54,9 @@ public static class Reasons
     /// <summary>The user signed out of the Windows session in which the connection was started.</summary>
     public const string SignedOut = "signed_out";
 
+    /// <summary>The user was removed from the group whose members may use the service.</summary>
+    public const string NotAMember = "not_a_member";
+
     /// <summary>Not connected within <see cref="PipeClient.ConnectSeconds"/>.</summary>
     public const string Timeout = "timeout";
 
@@ -160,6 +163,14 @@ internal static class Frame
 
     public static async Task<T> Read<T>(Stream stream, CancellationToken cancel)
     {
+        var message = await ReadMessage(stream, cancel);
+        try { return Parse<T>(message); }
+        finally { CryptographicOperations.ZeroMemory(message); }
+    }
+
+    /// The caller wipes it.
+    public static async Task<byte[]> ReadMessage(Stream stream, CancellationToken cancel)
+    {
         var header = new byte[4];
         await stream.ReadExactlyAsync(header, cancel);
         var length = BinaryPrimitives.ReadInt32LittleEndian(header);
@@ -169,15 +180,18 @@ internal static class Frame
         try
         {
             await stream.ReadExactlyAsync(body, cancel);
-            return JsonSerializer.Deserialize<T>(body, Json) ?? throw new RefusedException("bad_request");
+            return body;
         }
-        catch (JsonException)
-        {
-            throw new RefusedException("bad_request");
-        }
-        finally
+        catch
         {
             CryptographicOperations.ZeroMemory(body);
+            throw;
         }
+    }
+
+    public static T Parse<T>(byte[] message)
+    {
+        try { return JsonSerializer.Deserialize<T>(message, Json) ?? throw new RefusedException("bad_request"); }
+        catch (JsonException) { throw new RefusedException("bad_request"); }
     }
 }

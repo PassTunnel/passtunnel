@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory)] [string]$Installers,
     [Parameter(Mandatory)] [string]$OldVersion,
     [Parameter(Mandatory)] [string]$NewVersion,
-    [Parameter(Mandatory)] [string]$BrokenVersion
+    [Parameter(Mandatory)] [string]$BrokenVersion,
+    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own.
+    [ValidateSet('main', 'older-driver')] [string]$Part = 'main'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -399,6 +401,42 @@ function Remove-Rest {
     try { Write-Evidence "Cleaning up: $(Invoke-Uninstaller)" } catch { Write-Evidence "Cleaning up failed: $($_.Exception.Message)" }
 }
 
+# With their own program, as their OpenVPN does it.
+$theirs = Join-Path $env:ProgramFiles 'OpenVPN\bin'
+function Assert-TheirDriver {
+    & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'OpenVPN cannot make an adapter with its driver any more.' }
+    & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
+    'an adapter with its driver'
+}
+
+# A service with the name of OpenVPN's own, whose program belongs to another product.
+$standIn = 'OpenVPNServiceInteractive'
+$standInDir = Join-Path $env:ProgramFiles 'Acme VPN'
+function Add-StandIn {
+    $null = New-Item -ItemType Directory -Force -Path $standInDir
+    $source = Join-Path $proofRoot 'stand-in.cs'
+    [IO.File]::WriteAllText($source, "class StandIn : System.ServiceProcess.ServiceBase { static void Main() { Run(new StandIn { ServiceName = `"$standIn`", AutoLog = false }); } }")
+    # The compiler that is a part of Windows.
+    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /r:System.ServiceProcess.dll "/out:$standInDir\acmeserv.exe" $source | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The program of the other product could not be made.' }
+    $null = New-Service -Name $standIn -DisplayName 'Acme VPN' -BinaryPathName "`"$standInDir\acmeserv.exe`"" -StartupType Automatic
+    Start-Service $standIn
+}
+function Get-StandIn {
+    $service = Get-CimInstance Win32_Service -Filter "Name='$standIn'"
+    "$($service.State) $($service.StartMode) $($service.StartName) $($service.DisplayName) $($service.PathName) process $($service.ProcessId)"
+    "$(& "$system32\sc.exe" sdshow $standIn)"
+    Get-ChildItem -LiteralPath $standInDir -Recurse -File | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
+}
+function Remove-StandIn {
+    if (Get-Service -Name $standIn -ErrorAction SilentlyContinue) {
+        Stop-Service $standIn
+        & "$system32\sc.exe" delete $standIn | Out-Null
+    }
+    if (Test-Path -LiteralPath $standInDir) { Remove-Item -LiteralPath $standInDir -Recurse -Force }
+}
+
 try {
     # ---------------------------------------------------------------- what the tests need
 
@@ -460,14 +498,26 @@ try {
     # Bob has something in the folder of the app that nobody may touch.
     $null = Wait-Output (Start-As $bob "$system32\cmd.exe" @('/d', '/c', 'mkdir %LOCALAPPDATA%\PassTunnel & echo bob> %LOCALAPPDATA%\PassTunnel\mine.txt'))
     if (!@(Get-UserFiles $bob).Count) { throw "Bob's file was not written." }
-    # Signs in before there is a group. This process waits, and then starts the app with the rights of that moment.
+    # Signs in before there is a group. This process waits, and then starts the app with the rights of that moment: what it starts gets its token.
     $gate = Join-Path $shareDir 'installed'
-    $early = Start-As $alice (Get-Process -Id $PID).Path @('-NoProfile', '-NonInteractive', '-Command',
-        "while (!(Test-Path '$gate')) { Start-Sleep 1 }; 'example' | & '$appChecks' whole '$installDir\PassTunnelAppCore.dll' '$appProfile' NeedsSignIn")
+    [IO.File]::WriteAllText((Join-Path $shareDir 'early.ps1'), @"
+while (!(Test-Path '$gate')) { Start-Sleep 1 }
+`$group = [Security.Principal.NTAccount]::new('$env:COMPUTERNAME', '$groupName').Translate([Security.Principal.SecurityIdentifier])
+"the group is in the token: `$([Security.Principal.WindowsIdentity]::GetCurrent().Groups -contains `$group)"
+`$password | & '$appChecks' whole '$installDir\PassTunnelAppCore.dll' '$appProfile' connected
+"@)
+    # The password comes on standard input: a command line is visible to others.
+    $early = Start-As $alice (Get-Process -Id $PID).Path @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+        "`$password = @(`$input)[0]; . '$shareDir\early.ps1'") (Invoke-Linux cat "$linuxRoot/password")
 
     Write-Evidence "Server ready on $serverAddress"
     $clean = @(Get-MachineState)
     $clean | Set-Content -LiteralPath (Join-Path $results 'before.txt')
+
+    if ($Part -eq 'older-driver') {
+        . "$PSScriptRoot/installer-proof-older-driver.ps1"
+        return
+    }
 
     # ---------------------------------------------------------------- 1. a computer without OpenVPN
 
@@ -498,7 +548,7 @@ try {
     }
     Step 'a silent installation for a standard user' {
         Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
-        if (!(Select-String -LiteralPath $setupLog -SimpleMatch 'has to sign out of Windows and in again' -Quiet)) { throw 'The log does not say that alice has to sign in again.' }
+        if (Select-String -LiteralPath $setupLog -SimpleMatch 'sign out' -Quiet) { throw 'The log asks for a sign-out.' }
         Assert-Installed $OldVersion
         Register-Adapter
         $members = @(Get-LocalGroupMember -Name $groupName).Name -join ', '
@@ -506,20 +556,24 @@ try {
         $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $installDir 'openvpn\openvpn.exe')
         if ($signature.Status -ne 'Valid') { throw "openvpn.exe: $($signature.Status)" }
     }
-    Step 'the app tells a user who is new in the group to sign out once' {
+    Step 'a user who was signed in before the installation connects with the app at once' {
         $null = New-Item -ItemType File -Path $gate
-        $line = (Wait-Output $early 180) -split '\r?\n' | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
+        # Two connects, each with a code of its own.
+        $lines = (Wait-Output $early 420) -split '\r?\n'
+        $line = $lines | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
         if (!$line) { throw 'The app said nothing.' }
-        Assert-Reply (ConvertFrom-Json $line) 'NeedsSignIn'
+        if ($lines -cnotcontains 'the group is in the token: False') { throw 'This was not the token from before the installation, so it shows nothing.' }
+        'the group is not in the token'
+        Assert-Reply (ConvertFrom-Json $line) 'connected'
     }
     # The profile that app has just stored is what updates and the uninstaller must leave alone.
     $aliceFiles = @(Get-UserFiles $alice)
     $bobFiles = @(Get-UserFiles $bob)
-    Step 'after the next sign-in the user connects through the installed service' {
+    Step 'after the next sign-in the user connects, too, and nobody else' {
         if (!$aliceFiles.Count) { throw 'Alice has no profile, so the later steps show nothing about it.' }
         Connect-User $alice
         Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
-        "bob: $(Assert-Reply (Invoke-Client $bob @('status')) 'win32' '5')"
+        "bob: $(Assert-Reply (Invoke-Client $bob @('status')) 'not_a_member')"
     }
     Step 'the installed app starts, with a picture of its window' {
         & $appStart (Join-Path $installDir 'PassTunnel.exe') (Join-Path $pictures 'app') | ForEach-Object { Write-Evidence "  $_" }
@@ -636,6 +690,26 @@ try {
     }
     Remove-Rest
 
+    try {
+        Step "somebody else's service with the name of OpenVPN's own is left alone" {
+            Add-StandIn
+            $with = @(Get-MachineState)
+            $before = @(Get-StandIn)
+            if ($before[0] -notlike 'Running *') { throw "It is $($before[0])" }
+            Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
+            Register-Adapter
+            Connect-User $alice
+            "installed: $(Assert-Same $before { Get-StandIn } 0)"
+            Invoke-Installer $NewVersion 0
+            Connect-User $alice
+            "updated: $(Assert-Same $before { Get-StandIn } 0)"
+            Invoke-Uninstaller
+            "uninstalled: $(Assert-Same $before { Get-StandIn } 0)"
+            Assert-Same $with { Get-MachineState }
+        }
+    } finally { Remove-StandIn }
+    Remove-Rest
+
     # ---------------------------------------------------------------- 4. with the windows
 
     $mine = Join-Path $env:LOCALAPPDATA 'PassTunnel'
@@ -715,13 +789,6 @@ try {
 
     # ---------------------------------------------------------------- 6. a computer that has OpenVPN
 
-    $theirs = Join-Path $env:ProgramFiles 'OpenVPN\bin'
-    function Assert-TheirDriver {
-        & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'OpenVPN cannot make an adapter with its driver any more.' }
-        & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
-        'an adapter with its driver'
-    }
     Step 'OpenVPN that comes after PassTunnel keeps the driver when PassTunnel goes' {
         Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
         Register-Adapter
@@ -779,6 +846,7 @@ try {
             { foreach ($user in $users) { $computer.Delete('User', $user.Name) } })) {
         try { $null = & $action } catch { Write-Evidence "Cleanup: $($_.Exception.Message)" }
     }
+    # In here, because one part returns early.
+    if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
+    Write-Evidence "Every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"
 }
-if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
-Write-Evidence "Every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"
