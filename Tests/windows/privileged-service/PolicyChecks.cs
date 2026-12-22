@@ -202,6 +202,7 @@ internal static class PolicyChecks
         // Level 3 has the server's DNS settings, level 4 the session token.
         Check("the log level is fixed, and no line is left out", arguments[Array.IndexOf(arguments, "--mute") + 1] == "0" && arguments[Array.IndexOf(arguments, "--verb") + 1] == "3");
         Check("each server is tried once", arguments[Array.IndexOf(arguments, "--connect-retry-max") + 1] == "1");
+        Check("the server's first answer counts", arguments.Contains("--single-session"));
         Check("no argument can end its quotes", !arguments.Any(argument => argument.Contains('"') || argument.EndsWith('\\')));
         Check("without a sign-in, OpenVPN is not told to ask",
             !OpenVpnArguments.For(config, "PassTunnel", 5000, signsIn: false).Contains("--auth-user-pass"));
