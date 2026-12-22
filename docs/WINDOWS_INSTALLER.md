@@ -115,7 +115,7 @@ What happens later:
 | | |
 |---|---|
 | OpenVPN's installer comes after PassTunnel | it moves every adapter to its driver, ours too, even to an older one. PassTunnel goes on with it, or refuses to connect if it is one of the refused versions |
-| OpenVPN is uninstalled | Windows refuses to delete a driver that our adapter uses, so it stays, also after PassTunnel is uninstalled: it is not ours |
+| OpenVPN is uninstalled | PassTunnel goes on: the service [restarts its adapter](WINDOWS_PRIVILEGED_SERVICE.md#few-rights-for-openvpn) if it has to. Windows refuses to delete a driver that our adapter uses, so it stays, also after PassTunnel is uninstalled: it is not ours |
 | a program takes the driver away by force | our adapter has none. The app says that it is missing and to install PassTunnel again, which makes a new one, with our driver if no other is left |
 | another OpenVPN takes our idle adapter | the connect is refused until it is free, as before |
 
@@ -292,7 +292,7 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 3. connect after every adapter was off and the driver unloaded; update; repair
 4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
 5. a newer package that nobody uses: the installer stops and changes nothing. An adapter of theirs with the device number that ours had: it stays, and ours is made anew
-6. uninstall OpenVPN 2.6 while PassTunnel is there, then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
+6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
@@ -308,4 +308,6 @@ The installer, its hash, the source archive and the pictures are the workflow's 
   that person's Explorer. If Windows does not give the installer the rights of a real one, the app is not started from the last page, and the profiles cannot be deleted.
 - The message to people in other sessions of the same computer.
 - A connection of another program through ovpn-dco while PassTunnel is installed or removed.
+- The driver gives the name `\\.\ovpn-dco` only to the first adapter. If that is ours and PassTunnel is uninstalled, the other OpenVPN does not find the driver until its adapter or Windows starts again, and
+  works without data channel offload meanwhile, or not at all. This was read in the source. The uninstaller does not restart the adapter of another program.
 - Beside a driver that is refused, PassTunnel cannot be installed. An adapter with another driver (tap-windows6) would do, and is the next step.

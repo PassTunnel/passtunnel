@@ -234,7 +234,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `adapter_missing` | there is no adapter `PassTunnel`, or it has no driver any more. Installing again makes one |
 | `adapter_in_use` | another program has the adapter open |
 | `driver_not_supported` | the adapter's driver, or the one that runs, is a version PassTunnel does not work with. Another program's installer can bring one at any time |
-| `adapter_not_usable` | Windows does not let `openvpn.exe` open the adapter, even after the service gave it an access list |
+| `adapter_not_usable` | Windows does not let `openvpn.exe` open the adapter, even after the service gave it an access list, or OpenVPN does not find the driver, even after the adapter was restarted |
 | `connect_failed`, `disconnected` | anything else, with a `reason`, and in `detail` what OpenVPN says |
 
 `signInSent` is in every reply that ends a session, whatever ended it. If it is false, the app can use the code again. OpenVPN does not
@@ -303,7 +303,11 @@ the adapter has the one of Windows, which on some computers lets only SYSTEM and
 rights `openvpn.exe` will have (`AdapterAccess`). "Denied" can also mean that another program has it open. Only if SYSTEM gets in right after `openvpn.exe` could not, four times in a row, the service gives this one adapter a list and restarts it. The driver, the adapters of others and the rights of `openvpn.exe`
 stay as they are. The service does it and not the installer, because it has these rights to try with, and because another installer can exchange the driver later.
 
-Before that it checks the version, with the same rule as the installer: what Windows has written down for the adapter, and what the driver itself says.
+**The driver's name.** OpenVPN first opens `\\.\ovpn-dco` to see whether there is a driver (`dco_available` in dco_win.c). If not, it goes on without it, and ends with "Adapter 'PassTunnel' is using
+ovpn-dco driver, tap-windows6 expected". The driver gives this name to its first adapter alone, and it goes with that one, for example when another OpenVPN is uninstalled. So the service opens
+the name too, and restarts its own adapter if it is missing: then the driver gives the name to that one.
+
+Before all this it checks the version, with the same rule as the installer: what Windows has written down for the adapter, and what the driver itself says.
 
 | The adapter's list | What a standard user's program can do with it |
 |---|---|
