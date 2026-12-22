@@ -63,10 +63,34 @@ that only the service leaves out on Windows. The files the profile names are tak
 A profile can name **files outside its own folder**. One from somebody else could take any file of the user that way, and send it to its server. The page
 shows their full paths, and the profile can only be added once the user allows it. The app has read these files by then, but has stored and sent nothing.
 
-A code secret alone makes codes as nearly every server has them: 6 digits, 30 seconds, SHA-1. An `otpauth://` link brings its own settings. Under
+A code secret alone makes codes as nearly every server has them: 6 digits, 30 seconds, SHA-1. An `otpauth://` link, also one in a QR code, brings its own settings. Under
 "Advanced", below the code, the user can choose them, here and in the editor: 6 to 8 digits, a period of 1 to 600 seconds, SHA-1, SHA-256 or SHA-512, as in
 the library. It is open from the start when they are not the usual ones. The code changes at once, to compare it with an authenticator app. For a saved profile
 that needs no secret from the user: the app decrypts the saved one for each code that it shows, as for the profile's page, and saves only the settings.
+
+### From a QR code
+
+The field takes a QR code as well, and what is in it goes the way of a pasted `otpauth://` link:
+
+- **Scan QR on screen**: a code that is on any of the screens now.
+- **Choose image…**, or an image file dropped anywhere on the form: PNG, JPEG, GIF, BMP or WebP. A picture dragged out of a browser is often no file, and is
+  not taken.
+- **Paste**: a copied file, else a copied picture, else text. If the picture has no code and there is text, the text is used, because Excel for one copies both.
+
+The first `otpauth://` link counts, as on the Mac. Other codes beside it do not matter. Codes that count and the export of an authenticator app are refused, in the Mac
+app's words.
+
+**The picture** can come from anybody. A file has at most 32 MB, and a picture 50 million pixels, which is checked before it is unpacked. The search tries a
+limited number of the marks that a QR code has in its corners, because the time grows with their third power, and begins nothing new after 8 seconds. After 30
+seconds the form goes on without an answer. Nothing is written to a file, and the pixels are overwritten when the search is over. The text of the code is a .NET
+string for a moment, as one that is pasted.
+
+**The screen** is only looked at after a click, once. The app's own windows disappear for about half a second, so that they cover nothing and are not in the picture:
+Windows "cloaks" them, which leaves them where they are, with the keyboard. Every screen is taken in its own pixels. On Windows there is no permission to ask for,
+and no choice of a window as on the Mac.
+
+[ZXing.Net](https://github.com/micjahn/ZXing.Net) finds the codes (Apache-2.0). It is only managed code, for any processor, and needs no other package. The alternatives with
+native code, such as OpenCV or zxing-cpp, would add a library to ship and to keep safe. Skia opens the pictures. It comes with Avalonia anyway.
 
 ## Asked at each connect
 
@@ -126,7 +150,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 
 - FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect. It has OpenVPN and codes only.
 - **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
-- Read a code secret from a picture of a QR code. It takes the text or the `otpauth://` link.
+- Start a new profile from a QR code, as the Mac app does. It is read where a profile asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
 - Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
@@ -136,9 +160,9 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 | Where | What |
 |---|---|
 | `Tests/windows/app` with the library | the logic, with a made-up clock, service and clipboard. Runs on a Mac too |
-| the same with `windows` | the real DPAPI, clipboard, pipe and single instance |
+| the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance |
 | the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. A user outside the group, and one whose service is stopped, get the right page |
-| `Tests/windows/app-pictures` | every view in light and dark, with example data |
+| `Tests/windows/app-pictures` | every view in light and dark, with example data, and what can be dropped on them |
 | `Tests/windows/app-start` | the real window, for a new user and with a stored profile, in light and dark |
 
 ```sh
