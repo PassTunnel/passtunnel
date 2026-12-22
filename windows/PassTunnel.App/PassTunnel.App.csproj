@@ -33,6 +33,8 @@
     <PackageReference Include="Avalonia.Skia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="Avalonia.Win32" Version="12.2.2" />
+    <!-- Finds QR codes. Only managed code and no other packages. Skia, which comes with Avalonia, opens the pictures. -->
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <!-- Comes with Avalonia and reports builds to its makers. Not needed for a build. -->
     <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
     <!-- Avalonia's code generators need a newer compiler than the one in older .NET 9 SDKs. Only used to build.

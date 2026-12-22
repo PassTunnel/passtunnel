@@ -30,6 +30,7 @@ pkcs11-helper, ovpn-dco-win and NSIS at the versions used, and the scripts OpenV
 | [ANGLE](https://chromium.googlesource.com/angle/angle), as built for Avalonia | BSD-3-Clause | `ANGLE-LICENSE.txt` |
 | [SkiaSharp](https://github.com/mono/SkiaSharp) with Skia | MIT, with the third-party terms in its notices | `SkiaSharp-LICENSE.txt`, `SkiaSharp-THIRD-PARTY-NOTICES.txt` |
 | [HarfBuzzSharp](https://github.com/mono/SkiaSharp) with HarfBuzz | MIT, with the third-party terms in its notices | `HarfBuzzSharp-LICENSE.txt`, `HarfBuzzSharp-THIRD-PARTY-NOTICES.txt` |
+| [ZXing.Net](https://github.com/micjahn/ZXing.Net), a port of [ZXing](https://github.com/zxing/zxing) | Apache-2.0 | `ZXing.Net-LICENSE.txt` |
 | [Swift](https://github.com/swiftlang/swift) standard library and runtime, Dispatch, Foundation | Apache-2.0 with the Runtime Library Exception | `Swift-LICENSE.txt` |
 | [ICU](https://github.com/swiftlang/swift-foundation-icu), used by Foundation | Unicode-3.0, with the third-party terms in its license file | `ICU-LICENSE.txt` |
 | [swift-crypto](https://github.com/apple/swift-crypto) with BoringSSL and fiat-crypto | Apache-2.0 | `swift-crypto-LICENSE.txt`, `swift-crypto-NOTICE.txt` |
