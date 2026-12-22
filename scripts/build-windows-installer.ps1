@@ -1,4 +1,4 @@
-# Builds the installer for Windows, docs/WINDOWS_INSTALLER.md. On Windows only, with PowerShell 7, a .NET 10 SDK and Visual Studio's C++ tools:
+# Builds the installer for Windows, docs/WINDOWS_INSTALLER.md. On Windows only, with PowerShell 7, a .NET 10 SDK, Python 3 and Visual Studio's C++ tools:
 #
 #   ./scripts/build-windows-installer.ps1 -Version 1.9.0 -ServiceCore PassTunnelServiceCore.dll -AppCore PassTunnelAppCore.dll -Output out
 #
@@ -7,7 +7,8 @@
 #   PassTunnel-1.9.0-Windows-SHA256SUMS.txt
 #   PassTunnel-1.9.0-Windows-third-party-source.zip    the source the GPL wants to be offered in the same place
 #
-# Everything that is downloaded has a pinned hash: here, or in the lock files beside the projects. Nothing is installed on this computer.
+# Everything that is downloaded has a pinned hash: here, in build-nsis-windows.ps1, or in the lock files beside the projects. Nothing is installed on
+# this computer. Visual Studio is the one that is there, and the list of versions in the installer says which one that was.
 # With -PackagesOnly it only gets the packages of our programs and checks them, which takes a minute.
 [CmdletBinding(DefaultParameterSetName = 'Installer')]
 param(
@@ -53,12 +54,10 @@ $dotnetPackages = @{
 }
 $openvpnVersion = '2.7.10-I001'
 $driverVersion = '2.8.15'
-$nsisVersion = '3.13'
 $downloads = @{
     OpenVpn = @('https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi', '77b20c83628280422ca04d8979ff61e5871592283231b258eec63afd1e8f3bc3')
     # What OpenVPN's package is built with, version.m4 in openvpn-build.
     Driver = @('https://github.com/OpenVPN/ovpn-dco-win/releases/download/2.8.15/ovpn-dco-win-2.8.15-amd64.zip', 'a12f690000b6d9232fa929f2e8a9a3a1f07aa99f29b821aac9d36e08528d5701')
-    Nsis = @('https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip', 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8')
     OpenVpnSource = @('https://swupdate.openvpn.org/community/releases/openvpn-2.7.10.tar.gz', '0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63')
     LzoSource = @('https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz', 'c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072')
     Lz4Source = @('https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz', '683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7')
@@ -311,11 +310,13 @@ Invoke-Part {
     Copy-SourceLicense $archive 'ovpn-dco-win/COPYRIGHT.MIT' 'ovpn-dco-win-COPYRIGHT.MIT.txt'
 }
 
-$nsis = New-EmptyFolder (Join-Path $build 'nsis')
+$nsis = Join-Path $build 'nsis'
+$nsisWork = Join-Path $Work 'nsis'
 Invoke-Part {
-    Expand-Archive -LiteralPath (Get-Pinned Nsis) -DestinationPath $nsis
-    Copy-Item -LiteralPath (Join-Path $nsis "nsis-$nsisVersion/COPYING") -Destination (Join-Path $licenses 'NSIS-COPYING.txt')
+    & "$PSScriptRoot/build-nsis-windows.ps1" -Output $nsis -Work $nsisWork
+    Copy-Item -LiteralPath (Join-Path $nsis 'COPYING') -Destination (Join-Path $licenses 'NSIS-COPYING.txt')
 }
+$nsisVersion = Get-Content -Raw -LiteralPath (Join-Path $nsis 'BUILT-WITH.txt') -ErrorAction Ignore
 
 $notices = [IO.File]::ReadAllText("$root/packaging/windows/THIRD_PARTY_NOTICES.md") + @"
 
@@ -348,6 +349,8 @@ if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
     }
 }
 
+Invoke-Part { & "$PSScriptRoot/assert-windows-x64.ps1" -Path $payload }
+
 # ---------------------------------------------------------------- signatures, the list of files, the installer
 
 # Nothing is signed while a problem is known. Without signing the installer is still made, though not published, to hear what NSIS says.
@@ -367,8 +370,10 @@ $options = @('/V2', '/WX', "/DVERSION=$Version", "/DPAYLOAD=$payload", "/DOUTPUT
 # NSIS makes the uninstaller itself, and calls this for it.
 if ($SignWith) { $options += "/DSIGN=`"$((Get-Process -Id $PID).Path)`" -NoProfile -NonInteractive -File `"$SignWith`"" }
 Invoke-Part {
-    & (Join-Path $nsis "nsis-$nsisVersion\makensis.exe") @options "$root\packaging\windows\PassTunnel.nsi" | Out-Host
+    & (Join-Path $nsis 'makensis.exe') @options "$root\packaging\windows\PassTunnel.nsi" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE. What it says is above." }
+    # The uninstaller has the same start file, and the plug-ins come from the folder for that kind.
+    & "$PSScriptRoot/assert-windows-x64.ps1" -Path $installer
 }
 Assert-NoProblem 'The installer'
 Add-Signature $installer
@@ -379,10 +384,12 @@ if (!$NoSource) {
     $bundle = New-EmptyFolder (Join-Path $build 'source')
     foreach ($name in 'OpenVpnSource', 'LzoSource', 'Lz4Source', 'Pkcs11Source') { Copy-Item -LiteralPath (Get-Pinned $name) -Destination $bundle }
     foreach ($name in $repositories.Keys) { Copy-Item -LiteralPath (Join-Path $sources "$name-$($repositories[$name][1].Substring(0, 12)).zip") -Destination $bundle }
+    Copy-Item -Path (Join-Path $nsisWork 'nsis-*-src.tar.bz2') -Destination $bundle
     [IO.File]::WriteAllText((Join-Path $bundle 'README.txt'), @"
 Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official releases:
 OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the driver ovpn-dco-win $driverVersion.
 openvpn-build has the scripts OpenVPN's package is built with, and vcpkg the ones for LZO and LZ4.
+nsis has the source of the installer's start file and plug-ins, which scripts/build-nsis-windows.ps1 of PassTunnel builds from it.
 "@)
     $archive = Join-Path $Output "PassTunnel-$Version-Windows-third-party-source.zip"
     Compress-Archive -Path "$bundle\*" -DestinationPath $archive -Force

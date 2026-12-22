@@ -22,9 +22,12 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `packaging/windows/pictures`, `make-pictures.swift` | the app icon for the first and last page, one file for each scale from 100% to 200%, and what makes them from `Resources/AppIcon.icns` on a Mac |
 | `windows/PassTunnel.Setup` | a program without a window that does everything else and can undo it |
 | `scripts/build-windows-installer.ps1` | builds both on Windows, and puts everything together |
+| `scripts/build-nsis-windows.ps1` | builds the 64-bit parts of NSIS from its source |
+| `scripts/assert-windows-x64.ps1` | fails if anything in the installer would run as a 32-bit process |
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
+| `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
 
 ## Choices
 
@@ -41,16 +44,39 @@ Nothing with a paid tier or a fee that could apply to us, so:
 | WiX | MS-RL, but its binaries come with a maintenance fee for users with revenue: <https://raw.githubusercontent.com/wixtoolset/wix/main/OSMFEULA.txt> | a fee |
 | MSIX | part of Windows | must be signed, and its service and driver support does not fit |
 
-NSIS is not on the runner. The build downloads `nsis-3.13.zip` and checks its pinned hash. An NSIS script is hard to test, so it has only
+NSIS is not on the runner, and the build gets it ([below](#64-bits-only)). An NSIS script is hard to test, so it has only
 the windows and the unpacking. The rest is C# (`PassTunnel.Setup`), compiled ahead of time to one program that needs no runtime: it has to
 run while the folder with the runtime is being replaced.
+
+### 64 bits only
+
+Nothing in the installer runs as a 32-bit process. The first one did, with the start file and the plug-ins that NSIS publishes, and crashed on the first real PC before a window
+came (issue #408). 32-bit programs of others crashed there in the same way, and 64-bit ones did not. Why is not known, and it did not happen on GitHub's runners. Turning off a protection of
+Windows for the installer was not an answer.
+
+NSIS's source can be built for 64 bits, but its project publishes only the 32-bit parts. So `scripts/build-nsis-windows.ps1` builds the start file and the three plug-ins that are used (System,
+nsDialogs, nsExec), and puts them into NSIS's own package. Their source is not changed. Two files that only say how to build are: one leaves out zlib, which the compiler alone needs, and
+one tells SCons the name of the 64-bit assembler. The compiler of NSIS (`makensis.exe`) is the published one. It is a 32-bit program, runs on the build computer alone and is not shipped.
+
+| | |
+|---|---|
+| Pinned by its hash | NSIS's package and source, and SCons, which builds it |
+| Not pinned | Visual Studio, which also compiles our programs, and Python: those of the runner. `licenses\THIRD_PARTY_NOTICES.md` in the installed folder says which versions they were |
+
+`scripts/assert-windows-x64.ps1` looks into every file that is packed, and at the installer, whose start file the uninstaller has too. It fails on 32-bit programs and libraries. .NET libraries without native code
+can have a 32-bit header and still run as 64 bits. They pass, unless their header asks for a 32-bit process.
+
+**The address of the start file is fixed.** Windows puts the stack, the heap and all libraries, NSIS's plug-ins too, at addresses that cannot be guessed, but the start file itself always at the same one, as with every installer
+of NSIS. The header says otherwise, but the list of places to correct (relocations) is not there. NSIS's build leaves it out on purpose (`/FIXED` in `SCons/Config/ms`), and building with it would not be enough:
+`makensis` moves that list when it adds the icon and the texts, and neither its new place in the file (`CResourceEditor::Save`) nor its new address (`SetPESectionVirtualSize`) is written down. This was read in the source of 3.13. It would need a
+changed `makensis`. Memory without the right to run (DEP) is on.
 
 ### What the starter of the installer cannot choose
 
 An administrator who allows the installer to start sees PassTunnel's name, but not with what words it was started, or by which program. So:
 
 - **No path comes from outside.** The log is always `%SystemRoot%\Logs\PassTunnel\setup.log`, in a folder only administrators can read or change. Whoever needs it
-  elsewhere copies it. It stays after uninstalling, and begins anew after 1 MiB.
+  elsewhere copies it. It stays after uninstalling, and begins anew after 1 MiB. [`installer.log`](#when-it-ends-without-a-word) is beside it.
 - **`/USER=`** takes only a person's account, no group and no `Everyone`. A name with quotes, control characters or letters that are not seen is refused.
   What was typed is never shown or written down: the first page shows the user as Windows writes it, and says that it came from the command.
 - **Helper**: `PassTunnel.Setup.exe` runs from `%ProgramFiles%\PassTunnel.setup`, which only administrators can even read. A file in it, open for the installer
@@ -149,7 +175,7 @@ is noticed.
 ## Installing
 
 Windows 10 from build 17763 (1809, the oldest that still gets updates: <https://learn.microsoft.com/en-us/windows/release-health/release-information>)
-and Windows 11, x64. On ARM64 it stops. An ARM64 version needs the ARM64 package of OpenVPN and another `-r`; nothing here is in its way.
+and Windows 11, x64. On a 32-bit Windows the file does not start, and Windows says so. On ARM64 it stops. An ARM64 version needs the ARM64 package of OpenVPN and another `-r`; nothing here is in its way.
 
 The folder is always `%ProgramFiles%\PassTunnel`. The service trusts only a folder that administrators alone can change, and a choice would make it easy
 to pick another.
@@ -204,6 +230,22 @@ group ([Who may ask](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask)). The same goes 
 
 `"%ProgramFiles%\PassTunnel\Uninstall.exe" /S [/FORGET]` uninstalls. It goes on as a copy of itself and so always ends with 0 at once. Whoever needs the exit code copies
 `Uninstall.exe` to another folder and starts the copy with `/S _?=C:\Program Files\PassTunnel`, at the end and without quotes. It is then 0, 1 or 25.
+
+### When it ends without a word
+
+`setup.log` begins with `PassTunnel.Setup.exe`, which the installer has to unpack first. What the installer itself does is in `%SystemRoot%\Logs\PassTunnel\installer.log`, line by line before it does it. So after a crash
+the last line says where that was:
+
+```powershell
+# As administrator
+Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
+```
+
+- It is written from the first line of the script on, without a plug-in. **A crash before that leaves no file**: then it was in NSIS's start file or in what Windows and other programs load into it, and the
+  event log of Windows ("Application Error") is the place to look.
+- It has the version, the steps and exit codes, nothing about the person or the computer, and begins anew each time: a few hundred bytes. When all went well it is deleted, also by the uninstaller. It stays after an
+  installation that failed, was refused or was cancelled.
+- Only administrators can write there. They alone can read it, too, from the second step on. If the folder is new and the first step fails, others can read the two lines that are there.
 
 ## Uninstalling
 
@@ -285,6 +327,8 @@ The workflow "Windows installer" builds three installers: an older version, this
 9. install OpenVPN after PassTunnel, and before it: it must have the same files, driver, adapters and services after PassTunnel is gone
 10. a service named `OpenVPNServiceInteractive` whose program belongs to another product: the same process, settings and file after installing, updating and uninstalling
 
+In between it looks that nothing installed is a 32-bit program, ends an installer in the middle to see what `installer.log` says, and that this file is there after each failure and gone after each success.
+
 On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 
 1. install and connect as a standard user, without another driver package. The evidence has the driver of each adapter, the version that is loaded, the access lists, and who may open what
@@ -295,6 +339,9 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
+On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says
+little about a PC with x64, and nothing is installed.
+
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 
 ## What stays open
@@ -302,6 +349,7 @@ The installer, its hash, the source archive and the pictures are the workflow's 
 - **When a program takes the driver away by force**, PassTunnel gets a new adapter, but the old device stays in Windows without a driver, also after uninstalling. In run 51017279381 the installer did not find it any more: Windows
   seems to delete the entry that names the device together with the driver. The step passed in run 51010414163 only because it did not look for such devices, and the device numbers there suggest the same. It does nothing
   as it is. If another program brings ovpn-dco later, Windows makes one more adapter of it ("Local Area Connection"). An administrator can remove it in the Device Manager.
+- The reason of the crash in issue #408, and whether the 64-bit installer starts on that PC.
 - Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
 - The app's own question to GitHub was only tried against a server on the same computer.
