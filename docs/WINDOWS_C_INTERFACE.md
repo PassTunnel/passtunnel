@@ -91,7 +91,8 @@ What differs from the fixtures:
   config may name stay in one place. Without `base_dir`, `prepare` and `review` embed no files.
 - The reply of `ovpn-import/review` also has `windows`, with three lists of `line`, `directive` and `text`: `left_out`, the lines that stay in the
   config but that the service makes comments of, `refused`, those it refuses a config for, with a `reason`, and `outside`, the files that were read from
-  outside `base_dir`, with their full path as `text`. The first two come from the list that the service itself uses (`OVPNWindowsOptions`).
+  outside `base_dir`, with their full path as `text`. On Windows that is the path as Windows has it: long names in place of short ones
+  (`RUNNER~1`), and backslashes. Folder and file are compared like that too, so another way to write the folder does not make its files foreign. The first two come from the list that the service itself uses (`OVPNWindowsOptions`).
 - On Windows, a config may name a file by a path from `base_dir`, from the root of its drive or share (`/keys/ca.crt`), or
   with a drive letter (`C:\keys\ca.crt`). Everything else is `ovpn_referenced_file`, before any file is opened: network and
   device paths however they are written, names with characters that Windows does not allow or with a space or dot at the end,
@@ -139,7 +140,7 @@ reused. That covers passwords, TOTP secrets and private keys in the app, and pri
 
 `Tests/windows/run-core-interface-proof.ps1` runs it on Windows with the DLLs as they are shipped and Swift off the PATH,
 and measures them (the job "C interface from C#" in the workflow "Windows"). Started by hand, the job also builds
-them with the Swift DLLs and for ARM64. On a Mac:
+them for ARM64. On a Mac:
 
 ```sh
 PASSTUNNEL_C_INTERFACE=1 swift build -c release --product PassTunnelAppCore
@@ -160,12 +161,13 @@ One file for the service and one for the app. The Swift runtime is linked into b
 So there is no Swift DLL that could be missing, of another version, or replaced next to a service that runs as SYSTEM.
 Measured on `windows-2025` (x64, Swift 6.4.1, release build):
 
-| | Linked in, as shipped | As a zip | With Swift DLLs | As a zip |
-|---|---|---|---|---|
-| Service | 1 file, 14.3 MB | 4.6 MB | 12 files, 15.0 MB | 5.5 MB |
-| App | 1 file, 78.1 MB | 27.8 MB | 16 files, 73.2 MB | 27.5 MB |
+| | One file | As a zip |
+|---|---|---|
+| Service | 14.3 MB | 4.6 MB |
+| App | 78.1 MB | 27.8 MB |
 
-Both ways pass all checks. The slowest call took 2.1 seconds in the service and 3.5 seconds in the app.
+With the Swift DLLs beside them, the service would be 12 files with 15.0 MB and the app 16 with 73.2 MB (measured once). That is no longer built or
+checked. The slowest call took 2.1 seconds in the service and 3.5 seconds in the app.
 
 - **Visual C++ runtime.** Both DLLs still import `VCRUNTIME140.dll` and `MSVCP140.dll`. These are Microsoft's and not part of
   Swift; the runner has them. The installer has to make sure that they are there. Everything else they import comes with

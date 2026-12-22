@@ -27,6 +27,18 @@ package struct WindowsPath {
         self.init(root: "//\(names[0])/\(names[1])", adding: names.dropFirst(2), to: [])
     }
 
+    /// What `GetFinalPathNameByHandle` returns: `\\?\C:\acme`, or `\\?\UNC\server\share\acme`. nil for a volume without a letter.
+    init?(finalName: String) {
+        let device = #"\\?\"#, server = #"\\?\UNC\"#
+        if finalName.hasPrefix(server) {
+            self.init(folder: #"\\"# + finalName.dropFirst(server.count))
+        } else if finalName.hasPrefix(device) {
+            self.init(driveAndPath: String(finalName.dropFirst(device.count)))
+        } else {
+            return nil
+        }
+    }
+
     /// `path` as a config names it: a path from `folder`, one from the root of `folder` (`/keys/ca.crt`), or a drive letter
     /// and a full path. nil for anything else, such as a server (`\\server`), a device (`\\?\`, `/??/`) or a stream (`a:b`).
     init?(_ path: String, in folder: WindowsPath) {

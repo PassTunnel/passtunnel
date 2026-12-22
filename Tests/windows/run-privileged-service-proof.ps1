@@ -1,6 +1,6 @@
 # Proves the privileged service in windows/PassTunnel.Service (docs/WINDOWS_PRIVILEGED_SERVICE.md) on a disposable Windows
 # runner, with the clients in privileged-service/. Called by run-openvpn-proof.ps1, whose Write-Evidence, Get-NetworkSnapshot,
-# Invoke-Linux, $linuxRoot and $proofRoot it uses. No password or code is ever written to the evidence.
+# Invoke-Linux, $distro, $linuxRoot and $proofRoot it uses. No password or code is ever written to the evidence.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$ProfilePath,
@@ -44,6 +44,8 @@ $nameRules = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPol
 $policyRules = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
 $policyCreated = $null
 $remoteDesktop = $null
+# When the step that is running has to be over. $null: every program has a limit of its own only.
+$stepEnds = $null
 $notShown = [System.Collections.Generic.List[string]]::new()
 $ruleCreated = $null
 # If the service fails to, so that Windows does not go on asking a server that is gone. It should never find anything.
@@ -64,7 +66,8 @@ function Step([string]$Title, [scriptblock]$Body) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try {
         $detail = (& $Body) -join '; '
-        Write-Evidence "service PASS ${Title}: $detail ($($clock.Elapsed.TotalSeconds.ToString('0.0'))s)"
+        $result = $detail.StartsWith('NOT SHOWN') ? 'service' : 'service PASS'
+        Write-Evidence "$result ${Title}: $detail ($($clock.Elapsed.TotalSeconds.ToString('0.0'))s)"
     } catch {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "service FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
@@ -115,8 +118,18 @@ function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine
 
 function Wait-Output($Process) {
     $output = $Process.StandardOutput.ReadToEndAsync()
-    if (!$Process.WaitForExit(120000)) { $Process.Kill(); throw 'A test client did not end.' }
+    $limit = 120000
+    if ($stepEnds) { $limit = [int][Math]::Max(1000, [Math]::Min($limit, ($stepEnds - [DateTime]::UtcNow).TotalMilliseconds)) }
+    if (!$Process.WaitForExit($limit)) { $Process.Kill($true); throw "$([IO.Path]::GetFileName($Process.StartInfo.FileName)) did not end in time." }
     $output.Result.Trim()
+}
+
+# A tool of Windows that could wait for ever.
+function Invoke-Limited([string]$File, [string[]]$Arguments) {
+    $process = Start-As $null $File $Arguments
+    $output = Wait-Output $process
+    if ($process.ExitCode -ne 0) { throw "$File $Arguments failed with $($process.ExitCode): $output" }
+    $output
 }
 
 # The reply to one request.
@@ -152,7 +165,25 @@ function Invoke-App($User, [string]$Expected) {
 
 # The sessions of Windows in which a user is signed in.
 function Get-WindowsSession($User) {
-    @(& "$system32\query.exe" user $User.Name 2>$null | ForEach-Object { if ($_ -match '^[ >]\S+\s+(?:\S+\s+)?(\d+)\s+(?:Active|Disc)') { [int]$Matches[1] } })
+    # It ends with 1 when it finds nobody, and sometimes when it does.
+    $lines = (Wait-Output (Start-As $null "$system32\query.exe" @('user', $User.Name))) -split '\r?\n'
+    @($lines | ForEach-Object { if ($_ -match '^[ >]?\S+\s+(?:\S+\s+)?(\d+)\s+(?:Active|Disc)') { [int]$Matches[1] } })
+}
+
+# As the runner was. Each on its own, so that one failure does not keep the rest from being undone; it is thrown at the end.
+function Undo-RemoteDesktop {
+    if (!$remoteDesktop) { return }
+    $stepEnds = [DateTime]::UtcNow.AddSeconds(30)
+    $errors = @(foreach ($action in @(
+                { Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections $remoteDesktop.Denied }
+                { Get-NetFirewallRule -Name $remoteDesktop.Rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
+                { Get-ScheduledTask -TaskName $remoteDesktop.Task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
+                { if ($remoteDesktop.Viewer -and !$remoteDesktop.Viewer.HasExited) { $remoteDesktop.Viewer.Kill($true) } }
+                { foreach ($place in Get-WindowsSession $alice) { $null = Invoke-Limited "$system32\logoff.exe" $place } })) {
+            try { $null = & $action } catch { $_.Exception.Message }
+        })
+    $script:remoteDesktop = $null
+    if ($errors) { throw "Remote Desktop was not undone: $($errors -join '; ')" }
 }
 
 # The server's machine cannot answer for a moment whenever Windows' network has changed, and that is not the tunnel's doing (wsl-server.sh).
@@ -1194,48 +1225,6 @@ try {
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' $loss.Reason
         }
     }
-    # A sign-out needs a sign-in. The runner has no second screen, so the user comes from Linux by Remote Desktop.
-    Step 'a connection outlasts a screen that is left, and ends when its user signs out' {
-        $null = Invoke-Client $alice @('disconnect')
-        $null = Wait-Clean
-        $terminalServer = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
-        $script:remoteDesktop = @{ Denied = (Get-ItemProperty $terminalServer).fDenyTSConnections; Task = 'PassTunnelProofConnect'; Rule = 'PassTunnelProofRemoteDesktop' }
-        Set-ItemProperty $terminalServer fDenyTSConnections 0
-        $null = New-NetFirewallRule -Name $remoteDesktop.Rule -DisplayName $remoteDesktop.Rule -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress $serverAddress -Action Allow
-        $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-555').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
-        ([ADSI]"WinNT://$env:COMPUTERNAME/$members,group").Add("WinNT://$env:COMPUTERNAME/$($alice.Name),user")
-        $here = @(Get-NetIPAddress -InterfaceIndex $wslIndex -AddressFamily IPv4)[0].IPAddress
-        try {
-            $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null'
-            # The password goes through a file of root in the disposable Linux, not on a command line.
-            $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$([Net.NetworkCredential]::new('', $alice.Password).Password)", '/cert:ignore', '/size:1024x768'
-            $lines | & wsl.exe -d $distro -u root --exec /bin/bash -c "umask 077; tr -d '\r' > $linuxRoot/remote-desktop"
-            $viewer = Start-Process wsl.exe -ArgumentList "-d $distro -u root --exec xvfb-run -a xfreerdp3 /args-from:file:$linuxRoot/remote-desktop" -PassThru -WindowStyle Hidden
-            for ($i = 0; $i -lt 60 -and !@(Get-WindowsSession $alice).Count -and !$viewer.HasExited; $i++) { Start-Sleep 1 }
-            $place = @(Get-WindowsSession $alice)[0]
-        } catch { $place = $null; "no Remote Desktop: $($_.Exception.Message)" }
-        if ($null -eq $place) {
-            # Nothing that is wrong with the service.
-            $notShown.Add('the end of a connection at a sign-out')
-            return 'NOT SHOWN: nobody could sign in by Remote Desktop'
-        }
-        # In that session, as the app is.
-        $action = New-ScheduledTaskAction -Execute $exe -Argument "connect `"$validProfile`""
-        $null = Register-ScheduledTask -TaskName $remoteDesktop.Task -Action $action -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$($alice.Name)" -LogonType Interactive)
-        Start-ScheduledTask -TaskName $remoteDesktop.Task
-        for ($i = 0; $i -lt 40 -and (Invoke-Client $alice @('status')).code -ne 'connected'; $i++) { Start-Sleep 1 }
-        $null = Assert-Reply (Invoke-Client $alice @('status')) 'connected'
-        Invoke-Tool "$system32\tsdiscon.exe" $place
-        # Longer than the service takes to look for a sign-out it was not told of.
-        Start-Sleep 12
-        if (@(Get-WindowsSession $alice) -notcontains $place) { throw 'The session is gone, so this shows nothing.' }
-        $null = Assert-Reply (Invoke-Client $alice @('status')) 'connected'
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        Invoke-Tool "$system32\logoff.exe" $place
-        Wait-Clean
-        Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'signed_out'
-        "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s after the sign-out began"
-    }
     Step 'a name another program has a rule for stays there' {
         $script:ruleCreated = Add-NameRule $nameRules '.corp.example'
         $clean = $baseline
@@ -1254,7 +1243,7 @@ try {
         }
         Wait-Clean
     }
-    # Last, because Windows then reads its rules for names from another place.
+    # After the steps with names, because Windows then reads its rules for names from another place.
     Step 'next to rules for names from group policy' {
         if (Test-Path -LiteralPath $policyRules) { throw 'The runner has such rules already.' }
         $script:policyCreated = $policyRules
@@ -1280,6 +1269,65 @@ try {
         if ($unrelated.HasExited) { throw "It ended with $($unrelated.ExitCode)." }
         "process $($unrelated.Id) was not touched"
     }
+    # Last, so that it costs no other step anything. A sign-out needs a sign-in, and the runner has no second screen, so the user comes from
+    # Linux by Remote Desktop. Two minutes for all of it. If nobody gets that far, nothing is wrong with the service, and nothing is shown.
+    Step 'a connection outlasts a screen that is left, and ends when its user signs out' {
+        $stepEnds = [DateTime]::UtcNow.AddMinutes(2)
+        $place = $null
+        $stage = 'the start'
+        $secret = $null
+        $viewerLog = "$linuxRoot/remote-desktop.log"
+        try {
+            $null = Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
+            # The rules of group policy are still there, and belong to what has to be the same afterwards.
+            $baseline = Get-ComparableState
+            try {
+                $stage = 'Remote Desktop on the runner'
+                $terminalServer = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+                $script:remoteDesktop = @{ Denied = (Get-ItemProperty $terminalServer).fDenyTSConnections; Task = 'PassTunnelProofConnect'; Rule = 'PassTunnelProofRemoteDesktop' }
+                Set-ItemProperty $terminalServer fDenyTSConnections 0
+                $null = New-NetFirewallRule -Name $remoteDesktop.Rule -DisplayName $remoteDesktop.Rule -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress $serverAddress -Action Allow
+                $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-555').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+                ([ADSI]"WinNT://$env:COMPUTERNAME/$members,group").Add("WinNT://$env:COMPUTERNAME/$($alice.Name),user")
+                $here = @(Get-NetIPAddress -InterfaceIndex $wslIndex -AddressFamily IPv4)[0].IPAddress
+
+                $stage = 'the sign-in from Linux'
+                # The password goes in by standard input, not on a command line or into a file.
+                $secret = [Net.NetworkCredential]::new('', $alice.Password).Password
+                $lines = "/v:$here", "/u:$($alice.Name)", "/d:$env:COMPUTERNAME", "/p:$secret", '/cert:ignore', '/size:1024x768'
+                $view = "tr -d '\r' | timeout -k 5 110 xvfb-run -a xfreerdp3 /args-from:stdin > $viewerLog 2>&1"
+                $viewer = Start-As $null "$system32\wsl.exe" @('-d', $distro, '-u', 'root', '--exec', '/bin/bash', '-c', $view) ($lines -join "`n")
+                $remoteDesktop.Viewer = $viewer
+                for ($i = 0; $i -lt 40 -and $null -eq $place -and !$viewer.HasExited; $i++) {
+                    Start-Sleep 1
+                    $place = Get-WindowsSession $alice | Select-Object -First 1
+                }
+                if ($null -eq $place) { throw 'nobody was signed in' }
+
+                $stage = 'a connect in that session'
+                $action = New-ScheduledTaskAction -Execute $exe -Argument "connect `"$validProfile`""
+                $null = Register-ScheduledTask -TaskName $remoteDesktop.Task -Action $action -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$($alice.Name)" -LogonType Interactive)
+                Start-ScheduledTask -TaskName $remoteDesktop.Task
+                for ($i = 0; $i -lt 20 -and (Invoke-Client $alice @('status')).code -cne 'connected'; $i++) { Start-Sleep 1 }
+                $null = Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            } catch {
+                $said = try { (Invoke-Limited "$system32\wsl.exe" @('-d', $distro, '-u', 'root', '--exec', 'tail', '-n', '5', $viewerLog)) -replace '\s+', ' ' } catch { 'nothing' }
+                if ($secret) { $said = $said.Replace($secret, '***') }
+                $notShown.Add('the end of a connection at a sign-out')
+                return "NOT SHOWN: $stage did not work: $($_.Exception.Message); the client in Linux said: $said"
+            }
+            Invoke-Limited "$system32\tsdiscon.exe" $place
+            # Longer than the service takes to look for a sign-out it was not told of.
+            Start-Sleep 12
+            if (@(Get-WindowsSession $alice) -notcontains $place) { throw 'The session is gone, so this shows nothing.' }
+            $null = Assert-Reply (Invoke-Client $alice @('status')) 'connected'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Limited "$system32\logoff.exe" $place
+            Wait-Clean
+            Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'signed_out'
+            "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s after the sign-out began"
+        } finally { Undo-RemoteDesktop }
+    }
 } catch {
     $problems.Add("setup: $($_.Exception.Message)")
     Write-Evidence "service FAIL setup: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
@@ -1301,14 +1349,7 @@ try {
         { if ($testRoute) { Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($testAddress) { Remove-NetIPAddress -IPAddress $testAddress -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false } }
         { if ($unrelated -and !$unrelated.HasExited) { $unrelated.Kill(); $null = $unrelated.WaitForExit(10000) } }
-        {
-            if ($remoteDesktop) {
-                foreach ($user in $users) { foreach ($place in Get-WindowsSession $user) { & "$system32\logoff.exe" $place } }
-                Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections $remoteDesktop.Denied
-                Remove-NetFirewallRule -Name $remoteDesktop.Rule -ErrorAction SilentlyContinue
-                Unregister-ScheduledTask -TaskName $remoteDesktop.Task -Confirm:$false -ErrorAction SilentlyContinue
-            }
-        }
+        { Undo-RemoteDesktop }
         {
             # The folders of the test users. Windows needs a moment until it has let go of them.
             foreach ($user in $users) {

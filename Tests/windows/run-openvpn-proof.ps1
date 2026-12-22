@@ -207,6 +207,10 @@ try {
     Write-Evidence 'Installing Linux server prerequisites'
     Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
     Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openvpn openssl python3 iproute2 tcpdump'
+    # For the last step of the service's proof, which does without it if need be. Now, because later the runner's DNS server is a decoy, and
+    # apt-get then went on asking for 46 minutes.
+    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 240 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null 2>&1 && echo Remote Desktop client installed || echo No Remote Desktop client' |
+        ForEach-Object { Write-Evidence $_ }
     Invoke-Linux dpkg-query -W openvpn openssl python3 iproute2 tcpdump | ForEach-Object { Write-Evidence $_ }
 
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))

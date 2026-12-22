@@ -243,8 +243,13 @@ public enum OVPNInliner {
     /// `readReferenced` refuses.
     static func placeOutside(_ path: String, baseDir: URL) -> String? {
         #if os(Windows)
-        guard let folder = WindowsPath(folder: baseDir.path) else { return nil }
-        return windowsPlaceOutside(path, folder: folder)
+        guard let folder = WindowsPath(folder: baseDir.path), let file = WindowsPath(path, in: folder) else { return nil }
+        // As Windows has them: a short name (`RUNNER~1`) or other capitals are the same folder, and hide from the user which one.
+        // If it does not say, a file may be taken for one outside, never the other way round.
+        guard let realFolder = finalPath(of: folder, isFile: false), let realFile = finalPath(of: file, isFile: true) else {
+            return windowsPlaceOutside(file, folder: folder)
+        }
+        return windowsPlaceOutside(realFile, folder: realFolder)
         #else
         let file = place(of: path, baseDir: baseDir).path
         return isInside(file, baseDir) ? nil : file
@@ -252,9 +257,8 @@ public enum OVPNInliner {
     }
 
     /// In a folder below too. A link cannot lead out of it: `readReferenced` follows none on Windows.
-    static func windowsPlaceOutside(_ path: String, folder: WindowsPath) -> String? {
-        guard let file = WindowsPath(path, in: folder), !file.isInside(folder) else { return nil }
-        return file.text.replacingOccurrences(of: "/", with: "\\")
+    static func windowsPlaceOutside(_ file: WindowsPath, folder: WindowsPath) -> String? {
+        file.isInside(folder) ? nil : file.text.replacingOccurrences(of: "/", with: "\\")
     }
 
     #if !os(Windows)

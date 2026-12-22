@@ -23,8 +23,8 @@ OpenVPN on Windows covers it), a session of an hour, ARM64, and a computer other
 split tunnel with its names, a full tunnel with the filters, a hostile server, rules of other programs and of group policy, another VPN with
 all traffic, a deleted adapter, every kind of cleanup and the imitated restart. [What the runs do not show](#what-the-runs-do-not-show) says what is left.
 
-**Added since then, and not run on Windows yet:** the end of a session at a [sign-out](#when-the-user-signs-out), `reason`, `line` and `tunnel` in the
-reply, and the app's own way through the service.
+**The app's own way through the service**, and `reason`, `line` and `tunnel` in the reply, passed in the fifth run (50920192528). That run did not finish:
+the step for the sign-out hung, so the three steps after it did not run again. **That a session ends at a real [sign-out](#when-the-user-signs-out) is not proved.**
 
 ## Design
 
@@ -344,8 +344,8 @@ a full tunnel and a hostile server. A decoy takes the place of the runner's DNS 
 go through the tunnel is seen. After every kind of end it compares routes, DNS, the rules for names and the filters with those before.
 
 The app takes the same way, without its window ([WINDOWS_APP.md](WINDOWS_APP.md#checks)). For a sign-out a user has to be signed in, which the runner
-has no second screen for. So the user signs in from the Linux machine by Remote Desktop. If that does not work there, the step is no failure, but the last line of
-`evidence.log` says that it was not shown.
+has no second screen for. So the user signs in from the Linux machine by Remote Desktop. The step is the last one and has two minutes. If the sign-in
+does not work there, it is no failure, but the last line of `evidence.log` says that it was not shown.
 
 With a full tunnel the runner does not reach GitHub. So another process ends the tunnel after 60 seconds, whatever the script does,
 and most such steps should take far less. After a failed step, `evidence.log` has the last lines of the
@@ -411,13 +411,7 @@ nothing but the one whole name the step asks for on purpose, which shows that it
 - ARM64, a session of an hour, and a computer other than the runner.
 - Search domains in a full tunnel: nothing was found by a short name there.
 - What Windows sends through the runner's uplink. The decoy sees only what comes through the WSL adapter.
-- What was added after the fourth run. The next one has to show it:
-
-| Question | Step |
-|---|---|
-| Does the tunnel end when its user signs out, and not when the screen is only left? | a connection outlasts a screen that is left, and ends when its user signs out |
-| Do the app, its DPAPI and the service work together, for a user in the group and one who is not? | the three steps that begin with "the app" |
-| Are address, routes, DNS and the refused line in fields of their own? | dangerous profiles; a standard user connects; split tunnel; full tunnel |
+- A real sign-out: that the tunnel then ends, and that it stays when the screen is only left. The last step tries it, and no run has shown it yet.
 
 A real restart of Windows cannot be tried on the runner. The proof imitates one: it kills the service, keeps it from starting again, removes
 the routes, cuts off the journal's last line, and then starts the service. A power failure, a full disk and a DNS client that is

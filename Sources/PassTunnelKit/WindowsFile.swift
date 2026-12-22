@@ -23,6 +23,19 @@ extension OVPNInliner {
         throw PTError.ovpnReferencedFile(path)  // the folder itself, or one above it
     }
 
+    /// The path as Windows has it, with long names. Only for the config's folder, whose links are the user's and are followed, and for a file
+    /// that `readReferencedOnWindows` has read: opening another one could lead to a server.
+    static func finalPath(of place: WindowsPath, isFile: Bool) -> WindowsPath? {
+        guard let handle = try? open(place.text, access: DWORD(FILE_READ_ATTRIBUTES), as: place.text, followingLinks: !isFile) else { return nil }
+        defer { CloseHandle(handle) }
+        let name = [UInt16](unsafeUninitializedCapacity: 32768) { buffer, count in
+            // Too small a buffer gives the size it needs, an error 0.
+            let length = Int(GetFinalPathNameByHandleW(handle, buffer.baseAddress, DWORD(buffer.count), DWORD(FILE_NAME_NORMALIZED)))
+            count = length < buffer.count ? length : 0
+        }
+        return WindowsPath(finalName: String(decoding: name, as: UTF16.self))
+    }
+
     /// Whether it stands for another file or folder: a symbolic link, a junction or a mounted volume. Other reparse points,
     /// such as the files OneDrive has yet to download, are files of their own. The bit is that of `IsReparseTagNameSurrogate`.
     private static func isLink(_ info: FILE_ATTRIBUTE_TAG_INFO) -> Bool {
@@ -31,13 +44,13 @@ extension OVPNInliner {
 
     private static let share = DWORD(FILE_SHARE_READ) | DWORD(FILE_SHARE_WRITE) | DWORD(FILE_SHARE_DELETE)
 
-    private static func open(_ step: String, access: DWORD, as path: String) throws -> HANDLE {
+    private static func open(_ step: String, access: DWORD, as path: String, followingLinks: Bool = false) throws -> HANDLE {
+        let flags = DWORD(FILE_FLAG_BACKUP_SEMANTICS) | (followingLinks ? 0 : DWORD(FILE_FLAG_OPEN_REPARSE_POINT))
         // With this prefix Windows takes the path as it is: no limit of 260 characters, and COM1 is a file like any other.
         let name = step.replacingOccurrences(of: "/", with: "\\")
         let full = name.hasPrefix("\\\\") ? "\\\\?\\UNC" + name.dropFirst() : "\\\\?\\" + name
         let (handle, error) = full.withCString(encodedAs: UTF16.self) {
-            let handle = CreateFileW(
-                $0, access, share, nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_BACKUP_SEMANTICS) | DWORD(FILE_FLAG_OPEN_REPARSE_POINT), nil)
+            let handle = CreateFileW($0, access, share, nil, DWORD(OPEN_EXISTING), flags, nil)
             return (handle, GetLastError())
         }
         guard let handle, handle != INVALID_HANDLE_VALUE else {
