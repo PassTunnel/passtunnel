@@ -152,8 +152,13 @@ internal static class WindowsChecks
         PutRaw((bitmap, QrChecks.Bitmap(code, 40, 24)));
         Same(QrChecks.Link, Read(), "a bitmap");
         // As browsers copy. Windows makes the older form of it.
-        PutRaw((17, QrChecks.Bitmap(code, 124, 32, 3)));
+        var later = QrChecks.Bitmap(code, 124, 32, 3);
+        "BGRs"u8.CopyTo(later.AsSpan(56));
+        PutRaw((17, later));
         Same(QrChecks.Link, Read(), "a bitmap with a long header");
+        // Without its color space, Windows does not make it.
+        PutRaw((17, QrChecks.Bitmap(code, 124, 32, 3)));
+        Same(QrChecks.Link, Read(), "a bitmap with a long header and no color space");
         PutRaw((bitmap, new byte[10]));
         Same(null, Read(), "what is no bitmap");
 

@@ -189,6 +189,7 @@ internal static class QrChecks
         foreach (var (header, bits, compression) in new[] { (40, 24, 0), (40, 32, 0), (40, 32, 3), (40, 1, 0), (124, 32, 3), (124, 24, 0) })
         {
             var bitmap = Bitmap(code, header, bits, compression);
+            if (header == 124) bitmap[55] = 255; // where the opacity would be, which is 0 everywhere
             var file = BitmapFile.From(bitmap) ?? throw new CheckFailed($"no bitmap: {header}, {bits} bits");
             That(bitmap.All(part => part == 0), "it was not wiped");
             Same(null, Problem(() => QrCode.Read(file)), $"{header}, {bits} bits, {compression}");

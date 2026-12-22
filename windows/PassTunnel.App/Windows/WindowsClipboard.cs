@@ -9,7 +9,7 @@ namespace PassTunnel.App.Windows;
 /// look at whether it still holds what the app put there.
 public sealed unsafe class WindowsClipboard : IClipboard
 {
-    private const uint UnicodeText = 13, DeviceIndependentBitmap = 8, Files = 15, Movable = 0x2;
+    private const uint UnicodeText = 13, DeviceIndependentBitmap = 8, LaterBitmap = 17, Files = 15, Movable = 0x2;
 
     internal static readonly string[] SecretMarks =
         ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
@@ -33,9 +33,10 @@ public sealed unsafe class WindowsClipboard : IClipboard
             {
                 if (GetClipboardData(Files) is not 0 and var files) return FirstFile(files) is { } path ? new(path, null) : null;
                 // Browsers and the Snipping Tool copy a PNG. Every other picture, Windows also gives as a bitmap.
-                if ((Bytes(RegisterClipboardFormatW("PNG"), QrCode.MaxFile) ?? BitmapFile.From(Bytes(DeviceIndependentBitmap, BitmapFile.MaxLength))) is { } content)
-                    return new(null, content);
-                return null;
+                var content = Bytes(RegisterClipboardFormatW("PNG"), QrCode.MaxFile) ?? BitmapFile.From(Bytes(DeviceIndependentBitmap, BitmapFile.MaxLength))
+                    // The form that was copied, if Windows could not make the older one of it.
+                    ?? BitmapFile.From(Bytes(LaterBitmap, BitmapFile.MaxLength));
+                return content == null ? null : new(null, content);
             }
             finally { CloseClipboard(); }
         }
