@@ -261,6 +261,20 @@ internal static class Scenes
         new("18-account-only-code", () => Account(2)),
         new("18-account-unreadable", () => Account(0, p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
         new("18-account-add", () => App(app => { app.StartAdd(); app.StartAccount(); }), Title: "A new account"),
+        new("18-account-add-narrow", () => App(app => { app.StartAdd(); app.StartAccount(); }), Narrow),
+        new("18-account-add-qr-looking", () => App(app =>
+        {
+            app.StartAdd();
+            app.StartAccount();
+            ((AccountState)app.Dialog!).Secret.StartReading();
+        })),
+        new("18-account-add-qr-drop", () => App(app => { app.StartAdd(); app.StartAccount(); }),
+            After: view => Drag(view, "code.png", RawDragEventType.DragEnter, RawDragEventType.DragOver)),
+        new("18-account-edit-new-secret", () => Account(0, p =>
+        {
+            p.Edit.Execute(null);
+            ((AccountState)p.App.Dialog!).Secret.Remove.Execute(null);
+        })),
         new("18-account-edit", () => Account(0, p => p.Edit.Execute(null)), Height: 760),
         new("18-account-edit-remove-password-narrow", () => Account(1, p =>
         {

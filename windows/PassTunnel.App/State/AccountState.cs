@@ -42,7 +42,7 @@ public sealed class AccountState : FormState
     public override string Title => Profile == null ? Texts.NewAccount : string.Format(Texts.EditProfile, Profile.Name);
     public string SaveText => Profile == null ? Texts.AddAccount : Texts.Save;
     public bool CanDelete => Profile != null;
-    public bool CanSave => name.Trim().Length > 0 && Secret is { IsWrong: false, IsPeriodWrong: false };
+    public bool CanSave => name.Trim().Length > 0 && Secret is { IsWrong: false, IsReading: false, IsPeriodWrong: false };
 
     public Command Save => new(() =>
     {

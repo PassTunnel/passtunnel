@@ -70,7 +70,7 @@ that needs no secret from the user: the app decrypts the saved one for each code
 
 ### From a QR code
 
-The field takes a QR code as well, and what is in it goes the way of a pasted `otpauth://` link:
+The field for the code secret takes a QR code as well, for a new VPN, for an account and in their editors. What is in it goes the way of a pasted `otpauth://` link:
 
 - **Scan QR on screen**: a code that is on any of the screens now.
 - **Choose image…**, or an image file dropped anywhere on the form: PNG, JPEG, GIF, BMP or WebP. A picture dragged out of a browser is often no file, and is
@@ -100,6 +100,7 @@ native code, such as OpenCV or zxing-cpp, would add a library to ship and to kee
 "Ask each time", beside the password and the one-time code, leaves either or both out of the profile (`password_mode` and `otp_mode` are `ask`, as on the
 Mac). The code format can still be chosen, except when the server has a field of its own for the code.
 
+- With "Ask each time" for the code there is no field for a secret, and a search for a QR code that is still going on ends without a result.
 - Connect then asks in a dialog in the window, also when it came from the notification area. Nothing is sent before everything is typed.
 - What was typed goes to the service like a saved value. It is for this one connect: not stored, not in the activity, a notification or "Copy details". Of a
   generated code the activity shows the first half, of a typed one nothing.
@@ -153,7 +154,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 
 - FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect. It has OpenVPN and codes only.
 - **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
-- Start a new profile from a QR code, as the Mac app does. It is read where a profile asks for its code secret.
+- Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
 - Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).

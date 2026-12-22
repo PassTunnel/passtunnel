@@ -230,7 +230,17 @@ public sealed class ReviewState : Observable
             Set(ref asksPassword, value);
         }
     }
-    public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
+
+    /// Then no secret is needed, and what is still being read for one must not bring one later.
+    public bool AsksCode
+    {
+        get => asksCode;
+        set
+        {
+            if (value) Secret.StopReading();
+            Set(ref asksCode, value);
+        }
+    }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
     public IReadOnlyList<string> Formats => ProfileState.FormatNames;
 
@@ -334,7 +344,17 @@ public sealed class EditState : FormState
             Set(ref asksPassword, value);
         }
     }
-    public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
+
+    /// Then no secret is needed, and what is still being read for one must not bring one later.
+    public bool AsksCode
+    {
+        get => asksCode;
+        set
+        {
+            if (value) Secret.StopReading();
+            Set(ref asksCode, value);
+        }
+    }
     public string AskPasswordWhy => Texts.AskPasswordWhy + (HasSaved ? " " + Texts.AskPasswordRemoves : "");
     public string AskCodeWhy => Texts.AskCodeWhy + (Profile.HasCode ? " " + Texts.AskCodeRemoves : "");
 

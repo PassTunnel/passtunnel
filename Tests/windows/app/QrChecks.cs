@@ -31,6 +31,8 @@ internal static class QrChecks
         ("QR code: damaged files are survived", Damaged),
         ("QR code: nothing is kept", NothingKept),
         ("QR code: what the user does meanwhile counts", Meanwhile),
+        ("QR code: an account takes one as a profile does", InAccount),
+        ("QR code: a code that is asked each time ends the search", AskedMeanwhile),
         ("QR code: a file that is never read does not keep the form busy", NeverRead),
         ("QR code: a slow clipboard does not hold up the window", SlowClipboard),
         ("QR code: one picture at a time, and none for nobody", OneAtATime),
@@ -429,6 +431,123 @@ internal static class QrChecks
         var key = (CodeKey)secret.Key!;
         ((ReviewState)world.App.Page).Cancel.Execute(null);
         That(key.Hex.All(part => part == 0), "the secret was not wiped");
+    }
+
+    private static void InAccount()
+    {
+        var world = new World();
+        AccountState Open(ProfileState? account)
+        {
+            if (account == null) world.App.StartAccount();
+            else account.Edit.Execute(null);
+            return (AccountState)world.App.Dialog!;
+        }
+        string Kept() => string.Join(' ', world.Files.Contents.Keys.Order());
+        var form = Open(null);
+        form.Name = "Mail";
+        form.Secret.ReadPicture(Write("account.png", Encode(Draw(Link))));
+        That(form.Secret.IsReading && !form.CanSave, "it can be added without the code that is being read");
+        form.Save.Execute(null);
+        That(world.App.Dialog == form && world.App.Profiles.Count == 0, "it was added without the code that is being read");
+        Wait(world, form.Secret);
+        form.Save.Execute(null);
+        world.Restart();
+        var account = world.Find("Mail");
+        Same((true, Code(Start, Link), 60), (account.IsAccount, account.Code!.Current, account.Codes.Period), "the code of the account");
+
+        // From the screen and from the clipboard, in the place of another one.
+        form = Open(account);
+        form.Secret.Remove.Execute(null);
+        world.Desktop.Screens = () => Task.FromResult<IReadOnlyList<GrayPicture>>([Gray(Draw($"otpauth://totp/alice?secret={Secret}"))]);
+        form.Secret.ScanScreen.Execute(null);
+        Wait(world, form.Secret);
+        form.Save.Execute(null);
+        Same((Code(Start), new CodeSettings()), (account.Code!.Current, account.Codes), "the code from the screen");
+        form = Open(account);
+        form.Secret.Remove.Execute(null);
+        (world.Clipboard.Text, world.Clipboard.Copied) = (null, () => new(null, Encode(Draw(Link))));
+        form.Secret.Use.Execute(null);
+        Wait(world, form.Secret);
+        form.Save.Execute(null);
+        Same(Code(Start, Link), account.Code!.Current, "the code from the clipboard");
+
+        // One that cannot be decrypted any more.
+        world.Protector = new FakeProtector("bob");
+        world.Restart();
+        account = world.Find("Mail");
+        var files = Kept();
+        var screen = new TaskCompletionSource<IReadOnlyList<GrayPicture>>();
+        world.Desktop.Screens = () => screen.Task;
+        form = Open(account);
+        form.Secret.ScanScreen.Execute(null);
+        form.Secret.Remove.Execute(null);
+        That(form.Secret is { IsReading: false, IsLost: false, IsRemoved: true } && world.Desktop.Stop.IsCancellationRequested, "the search goes on after Remove");
+        form.Close.Execute(null);
+        form = Open(account);
+        That(form.Secret.IsLost, "it is gone without a save");
+        form.Secret.ScanScreen.Execute(null);
+        form.Close.Execute(null);
+        That(world.Desktop.Stop.IsCancellationRequested, "it goes on for a form that was left");
+        Late(world, screen);
+        That(form.Secret is { Key: null, IsNotAdded: true, IsReading: false }, "a form that was left has a secret");
+        form = Open(account);
+        form.Secret.ReadPicture(Write("account.png", Encode(Draw(Link))));
+        That(Wait(world, form.Secret) is { IsAdded: true, IsLost: false }, "not taken in the place of a lost one");
+        form.Save.Execute(null);
+        That(account.HasNoFailure, "it is still said to be unreadable");
+        Same((Code(Start, Link), files), (account.Code!.Current, Kept()), "in the place of a lost one");
+    }
+
+    /// What was asked for is there when nobody waits any more.
+    private static void Late(World world, TaskCompletionSource<IReadOnlyList<GrayPicture>> screen)
+    {
+        var picture = Gray(Draw(Link));
+        screen.SetResult([picture]);
+        world.Loop.Until(() => picture.Pixels.All(pixel => pixel == 0), "the picture is wiped");
+        Thread.Sleep(50);
+        world.Loop.Settle();
+    }
+
+    private static void AskedMeanwhile()
+    {
+        foreach (var isNew in new[] { true, false })
+        foreach (var isBack in new[] { true, false })
+        {
+            var what = $"{(isNew ? "review" : "editor")}, {(isBack ? "changed back" : "asked")}";
+            var world = new World();
+            ReviewState? review = null;
+            EditState? edit = null;
+            if (isNew) (review = world.Review()).Password = Password;
+            else
+            {
+                world.Add().Edit.Execute(null);
+                (edit = (EditState)world.App.Dialog!).Secret.Remove.Execute(null);
+            }
+            if (review != null) review.UserName = "alice";
+            var secret = review?.Secret ?? edit!.Secret;
+            void Ask(bool asks)
+            {
+                if (review != null) review.AsksCode = asks;
+                else edit!.AsksCode = asks;
+            }
+            bool CanSave() => review?.IsComplete ?? edit!.CanSave;
+
+            var screen = new TaskCompletionSource<IReadOnlyList<GrayPicture>>();
+            world.Desktop.Screens = () => screen.Task;
+            secret.ScanScreen.Execute(null);
+            That(secret.IsReading && !CanSave(), $"{what}: it does not wait for the code");
+            Ask(true);
+            That(!secret.IsReading && world.Desktop.Stop.IsCancellationRequested, $"{what}: the search goes on");
+            That(CanSave(), $"{what}: it waits for a code that is not wanted");
+            if (isBack) Ask(false);
+            Late(world, screen);
+            That(secret is { Key: null, IsNotAdded: true, IsReading: false, IsWrong: false }, $"{what}: a late secret came back");
+            (review?.Add ?? edit!.Save).Execute(null);
+            world.Restart();
+            var work = world.Find("Work");
+            Same((!isBack, false), (work.AsksCode, work.HasCode), what);
+            That(System.Text.Json.Nodes.JsonNode.Parse(world.Files.Contents["profiles/work.json"])!["code_secret"] == null, $"{what}: a secret is saved");
+        }
     }
 
     private static void Meanwhile()

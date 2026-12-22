@@ -29,6 +29,14 @@ public sealed partial class SecretState
         return started;
     }
 
+    /// Nobody wants it any more.
+    public void StopReading()
+    {
+        if (!IsReading) return;
+        reading = null;
+        Changed();
+    }
+
     public bool IsStill(CancellationTokenSource started) => reading == started;
 
     public Command ScanScreen => new(() => actions.ScanScreen(this));

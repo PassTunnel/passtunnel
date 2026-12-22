@@ -96,12 +96,14 @@ internal static class Checks
         foreach (var (name, scene, isTaken) in new[]
         {
             ("code.png", "08-review-missing", true), ("Photo.JPG", "09-edit-new-secret", true), ("photo.heic", "08-review-missing", true),
-            ("work.ovpn", "08-review-missing", false), ("code.png", "08-review-ready", false), ("code.png", "08-review-certificate-only", false)
+            ("work.ovpn", "08-review-missing", false), ("code.png", "08-review-ready", false), ("code.png", "08-review-certificate-only", false),
+            ("code.png", "18-account-add", true), ("code.png", "18-account-edit-new-secret", true), ("code.png", "18-account-edit-secret-lost", true),
+            ("code.png", "18-account-edit", false), ("work.ovpn", "18-account-add", false), ("code.png", "08-review-asks", false), ("code.png", "09-edit-asks", false)
         })
         {
             var window = Pictures.Show(Scenes.All.Single(one => one.Name == scene));
             var app = (AppState)Pictures.Find<MainView>(window).Single().DataContext!;
-            var secret = (app.Dialog as EditState)?.Secret ?? ((ReviewState)app.Page).Secret;
+            var secret = (app.Dialog as FormState)?.Secret ?? ((ReviewState)app.Page).Secret;
             var before = secret.Code;
             var over = DragDropEffects.None;
             window.AddHandler(DragDrop.DragOverEvent, (_, e) => over = e.DragEffects, handledEventsToo: true);
