@@ -3,8 +3,10 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Media;
 using Avalonia.Styling;
+using PassTunnel.App.State;
 using PassTunnel.App.Views;
 
 namespace PassTunnel.App.Pictures;
@@ -83,6 +85,32 @@ internal static class Checks
             if (reached.Any(one => one == control || one.TemplatedParent == control)) continue;
             Console.WriteLine($"{name}: {control.GetType().Name} {ControlAutomationPeer.CreatePeerForElement(control).GetName()} is not reached with Tab");
             isFine = false;
+        }
+        return isFine;
+    }
+
+    /// An image that is dropped anywhere on the form goes to the code secret, if there is room for one.
+    public static bool Drops()
+    {
+        var isFine = true;
+        foreach (var (name, scene, isTaken) in new[]
+        {
+            ("code.png", "08-review-missing", true), ("Photo.JPG", "09-edit-new-secret", true), ("photo.heic", "08-review-missing", true),
+            ("work.ovpn", "08-review-missing", false), ("code.png", "08-review-ready", false), ("code.png", "08-review-certificate-only", false)
+        })
+        {
+            var window = Pictures.Show(Scenes.All.Single(one => one.Name == scene));
+            var app = (AppState)Pictures.Find<MainView>(window).Single().DataContext!;
+            var secret = (app.Dialog as EditState)?.Secret ?? ((ReviewState)app.Page).Secret;
+            var before = secret.Code;
+            var over = DragDropEffects.None;
+            window.AddHandler(DragDrop.DragOverEvent, (_, e) => over = e.DragEffects, handledEventsToo: true);
+            Scenes.Drag(window, name, RawDragEventType.DragEnter, RawDragEventType.DragOver);
+            Scenes.Drag(window, name, RawDragEventType.Drop);
+            var isRight = over == (isTaken ? DragDropEffects.Copy : DragDropEffects.None) && secret.Code != before == isTaken;
+            Console.WriteLine($"{name} dropped on {scene}: {(isTaken ? "taken" : "not taken")}" + (isRight ? "" : "  WRONG"));
+            isFine &= isRight;
+            window.Close();
         }
         return isFine;
     }

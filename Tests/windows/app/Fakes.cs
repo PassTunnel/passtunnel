@@ -234,6 +234,10 @@ internal sealed class FakeClipboard : IClipboard
     public bool IsSecret { get; private set; }
     public bool IsLocked { get; set; }
 
+    /// Made anew each time, because whoever gets it wipes it.
+    public Func<CopiedPicture?> Copied { get; set; } = () => null;
+    public CopiedPicture? Picture => Copied();
+
     public object? Put(string text, bool isSecret)
     {
         if (IsLocked) return null;
@@ -262,6 +266,10 @@ internal sealed class FakeDesktop : IDesktop
     public void Exit() => HasExited = true;
     public void Notify(Notice notice) => Notices.Add(notice);
     public void Open(string address) => Opened.Add(address);
+
+    /// What is on the screens.
+    public Func<Task<IReadOnlyList<GrayPicture>>> Screens { get; set; } = () => Task.FromResult<IReadOnlyList<GrayPicture>>([]);
+    public Task<IReadOnlyList<GrayPicture>> TakeScreens() => Screens();
 
     public bool StartsWithWindows
     {

@@ -1,6 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using PassTunnel.App.Example;
 using PassTunnel.App.State;
 using PassTunnel.App.Views;
@@ -101,6 +103,16 @@ internal static class Scenes
             review.Secret.Text = "482 913";
             app.ShowReview(review);
         })),
+        new("08-review-qr-looking", () => App(app =>
+        {
+            var review = ExampleData.Review(app);
+            review.Secret.StartReading();
+            app.ShowReview(review);
+        })),
+        new("08-review-qr-none-on-screen", () => App(app => app.ShowReview(Refuse(ExampleData.Review(app), Texts.NoCodeOnScreen)))),
+        new("08-review-qr-export-narrow", () => App(app => app.ShowReview(Refuse(ExampleData.Review(app), Texts.CodeOfExport))), Narrow, After: ScrollToEnd),
+        new("08-review-qr-drop", () => App(app => app.ShowReview(ExampleData.Review(app))),
+            After: view => Drag(view, "code.png", RawDragEventType.DragEnter, RawDragEventType.DragOver)),
         new("08-review-certificate-only", () => App(app => app.ShowReview(new ReviewState(app, app.Actions)
         {
             FileName = "work.ovpn", Folder = "Downloads", Server = "vpn.example.com:1194", Transport = "UDP",
@@ -139,6 +151,18 @@ internal static class Scenes
         {
             p.Edit.Execute(null);
             ((EditState)p.App.Dialog!).Secret.Remove.Execute(null);
+        })),
+        new("09-edit-new-secret-narrow", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            ((EditState)p.App.Dialog!).Secret.Remove.Execute(null);
+        }), Narrow),
+        new("09-edit-qr-no-link", () => Profile(p =>
+        {
+            p.Edit.Execute(null);
+            var secret = ((EditState)p.App.Dialog!).Secret;
+            secret.Remove.Execute(null);
+            secret.Refuse(Texts.CodeWithoutLink);
         })),
         new("09-edit-replaced", () => Profile(p =>
         {
@@ -362,6 +386,12 @@ internal static class Scenes
         app.ShowReview(review);
     }
 
+    private static ReviewState Refuse(ReviewState review, string why)
+    {
+        review.Secret.Refuse(why);
+        return review;
+    }
+
     private static Control Flyout(Action<AppState> change)
     {
         var app = ExampleData.App(Now);
@@ -400,6 +430,14 @@ internal static class Scenes
     }
 
     private static ComboBox Period(TopLevel view) => Pictures.Find<ComboBox>(view).Single(field => field.Name == "PeriodField");
+
+    /// A file from another program, over the middle of the window.
+    public static void Drag(TopLevel view, string name, params RawDragEventType[] events)
+    {
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.CreateFile(DraggedFile.At(Path.Combine(Path.GetTempPath(), name))));
+        foreach (var type in events) view.DragDrop(new Point(view.Width / 2, view.Height / 2), type, data, DragDropEffects.Copy);
+    }
 
     private static void ScrollToEnd(TopLevel view) => Pictures.Find<ScrollViewer>(view).Last(viewer => viewer.Extent.Height > viewer.Viewport.Height).ScrollToEnd();
 }

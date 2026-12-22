@@ -23,6 +23,9 @@ public sealed class ExampleActions(AppState app) : IAppActions
 
     public void PasteSecret(SecretState secret) => secret.Code = ExampleData.Code("New", DateTimeOffset.Now);
 
+    public void ReadPicture(SecretState secret, string path) => PasteSecret(secret);
+    public void ScanScreen(SecretState secret) => PasteSecret(secret);
+
     public void ReadSecret(SecretState secret)
     {
         // Base32, as an authenticator app shows it, or a link. The real check is the library's.

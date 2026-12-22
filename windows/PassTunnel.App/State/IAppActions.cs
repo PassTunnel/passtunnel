@@ -12,8 +12,14 @@ public interface IAppActions
     /// Reads an .ovpn file and shows its review, or why it cannot be added.
     void OpenFile(string path);
 
-    /// Reads the clipboard into `secret`.
+    /// Reads the clipboard into `secret`: a picture of a QR code, or text.
     void PasteSecret(SecretState secret);
+
+    /// Reads the QR code in a picture file into `secret`.
+    void ReadPicture(SecretState secret, string path);
+
+    /// Reads a QR code that is on the screen now into `secret`.
+    void ScanScreen(SecretState secret);
 
     /// Checks what was typed into `secret`.
     void ReadSecret(SecretState secret);

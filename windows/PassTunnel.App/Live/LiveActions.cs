@@ -17,7 +17,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private const int MaxProfile = 128 * 1024, MaxFile = 1024 * 1024;
 
     private const string Repository = "https://github.com/PassTunnel/passtunnel";
-    private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3), MaxReading = TimeSpan.FromSeconds(30);
 
     private readonly AppState app;
     private readonly IFiles files;
@@ -305,22 +305,78 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public void PasteSecret(SecretState secret)
     {
-        if (clipboard.Text is { } text && !string.IsNullOrWhiteSpace(text)) Take(secret, text);
+        if (secret.IsReading) return;
+        var text = clipboard.Text is { } copied && !string.IsNullOrWhiteSpace(copied) ? copied : null;
+        CopiedPicture? picture;
+        try { picture = clipboard.Picture; }
+        catch (PictureRefused e) when (text == null)
+        {
+            secret.Refuse(Explain(e.Why, Texts.NoCodeInImage));
+            return;
+        }
+        catch (PictureRefused) { picture = null; }
+        if (picture is { Path: { } path }) ReadPicture(secret, path);
+        // Some programs, such as Excel, also copy a picture of the text.
+        else if (picture is { Content: { } content }) Find(secret, () => Task.Run(() => QrCode.Read(content)), Texts.NoCodeInImage, text);
+        else if (text != null) TakeText(secret, text);
         else secret.Refuse(Texts.SecretNothing);
     }
 
-    public void ReadSecret(SecretState secret) => Take(secret, secret.Text);
+    public void ReadPicture(SecretState secret, string path) => Find(secret, () => Task.Run(() => QrCode.ReadFile(path)), Texts.NoCodeInImage);
 
-    private void Take(SecretState secret, string text)
+    public void ScanScreen(SecretState secret) => Find(secret, async () =>
+    {
+        var screens = await desktop.TakeScreens();
+        return await Task.Run(() => QrCode.Read(screens));
+    }, Texts.NoCodeOnScreen);
+
+    /// <param name="find">Gives the link, not on this thread.</param>
+    /// <param name="otherwise">To use when there is no code.</param>
+    private async void Find(SecretState secret, Func<Task<string>> find, string none, string? otherwise = null)
+    {
+        if (secret.IsReading) return;
+        var reading = secret.StartReading();
+        string? link = null, refusal = null;
+        // The file can be on a network drive that does not answer.
+        try { link = await find().WaitAsync(MaxReading, time); }
+        catch (PictureRefused e) { refusal = Explain(e.Why, none); }
+        catch (Exception) { refusal = Texts.ImageUnreadable; }
+        // The user went on to something else.
+        if (!secret.IsStill(reading)) return;
+        if (link != null) refusal = Take(secret, link, Texts.CodeWithWrongLink);
+        else if (otherwise != null && Take(secret, otherwise, refusal!) == null) refusal = null;
+        if (refusal != null) secret.Refuse(refusal);
+    }
+
+    private static string Explain(PictureProblem why, string none) => why switch
+    {
+        PictureProblem.TooLarge => Texts.ImageTooLarge,
+        PictureProblem.NoCode => none,
+        PictureProblem.NoLink => Texts.CodeWithoutLink,
+        PictureProblem.Export => Texts.CodeOfExport,
+        PictureProblem.NotAllowed => Texts.ScreenRefused,
+        _ => Texts.ImageUnreadable
+    };
+
+    public void ReadSecret(SecretState secret) => TakeText(secret, secret.Text);
+
+    private void TakeText(SecretState secret, string text)
+    {
+        if (Take(secret, text, Texts.SecretWrong) is { } refusal) secret.Refuse(refusal);
+    }
+
+    /// Null, or why it is not taken: `wrong` for what is no secret.
+    private string? Take(SecretState secret, string text, string wrong)
     {
         try
         {
             var key = library.ReadSecret(text);
             var now = time.GetUtcNow();
             secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings);
+            return null;
         }
-        catch (RefusedInput e) { secret.Refuse(e.Kind == "hotp_not_supported" ? Texts.SecretCounter : null); }
-        catch (CoreException) { secret.Refuse(); }
+        catch (RefusedInput e) { return e.Kind == "hotp_not_supported" ? Texts.SecretCounter : wrong; }
+        catch (CoreException) { return wrong; }
     }
 
     private static CodeSettings? Codes(SecretState secret) => secret.IsAdded ? secret.Settings : null;

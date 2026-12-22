@@ -29,6 +29,7 @@ Directory.CreateDirectory(args[0]);
 var word = args.ElementAtOrDefault(1) ?? "";
 var isFine = Checks.Fonts();
 isFine &= Checks.Contrast();
+isFine &= Checks.Drops();
 foreach (var picture in Scenes.All.Where(picture => picture.Name.Contains(word)))
     isFine &= Pictures.Draw(picture, args[0]);
 if (word == "") Pictures.DrawOverviews(args[0]);

@@ -26,7 +26,7 @@ internal static class Pictures
             using (var picture = Picture(scene, theme, scene.Width, scene.Height, scene.Scale))
                 picture.Save(System.IO.Path.Combine(folder, $"{scene.Name}-{theme.ToString().ToLowerInvariant()}.png"), PngBitmapEncoderOptions.Default);
         }
-        var window = Show(scene.View(), ThemeVariant.Light, scene.Width, scene.Height, 1, scene.IsWindow);
+        var window = Show(scene);
         isFine &= Checks.Keyboard(window, scene.Name);
         window.Close();
         return isFine;
@@ -41,6 +41,8 @@ internal static class Pictures
         window.Close();
         return picture;
     }
+
+    public static Window Show(Scene scene) => Show(scene.View(), ThemeVariant.Light, scene.Width, scene.Height, 1, scene.IsWindow);
 
     private static Window Show(Control view, ThemeVariant theme, int width, int height, double scale, bool isWindow)
     {

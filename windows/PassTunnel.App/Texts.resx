@@ -242,7 +242,7 @@
   <data name="ReadyUser" xml:space="preserve"><value>User name and password</value></data>
   <data name="ReadyUserWhy" xml:space="preserve"><value>The ones you sign in to the VPN with.</value></data>
   <data name="ReadySecret" xml:space="preserve"><value>Code secret</value></data>
-  <data name="ReadySecretWhy" xml:space="preserve"><value>The text or link behind the QR code of your authenticator app. Only if the VPN asks for a one-time code.</value></data>
+  <data name="ReadySecretWhy" xml:space="preserve"><value>The QR code for your authenticator app, or the text or link behind it. Only if the VPN asks for a one-time code.</value></data>
   <data name="Account" xml:space="preserve"><value>Account</value></data>
   <data name="AccountWhy" xml:space="preserve"><value>Without a VPN: a user name, a password, a one-time code, or all three, to copy from PassTunnel.</value></data>
   <data name="NewAccountMore" xml:space="preserve"><value>New account…</value></data>
@@ -313,7 +313,7 @@
   <data name="ConnectTo" xml:space="preserve"><value>Connect to {0}</value></data>
   <data name="OnlyNotSaved" xml:space="preserve"><value>Only what is not saved is asked here.</value></data>
   <data name="SecretPlaceholder" xml:space="preserve"><value>Secret or otpauth:// link</value></data>
-  <data name="SecretMissing" xml:space="preserve"><value>Missing. Paste the secret or the otpauth:// link.</value></data>
+  <data name="SecretMissing" xml:space="preserve"><value>Missing. Scan the QR code, or paste the secret or the otpauth:// link.</value></data>
   <data name="SecretOptional" xml:space="preserve"><value>Optional. Add it when your VPN asks for a one-time code with the password.</value></data>
   <data name="SecretLost" xml:space="preserve"><value>The saved secret can’t be read.</value></data>
   <data name="SecretOptionalAccount" xml:space="preserve"><value>Optional. Add the secret the service gave you to see its codes here.</value></data>
@@ -327,10 +327,22 @@
   <data name="PeriodWrong" xml:space="preserve"><value>The period is a whole number of seconds from 1 to {0}.</value></data>
   <data name="Digits" xml:space="preserve"><value>Digits</value></data>
   <data name="Algorithm" xml:space="preserve"><value>Algorithm</value></data>
-  <data name="AdvancedWhy" xml:space="preserve"><value>An otpauth:// link sets these automatically. Change them only if your provider says so, or if the code does not match.</value></data>
+  <data name="AdvancedWhy" xml:space="preserve"><value>A QR code or an otpauth:// link sets these automatically. Change them only if your provider says so, or if the code does not match.</value></data>
   <data name="SecretWrong" xml:space="preserve"><value>This is not a code secret. Paste the letters and digits under the QR code, or the otpauth:// link.</value></data>
   <data name="SecretCounter" xml:space="preserve"><value>This secret is for codes that count instead of following the time. PassTunnel does not support them.</value></data>
-  <data name="SecretNothing" xml:space="preserve"><value>Copy the secret or the otpauth:// link first.</value></data>
+  <data name="SecretNothing" xml:space="preserve"><value>Copy the secret, an otpauth:// link or a screenshot of the QR code first.</value></data>
+  <data name="ScanScreen" xml:space="preserve"><value>Scan QR on screen</value></data>
+  <data name="ChooseImage" xml:space="preserve"><value>Choose image…</value></data>
+  <data name="Images" xml:space="preserve"><value>Images</value></data>
+  <data name="LookingForCode" xml:space="preserve"><value>Looking for a QR code…</value></data>
+  <data name="ImageUnreadable" xml:space="preserve"><value>The image could not be read. PassTunnel reads PNG, JPEG, GIF, BMP and WebP.</value></data>
+  <data name="ImageTooLarge" xml:space="preserve"><value>The image is too large. Use a screenshot of the QR code.</value></data>
+  <data name="NoCodeInImage" xml:space="preserve"><value>No QR code was found in the image.</value></data>
+  <data name="NoCodeOnScreen" xml:space="preserve"><value>No QR code was found on the screen. Make sure the whole code is visible, then scan again.</value></data>
+  <data name="ScreenRefused" xml:space="preserve"><value>Windows did not let PassTunnel see the screen. Choose an image of the QR code instead.</value></data>
+  <data name="CodeWithoutLink" xml:space="preserve"><value>The QR code does not contain an otpauth:// link.</value></data>
+  <data name="CodeWithWrongLink" xml:space="preserve"><value>The otpauth:// link in the QR code is not valid.</value></data>
+  <data name="CodeOfExport" xml:space="preserve"><value>This is an authenticator export code with several accounts. Export a single account, or use the QR code your VPN provider showed when you set up the code.</value></data>
   <data name="Paste" xml:space="preserve"><value>Paste</value></data>
   <data name="UseSecret" xml:space="preserve"><value>Use it</value></data>
   <data name="UseSecretSpoken" xml:space="preserve"><value>Use the code secret that you typed</value></data>

@@ -38,6 +38,9 @@ internal sealed class WindowsDesktop(Window window, Window flyout, Action exit) 
         catch (System.ComponentModel.Win32Exception) { /* No program for it, or the user said no. */ }
     }
 
+    public Task<IReadOnlyList<GrayPicture>> TakeScreens() =>
+        ScreenPictures.Take([.. new[] { window, flyout }.Select(one => one.TryGetPlatformHandle()?.Handle ?? 0).Where(handle => handle != 0)]);
+
     public bool StartsWithWindows { get => StartupEntry.IsOn; set => StartupEntry.IsOn = value; }
 
     /// Lets the app that is already running come to the front, which Windows allows only the program the user has just started.

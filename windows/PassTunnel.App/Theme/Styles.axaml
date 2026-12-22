@@ -161,6 +161,11 @@
   <Style Selector="TextBox.wrong /template/ Border#PART_BorderElement">
     <Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
   </Style>
+  <!-- An image is dragged over the form, and would be read into this field. -->
+  <Style Selector="TextBox.drop /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource Main}" />
+    <Setter Property="BorderThickness" Value="3" />
+  </Style>
   <!-- The entries of the list. Set here because the theme mixes them from the accent color. -->
   <Style Selector="ListBoxItem:selected /template/ ContentPresenter, ListBoxItem:selected:focus /template/ ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Selection}" />

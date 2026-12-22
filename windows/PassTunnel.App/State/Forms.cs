@@ -1,7 +1,7 @@
 namespace PassTunnel.App.State;
 
 /// The field for the code secret, in the review and in the editor. The secret itself is only in `Text`, and only until it was read.
-public sealed class SecretState(IAppActions actions, CodeSettings? saved = null) : Observable
+public sealed partial class SecretState(IAppActions actions, CodeSettings? saved = null) : Observable
 {
     private string text = "";
     private CodeState? code;
@@ -19,6 +19,7 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
         set
         {
             var isPasted = Inserted(text, value) > 1;
+            reading = null;
             Set(ref text, value);
             IsWrong = false;
             if (isPasted) actions.ReadSecret(this);
@@ -39,6 +40,7 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
 
     public void Accept(IDisposable key, CodeState first, CodeSettings codes)
     {
+        reading = null;
         Key?.Dispose();
         (Key, text, isWrong, IsRemoved) = (key, "", false, false);
         (settings, period, isOpen) = (codes, $"{codes.Period}", IsUnusual(codes));
@@ -47,12 +49,14 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
 
     public void Refuse(string? why = null)
     {
-        wrongText = why;
-        IsWrong = true;
+        (reading, wrongText, isWrong) = (null, why, true);
+        // Also when another reason was shown.
+        Changed();
     }
 
     public void Forget()
     {
+        reading = null;
         Key?.Dispose();
         (Key, text) = (null, "");
     }
@@ -64,15 +68,14 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
     /// The profile says that the server asks for a code.
     public bool IsRequired { get => isRequired; set => Set(ref isRequired, value); }
 
-
     /// One is saved, but Windows cannot decrypt it any more. It stays until it is removed or there is another one.
     public bool IsLost => IsSaved && IsNotAdded && !IsRemoved;
     public bool IsSaved { get; init; }
     public bool IsAdded => code != null;
     public bool IsNotAdded => code == null;
-    public bool IsMissing => IsRequired && IsNotAdded && !isWrong;
+    public bool IsMissing => IsRequired && IsNotAdded && !isWrong && !IsReading;
     public string OptionalText { get; init; } = Texts.SecretOptional;
-    public bool IsOptional => !IsRequired && IsNotAdded && !isWrong;
+    public bool IsOptional => !IsRequired && IsNotAdded && !isWrong && !IsReading;
     public string AddedText => string.Format(Texts.SecretAdded, settings.Digits, settings.Period)
         + (settings.Algorithm == new CodeSettings().Algorithm ? "" : " · " + CodeSettings.NameOf(settings.Algorithm));
     public string WrongText => wrongText ?? Texts.SecretWrong;
@@ -253,7 +256,7 @@ public sealed class ReviewState : Observable
     [
         userName.Trim().Length == 0 ? Texts.AddUserToFinish : null,
         password.Length == 0 && !asksPassword ? Texts.AddPasswordToFinish : null,
-        asksCode ? null : Secret.IsWrong || Secret.IsMissing ? Texts.AddSecretToFinish : Secret.IsPeriodWrong ? Texts.CorrectPeriodToFinish : null
+        asksCode ? null : Secret.IsWrong || Secret.IsMissing || Secret.IsReading ? Texts.AddSecretToFinish : Secret.IsPeriodWrong ? Texts.CorrectPeriodToFinish : null
     ];
 
     public bool IsComplete => Missing.All(text => text == null);
@@ -261,7 +264,7 @@ public sealed class ReviewState : Observable
     public string MissingText => IsComplete ? Texts.NothingMissing
         : string.Format(
             Texts.MissingOf, Missing.Count(text => text != null),
-            (outside == null ? 0 : 1) + (!SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong || Secret.IsPeriodWrong ? 4 : 3));
+            (outside == null ? 0 : 1) + (!SignsIn ? 1 : Secret.IsRequired || Secret.IsWrong || Secret.IsReading || Secret.IsPeriodWrong ? 4 : 3));
 
     public Command Add => new(() => { if (!asksCode) Secret.Finish(); if (IsComplete) app.Selected = actions.Add(this) ?? app.Selected; });
     public Command Cancel => new(app.StartAdd);
@@ -381,7 +384,7 @@ public sealed class EditState : FormState
     public bool CanSave => Outside is not { IsAllowed: false } && name.Trim().Length > 0 && (!SignsIn || CanSignIn);
 
     private bool CanSignIn =>
-        userName.Trim().Length > 0 && !IsPasswordMissing && (asksCode || Secret is { IsWrong: false, IsMissing: false, IsPeriodWrong: false });
+        userName.Trim().Length > 0 && !IsPasswordMissing && (asksCode || Secret is { IsWrong: false, IsMissing: false, IsReading: false, IsPeriodWrong: false });
 
     public Command Save => new(() =>
     {
