@@ -12,8 +12,9 @@ and OpenVPN installed before and after PassTunnel. After each uninstallation the
 again, and a person who was signed in before the installation connected at once (issue #403).
 
 **Beside an older driver of another program** (issue #402), run 51003019954 showed with OpenVPN 2.6.19 and ovpn-dco 1.3.3: installing, connecting, the access list, the driver unloaded and loaded again, an update, a repair,
-and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. This and the checks added since are
-**not proven on Windows yet**: an adapter that another program holds, one of theirs with our old device number, and a refused driver that comes after PassTunnel.
+and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. In run 51010414163 every step of both parts
+of the proof passed, and with them what was open: PassTunnel goes on after OpenVPN 2.6 is uninstalled, an adapter that another program holds is left alone, one of theirs with our old device number too, and with
+a refused driver that comes after PassTunnel there is no session. **Not proven on Windows yet**, because newer than that run: the [mark on our device](#the-driver-is-shared-with-everybody).
 
 | | |
 |---|---|
@@ -124,7 +125,10 @@ What happens later:
 | another OpenVPN takes our idle adapter | the connect is refused until it is free, as before |
 
 Windows gives the device number of an adapter that is gone (`ROOT\NET\0001`) to the next one, and can keep the entry that names it. So an adapter counts as ours only if the settings
-of the device's driver name our GUID too. A device without a driver has no such settings: it is ours if it was made for ovpn-dco and no other adapter names it. This is checked again right before it is removed.
+of the device's driver name our GUID too. A device without a driver has no such settings. So the installer writes our GUID on the device right after it has made the adapter (`PassTunnelAdapter` in the device's
+`Device Parameters`), which goes with the device. Without a driver only a device with this mark is ours, and only if it was made for ovpn-dco and no other adapter names it. This is checked again right before it is removed.
+Any other one stays, and the log says so: it can belong to another program that got our number and never had a driver. That can also leave one of our own, if the driver was taken away before the mark was
+there: then nothing proves that it is ours.
 
 The uninstaller always removes our adapter, and never the driver of somebody else. It removes ours only if no adapter of others uses it, and, when it is the only one, OpenVPN itself is
 not installed. It never forces Windows to.
@@ -290,7 +294,8 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 3. connect after every adapter was off and the driver unloaded; update; repair
 4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
 5. a newer package that nobody uses: the installer stops and changes nothing. An adapter of theirs with the device number that ours had: it stays, and ours is made anew
-6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
+6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it.
+   Do the same once more without our mark on the device: it stays, the log says so, and PassTunnel gets a new adapter
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.

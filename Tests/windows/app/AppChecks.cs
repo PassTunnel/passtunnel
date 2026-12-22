@@ -372,7 +372,7 @@ internal static class AppChecks
         {
             "sign_in_unavailable", "credentials_missing", "credentials_not_supported", "credentials_not_allowed", "untrusted_path",
             "openvpn_not_supported", "adapter_missing", "adapter_in_use", "adapter_not_usable", "driver_not_supported", "address_not_allowed", "mtu_not_allowed", "topology_not_supported", "route_conflict",
-            "route_not_allowed", "dns_not_allowed", "dns_not_supported", "dns_not_reachable", "dns_conflict", "unidentified_client", "restricted_client", "membership_unknown", "cleanup_failed", "busy", "internal_error"
+            "route_not_allowed", "dns_not_allowed", "dns_not_supported", "dns_not_reachable", "dns_conflict", "unidentified_client", "restricted_client", "membership_unknown", "no_pipe_for_new_members", "cleanup_failed", "busy", "internal_error"
         }) That(Failures.Explain(new(code), false, false).Reason != string.Format(Texts.ReasonUnknown, code) + ".", $"no words for {code}");
     }
 }

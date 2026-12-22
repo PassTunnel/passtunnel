@@ -30,7 +30,17 @@ function Get-DcoAdapters {
 function Get-Ours { Get-DcoAdapters | Where-Object Name -eq 'PassTunnel' }
 function Get-Theirs { Get-DcoAdapters | Where-Object Name -ne 'PassTunnel' | ForEach-Object { "$($_.Name) $($_.Id) $($_.Instance) $($_.Inf) $($_.Version) list=$($_.List)" } }
 
+# The devices made for ovpn-dco, also those without a driver, which are in no other list.
+function Get-DcoDevices {
+    foreach ($entry in Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Enum\ROOT\NET' -ErrorAction SilentlyContinue) {
+        if ($entry.GetValue('HardwareID') -notcontains 'ovpn-dco') { continue }
+        $mark = (Get-ItemProperty -LiteralPath "$($entry.PSPath)\Device Parameters" -ErrorAction SilentlyContinue).PassTunnelAdapter
+        [pscustomobject]@{ Instance = "ROOT\NET\$($entry.PSChildName)"; Driver = $entry.GetValue('Driver'); Mark = $mark }
+    }
+}
+
 function Show-Driver([string]$When) {
+    foreach ($device in Get-DcoDevices) { Say "${When}: $device" }
     Say "${When}: packages $((Get-Packages | ForEach-Object { "$($_.Name) $($_.Date) $($_.Version)" }) -join ', ')"
     foreach ($adapter in Get-DcoAdapters) { Say "${When}: $adapter" }
     $kernel = Get-CimInstance Win32_SystemDriver -Filter "Name='ovpn-dco'"
@@ -222,6 +232,8 @@ Step 'OpenVPN 2.6 is uninstalled, and PassTunnel still connects' {
     Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
     Register-Adapter
     Connect-Once
+    $marked = Get-DcoDevices | Where-Object Mark
+    if ($marked.Instance -ne (Get-Ours).Instance -or $marked.Mark -ne (Get-Ours).Id) { throw "Our device has no mark: $marked" }
     Remove-OpenVpn 2.6.19
     Start-Sleep 5
     Show-Driver 'OpenVPN uninstalled'
@@ -242,6 +254,8 @@ Step 'OpenVPN 2.6 is uninstalled, and PassTunnel still connects' {
     } else { $notShown.Add('a connection after OpenVPN 2.6 was uninstalled'); 'NOT SHOWN: our adapter has no driver now' }
 }
 Step 'the driver is taken away, the user is told, and the installer repairs it' {
+    # What the other OpenVPN may have left is not ours to judge.
+    $theirDevices = @((Get-DcoDevices).Instance | Where-Object { $_ -ne (Get-Ours).Instance })
     Remove-Packages
     Start-Sleep 3
     Show-Driver 'driver taken away'
@@ -254,10 +268,38 @@ Step 'the driver is taken away, the user is told, and the installer repairs it' 
     if ((Get-Probe 'PassTunnel').loaded -ne '2.8.15') { throw 'Our driver is not loaded.' }
     Invoke-UninstallerCopy 0
     Assert-NoTraceOfUs
-    if (@(Get-Packages).Count -or @(Get-DcoAdapters).Count) { throw 'A driver or an adapter is left.' }
+    if (@(Get-Packages).Count -or @(Get-DcoAdapters).Count -or @(Get-DcoDevices | Where-Object Instance -notin $theirDevices).Count) { throw "A driver or an adapter is left: $(Get-DcoDevices)" }
     $said
 }
 Remove-Rest
+Step 'a device without a driver that only has the number of ours is left alone' {
+    Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
+    Register-Adapter
+    $ours = Get-Ours
+    Remove-Packages
+    Start-Sleep 3
+    Show-Driver 'driver taken away again'
+    $device = Get-DcoDevices | Where-Object Instance -eq $ours.Instance
+    if (!$device -or $device.Driver) { throw "This is not the device to try: $device" }
+    # Whether Windows keeps the mark when the driver goes. If it does not, our own device would stay in the step above.
+    if (!$device.Mark) { throw 'The mark went with the driver.' }
+    try {
+        # Without the mark it is what another program's would be that got the number of ours and never had a driver.
+        Remove-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$($ours.Instance)\Device Parameters" -Name PassTunnelAdapter
+        $log = @(Get-NewLog { Invoke-Installer $NewVersion 0 })
+        Assert-Installed $NewVersion
+        Register-Adapter
+        Show-Driver 'repaired beside that device'
+        if (!($log -like "*The device $($ours.Instance) stays*")) { throw "The log does not say it: $($log -join ' | ')" }
+        if ((Get-Ours).Id -eq $ours.Id -or (Get-Ours).Instance -eq $ours.Instance) { throw 'There is no new adapter.' }
+        Connect-Once
+        Invoke-UninstallerCopy 0
+        if ((Get-DcoDevices).Instance -notcontains $ours.Instance) { throw 'The device is gone.' }
+        "$($ours.Instance) is still there"
+    } finally { & "$system32\pnputil.exe" /remove-device $ours.Instance | Out-Host }
+}
+Remove-Rest
+if (@(Get-Packages).Count) { Remove-Packages }
 
 # ---------------------------------------------------------------- 4. OpenVPN 2.6 comes after PassTunnel, and moves its adapter to the older driver
 

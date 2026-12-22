@@ -666,6 +666,7 @@ internal static class ConnectChecks
             (new System.ComponentModel.Win32Exception(5), true, ServiceState.NoAccess, false),
             (new System.ComponentModel.Win32Exception(231), true, null, false),
             (new RefusedException("server_not_trusted", "the pipe belongs to somebody"), true, null, false),
+            (new RefusedException("no_pipe_for_new_members"), true, ServiceState.Limited, false),
             (new RefusedException("message_too_large"), true, null, true),
             (new IOException("the pipe is broken"), true, null, true),
             (new OperationCanceledException(), true, null, true)
@@ -681,5 +682,33 @@ internal static class ConnectChecks
             Same(state == null ? FailureKind.Other : FailureKind.NoAccess, Failures.Explain(refusal, false).Kind, $"failure of {code}");
         }
         foreach (var code in new[] { "connected", "disconnected", "in_use", "unidentified_client" }) That(PipeService.Refusal(new(code)) == null, $"{code} is taken for a refusal");
+        SecondPipe();
+    }
+
+    /// What Windows says at the two pipes, and what it means. 0: it can be opened.
+    private static void SecondPipe()
+    {
+        foreach (var (first, second, expected) in new[]
+        {
+            (0, 0, "first"), (5, 0, "second"), (2, 0, "2"), (231, 0, "231"), (5, 5, "5"), (5, 231, "231"), (5, 2, "no_pipe_for_new_members")
+        })
+        {
+            string result;
+            try
+            {
+                result = PipeClient.OpenEither(name =>
+                {
+                    var error = name == PipeClient.PipeName ? first : second;
+                    return error == 0 ? name == PipeClient.PipeName ? "first" : "second" : throw new System.ComponentModel.Win32Exception(error);
+                });
+            }
+            catch (System.ComponentModel.Win32Exception e) { result = $"{e.NativeErrorCode}"; }
+            catch (RefusedException e) { result = e.Reply.Code; }
+            Same(expected, result, $"error {first} at the first pipe and {second} at the second");
+        }
+        var failure = PipeService.Explain(new RefusedException("no_pipe_for_new_members"), () => true);
+        var said = Failures.Explain(failure, false);
+        Same(ServiceState.Limited, failure.State, "state");
+        That(said.Kind == FailureKind.Other && said.Reason!.Contains("service is running") && said.Reason.Contains("again"), $"it says: {said.Reason}");
     }
 }

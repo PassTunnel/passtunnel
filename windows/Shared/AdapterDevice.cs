@@ -11,6 +11,9 @@ internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, string? In
 {
     public const string HardwareId = "ovpn-dco", Networks = @"SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}";
 
+    /// What the installer writes on the device of the adapter it has made. Windows deletes it with the device, so the next one with the same number does not have it.
+    public const string Mark = "PassTunnelAdapter";
+
     /// Read in the source: every user can crash Windows with 1.3.0 and older, and with 2.0 to 2.5.8 (CVE-2025-50054). 2.8.0 and 2.8.1 write past
     /// a buffer with the keys that OpenVPN 2.7 uses from 2.8 on. Who may open the adapter is no question here: the service sees to that.
     public static bool IsUsable(Version version) =>
@@ -24,16 +27,31 @@ internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, string? In
         if (device == null) return null;
         var isOpenVpn = (device.GetValue("HardwareID") as string[] ?? []).Contains(HardwareId, StringComparer.OrdinalIgnoreCase);
         var hasDriver = device.GetValue("Driver") is string { Length: > 0 };
+        using var parameters = hasDriver ? null : device.OpenSubKey("Device Parameters");
         using var settings = hasDriver ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{device.GetValue("Driver")}") : null;
-        if (!Belongs(adapter, isOpenVpn, hasDriver, settings?.GetValue("NetCfgInstanceId") as string, () => IsNamedByOthers(adapter, instance))) return null;
+        if (!Belongs(adapter, isOpenVpn, hasDriver, (hasDriver ? settings?.GetValue("NetCfgInstanceId") : parameters?.GetValue(Mark)) as string, () => IsNamedByOthers(adapter, instance))) return null;
         return new(instance, isOpenVpn, (settings?.GetValue("InfPath") as string)?.ToLowerInvariant(), Version.TryParse(settings?.GetValue("DriverVersion") as string, out var version) ? version : null);
     }
 
-    /// The driver's settings say whose device it is. Without a driver there are none: then it is only taken for the adapter's if it was made for ovpn-dco and
-    /// no other adapter names it.
-    /// <param name="owner">The adapter in the driver's settings.</param>
+    /// The driver's settings say whose device it is. Without a driver there are none: then only the installer's mark shows that it is ours, and not one that got its
+    /// number and never had a driver.
+    /// <param name="owner">The adapter in the driver's settings, or without a driver the one in the mark.</param>
     internal static bool Belongs(Guid adapter, bool isOpenVpn, bool hasDriver, string? owner, Func<bool> isNamedByOthers) =>
-        hasDriver ? Guid.TryParse(owner, out var id) && id == adapter : isOpenVpn && !isNamedByOthers();
+        Guid.TryParse(owner, out var id) && id == adapter && (hasDriver || isOpenVpn && !isNamedByOthers());
+
+    public static bool HasMark(Guid adapter)
+    {
+        using var parameters = InstanceOf($"{adapter:B}") is { } instance ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}\Device Parameters") : null;
+        return Guid.TryParse(parameters?.GetValue(Mark) as string, out var id) && id == adapter;
+    }
+
+    /// The device that Windows names for the adapter, if it has no driver and nothing shows whose it is. Nobody may touch it then.
+    public static string? Doubtful(Guid adapter)
+    {
+        if (InstanceOf($"{adapter:B}") is not { } instance || Of(adapter) != null) return null;
+        using var device = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}");
+        return device != null && device.GetValue("Driver") is not string { Length: > 0 } ? instance : null;
+    }
 
     private static string? InstanceOf(string adapter)
     {

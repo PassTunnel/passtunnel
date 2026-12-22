@@ -50,6 +50,7 @@ public sealed class PipeService(Func<bool> isInstalled) : IService
             Win32Exception { NativeErrorCode: fileNotFound } => new(isInstalled() ? ServiceState.NotRunning : ServiceState.NotInstalled, false),
             Win32Exception { NativeErrorCode: accessDenied } => new(ServiceState.NoAccess, false),
             Win32Exception => new(null, false),
+            RefusedException { Reply.Code: "no_pipe_for_new_members" } refused => new(ServiceState.Limited, false, refused.Reply.Code),
             RefusedException { Reply.Code: "server_not_trusted" } refused => new(null, false, refused.Reply.Code),
             _ => new(null, true)
         };

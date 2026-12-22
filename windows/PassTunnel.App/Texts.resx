@@ -204,6 +204,7 @@
   <data name="Reason_cleanup_failed" xml:space="preserve"><value>Something of the last connection could not be removed. Restart this PC</value></data>
   <data name="Reason_busy" xml:space="preserve"><value>The service is still busy with another request. Try again in a moment</value></data>
   <data name="Reason_server_not_trusted" xml:space="preserve"><value>Another program has taken the place of the PassTunnel service. Nothing was sent. Tell your IT team</value></data>
+  <data name="Reason_no_pipe_for_new_members" xml:space="preserve"><value>The PassTunnel service is running, but right now it only answers people who were in the group “PassTunnel Users” when they signed in to Windows. Try again in a moment. If you are in the group, signing out of Windows and in again helps too</value></data>
   <data name="Reason_membership_unknown" xml:space="preserve"><value>Windows does not say who is in the group “PassTunnel Users”. Try again in a moment</value></data>
   <data name="Reason_restricted_client" xml:space="preserve"><value>PassTunnel was started with fewer rights than you have. Start it from the Start menu</value></data>
   <data name="Reason_connect_failed" xml:space="preserve"><value>OpenVPN could not connect</value></data>
@@ -342,6 +343,7 @@
   <data name="ServiceRunning" xml:space="preserve"><value>Running</value></data>
   <data name="ServiceStopped" xml:space="preserve"><value>Not running</value></data>
   <data name="ServiceMissing" xml:space="preserve"><value>Not installed</value></data>
+  <data name="ServiceLimited" xml:space="preserve"><value>Not ready</value></data>
   <data name="Updates" xml:space="preserve"><value>Updates</value></data>
   <data name="CheckForUpdates" xml:space="preserve"><value>Check for updates automatically</value></data>
   <data name="CheckForUpdatesWhy" xml:space="preserve"><value>PassTunnel looks for new versions on GitHub once a day. It never installs one by itself.</value></data>
@@ -362,6 +364,12 @@
   <!-- Before anything can connect -->
   <data name="SetupMissing" xml:space="preserve"><value>The PassTunnel service isn’t installed</value></data>
   <data name="SetupMissingText" xml:space="preserve"><value>PassTunnel connects through its Windows service, which is not on this PC.</value></data>
+  <data name="SetupLimited" xml:space="preserve"><value>The PassTunnel service can’t answer you right now</value></data>
+  <data name="SetupLimitedText" xml:space="preserve"><value>It is running, but at the moment it only answers people who were in the group “PassTunnel Users” when they signed in to Windows.</value></data>
+  <data name="SetupWait" xml:space="preserve"><value>Wait a moment</value></data>
+  <data name="SetupWaitWhy" xml:space="preserve"><value>The service tries to repair this by itself every few seconds.</value></data>
+  <data name="SetupSignIn" xml:space="preserve"><value>Sign out of Windows and in again</value></data>
+  <data name="SetupSignInWhy" xml:space="preserve"><value>This helps if you were added to the group since you signed in. If you are not in it, an administrator has to add you.</value></data>
   <data name="NotComplete" xml:space="preserve"><value>PassTunnel can’t start, because {0} is missing or from another version. Install PassTunnel again.</value></data>
   <data name="SetupMeanwhile" xml:space="preserve"><value>Your profiles and codes work without it.</value></data>
   <data name="SetupInstall" xml:space="preserve"><value>Install PassTunnel again</value></data>

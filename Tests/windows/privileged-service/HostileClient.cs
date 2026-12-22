@@ -82,17 +82,62 @@ internal static class HostileClient
             // Opens many connections and never closes its end, also when the service has hung up.
             case ["keep", var count, var name, var seconds]:
                 var kept = Enumerable.Range(0, int.Parse(count)).Select(_ => PipeClient.Open(name)).ToList();
+                var times = kept.Select(HungUp).ToList();
                 Console.WriteLine("opened");
-                foreach (var pipe in kept)
+                var ended = (await Task.WhenAll(times)).Order().ToList();
+                Console.WriteLine($"holding {kept.Count(pipe => !pipe.SafePipeHandle.IsClosed)}, hung up {ended[0]:yyyy-MM-ddTHH:mm:ss.fff} {ended[^1]:yyyy-MM-ddTHH:mm:ss.fff}");
+                await Task.Delay(TimeSpan.FromSeconds(int.Parse(seconds)));
+                GC.KeepAlive(kept);
+                return new Reply("kept");
+
+                static async Task<DateTime> HungUp(NamedPipeClientStream pipe)
                 {
                     // Zero bytes or an error: this end stays open.
                     try { _ = await pipe.ReadAsync(new byte[1]); }
                     catch (IOException) { }
+                    return DateTime.UtcNow;
                 }
-                Console.WriteLine($"holding {kept.Count(pipe => !pipe.SafePipeHandle.IsClosed)}");
-                await Task.Delay(TimeSpan.FromSeconds(int.Parse(seconds)));
-                GC.KeepAlive(kept);
-                return new Reply("kept");
+
+            // A server that does not disconnect its client: it closes its own end, or waits to be killed.
+            case ["serve", var name, "close" or "kill"]:
+                await using (var server = Pipe.CreateInstance(name, OpenToAll, 0, first: true))
+                {
+                    Console.WriteLine("waiting");
+                    await server.WaitForConnectionAsync();
+                    if (args[2] == "kill")
+                    {
+                        Console.WriteLine("connected");
+                        await Task.Delay(TimeSpan.FromMinutes(2));
+                    }
+                }
+                Console.WriteLine("closed");
+                await Task.Delay(TimeSpan.FromMinutes(2));
+                return new Reply("served");
+
+            // Whether Windows still has a pipe of that name: only then does it refuse a first instance.
+            case ["claim", var name]:
+                try
+                {
+                    await using (Pipe.CreateInstance(name, OpenToAll, 0, first: true)) return new Reply("free");
+                }
+                catch (Win32Exception e) when (e.NativeErrorCode == 5) { return new Reply("taken"); }
+
+            // Leaves a pipe as a killed service would: SYSTEM's, with one instance that is not free. Runs without anybody who reads what it prints.
+            case ["stand-in", var name, var kind, var group, var file]:
+                await using (var server = Pipe.CreateInstance(name, kind switch
+                {
+                    "members" => Pipe.SecurityForMembers(group),
+                    "new-members" => Pipe.SecurityForNewMembers,
+                    // As the first, and one more who may read.
+                    _ => Pipe.SecurityForMembers(group) + "(A;;GR;;;IU)"
+                }, Pipe.RejectRemoteClients, first: true))
+                await using (PipeClient.Open(name))
+                {
+                    await server.WaitForConnectionAsync();
+                    File.WriteAllText(file, $"ready {Environment.ProcessId}.");
+                    await Task.Delay(TimeSpan.FromMinutes(5));
+                }
+                return new Reply("stood_in");
 
             // Opens a pipe again and again, as fast as it can.
             case ["flood", var name, var seconds]:

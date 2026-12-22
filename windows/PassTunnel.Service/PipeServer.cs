@@ -44,7 +44,7 @@ internal static class Pipe
         }
     }
 
-    /// The first instance of a pipe. The name can still be there after a service that was killed: it stays as long as a client of that one keeps
+    /// The first instance of a pipe. By Microsoft's documentation the name can still be there after a service that was killed: it stays as long as a client of that one keeps
     /// its end open, and with `first` Windows would refuse until then. So that one is used again, but only if it is the service's.
     ///
     /// The owner and the access list belong to the pipe and not to the instance, and come from whoever made the first one. If they are the

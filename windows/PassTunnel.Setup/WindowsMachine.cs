@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using PassTunnel.Shared;
 
 namespace PassTunnel.Setup;
@@ -355,7 +356,15 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public Guid CreateAdapter()
     {
         var output = Run(AdapterTool, ["create", "--name", Setup.Name, "--hwid", AdapterDevice.HardwareId]);
-        return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
+        if (!Guid.TryParse(FirstGuid().Match(output).Value, out var id)) throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
+        // The adapter works without it. It only counts when another program has taken the driver away.
+        try
+        {
+            MarkDevice(id);
+            if (!AdapterDevice.HasMark(id)) throw new InvalidOperationException("Windows did not keep it");
+        }
+        catch (Exception e) { Say($"The network adapter has no mark that it is PassTunnel's: {e.Message}"); }
+        return id;
     }
 
     public void DeleteAdapter(Guid id)
@@ -366,12 +375,28 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             if (there.Driver != null) Run(AdapterTool, ["delete", id.ToString("B")]);
             else RemoveDevice(id);
         }
+        else if (AdapterDevice.Doubtful(id) is { } device)
+            Say($"The device {device} stays: it has the number of PassTunnel's network adapter, but no driver, and nothing shows that it is PassTunnel's");
         // Windows can keep the name, and then gives it to no other adapter.
         if (Adapters.Any(adapter => adapter.Id == id && !adapter.IsThere))
             Registry.LocalMachine.DeleteSubKeyTree($@"{AdapterDevice.Networks}\{id:B}", throwOnMissingSubKey: false);
     }
 
-    private static void RemoveDevice(Guid id)
+    private static void MarkDevice(Guid id) => WithDevice(id, (devices, device) =>
+    {
+        const uint global = 1, deviceKey = 1;
+        using var handle = new SafeRegistryHandle(Native.SetupDiCreateDevRegKeyW(devices, ref device, global, 0, deviceKey, 0, 0), ownsHandle: true);
+        if (handle.IsInvalid) throw Native.Failed("the settings of the device");
+        using var key = RegistryKey.FromHandle(handle);
+        key.SetValue(AdapterDevice.Mark, id.ToString("B"));
+    });
+
+    private static void RemoveDevice(Guid id) => WithDevice(id, (devices, device) =>
+    {
+        if (!Native.DiUninstallDevice(0, devices, ref device, 0, 0)) throw Native.Failed("the device");
+    });
+
+    private static void WithDevice(Guid id, Action<nint, Native.DeviceInfo> action)
     {
         if (AdapterDevice.Of(id)?.Instance is not { } instance) return;
         var devices = Native.SetupDiCreateDeviceInfoList(0, 0);
@@ -380,9 +405,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         {
             var device = new Native.DeviceInfo { Size = Marshal.SizeOf<Native.DeviceInfo>() };
             if (!Native.SetupDiOpenDeviceInfoW(devices, instance, 0, 0, ref device)) throw Native.Failed($"the device {instance}");
-            // At the last moment, because the next step cannot be taken back.
+            // At the last moment, because a device that is removed cannot be taken back.
             if (AdapterDevice.Of(id) is not { IsOpenVpn: true } now || now.Instance != instance) throw new InvalidOperationException($"the device {instance} is not the adapter's any more");
-            if (!Native.DiUninstallDevice(0, devices, ref device, 0, 0)) throw Native.Failed($"the device {instance}");
+            action(devices, device);
         }
         finally { Native.SetupDiDestroyDeviceInfoList(devices); }
     }

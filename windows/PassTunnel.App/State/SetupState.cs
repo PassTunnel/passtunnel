@@ -19,12 +19,14 @@ public sealed class SetupState(ServiceState problem, IAppActions actions) : Obse
     {
         ServiceState.NoAccess => Texts.NoAccessLong,
         ServiceState.NotInstalled => Texts.SetupMissing,
+        ServiceState.Limited => Texts.SetupLimited,
         _ => Texts.NoServiceLong
     };
     public string Text => problem switch
     {
         ServiceState.NoAccess => Texts.NoAccessMessage,
         ServiceState.NotInstalled => Texts.SetupMissingText,
+        ServiceState.Limited => Texts.SetupLimitedText,
         _ => Texts.NoServiceMessage
     } + " " + Texts.SetupMeanwhile;
 
@@ -32,6 +34,11 @@ public sealed class SetupState(ServiceState problem, IAppActions actions) : Obse
     {
         ServiceState.NoAccess => [new(1, Texts.SetupAddUser, Texts.SetupAddUserWhy, CommandText)],
         ServiceState.NotInstalled => [new(1, Texts.SetupInstall, Texts.SetupInstallWhy)],
+        ServiceState.Limited =>
+        [
+            new(1, Texts.SetupWait, Texts.SetupWaitWhy),
+            new(2, Texts.SetupSignIn, Texts.SetupSignInWhy)
+        ],
         _ =>
         [
             new(1, Texts.NoServiceRestart, Texts.NoServiceRestartWhy),

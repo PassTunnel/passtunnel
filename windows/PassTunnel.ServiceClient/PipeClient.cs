@@ -22,7 +22,8 @@ public static class PipeClient
     internal const uint Access = 0x0012019B;
 
     /// <summary>Sends a request and waits for the reply; <c>connect</c> replies when the tunnel is up or has failed.</summary>
-    /// <exception cref="RefusedException"><c>server_not_trusted</c>: the pipe is not the service's. Nothing was sent.</exception>
+    /// <exception cref="RefusedException"><c>server_not_trusted</c>: the pipe is not the service's. <c>no_pipe_for_new_members</c>: the service runs, but only
+    /// takes requests of those who were members at their sign-in now. Nothing was sent.</exception>
     /// <exception cref="Win32Exception">The service does not run (2), or Windows lets this program not even ask (5).</exception>
     /// <exception cref="IOException">The service hung up, for example because this user has too many connections open.</exception>
     public static Task<Reply> Send(Request request) => Send(request, TokenImpersonationLevel.Identification);
@@ -34,11 +35,16 @@ public static class PipeClient
     internal static Task<Reply> Send(Request request, TokenImpersonationLevel level, string name, SecurityIdentifier trusted, TimeSpan patience) =>
         Send(request, () => Open(name, level: level), trusted, patience);
 
-    private static NamedPipeClientStream OpenService(TokenImpersonationLevel level)
+    private static NamedPipeClientStream OpenService(TokenImpersonationLevel level) => OpenEither(name => Open(name, level: level));
+
+    internal static T OpenEither<T>(Func<string, T> open)
     {
-        const int accessDenied = 5;
-        try { return Open(PipeName, level: level); }
-        catch (Win32Exception e) when (e.NativeErrorCode == accessDenied) { return Open(NewMembersPipeName, level: level); }
+        const int notFound = 2, accessDenied = 5;
+        try { return open(PipeName); }
+        catch (Win32Exception e) when (e.NativeErrorCode == accessDenied) { /* The first one is there, but not for this user. */ }
+        try { return open(NewMembersPipeName); }
+        // The service goes on without this one and tries to get it back, so "not found" does not mean here that nothing runs.
+        catch (Win32Exception e) when (e.NativeErrorCode == notFound) { throw new RefusedException("no_pipe_for_new_members"); }
     }
 
     private static async Task<Reply> Send(Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience)
