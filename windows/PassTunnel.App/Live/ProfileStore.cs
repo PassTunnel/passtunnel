@@ -65,7 +65,10 @@ public sealed record ProfileChange
 public sealed class ProfileStore(IFiles files, IProtector protector, Library library)
 {
     private const string Folder = "profiles", Extension = ".json";
-    private const int Version = 1;
+
+    /// 2 has what version 0.9.2 of the app does not know. It would read a profile that asks for the code, and send the password without one, to a
+    /// server that wants both. So it is to take such a file for a damaged one, and leave it alone. All others stay as they are for it.
+    private const int Version = 1, VersionThatAsks = 2;
     private const string ConfigPurpose = "configuration", PasswordPurpose = "password", CodePurpose = "code secret";
 
     private readonly Dictionary<string, StoredProfile> profiles = [];
@@ -102,7 +105,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     private StoredProfile Read(string id, byte[] content)
     {
         var file = JsonNode.Parse(content)!.AsObject();
-        if ((int)file["version"]! != Version) throw new InvalidDataException("another version");
+        if ((int)file["version"]! is not (Version or VersionThatAsks)) throw new InvalidDataException("another version");
         byte[]? Bytes(string key) => (string?)file[key] is { } text ? Convert.FromBase64String(text) : null;
         // The library reads it too, so that one that it would not take is noticed here and not in the middle of a connect.
         var data = library.SaveProfile(file["profile"]!.AsObject());
@@ -176,7 +179,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
         var file = new JsonObject
         {
-            ["version"] = Version, ["profile"] = profile.Data.DeepClone(), ["server"] = profile.Server, ["transport"] = profile.Transport,
+            ["version"] = profile.AsksPassword || profile.AsksCode ? VersionThatAsks : Version, ["profile"] = profile.Data.DeepClone(), ["server"] = profile.Server, ["transport"] = profile.Transport,
             ["left_out"] = new JsonArray([.. profile.LeftOut.Select(line => new JsonObject { ["line"] = line.Number, ["text"] = line.Text })]),
             ["config"] = profile.Config is { } config ? Convert.ToBase64String(config) : null,
             ["password"] = profile.Password is { } p ? Convert.ToBase64String(p) : null,

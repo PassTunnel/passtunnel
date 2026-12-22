@@ -18,6 +18,7 @@ internal static class AccountChecks
         ("a password that is taken from an account is gone", RemovesPassword),
         ("a deleted account is gone", Deleted),
         ("secrets of an account of another user are said and can be entered again", Unreadable),
+        ("a code secret that cannot be read can be removed", RemovesUnreadable),
         ("a damaged account is named", Damaged)
     ];
 
@@ -216,6 +217,40 @@ internal static class AccountChecks
         form.Secret.Text = Secret;
         form.Save.Execute(null);
         That(account.HasNoFailure && account.Code?.Current == Code(Start), "it is not well again");
+    }
+
+    private static void RemovesUnreadable()
+    {
+        var world = new World();
+        Add(world);
+        world.Add();
+        world.Protector = new FakeProtector("bob");
+        world.Restart();
+        var account = world.Find("Mail");
+        var form = Edit(world, account);
+        That(form.Secret is { IsAdded: false, IsLost: true }, "the form does not say that there is one");
+        form.Password = Password;
+        form.Save.Execute(null);
+        That(account.HasFailure && File(world)["code_secret"] != null, "a secret is gone that nobody removed");
+
+        form = Edit(world, account);
+        form.Secret.Remove.Execute(null);
+        That(!form.Secret.IsLost, "it is still offered");
+        form.Save.Execute(null);
+        That(account.HasNoFailure && File(world)["code_secret"] == null && (string?)File(world)["profile"]!["otp_mode"] == "none", "it is still there");
+
+        var work = world.Find("Work");
+        work.Edit.Execute(null);
+        var edit = (EditState)world.App.Dialog!;
+        That(edit.Secret.IsLost, "the form of a VPN does not say that there is one");
+        world.Actions.ReplaceFile(edit, Write("again.ovpn", Profile));
+        world.Loop.Until(() => edit.File == "again.ovpn", "the file");
+        edit.Password = Password;
+        edit.Secret.Remove.Execute(null);
+        edit.Save.Execute(null);
+        That(work.HasNoFailure && !work.HasCode && File(world, "work")["code_secret"] == null, "it is still there, in the VPN");
+        world.Restart();
+        That(!world.App.HasDamaged && world.App.Profiles.All(profile => profile.HasNoFailure), "not after a restart");
     }
 
     private static void Damaged()

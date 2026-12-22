@@ -92,6 +92,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
         (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (stored.AsksPassword, stored.AsksCode, stored.Password != null);
+        profile.HasSecret = stored.CodeSecret != null;
         (profile.LeftOut, profile.Codes) = (stored.LeftOut, stored.Codes);
         profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
         codes.Remove(profile);

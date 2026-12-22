@@ -46,10 +46,12 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
   program of the same user can: Windows has no boundary there.
 - A file is written beside the old one and then takes its place, so it is always the old one or the new one.
 - **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
-- Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account as a damaged profile and leaves it alone.
+- Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account, and a profile that asks for something, as damaged and leaves it alone. Such a
+  profile has `"version": 2` for that: 0.9.2 would send its password without the code. All other files keep version 1.
 - **A damaged profile** is left as it is, and named in the sidebar. The others work. It counts as damage too if a profile with codes has no
   code secret, because the app would send the password alone.
-- If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again.
+- If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again. A code
+  secret can also be removed in the editor.
 - Secrets are never in a log or an error. In memory they are overwritten after use where .NET allows it. What is typed into a
   field is a .NET string, which cannot be. The app asks Windows to leave its memory out of crash reports.
 
@@ -75,6 +77,7 @@ Mac). The code format can still be chosen, except when the server has a field of
 - What was typed goes to the service like a saved value. It is for this one connect: not stored, not in the activity, a notification or "Copy details". Of a
   generated code the activity shows the first half, of a typed one nothing.
 - Cancel, Esc and closing the window end the question, and nothing has happened. If another connection would have to end first, it stays until all is typed.
+  If by then it is a third one, the app asks about that, and for the password or code once more.
 - After a refused sign-in nothing is tried again. "Try again" asks anew.
 - If a form is open in the window, a connect from the notification area only shows the window, so that the form is not lost.
 - The user name is always saved. The Mac can ask for that too.
@@ -109,6 +112,8 @@ send the same code once. The second is refused by the server, and its user has t
 - When a connection drops there is a notification, if the setting is on, and the reason on the profile's page. It has no buttons. A
   connection that the user ended is no drop.
 - Address, routes and DNS come from the service's reply. So does the line of a profile that the service refuses.
+- What a server says when it refuses is shown as it is, except when the password, the code or both together are in it, also in Base64, hex or the usual
+  escapes. Then its words are left out everywhere. They are left out as well when it refuses after the connection was up, because the app no longer knows what it sent.
 - "Copy details" is for the user's IT team. It has the server and the reason, but no user name, not even inside the server's own words.
 
 ## Clipboard

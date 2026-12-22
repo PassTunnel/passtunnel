@@ -123,22 +123,22 @@ public sealed class AppState : Observable
     public void ShowSetup(ServiceState problem) => ShowSetup(new SetupState(problem, actions));
     public void ShowSetup(SetupState setup) => Page = setup;
 
-    public void Connect(ProfileState profile)
+    public void Connect(ProfileState profile) => Connect(profile, null);
+
+    /// Asks one thing after the other until there is nothing left to ask. Each answer comes here again, because meanwhile another profile can have
+    /// been connected from the tray.
+    /// <param name="agreed">The connection that the user has agreed to end for this one. It stays until there is all that this one needs.</param>
+    /// <param name="typed">What the profile does not save.</param>
+    public void Connect(ProfileState profile, ProfileState? agreed, (string? Password, string? Code)? typed = null)
     {
         if (profile.IsAccount) return;
-        if (Active is { CanAct: true } other && other != profile) Ask(new SwitchQuestion(other, profile, this));
-        else if (profile.Asks) Ask(new CredentialQuestion(profile, this, null, actions));
-        else actions.Connect(profile);
-    }
-
-    /// After the question whether to switch. The first connection stays until there is all that the second one needs.
-    public void Switch(ProfileState from, ProfileState to)
-    {
-        if (to.Asks) Ask(new CredentialQuestion(to, this, () => actions.Disconnect(from), actions));
+        if (profiles.Find(other => other is { IsActive: true, CanAct: true } && other != profile && other != agreed) is { } active)
+            Ask(new SwitchQuestion(active, profile, this));
+        else if (profile.Asks && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
         else
         {
-            actions.Disconnect(from);
-            actions.Connect(to);
+            if (agreed is { IsActive: true }) actions.Disconnect(agreed);
+            actions.Connect(profile, typed?.Password, typed?.Code);
         }
     }
 

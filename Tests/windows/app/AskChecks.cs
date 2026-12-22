@@ -30,6 +30,10 @@ internal static class AskChecks
         ("with a typed password a code is still used only once", UsedOnce),
         ("a wait for a code with a typed password can be cancelled", CancelWait),
         ("a connection the app has lost costs no second question", LostConnection),
+        ("a cancel while a lost connection is ended sends nothing", CancelLost),
+        ("another connection that came up meanwhile is asked about", OtherMeanwhile),
+        ("what was sent is not in what the server says of it", Echoed),
+        ("version 0.9.2 does not take a profile that asks, and all others", OlderVersion),
         ("the question opens the window when it comes from the tray", FromTray),
         ("a form that is open is not lost to the question", KeepsForm),
         ("closing the window cancels the question", WindowClosed),
@@ -315,6 +319,163 @@ internal static class AskChecks
         Answer(world, Typed, TypedCode);
         That(work.IsUp && world.App.Dialog == null, "it is not connected");
         Same($"{Typed}{TypedCode} {Typed}{TypedCode}", string.Join(' ', world.Service.Connects.Select(asked => asked.Secret)), "sign-ins");
+    }
+
+    private static void CancelLost()
+    {
+        var wrong = new List<string>();
+        foreach (var (asksPassword, asksCode, text) in new[]
+            { (true, true, Profile), (false, true, Profile), (true, false, Profile), (false, false, Profile), (false, false, Profile.Replace("auth-user-pass\n", "")) })
+        foreach (var hasSecret in new[] { true, false })
+        {
+            var world = new World();
+            var review = world.Review(text);
+            (review.Name, review.UserName, review.AsksPassword, review.AsksCode) = ("Work", "alice", asksPassword, asksCode);
+            if (!asksPassword) review.Password = Password;
+            if (!asksCode && hasSecret) review.Secret.Text = Secret;
+            review.Add.Execute(null);
+            var work = world.Find("Work");
+            var ending = new TaskCompletionSource<Reply>();
+            world.Service.AnswerConnect(new("already_connected"));
+            world.Service.Disconnect = () => ending.Task;
+            world.Connect(work);
+            if (work.Asks) Answer(world, Typed, TypedCode);
+            Same("connect disconnect", string.Join(' ', world.Service.Ops), "requests before the cancel");
+            world.Actions.Disconnect(work);
+            ending.SetResult(new("disconnected"));
+            world.Loop.Settle();
+            world.Pass(60);
+            if (world.Service.Connects.Count() != 1 || work.Connection is not Connection.None)
+                wrong.Add($"password asked: {asksPassword}, code asked: {asksCode}, secret: {hasSecret}, signs in: {work.SignsIn}");
+        }
+        That(wrong.Count == 0, "sent after the cancel: " + string.Join("; ", wrong));
+    }
+
+    private static void OtherMeanwhile()
+    {
+        var (world, work) = Ready(password: true, code: false);
+        var lab = world.Add("Lab", secret: null);
+        var office = world.Add("Office", secret: null);
+        world.Connect(work);
+        lab.IsSwitchedOn = true;
+        world.Loop.Settle();
+        That(lab.IsUp, "the other one does not connect");
+        Answer(world, Typed);
+        That(lab.IsUp && world.App.Dialog is SwitchQuestion && world.Service.Connects.Count() == 1, "the other one was ended without a question");
+        ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+        Answer(world, Typed);
+        That(work.IsUp && !lab.IsActive, "it did not switch");
+
+        // Agreed to end one, and it is another by now: with a question for a password in between, and without.
+        foreach (var target in new[] { work, lab })
+        {
+            foreach (var profile in world.App.Profiles) world.Disconnect(profile);
+            var first = target == work ? lab : work;
+            world.Connect(first);
+            if (first.Asks) Answer(world, Typed);
+            world.Pass(31);
+            That(first.IsUp, "the first one is not up");
+            world.Connect(target);
+            if (target.Asks) ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+            world.Disconnect(first);
+            world.Actions.Connect(office);
+            world.Loop.Settle();
+            if (target.Asks) Answer(world, Typed);
+            else ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+            world.Loop.Settle();
+            That(office.IsUp && !target.IsActive && world.App.Dialog is SwitchQuestion, $"the third one was ended without a question, for {target.Name}");
+            ((SwitchQuestion)world.App.Dialog!).Close.Execute(null);
+        }
+    }
+
+    private static void Echoed()
+    {
+        static string Base64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+        const string odd = "pass \"wörd\" <&> 100%+/\\";
+        foreach (var isTyped in new[] { true, false })
+        foreach (var separately in new[] { true, false })
+        foreach (var password in new[] { Typed, odd })
+        {
+            var code = isTyped ? TypedCode : Code(Start);
+            var both = separately ? $"SCRV1:{Base64(password)}:{Base64(code)}" : password + code;
+            foreach (var (name, echo) in new[]
+            {
+                ("the password", password), ("in capitals", password.ToUpperInvariant()), ("the code", code), ("the code in halves", $"{code[..3]} {code[3..]}"), ("all", both),
+                ("Base64", Base64(password)), ("Base64 of all", Base64(both)), ("Base64 of the code", Base64(code)), ("Base64 with the name", Base64("alice:" + password)),
+                ("Base64 with another name", Base64("al:" + password)), ("Base64 for addresses", Base64(password).Replace('+', '-').Replace('/', '_').TrimEnd('=')),
+                ("percent signs", Uri.EscapeDataString(password)), ("a form", System.Net.WebUtility.UrlEncode(password)), ("HTML", System.Net.WebUtility.HtmlEncode(password)),
+                ("JSON", JsonSerializer.Serialize(password).Trim('"')), ("hex", Convert.ToHexString(Encoding.UTF8.GetBytes(password))), ("the start", password[..^2]),
+            })
+            foreach (var reply in new[]
+            {
+                // The start alone is what is left of a longer text that was cut.
+                new Reply("sign_in_refused", name == "the start" ? "bad: " + echo : $"bad: {echo} (alice)", true), new Reply("sign_in_unavailable", $"try again, {echo}", true),
+                new Reply("dns_not_allowed", $"dhcp-option DOMAIN {echo}", true)
+            })
+            {
+                var world = new World();
+                var review = world.Review(separately ? Profile + "static-challenge \"Code\" 1\n" : Profile);
+                (review.Name, review.UserName, review.AsksPassword, review.AsksCode) = ("Work", "alice", isTyped, isTyped);
+                if (!isTyped) (review.Password, review.Secret.Text) = (password, Secret);
+                review.Add.Execute(null);
+                var work = world.Find("Work");
+                world.Service.AnswerConnect(reply);
+                world.Desktop.IsWindowVisible = false;
+                world.Connect(work);
+                if (isTyped) Answer(world, password, code);
+                world.Actions.CopyDetails(work);
+                That(work.HasFailure && world.Clipboard.Text != null, "no failure");
+                var shown = string.Join('\n', [Failed(work).Reason, work.Failure!.Message, .. work.Failure.Facts.Select(fact => fact.Title + fact.Detail), world.Clipboard.Text,
+                    .. work.Activity.Select(entry => entry.Text), .. world.Desktop.Notices.Select(notice => $"{notice.Title} {notice.Text}")]);
+                That(!shown.Contains(echo, StringComparison.OrdinalIgnoreCase), $"{name} is shown after {reply.Code}: {shown}");
+            }
+        }
+
+        // The words of a server that repeats nothing stay.
+        var (other, plain) = Ready(password: true, code: true);
+        other.Service.AnswerConnect(new("sign_in_refused", "account locked until 18:00", true));
+        other.Connect(plain);
+        Answer(other, Typed, TypedCode);
+        Same("account locked until 18:00", Failed(plain).Reason, "reason");
+
+        // What a server pushes, and what it says later, when nothing is known any more of what was sent.
+        (other, plain) = Ready(password: true, code: true);
+        other.Service.AnswerConnect(other.Service.Status = FakeService.Connected with { LeftOut = [$"route {Typed} (not a network)", "route 10.30.0.0/16"] });
+        other.Connect(plain);
+        Answer(other, Typed, TypedCode);
+        Same("•••|route 10.30.0.0/16", string.Join('|', plain.NotSet), "what was left out");
+        other.Service.Status = new("sign_in_refused", $"wrong: {Typed}{TypedCode}", true);
+        other.Pass(5);
+        That(Failed(plain) is { Kind: FailureKind.SignInRejected, Reason: null }, "what was sent is shown after the connection was up");
+    }
+
+    private static void OlderVersion()
+    {
+        var world = new World();
+        var work = world.Add();
+        void Has(int version, string what)
+        {
+            Same(version, (int)Stored(world)["version"]!, what);
+            world.Restart();
+            That(!world.App.HasDamaged && !world.Find("Work").HasFailure, $"{what}: this version does not take it");
+            work = world.Find("Work");
+        }
+        void Change(bool asksPassword, bool asksCode)
+        {
+            work.Edit.Execute(null);
+            var edit = (EditState)world.App.Dialog!;
+            (edit.AsksPassword, edit.AsksCode) = (asksPassword, asksCode);
+            if (!asksPassword) edit.Password = Password;
+            edit.Save.Execute(null);
+            That(world.App.Dialog == null, "not saved");
+        }
+        Has(1, "everything saved");
+        Change(false, true);
+        Has(2, "the code asked, the password saved");
+        Change(true, false);
+        Has(2, "the password asked");
+        Change(false, false);
+        Has(1, "nothing asked any more");
     }
 
     private static void FromTray()

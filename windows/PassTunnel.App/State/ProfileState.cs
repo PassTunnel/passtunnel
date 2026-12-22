@@ -49,6 +49,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
     public bool Asks => asksPassword || asksCode;
 
+    /// A code secret is saved, whether it can be decrypted or not.
+    public bool HasSecret { get; set; }
+
     /// One is saved.
     public bool HasPassword { get => hasPassword; set => Set(ref hasPassword, value); }
 

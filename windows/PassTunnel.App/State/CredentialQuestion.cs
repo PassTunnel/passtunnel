@@ -1,8 +1,8 @@
 namespace PassTunnel.App.State;
 
 /// Before a connect: what the profile does not save. It is used for this connect alone.
-/// <param name="before">What the user has agreed to, once there is all that the connect needs: the end of another connection.</param>
-public sealed class CredentialQuestion(ProfileState profile, AppState app, Action? before, IAppActions actions) : DialogState
+/// <param name="agreed">The connection that the user has agreed to end for this one.</param>
+public sealed class CredentialQuestion(ProfileState profile, ProfileState? agreed, AppState app) : DialogState
 {
     private string password = "", code = "";
 
@@ -25,8 +25,7 @@ public sealed class CredentialQuestion(ProfileState profile, AppState app, Actio
         if (!CanConnect) return;
         var (givenPassword, givenCode) = (AsksPassword ? password : null, AsksCode ? Digits : null);
         app.Dialog = null;
-        before?.Invoke();
-        actions.Connect(profile, givenPassword, givenCode);
+        app.Connect(profile, agreed, (givenPassword, givenCode));
     });
     public override Command Close => new(() => app.Dialog = null);
 }

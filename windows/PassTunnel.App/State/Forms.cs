@@ -64,6 +64,10 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
     /// The profile says that the server asks for a code.
     public bool IsRequired { get => isRequired; set => Set(ref isRequired, value); }
 
+
+    /// One is saved, but Windows cannot decrypt it any more. It stays until it is removed or there is another one.
+    public bool IsLost => IsSaved && IsNotAdded && !IsRemoved;
+    public bool IsSaved { get; init; }
     public bool IsAdded => code != null;
     public bool IsNotAdded => code == null;
     public bool IsMissing => IsRequired && IsNotAdded && !isWrong;
@@ -85,9 +89,9 @@ public sealed class SecretState(IAppActions actions, CodeSettings? saved = null)
         if (IsTyped && IsNotAdded) actions.ReadSecret(this);
     }
 
-    /// The user took out the saved one. One that is only not readable has no code to show either, and stays.
+    /// The user took out the saved one.
     public bool IsRemoved { get; private set; }
-    public Command Remove => new(() => { Forget(); IsRemoved = true; Code = null; });
+    public Command Remove => new(() => { Forget(); IsRemoved = true; Code = null; Changed(); });
 
     // MARK: how it makes codes
 
@@ -303,7 +307,7 @@ public sealed class EditState : FormState
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (asksPassword, asksCode) = (profile.AsksPassword, profile.AsksCode);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
-        Secret = new SecretState(actions, profile.Codes) { Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
+        Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
 
@@ -404,7 +408,7 @@ public sealed class SwitchQuestion(ProfileState from, ProfileState to, AppState 
     public override string Title => string.Format(Texts.SwitchQuestion, to.Name);
     public string Text => string.Format(Texts.SwitchText, from.Name);
     public string SwitchText => string.Format(Texts.SwitchTo, to.Name);
-    public Command Switch => new(() => { app.Dialog = null; app.Switch(from, to); });
+    public Command Switch => new(() => { app.Dialog = null; app.Connect(to, from); });
     public override Command Close => new(() => app.Dialog = null);
 }
 

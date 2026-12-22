@@ -13,7 +13,7 @@ public sealed class AccountState : FormState
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName) = (profile?.Name ?? "", profile?.UserName ?? "");
-        Secret = new SecretState(actions, profile?.Codes) { Code = profile?.Code, OptionalText = Texts.SecretOptionalAccount };
+        Secret = new SecretState(actions, profile?.Codes) { IsSaved = profile?.HasSecret == true, Code = profile?.Code, OptionalText = Texts.SecretOptionalAccount };
         Secret.PropertyChanged += (_, _) => Changed();
     }
 

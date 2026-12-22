@@ -169,7 +169,7 @@
   <data name="UnreadableMessage" xml:space="preserve"><value>Windows could not decrypt what PassTunnel saved for this profile. This happens when the files come from another PC or user, or when an administrator has reset the Windows password.</value></data>
   <data name="UnreadableAgain" xml:space="preserve"><value>Enter it again</value></data>
   <data name="UnreadableAgainWhy" xml:space="preserve"><value>Replace the configuration, and enter the password and the code secret.</value></data>
-  <data name="UnreadableAgainAccount" xml:space="preserve"><value>Enter the password and the code secret.</value></data>
+  <data name="UnreadableAgainAccount" xml:space="preserve"><value>Enter the password and the code secret again, or remove them.</value></data>
   <data name="InUseRow" xml:space="preserve"><value>Another user is connected</value></data>
   <data name="InUseLong" xml:space="preserve"><value>Another user of this PC is connected</value></data>
   <data name="InUseMessage" xml:space="preserve"><value>PassTunnel connects one VPN at a time, and another Windows user on this PC is using it.</value></data>
@@ -315,6 +315,7 @@
   <data name="SecretPlaceholder" xml:space="preserve"><value>Secret or otpauth:// link</value></data>
   <data name="SecretMissing" xml:space="preserve"><value>Missing. Paste the secret or the otpauth:// link.</value></data>
   <data name="SecretOptional" xml:space="preserve"><value>Optional. Add it when your VPN asks for a one-time code with the password.</value></data>
+  <data name="SecretLost" xml:space="preserve"><value>The saved secret can’t be read.</value></data>
   <data name="SecretOptionalAccount" xml:space="preserve"><value>Optional. Add the secret the service gave you to see its codes here.</value></data>
   <data name="SecretAdded" xml:space="preserve"><value>Secret added · {0} digits · {1} s</value></data>
   <data name="SecretMatch" xml:space="preserve"><value>It should match the code in your authenticator app.</value></data>

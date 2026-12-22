@@ -221,7 +221,10 @@ public sealed class Connector(
     {
         var profile = attempt.Profile;
         var code = stored.SignsIn && !stored.AsksCode ? await FreshCode(attempt, stored) : null;
+        // Nothing waits from here until the request goes out. The user may have cancelled while a lost connection was ended.
+        if (attempt.IsStopped) throw new OperationCanceledException();
         byte[]? config = null, password = null, secret = null, userName = null;
+        string? sent = null;
         try
         {
             config = store.Config(stored);
@@ -230,7 +233,7 @@ public sealed class Connector(
                 // `AppState.Connect` has asked for what is missing here.
                 password = stored.AsksPassword ? SecretBytes.Copy(attempt.Password ?? throw new InvalidOperationException("no password was asked for"))
                     : store.Password(stored) ?? throw new CryptographicException();
-                var sent = stored.AsksCode ? attempt.Code ?? throw new InvalidOperationException("no code was asked for") : code?.Code.Current;
+                sent = stored.AsksCode ? attempt.Code ?? throw new InvalidOperationException("no code was asked for") : code?.Code.Current;
                 secret = library.Compose(password, sent, stored.Delivery, stored.Template);
                 userName = SecretBytes.From(stored.UserName);
             }
@@ -251,6 +254,7 @@ public sealed class Connector(
             if (stored.SignsIn) profile.Log(attempt.SentAt, Sending(stored, code?.Code.Current, attempt.SecondsLeft));
 
             var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null));
+            if (answer.Reply is { } said) answer = answer with { Reply = Echo.Without(said, password, sent, secret) };
             attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
             if (code != null && !attempt.IsSent)
             {
@@ -339,7 +343,7 @@ public sealed class Connector(
                     // It outlived the wish to end it. If it ends now, that is news.
                     attempt.IsUnwanted = false;
                 }
-                else if (reply.Code != "connecting") return Failures.Explain(reply, attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
+                else if (reply.Code != "connecting") return Failures.Explain(Echo.WithoutServer(reply), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
             }
             // The service ends the connection of a user who was removed from the group, but does not answer that user any more.
             else if (answer.Failure!.State == ServiceState.NoAccess)

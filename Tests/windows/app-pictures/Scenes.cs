@@ -243,6 +243,12 @@ internal static class Scenes
             p.Edit.Execute(null);
             ((AccountState)p.App.Dialog!).RemovesPassword = true;
         }), Narrow),
+        new("18-account-edit-secret-lost", () => Account(0, p =>
+        {
+            (p.HasSecret, p.Code) = (true, null);
+            p.Connection = new Connection.Failed(new(FailureKind.Unreadable));
+            p.Edit.Execute(null);
+        })),
         new("18-account-delete", () => Account(0, p => p.Delete.Execute(null))),
         new("18-account-tray", () => Desk(new FlyoutView { DataContext = WithAccounts() }), 408, 560, 2, false),
         new("16-keyboard-main-button", () => Profile(), After: view => Tab(view, 6)),
