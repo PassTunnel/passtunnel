@@ -56,9 +56,10 @@ $null = New-Item -ItemType Directory -Path $folder
 Copy-Item -LiteralPath (Join-Path $Probe 'Start-probe.exe') -Destination $folder
 $log = Join-Path $folder 'Start-probe-log.txt'
 try {
-    $process = Start-Process -FilePath "$folder\Start-probe.exe" -WorkingDirectory $folder -Credential ([pscredential]::new($user, $password)) -PassThru
+    # Not with the environment of the runner, which names the temporary folder of somebody else.
+    $process = Start-Process -FilePath "$folder\Start-probe.exe" -WorkingDirectory $folder -Credential ([pscredential]::new($user, $password)) -UseNewEnvironment -PassThru
     $text = ''
-    for ($i = 0; $i -lt 300 -and $text -notmatch 'NOT DONE|PROBLEM|The part with administrator rights ended'; $i++) {
+    for ($i = 0; $i -lt 300 -and $text -notmatch 'NOT DONE|The part with administrator rights ended'; $i++) {
         Start-Sleep -Seconds 1
         if (Test-Path -LiteralPath $log) {
             $reader = [IO.StreamReader]::new([IO.FileStream]::new($log, 'Open', 'Read', 'ReadWrite'))
@@ -68,7 +69,7 @@ try {
     }
     $text -split "`r?`n" | Where-Object { $_ -match '^[^ ]' } | Out-Host
     # It waits for the Enter key.
-    $process | Stop-Process -ErrorAction Ignore
+    Stop-Process -Id $process.Id -ErrorAction Ignore
     if ($text -match 'NOT DONE|PROBLEM' -or !$text.Contains('The part with administrator rights ended with 0.')) { throw 'The second part did not run as administrator.' }
     if ($text.Contains($user, 'OrdinalIgnoreCase') -or $text.Contains('C:\')) { throw 'The log has a private word.' }
     $parts = $text -split '======== Second part, as administrator'
