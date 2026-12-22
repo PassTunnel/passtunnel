@@ -124,7 +124,12 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
 }
 
 function Connect-User($User) {
-    Assert-Reply (Invoke-Client $User @('connect', $profilePath)) 'connected' '10.77.0.2/24, *'
+    $began = [DateTime]::UtcNow.ToString('HH:mm:ss.fff')
+    $reply = Invoke-Client $User @('connect', $profilePath)
+    # All of it and each time: the next connect starts a new log.
+    $log = Join-Path $installDir 'state\openvpn.log'
+    "[$began] connect: $($reply.code) $($reply.reason)", $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }) | Add-Content -LiteralPath (Join-Path $results 'client.log')
+    Assert-Reply $reply 'connected' '10.77.0.2/24, *'
     # Several tries: the server's own link comes and goes (wsl-server.sh).
     for ($i = 1; $i -le 10; $i++) {
         $body = Wait-Output (Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', 'http://10.77.0.1:18080/'))
@@ -881,7 +886,10 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
             { if (Test-Path -LiteralPath $setupLog) { Copy-Item -LiteralPath $setupLog -Destination (Join-Path $results 'setup.log') } }
             {
                 if ($imported) {
-                    & wsl.exe -d $distro -u root --exec tail -n 200 "$linuxRoot/openvpn.log" | Set-Content -LiteralPath (Join-Path $results 'server.log')
+                    # Whole, to put beside client.log. The packets are times, addresses and lengths.
+                    & wsl.exe -d $distro -u root --exec cat "$linuxRoot/openvpn.log" | Set-Content -LiteralPath (Join-Path $results 'server.log')
+                    & wsl.exe -d $distro -u root --exec cat "$linuxRoot/links" | Set-Content -LiteralPath (Join-Path $results 'server-links.log')
+                    & wsl.exe -d $distro -u root --exec grep -F '.11940' "$linuxRoot/packets.log" | Set-Content -LiteralPath (Join-Path $results 'server-packets.log')
                     & wsl.exe --terminate $distro
                     & wsl.exe --unregister $distro
                 }
