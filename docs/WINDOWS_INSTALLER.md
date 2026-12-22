@@ -349,6 +349,8 @@ On Windows 11, which GitHub has only for ARM64, it opens the installer up to its
 little about a PC with x64, and nothing is installed.
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
+The version of the one to try is 0.9.2. To tell a new build from the one on a computer, start the workflow by hand with another
+X.Y.Z above 0.9.0: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
 
 ## What stays open
 
