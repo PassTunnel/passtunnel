@@ -5,6 +5,8 @@
 
 Unicode true
 ManifestDPIAware true
+; What Windows 10 and 11 use themselves. Without it, NSIS takes the font of Windows XP.
+SetFont "Segoe UI" 9
 RequestExecutionLevel admin
 CRCCheck force
 SetCompressor /SOLID lzma
@@ -49,6 +51,11 @@ Var ForgetBox
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
+; The app icon, made by make-pictures.swift. In its own size: the rest of the page is as white as the picture.
+!define PICTURES "${__FILEDIR__}\pictures"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${PICTURES}\page-100.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH NoStretchNoCropNoAlign
+!define MUI_CUSTOMFUNCTION_GUIINIT ChoosePicture
 
 !define MUI_WELCOMEPAGE_TITLE "Install PassTunnel ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "PassTunnel connects your VPN and works out the one-time code for it.$\r$\n$\r$\nThis installs the app, a Windows service that connects for it, a network adapter named PassTunnel, and OpenVPN for PassTunnel's own use. An OpenVPN that you have already is not changed.$\r$\n$\r$\nIf PassTunnel is connected now, the connection ends. Your profiles stay."
@@ -148,6 +155,24 @@ Function .onInit
   ${GetOptions} $R0 "/USER=" $R1
   ${IfNot} ${Errors}
     StrCpy $Options '$Options --user "$R1"'
+  ${EndIf}
+FunctionEnd
+
+; Puts the picture for this scale of Windows in the place of the one for 100%.
+!macro PICTURE PERCENT
+  File "/oname=$PLUGINSDIR\modern-wizard.bmp" "${PICTURES}\page-${PERCENT}.bmp"
+!macroend
+
+Function ChoosePicture
+  System::Call 'user32::GetDpiForSystem() i .r0'
+  ${If} $0 >= 192
+    !insertmacro PICTURE 200
+  ${ElseIf} $0 >= 168
+    !insertmacro PICTURE 175
+  ${ElseIf} $0 >= 144
+    !insertmacro PICTURE 150
+  ${ElseIf} $0 >= 120
+    !insertmacro PICTURE 125
   ${EndIf}
 FunctionEnd
 

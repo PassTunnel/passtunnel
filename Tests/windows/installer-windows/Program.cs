@@ -30,9 +30,17 @@ try
     }
     else
     {
-        var page = WaitFor("Also delete my profiles and passwords", 60);
-        if (args.Length == 4) page.Press("Also delete my profiles and passwords");
-        Save(page, args.Length == 4 ? "4-remove-with-profiles" : "4-remove");
+        const string box = "Also delete my profiles and passwords";
+        var page = WaitFor(box, 60);
+        if (page.IsTicked(box)) throw new InvalidOperationException("the profiles would go without a tick by the person");
+        Console.WriteLine($"\"{box}\" is off at first");
+        Save(page, "4-remove");
+        if (args.Length == 4)
+        {
+            page.Press(box);
+            if (!page.IsTicked(box)) throw new InvalidOperationException("the box does not take a tick");
+            Save(page, "4-remove-with-profiles");
+        }
         page.Press(Page.Next);
         page = WaitFor("PassTunnel is removed", 240);
         Save(page, "5-removed");
@@ -70,7 +78,8 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     /// The numbers of NSIS for its buttons and the line at the bottom.
     public const int Next = 1;
     private const int Branding = 1028;
-    private const uint GetText = 0xD, Click = 0xF5;
+    private const uint AbortIfHung = 2;
+    private const uint GetText = 0xD, GetCheck = 0xF0, Click = 0xF5;
 
     public nint Window => window;
     public IReadOnlyList<string> Texts => texts;
@@ -85,10 +94,20 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
 
     public void Press(string text)
     {
-        var found = Children(window).FirstOrDefault(child => TextOf(child) == text);
-        if (found == 0) throw new InvalidOperationException($"no \"{text}\"");
-        PostMessageW(found, Click, 0, 0);
+        PostMessageW(Find(text), Click, 0, 0);
         Thread.Sleep(500);
+    }
+
+    public bool IsTicked(string text)
+    {
+        if (SendMessageTimeoutW(Find(text), GetCheck, 0, null, AbortIfHung, 2000, out var state) == 0) throw new InvalidOperationException($"\"{text}\" does not answer");
+        return state != 0;
+    }
+
+    private nint Find(string text)
+    {
+        var found = Children(window).FirstOrDefault(child => TextOf(child) == text);
+        return found != 0 ? found : throw new InvalidOperationException($"no \"{text}\"");
     }
 
     /// The window in front, or null. The uninstaller is another process than the one that was started.
@@ -125,9 +144,8 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     /// Without the marks for the keyboard. Asks the control itself, because Windows does not tell the texts in another program.
     private static string TextOf(nint window)
     {
-        const uint abortIfHung = 2;
         var text = new char[4096];
-        return SendMessageTimeoutW(window, GetText, text.Length, text, abortIfHung, 2000, out var length) == 0 ? "" : new string(text, 0, (int)length).Replace("&", "");
+        return SendMessageTimeoutW(window, GetText, text.Length, text, AbortIfHung, 2000, out var length) == 0 ? "" : new string(text, 0, (int)length).Replace("&", "");
     }
 
     private delegate bool Each(nint window, nint parameter);
@@ -155,7 +173,7 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     private static extern int GetClassNameW(nint window, [Out] char[] name, int size);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint SendMessageTimeoutW(nint window, uint message, nint size, [Out] char[] text, uint flags, uint milliseconds, out nint result);
+    private static extern nint SendMessageTimeoutW(nint window, uint message, nint size, [Out] char[]? text, uint flags, uint milliseconds, out nint result);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

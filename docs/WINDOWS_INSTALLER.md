@@ -4,12 +4,15 @@ One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (i
 "Installed apps" in the Windows settings removes it again. What is installed: the app ([WINDOWS_APP.md](WINDOWS_APP.md)), the service
 ([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)), the .NET and Visual C++ runtimes, OpenVPN 2.7.10 and its driver.
 
-**Status:** designed and built on 2026-12-22, and **not run on Windows yet**. The logic has checks that run on a Mac. Everything else is for the
-workflow "Windows installer", which builds the installer and tries it on GitHub's `windows-2025` runner.
+**Status:** works on GitHub's `windows-2025` runner. In run 50943875163 on 2026-12-22 every step of the [proof](#checks) passed: a silent installation, the hint to
+sign out, a connection, updates, one that fails, an older version, a repair, both ways to uninstall, and a computer that has OpenVPN already. After each
+uninstallation the computer was as before. The font, the picture on the first and last page and the check that no box is ticked came after that run. **Not tried on
+Windows 10 and 11** ([What stays open](#what-stays-open)), and not part of a release yet.
 
 | | |
 |---|---|
 | `packaging/windows/PassTunnel.nsi` | the one file: its windows, unpacking, the shortcut and the entry in "Installed apps" |
+| `packaging/windows/pictures`, `make-pictures.swift` | the app icon for the first and last page, one file for each scale from 100% to 200%, and what makes them from `Resources/AppIcon.icns` on a Mac |
 | `windows/PassTunnel.Setup` | a program without a window that does everything else and can undo it |
 | `scripts/build-windows-installer.ps1` | builds both on Windows, and puts everything together |
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
@@ -148,7 +151,7 @@ It ends the app and a connection, and takes away the service, the rules for name
 installer made it, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
 rest is, and the entry in "Installed apps" stays, so that it can be tried again.
 
-- **Profiles and passwords stay**, unless the person ticks "Also delete my profiles and passwords" (`/FORGET` with `/S`). Then the folder
+- **Profiles and passwords stay**, unless the person ticks "Also delete my profiles and passwords" (`/FORGET` with `/S`), which is off at first. Then the folder
   `%LOCALAPPDATA%\PassTunnel` of that person goes. It is deleted with the person's own rights, not as administrator, so that a link in it leads nowhere else.
 - **Other users' profiles** always stay. The page says so.
 - **"Start with Windows"** is an entry in each user's registry. It is removed for everybody who is signed in. Windows does not load the registry
@@ -192,9 +195,8 @@ No file here has a version of its own: `build-windows-installer.ps1 -Version X.Y
 
 ## Publishing it with a release
 
-Not done yet, and `release.yml` is unchanged: whether the Windows version is ready is the owner's decision. Releases here cannot be changed after they are published, so the three
-files have to be in the draft: the installer, its `SHA256SUMS.txt` and the source archive. That needs a job on `windows-2025` in `release.yml` between the
-computation of the version and the publishing. As soon as a release has the installer, the app tells its users about it.
+Not done yet, and `release.yml` is unchanged: whether the Windows version is ready is the owner's decision. [RELEASING.md](RELEASING.md#windows-installer) says what
+a release would have to do. As soon as one has the installer, the app tells its users about it.
 
 Before the first one: the [privacy page](../site/privacy/index.html) speaks of the Mac alone where it says who asks GitHub for updates.
 
@@ -211,7 +213,8 @@ The workflow "Windows installer" builds three installers: an older version, this
 2. update while connected: the connection ends, the network is as before, the profiles stay
 3. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs
 4. uninstall, and compare services, drivers, adapters, groups, folders, registry, rules for names, firewall and certificates with before
-5. install with the windows, with a picture of each, and uninstall the same way, with the profiles of one user and not those of the others
+5. install with the windows, with a picture of each, and uninstall the same way: the box for the profiles is off at first, and with a tick the profiles of
+   that user go and not those of the others
 6. install OpenVPN first: it must have the same files, driver, adapters and services after PassTunnel came and went
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
@@ -221,5 +224,7 @@ The installer, its hash, the source archive and the pictures are the workflow's 
 - Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
 - The app's own question to GitHub was only tried against a server on the same computer.
+- How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen
+  with another one Windows enlarges the window and it is less sharp.
 - SmartScreen, the question for administrator rights with another person's password, and virus scanners other than Defender.
 - A connection of another program through ovpn-dco while PassTunnel is installed or removed.
