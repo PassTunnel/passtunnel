@@ -14,10 +14,9 @@ final class CommandLineUpdater: NSObject, AppUpdating {
 
     private var updater: SPUUpdater?
     private var progress: (AppUpdateStep) -> Void = { _ in }
-    private var continuation: CheckedContinuation<String?, Error>?
+    private var continuation: CheckedContinuation<Void, Error>?
     private var found: SUAppcastItem?
     private var appcast: SUAppcast?
-    private var installed = false
 
     /// nil in copies without a feed (`swift run`, tests).
     static func make() -> AppUpdating? {
@@ -32,21 +31,21 @@ final class CommandLineUpdater: NSObject, AppUpdating {
 
     func install(progress: @escaping (AppUpdateStep) -> Void) async throws -> String? {
         self.progress = progress
-        try await run { $0.checkForUpdates() }
+        var failure: Error?
+        do { try await run { $0.checkForUpdates() } } catch { failure = error }
+        // The app on the disk says how it ended. An installer that an earlier update left waiting for the app to quit
+        // does its work, but Sparkle then reports a lost connection.
+        if let found, Self.build(ofAppAt: Bundle.main.bundleURL) == found.versionString { return found.displayVersionString }
+        if let failure { throw failure }
         guard let found else { return nil }
-        // The file says it, not the messages of the installer.
-        guard installed, Self.build(ofAppAt: Bundle.main.bundleURL) == found.versionString else {
-            throw AutomationError(.updateFailed, String(localized: "PassTunnel \(found.displayVersionString) was not installed."))
-        }
-        return found.displayVersionString
+        throw AutomationError(.updateFailed, String(localized: "PassTunnel \(found.displayVersionString) was not installed."))
     }
 
-    @discardableResult
-    private func run(_ start: (SPUUpdater) -> Void) async throws -> String? {
+    private func run(_ start: (SPUUpdater) -> Void) async throws {
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         self.updater = updater
         do { try updater.start() } catch { throw Self.failure(error as NSError) ?? error }
-        return try await withCheckedThrowingContinuation {
+        try await withCheckedThrowingContinuation {
             continuation = $0
             start(updater)
         }
@@ -55,7 +54,7 @@ final class CommandLineUpdater: NSObject, AppUpdating {
     private func finish(_ error: Error?) {
         guard let continuation else { return }
         self.continuation = nil
-        if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: nil) }
+        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
     }
 
     /// The highest version above the installed one that this Mac can run.
@@ -86,7 +85,9 @@ final class CommandLineUpdater: NSObject, AppUpdating {
         case .noUpdateError:
             let reason = (error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber).flatMap { SPUNoUpdateFoundReason(rawValue: $0.int32Value) }
             switch reason {
-            case .systemIsTooOld, .systemIsTooNew, .hardwareDoesNotSupportARM64: return AutomationError(.updateUnavailable, message)
+            case .systemIsTooOld, .systemIsTooNew, .hardwareDoesNotSupportARM64:
+                // The suggestion says it all; the description is only its title.
+                return AutomationError(.updateUnavailable, error.localizedRecoverySuggestion ?? message)
             default: return nil
             }
         case .runningFromDiskImageError, .runningTranslocated, .noPublicDSAFoundError, .insufficientSigningError, .insecureFeedURLError,
@@ -98,9 +99,17 @@ final class CommandLineUpdater: NSObject, AppUpdating {
             return AutomationError(.authUnavailable, String(localized: "macOS could not ask for an administrator. PassTunnel was not updated."))
         default:
             // The cause, which Sparkle's own sentence leaves out ("The Internet connection appears to be offline.").
+            // Of a wrong signature Sparkle's sentence says enough, and the cause speaks to developers.
             var cause = error
-            while let next = cause.userInfo[NSUnderlyingErrorKey] as? NSError { cause = next }
-            return AutomationError(.updateFailed, cause === error ? message : message + " " + cause.localizedDescription)
+            var wrongSignature = false
+            // What lies under a URL error is only a number.
+            while cause.domain != NSURLErrorDomain, let next = cause.userInfo[NSUnderlyingErrorKey] as? NSError {
+                cause = next
+                let codes = [SUError.signatureError, .validationError].map { Int($0.rawValue) }
+                if next.domain == SUSparkleErrorDomain, codes.contains(next.code) { wrongSignature = true }
+            }
+            let isWhole = cause === error || wrongSignature
+            return AutomationError(.updateFailed, isWhole ? message : message + " " + cause.localizedDescription)
         }
     }
 }
@@ -163,10 +172,7 @@ extension CommandLineUpdater: SPUUserDriver {
         }
     }
 
-    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-        installed = true
-        acknowledgement()
-    }
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) { acknowledgement() }
 
     func dismissUpdateInstallation() {}
 }

@@ -91,7 +91,9 @@ struct UpdateConditions: Equatable {
         if needsAdministrator && noAuthPrompt {
             return AutomationError(
                 .authUnavailable,
-                String(localized: "macOS has to ask for an administrator to replace PassTunnel, and --no-auth-prompt forbids that. Nothing was changed."))
+                String(
+                    localized: "macOS has to ask for an administrator to replace PassTunnel, and --no-auth-prompt forbids that. Nothing was changed.")
+            )
         }
         return nil
     }
@@ -132,7 +134,9 @@ extension CLIRunner {
             case .downloading: CLITerminal.err(String(localized: "Downloading…"))
             case .checking:
                 CLITerminal.err(String(localized: "Checking the download…"))
-                if conditions.needsAdministrator { CLITerminal.err(String(localized: "macOS asks for an administrator to replace PassTunnel.")) }
+                if conditions.needsAdministrator {
+                    CLITerminal.err(String(localized: "macOS asks for an administrator to replace PassTunnel."))
+                }
             case .closingApp: CLITerminal.err(String(localized: "Waiting for PassTunnel to close…"))
             }
         }

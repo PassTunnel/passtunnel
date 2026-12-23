@@ -31,11 +31,19 @@ final class CommandLineUpdaterTests: XCTestCase {
     }
 
     func testAFailureNamesItsCause() {
-        let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet, userInfo: [NSLocalizedDescriptionKey: "Offline."])
+        let offline = NSError(
+            domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet,
+            userInfo: [NSLocalizedDescriptionKey: "Offline.", NSUnderlyingErrorKey: NSError(domain: "kCFErrorDomainCFNetwork", code: -1009)])
         let error = NSError(
             domain: SUSparkleErrorDomain, code: Int(SUError.downloadError.rawValue),
             userInfo: [NSLocalizedDescriptionKey: "Could not download.", NSUnderlyingErrorKey: offline])
         XCTAssertEqual(CommandLineUpdater.failure(error)?.message, "Could not download. Offline.")
+        let signature = NSError(
+            domain: SUSparkleErrorDomain, code: Int(SUError.validationError.rawValue), userInfo: [NSLocalizedDescriptionKey: "EdDSA."])
+        let refused = NSError(
+            domain: SUSparkleErrorDomain, code: Int(SUError.installationError.rawValue),
+            userInfo: [NSLocalizedDescriptionKey: "Improperly signed.", NSUnderlyingErrorKey: signature])
+        XCTAssertEqual(CommandLineUpdater.failure(refused)?.message, "Improperly signed.")
     }
 
     /// `swift test` has no feed; the command must not find another way there.
