@@ -1133,12 +1133,21 @@ internal static class ReconnectChecks
             Same(FailureCard.WhyStopped(reason), Notice.NotReconnected(work).Text, "notification");
         }
 
-        // Without the setting there is silence, as before.
-        (world, work) = Up();
-        world.App.Settings.NotifyOnDrop = false;
-        Drop(world, work);
-        world.Pass(12);
-        That(work.IsUp && world.Desktop.Notices.Count == 0, "it notifies all the same");
+        // Without the setting there is silence, also while the window is hidden.
+        foreach (var isVisible in new[] { true, false })
+        {
+            (world, work) = Up();
+            world.App.Settings.NotifyOnDrop = false;
+            world.Desktop.IsWindowVisible = isVisible;
+            Drop(world, work);
+            world.Pass(12);
+            That(work.IsUp && world.Desktop.Notices.Count == 0, "it notifies all the same");
+            Drop(world, work);
+            world.Service.AnswerConnect(new("sign_in_refused", null, true));
+            world.Pass(40);
+            Stopped(work, StopReason.Refused);
+            Same(0, world.Desktop.Notices.Count, "notifications after it gave up");
+        }
         // A profile without codes has none that is fresh.
         (world, work) = Up(secret: null);
         Drop(world, work);

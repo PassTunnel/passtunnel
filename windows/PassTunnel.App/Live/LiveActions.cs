@@ -607,8 +607,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.CameUp(ProfileState profile)
     {
-        // The user heard of the drop and did not click.
-        if (reconnector.CameUp(profile) && preferences.NotifyOnDrop || !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
+        // After a drop nobody clicked. Then the setting alone decides, also while the window is hidden.
+        if (reconnector.CameUp(profile) ? preferences.NotifyOnDrop : !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
     }
 
     void IConnectorEvents.Postponed(ProfileState profile) => reconnector.Postponed(profile);
@@ -622,7 +622,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
                 if (wasUp && preferences.NotifyOnDrop) desktop.Notify(Notice.Reconnecting(profile));
                 return;
             case Followed.GaveUp:
-                if (preferences.NotifyOnDrop || !desktop.IsWindowVisible) desktop.Notify(Notice.NotReconnected(profile));
+                if (preferences.NotifyOnDrop) desktop.Notify(Notice.NotReconnected(profile));
                 return;
         }
         if (wasUp)
