@@ -671,7 +671,7 @@ try {
     $tcpText = $signInText.Replace(' 11941', ' 11949') -replace '(?m)^proto udp4$', 'proto tcp'
     if (!$tcpText.Contains('proto tcp')) { throw 'The TCP profile is not one.' }
     [IO.File]::WriteAllText($tcpProfile, $tcpText)
-    # As some servers' profiles for Windows have it. OpenVPN then looks for its address and routes itself.
+    # As some profiles for Windows have it. OpenVPN would wait for an address that the service does not know yet.
     $delayProfile = Join-Path $profileDir 'delay.ovpn'
     $tcpDelayProfile = Join-Path $profileDir 'tcp-delay.ovpn'
     [IO.File]::WriteAllText($delayProfile, $signInText + "route-delay 0`n")
@@ -1241,7 +1241,7 @@ try {
         "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s later: $(Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'server_lost*')"
         Assert-AllUndone
     }
-    # OpenVPN's own look at the address and routes, which it does not set here, is none of the service's business (issue #437).
+    # The service leaves the line out (issue #437).
     Step 'a profile with route-delay connects at once' {
         foreach ($case in @{ Path = $delayProfile; Network = '10.79.0'; Address = '10.79.0.1' }, @{ Path = $tcpDelayProfile; Network = '10.87.0'; Address = '10.99.0.1' }) {
             $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $case.Path

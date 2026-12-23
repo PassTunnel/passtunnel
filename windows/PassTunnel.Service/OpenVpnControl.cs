@@ -223,7 +223,7 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
         };
         if (fields[1] == "CONNECTED")
         {
-            // "ROUTE_ERROR" and "ERROR" instead of "SUCCESS" mean that something is missing, and OpenVPN does not say it a second time.
+            // "ROUTE_ERROR" and "ERROR" instead of "SUCCESS" mean that something is missing, and OpenVPN does not say "SUCCESS" later.
             if (fields[2] != "SUCCESS") throw new RefusedException("internal_error", $"OpenVPN is connected, but with {Clean(fields[2])}");
             IsCompleted = true;
         }
