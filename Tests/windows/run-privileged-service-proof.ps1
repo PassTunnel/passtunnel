@@ -1247,11 +1247,14 @@ try {
     # The service leaves the line out (issue #437).
     Step 'a profile with route-delay connects at once' {
         foreach ($case in @{ Path = $delayProfile; Network = '10.79.0'; Address = '10.79.0.1' }, @{ Path = $tcpDelayProfile; Network = '10.87.0'; Address = '10.99.0.1' }) {
-            $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $case.Path
+            $code = New-Code
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $reply = Connect-WithSignIn "$password$code" 'one-time' $case.Path
+            $clock.Stop()
             $null = Assert-Reply $reply 'connected' "$($case.Network).2/24, *"
             if (Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'TEST ROUTES' -Quiet) { throw 'OpenVPN still looks for its routes.' }
-            if ($reply.connectMilliseconds -gt 15000) { throw "It took $($reply.connectMilliseconds) ms." }
-            "$($reply.connectMilliseconds) ms"
+            if ($clock.Elapsed.TotalSeconds -gt 15) { throw "It took $($clock.Elapsed.TotalSeconds) s." }
+            "connected after $($clock.Elapsed.TotalSeconds.ToString('0.0')) s"
             $null = Assert-Traffic $alice $case.Network $case.Address
         }
         $null = Invoke-Client $alice @('disconnect')
