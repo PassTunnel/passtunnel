@@ -1423,10 +1423,14 @@ try {
         $programs = @(Get-CimInstance Win32_Process -Filter "Name='calc.exe' OR Name='CalculatorApp.exe'").Count
         $said = Connect-Alice (Join-Path $profileDir 'hostile.ovpn') '10.83.0.2/24, *; 1 routes; DNS 10.83.0.1 for every name'
         $said
-        foreach ($reason in '*this computer is in that network*', '*the VPN server itself*', '*127.0.0.0/8 (not allowed*', '*224.0.0.0/4 (not allowed*',
+        foreach ($reason in '*this computer is in that network*', '*127.0.0.0/8 (not allowed*', '*224.0.0.0/4 (not allowed*',
             '*10.98.0.0/16 (unknown gateway*', '*2001:db8:5::/48 (IPv6*', '*fd00::2/64 (IPv6*', '*fd00::1*') {
             if (!@($said | Where-Object { $_ -clike "left out: $reason" }).Count) { throw "The reply does not say '$reason'." }
         }
+        # Nobody misses that one, so only the log has it.
+        if (@($said | Where-Object { $_ -clike '*the VPN server itself*' }).Count) { throw 'The reply warns of the route to the VPN server.' }
+        $lastLines = @(Get-Content -LiteralPath (Join-Path $stateDir 'service.log') -Tail 60)
+        if (!@($lastLines | Where-Object { $_ -clike '*not needed: route */32 (the VPN server itself)' }).Count) { throw 'The log does not have the route to the VPN server.' }
         $routes = @(Get-NetRoute -InterfaceIndex $adapterIndex -AddressFamily IPv4 | Where-Object DestinationPrefix -notlike '10.83.0.*' |
             Where-Object DestinationPrefix -notin '224.0.0.0/4', '255.255.255.255/32', '169.254.0.0/16' | Where-Object DestinationPrefix -notlike '169.254.*').DestinationPrefix -join ', '
         if ($routes -cne '10.99.0.0/24') { throw "The adapter has the routes $routes." }

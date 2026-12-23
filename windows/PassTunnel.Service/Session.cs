@@ -220,6 +220,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 isConnected = true;
                 var detail = $"{address}, usable {(usable!.Value - added).TotalMilliseconds:0} ms after it was added; {setup.Summary}";
                 Log.Write($"connected: {detail}; completed at {completed}, added at {added}");
+                foreach (var line in setup.Log) Log.Write(line);
                 connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel,
                     Since: DateTimeOffset.UtcNow, ConnectMilliseconds: connecting.ElapsedMilliseconds));
             }
