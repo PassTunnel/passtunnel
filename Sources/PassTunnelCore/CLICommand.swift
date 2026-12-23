@@ -59,6 +59,10 @@ public enum CLICommand: Equatable {
     // checkClock: also ask the time server how far the clock is off (it contacts that server)
     case diagnose(checkClock: Bool = false, json: Bool = false)
     case helper(HelperAction, json: Bool = false)  // json: `status` only
+    #if os(macOS)
+    // check: only look. yes: answers the question about connections that end, never one of macOS
+    case update(check: Bool = false, yes: Bool = false, json: Bool = false)
+    #endif
     case mcp(allowConnect: Bool)  // MCP server on stdio (`MCPServer`)
     #if DEBUG
     case debug(DebugAction, id: String)  // hidden test hooks, e.g. `debug drop ID` (see `DebugDrop`)
@@ -89,6 +93,9 @@ public enum CLICommand: Equatable {
         ]
         #if os(Linux)
         names.insert("secret-store", at: names.firstIndex(of: "secret")! + 1)  // the Mac has the Keychain only
+        #endif
+        #if os(macOS)
+        names.insert("update", at: names.firstIndex(of: "version")!)  // Linux updates with its package manager
         #endif
         return names
     }()
@@ -422,6 +429,14 @@ public enum CLICommand: Equatable {
             let allowConnect = a.flag("--allow-connect")
             try a.finish()
             return .mcp(allowConnect: allowConnect)
+        #if os(macOS)
+        case "update":
+            let json = a.flag("--json")
+            let check = a.flag("--check")
+            let yes = a.flag("--yes", "-y")
+            try a.finish()
+            return .update(check: check, yes: yes, json: json)
+        #endif
         case "version":
             let json = a.flag("--json")
             try a.finish()

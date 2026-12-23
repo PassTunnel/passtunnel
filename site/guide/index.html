@@ -457,7 +457,8 @@
 <span class="prompt" aria-hidden="true">$ </span>passtunnel import ~/Downloads/work.ovpn --name Work
 <span class="prompt" aria-hidden="true">$ </span>passtunnel log work -f
 <span class="prompt" aria-hidden="true">$ </span>passtunnel route 203.0.113.10 --json
-<span class="prompt" aria-hidden="true">$ </span>passtunnel diagnose --check-clock</pre>
+<span class="prompt" aria-hidden="true">$ </span>passtunnel diagnose --check-clock
+<span class="prompt" aria-hidden="true">$ </span>passtunnel update                  # install the newest version</pre>
       </div>
       <p>Every command with a result takes <code>--json</code>, and any command takes <code>--no-input</code> and <code>--no-auth-prompt</code> for scripts. Exit codes are stable. <code>passtunnel help</code> lists all commands. The <a class="text-link" href="https://github.com/PassTunnel/passtunnel#command-line">README</a> has more examples, and <a class="text-link" href="https://github.com/PassTunnel/passtunnel/blob/main/docs/CLI-JSON.md">CLI-JSON.md</a> describes every JSON object and exit code.</p>
     </section>
@@ -546,7 +547,7 @@
 
     <section id="updates" aria-labelledby="updates-title">
       <h2 id="updates-title">Updates</h2>
-      <p>PassTunnel keeps itself up to date. In <strong>Settings → Updates</strong>, <strong>Check for updates automatically</strong> is on by default and checks once a day; <strong>Check Now</strong> checks at once, and the app menu has <strong>Check for Updates…</strong>. An update is installed only when you click Install, and updates are signed and checked before they are installed. You can turn the daily check off in the same place.</p>
+      <p>PassTunnel keeps itself up to date. In <strong>Settings → Updates</strong>, <strong>Check for updates automatically</strong> is on by default and checks once a day; <strong>Check Now</strong> checks at once, and the app menu has <strong>Check for Updates…</strong>. An update is installed only when you click Install or run <code>passtunnel update</code> (<code>--check</code> only looks), and updates are signed and checked before they are installed. You can turn the daily check off in the same place.</p>
       <p>With Homebrew, updates still arrive through the app, so <code>brew upgrade</code> leaves PassTunnel alone unless you run <code>brew upgrade --greedy</code>.</p>
     </section>
 

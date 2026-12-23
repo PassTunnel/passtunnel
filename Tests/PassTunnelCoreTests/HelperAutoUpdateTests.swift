@@ -6,7 +6,7 @@ import XCTest
 final class HelperAutoUpdateTests: XCTestCase {
     private func situation(
         status: HelperStatus = .enabled, outdated: Bool? = true, older: Bool = true,
-        sessions: Int = 0, updating: Bool = false,
+        sessions: Int? = 0, updating: Bool = false,
         inApplications: Bool = true
     ) -> HelperAutoUpdate.Situation {
         .init(
@@ -43,6 +43,25 @@ final class HelperAutoUpdateTests: XCTestCase {
         XCTAssertEqual(policy.next(situation(sessions: 0)), .update)
         XCTAssertFalse(policy.waiting)
     }
+
+    /// Somebody's connection may be running: the update waits, says nothing, and goes on once it is known.
+    func testUncountedSessionsWait() {
+        var policy = HelperAutoUpdate()
+        XCTAssertEqual(policy.next(situation(sessions: nil)), .wait(notify: false))
+        XCTAssertTrue(policy.waiting)
+        XCTAssertFalse(policy.attempted)
+        XCTAssertEqual(policy.next(situation(sessions: 1)), .wait(notify: true))
+        XCTAssertEqual(policy.next(situation(sessions: 0)), .update)
+    }
+
+    #if os(macOS)
+    func testAFailedProcessListingIsNotNoSessions() {
+        XCTAssertNil(HelperSessions.processes([-1, -1, -1, 0]), "macOS refuses this question")
+        XCTAssertNil(HelperSessions.activeSessions(tracked: 0, processes: nil))
+        XCTAssertEqual(HelperSessions.activeSessions(tracked: 2, processes: nil), 2)
+        XCTAssertEqual(HelperSessions.activeSessions(tracked: 0, processes: []), 0)
+    }
+    #endif
 
     func testNothingWhileAnUpdateRuns() {
         var policy = HelperAutoUpdate()
@@ -196,9 +215,9 @@ final class HelperAutoUpdateTests: XCTestCase {
     }
 
     #if os(macOS)
-    func testCurrentProcessesSeesItself() {
+    func testCurrentProcessesSeesItself() throws {
         let me = getpid()
-        let processes = HelperSessions.currentProcesses()
+        let processes = try XCTUnwrap(HelperSessions.currentProcesses())
         XCTAssertTrue(processes.contains { $0.pid == me && $0.path != nil })
         XCTAssertTrue(processes.contains { $0.pid == 1 })
     }
