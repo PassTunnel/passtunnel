@@ -45,6 +45,7 @@ public enum TOTP {
         guard t.isFinite else { return period }
         var elapsed = t.truncatingRemainder(dividingBy: Double(period))
         if elapsed < 0 { elapsed += Double(period) }  // before 1970
+        guard elapsed < Double(period) else { return 1 }  // rounded up to an absurdly long period
         return period - Int(elapsed)
     }
 
@@ -103,7 +104,7 @@ public enum TOTP {
         return out.isEmpty ? nil : out
     }
 
-    static func hex(_ s: String) -> Data? {
+    package static func hex(_ s: String) -> Data? {
         let chars = Array(s.utf8)
         guard !chars.isEmpty, chars.count % 2 == 0 else { return nil }
         var out = Data(capacity: chars.count / 2)

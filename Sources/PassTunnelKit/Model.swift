@@ -63,7 +63,7 @@ public enum CredentialField: String, Codable {
 }
 
 /// A secret a profile can have stored (on the Mac, the Keychain item "<profileID>/<kind>").
-public enum SecretKind: String, CaseIterable { case password, totp }
+public enum SecretKind: String, CaseIterable { case password, totp, identity }
 
 public struct TOTPParams: Codable, Equatable {
     public var digits = 6
@@ -91,7 +91,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var name: String
     /// Changing it drops `unknownKeys`: they belonged to the type the profile was read with.
     public var type: VPNType {
-        didSet { if type != oldValue { unknownKeys = UnknownProfileKeys() } }
+        didSet { if type != oldValue { unknownKeys = UnknownProfileKeys(); clientIdentity = nil } }
     }
     public var order = 0
     // appearance
@@ -130,6 +130,8 @@ public struct Profile: Codable, Identifiable, Equatable {
     // FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect (`trustedCert` FortiGate only)
     public var host = ""
     public var port = 443
+    /// Local revision only. The corresponding identity lives in the secret store.
+    public var clientIdentity: UUID?
     public var trustedCert = ""
     public var setDNS = false
     // Cisco AnyConnect only (written to profile.json and share files only for that type)
@@ -211,7 +213,7 @@ public struct Profile: Codable, Identifiable, Equatable {
 
     /// Throws `PTError.invalidField` for a Cisco AnyConnect setting openconnect could not be given as stored:
     /// `usergroup`, `authgroup` or `server_cert` (which must be in its normalized form) not by their rules,
-    /// `password_mode` none (there is no certificate sign-in), or an `otp_template` that is used and is not
+    /// `password_mode` none (a password is still required), or an `otp_template` that is used and is not
     /// one line (`isValidAnyConnectTemplate`). Nothing for other types. The host and user name are
     /// `checkHosts` and `checkUsername`.
     public func checkAnyConnectFields() throws {
@@ -228,7 +230,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     /// Throws `PTError.invalidField` for a Palo Alto GlobalProtect setting openconnect could not be given as
     /// stored: `gateway` not by its rule (`OpenConnectAuthConfig.isValidGateway`, AnyConnect's `authgroup`
     /// rule), `server_cert` or `gateway_server_cert` not a pin in its normalized form, `password_mode` none
-    /// (there is no certificate sign-in), or an `otp_template` that is used and is not one line
+    /// (a password is still required), or an `otp_template` that is used and is not one line
     /// (`isValidAnyConnectTemplate`). Nothing for other types. The host and user name are `checkHosts` and
     /// `checkUsername`.
     public func checkGlobalProtectFields() throws {
@@ -278,9 +280,9 @@ public struct Profile: Codable, Identifiable, Equatable {
     /// True when the profile can connect without asking anything (required for auto-reconnect).
     public var unattended: Bool { needs.isEmpty }
 
-    /// True when connecting or showing the code uses a secret from the Keychain (a saved password or
-    /// a TOTP secret): only then does `requireAuth` matter.
-    public var usesStoredSecrets: Bool { passwordMode == .keychain || otpMode == .totp }
+    /// True when connecting or showing the code uses a secret from the Keychain (a saved password,
+    /// client identity or TOTP secret): only then does `requireAuth` matter.
+    public var usesStoredSecrets: Bool { passwordMode == .keychain || otpMode == .totp || clientIdentity != nil }
 
     // MARK: coding
 
@@ -288,7 +290,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         case id, name, type, order, badge, icon, badgeStyle, pinned, group
         case username, lastUsername, passwordMode, otpMode, totp, requireAuth
         case sessionLimitMin, autoReconnect, connectAtLogin, healthHost, otpDelivery, otpTemplate
-        case mgmtPort, host, port, trustedCert, setRoutes, vpnRoutes, bypassRoutes
+        case clientIdentity, mgmtPort, host, port, trustedCert, setRoutes, vpnRoutes, bypassRoutes
         case usergroup, authgroup, serverCert, tlsOnly
         case gateway, skipPortal, gatewayServerCert
         case configSourceName, configImportedAt
@@ -302,7 +304,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     /// Keys left out of share files.
     static let shareExcludedKeys: Set<CodingKeys> = [
         .username, .lastUsername, .order, .mgmtPort, .pinned, .group, .configImportedAt,
-        .requireAuth, .connectAtLogin
+        .requireAuth, .connectAtLogin, .clientIdentity
     ]
 
     public init(from decoder: Decoder) throws {
@@ -332,6 +334,9 @@ public struct Profile: Codable, Identifiable, Equatable {
         mgmtPort = c.lenient(Int.self, .mgmtPort) ?? 0
         host = c.lenient(String.self, .host) ?? ""
         port = c.lenient(Int.self, .port) ?? 443
+        if type == .forti || type.usesOpenConnect {
+            clientIdentity = try c.decodeIfPresent(UUID.self, forKey: .clientIdentity)
+        }
         trustedCert = c.lenient(String.self, .trustedCert) ?? ""
         setDNS = c.lenient(Bool.self, .setDNS) ?? false
         setRoutes = c.lenient(Bool.self, .setRoutes) ?? true
@@ -380,6 +385,7 @@ public struct Profile: Codable, Identifiable, Equatable {
         try put(connectAtLogin, .connectAtLogin)
         try put(healthHost, .healthHost); try put(otpDelivery, .otpDelivery); try put(otpTemplate, .otpTemplate)
         try put(mgmtPort, .mgmtPort); try put(host, .host); try put(port, .port)
+        if let clientIdentity, type == .forti || type.usesOpenConnect { try put(clientIdentity, .clientIdentity) }
         try put(trustedCert, .trustedCert); try put(setDNS, .setDNS); try put(setRoutes, .setRoutes)
         // Write type-specific keys only for the types that use them.
         if type == .openvpn { try put(vpnRoutes, .vpnRoutes); try put(bypassRoutes, .bypassRoutes) }
@@ -395,11 +401,18 @@ public struct Profile: Codable, Identifiable, Equatable {
     }
 
     /// ISO 8601 (UTC) for dates in profile.json.
-    static let dateFormatter: ISO8601DateFormatter = {
+    #if canImport(Darwin)
+    static let dateFormatter = makeDateFormatter()
+    #else
+    // Foundation elsewhere sets the formatter up on first use without a lock, so threads must not share one.
+    static var dateFormatter: ISO8601DateFormatter { makeDateFormatter() }
+    #endif
+
+    private static func makeDateFormatter() -> ISO8601DateFormatter {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         return f
-    }()
+    }
 }
 
 extension CodingUserInfoKey {

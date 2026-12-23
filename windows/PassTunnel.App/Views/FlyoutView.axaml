@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.FlyoutView" x:DataType="s:AppState">
+  <!-- Opens from the icon in the notification area. -->
+  <Border Width="360" Background="{DynamicResource Page}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <Grid ColumnDefinitions="*,Auto" Margin="16,14,16,8">
+        <TextBlock Classes="strong" Text="PassTunnel" />
+        <TextBlock Grid.Column="1" Classes="note" MaxWidth="230" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding TrayStatus}" />
+      </Grid>
+      <ScrollViewer Grid.Row="1" MaxHeight="420" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !IsEmpty}">
+        <ItemsControl ItemsSource="{Binding Profiles}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="s:ProfileState">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12" Margin="16,0" Height="54">
+                <v:StatusDot />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                  <TextBlock Classes="strong" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                  <TextBlock FontSize="12" Classes="quiet" Text="{Binding RowStatus}" TextTrimming="CharacterEllipsis" Classes.good="{Binding ShowsOn}"
+                             Classes.waiting="{Binding ShowsWaiting}" Classes.bad="{Binding ShowsError}" />
+                </StackPanel>
+                <Button Grid.Column="2" Classes="plain" Padding="6,0" VerticalAlignment="Center" IsVisible="{Binding HasCode}" Command="{Binding CopyCode}"
+                        ToolTip.Tip="{Binding CopyCodeText}" AutomationProperties.Name="{Binding CopyCodeText}">
+                  <TextBlock Classes="mono" FontSize="14" Text="{Binding Code.Grouped}" />
+                </Button>
+                <!-- As wide without a switch, so that the codes are in one column. -->
+                <Panel Grid.Column="3" MinWidth="40">
+                  <ToggleSwitch IsChecked="{Binding IsSwitchedOn}" IsEnabled="{Binding CanAct}" IsVisible="{Binding IsVpn}"
+                                VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
+                </Panel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <TextBlock Grid.Row="1" Classes="wrap quiet" Margin="16,10,16,14" Text="{x:Static t:Texts.NoProfilesYet}" IsVisible="{Binding IsEmpty}" />
+      <Border Grid.Row="2" Margin="0,6,0,0" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="8">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
+          <Button Classes="plain" Padding="8,0" Content="{x:Static t:Texts.OpenApp}" Command="{Binding OpenWindow}" />
+          <Button Grid.Column="2" Classes="plain" Padding="8,0" Command="{Binding OpenSettingsWindow}"
+                  ToolTip.Tip="{x:Static t:Texts.Settings}" AutomationProperties.Name="{x:Static t:Texts.Settings}">
+            <c:Glyph Data="{StaticResource IconSettings}" />
+          </Button>
+          <Button Grid.Column="3" Classes="plain" Padding="8,0" Content="{x:Static t:Texts.Quit}" Command="{Binding Quit}" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</UserControl>

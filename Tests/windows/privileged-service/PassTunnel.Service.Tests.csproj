@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The checks and the hostile clients for windows/PassTunnel.Service. Not shipped. -->
+  <Import Project="../../../windows/Directory.Build.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../windows/PassTunnel.Service/PassTunnel.Service.csproj" />
+  </ItemGroup>
+</Project>

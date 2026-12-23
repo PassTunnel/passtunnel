@@ -1,0 +1,132 @@
+# Exploratory Windows coverage. This is deliberately not a required check while the portable
+# targets are being brought up on the Windows Swift toolchain.
+name: Windows
+
+on:
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  kit:
+    name: PassTunnelKit and PassTunnelVPNConfig
+    runs-on: windows-2025
+    timeout-minutes: 135
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Swift 6.4.1
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build PassTunnelVPNConfig
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 build --target PassTunnelVPNConfig
+
+      - name: Build PassTunnelKit
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 build --target PassTunnelKit
+
+      - name: Test PassTunnelKitTests
+        run: ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 2400 test --filter PassTunnelKitTests
+
+  # The C interface for the C# app and service (docs/WINDOWS_C_INTERFACE.md). Started by hand, it also builds
+  # them for ARM64.
+  interface:
+    name: C interface from C#
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Swift 6.4.1
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build, check and measure the C interface
+        run: ./Tests/windows/run-core-interface-proof.ps1
+
+      # At once, so that the app job does not depend on anything after it.
+      - name: Upload the library for the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app-core
+          path: ${{ runner.temp }}/passtunnel-core-interface/static/PassTunnelAppCore/PassTunnelAppCore.dll
+          if-no-files-found: error
+          retention-days: 7
+
+      # What the app does behind its views, with the library as it is shipped (docs/WINDOWS_APP.md).
+      - name: Check the app's logic and its calls to Windows
+        timeout-minutes: 10
+        run: ./Tests/windows/run-app-checks.ps1 -Core "$env:RUNNER_TEMP/passtunnel-core-interface/static/PassTunnelAppCore/PassTunnelAppCore.dll"
+
+      # Only a build: nothing here can run it. A failure is shown and does not fail the job.
+      - name: Build the C interface for ARM64
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
+        run: ./Tests/windows/run-core-interface-proof.ps1 -Arm64
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-core-interface
+          path: ${{ runner.temp }}/passtunnel-core-interface/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The pictures of the app's views with example data and the fonts of Windows, then the app itself.
+  app:
+    name: App for Windows
+    needs: interface
+    # Without the library, the views are still drawn.
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the app
+        id: build
+        timeout-minutes: 8
+        run: dotnet build windows/PassTunnel.App --configuration Release -warnaserror
+
+      - name: Draw and check the views
+        timeout-minutes: 8
+        run: dotnet run --project Tests/windows/app-pictures --configuration Release -- "$env:RUNNER_TEMP/passtunnel-app/views"
+
+      # As the installer will put it there.
+      - name: Put the library beside the app
+        id: library
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-app-core
+          path: windows/PassTunnel.App/bin/Release/net9.0-windows
+
+      - name: Start the app
+        if: ${{ !cancelled() && steps.library.outcome == 'success' }}
+        timeout-minutes: 8
+        run: dotnet run --project Tests/windows/app-start --configuration Release -- windows/PassTunnel.App/bin/Release/net9.0-windows/PassTunnel.exe "$env:RUNNER_TEMP/passtunnel-app/window"
+
+      - name: Upload the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app-pictures
+          path: ${{ runner.temp }}/passtunnel-app/
+          if-no-files-found: warn
+          retention-days: 7

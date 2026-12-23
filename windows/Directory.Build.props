@@ -1,0 +1,32 @@
+<Project>
+  <PropertyGroup>
+    <!-- The installer is built with .NET 10, which still gets updates (scripts/build-windows-installer.ps1). -->
+    <PassTunnelFramework Condition="'$(PassTunnelFramework)' == ''">net9.0-windows</PassTunnelFramework>
+    <TargetFramework>$(PassTunnelFramework)</TargetFramework>
+    <!-- So that it also builds on a Mac or on Linux. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RollForward>Major</RollForward>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!--
+      Every package has its hash in a lock file beside the project, one for each framework, and another one stops the build. After a change
+      of a package: dotnet restore PROJECT -p:RestoreLockedMode=false -p:RestoreForceEvaluate=true
+      The one of the installer has a runtime too: the same with -p:PassTunnelFramework=net10.0-windows -p:RuntimeIdentifier=win-x64
+      -p:RuntimeFrameworkVersion=VERSION as in scripts/build-windows-installer.ps1.
+    -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(RestoreLockedMode)' == ''">true</RestoreLockedMode>
+    <PassTunnelLock>packages.$(PassTunnelFramework)</PassTunnelLock>
+    <PassTunnelLock Condition="'$(RuntimeIdentifier)' != ''">$(PassTunnelLock).$(RuntimeIdentifier)</PassTunnelLock>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/$(PassTunnelLock).lock.json</NuGetLockFilePath>
+    <!-- The public half of the key that signs updates. As long as there is none, the app only opens the release's page. The proof of the installer
+         builds with a key and a server of its own (scripts/build-windows-installer.ps1). -->
+    <PassTunnelUpdateKey Condition="'$(PassTunnelUpdateKey)' == ''">$(MSBuildThisFileDirectory)Shared/update-key.pem</PassTunnelUpdateKey>
+  </PropertyGroup>
+  <!-- NuGet would write a new one. -->
+  <Target Name="NeedLockFile" BeforeTargets="_GenerateProjectRestoreGraph" Condition="'$(RestoreLockedMode)' == 'true' and !Exists('$(NuGetLockFilePath)')">
+    <Error Text="$(NuGetLockFilePath) is missing, which has the hashes of the packages." />
+  </Target>
+</Project>

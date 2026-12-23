@@ -72,7 +72,7 @@ One binary, two modes:
      <port>` for that name (`OpenVPNRemoteAnswer`), and the config's checks stay as they are. FortiGate has no such
      fallback.
   5. any failure is kept typed in `failures[id]` (`ConnectionFailure`: kind, the server's reply, the tool's
-     reason, whether the sign-in reached the server — the TLS session came up — and whether a code went
+     reason, whether the sign-in reached the server, or may have (`VPNLog.credentialsSent`), and whether a code went
      with it and with how many seconds left, tries); a cancelled attempt too, though it sets no
      `lastError`. When the sign-in never reached the server, the `.last-otp` record this attempt wrote is
      put back as it was (unless another process wrote one since; never after a cancel, whose tool may still
@@ -252,6 +252,10 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
     "••• •••" for the current and the next code, as bullets in "What the server receives" and in the sidebar row.
     A click on the code shows them for 20 s (`AppModel.revealCodes`), after the confirmation when they are locked;
     copying never shows them. The menu bar panel keeps hidden codes hidden.
+- **Client certificate** (`Views/CertificateViews.swift`): "What the server receives" starts with who the certificate is
+  issued to ("saved", dimmed, while it is encrypted and locked). From 30 days before its end
+  (`ClientCertificateDetails.warningDays`) a notice under the status line says so and links to the editor; not while it
+  is locked, as reading it would ask.
 - **Error states** (`Views/FailureCards.swift`, `ClockBanner.swift`, `OverlapSheet.swift`; the facts are Core's:
   `ConnectionManager.failures`, `unreachableRetries`, `networkStatus`, `clockOffsets`, `overlaps(for:)`). After a
   failure the detail shows a card instead of the code cards, above the activity; `DisplayStatus` words the status
@@ -290,6 +294,13 @@ The main window (`MainSplitView`, decision D-23) is a `NavigationSplitView`, abo
   - **Host scan required** (`HostScanCard`, Cisco AnyConnect, status "Host scan required"): the server asked for a host
     scan (Cisco Secure Desktop), which PassTunnel never runs; the line "Your password and code were not sent." appears only when the sign-in form had not been sent yet (a server can ask for the scan after it); "Ask your IT team"
     and Copy details.
+  - **Client certificate** (`CertificateFailureCard`; FortiGate, Cisco AnyConnect, Palo Alto GlobalProtect): the server
+    requires or refused one, the gateway asked for it again while the tunnel was set up, or the saved one has expired, is
+    missing or cannot be used (`ClientCertificateProblem`, told from Core's fixed reasons). The status line says which,
+    the card names the certificate and its end when they show without asking, and **Add Certificate…** / **Change
+    Certificate…** (primary) opens the editor at the certificate (`EditorRequest.field`); not for a gateway that asks
+    twice, where another certificate would not help. After a certificate was added: "This profile has a valid
+    certificate now".
   - **Host not found and other failures** (`MessageCard`): the tool's reason, and that the password and code were not
     sent; a name that was not found also points to the profile's address.
   - **Overlapping tunnels** (`OverlapSheet`): connecting a profile whose routes or DNS names overlap with a connected
@@ -519,6 +530,16 @@ the sheet closes and `AppModel.delete` runs), Cancel, Save (Add Profile for a ne
    `tls_only`), DNS and Routes; `checkGlobalProtectFields` on save. Password: one secure field when it is kept in the Keychain (no
    confirm field; placeholder "Saved in Keychain" when one is saved, and empty keeps it), else the words for "Ask
    each time" or "None — certificate only".
+   Client certificate (`CertificateRows`, `CertificateInput`; FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect,
+   optional; OpenVPN's is in its configuration): "None" with **Choose…** (`editor.certificate.choose`), else who it is
+   issued to and "Valid until 3 Oct 2027" (amber from 30 days before, red once expired) with **Remove** and
+   **Replace…**. A chosen .p12, .pfx or PEM file is tried without a passphrase first; a locked one adds the Passphrase
+   row with **Unlock**, a PEM file without a key the Private key row. `ClientCertificate.load` checks it off the main
+   thread; a wrong passphrase, a key that does not belong to it, an expired certificate and an unusable file show under
+   the field they are about. Save (or Return in the field) opens it too. Remove marks the saved one, with **Undo**.
+   Nothing is stored before Save, which writes it together with the other new secrets; the passphrase is never stored.
+   With "Confirm with Touch ID" it is encrypted like them, so its name and end show only once unlocked (Show in the
+   One-time code card). GlobalProtect adds that gateways asking for it again while the tunnel is set up are not supported.
 2. **One-time code** (the hero card): with a secret, "Secret added · 6 digits · 30 s" (the issuer · account of a
    scanned link under it) and the live code with a small countdown ring, so the user can compare it with their
    phone; an encrypted saved secret shows "••• •••" with **Show** (`editor.revealCode`) instead. Without one, what
@@ -764,7 +785,7 @@ Four tabs (decision D-12): General, Shortcuts, Helper and Updates.
   an unsigned feed and check an archive before unpacking it. The app is not
   sandboxed, so Sparkle's installer launcher XPC service is off (`SUEnableInstallerLauncherService`
   false). The updater starts in `PassTunnelApp.init` only, so the CLI and the screenshot renderer
-  never start it; unbundled runs show the tab disabled. A scheduled update in the menu-bar-only state
+  never start it (`passtunnel update` has an updater of its own, see [CLI](#passtunnel-update)); unbundled runs show the tab disabled. A scheduled update in the menu-bar-only state
   switches to a regular app (Dock icon) without taking focus. Releases: docs/RELEASING.md.
 
 `Preferences` (Core) gets: `badgePalette` (string enum above), `appearance` (system/light/dark),
@@ -917,6 +938,7 @@ passtunnel diagnose [--check-clock]          installation, helper, VPN tools, ea
 passtunnel helper status|install|uninstall
 passtunnel mcp [--allow-connect]             MCP server on stdio (below)
 passtunnel completion zsh|bash|fish
+passtunnel update [--check] [--yes]          look for a new version and install it; --check only looks (below)
 passtunnel version
 passtunnel debug drop ID                     debug builds only: test hook, not in help or completion (see below)
 ```
@@ -946,7 +968,8 @@ Exit codes (`AutomationExit`, `AutomationErrorCode.exitCode`): 0 ok, 1 other err
 invalid argument, 3 not found or (`status ID`) not connected, 4 confirmation or input cancelled or
 not possible, 5 helper missing, unapproved, outdated or not answering (also `helper status`), 6
 connect failed (incl. server unreachable, host not found, other VPN, destination changed, credentials
-rejected or missing), 7 timeout, 130 interrupted. With `--json`, a failure prints
+rejected or missing), 7 timeout, 8 `update --check` found a newer version, 9 an update failed or cannot be
+installed from here, 130 interrupted. With `--json`, a failure prints
 `{"error":{"code","message"}}` on stdout (usage errors too, `CLICommand.requestsJSON`); a failed connect
 adds `failure` (`ConnectFailedError`, thrown by `AutomationService.connect` around the error with
 `ConnectionManager.failures[id]`). The human output adds the failure's facts after the message
@@ -1044,6 +1067,42 @@ installation in PassTunnel → Settings → Helper."), a refusal ("PassTunnel di
 open PassTunnel from the Applications folder, then try again.") or the deadline exits 1. Success is
 still decided by polling the helper, never by a reply: any local process can post one, so a forged
 reply only changes the message.
+
+### `passtunnel update`
+
+The command runs Sparkle itself, for its own app bundle and without windows (`CommandLineUpdater`, an `SPUUpdater` with
+its own `SPUUserDriver`, which is how Sparkle's `sparkle-cli` works). It does not ask the running app: so it works while the app is
+closed, needs no request that another program could send, and learns the result although the app is replaced. Feed, key,
+signed feed, check before unpacking and the refusal of an older version are Sparkle's, from the same Info.plist as in the app. No option or
+variable changes them, and a feed address in the stored settings, which Sparkle would prefer, is not used. `PassTunnelCLI` only knows the protocol `AppUpdating`; the app target gives it Sparkle. There is no MCP tool for it.
+
+- **App open:** Sparkle's installer asks it to quit, replaces it and opens it again. If it is still open after 60 s the command ends
+  with `timeout`, and the installer goes on waiting: the update is installed when the user quits the app. If the user quits the app
+  before the installer looks, the installer does not open it again, and the command does.
+- **The command always ends** (`UpdateWatch`): also when nothing is heard of Sparkle for 5 minutes, then with `update_failed`. Only
+  macOS's question for an administrator has no limit. The app on the disk decides what is reported.
+- **App closed:** it is replaced, then opened in the menu bar (`--background`), so that it brings the helper up to date.
+  `PASSTUNNEL_NO_APP=1` skips the opening here and above; until the app was open, commands that need the helper may then say `helper_outdated`.
+- **App open for another user of the Mac:** as with the app's own update, that copy runs on until it is opened again.
+- **VPN connections stay up**, as in the app's own update: the helper runs them and is replaced after the last one ended
+  ([RELEASING.md](RELEASING.md#after-an-update)). The command says so and has nothing to ask; `--yes` is there for Windows, where they end.
+- **No desktop** (SSH, a background session; `sessionHasGraphicAccess`): refused before anything is downloaded, because Sparkle's installer,
+  the app and the question of macOS need one. `sudo` is refused too. `--check` works in both.
+- **The user cannot replace the app** (another owner, a standard user): macOS asks for an administrator, as in the app.
+  With `--no-auth-prompt` the command refuses instead, before the download by Sparkle's own test, and again when Sparkle starts the
+  installer: `InstallerQuestions` has it launched without permission to ask. That sets a parameter of a private class of the pinned Sparkle;
+  a test fails if an update of Sparkle changes it, and the command then refuses `--no-auth-prompt`. A disk image or a translocated app is Sparkle's `update_unavailable`.
+- **Twice at once:** the second one ends with `update_in_progress` (`UpdateLock`, `.update.lock` in the support folder). An installer that
+  still waits from before is told to go on with the version it has; a newer one comes with the next `update`.
+- **Ctrl-C** while it downloads, unpacks or checks leaves the installed version. Once the app is asked to quit, the installer goes on
+  without the command: it replaces the app, or waits for it to quit.
+- **What only the user can decide** is refused: a version Sparkle would show with a link only, and a feed that was wrongly signed for
+  20 days, which Sparkle then shows all the same (for a lost key) and leaves to the user's click.
+- `--check` names the version that `update` installs (`CommandLineUpdater.newest`), also one the user skipped in the app; installing
+  clears the skip, like Check Now. The setting
+  for automatic checks is never written.
+
+To try all of it without a release: [RELEASING.md](RELEASING.md#trying-an-update).
 
 ### `passtunnel mcp`
 
@@ -1153,7 +1212,11 @@ are in `Editor/EditorComponents.swift`) use them; the credential sheet and the o
   `globalprotect-sidebar` (its row unselected), `error-gateway-required`, `error-gateway-unreadable`,
   `error-sso-required`, `error-not-globalprotect`, `error-gateway-not-trusted`, `trust-gateway-sheet` (and
   `-reading`) and `globalprotect-unavailable`; the editor renders `editor-new-globalprotect`, `editor-globalprotect`,
-  `-errors`, `-skip-portal` and `-gateway-key-only`.
+  `-errors`, `-skip-portal` and `-gateway-key-only`. Client certificates, on a profile made for them:
+  `certificate-detail`, `certificate-expiring`, `error-certificate-required`, `-added`, `-refused`, `-expired` and
+  `-asked-again`; the editor renders `editor-certificate-stored`, `-expires-soon`, `-expired`, `-missing`, `-removed`,
+  `-locked`, `-passphrase`, `-wrong-passphrase`, `-key-needed`, `-file-expired`, `-opened` and `-globalprotect`
+  (the row without one is in every FortiGate, Cisco AnyConnect and GlobalProtect render).
   Offscreen, the glass sidebar of macOS 26 draws without its rows, so there the render lays the window's sidebar
   and detail out side by side, the sidebar on its flat list background. `first-run` (with the helper card, light and
   dark), `first-run-approval`, `add-vpn` and `main-split-login` show the first run, the add view and the question

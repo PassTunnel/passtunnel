@@ -32,7 +32,9 @@ public enum OutputMask {
     /// `line` (one line, without its line break) with `secrets` (literally, regardless of ASCII case: a server can
     /// make its own text repeat a secret lowercased, as in a GlobalProtect gateway's host name; values shorter than 3
     /// characters are ignored) and the cookie-shaped fields masked.
-    public static func apply(_ line: String, secrets: [String] = []) -> String {
+    public static func apply(_ line: String, secrets: [String] = [], forti: Bool = false) -> String {
+        // Fixed status, with no variable fields. Never exempt a prefix or a substring.
+        if forti, line == "INFO:   Tunnel is up and running." { return "INFO:   Tunnel is up and running." }
         var out = line
         for secret in secrets.filter({ $0.count >= 3 }).sorted(by: { $0.count > $1.count }) {
             out = out.replacingOccurrences(of: secret, with: mask, options: [.literal, .caseInsensitive])
@@ -64,6 +66,7 @@ public final class MaskingCopier: @unchecked Sendable {
     private let readFD: Int32
     private let logFD: Int32
     private let secrets: [String]
+    private let forti: Bool
     private let condition = NSCondition()
     private var queue: [[UInt8]] = []
     private var queuedBytes = 0
@@ -73,7 +76,8 @@ public final class MaskingCopier: @unchecked Sendable {
     var writeLine: (Int32, [UInt8]) -> Void = { MaskingCopier.writeAll($0, $1) }
 
     /// Takes both descriptors over; they are closed once the output has ended and been written.
-    public init(readFD: Int32, logFD: Int32, secrets: [String]) {
+    public init(readFD: Int32, logFD: Int32, secrets: [String], forti: Bool = false) {
+        self.forti = forti
         self.readFD = readFD
         self.logFD = logFD
         self.secrets = secrets
@@ -154,7 +158,7 @@ public final class MaskingCopier: @unchecked Sendable {
     /// One queued line as it is written: the marker for an overlong one, else the line masked, with its break.
     func masked(_ line: [UInt8]) -> String {
         guard line.count <= Self.maxLineBytes else { return Self.overlongMarker + "\n" }
-        return OutputMask.apply(String(decoding: line, as: UTF8.self), secrets: secrets) + "\n"
+        return OutputMask.apply(String(decoding: line, as: UTF8.self), secrets: secrets, forti: forti) + "\n"
     }
 
     /// The log is the user's file: a write that fails (a full disk) loses that output, never the tool.

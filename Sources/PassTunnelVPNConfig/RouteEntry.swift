@@ -1,4 +1,8 @@
+#if os(Windows)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// An OpenVPN profile route, parsed without DNS. Only these normalized values reach OpenVPN's argument list.
 public struct RouteEntry: Hashable, Sendable {
@@ -35,8 +39,17 @@ public struct RouteEntry: Hashable, Sendable {
         try? parse(text, line: 1)
     }
 
+    /// `trimmingCharacters(in: .whitespacesAndNewlines)`, which FoundationEssentials does not have.
+    static func trim(_ text: String) -> String {
+        func isSpace(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isWhitespace || scalar == "\u{200B}" }
+        var scalars = text.unicodeScalars[...]
+        while let first = scalars.first, isSpace(first) { scalars.removeFirst() }
+        while let last = scalars.last, isSpace(last) { scalars.removeLast() }
+        return String(scalars)
+    }
+
     private static func parse(_ text: String, line: Int) throws -> RouteEntry {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trim(text)
         guard text.utf8.count <= 253 else { throw ListError.invalid(line: line) }
         if let network = IPNetwork.parse(text, allowHostBits: true) {
             guard network.prefixLength > 0 else { throw ListError.invalid(line: line) }
@@ -58,7 +71,7 @@ public struct RouteEntry: Hashable, Sendable {
         var seen = Set<RouteEntry>()
         var routes: [RouteEntry] = []
         for (index, text) in lines.enumerated() {
-            if ignoreBlankLines && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            if ignoreBlankLines && trim(text).isEmpty { continue }
             let line = index + 1
             count += 1
             guard count <= maxEntries else { throw ListError.tooMany(line: line) }
@@ -86,3 +99,16 @@ public struct RouteEntry: Hashable, Sendable {
         return ["--route", host] + (outside ? ["255.255.255.255", "net_gateway"] : [])
     }
 }
+
+#if os(Windows)
+// FoundationEssentials has neither. There are no translations on Windows yet.
+private func NSLocalizedString(_ key: String, comment: String) -> String { key }
+
+extension String {
+    /// `format` with each `%@` and `%lld` in turn replaced by an argument.
+    fileprivate init(format: String, _ arguments: Any...) {
+        let parts = format.components(separatedBy: "%lld").joined(separator: "%@").components(separatedBy: "%@")
+        self = zip(parts, arguments.map { "\($0)" } + [""]).map { $0 + $1 }.joined()
+    }
+}
+#endif

@@ -46,6 +46,7 @@ public enum CLICommand: Equatable {
     case importFile(path: String, name: String?, json: Bool = false)
     case export(id: String, output: String?, json: Bool = false)
     case remove(id: String, yes: Bool, json: Bool = false)
+    case certificate(id: String, file: String?, key: String?, json: Bool = false)
     case secret(id: String, kind: SecretKind, json: Bool = false)
     #if os(Linux)
     case secretStore(choice: SecretStoreChoice?, json: Bool = false)  // nil: show the store in use
@@ -58,6 +59,10 @@ public enum CLICommand: Equatable {
     // checkClock: also ask the time server how far the clock is off (it contacts that server)
     case diagnose(checkClock: Bool = false, json: Bool = false)
     case helper(HelperAction, json: Bool = false)  // json: `status` only
+    #if os(macOS)
+    // check: only look. yes: answers the question about connections that end, never one of macOS
+    case update(check: Bool = false, yes: Bool = false, json: Bool = false)
+    #endif
     case mcp(allowConnect: Bool)  // MCP server on stdio (`MCPServer`)
     #if DEBUG
     case debug(DebugAction, id: String)  // hidden test hooks, e.g. `debug drop ID` (see `DebugDrop`)
@@ -88,6 +93,9 @@ public enum CLICommand: Equatable {
         ]
         #if os(Linux)
         names.insert("secret-store", at: names.firstIndex(of: "secret")! + 1)  // the Mac has the Keychain only
+        #endif
+        #if os(macOS)
+        names.insert("update", at: names.firstIndex(of: "version")!)  // Linux updates with its package manager
         #endif
         return names
     }()
@@ -343,11 +351,20 @@ public enum CLICommand: Equatable {
             return .remove(id: id, yes: yes, json: json)
         case "secret":
             let json = a.flag("--json")
+            let remove = a.flag("--remove")
+            let key = try a.option("--key")
             let id = try a.positional(String(localized: "profile"))
-            let kindText = try a.positional("password|totp")
+            let kindText = try a.positional("password|totp|certificate")
+            if kindText == "certificate" {
+                let file = remove ? nil : try a.positional("file")
+                try a.finish()
+                guard !remove || key == nil else { throw CLIUsageError(String(localized: "Cannot combine --key and --remove."), command: name) }
+                return .certificate(id: id, file: file, key: key, json: json)
+            }
             try a.finish()
-            guard let kind = SecretKind(rawValue: kindText.lowercased()) else {
-                throw CLIUsageError(String(localized: "Unknown secret “\(kindText)” (use password or totp)."), command: name)
+            guard !remove, key == nil else { throw CLIUsageError(String(localized: "Only certificate accepts --key or --remove."), command: name) }
+            guard let kind = SecretKind(rawValue: kindText.lowercased()), kind != .identity else {
+                throw CLIUsageError(String(localized: "Unknown secret “\(kindText)” (use password, totp or certificate)."), command: name)
             }
             return .secret(id: id, kind: kind, json: json)
         #if os(Linux)
@@ -412,6 +429,14 @@ public enum CLICommand: Equatable {
             let allowConnect = a.flag("--allow-connect")
             try a.finish()
             return .mcp(allowConnect: allowConnect)
+        #if os(macOS)
+        case "update":
+            let json = a.flag("--json")
+            let check = a.flag("--check")
+            let yes = a.flag("--yes", "-y")
+            try a.finish()
+            return .update(check: check, yes: yes, json: json)
+        #endif
         case "version":
             let json = a.flag("--json")
             try a.finish()

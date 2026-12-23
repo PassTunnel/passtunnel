@@ -1,0 +1,214 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace PassTunnel.ServiceClient;
+
+/// <summary>What the app asks the service: <c>status</c>, <c>connect</c> or <c>disconnect</c>.</summary>
+/// <param name="Config">The OpenVPN profile, for <c>connect</c>. Bytes, so that they can be wiped, as below.</param>
+/// <param name="Username">With <paramref name="Secret"/>, for a profile that signs in.</param>
+/// <param name="Secret">
+/// What OpenVPN sends as the password, with the one-time code already in it (<c>codes/compose</c> of the app's library).
+/// </param>
+/// <param name="OneTime">
+/// Required with a secret. True when a one-time code is in it: the service then hands it to OpenVPN once and wipes it.
+/// Without a code the service keeps the password for when the server asks again, usually after an hour.
+/// </param>
+/// <param name="ProfileId">With <c>connect</c>: which profile it is. The service only gives it back, to the same user.</param>
+public sealed record Request(
+    string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null)
+{
+    public void Wipe()
+    {
+        CryptographicOperations.ZeroMemory(Config);
+        CryptographicOperations.ZeroMemory(Username);
+        CryptographicOperations.ZeroMemory(Secret);
+    }
+}
+
+/// <summary><c>Code</c> is fixed text a program can compare; <c>Detail</c> is for people.</summary>
+/// <param name="SignInSent">
+/// Whether the user name and secret went to the server, or may have. If not, a one-time code is still unused.
+/// </param>
+/// <param name="LeftOut">
+/// With <c>connected</c>: routes and DNS servers of the VPN that were not set, each with the reason, for people.
+/// </param>
+/// <param name="Tunnel">With <c>connected</c>: what was set.</param>
+/// <param name="Reason">With <c>connect_failed</c> and <c>disconnected</c>: which end it was, one of <see cref="Reasons"/>.</param>
+/// <param name="Line">With <c>config_not_allowed</c>: the first line that is not allowed. Null if it is not about one line.</param>
+/// <param name="ProfileId">With <c>connecting</c> and <c>connected</c>: what the app called the profile.</param>
+/// <param name="Since">With <c>connected</c>: when it came up.</param>
+/// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
+/// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
+public sealed record Reply(
+    string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
+    string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
+    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null);
+
+/// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
+/// <param name="ConnectMilliseconds">Null if it did not come up.</param>
+/// <param name="SignInSent">As in the reply.</param>
+public sealed record SessionEnd(
+    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false);
+
+/// <param name="Reason">For people.</param>
+public sealed record ConfigLine(int Number, string Directive, string Reason);
+
+/// <summary>What <c>Reply.Reason</c> can be. Fixed text, as <c>Code</c>.</summary>
+public static class Reasons
+{
+    /// <summary>Somebody asked for the end, or the service stops.</summary>
+    public const string Requested = "requested";
+
+    /// <summary>The user signed out of the Windows session in which the connection was started.</summary>
+    public const string SignedOut = "signed_out";
+
+    /// <summary>The user was removed from the group whose members may use the service.</summary>
+    public const string NotAMember = "not_a_member";
+
+    /// <summary>Not connected within <see cref="PipeClient.ConnectSeconds"/>.</summary>
+    public const string Timeout = "timeout";
+
+    /// <summary>The server no longer answers. The detail is OpenVPN's word for how it noticed.</summary>
+    public const string ServerLost = "server_lost";
+
+    /// <summary>OpenVPN has ended by itself. The detail is its reason, if it gave one.</summary>
+    public const string OpenVpnExited = "openvpn_exited";
+
+    /// <summary>OpenVPN did not get as far as talking to the service.</summary>
+    public const string OpenVpnNotStarted = "openvpn_not_started";
+
+    /// <summary>The server gave another address to a connection that was up.</summary>
+    public const string AddressChanged = "address_changed";
+
+    /// <summary>Something else took away what the service had set.</summary>
+    public const string RouteLost = "route_lost", DnsLost = "dns_lost", FilterLost = "filter_lost";
+}
+
+/// <summary>What a connection has, for the app to show.</summary>
+/// <param name="Address">Of this computer in the tunnel, without the prefix: <c>10.8.0.6</c>.</param>
+/// <param name="Routes">What goes through the tunnel, its own network first, with the prefix. <c>0.0.0.0/0</c> alone stands for all traffic.</param>
+/// <param name="DnsServers">Those the service has set. Empty: DNS is as it was.</param>
+/// <param name="DnsDomains">The only names the DNS servers are asked for. Empty: every name.</param>
+public sealed record TunnelInfo(string Address, string[] Routes, string[] DnsServers, string[] DnsDomains);
+
+/// <summary>Ends an operation with a reply for the client.</summary>
+public sealed class RefusedException(string code, string? detail = null, ConfigLine? line = null) : Exception($"{code}: {detail}")
+{
+    public Reply Reply { get; } = new(code, detail, Line: line);
+}
+
+/// Arrays that the garbage collector does not move, so that wiping one leaves no copy behind.
+internal static class Pinned
+{
+    public static byte[] Copy(ReadOnlySpan<byte> value)
+    {
+        var copy = GC.AllocateUninitializedArray<byte>(value.Length, pinned: true);
+        value.CopyTo(copy);
+        return copy;
+    }
+
+    /// A JSON string as UTF-8.
+    public static byte[] ReadString(ref Utf8JsonReader reader)
+    {
+        var buffer = GC.AllocateArray<byte>(reader.ValueSpan.Length, pinned: true);
+        try { return Copy(buffer.AsSpan(0, reader.CopyString(buffer))); }
+        finally { CryptographicOperations.ZeroMemory(buffer); }
+    }
+
+    /// Base64, as the serializer reads and writes byte arrays.
+    public sealed class Converter : JsonConverter<byte[]>
+    {
+        public override byte[] Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            if (reader.TokenType != JsonTokenType.String) throw new JsonException();
+            var text = ReadString(ref reader);
+            try
+            {
+                return Base64.DecodeFromUtf8InPlace(text, out var length) == OperationStatus.Done
+                    ? Copy(text.AsSpan(0, length)) : throw new JsonException();
+            }
+            finally { CryptographicOperations.ZeroMemory(text); }
+        }
+
+        public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options) => writer.WriteBase64StringValue(value);
+    }
+}
+
+/// One message on the pipe: a 4-byte little-endian length, then that many bytes of UTF-8 JSON.
+internal static class Frame
+{
+    /// The largest profile the service checks is 128 KiB, which is 171 KiB as Base64. Checked before anything is allocated.
+    public const int MaxBytes = 256 * 1024;
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        // An app and a service of different versions do not trip over a field that says nothing.
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        MaxDepth = 4,
+        Converters = { new Pinned.Converter() }
+    };
+
+    /// A newer service may say more than this app knows. A request with something unknown in it is refused.
+    private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+
+    public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, Json);
+
+    public static async Task Write<T>(Stream stream, T value, CancellationToken cancel)
+    {
+        var body = JsonSerializer.SerializeToUtf8Bytes(value, Json);
+        var message = GC.AllocateArray<byte>(4 + body.Length, pinned: true);
+        try
+        {
+            if (body.Length > MaxBytes) throw new RefusedException("message_too_large");
+            BinaryPrimitives.WriteInt32LittleEndian(message, body.Length);
+            body.CopyTo(message, 4);
+            await stream.WriteAsync(message, cancel);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(body);
+            CryptographicOperations.ZeroMemory(message);
+        }
+    }
+
+    public static async Task<T> Read<T>(Stream stream, CancellationToken cancel)
+    {
+        var message = await ReadMessage(stream, cancel);
+        try { return Parse<T>(message); }
+        finally { CryptographicOperations.ZeroMemory(message); }
+    }
+
+    /// The caller wipes it.
+    public static async Task<byte[]> ReadMessage(Stream stream, CancellationToken cancel)
+    {
+        var header = new byte[4];
+        await stream.ReadExactlyAsync(header, cancel);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (length is <= 0 or > MaxBytes) throw new RefusedException("message_too_large");
+        // Pinned, so that the garbage collector leaves no copy behind when it moves things.
+        var body = GC.AllocateArray<byte>(length, pinned: true);
+        try
+        {
+            await stream.ReadExactlyAsync(body, cancel);
+            return body;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(body);
+            throw;
+        }
+    }
+
+    public static T Parse<T>(byte[] message)
+    {
+        try { return JsonSerializer.Deserialize<T>(message, typeof(T) == typeof(Reply) ? ReplyJson : Json) ?? throw new RefusedException("bad_request"); }
+        catch (JsonException) { throw new RefusedException("bad_request"); }
+    }
+}

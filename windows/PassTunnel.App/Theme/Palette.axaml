@@ -1,0 +1,214 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- The colors of the Mac app (Tokens.swift), on the surfaces of Windows 11. Mostly black, white and gray: green, amber and red
+       only mean something, and never without words. app-pictures checks the contrast. -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+      <!-- The window, where Windows draws no Mica -->
+      <SolidColorBrush x:Key="Mica" Color="#F3F3F3" />
+      <SolidColorBrush x:Key="Page" Color="#FBFBFB" />
+      <SolidColorBrush x:Key="Card" Color="#FFFFFF" />
+      <!-- Areas inside a card -->
+      <SolidColorBrush x:Key="Inset" Color="#F4F4F5" />
+      <SolidColorBrush x:Key="Text" Color="#0B0B0C" />
+      <SolidColorBrush x:Key="Text2" Color="#5C5C62" />
+      <SolidColorBrush x:Key="Text3" Color="#6B6B70" />
+      <!-- Edges of cards and lines between areas -->
+      <SolidColorBrush x:Key="Hairline" Color="#14000000" />
+      <SolidColorBrush x:Key="Selection" Color="#0F000000" />
+      <SolidColorBrush x:Key="SelectionHover" Color="#08000000" />
+      <SolidColorBrush x:Key="ButtonFill" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="ButtonHover" Color="#F7F7F8" />
+      <SolidColorBrush x:Key="ButtonPressed" Color="#F0F0F2" />
+      <SolidColorBrush x:Key="ButtonEdge" Color="#1F000000" />
+      <SolidColorBrush x:Key="FieldEdge" Color="#85858A" />
+      <!-- The main button of a page, switches that are on -->
+      <SolidColorBrush x:Key="Main" Color="#0B0B0C" />
+      <SolidColorBrush x:Key="MainHover" Color="#2A2A2D" />
+      <SolidColorBrush x:Key="MainPressed" Color="#45454A" />
+      <SolidColorBrush x:Key="OnMain" Color="#FFFFFF" />
+      <!-- Buttons that cannot be used -->
+      <SolidColorBrush x:Key="Disabled" Color="#0F000000" />
+      <SolidColorBrush x:Key="DisabledText" Color="#8A8A8F" />
+      <!-- Connected -->
+      <SolidColorBrush x:Key="Good" Color="#176C32" />
+      <!-- Waiting for a code, a code's last seconds, warnings -->
+      <SolidColorBrush x:Key="Waiting" Color="#8A5200" />
+      <SolidColorBrush x:Key="WaitingRing" Color="#E59A00" />
+      <!-- Errors -->
+      <SolidColorBrush x:Key="Bad" Color="#BF261A" />
+      <SolidColorBrush x:Key="BadDot" Color="#E5483A" />
+      <!-- Behind the countdown -->
+      <SolidColorBrush x:Key="Track" Color="#E7E7EA" />
+      <SolidColorBrush x:Key="Scrim" Color="#4D000000" />
+      <!-- Around dialogs and the flyout -->
+      <SolidColorBrush x:Key="Frame" Color="#2E000000" />
+      <!-- What the theme's own controls use -->
+      <StaticResource x:Key="ButtonBackground" ResourceKey="ButtonFill" />
+      <StaticResource x:Key="ComboBoxBackground" ResourceKey="ButtonFill" />
+      <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="ButtonFill" />
+      <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="ButtonHover" />
+      <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ButtonHover" />
+      <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="ButtonPressed" />
+      <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ButtonPressed" />
+      <StaticResource x:Key="ButtonBorderBrush" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="Disabled" />
+      <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="DisabledText" />
+      <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="Hairline" />
+      <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="Hairline" />
+      <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="Hairline" />
+      <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="Hairline" />
+      <StaticResource x:Key="ButtonForeground" ResourceKey="Text" />
+      <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="Text" />
+      <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlForeground" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="Text" />
+      <StaticResource x:Key="ComboBoxForeground" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="Text" />
+      <StaticResource x:Key="ListBoxItemForeground" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="Text3" />
+      <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="Text3" />
+      <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="Text3" />
+      <StaticResource x:Key="TextControlBackground" ResourceKey="Card" />
+      <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="Card" />
+      <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="Card" />
+      <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="Card" />
+      <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="Card" />
+      <StaticResource x:Key="ToolTipBackground" ResourceKey="Card" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="OnMain" />
+      <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="FieldEdge" />
+      <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="FieldEdge" />
+      <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="FieldEdge" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOff" ResourceKey="Text2" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOffPointerOver" ResourceKey="Text2" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOffPressed" ResourceKey="Text2" />
+      <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="Main" />
+      <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="MainHover" />
+      <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="MainPressed" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOn" ResourceKey="OnMain" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="OnMain" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="OnMain" />
+      <StaticResource x:Key="ListBoxItemBackgroundSelected" ResourceKey="Selection" />
+      <StaticResource x:Key="ListBoxItemBackgroundSelectedPointerOver" ResourceKey="Selection" />
+      <StaticResource x:Key="ListBoxItemBackgroundSelectedPressed" ResourceKey="Selection" />
+      <StaticResource x:Key="ListBoxItemBackgroundPointerOver" ResourceKey="SelectionHover" />
+      <StaticResource x:Key="ListBoxItemBackgroundPressed" ResourceKey="SelectionHover" />
+      <!-- A field has a light edge and a strong line below. -->
+      <LinearGradientBrush x:Key="TextControlBorderBrush" StartPoint="0%,100%" EndPoint="0%,0%">
+        <GradientStop Offset="0" Color="#85858A" />
+        <GradientStop Offset="0.05" Color="#85858A" />
+        <GradientStop Offset="0.05" Color="#1F000000" />
+        <GradientStop Offset="1" Color="#1F000000" />
+      </LinearGradientBrush>
+      <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="TextControlBorderBrush" />
+      <!-- The theme draws it at half strength, which is too pale to read. -->
+      <x:Double x:Key="TextControlPlaceholderOpacity">1</x:Double>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="Mica" Color="#1B1B1C" />
+      <SolidColorBrush x:Key="Page" Color="#0B0B0C" />
+      <SolidColorBrush x:Key="Card" Color="#141416" />
+      <SolidColorBrush x:Key="Inset" Color="#1D1D20" />
+      <SolidColorBrush x:Key="Text" Color="#F5F5F7" />
+      <SolidColorBrush x:Key="Text2" Color="#A1A1A8" />
+      <SolidColorBrush x:Key="Text3" Color="#8E8E95" />
+      <SolidColorBrush x:Key="Hairline" Color="#1AFFFFFF" />
+      <SolidColorBrush x:Key="Selection" Color="#17FFFFFF" />
+      <SolidColorBrush x:Key="SelectionHover" Color="#0DFFFFFF" />
+      <SolidColorBrush x:Key="ButtonFill" Color="#232326" />
+      <SolidColorBrush x:Key="ButtonHover" Color="#2B2B2F" />
+      <SolidColorBrush x:Key="ButtonPressed" Color="#1C1C1F" />
+      <SolidColorBrush x:Key="ButtonEdge" Color="#1FFFFFFF" />
+      <SolidColorBrush x:Key="FieldEdge" Color="#8E8E95" />
+      <SolidColorBrush x:Key="Main" Color="#F5F5F7" />
+      <SolidColorBrush x:Key="MainHover" Color="#DADADD" />
+      <SolidColorBrush x:Key="MainPressed" Color="#BEBEC2" />
+      <SolidColorBrush x:Key="OnMain" Color="#000000" />
+      <SolidColorBrush x:Key="Disabled" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="DisabledText" Color="#77777D" />
+      <SolidColorBrush x:Key="Good" Color="#42C66A" />
+      <SolidColorBrush x:Key="Waiting" Color="#FFB43A" />
+      <SolidColorBrush x:Key="WaitingRing" Color="#FFB43A" />
+      <SolidColorBrush x:Key="Bad" Color="#FF6A5C" />
+      <SolidColorBrush x:Key="BadDot" Color="#FF5A4C" />
+      <SolidColorBrush x:Key="Track" Color="#2C2C30" />
+      <SolidColorBrush x:Key="Scrim" Color="#80000000" />
+      <SolidColorBrush x:Key="Frame" Color="#24FFFFFF" />
+      <!-- What the theme's own controls use -->
+      <StaticResource x:Key="ButtonBackground" ResourceKey="ButtonFill" />
+      <StaticResource x:Key="ComboBoxBackground" ResourceKey="ButtonFill" />
+      <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="ButtonFill" />
+      <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="ButtonHover" />
+      <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ButtonHover" />
+      <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="ButtonPressed" />
+      <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ButtonPressed" />
+      <StaticResource x:Key="ButtonBorderBrush" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="ButtonEdge" />
+      <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="Disabled" />
+      <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="DisabledText" />
+      <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="Hairline" />
+      <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="Hairline" />
+      <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="Hairline" />
+      <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="Hairline" />
+      <StaticResource x:Key="ButtonForeground" ResourceKey="Text" />
+      <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="Text" />
+      <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlForeground" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="Text" />
+      <StaticResource x:Key="ComboBoxForeground" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="Text" />
+      <StaticResource x:Key="ListBoxItemForeground" ResourceKey="Text" />
+      <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="Text3" />
+      <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="Text3" />
+      <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="Text3" />
+      <StaticResource x:Key="TextControlBackground" ResourceKey="Card" />
+      <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="Card" />
+      <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="Card" />
+      <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="Card" />
+      <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="Card" />
+      <StaticResource x:Key="ToolTipBackground" ResourceKey="Card" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="OnMain" />
+      <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="OnMain" />
+      <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="FieldEdge" />
+      <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="FieldEdge" />
+      <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="FieldEdge" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOff" ResourceKey="Text2" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOffPointerOver" ResourceKey="Text2" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOffPressed" ResourceKey="Text2" />
+      <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="Main" />
+      <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="MainHover" />
+      <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="MainPressed" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOn" ResourceKey="OnMain" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="OnMain" />
+      <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="OnMain" />
+      <StaticResource x:Key="ListBoxItemBackgroundSelected" ResourceKey="Selection" />
+      <StaticResource x:Key="ListBoxItemBackgroundSelectedPointerOver" ResourceKey="Selection" />
+      <StaticResource x:Key="ListBoxItemBackgroundSelectedPressed" ResourceKey="Selection" />
+      <StaticResource x:Key="ListBoxItemBackgroundPointerOver" ResourceKey="SelectionHover" />
+      <StaticResource x:Key="ListBoxItemBackgroundPressed" ResourceKey="SelectionHover" />
+      <!-- A field has a light edge and a strong line below. -->
+      <LinearGradientBrush x:Key="TextControlBorderBrush" StartPoint="0%,100%" EndPoint="0%,0%">
+        <GradientStop Offset="0" Color="#8E8E95" />
+        <GradientStop Offset="0.05" Color="#8E8E95" />
+        <GradientStop Offset="0.05" Color="#1FFFFFFF" />
+        <GradientStop Offset="1" Color="#1FFFFFFF" />
+      </LinearGradientBrush>
+      <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="TextControlBorderBrush" />
+      <!-- The theme draws it at half strength, which is too pale to read. -->
+      <x:Double x:Key="TextControlPlaceholderOpacity">1</x:Double>
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

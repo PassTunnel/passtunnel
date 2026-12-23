@@ -25,7 +25,7 @@ struct MainSplitView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { ImportActions.handleDrop($0) }
         .background {
             Color.clear.sheet(item: $model.editor) { request in
-                ProfileEditorView(profileID: request.profileID, newType: request.newType) {
+                ProfileEditorView(profileID: request.profileID, newType: request.newType, opensAt: request.field) {
                     model.editor = nil
                     if let id = request.profileID { model.forgetSecrets(id) }
                     model.reload()
@@ -495,7 +495,7 @@ struct SplitWindowCommands: View {
         Button(String(localized: "Copy Password + Code")) { selected.map(model.copyPasswordAndCode) }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(selected.map(model.canCopyPasswordAndCode) != true || blocked)
-        Button(String(localized: "Edit…")) { selected.map(model.edit) }
+        Button(String(localized: "Edit…")) { selected.map { model.edit($0) } }
             .keyboardShortcut("e")
             .disabled(selected.map { model.editRefusal($0) != nil } ?? true || blocked)
     }

@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.EditDialog" x:DataType="s:EditState">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <TextBlock Classes="dialogTitle" Margin="24,20,24,12" Text="{Binding Title}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="24,2,24,20" Spacing="14">
+        <StackPanel Spacing="5">
+          <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
+          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" MaxLength="{x:Static s:ProfileState.MaxName}" />
+        </StackPanel>
+        <StackPanel Spacing="5">
+          <TextBlock Text="{x:Static t:Texts.Configuration}" />
+          <Border Classes="inset" Padding="10,6,6,6">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+              <c:Glyph Classes="quiet" Size="18" Line="1.5" Data="{StaticResource IconFile}" />
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding File}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="note" Text="{Binding FileText}" />
+              </StackPanel>
+              <Button Grid.Column="2" Content="{x:Static t:Texts.Replace}" Click="OnReplaceFile" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <TextBlock Classes="note" Text="{Binding FileNote}" IsVisible="{Binding FileNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Panel Margin="0,8" IsVisible="{Binding Outside, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <v:OutsideFilesView DataContext="{Binding Outside}" />
+          </Panel>
+          <TextBlock Classes="note bad" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                     AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <c:Columns MinColumnWidth="180" IsVisible="{Binding SignsIn}">
+          <StackPanel Spacing="5">
+            <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
+            <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <DockPanel>
+              <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksPassword}"
+                        AutomationProperties.Name="{x:Static t:Texts.AskPasswordEachTime}" />
+              <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" PlaceholderText="{Binding PasswordHint}"
+                     IsVisible="{Binding !AsksPassword}" />
+            <TextBlock Classes="note" Text="{Binding AskPasswordWhy}" IsVisible="{Binding AsksPassword}" />
+          </StackPanel>
+        </c:Columns>
+        <StackPanel Spacing="5" IsVisible="{Binding SignsIn}">
+          <DockPanel>
+            <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksCode}"
+                      AutomationProperties.Name="{x:Static t:Texts.AskCodeEachTime}" />
+            <TextBlock Text="{x:Static t:Texts.OneTimeCode}" VerticalAlignment="Center" />
+          </DockPanel>
+          <Panel IsVisible="{Binding !AsksCode}"><v:SecretField DataContext="{Binding Secret}" /></Panel>
+          <TextBlock Classes="note" Text="{Binding AskCodeWhy}" IsVisible="{Binding AsksCode}" />
+        </StackPanel>
+        <StackPanel Spacing="5" IsVisible="{Binding HasFormat}">
+          <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />
+          <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeFormat}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
+        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.ReconnectByItself}" />
+            <TextBlock Classes="note" Text="{Binding ReconnectWhy}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Reconnects}" IsEnabled="{Binding CanReconnect}"
+                        AutomationProperties.Name="{x:Static t:Texts.ReconnectByItself}" AutomationProperties.HelpText="{Binding ReconnectWhy}" />
+        </Grid>
+        <TextBlock Classes="note" Text="{x:Static t:Texts.EditConnected}" IsVisible="{Binding IsActive}" />
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button Classes="danger" Content="{x:Static t:Texts.DeleteMore}" Command="{Binding Delete}" />
+        <Button Grid.Column="2" Classes="main" MinWidth="104" Content="{x:Static t:Texts.Save}" Command="{Binding Save}" IsEnabled="{Binding CanSave}" IsDefault="True" />
+        <Button Grid.Column="3" MinWidth="104" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

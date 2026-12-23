@@ -1,0 +1,108 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.ReviewView" x:DataType="s:ReviewState">
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="32,24" Spacing="16" MaxWidth="1000">
+        <StackPanel Spacing="2">
+          <TextBlock Classes="title" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="quiet wrap" FontSize="13" Text="{Binding Subtitle}" />
+        </StackPanel>
+        <c:Columns MinColumnWidth="300">
+          <StackPanel Spacing="12">
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Classes="section" Text="{x:Static t:Texts.FoundInFile}" />
+                <Grid ColumnDefinitions="28,*">
+                  <c:Glyph Classes="good" Line="2.1" Data="{StaticResource IconCheck}" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" />
+                  <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Text="{x:Static t:Texts.Server}" />
+                    <TextBlock Classes="note"><Run Text="{Binding Server, Mode=OneWay}" FontFamily="{DynamicResource MonoFont}" /><Run Text=" · " /><Run Text="{Binding Transport, Mode=OneWay}" /></TextBlock>
+                  </StackPanel>
+                </Grid>
+                <Grid ColumnDefinitions="28,*">
+                  <c:Glyph Classes="good" Line="2.1" Data="{StaticResource IconCheck}" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" />
+                  <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Text="{x:Static t:Texts.Certificates}" />
+                    <TextBlock Classes="note" Text="{Binding Certificates}" />
+                  </StackPanel>
+                </Grid>
+                <Grid ColumnDefinitions="28,*">
+                  <c:Glyph Classes="good" Line="2.1" Data="{StaticResource IconCheck}" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" />
+                  <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Text="{x:Static t:Texts.SignIn}" />
+                    <TextBlock Classes="note" Text="{Binding SignIn}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" IsVisible="{Binding Outside, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <v:OutsideFilesView DataContext="{Binding Outside}" />
+            </Border>
+            <Border Classes="card" IsVisible="{Binding HasSkipped}">
+              <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8" Classes="waiting">
+                  <c:Glyph Line="2.1" Data="{StaticResource IconWarning}" />
+                  <TextBlock Classes="strong" Text="{Binding SkippedTitle}" />
+                </StackPanel>
+                <v:ProfileLines Lines="{Binding Skipped}" />
+                <TextBlock Classes="note" Text="{x:Static t:Texts.SkippedScripts}" IsVisible="{Binding SkipsScripts}" />
+                <TextBlock Classes="note" Text="{x:Static t:Texts.SkippedWindows}" IsVisible="{Binding SkipsWindowsOptions}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <Border Classes="card" VerticalAlignment="Top">
+            <StackPanel Spacing="14">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Classes="note" Text="{Binding MissingText}" />
+                <TextBlock Classes="section" Text="{x:Static t:Texts.NeedsYou}" />
+              </DockPanel>
+              <StackPanel Spacing="5">
+                <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
+                <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" MaxLength="{x:Static s:ProfileState.MaxName}" />
+              </StackPanel>
+              <StackPanel Spacing="14" IsVisible="{Binding SignsIn}">
+                <StackPanel Spacing="5">
+                  <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
+                  <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
+                </StackPanel>
+                <StackPanel Spacing="5">
+                  <DockPanel>
+                    <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksPassword}"
+                              AutomationProperties.Name="{x:Static t:Texts.AskPasswordEachTime}" />
+                    <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" IsVisible="{Binding !AsksPassword}" />
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.SavedEncrypted}" IsVisible="{Binding !AsksPassword}" />
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.AskPasswordWhy}" IsVisible="{Binding AsksPassword}" />
+                </StackPanel>
+                <StackPanel Spacing="5">
+                  <DockPanel>
+                    <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksCode}"
+                              AutomationProperties.Name="{x:Static t:Texts.AskCodeEachTime}" />
+                    <TextBlock Text="{Binding CodeLabel}" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Panel IsVisible="{Binding !AsksCode}"><v:SecretField DataContext="{Binding Secret}" /></Panel>
+                  <TextBlock Classes="note" Text="{x:Static t:Texts.AskCodeWhy}" IsVisible="{Binding AsksCode}" />
+                </StackPanel>
+                <StackPanel Spacing="5" IsVisible="{Binding HasFormat}">
+                  <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />
+                  <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeFormat}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </c:Columns>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="1" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="32,14">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" MaxWidth="1000">
+        <TextBlock Classes="quiet wrap" FontSize="13" VerticalAlignment="Center" Text="{Binding NextStep}" AutomationProperties.LiveSetting="Polite" />
+        <Button Grid.Column="1" Classes="main" MinWidth="110" Content="{x:Static t:Texts.AddProfile}" Command="{Binding Add}" IsEnabled="{Binding IsComplete}" IsDefault="True" />
+        <Button Grid.Column="2" MinWidth="110" Content="{x:Static t:Texts.Cancel}" Command="{Binding Cancel}" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

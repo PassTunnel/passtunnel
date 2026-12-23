@@ -12,6 +12,7 @@ error codes and the MCP tools. Background and the decisions behind this spec: is
 |---|---|
 | First release | `passtunnel` (the CLI and the stdio MCP server) and `passtunneld` (the root daemon). No GUI |
 | Later | A desktop app with tray, notifications and live codes, built from the macOS app's design for macOS, Windows and Linux; a password prompt for protected profiles |
+| Client certificates | Install the distribution’s `openssl` package for `/usr/bin/openssl`. The CLI runs it as the user during import and before connecting with an identity. On OpenSSL 3 and later, old RC2 bundles need the legacy provider for import. |
 | VPN types | OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect, with the distribution's `openvpn` (2.6 or later), `openfortivpn` (1.21 or later) and `openconnect` (9.01 or later, not Ubuntu 22.04's 8.20; GlobalProtect 9.11 or later, not Debian 12's or EPEL 9's 9.01) |
 | Targets | systemd distributions on x86_64 and aarch64. Tested: Ubuntu 24.04 and 26.04, Debian 13, the current two Fedora releases. Best effort: Ubuntu 22.04, Debian 12, RHEL 9 and 10 |
 | Language | Swift (6.4 toolchain, language mode 5), the same packages as the Mac; English only at first |
@@ -142,7 +143,7 @@ The macOS rules apply where they make sense; these replace the ones built on cod
 - **OpenVPN** runs with the Mac's fixed flags (`--pull-filter ignore` for a pushed `verb` and
   `--server-poll-timeout 10` before the config, `--management <run>/mgmt.sock unix`,
   `--management-client-user`, `--auth-nocache`, `--remap-usr1 SIGTERM`, `--connect-retry-max 3`,
-  `--tls-version-min 1.2`, capped `--verb`; the same `HelperCore.openVPNArguments`), the sanitized config (`OVPNSanitizer`,
+  `--tls-version-min 1.2`, `--verb` 3 or 4, `--mute 0`; the same `HelperCore.openVPNArguments`), the sanitized config (`OVPNSanitizer`,
   unchanged: it also refuses a config that would wait for incoming connections, `proto tcp-server` or
   no `remote` at all, with the Mac's words) and `--script-security 2` with
   the DNS hook below, the only script it can run (the sanitizer removes every other). The management
@@ -583,7 +584,7 @@ and fakes for the system tools; the Mac's tests a Keychain service of their own)
     there when the repository moves to another Swift version. Glama builds the head of the default
     branch (`dev`) unless a commit is pinned; a release there is cut by hand with PassTunnel's
     version as its label ("Auto-Release" is off), after the GitHub release of that version.
-- **Phase 3:** `.deb` and `.rpm` built with nfpm, holding the binaries, `passtunnel.service` and
+- **Phase 3:** `.deb` and `.rpm` built with nfpm, depending on `openssl`, holding the binaries, `passtunnel.service` and
   `passtunnel.socket`, the polkit policy and the `passtunnel` group; a signed apt and dnf repository
   on GitHub Pages; updates through the package manager (the daemon is restarted only when no session
   is active). Release assets get the same checksums and provenance attestations as the Mac's, plus an
@@ -810,7 +811,9 @@ when asked.
   and code with the pin and in CA mode (the test CA handed to the sign-in by the test alone), the next
   window waited for instead of a spent code, which ocserv refuses; a wrong code; a wrong password, whose
   retry form gets the code (refused, the code counted as sent); `combined` delivery against separate
-  forms; the system's CAs; another pin; a cookie ocserv does not know. The workflow
+  forms; the system's CAs; another pin; a cookie ocserv does not know; and, against a second
+  container that asks for a client certificate too, the right one, none, another CA's, a wrong passphrase
+  and a cancelled sign-in. The workflow
   `ocserv-tunnel.yml` (not a required check; pull requests that touch the code it runs, weekly, by hand)
   connects real tunnels through passtunneld in containers with `NET_ADMIN` and `/dev/net/tun`, one per
   DNS backend (systemd-resolved, openresolv, the plain file): address, routes into and around the

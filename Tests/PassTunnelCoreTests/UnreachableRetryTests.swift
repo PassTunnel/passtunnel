@@ -192,6 +192,12 @@ extension ConnectionManagerTests {
         helper.failStarts = 1
         do { try await m.connect(p.id); XCTFail("connected") } catch PTError.helperFailed {}
         XCTAssertNil(m.unreachableRetries[p.id])
+        // It answered, so it may have the sign-in (#393).
+        helper.startLog = ConnectionFailureTests.quietAfterSignIn
+        helper.onStatus = { [helper] _ in helper!.simulateExit(p.id) }
+        do { try await m.connect(p.id); XCTFail("connected") } catch PTError.connectFailed {}
+        XCTAssertNil(m.unreachableRetries[p.id])
+        helper.onStatus = nil
 
         makeServerUnreachable()
         var timing = ConnectionManager.Timing()
@@ -199,7 +205,7 @@ extension ConnectionManagerTests {
         let cli = makeManager(timing: timing)
         do { try await cli.connect(p.id); XCTFail("connected") } catch { XCTAssertEqual(AutomationErrorCode.of(error), .serverUnreachable) }
         XCTAssertNil(cli.unreachableRetries[p.id])
-        XCTAssertEqual(helper.starts.count, 4)
+        XCTAssertEqual(helper.starts.count, 5)
     }
 
     /// Offline, the retries wait for the network; back online (or on another network) they start over.

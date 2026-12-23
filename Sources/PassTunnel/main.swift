@@ -19,7 +19,7 @@ if Bundle.main.bundleURL.pathExtension != "app", let current = Bundle.main.execu
 }
 
 if PassTunnelCLI.isInvocation(CommandLine.arguments) {
-    exit(PassTunnelCLI.run(CommandLine.arguments))
+    exit(PassTunnelCLI.run(CommandLine.arguments, updater: { CommandLineUpdater.make() }))
 }
 
 // Debug/screenshot path: renders key views to PNGs offscreen and exits. Never shows a window.

@@ -1,0 +1,204 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.ProfileView" x:DataType="s:ProfileState">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="32,24" Spacing="12" MaxWidth="1000">
+      <c:TitleLine Margin="0,0,0,4">
+        <StackPanel Spacing="2">
+          <TextBlock Classes="title" Text="{Binding Name}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding Name}" ToolTip.ShowDelay="900" />
+          <TextBlock Classes="wrap quiet" FontSize="13" Text="{Binding Subtitle}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="{x:Static t:Texts.Edit}" Command="{Binding Edit}" />
+          <Button Classes.main="{Binding IsMainAction}" MinWidth="120" Content="{Binding ActionText}" Command="{Binding Act}" IsEnabled="{Binding CanAct}"
+                  IsVisible="{Binding IsVpn}" />
+        </StackPanel>
+      </c:TitleLine>
+
+      <Border Classes="card" Padding="16,12" IsVisible="{Binding ShowsStatus}">
+        <Grid ColumnDefinitions="Auto,*" Classes.quiet="{Binding ShowsOff}" Classes.good="{Binding ShowsOn}" Classes.waiting="{Binding ShowsWaiting}"
+              Classes.bad="{Binding ShowsError}">
+          <v:StatusIcon Margin="0,0,10,0" />
+          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="strong wrap" Text="{Binding LongStatus}"
+                       AutomationProperties.Name="{Binding Announced}" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock Classes="note" Text="{Binding LastLine}" IsVisible="{Binding HasLastLine}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <v:FailureView DataContext="{Binding}" IsVisible="{Binding HasFailure}" />
+
+      <c:Columns IsVisible="{Binding HasNoFailure}">
+        <!-- Of an account -->
+        <Border Classes="card" IsVisible="{Binding ShowsSignIn}" VerticalAlignment="Top">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="section" Text="{x:Static t:Texts.SignIn}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinHeight="36">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock Classes="note" Text="{x:Static t:Texts.UserName}" />
+                <SelectableTextBlock Classes="wrap" Text="{Binding UserName}" IsVisible="{Binding HasUserName}" />
+                <TextBlock Classes="quiet" Text="{x:Static t:Texts.NotSaved}" IsVisible="{Binding HasNoUserName}" />
+              </StackPanel>
+              <Button Grid.Column="1" MinWidth="88" VerticalAlignment="Center" Content="{Binding CopyUserNameText}" Command="{Binding CopyUserName}"
+                      IsVisible="{Binding HasUserName}" AutomationProperties.Name="{Binding CopyUserNameSpoken}" />
+            </Grid>
+            <Border Height="1" Background="{DynamicResource Hairline}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinHeight="36">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock Classes="note" Text="{x:Static t:Texts.Password}" />
+                <TextBlock Classes="mono" Text="••••••••" IsVisible="{Binding HasPassword}" AutomationProperties.Name="{x:Static t:Texts.SavedOnPc}" />
+                <TextBlock Classes="quiet" Text="{x:Static t:Texts.NotSaved}" IsVisible="{Binding HasNoPassword}" />
+              </StackPanel>
+              <Button Grid.Column="1" MinWidth="88" VerticalAlignment="Center" Content="{Binding CopyPasswordAloneText}" Command="{Binding CopyPasswordAlone}"
+                      IsVisible="{Binding HasPassword}" AutomationProperties.Name="{Binding CopyPasswordSpoken}" />
+            </Grid>
+            <TextBlock Classes="note" Text="{x:Static t:Texts.AccountPassword}" IsVisible="{Binding HasPassword}" />
+          </StackPanel>
+        </Border>
+
+        <!-- The code of the moment -->
+        <Border Classes="card" IsVisible="{Binding ShowsCode}">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section" Text="{x:Static t:Texts.CurrentCode}" />
+            <StackPanel Orientation="Horizontal" Spacing="12" AutomationProperties.AccessibilityView="Content"
+                        AutomationProperties.Name="{Binding Code.Spoken}" AutomationProperties.ControlTypeOverride="Text">
+              <TextBlock Classes="mono" FontSize="40" LineHeight="48" Text="{Binding Code.Grouped}"
+                         AutomationProperties.AccessibilityView="Raw" />
+              <c:CountdownRing Width="26" Height="26" Fraction="{Binding Code.Fraction}" Classes.ending="{Binding Code.IsEnding}"
+                               AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Classes="mono strong quiet" Classes.waiting="{Binding Code.IsEnding}" MinWidth="18" VerticalAlignment="Center"
+                         Text="{Binding Code.Seconds}" AutomationProperties.AccessibilityView="Raw" />
+            </StackPanel>
+            <TextBlock Classes="note dim" AutomationProperties.AccessibilityView="Raw">
+              <Run Text="{x:Static t:Texts.Next}" />
+              <Run Text="{Binding Code.NextGrouped, Mode=OneWay}" FontFamily="{DynamicResource MonoFont}" />
+            </TextBlock>
+            <WrapPanel ItemSpacing="8" LineSpacing="8" Margin="0,6,0,0">
+              <Button MinWidth="104" Content="{Binding CopyCodeText}" Command="{Binding CopyCode}" />
+              <Button MinWidth="180" Content="{Binding CopyPasswordText}" Command="{Binding CopyPassword}" IsVisible="{Binding CanCopyPasswordAndCode}" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+
+        <Border Classes="card" IsVisible="{Binding ShowsNoCode}" VerticalAlignment="Top">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="section" Text="{x:Static t:Texts.OneTimeCode}" />
+            <TextBlock Classes="strong" Text="{x:Static t:Texts.NoCode}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.NoCodeWhy}" />
+            <Button HorizontalAlignment="Left" Margin="0,4,0,0" Content="{x:Static t:Texts.AddCodeMore}" Command="{Binding Edit}" />
+          </StackPanel>
+        </Border>
+
+        <!-- What the sign-in sends. The password is always eight dots, whatever its length. -->
+        <Border Classes="card" IsVisible="{Binding IsVpn}" AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Group"
+                AutomationProperties.Name="{Binding ReceivesSpoken}">
+          <DockPanel LastChildFill="False">
+            <TextBlock DockPanel.Dock="Top" Classes="section" Text="{x:Static t:Texts.ServerReceives}" />
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="92,*" RowDefinitions="Auto,Auto" RowSpacing="8" Margin="0,12,0,0"
+                  IsVisible="{Binding SignsIn}">
+              <TextBlock Classes="mono dim" Text="{x:Static t:Texts.FieldUserName}" AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Grid.Column="1" Classes="mono" Text="{Binding UserName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding UserName}"
+                         AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Grid.Row="1" Classes="mono dim" Text="{x:Static t:Texts.FieldPassword}" AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Classes="mono" AutomationProperties.AccessibilityView="Raw"><Run
+                Text="{Binding BeforePassword, Mode=OneWay}" /><Run Text="{Binding ExampleBefore, Mode=OneWay}" Foreground="{DynamicResource Text3}" /><Run Text="••••••••" Foreground="{DynamicResource Text3}" /><Run
+                Text="{Binding AfterPassword, Mode=OneWay}" /><Run Text="{Binding ExampleAfter, Mode=OneWay}" Foreground="{DynamicResource Text3}" /></TextBlock>
+            </Grid>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="92,*" Margin="0,8,0,0" IsVisible="{Binding HasSeparateCode}">
+              <TextBlock Classes="mono dim" Text="{x:Static t:Texts.FieldCode}" AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Grid.Column="1" Classes="mono" Classes.dim="{Binding AsksCode}" Text="{Binding SeparateCode}" AutomationProperties.AccessibilityView="Raw" />
+            </Grid>
+            <TextBlock DockPanel.Dock="Bottom" Classes="note" Margin="0,12,0,0" Text="{Binding ReceivesNote}" AutomationProperties.AccessibilityView="Raw" />
+          </DockPanel>
+        </Border>
+      </c:Columns>
+
+      <!-- While connected -->
+      <Border Classes="card" IsVisible="{Binding IsUp}">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="section" Text="{x:Static t:Texts.Connection}" />
+          <c:Columns Spacing="24" MinColumnWidth="260">
+            <Grid ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+              <TextBlock Classes="quiet" Text="{x:Static t:Texts.Address}" />
+              <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding Address}" />
+              <TextBlock Grid.Row="1" Classes="quiet" Text="{x:Static t:Texts.Server}" />
+              <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mono" TextWrapping="Wrap" Text="{Binding Server}" />
+              <TextBlock Grid.Row="2" Classes="quiet" Text="{x:Static t:Texts.ConnectedSince}" />
+              <SelectableTextBlock Grid.Row="2" Grid.Column="1" Classes="mono" Text="{Binding Since}" />
+            </Grid>
+            <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto" RowSpacing="8">
+              <TextBlock Classes="quiet" Text="{x:Static t:Texts.Routes}" />
+              <ItemsControl Grid.Column="1" ItemsSource="{Binding Routes}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="x:String"><SelectableTextBlock Classes="mono" Text="{Binding}" Margin="0,0,0,2" /></DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Grid.Row="1" Classes="quiet" Text="{x:Static t:Texts.Dns}" />
+              <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mono" TextWrapping="Wrap" Text="{Binding Dns}" />
+            </Grid>
+          </c:Columns>
+        </StackPanel>
+      </Border>
+
+      <!-- What the server asked for and the service did not do -->
+      <Border Classes="card" IsVisible="{Binding HasNotSet}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <c:Glyph Classes="quiet" Size="18" Data="{StaticResource IconInfo}" VerticalAlignment="Top" Margin="0,1,0,0" />
+          <StackPanel Grid.Column="1" Spacing="6">
+            <TextBlock Classes="strong wrap" Text="{Binding NotSetTitle}" />
+            <TextBlock Classes="note" Text="{Binding NotSetWhy}" />
+            <ItemsControl ItemsSource="{Binding NotSet}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <SelectableTextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" Text="{Binding}" Margin="0,2" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- What the service leaves out of the profile -->
+      <Border Classes="card" IsVisible="{Binding HasLeftOut}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <c:Glyph Classes="quiet" Size="18" Data="{StaticResource IconInfo}" VerticalAlignment="Top" Margin="0,1,0,0" />
+          <StackPanel Grid.Column="1" Spacing="6">
+            <TextBlock Classes="strong wrap" Text="{Binding LeftOutTitle}" />
+            <TextBlock Classes="note" Text="{Binding LeftOutWhy}" />
+            <v:ProfileLines Lines="{Binding LeftOut}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Border Classes="card" IsVisible="{Binding IsVpn}">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="section" Text="{x:Static t:Texts.Activity}" />
+          <TextBlock Classes="quiet" FontSize="13" Text="{Binding NoActivityText}" IsVisible="{Binding HasNoActivity}" />
+          <ItemsControl ItemsSource="{Binding Activity}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="s:ActivityEntry">
+                <Grid ColumnDefinitions="72,*" Margin="0,2">
+                  <TextBlock Classes="mono dim" FontSize="12" Text="{Binding Time}" />
+                  <TextBlock Grid.Column="1" Classes="mono" FontSize="12" TextWrapping="Wrap" Text="{Binding Text}"
+                             Classes.good="{Binding IsGood}" Classes.waiting="{Binding IsWaiting}" Classes.bad="{Binding IsBad}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+  <UserControl.Styles>
+    <Style Selector="c|CountdownRing">
+      <Setter Property="Fill" Value="{DynamicResource Text}" />
+      <Setter Property="Track" Value="{DynamicResource Track}" />
+    </Style>
+    <Style Selector="c|CountdownRing.ending">
+      <Setter Property="Fill" Value="{DynamicResource WaitingRing}" />
+    </Style>
+  </UserControl.Styles>
+</UserControl>

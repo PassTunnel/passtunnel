@@ -11,7 +11,7 @@ final class HelperAutoInstallTests: XCTestCase {
 
     private func situation(
         enabled: Bool = true, removed: Bool = false, status: HelperStatus = .notRegistered, notAnswering: Bool = false,
-        relation: HelperBuild.Relation? = nil, sessions: Int = 0, busy: Bool = false, inApplications: Bool = true,
+        relation: HelperBuild.Relation? = nil, sessions: Int? = 0, busy: Bool = false, inApplications: Bool = true,
         bundled: Bool = true
     ) -> HelperAutoInstall.Situation {
         .init(
@@ -105,6 +105,7 @@ final class HelperAutoInstallTests: XCTestCase {
         var policy = HelperAutoInstall()
         XCTAssertEqual(policy.next(situation(status: .enabled, notAnswering: true, sessions: 1), trigger: .refresh), .none)
         XCTAssertEqual(policy.next(situation(status: .enabled, notAnswering: true, sessions: 3), trigger: .connect), .none)
+        XCTAssertEqual(policy.next(situation(status: .enabled, notAnswering: true, sessions: nil), trigger: .refresh), .none, "not counted")
         XCTAssertFalse(policy.repairAttempted)
         // The last session ended.
         XCTAssertEqual(policy.next(situation(status: .enabled, notAnswering: true), trigger: .refresh), .repair)

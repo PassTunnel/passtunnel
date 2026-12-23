@@ -87,7 +87,7 @@ it needs macOS 15.4 or later."), not as a failure.
 | `PassTunnelCore` | `ProfileStore` + `ImportDraft`, `ProfilesWatcher`, `Secrets` + `SecretStore` (Keychain; on Linux `SecretStores`: secret-service, systemd-creds, file), `SecretVault` + `UserAuthenticator` (Secure Enclave protection), `Preferences`, `HealthCheck.check` (the probe), `QRDecoder`, `OpenedFiles` (files the app is asked to open), `ScannedCodeTarget` (where a scanned code goes), `TLSFingerprint` + `ServerKeyPin` (a certificate's SHA-256, a key's `pin-sha256:`), `AnyConnectEditing` + `ServerTrustOffer` (the app's Cisco AnyConnect fields and "Trust this server"), `ServerClock` + `SNTP` (clock checks), `HelperClient`, `HelperAutoUpdate`, `ConnectionManager` + `ProfileDestination`, `ConnectionFailure`, `UnreachableRetry`, `FailureDetails` ("Copy details"), `NetworkPath` + `NetworkStatus`, `ActivityLog` + `ActivityEvent`, `LoginConnector` (connect at login), CLI parsing (`CLICommand`, `CLIInvocation`), automation objects + `AutomationService`, `MCPServer` + `MCPTools` + `JSONValue` | Kit, VPNConfig, Shared (and swift-crypto's Crypto and CryptoExtras on Linux) |
 | `PassTunnelCLI` | the `passtunnel` command: `PassTunnelCLI.run` (entry, `CLIHelp`), `CLIRunner`, `CLICompletions`, `CLITerminal`, `CLIClipboard`; `Pasteboard` (macOS: the app's too) | Core, Kit, Shared |
 | `PassTunnelHelper` | `main.swift` XPC listener, process supervision | Shared (and through it VPNConfig) |
-| `PassTunnel` | SwiftUI app, menu bar, first run, updates (`AppUpdater`), Scan QR on screen (`ScreenQRScanner`, ScreenCaptureKit, macOS 14 and later); CLI mode runs `PassTunnelCLI` | CLI, Core, Kit, VPNConfig, Shared, Sparkle |
+| `PassTunnel` | SwiftUI app, menu bar, first run, updates (`AppUpdater`, `CommandLineUpdater` for `passtunnel update`), Scan QR on screen (`ScreenQRScanner`, ScreenCaptureKit, macOS 14 and later); CLI mode runs `PassTunnelCLI` | CLI, Core, Kit, VPNConfig, Shared, Sparkle |
 | `PassTunnelCommand` | Linux only: the `passtunnel` executable (product `passtunnel`), `PassTunnelCLI.run` | CLI |
 | `PassTunnelDaemon` | Linux only: the root daemon's logic ([LINUX.md](LINUX.md)): `Daemon` (socket, systemd activation, one request per connection), `DaemonCall` (the line protocol), `Access` + `UserDatabase` (root and the group `passtunnel`), `TrustedPath` + `SystemTools` (fixed tool paths, ownership and version checks, the CA bundle), `Supervisor` (OpenVPN and openfortivpn: spawn, stop, exit), `PreviousInstance`; DNS: `DNSSettings` (checked servers and domains), `DNSApplier` + `DNSRecord` + `ResolvConf` (systemd-resolved, resolvconf or /etc/resolv.conf, recorded per session and reverted), `OpenVPNDNS` + `DNSHook` (`passtunneld dns-hook`); FortiGate: `OutputCopier` (the tool's output, from a pipe into the log), `FortiOutput` + `FortiDNSWatch` (openfortivpn's lines), `SessionInterface` + `InterfaceSystem` (the kernel's view of the ppp interface); `DaemonBuild` (the build number a release build compiles in) | Shared, VPNConfig |
 | `PassTunnelDaemonCommand` | Linux only: the `passtunneld` executable (product `passtunneld`), also OpenVPN's DNS hook (`dns-hook`) | Daemon, Shared |
@@ -229,7 +229,7 @@ public enum PT {
   - Linux only (`~/.local/share/passtunnel/`, LINUX.md): `secrets/<account>.cred` (systemd-creds
     store), `secrets.enc` and `.secrets.lock` (file store)
 - Keychain: generic password, service `PT.keychainService` (env `PASSTUNNEL_KEYCHAIN_SERVICE` overrides
-  for tests), account `"<profileID>/password"` and `"<profileID>/totp"`. Use the Security framework
+  for tests), accounts `<profileID>/password`, `<profileID>/totp` and `<profileID>/identity`. Use the Security framework
   (`SecItemAdd/CopyMatching/Delete`), never the `security` CLI. App and CLI are the same binary,
   so Keychain ACLs never prompt between them. Items live in the file-based login keychain (no
   `kSecUseDataProtectionKeychain`): not synced to iCloud Keychain, but carried by Migration Assistant and
@@ -240,12 +240,71 @@ public enum PT {
   times); when the old item cannot be removed nothing is written (`KeychainItemNotReplaced`, not retried
   by reconnects). The previous value is read before the delete; when `SecItemAdd` of the new value fails,
   it is added back as a new item (best effort) and `PTError.keychain(status)` is thrown. `ProfileStore.create` first removes every item under the new id (`Secrets.deleteAll`:
-  password, totp, sekey), so a new profile never inherits orphaned items. A value is plain text, or, for profiles with
+  password, totp, identity, sekey), so a new profile never inherits orphaned items. A value is plain text, or, for profiles with
   `requireAuth` ("Confirm with Touch ID"), an envelope `ptse1:…` (`SecretEnvelope`); plain values that start
   with `ptse`/`ptpl` are stored as `ptpl1:<value>`. `"<profileID>/sekey"` holds the profile's protection
   key (`ProtectionKeyRecord`, JSON: Secure Enclave `dataRepresentation` + X9.63 public key); it is never a
-  `SecretKind` (the CLI's `secret` command cannot name it). `ProfileStore.delete` removes all three.
+  `SecretKind` (the CLI's `secret` command cannot name it). `ProfileStore.delete` removes all four.
 - JSON uses snake_case keys (`JSONEncoder.keyEncodingStrategy = .convertToSnakeCase`), pretty, sorted.
+
+### File-based client identities (#378)
+
+For `forti`, `anyconnect` and `globalprotect`, a client identity supplements the profile's usual
+answers. The application entry points are `ClientCertificate.load` and `ClientCertificate.save`.
+The CLI accepts `passtunnel secret ID certificate FILE [--key PEM] [--json]` and
+`passtunnel secret ID certificate --remove [--json]`. Give a PKCS #12 bundle, a combined PEM, or a
+PEM chain and a separate PEM key. Put the passphrase on standard input or enter it at
+the hidden prompt. Press Return for none. With `--no-input` only an empty passphrase is tried.
+
+1. The user process opens regular files up to 256 KiB each, refusing symbolic links at the final
+   component. It runs `/usr/bin/openssl` with a fixed environment and time limit. A generated
+   private copy supplies file input when stdin carries the passphrase. PKCS #12 bag attributes
+   can contain non-UTF-8 bytes and are discarded. On Linux an unsupported algorithm triggers
+   one PKCS #12 retry with `-legacy`. The importer converts the key to unencrypted PKCS #8,
+   moves the first certificate with the matching public key to the front, keeps the remaining
+   chain in input order and checks leaf expiry. The public key and expiry checks run again
+   off the main actor before connecting. Only install
+   a single identity. The passphrase unlocks the original file once and is discarded.
+2. The vault holds one UTF-8 item under `identity`, a revision UUID followed by a newline and
+   JSON containing the PEM chain and key. Store size limits still apply, including 8,191 bytes
+   for the secret service. Only the revision (`client_identity`) enters local profile JSON.
+   It participates in `ProfileDestination` and is omitted from shares. Changing it invalidates
+   cached confirmations. Missing or mismatched revisions stop the connection, including after
+   an interrupted update. Both confirmation settings encrypt this item. Old profiles have no
+   revision and need no new item.
+3. `SignInFiles` writes `client.pem` and `client.key` with mode 0600 in the user sign-in directory.
+   Only with that directory supplied does the final check require `certificate` and `sslkey`
+   with the two exact paths. The existing stdin answers, pins and cookie checks stay in force.
+   In 9.21, `main.c` skips `openconnect_obtain_cookie` with a supplied cookie. `cstp.c` sends
+   the webvpn cookie and `gpst.c` uses the gateway cookie for getconfig and tunnel requests.
+   This supports servers that accept the cookie alone. A gateway can still return “Valid client
+   certificate is required” during getconfig (`gpst.c`, status 513). That deployment is unsupported.
+   No identity goes into the root openconnect request, even on retry.
+4. For `forti`, protocol 6 uses the distinct wire type `start_forti_identity`. The old
+   `start_forti` stays unchanged. A helper that ignores unknown fields must still reject an
+   unknown type. Both supervisors use `prepareForti`. Decoding requires canonical PEM with
+   bounded DER framing, up to eight certificates (24 KiB total) and one key (8 KiB).
+   The TLS library parses the inner structures. Only the helper chooses paths beneath its
+   session directory. The final check requires both exact `user-cert` and `user-key` values.
+   Both supervisors preserve the exact fixed openfortivpn success line when masking output.
+   The Linux output copier feeds the original lines to its DNS parser. Session teardown
+   also removes the files when only recovery records remain.
+5. `PrivateToolFiles` registers and locks each temporary directory before writing. Shutdown
+   serializes with writes and blocks new ones. CLI signal sources handle SIGTERM and SIGHUP,
+   plus SIGINT during import and MCP. The connect Ctrl-C handler and app termination also
+   clean active directories. At CLI startup and when the app starts connection monitoring,
+   a non-root sweep tries a nonblocking exclusive lock on each matching user-owned 0700
+   directory in the current sign-in temp location and import location (`/tmp`). It opens
+   directories without following final symlinks and unlinks only the expected files by
+   descriptor. Crashes can leave files until a later sweep.
+6. Both openconnect sign-ins check failed runs for client authentication errors and fatal
+   TLS alerts before falling back to password diagnostics. Only fixed reasons come from
+   this check on unredacted output. A fatal socket alert alone identifies no specific cause.
+   These failures and their tunnel equivalents use `signInUnusable` and stop automatic retry.
+   ocserv sends no alert: without a certificate it takes the form with the user name, then answers
+   “401 No certificate”, which counts as one required. A certificate of a CA it does not know ends
+   the connection before any form without a word, so that failure stays the general `connectFailed`,
+   with nothing sent.
 
 ## Model (`PassTunnelKit/Model.swift`)
 
@@ -301,7 +360,8 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var vpnRoutes: [String] = []
     public var bypassRoutes: [String] = []
     public var mgmtPort = 0               // legacy, unused: kept only so older profile.json files decode
-    // FortiGate and Cisco AnyConnect (trustedCert FortiGate only)
+    public var clientIdentity: UUID?      // local revision only, omitted from shares
+    // FortiGate, Cisco AnyConnect and GlobalProtect (trustedCert FortiGate only)
     public var host = ""
     public var port = 443
     public var trustedCert = ""
@@ -323,7 +383,7 @@ public struct Profile: Codable, Identifiable, Equatable {
     public var displayBadge: String
     public var needs: [CredentialField]   // what must be asked before connecting (none if password == .none)
     public var unattended: Bool           // can connect without asking (required for auto-reconnect)
-    public var usesStoredSecrets: Bool    // keychain password or TOTP: only then is requireAuth offered
+    public var usesStoredSecrets: Bool    // stored password, TOTP secret or client identity
     // checks (PTError), used by ProfileStore.save, ProfileFields.set and connecting
     public static func checkUsername(_: String, type: VPNType) throws   // Forti: usernameTooLong; AnyConnect: invalidField
     public func checkHosts() throws                                     // host (by type), health_host
@@ -831,7 +891,8 @@ PassTunnel session is active. Sessions are counted by `HelperSessions` from the 
 only root writes there), which is where tools adopted by a restarted helper run, with launchd as their
 parent; and the same tools inside an app bundle whose identifier is PassTunnel's (or that is gone,
 replaced by the update). So other users' sessions and adopted tools count too;
-plus the profiles the app itself sees as active. While sessions are active it notifies once ("The
+plus the profiles the app itself sees as active. If macOS does not list the processes, the update waits as if one
+were running. While sessions are active it notifies once ("The
 helper needs an update"), Settings → Helper says it updates itself, and the app re-evaluates on every
 5 s reload, so the update runs right after the last session ends.
 
@@ -1295,8 +1356,10 @@ Security rules (helper):
   `--management-client-user <caller's user name>` so only the calling user can talk to it, no
   `--management-hold`; `--management-query-remote` only when the request sets `query_remote` (a try at the server's
   last known address, [OpenVPN](#openvpn-298) under "Last known server address"; the reply then has
-  `remote_query: true`); `--verb N` with the config's last `verb` capped at 4, 3 when it sets none
-  (`HelperCore.openVPNVerbosity`, from `OVPNSanitizer.verbosity(of:)`); `--auth-nocache`,
+  `remote_query: true`); `--verb N` with the config's last `verb` held between 3 and 4, 3 when it sets none
+  (`HelperCore.openVPNVerbosity`, from `OVPNSanitizer.verbosity(of:)`; below 3 the log does not say that the server
+  answered, which `VPNLog.credentialsSent` needs); `--mute 0`, since a config's `mute 1` or `mute 2` makes OpenVPN 2.7.9
+  leave out nearly every line, that one too; `--auth-nocache`,
   `--remap-usr1 SIGTERM`, `--connect-retry-max 3`, `--tls-version-min 1.2` (`1.3`, with `or-highest` if given,
   when the `tls-version-min` OpenVPN applies is 1.3: `OVPNSanitizer.tlsVersionFloor(of:)`, which recognizes lines
   exactly as OpenVPN 2.7 does (`OVPNSanitizer.openVPNOption`: one leading `--`, case-sensitive names, one exact
@@ -1378,13 +1441,21 @@ credentials (Keychain / TOTP / caller-supplied for `.ask`), builds what is sent 
 - `.separate`: OpenVPN → `SCRV1:b64(password):b64(code)` (static-challenge), Forti → `password` + `otp` fields
 waits for the next TOTP window if the current window's code was already sent (always: servers reject a
 reused code; recorded in `.last-otp` once the helper started the tool, and put back when the tool's log
-shows the sign-in never reached the server, `ConnectionFailure.credentialsSent`) or, with
+shows the sign-in never reached the server, `ConnectionFailure.credentialsSent`, below) or, with
 `Preferences.waitForFreshCode` (default on, read from `config.json` at every connect), if 5 s or less
 remain, and publishes `ConnectionState` changes:
 
 ```swift
 public enum ConnectionState: Equatable { case disconnected, connecting(String), connected(ip: String, since: Date?) }
 ```
+
+Whether OpenVPN sent the sign-in (`VPNLog.credentialsSent`, #393): its client writes it as soon as the server
+acknowledged its first packet and the TLS handshake allows it, and logs nothing then; `Control Channel:` comes only
+after the server's own key message. So the server's first packet (`TLS: Initial packet from`, logged from `verb 3` on)
+counts as sent, whatever ended the run after it: a reset, silence, the server refusing this computer's certificate. The
+one exception is a handshake that OpenVPN stopped itself because the server's certificate failed a check: one of its own
+`VERIFY … ERROR` lines (or the fingerprint one) at the start of a line, after the only such packet, and nothing later.
+Without the packet nothing can have left. The decision reads OpenVPN's whole log (`HelperCore.maxLogBytes`), not only its end.
 
 A server that did not answer (`ConnectionFailure.Kind.unreachable`: nothing reached it, so its code was
 given back) is tried again when `retriesUnreachable` is on (the app): every `Timing.unreachableRetryDelay`
@@ -1432,8 +1503,8 @@ tunnel. Hence:
   `route-nopull`, `route-noexec` and `pull-filter` refuse. With `set_routes` off, the push contributes
   nothing. Unresolved host names, `bypass_routes` and config routes via `net_gateway` or `remote_host`
   make no route claims. The preflight check for another full tunnel also skips a previous push when
-  `set_routes` is off. The push is read from the log at `--verb 3`, which PassTunnel runs unless the
-  config says otherwise. OpenVPN logs `PUSH: Received control message: 'PUSH_REPLY,…'`
+  `set_routes` is off. The push is read from the log at `--verb 3`, the least PassTunnel runs
+  with. OpenVPN logs `PUSH: Received control message: 'PUSH_REPLY,…'`
   at its `D_PUSH` level (3), in several lines for a big
   push (`push-continue 1` on all but the last); `VPNLog.pushedOptions` keeps only routes, redirects and DNS,
   and reads server text with limits (a line of at most 16 KB, 512 bytes and printable ASCII per option, 1024
@@ -2002,7 +2073,7 @@ entry, as a connection by the name without an address does for openconnect.
 
 **Using it.** After a run by the name ended with `host_not_found`, when that run's whole log (`VPNLog.readWhole`,
 at most 256 KiB, never only its end; the helper starts each run with a new log, and a longer one never falls back)
-shows no TLS session or anything later (`VPNLog.credentialsSent`) and has resolver records ("RESOLVE: Cannot resolve
+shows no answer of a server (`VPNLog.credentialsSent`) and has resolver records ("RESOLVE: Cannot resolve
 host address: <host>:<port>" at the start of a line, so not words inside a server's `ECHO`) that all name the
 profile's one server (`VPNLog.openVPNUnresolvedHosts`), and an entry fits the profile as it is now: the code handed to
 OpenVPN is given back (it never left), and a second run starts with `query_remote`. That run counts as a try at the
@@ -2014,7 +2085,8 @@ run by the name, and its failure is its own. At
 most one such run per attempt. Outcomes as above: a connection there is marked; a failure with nothing sent is
 `knownAddressFailed` (`unreachable` from OpenVPN's connect lines or no answer within the time limit, `name_not_found`,
 or `certificate_refused` from OpenVPN's verify lines, `VPNLog.openVPNPeerCheckFailure`, which forgets the address);
-once the TLS session came up the failure is the run's own (a refused sign-in stays one, never retried).
+once a server there answered and its certificate was not refused, the failure is the run's own (a refused sign-in stays
+one, never retried).
 
 **Helper compatibility.** `query_remote` and `remote_query` are optional keys, so `PT.helperProtocolVersion` stayed 5 for them (6 since #325):
 an older helper that ignores the flag runs OpenVPN as before and the app falls back to a run by the name (above),
@@ -2144,7 +2216,7 @@ code, nor parses the server's login forms (the most complex server-controlled pa
    can read, removed after the run, rendered and checked like the root file (below;
    `OpenConnectAuthConfig`, VPNConfig): `protocol anyconnect`,
    `server https://<host>[:<port>][/<usergroup>]`, `user <name>` (the user name never goes in argv),
-   `authgroup <group>` when set, the trust lines, `non-inter`, `passwd-on-stdin`, and
+   `authgroup <group>` when set, the trust lines, `non-inter`, the optional identity pair, `passwd-on-stdin`, and
    `no-external-auth` where the tool has it (below). Standard input holds the answers, one per line
    (`OpenConnectAnswers`): `.combined` → line 1 the composed secret; `.separate` (this type's
    default) → line 1 the password, line 2 the code. openconnect gives line 1 to the first password
@@ -2261,7 +2333,7 @@ code, nor parses the server's login forms (the most complex server-controlled pa
 
 `.last-otp` is recorded when the sign-in run starts and given back when its output shows that no
 form was submitted after the initial request (each submission logs `POST https://…`, `http.c` 894),
-i.e. no credentials left the machine; a failure after that is `ConnectionFailure.Kind.authRejected`.
+except that an apparent certificate retry still reserves the code (see below).
 
 **As built (#184).** `ConnectionManager.signIn` and `AnyConnectSignIn` (Core):
 - **Program and argv:** the app bundle's `Contents/Resources/bin/openconnect` (`AnyConnectSignIn.bundledTool`;
@@ -2294,16 +2366,20 @@ i.e. no credentials left the machine; a failure after that is `ConnectionFailure
   with a fixed text naming no value; the cookie goes nowhere); the activity records the sign-in accepted.
 - **Credentials sent** (`VPNLog.openConnectCredentialsSent`): two or more `POST https://` in the standard
   error, wherever they stand (a text field's prompt is printed without a line break), counted over the whole
-  of it as it came, before redaction and the log's limit. A redirect counts as well, so a code is never given
-  back that may have reached a server; the server's own text can only add. Evidence that is not complete
+  of it as it came, before redaction and the log's limit. With exactly two complete POSTs to the same
+  URL and an exact certificate request line between them, the second is treated as a repeated init
+  (`auth.c` 1403–1426). A server could echo that line, so the code stays reserved. With an identity
+  the first retry can be silent. Two POSTs then count as possibly sent, with a neutral authentication
+  failure instead of a password diagnosis. Redirects count too. Evidence that is not complete
   counts as sent: a run stopped at the deadline (`connectTimeout`, kind `timeout`) and standard error past
   what is kept. The manager passes it to `ConnectionFailure.of(credentialsSent:)`; a cookie means sent.
 - **Failure** (`VPNLog.openConnectSignInError`, from the whole redacted standard error and the exit status).
   The server's text is printed among openconnect's lines (form errors and messages, after the first TLS
   session) and a CR in it could make part of a line look like another, so only whole LF lines of printable
-  ASCII in openconnect's exact 9.21 wording count (`VPNLog.openConnectLines`). In this order: dyld
-  (`toolUnsupported`; it never ran); once a form may have been submitted (above), `authFailed` whatever the
-  rest says: nothing is reported as unsent or retried that may have used the code (a host scan asked for only
+  ASCII in openconnect's exact 9.21 wording count for form and server trust errors (`VPNLog.openConnectLines`). In this order: dyld
+  (`toolUnsupported`; it never ran), then, subject to the TLS and certificate exceptions above,
+  once a form may have been submitted, `authFailed`. A code that may have been used stays reserved
+  (a host scan asked for only
   then, a rejection that quotes "Failed to open HTTPS connection to", a lost connection all count as a
   refused sign-in); a CSD host scan asked for (`hostScanRequired`, owner decision 10: openconnect refuses it
   itself without `csd-wrapper`, as the two lines "Error: Server asked us to run CSD hostscan." / "You need to
@@ -2419,13 +2495,13 @@ no-dtls                                       (only with tls_only)
 - DTLS (UDP) is on by default; the per-profile `tls_only` renders `no-dtls`.
 - Not rendered: `useragent` (openconnect's default string; no field in Phase 1) and `-v` (INFO is
   the default; higher levels and `dump-http-traffic` would log the cookie).
-- Refused, never rendered (there is no raw option input at all). `OpenConnectOptions` lists every
-  long option of openconnect 9.21 (`long_options`, `main.c` 235–326) and gives each one neither file
-  renders a reason (`OpenConnectOptions.refused`); the tests check that table covers all 81 and that
-  both final checks refuse each refused option in every form openconnect would read. Among them:
+- Refused in the baseline files (there is no raw option input). `OpenConnectOptions` lists every
+  long option of openconnect 9.21 (`long_options`, `main.c` 235–326) and gives each refused option
+  a reason (`OpenConnectOptions.refused`); the tests check that table covers all 81 and that
+  both baseline checks refuse each refused option in every form openconnect would read. Among them:
   `script-tun`, `csd-wrapper`, `csd-user`, `external-browser`, `setuid`, `background`, `pid-file`,
   `syslog`, `interface` (a named device could attach to another user's persistent tun on Linux, as
-  OpenVPN's `dev`), `certificate`, `sslkey`, `mca-*`, `key-password*`, `token-*`, `config`, `xmlconfig`
+  OpenVPN's `dev`), `mca-*`, `key-password*`, `token-*`, `config`, `xmlconfig`
   (openconnect writes the server's XML profile to that path, as root), `proxy*`, `libproxy`,
   `dump-http-traffic`, `gnutls-debug`, `gnutls-priority`, `dtls*-ciphers`, `allow-insecure-crypto`,
   `no-cert-check`, `force-*`, `cafile` other than the system bundle, `os`, `version-string`,
@@ -2461,7 +2537,7 @@ and how each is kept out of the root run:
 | `/opt/homebrew/etc/vpnc/vpnc-script` (`DEFAULT_VPNCSCRIPT`) | no `script` given (`main.c` 2439), run with `/bin/sh -c` | `script` always rendered, `checkRendered` |
 | `/opt/homebrew/etc/gnutls/config` (system priority file; may name a PKCS#11 provider to load) | GnuTLS initialization | overwritten with `/var/empty/none` in the bundled `libgnutls` (#179, below); also `GNUTLS_SYSTEM_PRIORITY_FILE=/dev/null` in the spawn environment |
 | `/opt/homebrew/etc/gnutls/cert.pem` (`--with-default-trust-store-file`) | system trust (`gnutls.c` 2277) unless turned off | overwritten with `/var/empty/none` (#179), so system trust is empty; and always `no-system-trust` + `cafile /etc/ssl/cert.pem`, or `servercert` |
-| `/opt/homebrew/etc/pkcs11.conf` (system configuration), `/opt/homebrew/etc/modules` (system modules), `/opt/homebrew/etc/pkcs11/modules` (package modules), `/opt/homebrew/Cellar/p11-kit/<version>/lib/pkcs11` (module path); `~/.config/pkcs11/…` | at every start: openconnect calls `gnutls_pkcs11_init(GNUTLS_PKCS11_FLAG_AUTO)` in `openconnect_init_ssl` (`gnutls.c` 2586–2603) before parsing options, also for `--version`, and p11-kit loads every registered module then. A module file names a library (`module:`) or a command p11-kit runs itself (`remote: \|command`) | the system paths overwritten with `/var/empty/none` in the bundled `libp11-kit` (#179, below); library validation does not cover `remote:` commands, and p11-kit has no variable for its system paths (`P11_ENV_OVERRIDE_PATHS` is not built in). `P11_KIT_NO_USER_CONFIG=1` for the user's files; no `certificate`, `sslkey`, `mca-*`, `token-*` |
+| `/opt/homebrew/etc/pkcs11.conf` (system configuration), `/opt/homebrew/etc/modules` (system modules), `/opt/homebrew/etc/pkcs11/modules` (package modules), `/opt/homebrew/Cellar/p11-kit/<version>/lib/pkcs11` (module path); `~/.config/pkcs11/…` | at every start: openconnect calls `gnutls_pkcs11_init(GNUTLS_PKCS11_FLAG_AUTO)` in `openconnect_init_ssl` (`gnutls.c` 2586–2603) before parsing options, also for `--version`, and p11-kit loads every registered module then. A module file names a library (`module:`) or a command p11-kit runs itself (`remote: \|command`) | the system paths overwritten with `/var/empty/none` in the bundled `libp11-kit` (#179, below); library validation does not cover `remote:` commands, and p11-kit has no variable for its system paths (`P11_ENV_OVERRIDE_PATHS` is not built in). `P11_KIT_NO_USER_CONFIG=1` for the user's files; no provider URIs, `mca-*` or `token-*` |
 | `/etc/gnutls/pkcs11.conf` (fixed in GnuTLS 3.8.13, not under the prefix; may name PKCS#11 provider libraries) | PKCS#11 initialization (`compat_load(NULL)`) | left as it is: root-owned `/etc` (only root can create it), and library validation refuses a provider library not signed by Apple or with our Team ID |
 | `…/share/locale` of openconnect and GnuTLS | message lookup | `LC_ALL=C` |
 | `/usr/bin/open` (`DEFAULT_EXTERNAL_BROWSER`, spawned by `hpke.c` 63–71) | a server sends an "external browser" sign-in form | the root run never signs in (it has the cookie); in the sign-in run, as the user, `no-external-auth` stops offering it but does not prevent it (above) |
@@ -2947,7 +3023,7 @@ openconnect runs the script with `fork`, `setpgid(0, 0)`, its environment on top
 
   | Line | Meaning |
   |---|---|
-  | `POST https://vpn.example.com/` (`http.c` 894) | sign-in run: a form was submitted |
+  | `POST https://vpn.example.com/` (`http.c` 894) | sign-in request, including init and retries |
   | `Failed to complete authentication` (stderr, `main.c` 2399) | sign-in run failed |
   | `User input required in non-interactive mode` | the server asked for more than was answered |
   | `Server certificate verify failed: …`, `None of the 1 fingerprint(s) specified via --servercert match …` | trust failure; nothing was sent |
@@ -3053,7 +3129,7 @@ and fixed reasons, never values (tested with every refused field). The request s
 | `tls_only` | boolean, default false: `no-dtls` |
 | `set_dns`, `set_routes` | as for FortiGate |
 | `username` | empty (asked each time) or, trimmed as it is sent, 1–255 bytes, no control characters, no leading `=` (a config file value) |
-| `password_mode` | `keychain` or `ask` (no certificate sign-in) |
+| `password_mode` | `keychain` or `ask` (a password is still required) |
 | TOTP, `otp_delivery`, `otp_template` | as today; `otp_delivery` defaults to `.separate` (`VPNType.defaultOTPDelivery`, also for a file without the key); with `.combined` and a code, the template is at most 4,095 bytes without LF, CR or NUL (`Profile.isValidAnyConnectTemplate`) |
 | password, composed answers | 1–4,095 bytes, no LF, CR or NUL (`OpenConnectAnswers`), checked when they are sent (#184): the password is no profile field |
 
@@ -3098,7 +3174,9 @@ developer machine (GitHub's macOS runners have no Docker; the procedure is in
 `PASSTUNNEL_TEST_OCSERV_SERVER`) sign in against that image (`plain` with an OTP file: a form for the
 user name, one for the password, then a separate one for the code) through `ConnectionManager` with a
 real openconnect and a fake helper: on every CI run in the job "Cisco AnyConnect against ocserv" with
-Ubuntu's openconnect, and on a Mac with Homebrew's against Docker Desktop. The workflow
+Ubuntu's openconnect, and on a Mac with Homebrew's against Docker Desktop. A second container of the image
+asks for a client certificate too (#380): the import, both kinds of key, the refusals, and the key files
+written for openconnect, there while it runs and gone after a success, a failure and a cancelled sign-in. The workflow
 `ocserv-tunnel.yml` (`PASSTUNNEL_TEST_OCSERV=1`, not a required check) connects real tunnels through
 passtunneld in containers, one per Linux DNS backend, sets and reverts routes and DNS, follows
 openconnect's own reconnect, and kills openconnect to check the daemon's revert — an exception to
@@ -3470,7 +3548,7 @@ replaces Phase 1's line that HIP would be refused like CSD: a HIP request is no 
 of printable ASCII in openconnect's 9.21 wording, `openConnectLines`), in this order:
 
 1. dyld stopped openconnect: `toolUnsupported`.
-2. the SAML line: `ssoRequired` (counted as sent or not by the next rule).
+2. the TLS and client certificate failures described under file-based client identities, then the SAML line: `ssoRequired` (counted as sent or not by the next rule).
 3. **Credentials sent** (`VPNLog.globalProtectCredentialsSent`): any `POST https://…` that is not a prelogin
    (`…/global-protect/prelogin.esp?tmp=tmp&clientVer=4100&clientos=<Mac|Linux>`, `…/ssl-vpn/prelogin.esp?…`, the only
    requests without credentials; a portal and a gateway prelogin of the no-portal fallback are two requests and still

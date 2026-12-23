@@ -121,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ImportActions.open(urls)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        PrivateToolFiles.shared.shutdown()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

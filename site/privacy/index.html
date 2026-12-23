@@ -40,8 +40,8 @@
       "@id": "https://passtunnel.github.io/privacy/#webpage",
       "url": "https://passtunnel.github.io/privacy/",
       "name": "Privacy policy",
-      "description": "PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up and, on the Mac, to GitHub to check for updates and, when you ask, to Apple’s time server.",
-      "dateModified": "2026-10-29",
+      "description": "PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up, on the Mac and on Windows to GitHub to check for updates and, on the Mac when you ask, to Apple’s time server.",
+      "dateModified": "2026-12-23",
       "inLanguage": "en",
       "isPartOf": {
         "@type": "WebSite",
@@ -130,15 +130,15 @@
     <header class="doc-head">
       <p class="eyebrow">Privacy</p>
       <h1 id="doc-title">Privacy policy</h1>
-      <p class="doc-lead">PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up and, on the Mac, to GitHub to check for updates and, when you ask, to Apple’s time server.</p>
-      <p class="doc-date">Last updated: <time datetime="2026-10-29">October 29, 2026</time></p>
+      <p class="doc-lead">PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up, on the Mac and on Windows to GitHub to check for updates and, on the Mac when you ask, to Apple’s time server.</p>
+      <p class="doc-date">Last updated: <time datetime="2026-12-23">December 23, 2026</time></p>
     </header>
 
     <div class="card card-soft doc-summary">
       <h2 class="doc-summary-title">In short</h2>
       <ul class="checks">
         <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>No accounts, analytics, ads, tracking or crash reporting.</span></li>
-        <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Passwords and TOTP secrets are stored only on your device, protected by the system’s Keychain or Keystore.</span></li>
+        <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Passwords and TOTP secrets are stored only on your device, protected by the system’s Keychain or Keystore, or encrypted by Windows.</span></li>
         <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Your credentials go only to the VPN servers in your profiles.</span></li>
         <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>The code is open source, so all of this can be checked.</span></li>
       </ul>
@@ -153,6 +153,7 @@
       <h2 id="scope-title">What this policy covers</h2>
       <ul>
         <li><strong>PassTunnel for Mac</strong>, the app and its <code>passtunnel</code> command-line tool.</li>
+        <li><strong>PassTunnel for Windows</strong>, a beta for OpenVPN profiles, and its <code>passtunnel</code> command.</li>
         <li><strong>PassTunnel for Android</strong>, a VPN client for OpenVPN profiles, and <strong>PassTunnel for iPhone</strong>, a companion app for profiles and one-time codes. Both are in development; this policy describes how they are designed and will be updated if that changes.</li>
         <li><strong>This website</strong>, passtunnel.github.io.</li>
       </ul>
@@ -169,9 +170,17 @@
       <h3>Mac</h3>
       <ul>
         <li><strong>Passwords and TOTP secrets</strong> are stored in your login Keychain. They are not synced to iCloud Keychain; like the rest of the login keychain, they are included in your Mac’s backups and moved by Migration Assistant. With <em>Confirm with Touch ID</em> turned on for a profile, they are encrypted with a key that never leaves the Mac’s Secure Enclave.</li>
+        <li><strong>Client certificates and private keys</strong> added in the profile editor are stored in your login Keychain. PassTunnel discards the passphrase after unlocking the file.</li>
         <li><strong>Profiles and settings</strong> are files in <code>~/Library/Application Support/PassTunnel</code>, readable only by your user account. They contain no passwords or TOTP secrets, but an OpenVPN configuration may contain certificates and keys from your VPN provider.</li>
         <li><strong>Connection logs</strong> (<code>vpn.log</code>, one per profile, in the same folder) start empty for every connection and are trimmed when they grow past 5 MB. They contain server names, your user name and IP addresses, but not your password or one-time codes: the VPN tools receive them in files only the system can read and run at a log level that does not record them. When the MCP server or <code>passtunnel log --json</code> returns a log, values that look like credentials are masked as well.</li>
         <li><strong>Copied codes</strong> stay on this Mac (no Universal Clipboard), are marked so clipboard managers skip them, and are cleared after 1 minute (or 30 seconds or 2 minutes, as you choose in Settings) unless something else was copied meanwhile.</li>
+      </ul>
+
+      <h3>Windows</h3>
+      <ul>
+        <li><strong>Profiles and settings</strong> are files in <code>%LOCALAPPDATA%\PassTunnel</code>. Passwords, TOTP secrets and OpenVPN configurations are encrypted in them by Windows for your user account on that PC. The name, server, user name and settings of a profile are not encrypted.</li>
+        <li><strong>Connection logs</strong> are kept by PassTunnel’s service in its own folder on the PC, without your password and one-time codes. Uninstalling removes them.</li>
+        <li><strong>Copied codes</strong> are marked so that Windows keeps them out of the clipboard history and the cloud, and are removed after the time you choose in the settings unless something else was copied meanwhile.</li>
       </ul>
 
       <h3>Android</h3>
@@ -186,7 +195,7 @@
         <li>Face ID or Touch ID can be required per profile, and copied codes are kept on the iPhone and expire when the code does.</li>
       </ul>
 
-      <p>No app writes secrets to its logs. Deleting a profile in the Mac app removes its files and its Keychain items.</p>
+      <p>No app writes secrets to its logs. Deleting a profile in the Mac app removes its files and its Keychain items. Uninstalling on Windows leaves your profiles unless you choose to delete them.</p>
     </section>
 
     <section id="network" aria-labelledby="network-title">
@@ -194,11 +203,17 @@
 
       <h3>Mac</h3>
       <ul>
-        <li><strong>Your VPN servers.</strong> The bundled <code>openvpn</code>, <code>openfortivpn</code> and <code>openconnect</code> connect to the servers in your profiles. Your user name, password and one-time code are sent only there.</li>
+        <li><strong>Your VPN servers.</strong> The bundled <code>openvpn</code>, <code>openfortivpn</code> and <code>openconnect</code> connect to the servers in your profiles. Your user name, password, one-time code and client certificate are sent only there.</li>
         <li><strong>Checks you set up.</strong> If you give a profile a health check host, the app pings it or opens a connection to it every 30 seconds while that profile is connected. <em>Fetch fingerprint</em> in the FortiGate and Cisco AnyConnect editors reads the certificate of the gateway or server you entered.</li>
         <li><strong>Clock checks.</strong> One-time codes are worked out from your Mac’s clock, so a clock that is off makes the codes wrong. When a FortiGate gateway rejects a sign-in, PassTunnel asks that same gateway once what time it is: one request over an encrypted connection that trusts the gateway exactly as the VPN does, with no user name, password, code or cookie in it. It does this only after a rejected sign-in, never at other times, and never with an OpenVPN or Cisco AnyConnect server. Apple’s time server (<code>time.apple.com</code>, which macOS also uses to set its clock) is asked only when you ask for it, with the “Check the clock” button in the app, <code>passtunnel diagnose --check-clock</code> or through the MCP server’s <code>diagnose</code> tool with <code>check_clock</code>. That request carries nothing about you, not even your Mac’s time. The last result is kept in the profile’s folder on your Mac.</li>
-        <li><strong>Updates.</strong> The app checks for a new version once a day by downloading a signed update feed from the project’s releases on <code>github.com</code>, and downloads an update only when you click Install. GitHub receives these requests like any other web request, under GitHub’s own privacy statement. You can turn the daily check off in Settings → Updates.</li>
+        <li><strong>Updates.</strong> The app checks for a new version once a day by downloading a signed update feed from the project’s releases on <code>github.com</code>, and downloads an update only when you click Install or run <code>passtunnel update</code>. GitHub receives these requests like any other web request, under GitHub’s own privacy statement. You can turn the daily check off in Settings → Updates.</li>
         <li><strong>The MCP server</strong> (<code>passtunnel mcp</code>) runs on your Mac, started by the MCP client you set up, and talks only to that client over standard input and output; it opens no network port. What its tools return (profile names, server names, user names, IP addresses and log lines, never passwords, TOTP secrets or codes) goes to that client and the AI assistant behind it, and so to that assistant’s provider.</li>
+      </ul>
+
+      <h3>Windows</h3>
+      <ul>
+        <li><strong>Your VPN servers.</strong> The OpenVPN that comes with PassTunnel connects to the servers in your profiles. Your user name, password, one-time code and client certificate are sent only there.</li>
+        <li><strong>Updates.</strong> The app asks GitHub (<code>api.github.com</code>) once a day which versions there are, and downloads an update from GitHub only when you click Update or run <code>passtunnel update</code>. The request names PassTunnel, and neither you nor your version. GitHub receives it like any other web request, under GitHub’s own privacy statement. You can turn the daily check off in the settings.</li>
       </ul>
 
       <h3>Android</h3>
@@ -235,7 +250,7 @@
 
     <section id="website" aria-labelledby="website-title">
       <h2 id="website-title">This website</h2>
-      <p>The site is a set of static pages hosted on GitHub Pages. It uses no cookies, analytics or trackers and loads nothing from other sites. If you pick a color theme, the choice is saved in your browser and never leaves it. GitHub serves the pages under its own privacy statement.</p>
+      <p>The site is a set of static pages hosted on GitHub Pages. It uses no cookies, analytics or trackers and loads nothing from other sites. One button asks GitHub: when you click the download on the <a class="text-link" href="/windows/">Windows page</a>, your browser asks <code>api.github.com</code> for the newest version, and then downloads it from GitHub. If you pick a color theme, the choice is saved in your browser and never leaves it. GitHub serves the pages under its own privacy statement.</p>
     </section>
 
     <section id="children" aria-labelledby="children-title">

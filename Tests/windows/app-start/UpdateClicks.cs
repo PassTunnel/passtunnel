@@ -1,0 +1,172 @@
+using System.Diagnostics;
+using System.Windows.Automation;
+using PassTunnel.App.Live;
+
+namespace PassTunnel.App.Start;
+
+/// `PassTunnel.App.Start update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|refused`, with an installed app that looks for its updates on
+/// a server of the proof. Opens the settings and has it look, then:
+/// `none`: VERSION must not be offered.
+/// `betas`: turns on the betas first, and goes on as `install`.
+/// `install`: clicks "Update", waits until the app has closed, and until that version has opened by itself with the profile.
+/// `refused`: clicks "Update". The app must say that this is not the update, still run and offer the page.
+/// Adds a profile if there is none.
+/// `PassTunnel.App.Start update FOLDER message [NAME]`: waits for what an update's installer says when it has failed, and clicks "OK". The picture is `update-NAME.png`.
+internal static class UpdateClicks
+{
+    public static int Run(string[] args)
+    {
+        if (args is [var pictures, "message", .. { Length: < 2 } name]) return Message(pictures, name is [var one] ? one : "failed");
+        if (args is not [var app, var folder, var version, "none" or "betas" or "install" or "refused"])
+        {
+            Console.Error.WriteLine("update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|refused");
+            return 2;
+        }
+        Directory.CreateDirectory(folder);
+        if (!Directory.Exists(Path.Combine(DiskFiles.DefaultRoot, "profiles"))) Example.Store(app, folder);
+        try
+        {
+            Go(app, folder, version, args[3]);
+            return 0;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ElementNotAvailableException)
+        {
+            Console.WriteLine($"FAILED: {e.Message}");
+            return 1;
+        }
+    }
+
+    private static void Go(string app, string folder, string version, string what)
+    {
+        using var process = Process.Start(new ProcessStartInfo(app) { UseShellExecute = false })!;
+        var window = Window(process);
+        var page = AutomationElement.FromHandle(window);
+        Click(page, Texts.Settings);
+        var offer = string.Format(Texts.UpdateAvailable, version);
+        if (what == "betas")
+        {
+            var betas = Wait(page, ControlType.Button, Texts.GetBetas, "the switch");
+            ((TogglePattern)betas.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+            Thread.Sleep(1000);
+        }
+        // Unless it has seen it before, or the switch made it look.
+        if (Find(page, ControlType.Button, Texts.UpdateInstall) == null) Click(page, Texts.CheckNow);
+        if (what == "none")
+        {
+            Wait(page, ControlType.Text, Texts.UpdateNone, "the answer that there is nothing");
+            Save("nothing-new");
+            process.Kill();
+            process.WaitForExit();
+            Console.WriteLine($"{version} is not offered");
+            return;
+        }
+        Wait(page, ControlType.Text, offer, "the new version");
+        Save($"{what}-offer");
+        Click(page, Texts.UpdateInstall);
+        if (what == "refused")
+        {
+            Wait(page, ControlType.Text, Texts.UpdateNotGenuine, "the refusal");
+            _ = Find(page, ControlType.Button, Texts.OpenDownload) ?? throw new InvalidOperationException("the page is not offered");
+            Save("refused");
+            if (process.HasExited) throw new InvalidOperationException("the app has ended");
+            process.Kill();
+            process.WaitForExit();
+            Console.WriteLine("the app says that this is not the update");
+            return;
+        }
+
+        var clock = Stopwatch.StartNew();
+        if (!process.WaitForExit(TimeSpan.FromMinutes(4)))
+        {
+            Save($"{what}-stuck");
+            throw new InvalidOperationException("the app was not closed for the update, and says: " + string.Join(" | ", WhatItSays(page)));
+        }
+        Console.WriteLine($"the app was closed after {clock.Elapsed.TotalSeconds:0} s");
+        Process? next = null;
+        while (next == null && clock.Elapsed < TimeSpan.FromMinutes(6))
+        {
+            Thread.Sleep(500);
+            next = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.Id != process.Id);
+        }
+        if (next == null) throw new InvalidOperationException("the app was not opened again");
+        window = Window(next);
+        page = AutomationElement.FromHandle(window);
+        Click(page, Texts.Settings);
+        Wait(page, ControlType.Text, string.Format(Texts.Version, version), "its version");
+        Save($"{what}-done");
+        var profile = page.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)).Cast<AutomationElement>();
+        if (!profile.Any(entry => entry.Current.Name.StartsWith(Example.Name))) throw new InvalidOperationException("the profile is gone");
+        Console.WriteLine($"{version} was opened again after {clock.Elapsed.TotalSeconds:0} s, with the profile");
+
+        void Save(string name)
+        {
+            // The updates are at the end of the page.
+            foreach (var part in page.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true)).Cast<AutomationElement>())
+            {
+                var scroll = (ScrollPattern)part.GetCurrentPattern(ScrollPattern.Pattern);
+                if (scroll.Current.VerticallyScrollable) scroll.SetScrollPercent(ScrollPattern.NoScroll, 100);
+            }
+            Screen.Save(window, Path.Combine(folder, $"update-{name}.png"));
+        }
+    }
+
+    private static int Message(string folder, string name)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromMinutes(5); Thread.Sleep(500))
+        {
+            // The name of the copy that PassTunnel.Setup starts.
+            foreach (var installer in Process.GetProcessesByName("installer"))
+            {
+                foreach (var window in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, installer.Id)).Cast<AutomationElement>())
+                {
+                    if (Find(window, ControlType.Button, "OK") is not { } ok) continue;
+                    Directory.CreateDirectory(folder);
+                    Screen.Save(window.Current.NativeWindowHandle, Path.Combine(folder, $"update-{name}.png"));
+                    Console.WriteLine($"the installer says: {string.Join(" | ", WhatItSays(window))}");
+                    ((InvokePattern)ok.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                    return 0;
+                }
+            }
+        }
+        Console.WriteLine("FAILED: the installer said nothing");
+        return 1;
+    }
+
+    private static nint Window(Process process)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(60))
+        {
+            if (process.WaitForExit(200)) throw new InvalidOperationException($"the app ended with 0x{process.ExitCode:X8}");
+            process.Refresh();
+            if (process.MainWindowHandle == 0) continue;
+            Thread.Sleep(2000);
+            return process.MainWindowHandle;
+        }
+        throw new InvalidOperationException("no window after 60 s");
+    }
+
+    private static AutomationElement? Find(AutomationElement page, ControlType type, string name) => page.FindFirst(TreeScope.Descendants,
+        new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, type), new PropertyCondition(AutomationElement.NameProperty, name)));
+
+    private static AutomationElement Wait(AutomationElement page, ControlType type, string name, string what)
+    {
+        for (var i = 0; i < 240; i++)
+        {
+            if (Find(page, type, name) is { } found) return found;
+            Thread.Sleep(250);
+        }
+        throw new InvalidOperationException($"{what} did not come (\"{name}\"), but: {string.Join(" | ", WhatItSays(page))}");
+    }
+
+    private static void Click(AutomationElement page, string name)
+    {
+        var button = Wait(page, ControlType.Button, name, "a button");
+        for (var i = 0; i < 40 && !button.Current.IsEnabled; i++) Thread.Sleep(250);
+        ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Thread.Sleep(500);
+    }
+
+    private static IEnumerable<string> WhatItSays(AutomationElement page) =>
+        page.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>().Select(text => text.Current.Name);
+}

@@ -1,0 +1,42 @@
+# Third-party notices (Windows)
+
+PassTunnel's own source code is released under the MIT License (`LICENSE.txt`). This file and the full license texts are in the folder
+`licenses` of an installed PassTunnel. `scripts/build-windows-installer.ps1` adds the versions of the build at the end.
+
+## Separate programs
+
+PassTunnel's service starts OpenVPN as a program of its own. It is not linked into PassTunnel's code and is distributed beside it (mere
+aggregation). All files are the unchanged ones of OpenVPN's official releases for Windows, with OpenVPN's or Microsoft's signature.
+
+| Component | Files | License | License text |
+|---|---|---|---|
+| [OpenVPN](https://openvpn.net) | `openvpn\openvpn.exe`, `openvpn\tapctl.exe` | GPL-2.0, with OpenSSL linking exception | `OpenVPN-COPYING.txt`, `OpenVPN-COPYRIGHT.GPL.txt` |
+| [LZO](https://www.oberhumer.com/opensource/lzo/) | in `openvpn.exe` | GPL-2.0 | `OpenVPN-COPYRIGHT.GPL.txt` |
+| [LZ4](https://lz4.org) | in `openvpn.exe` | BSD-2-Clause | `lz4-LICENSE.txt` |
+| [OpenSSL](https://www.openssl.org) | `openvpn\libcrypto-3-x64.dll`, `openvpn\libssl-3-x64.dll` | Apache-2.0 | `OpenSSL-LICENSE.txt` |
+| [pkcs11-helper](https://github.com/OpenSC/pkcs11-helper) | `openvpn\libpkcs11-helper-1.dll` | BSD-3-Clause or GPL-2.0 (dual) | `pkcs11-helper-COPYING.BSD.txt` |
+| [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | `driver` | MIT | `ovpn-dco-win-COPYRIGHT.MIT.txt` |
+
+**Source code.** `PassTunnel-X.Y.Z-Windows-third-party-source.zip` is published in the same place as the installer. It has the source of OpenVPN, LZO, LZ4,
+pkcs11-helper, ovpn-dco-win and NSIS at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
+
+## Parts of PassTunnel's programs
+
+| Component | License | License text |
+|---|---|---|
+| [.NET](https://github.com/dotnet/runtime) | MIT, with the third-party terms in its notices | `dotnet-LICENSE.txt`, `dotnet-THIRD-PARTY-NOTICES.txt` |
+| [Avalonia](https://github.com/AvaloniaUI/Avalonia) | MIT, with the terms of the code it has from others in its notices | `Avalonia-LICENSE.txt`, `Avalonia-NOTICE.txt` |
+| [MicroCom](https://github.com/kekekeks/MicroCom) | MIT | `MicroCom-LICENSE.txt` |
+| [ANGLE](https://chromium.googlesource.com/angle/angle), as built for Avalonia | BSD-3-Clause | `ANGLE-LICENSE.txt` |
+| [SkiaSharp](https://github.com/mono/SkiaSharp) with Skia | MIT, with the third-party terms in its notices | `SkiaSharp-LICENSE.txt`, `SkiaSharp-THIRD-PARTY-NOTICES.txt` |
+| [HarfBuzzSharp](https://github.com/mono/SkiaSharp) with HarfBuzz | MIT, with the third-party terms in its notices | `HarfBuzzSharp-LICENSE.txt`, `HarfBuzzSharp-THIRD-PARTY-NOTICES.txt` |
+| [ZXing.Net](https://github.com/micjahn/ZXing.Net), a port of [ZXing](https://github.com/zxing/zxing) | Apache-2.0 | `ZXing.Net-LICENSE.txt` |
+| [Swift](https://github.com/swiftlang/swift) standard library and runtime, Dispatch, Foundation | Apache-2.0 with the Runtime Library Exception | `Swift-LICENSE.txt` |
+| [ICU](https://github.com/swiftlang/swift-foundation-icu), used by Foundation | Unicode-3.0, with the third-party terms in its license file | `ICU-LICENSE.txt` |
+| [swift-crypto](https://github.com/apple/swift-crypto) with BoringSSL and fiat-crypto | Apache-2.0 | `swift-crypto-LICENSE.txt`, `swift-crypto-NOTICE.txt` |
+| Microsoft Visual C++ runtime: `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` | [Microsoft's terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files), which allow to distribute them with a program | none needed |
+| [NSIS](https://nsis.sourceforge.io), in the installer and uninstaller: its start file and the plug-ins System, nsDialogs and nsExec, built by PassTunnel for 64 bits from NSIS's unchanged source | zlib/libpng; its LZMA module CPL-1.0, with an exception for what is made with it | `NSIS-COPYING.txt` |
+
+## Trademarks
+
+OpenVPN is a registered trademark of OpenVPN Inc. PassTunnel is an independent project and is not affiliated with or endorsed by it.

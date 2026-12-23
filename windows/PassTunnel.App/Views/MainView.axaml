@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views" xmlns:input="using:Avalonia.Input"
+             x:Class="PassTunnel.App.Views.MainView" x:DataType="s:AppState">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="s:ProfileState"><v:ProfileView /></DataTemplate>
+    <DataTemplate DataType="s:AddState"><v:AddView /></DataTemplate>
+    <DataTemplate DataType="s:ReviewState"><v:ReviewView /></DataTemplate>
+    <DataTemplate DataType="s:SettingsState"><v:SettingsView /></DataTemplate>
+    <DataTemplate DataType="s:SetupState"><v:SetupView /></DataTemplate>
+    <DataTemplate DataType="s:EditState"><v:EditDialog /></DataTemplate>
+    <DataTemplate DataType="s:AccountState"><v:AccountDialog /></DataTemplate>
+    <DataTemplate DataType="s:CredentialQuestion"><v:CredentialDialog /></DataTemplate>
+    <DataTemplate DataType="s:DeleteQuestion"><v:DeleteDialog /></DataTemplate>
+    <DataTemplate DataType="s:SwitchQuestion"><v:SwitchDialog /></DataTemplate>
+    <DataTemplate DataType="s:QuitQuestion"><v:QuitDialog /></DataTemplate>
+    <DataTemplate DataType="s:UpdateQuestion"><v:UpdateDialog /></DataTemplate>
+  </UserControl.DataTemplates>
+
+  <UserControl.Styles>
+    <Style Selector="Border#DialogFrame">
+      <Setter Property="MaxWidth" Value="440" />
+    </Style>
+    <Style Selector="Border#DialogFrame.wide">
+      <Setter Property="MaxWidth" Value="600" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel>
+    <Grid RowDefinitions="48,*" ColumnDefinitions="Auto,*">
+      <!-- The title bar. Windows draws its buttons at the right end. -->
+      <Border Grid.ColumnSpan="2" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar">
+        <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" IsHitTestVisible="False">
+          <Image Source="/Assets/PassTunnel.png" Width="16" Height="16" RenderOptions.BitmapInterpolationMode="HighQuality"
+                 AutomationProperties.AccessibilityView="Raw" />
+          <TextBlock Text="PassTunnel" FontSize="12" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+        </StackPanel>
+      </Border>
+      <v:Sidebar x:Name="List" Grid.Row="1" Width="292" />
+      <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Page}" BorderBrush="{DynamicResource Hairline}"
+              BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" ClipToBounds="True" AutomationProperties.LandmarkType="Main">
+        <ContentControl x:Name="PageHost" Content="{Binding Page}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+      </Border>
+    </Grid>
+
+    <Panel IsVisible="{Binding HasDialog}">
+      <Border Background="{DynamicResource Scrim}" />
+      <Border x:Name="DialogFrame" Classes.wide="{Binding Dialog.IsWide}" Margin="24" VerticalAlignment="Center"
+              Background="{DynamicResource Page}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" CornerRadius="8"
+              ClipToBounds="True" KeyboardNavigation.TabNavigation="Cycle"
+              AutomationProperties.ControlTypeOverride="Window" AutomationProperties.Name="{Binding Dialog.Title}">
+        <ContentControl Content="{Binding Dialog}" />
+      </Border>
+    </Panel>
+  </Panel>
+</UserControl>

@@ -147,6 +147,7 @@ enum RenderSnapshots {
             try renderImportReview(model, home: home, store: store, now: now, to: out)
             try renderAnyConnect(model, store: store, now: now, to: out)
             try renderGlobalProtect(model, store: store, now: now, to: out)
+            try renderCertificates(model, store: store, now: now, to: out)
 
             // The menu bar panel. Pinned Work and Travel with the connected, connecting
             // and dropped ones (four of six listed, badges for them); Home Lab dropped without being pinned; nothing
@@ -691,6 +692,73 @@ enum RenderSnapshots {
                 snapshotAlert(ImportActions.typeAlert(for: nil, refusal: refusal), dark: dark, to: out, name: name)
             }
         }
+    }
+
+    /// A FortiGate profile (GlobalProtect for the last render) with a client certificate in the main window, light and dark, made for the renders and deleted
+    /// after: `certificate-detail` (named in "What the server receives"), `certificate-expiring` (the notice) and the
+    /// failure cards `error-certificate-required`, `-added`, `-refused`, `-expired` and `-asked-again`. No key or
+    /// certificate is made.
+    private static func renderCertificates(_ model: AppModel, store: ProfileStore, now: Date, to out: URL) throws {
+        var p = try store.create(name: "Office VPN", type: .forti)
+        p.host = "vpn.example.com"
+        p.username = "alice"
+        p.otpMode = .totp
+        p.otpDelivery = .separate
+        try store.save(p)
+        let id = p.id
+        model.previewTOTP[id] = try TOTP.decodeSecret("MZXW6YTBOI3DEMBZGQ2TMNZYHE4DCMRR")
+        let (states, errors, activity, selection) = (model.previewStates, model.previewErrors, model.previewActivity, model.selection)
+        defer {
+            model.previewStates = states
+            model.previewErrors = errors
+            model.previewActivity = activity
+            model.previewFailures = FailurePreview()
+            model.previewCertificates = [:]
+            model.selection = selection
+            model.previewTOTP[id] = nil
+            try? store.delete(id)
+            model.reload()
+        }
+        model.reload()
+        model.selection = id
+        model.previewStates = states?.filter { $0.key != id }
+        func event(_ ago: TimeInterval, _ kind: ActivityEvent.Kind) -> ActivityEvent { ActivityEvent(at: now.addingTimeInterval(-ago), kind) }
+        func certificate(_ days: Double) -> StoredClientCertificate {
+            .details(ClientCertificateDetails(subject: "alice", expires: now.addingTimeInterval(days * 86_400)))
+        }
+        func render(_ name: String, _ stored: StoredClientCertificate, reason: String? = nil, sent: Bool = false) {
+            model.previewCertificates = [id: stored]
+            if let reason {
+                let failure = ConnectionFailure(kind: .failed, at: now.addingTimeInterval(-2), reason: reason, credentialsSent: sent)
+                model.previewFailures = FailurePreview(failures: [id: failure])
+                model.previewErrors = (errors ?? [:]).merging([id: reason]) { $1 }
+                model.previewActivity = [
+                    id: [
+                        event(3, .connecting(host: "vpn.example.com", port: 443, transport: "tcp")),
+                        event(2, .failed(kind: .failed, reason: nil, credentialsSent: sent))
+                    ]
+                ]
+            }
+            for dark in [false, true] {
+                snapshot(
+                    SplitWindowRender().environmentObject(model), size: CGSize(width: 1080, height: 700), dark: dark, to: out,
+                    name: name, window: true)
+            }
+        }
+        model.previewActivity = [:]
+        render("certificate-detail", certificate(400))
+        render("certificate-expiring", certificate(12))
+        let reasons = ClientCertificateProblem.reasons
+        render("error-certificate-required", .none, reason: reasons[.required])
+        render("error-certificate-added", certificate(400), reason: reasons[.required])
+        try store.update(id) { $0.clientIdentity = UUID() }  // only a profile that has one gets it refused
+        model.reload()
+        render("error-certificate-refused", certificate(400), reason: reasons[.refused])
+        render("error-certificate-expired", certificate(-17), reason: reasons[.expired])
+        // Only a gateway reached after a sign-in of its own asks twice.
+        try store.update(id) { $0.type = .globalprotect }
+        model.reload()
+        render("error-certificate-asked-again", certificate(400), reason: reasons[.askedAgain], sent: true)
     }
 
     /// Palo Alto GlobalProtect in the main window, light and dark, on a profile made for them and deleted after (#233):

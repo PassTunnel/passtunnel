@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The privileged service, docs/WINDOWS_PRIVILEGED_SERVICE.md. It needs PassTunnelServiceCore.dll beside it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PassTunnel.ServiceClient/PassTunnel.ServiceClient.csproj" />
+    <Compile Include="../../Tests/windows/core-interface/PassTunnelCore.cs" Link="PassTunnelCore.cs" />
+    <Compile Include="../Shared/AdapterDevice.cs" Link="AdapterDevice.cs" />
+    <InternalsVisibleTo Include="PassTunnel.Service.Tests" />
+  </ItemGroup>
+</Project>

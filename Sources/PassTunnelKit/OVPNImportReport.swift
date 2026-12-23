@@ -15,6 +15,9 @@ public struct OVPNImportReport: Equatable {
     /// Every `remote`, in file order.
     public var servers: [OVPNAnalyzer.Server]
     public var certificates: [Certificate]
+    /// Embedded files that are not in the folder of the profile. A profile somebody else wrote can name any file of the user, so an app
+    /// can show them before it keeps what is in them.
+    public var outside: [OutsideFile]
     public var passwordMode: PasswordMode
     public var otpMode: OTPMode
     public var otpDelivery: OTPDelivery
@@ -34,6 +37,13 @@ public struct OVPNImportReport: Equatable {
             self.name = name
             self.file = file
         }
+    }
+
+    public struct OutsideFile: Equatable, Sendable {
+        public var line: Int
+        public var directive: String
+        /// In full.
+        public var path: String
     }
 
     /// What a new profile needs before it can connect without asking.
@@ -76,11 +86,12 @@ public struct OVPNImportReport: Equatable {
 
     /// Reads `text` as an import would: files it refers to are embedded from `baseDir` (none when nil),
     /// then every line the helper's sanitizer refuses is skipped or blocks (`OVPNSkipRules`). Throws only
-    /// what embedding a file throws (`ovpnReferencedFile`, `fileTooLarge`); blocking lines are reported.
-    public static func make(_ text: String, baseDir: URL?) throws -> OVPNImportReport {
+    /// what embedding files throws (`ovpnReferencedFile`, `fileTooLarge`, `ovpnNotAllowed` for more than `maxFiles`);
+    /// blocking lines are reported.
+    public static func make(_ text: String, baseDir: URL?, maxFileBytes: Int = .max, maxFiles: Int = .max) throws -> OVPNImportReport {
         let original = OVPNInliner.lines(text)
         let inlined =
-            try baseDir.map { try OVPNInliner.inlineMapped(text, baseDir: $0) }
+            try baseDir.map { try OVPNInliner.inlineMapped(text, baseDir: $0, maxFileBytes: maxFileBytes, maxFiles: maxFiles) }
             ?? OVPNInliner.Inlined(text: text, origins: Array(original.indices.map { $0 + 1 }), embedded: [])
         let rules = OVPNSkipRules.apply(inlined.text)
 
@@ -104,12 +115,20 @@ public struct OVPNImportReport: Equatable {
 
         let stripped = OVPNInliner.strippingCredentials(rules.text, blocks: [.authUserPass])
         let analysis = OVPNAnalyzer.analyze(stripped.text)
+        var outside: [OutsideFile] = []
+        if let baseDir {
+            for file in inlined.embedded {
+                guard let path = OVPNInliner.placeOutside(file.path, baseDir: baseDir) else { continue }
+                outside.append(OutsideFile(line: file.line, directive: file.directive, path: path))
+            }
+        }
         return OVPNImportReport(
             config: blocking.isEmpty ? stripped.text : nil,
             skipped: skipped,
             blocking: blocking,
             servers: OVPNAnalyzer.servers(stripped.text),
             certificates: certificates(in: rules.text, origins: inlined.origins, embedded: inlined.embedded),
+            outside: outside,
             passwordMode: analysis.passwordMode,
             otpMode: analysis.otpMode,
             otpDelivery: analysis.otpDelivery,

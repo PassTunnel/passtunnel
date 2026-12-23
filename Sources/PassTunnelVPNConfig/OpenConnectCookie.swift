@@ -1,4 +1,8 @@
+#if os(Windows)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The Cisco AnyConnect session cookie, from what the sign-in prints to what the tunnel run's `cookie` option
 /// must hold.
@@ -74,9 +78,11 @@ public enum OpenConnectCookie {
 
     /// `openconnect_strapkey=<base64>; webvpn=<value>`, split.
     static func strapParts(_ text: String) -> (key: Substring, value: Substring)? {
-        guard text.hasPrefix(strapName + "="), let separator = text.range(of: strapSeparator) else { return nil }
-        let key = text[text.index(text.startIndex, offsetBy: strapName.count + 1)..<separator.lowerBound]
-        let value = text[separator.upperBound...]
+        // A value cannot hold the separator, so more than two parts is not a cookie.
+        let parts = text.components(separatedBy: strapSeparator)
+        guard text.hasPrefix(strapName + "="), parts.count == 2 else { return nil }
+        let key = parts[0].dropFirst(strapName.count + 1)
+        let value = parts[1][...]
         guard isValidBase64(key), isValidValue(value) else { return nil }
         return (key, value)
     }

@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.FailureView" x:DataType="s:ProfileState">
+  <Border Classes="card">
+    <StackPanel Spacing="12" x:DataType="s:FailureCard" DataContext="{Binding Failure}">
+      <TextBlock Classes="wrap" Text="{Binding Message}" />
+      <Border Classes="inset" IsVisible="{Binding Line, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <StackPanel Spacing="3">
+          <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap">
+            <Run Text="{Binding Line.Label, Mode=OneWay}" Foreground="{DynamicResource Text2}" />
+            <Run Text="{Binding Line.Text, Mode=OneWay}" />
+          </TextBlock>
+          <TextBlock Classes="note" Text="{Binding LineReason}" />
+        </StackPanel>
+      </Border>
+      <ItemsControl ItemsSource="{Binding Facts}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="12" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="s:Fact">
+            <Grid ColumnDefinitions="28,*">
+              <c:Glyph Classes="good" Line="2.1" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" Data="{StaticResource IconCheck}" IsVisible="{Binding IsGood}" />
+              <c:Glyph Classes="waiting" Line="2.1" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" Data="{StaticResource IconWarning}" IsVisible="{Binding IsWarning}" />
+              <c:Glyph Classes="bad" Line="2.1" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" Data="{StaticResource IconError}" IsVisible="{Binding IsBad}" />
+              <c:Glyph Classes="quiet" Line="2.1" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0" Data="{StaticResource IconInfo}" IsVisible="{Binding IsHint}" />
+              <StackPanel Grid.Column="1" Spacing="1">
+                <TextBlock Classes="wrap" Text="{Binding Title}" />
+                <TextBlock Classes="note" Text="{Binding Detail}" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <Button Classes="link" FontSize="13" Content="{Binding Link}" Command="{Binding Open}" HorizontalAlignment="Left"
+                        IsVisible="{Binding Link, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Button MinWidth="120" Content="{Binding $parent[Border].((s:ProfileState)DataContext).CopyDetailsText}"
+              Command="{Binding $parent[Border].((s:ProfileState)DataContext).CopyDetails}" IsVisible="{Binding CanCopyDetails}" />
+    </StackPanel>
+  </Border>
+</UserControl>

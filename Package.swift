@@ -1,8 +1,8 @@
 // swift-tools-version:5.10
 import PackageDescription
 
-/// swift-crypto's `Crypto` (CryptoKit's API), for the targets that hash or encrypt; Linux only.
-let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
+/// swift-crypto's `Crypto` (CryptoKit's API), for the targets that hash or encrypt outside Apple platforms.
+let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))
 /// swift-crypto's `CryptoExtras` (scrypt, for the Linux file secret store); Linux only.
 let cryptoExtras: Target.Dependency = .product(name: "CryptoExtras", package: "swift-crypto", condition: .when(platforms: [.linux]))
 
@@ -24,7 +24,7 @@ let package = Package(
     ],
     // Declared on every platform, so one Package.resolved (and Dependabot, which runs on Linux) covers them all.
     dependencies: [
-        // App updates. The `passtunnel` CLI never starts the updater.
+        // App updates, in the app and in `passtunnel update`.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
         // CryptoKit's API on Linux (`crypto` above); Apple platforms use CryptoKit and never build it.
         .package(url: "https://github.com/apple/swift-crypto", exact: "5.2.0")
@@ -60,7 +60,11 @@ let package = Package(
                 "PassTunnelCLI", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig",
                 "PassTunnelShared", crypto
             ]),
-        .testTarget(name: "PassTunnelEditorTests", dependencies: ["PassTunnel", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig"]),
+        .testTarget(
+            name: "PassTunnelEditorTests",
+            dependencies: [
+                "PassTunnel", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig", .product(name: "Sparkle", package: "Sparkle")
+            ]),
         // The golden cases in fixtures/ (also read by the Android port), against PassTunnelKit alone.
         .testTarget(name: "PassTunnelKitTests", dependencies: ["PassTunnelKit", "PassTunnelVPNConfig"])
     ]
@@ -90,6 +94,32 @@ package.targets.append(
         name: "PassTunnelDaemonTests",
         dependencies: ["PassTunnelDaemon", "PassTunnelShared", "PassTunnelCore", "PassTunnelVPNConfig"]))
 #endif
+
+#if os(Windows)
+// swift test --filter still builds every target, and the other layers don't build on Windows.
+let windowsTargets: Set = ["PassTunnelVPNConfig", "PassTunnelKit", "PassTunnelKitTests"]
+package.targets.removeAll { !windowsTargets.contains($0.name) }
+package.products.removeAll { !windowsTargets.contains($0.name) }
+#endif
+
+// The C interface of the C# app and service on Windows (docs/WINDOWS_C_INTERFACE.md). Elsewhere only on
+// request, to check it there. Like PassTunnelHelper, the service links nothing of PassTunnelKit.
+#if os(Windows)
+let buildsCInterface = true
+#else
+let buildsCInterface = Context.environment["PASSTUNNEL_C_INTERFACE"] == "1"
+#endif
+if buildsCInterface {
+    package.targets += [
+        .target(name: "PassTunnelCBoundary"),
+        .target(name: "PassTunnelServiceInterface", dependencies: ["PassTunnelCBoundary", "PassTunnelVPNConfig"]),
+        .target(name: "PassTunnelAppInterface", dependencies: ["PassTunnelCBoundary", "PassTunnelKit", "PassTunnelVPNConfig"])
+    ]
+    package.products += [
+        .library(name: "PassTunnelServiceCore", type: .dynamic, targets: ["PassTunnelServiceInterface"]),
+        .library(name: "PassTunnelAppCore", type: .dynamic, targets: ["PassTunnelAppInterface"])
+    ]
+}
 
 // CI builds our own targets with warnings as errors (PASSTUNNEL_STRICT_WARNINGS=1, see
 // .github/workflows/ci.yml). It is a per-target flag, not `swift build -Xswiftc -warnings-as-errors`,

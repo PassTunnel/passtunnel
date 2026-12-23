@@ -1,0 +1,497 @@
+# Windows installer
+
+One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (issue #399). Afterwards the app starts and connects, and
+"Installed apps" in the Windows settings removes it again. What is installed: the app ([WINDOWS_APP.md](WINDOWS_APP.md)), the service
+([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)), the .NET and Visual C++ runtimes, OpenVPN 2.7.10 and its driver.
+
+**Status:** works on GitHub's `windows-2025` runner. In run 50970048016 on 2026-12-22 every step of the [proof](#checks) passed: a silent installation,
+a connection after a new sign-in, updates, one that fails, an older version refused, a repair, installing and uninstalling through the windows, an
+installation by an administrator for the person who is there, that person's profiles, a name after `/USER=` on the first page, both ways to uninstall,
+and OpenVPN installed before and after PassTunnel. After each uninstallation the computer was as before. **Not tried on Windows 10 and 11**
+([What stays open](#what-stays-open)), and not part of a release yet. In run 51005523377 all of this passed
+again, and a person who was signed in before the installation connected at once (issue #403).
+
+**The installer is a 64-bit program** since issue #408. In run 51053579612 on 2026-12-22 every step of both parts of the proof passed with it, among them the trace of an installer that is ended in the middle. On
+Windows 11 for ARM64 its first page opened, and a silent installation was refused with exit code 24. In run 51059139779 the first part passed again with the real 32-bit installer of 0.9.1 as the older version.
+Whether it starts on the PC of issue #408 is [open](#what-stays-open).
+
+**Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
+that to 0.9.2.
+
+**Beside an older driver of another program** (issue #402), run 51003019954 showed with OpenVPN 2.6.19 and ovpn-dco 1.3.3: installing, connecting, the access list, the driver unloaded and loaded again, an update, a repair,
+and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. In run 51010414163 every step of both parts
+of the proof passed, and with them what was open: PassTunnel goes on after OpenVPN 2.6 is uninstalled, an adapter that another program holds is left alone, one of theirs with our old device number too, and with
+a refused driver that comes after PassTunnel there is no session. Run 51017279381 showed one thing that stays behind: [our device, after a program took its driver away by force](#what-stays-open).
+
+| | |
+|---|---|
+| `packaging/windows/PassTunnel.nsi` | the one file: its windows, unpacking, the shortcut and the entry in "Installed apps" |
+| `packaging/windows/pictures`, `make-pictures.swift` | the app icon for the first and last page, one file for each scale from 100% to 200%, and what makes them from `Resources/AppIcon.icns` on a Mac |
+| `windows/PassTunnel.Setup` | a program without a window that does everything else and can undo it |
+| `scripts/build-windows-installer.ps1` | builds both on Windows, and puts everything together |
+| `scripts/build-nsis-windows.ps1` | builds the 64-bit parts of NSIS from its source |
+| `scripts/assert-windows-x64.ps1` | fails if anything in the installer would run as a 32-bit process |
+| `scripts/assert-windows-icon.ps1` | fails if `PassTunnel.exe` has no icon in all sizes Windows asks for |
+| `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
+| `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
+| `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
+| `Tests/windows/installer-proof-update.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
+| `scripts/sign-windows-update.sh` | signs an installer for the app's updates |
+| `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
+
+## Choices
+
+Sources were read on 2026-12-22 unless another date is given.
+
+### Installer tool: NSIS 3.13
+
+Nothing with a paid tier or a fee that could apply to us, so:
+
+| Tool | Licence | |
+|---|---|---|
+| **NSIS 3.13** (2026-09-27) | zlib/libpng; its bzip2 module has bzip2's licence, its LZMA module the CPL 1.0 with an exception for what is made with it. For any use, without a fee: <https://nsis.sourceforge.io/License> | used |
+| Inno Setup | free to use, but since 6.5 commercial users are asked to buy a licence, which its page calls "not strictly required": <https://jrsoftware.org/isorder.php>, <https://jrsoftware.org/isorder-terms.php> (dated 2026-08-13) | a paid tier |
+| WiX | MS-RL, but its binaries come with a maintenance fee for users with revenue: <https://raw.githubusercontent.com/wixtoolset/wix/main/OSMFEULA.txt> | a fee |
+| MSIX | part of Windows | must be signed, and its service and driver support does not fit |
+
+NSIS is not on the runner, and the build gets it ([below](#64-bits-only)). An NSIS script is hard to test, so it has only
+the windows and the unpacking. The rest is C# (`PassTunnel.Setup`), compiled ahead of time to one program that needs no runtime: it has to
+run while the folder with the runtime is being replaced.
+
+### 64 bits only
+
+Nothing in the installer runs as a 32-bit process. The first one did, with the start file and the plug-ins that NSIS publishes, and crashed on the first real PC before a window
+came (issue #408). 32-bit programs of others crashed there in the same way, and 64-bit ones did not. Why is not known, and it did not happen on GitHub's runners. Turning off a protection of
+Windows for the installer was not an answer.
+
+NSIS's source can be built for 64 bits, but its project publishes only the 32-bit parts. So `scripts/build-nsis-windows.ps1` builds the start file and the three plug-ins that are used (System,
+nsDialogs, nsExec), and puts them into NSIS's own package. Their source is not changed. Two files that only say how to build are: one leaves out zlib, which the compiler alone needs, and
+one tells SCons the name of the 64-bit assembler. The compiler of NSIS (`makensis.exe`) is the published one. It is a 32-bit program, runs on the build computer alone and is not shipped.
+
+| | |
+|---|---|
+| Pinned by its hash | NSIS's package and source, and SCons, which builds it |
+| Not pinned | Visual Studio, which also compiles our programs, and Python: those of the runner. `licenses\THIRD_PARTY_NOTICES.md` in the installed folder says which versions they were |
+
+`scripts/assert-windows-x64.ps1` looks into every file that is packed, and at the installer, whose start file the uninstaller has too. It fails on 32-bit programs and libraries. .NET libraries without native code
+can have a 32-bit header and still run as 64 bits. They pass, unless their header asks for a 32-bit process.
+
+**The address of the start file is fixed.** Windows puts the stack, the heap and all libraries, NSIS's plug-ins too, at addresses that cannot be guessed, but the start file itself always at the same one, as with every installer
+of NSIS. The header says otherwise, but the list of places to correct (relocations) is not there. NSIS's build leaves it out on purpose (`/FIXED` in `SCons/Config/ms`), and building with it would not be enough:
+`makensis` moves that list when it adds the icon and the texts, and neither its new place in the file (`CResourceEditor::Save`) nor its new address (`SetPESectionVirtualSize`) is written down. This was read in the source of 3.13. It would need a
+changed `makensis`. Memory without the right to run (DEP) is on.
+
+### What the starter of the installer cannot choose
+
+An administrator who allows the installer to start sees PassTunnel's name, but not with what words it was started, or by which program. So:
+
+- **No path comes from outside.** The log is always `%SystemRoot%\Logs\PassTunnel\setup.log`, in a folder only administrators can read or change. Whoever needs it
+  elsewhere copies it. It stays after uninstalling, and begins anew after 1 MiB. [`installer.log`](#when-it-ends-without-a-word) is beside it.
+- **`/USER=`** takes only a person's account, no group and no `Everyone`. A name with quotes, control characters or letters that are not seen is refused.
+  What was typed is never shown or written down: the first page shows the user as Windows writes it, and says that it came from the command.
+- **Helper**: `PassTunnel.Setup.exe` runs from `%ProgramFiles%\PassTunnel.setup`, which only administrators can even read. A file in it, open for the installer
+  alone, makes sure that only one runs at a time. A standard user can neither change the program nor pretend that an installer is running.
+- **`/UPDATE`** leaves out the first and the last page. Any program can start the installer with it, and the question of Windows is still there. `/ENDS` beside it says that a connection may end. It chooses nothing else,
+  and does not go with `/USER=`, because no page would show the name.
+- **`PassTunnel.Setup.exe update VERSION SHA256`** takes no path. It looks for the two files itself, and they must be that version with that hash ([One click](#one-click)).
+- **What is left:** NSIS unpacks its own plug-ins and pictures below `%TEMP%` and copies the uninstaller there before it runs. Those folders are writable for administrators
+  alone, but `%TEMP%` itself belongs to the account that elevates. If that is the person's own account, a program that already runs as this person could try to exchange such a
+  folder in the moment before it is used. With another administrator's account it cannot. NSIS has no other place for them.
+  For an update by the app, `%TEMP%` is a folder in `%ProgramFiles%\PassTunnel.update`, so there this is not open.
+
+### Packages
+
+`nuget.config` names nuget.org as the only source. Each Windows project has lock files with the hash of every package, one for .NET 9 and, for what is in the installer, one for
+.NET 10. Every build uses them in locked mode, and one without a lock file fails. What .NET adds outside of lock files (its runtime, the program's
+start file) is pinned in `build-windows-installer.ps1`, which fails for each package that is in neither place. `windows/Directory.Build.props` says how to renew them.
+
+### OpenVPN: its official parts, in our own folder
+
+`%ProgramFiles%\PassTunnel\openvpn` gets `openvpn.exe`, its DLLs and `tapctl.exe`, taken unchanged from the official
+`OpenVPN-2.7.10-I001-amd64.msi` during the build. The build checks the pinned SHA-256 and the publisher's signature of the package, then
+the signatures of the parts, with the signer's whole name. Running the official installer on the user's computer was the other way:
+
+| | Our own folder | The official installer |
+|---|---|---|
+| A computer that has OpenVPN | its OpenVPN stays as it is | is replaced by our version, or replaces ours |
+| Updates | with ours, tested together | the user or OpenVPN's updater changes the version under the service, which reads OpenVPN's log |
+| Uninstall | our folder goes | nobody knows whether the user still wants it |
+| Trust | the folder is ours, and the service checks it | the same, but in a folder others install into |
+| Also installs | nothing | a window of its own, two services, an entry at the start |
+| Licence | the same duties, and we have to publish the source | OpenVPN's own download |
+
+A security fix in OpenVPN therefore needs a new PassTunnel, as on the Mac.
+
+**Old encryption.** The package also has OpenSSL's `legacy.dll`, which stays out. OpenVPN loads it only for the option `providers`, which PassTunnel refuses in
+every profile, as on the Mac. So a PKCS #12 file locked with RC2, the default before OpenSSL 3, does not open. The user has to export it again
+with AES. To open such files one day, the service itself would have to ask for `--providers legacy default`, and the file
+would go to `openvpn\ssl\modules`, where the service already [lets `openvpn.exe` look](WINDOWS_PRIVILEGED_SERVICE.md#nothing-from-another-openvpn).
+
+**Licence.** OpenVPN is GPL-2.0 and a program of its own that the service starts, as on the Mac. Its licence text and those of its parts are in
+`%ProgramFiles%\PassTunnel\licenses`. The texts and versions are listed in [THIRD_PARTY_NOTICES.md](../packaging/windows/THIRD_PARTY_NOTICES.md) there. The build makes a second file, `PassTunnel-X.Y.Z-Windows-third-party-source.zip`, with the source of
+OpenVPN, LZO and the driver at the versions used, OpenVPN's own build scripts, and vcpkg's recipes for LZO and LZ4. It has to be published beside each installer: that is the
+offer the GPL asks for ("equivalent access to copy the source code from the same place", section 3).
+
+### The driver is shared with everybody
+
+ovpn-dco 2.8.15 comes from its own official release, also with a pinned SHA-256 and Microsoft's signature. It is the version in OpenVPN's package, but unpacking
+that package leaves the driver out, because it is offered only after a look at the Windows it is installed on. Windows has one `ovpn-dco.sys` for all programs, so it is not ours alone:
+
+| On the computer | What the installer does |
+|---|---|
+| no ovpn-dco | adds ours, and writes down under which name Windows keeps it |
+| one that somebody else brought, 1.3.1 to 1.3.4, 2.5.9 to 2.7.x, 2.8.2 or later | makes its adapter on that one and adds nothing |
+| one that somebody else brought, any other | stops before it changes anything |
+| two versions of somebody else, and a new adapter would get another one than theirs have | stops before it changes anything |
+| only ours, older | adds the newer one, for every adapter with our driver. If another program has made one of its own on it, that one gets the newer driver too |
+
+`DriverChoice.cs` alone decides this, with the versions in `windows/Shared/AdapterDevice.cs`. The service asks for the same versions before every session. It never tells the user to update, remove or close another program.
+
+- **Why ours is not added beside another.** 1.3.3 and 2.8.15 have the same hardware id, service and file. A new adapter gets the package with the latest date, then the highest
+  version, and Windows then puts that file in the place of the one all adapters use. So another package could change the driver of the other program.
+- **Why some are refused.** With 1.3.0 and older, and with 2.0 to 2.5.8, a program on the computer can crash Windows (CVE-2025-50054). The fix is in 1.3.1 and in 2.5.9. 2.8.0 and 2.8.1
+  write past a buffer with the keys that OpenVPN 2.7 uses from 2.8 on. Both were read in the driver's history. A newer one, 3.x among them, is used but was never tried.
+- **What an older one still has.** 1.3.1 to 1.3.3 can hang Windows (CVE-2026-105390, fixed in 1.3.4 and 2.8.8), and some before 2.8.14 have other known flaws. They are there with or without PassTunnel, which cannot
+  repair the driver of somebody else, but a tunnel of PassTunnel meets them too.
+- **Who may open the adapter** is up to the service: [Few rights for OpenVPN](WINDOWS_PRIVILEGED_SERVICE.md#few-rights-for-openvpn).
+
+What happens later:
+
+| | |
+|---|---|
+| OpenVPN's installer comes after PassTunnel | it moves every adapter to its driver, ours too, even to an older one. PassTunnel goes on with it, or refuses to connect if it is one of the refused versions |
+| OpenVPN is uninstalled | PassTunnel goes on: the service [restarts its adapter](WINDOWS_PRIVILEGED_SERVICE.md#few-rights-for-openvpn) if it has to. Windows refuses to delete a driver that our adapter uses, so it stays, also after PassTunnel is uninstalled: it is not ours |
+| a program takes the driver away by force | our adapter has none. The app says that it is missing and to install PassTunnel again, which makes a new one, with our driver if no other is left |
+| another OpenVPN takes our idle adapter | the connect is refused until it is free, as before |
+
+Windows gives the device number of an adapter that is gone (`ROOT\NET\0001`) to the next one, and can keep the entry that names it. So an adapter counts as ours only if the settings
+of the device's driver name our GUID too. A device without a driver has no such settings: it is ours if it was made for ovpn-dco and no other adapter names it. This is checked again right before it is removed.
+A device of another program that got our number while Windows kept our entry, never had a driver and is named by no adapter would be taken for ours, which is very unlikely.
+
+The uninstaller always removes our adapter, and never the driver of somebody else. It removes ours only if no adapter of others uses it, and, when it is the only one, OpenVPN itself is
+not installed. It never forces Windows to.
+
+The adapter `PassTunnel` is always our own, known by its GUID. An adapter with that name that is not ours stops the installation.
+
+### .NET 10 and Visual C++ in the folder
+
+- **.NET** is in the folder (self-contained), one copy for app and service. Nobody has to install it, and no other program can change its version.
+  .NET 9, which the projects are built with elsewhere, has had no security updates since 2026-11-10
+  (<https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core>). The installer has .NET 10 (until 2028-11-14), at a pinned
+  version whose package hash is checked. **A security fix in .NET needs a new PassTunnel.**
+- **Visual C++**: `vcruntime140.dll`, `vcruntime140_1.dll` and `msvcp140.dll` beside the program, which Microsoft allows
+  (<https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files>). They come from the runner's Visual Studio. Its version moves,
+  so no hash can be pinned; Microsoft's signature is checked, and the hashes are in the file list.
+
+`FILES.sha256` in the folder lists every file. The installer checks it before it changes anything, so that a file taken away by a virus scanner
+is noticed.
+
+## Installing
+
+Windows 10 from build 17763 (1809, the oldest that still gets updates: <https://learn.microsoft.com/en-us/windows/release-health/release-information>)
+and Windows 11, x64. On a 32-bit Windows the file does not start, and Windows says so. On ARM64 it stops. An ARM64 version needs the ARM64 package of OpenVPN and another `-r`; nothing here is in its way.
+
+The folder is always `%ProgramFiles%\PassTunnel`. The service trusts only a folder that administrators alone can change, and a choice would make it easy
+to pick another.
+
+1. Look: no other program has an installed file open ([Files that are open](#files-that-are-open)), the files are complete, no newer version is installed, the driver, the service and the adapter's name are free or ours.
+   Until here nothing is changed. A program that has a file open is named with its process number, and never ended.
+2. Close the app of every user. It is asked first, as Windows does it for an update. Windows cannot ask in another session, so the person there gets a message for half a
+   minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
+3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
+4. Driver, adapter, group, service. Those that are there stay.
+5. Start the service, and see that it keeps running. Put the command on the PATH.
+6. Write down the version, and delete the old folder.
+
+If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
+installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 6, the service may not start until the
+installer is run again, which first goes back to the old version.
+
+From step 3 on the registry says `Unfinished`, with the version before. Taking that value away is the last thing an installation does, and one single step: until then the old folder is the version that counts, whatever number is
+written beside it. If the way back does not work either (exit code 31), the value and the old folder stay, and the next installer goes back first, also one that then installs nothing.
+
+The same version again repairs an installation, also a service that starts another program or as another account. An older one is refused.
+
+### Files that are open
+
+Windows tells which programs have an installed file open (Restart Manager). On a real PC it took 60 seconds to answer, and named two processes that were gone by then (issue #440). So whoever it names is asked for
+by number and start time, and a process that has ended does not count. The installer looks at least twice and gives them ten seconds. After that it names them and offers to try again; nothing was changed then. Without windows,
+and in an update from the app, it stops with the exit code 25. After any failure the button of the window says "Close".
+
+### The group, and the first start
+
+Only members of `PassTunnel Users` may use the service. The installer adds the person who is signed in where it runs, not the
+administrator whose name was typed for the elevation. Without anybody signed in (remote management) it takes `/USER=name`, or adds nobody and says so.
+
+An update adds nobody, because whoever is missing may have been left out on purpose. The exception is a name after `/USER=` that the first page has shown, when the
+administrator then goes on. With `/S` there is no page, so the log says that the user was not added, and the command that does it. If the group has no member that Windows
+still knows, the last page and the log say that nobody can connect yet.
+
+The last page starts the app with the rights of the person whose desktop it is, never with the installer's. If that cannot be done, it says that PassTunnel is in the Start menu.
+
+**The person can connect at once**, without signing out of Windows. Windows itself notices a new member only at the next sign-in, so the service looks who is in the
+group ([Who may ask](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask)). The same goes for somebody who is added by hand later.
+
+### The command on the PATH
+
+`bin\passtunnel.exe` is for the [command line](WINDOWS_APP.md#command-line). It is a second start file for the app's program, with a console. The folder `bin` has nothing else in it, because it is on
+the PATH of the computer, where other programs look for commands and DLLs. It is the last entry, and only administrators can change the folder.
+
+- **Only our entry is touched.** The PATH is read and written as it is in the registry, with its variables, its kind (`REG_SZ` or `REG_EXPAND_SZ`) and its empty entries, and never goes through NSIS.
+- **An entry that was there before** stays, also after uninstalling. That ours is ours is written down before it is added, so it is also found after a power cut.
+- **No room.** Above 8191 characters the command line of Windows cannot work with the PATH any more. If ours would go beyond that, or the PATH is no text, it is not added, and the log says so. PassTunnel works without it.
+- **An update** leaves the entry where it is, and adds it again if it is gone. It ends a command that hangs, which would keep the old files in use.
+
+### For administrators
+
+`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice]` installs without a window. The exit code is 0 when it worked. The log is
+`%SystemRoot%\Logs\PassTunnel\setup.log`.
+
+| Exit code | |
+|---|---|
+| 1 | another installer or uninstaller runs, or it failed before anything was changed |
+| 2 | the name after `/USER=` is not a user |
+| 20 | a newer version is installed |
+| 21 | another program's OpenVPN driver that PassTunnel cannot use, or only with a change to it |
+| 22 | an adapter with the name `PassTunnel` that is not ours |
+| 23 | the files are not complete. For `update`: the signature or the file is not right |
+| 24 | this Windows is too old or not x64 |
+| 25 | another program has files of PassTunnel open. The log names it |
+| 26 | a service with the name `PassTunnel` that is not ours |
+| 27 | an update by the app would end a connection, and nobody has agreed to that ([One click](#one-click)) |
+| 30 | it failed, and everything is as it was |
+| 31 | it failed, and something could not be undone. The log says what |
+
+`"%ProgramFiles%\PassTunnel\Uninstall.exe" /S [/FORGET]` uninstalls. It goes on as a copy of itself and so always ends with 0 at once. Whoever needs the exit code copies
+`Uninstall.exe` to another folder and starts the copy with `/S _?=C:\Program Files\PassTunnel`, at the end and without quotes. It is then 0, 1 or 25.
+
+### When it ends without a word
+
+`setup.log` begins with `PassTunnel.Setup.exe`, which the installer has to unpack first. What the installer itself does is in `%SystemRoot%\Logs\PassTunnel\installer.log`, line by line before it does it. So after a crash
+the last line says where that was:
+
+```powershell
+# As administrator
+Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
+```
+
+- It is written from the first line of the script on, without a plug-in. **A crash before that leaves no file**: then it was in NSIS's start file or in what Windows and other programs load into it, and the
+  event log of Windows ("Application Error") is the place to look.
+- It has the version, the steps and exit codes, nothing about the person or the computer, and begins anew each time: a few hundred bytes. When all went well it is deleted, also by the uninstaller. It stays after an
+  installation that failed, was refused or was cancelled.
+- Only administrators can write there. They alone can read it, too, from the second step on. If the folder is new and the first step fails, others can read the two lines that are there.
+  If the file cannot be closed to them, it is deleted, and the installer goes on without it.
+
+## Uninstalling
+
+It ends the app and a connection, and takes away the service, the rules for names, the adapter, the driver under the conditions above, the group if the
+installer made it, the entry in the PATH, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
+rest is, and the entry in "Installed apps" stays, so that it can be tried again. If another program has an installed file open, nothing is removed at all.
+
+- **Profiles and passwords stay**, unless the person ticks "Also delete my profiles and passwords" (`/FORGET` with `/S`), which is off at first. Then the folder
+  `%LOCALAPPDATA%\PassTunnel` of that person goes. It is deleted with the person's own rights, not as administrator, so that a link in it leads nowhere else. If nobody's desktop is there, it stops
+  before it removes anything, instead of deleting the administrator's.
+- **Other users' profiles** always stay. The page says so.
+- **"Start with Windows"** is an entry in each user's registry. It is removed for everybody who is signed in. Windows does not load the registry
+  of the others, and the uninstaller does not either: such an entry stays, and does nothing.
+
+## Updates
+
+Since issue #430 the app finds the updates that are meant for it and installs one with a click, and `passtunnel update` does the same with the same code (`Live/Updater.cs`).
+It never starts by itself.
+
+### Finding one
+
+The app asks GitHub once a day, and once more when betas were turned on or off. "Check for updates automatically" turns that off, and "Check now" asks at once.
+
+- **What is asked.** One `GET https://api.github.com/repos/PassTunnel/passtunnel/releases?per_page=100&page=1`, with the name `PassTunnel` as the user agent, which GitHub asks for
+  (<https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api>). Not `releases/latest`: that leaves out betas, and a release for the Mac alone would hide the installer in the one before.
+  Only if all 100 releases of a page are for others does it ask for the next one, up to the fifth.
+- **What counts.** The highest version among the releases that have the installer for Windows. A release without one is passed over.
+- **Betas.** `vX.Y.Z-beta.N` is one, and is older than `vX.Y.Z`. "Get beta versions" in the settings is off for whoever has a stable version. Whoever has a beta gets the next one unless that was turned off, because
+  nothing else would tell about it, and the stable version when it is there. Turning it off also ends the download of a beta, and an answer that was on its way is not used. A pre-release on GitHub without `-beta.N` in its tag is not shown to anybody.
+- **What a hostile answer could do.** From the answer the app takes version numbers and GitHub's numbers for two files, no address and no text, and at most 4 MiB. It follows no redirect. It can say
+  "Version X.Y.Z is available", for which there is then no signature. It can keep quiet about a new version, which nobody notices. And it can **offer an older true version as the newest**, if that is still newer than the installed one,
+  also one that was taken back: the signature says that a version is ours, not that it is the last. Remembering the highest version once seen would not help an app that has not seen it, and would keep everybody from the version before a
+  release that was taken back. So a release with a fault needs a higher version, not only to be deleted. An answer has 30 seconds, however steadily it comes.
+
+### The proof of a download
+
+Beside each installer a release has `PassTunnel-X.Y.Z-Windows-x64.update`, a text of seven lines that `scripts/sign-windows-update.sh` writes:
+
+```text
+PassTunnel update 1
+version 1.9.0
+platform windows-x64
+file PassTunnel-1.9.0-Windows-x64.exe
+size 98304000
+sha256 …
+signature …
+```
+
+The signature is ECDSA with P-256 and SHA-256 over the six lines before it. The public key is `windows/Shared/update-key.pem`, built into the app and into `PassTunnel.Setup`. Version, platform, name, size and hash are all
+signed, so no other true file of ours can be passed off as this version, and nothing that is not newer than the installed one is taken. **Without that file a build has no key and installs nothing**: the button opens the page, as before.
+
+**Why not Sparkle's key**, which signs the Mac's updates:
+
+| | A key of its own | Sparkle's Ed25519 key |
+|---|---|---|
+| Checking | part of .NET, which calls Windows | neither has Ed25519, so somebody else's cryptography would run as administrator |
+| If it leaks | the Mac is not touched, and the other way round | both platforms at once |
+| If it has to change | a new version for Windows | Mac apps that have the old one could not be updated any more |
+| Cost | one more secret to keep | none |
+
+### One click
+
+1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, it says that too, and not who or with what: the service keeps that to itself, but Windows tells everybody which programs
+   run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
+2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
+   compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
+3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
+   Before the download the app has looked once more. If there is another version now than the one that was clicked, it shows that one and waits for another click.
+4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads the download with the
+   rights of the person at the desktop, so that a link there leads to nothing that person cannot read. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
+   compared before a byte of it is written, copied, and the copy compared again. It is then started without closing the file in between, so nobody can change it. Whatever was in the folder before is deleted, never started.
+   The copy starts it only when the first Setup says so. That one waits 4 minutes at most, and then ends the copy without having said it. So what the app calls failed does not start later.
+5. **The installer runs** from there with `/UPDATE`: a window with the progress and nothing to click, and the rules under [Installing](#installing), so that a failure brings the old version back. If it fails, it says why.
+   If there is a connection of anybody now, or one is being prepared, and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
+6. **Afterwards** the app opens again if the installer has closed it, not if the user had, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
+
+Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can and still offers the page. How long the installer takes has no limit, because it can show a message that
+somebody has to read. Until that is closed, `update --check` says `installing`, as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
+"Cancel" and Ctrl+C work until Windows asks.
+
+### Who could exchange the file
+
+| Who | |
+|---|---|
+| GitHub, a proxy, somebody in between | cannot: the signature is not theirs. They can keep a new version from being seen |
+| another user of the PC | cannot: neither folder is open to that user |
+| another program of the same user | can change the download, which step 4 then refuses, also if it is another true version. It cannot change the copy, and nothing is started from the download |
+| the same, against the question of Windows | can ask for administrator rights itself, at a moment when the user expects it, also for our Setup with a true newer version that the user has not seen. That is so without PassTunnel too. It can also change the running app, whose words then mean nothing, but not step 4 |
+| a program that already runs as administrator | everything. On an account with administrator rights, Windows itself does not call its question a boundary (<https://www.microsoft.com/en-us/msrc/windows-security-servicing-criteria>) |
+
+The question of Windows shows "Unknown publisher" until our programs are signed.
+
+## Signing and checking a download
+
+This is about the first download by hand. [The app's own updates](#the-proof-of-a-download) are signed with a key of ours, which Windows does not know.
+
+It is unsigned for now. Windows SmartScreen shows "Windows protected your PC", and the person has to choose "More info", "Run anyway". The question for administrator
+rights says "Unknown publisher". The release page has to say that, and how to check the file:
+
+```powershell
+Get-FileHash .\PassTunnel-X.Y.Z-Windows-x64.exe
+```
+
+The result must be the line in `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt`. A workflow of the release can also attest it, as it does for the Mac
+([Checking the provenance](RELEASING.md#checking-the-provenance)).
+
+**Later**, nothing has to be designed again: `build-windows-installer.ps1 -SignWith script.ps1` calls the script with the path of each file that is not signed yet: our
+programs and DLLs one by one before the file list is made, the uninstaller while NSIS makes it, and the finished installer. SignPath Foundation signs open source projects
+without a fee (<https://signpath.org/terms>). Its terms want an automatic build from the public source, no parts that are not open source except
+system libraries, and its name as the publisher. Whether Microsoft's Visual C++ files and the runtime count as system libraries is **a question to ask them**.
+
+## Version
+
+There is one version for all platforms, in the git tag; `scripts/next-version.sh` computes the next from the commits ([Choosing the version](RELEASING.md#choosing-the-version)).
+No file here has a version of its own: `build-windows-installer.ps1 -Version X.Y.Z` gives it to the programs, the installer and "Installed apps", as
+`build-app.sh --version` does on the Mac.
+
+A beta is `X.Y.Z-beta.N`, with a tag of its own ([Betas for Windows](RELEASING.md#betas-for-windows)). `next-version.sh` does not count such tags. In a program's file version, which has only numbers, it is `X.Y.Z.0`.
+
+## Publishing it with a release
+
+Betas have a workflow of their own ([Betas for Windows](RELEASING.md#betas-for-windows)), and the page <https://passtunnel.github.io/windows/> leads to the newest one. Stable releases do not have the installer yet, and `release.yml` is
+unchanged: whether the Windows version is ready is the owner's decision. [RELEASING.md](RELEASING.md#windows-installer) says what
+a release would have to do. As soon as one has the installer, the app tells its users about it.
+
+## Checks
+
+```sh
+dotnet run --project Tests/windows/setup
+```
+
+The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Then, on a fresh runner:
+
+1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
+2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
+   through the installed service to the server in WSL. Start the installed app. `passtunnel` is found through the PATH and says the same, and nothing of it to another user
+3. update while connected, and while a `passtunnel` hangs: the connection ends, the network is as before, the profiles stay
+4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
+5. a silent update with a name, which adds nobody. An update while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.setup`
+   and `state`. Two installers at once. A file that a standard user's program has open: it is named and nothing changes, for the uninstaller too, with its exit code
+6. uninstall, again while a `passtunnel` hangs, and compare with before: the PATH, services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
+   lists, rules for names, firewall and certificates
+7. install with the windows, with a picture of each, and uninstall the same way: the box for the profiles is off at first, and with a tick the profiles of
+   that user go and not those of the others
+8. the same while the desktop belongs to a standard user's process and the installer runs as another account: that person gets into the group, the app runs as
+   that person, and that person's profiles go. A name after `/USER=` is on the first page
+9. install OpenVPN after PassTunnel, and before it: it must have the same files, driver, adapters and services after PassTunnel is gone
+10. a service named `OpenVPNServiceInteractive` whose program belongs to another product: the same process, settings and file after installing, updating and uninstalling
+
+In between it looks that nothing installed is a 32-bit program, ends an installer in the middle to see what `installer.log` says, and that this file is there after each failure and gone after each success.
+
+On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
+
+1. install and connect as a standard user, without another driver package. The evidence has the driver of each adapter, the version that is loaded, the access lists, and who may open what
+2. an adapter that only administrators may open: the service gives it a list, and a standard user still may not open it. One that another program holds: it is in use, and gets none
+3. connect after every adapter was off and the driver unloaded; update; repair
+4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
+5. a newer package that nobody uses: the installer stops and changes nothing. An adapter of theirs with the device number that ours had: it stays, and ours is made anew
+6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
+7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
+
+On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
+thrown away. The script refuses both options for a build with its source, which is what others get. It also looks into the finished programs for keys and servers, and the workflow builds the version for others while the environment
+names other ones.
+
+1. a beta is not offered to a stable version, nor a newer release for the Mac alone
+2. `PassTunnel.Setup.exe update`, as administrator, refuses one changed bit, another key, another true installer with and without its own signature, the installed version and a missing signature. Nothing is stopped or left.
+   It does not start a true installer that lies in the protected folder, nor one that it has checked, when the program is gone that waits for it. `/UPDATE` with `/USER=` is refused, and that user is not in the group
+3. the app says that a changed download is not the update, and still offers the page. The command refuses it, one with another key, and a true older one under a new number
+4. betas are turned on in the app's window and "Update" is clicked: the beta is installed and the app is open again, with the same profiles and settings
+   Then a connection that is only being prepared: Setup stops with 27. Another program with Setup's name is no update that runs
+5. the one that fails, while something keeps the way back from working: exit code 31, and the next installer, which refuses to install, brings the beta back. Then `passtunnel update` with the one that fails: `installing` as long as
+   its message is open, the beta still works, and `update --check` tells it
+6. while connected, the command wants an answer and changes nothing without one. Setup without the word that a connection may end stops with 27, and the connection stays. When another user is connected, the command says so without a name. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
+7. the version that others get refuses what the test builds take
+8. every request had only the address, the host and the name `PassTunnel`; after uninstalling, the computer is as before
+
+On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says
+little about a PC with x64, and nothing is installed.
+
+The installer, its hash, the source archive and the pictures are the workflow's artifacts.
+The version of the one to try is 0.9.2. To tell a new build from the one on a computer, start the workflow by hand with another
+X.Y.Z above 0.9.1: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
+With X.Y.Z-beta.N, such as 0.9.4-beta.1, whoever installs it is offered the betas after it without a setting. Such a run leaves out the part
+"Update from the app and the command", which needs a stable version.
+
+If the job ends with "The hosted runner lost communication with the server", see [A lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner).
+
+## What stays open
+
+- **When a program takes the driver away by force**, PassTunnel gets a new adapter, but the old device stays in Windows without a driver, also after uninstalling. In run 51017279381 the installer did not find it any more: Windows
+  seems to delete the entry that names the device together with the driver. The step passed in run 51010414163 only because it did not look for such devices, and the device numbers there suggest the same. It does nothing
+  as it is. If another program brings ovpn-dco later, Windows makes one more adapter of it ("Local Area Connection"). An administrator can remove it in the Device Manager.
+- The reason of the crash in issue #408, and whether the 64-bit installer starts on that PC.
+- Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
+- Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
+- **Updates were only tried against a server on the same computer**, not with a real release, and never with the real question of Windows: on the runner it is off, so the rights are there without it. So nobody has seen
+  what happens when it is refused, or when the name of another administrator is typed.
+- If GitHub answers with an old list, or not at all, the app cannot know that there is something newer, and may offer an older true version that is newer than the installed one ([Finding one](#finding-one)). It says when it last asked.
+- Another user whose connection an update ends is only told by the message that the app closes, so not if the app does not run there. Somebody who connects in the last moment, after the installer has looked, is not asked either.
+- A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
+- The first installer by hand warns about a connection on its first page, whether there is one or not.
+- If the PC is shut down while the message of a failed update is open, `update --check` says only that it failed. The reason is in `setup.log`. Nobody has left that message open for longer than a minute in the proof.
+- If the local disk does not answer, the app waits for it, with an update as with the profiles.
+- If the update's installer is ended by force, `%ProgramFiles%\PassTunnel.update` stays until the next update or the uninstaller.
+- How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen
+  with another one Windows enlarges the window and it is less sharp.
+- SmartScreen, the question for administrator rights with another person's password, and virus scanners other than Defender. In the proof a small program stands for
+  that person's Explorer. If Windows does not give the installer the rights of a real one, the app is not started from the last page, and the profiles cannot be deleted.
+- The message to people in other sessions of the same computer.
+- A connection of another program through ovpn-dco while PassTunnel is installed or removed.
+- The driver gives the name `\\.\ovpn-dco` only to the first adapter. If that is ours and PassTunnel is uninstalled, the other OpenVPN does not find the driver until its adapter or Windows starts again, and
+  works without data channel offload meanwhile, or not at all. This was read in the source. The uninstaller does not restart the adapter of another program.
+- Beside a driver that is refused, PassTunnel cannot be installed. An adapter with another driver (tap-windows6) would do, and is the next step.

@@ -3,8 +3,8 @@ import Combine
 import Sparkle
 import SwiftUI
 
-/// App updates through Sparkle (feed and public key in Info.plist). Created only in GUI mode: the
-/// `passtunnel` CLI and the screenshot renderer never start the updater.
+/// App updates through Sparkle (feed and public key in Info.plist). Created only in GUI mode;
+/// `passtunnel update` has Sparkle without windows (`CommandLineUpdater`).
 @MainActor
 final class AppUpdater: NSObject, ObservableObject {
     /// nil until the GUI starts it, and in copies without a feed (`swift run`, tests).
@@ -21,12 +21,15 @@ final class AppUpdater: NSObject, ObservableObject {
     /// Stands in for the updater where there is none (unbundled runs): nothing checks, nothing changes.
     static let placeholder = AppUpdater(starting: false)
 
-    /// Starts the updater when this is a bundled app with a feed URL. GUI mode only.
+    /// Whether this is a bundled app with a feed URL and a key.
+    static var isConfigured: Bool {
+        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil
+            && Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil
+    }
+
+    /// Starts the updater when it is configured. GUI mode only.
     static func start() {
-        guard shared == nil, Bundle.main.bundleURL.pathExtension == "app",
-            Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil,
-            Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil
-        else { return }
+        guard shared == nil, isConfigured else { return }
         shared = AppUpdater(starting: true)
     }
 

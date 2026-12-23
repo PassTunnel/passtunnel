@@ -1,0 +1,72 @@
+namespace PassTunnel.App.State;
+
+/// What the views can ask for beyond showing something else: `LiveActions` does it, and `ExampleActions` pretends to for the pictures.
+public interface IAppActions
+{
+    /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
+    void Connect(ProfileState profile, string? password = null, string? code = null);
+
+    /// Also ends a connect that is under way.
+    void Disconnect(ProfileState profile);
+
+    /// Reads an .ovpn file and shows its review, or why it cannot be added.
+    void OpenFile(string path);
+
+    /// Reads the clipboard into `secret`: a picture of a QR code, or text.
+    void PasteSecret(SecretState secret);
+
+    /// Reads the QR code in a picture file into `secret`.
+    void ReadPicture(SecretState secret, string path);
+
+    /// Reads a QR code that is on the screen now into `secret`.
+    void ScanScreen(SecretState secret);
+
+    /// Checks what was typed into `secret`.
+    void ReadSecret(SecretState secret);
+
+    /// Works out the code of `secret` again, after its settings were changed.
+    void ShowCode(SecretState secret);
+
+    /// Null when it could not be saved. Then the review says why.
+    ProfileState? Add(ReviewState review);
+
+    /// Reads another .ovpn file for the profile, or says in `edit` why it cannot be used. Nothing is saved yet.
+    void ReplaceFile(EditState edit, string path);
+
+    /// False when it could not be saved. Then `edit` says why.
+    bool Save(EditState edit);
+
+    /// Adds the account or changes it. Null when it could not be saved. Then `edit` says why.
+    ProfileState? Save(AccountState edit);
+    void Delete(ProfileState profile);
+    void CopyUserName(ProfileState profile);
+
+    /// The saved password alone.
+    void CopyPassword(ProfileState profile);
+    void CopyCode(ProfileState profile);
+    void CopyPasswordAndCode(ProfileState profile);
+    void CopyDetails(ProfileState profile);
+    void CopyCommand(SetupState setup);
+
+    /// Asks the service again, and leaves the page `SetupState` when it answers.
+    void CheckService();
+
+    /// Asks GitHub now. The settings show the answer.
+    void CheckForUpdates();
+
+    /// Downloads the new version, checks it and starts its installer. Asks before it ends a connection. The settings show how it goes.
+    void InstallUpdate();
+
+    /// Only while it downloads.
+    void CancelUpdate();
+    void OpenDateAndTime();
+    void OpenPage(AppPage page);
+    void ShowWindow();
+    void Quit();
+
+    /// After the question whether to disconnect.
+    void DisconnectAndQuit(QuitQuestion question);
+}
+
+/// What the links in the settings open.
+public enum AppPage { Licenses, Privacy, SourceCode, NewVersion }

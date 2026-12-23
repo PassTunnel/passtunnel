@@ -1,4 +1,10 @@
+#if os(Windows)
+// The privileged service on Windows loads only this part of Foundation, and none of ICU. So this module and the service
+// do without the rest.
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Checks an OpenVPN client config before the helper runs it as root.
 ///
@@ -154,7 +160,7 @@ public enum OVPNSanitizer {
     /// (it stops on one, or ignores one after `setenv opt`) is skipped too; the sanitizer refuses those.
     public static func tlsVersionFloor(of text: String) -> [String] {
         var floor = [minimumTLSVersion]
-        forEachDirective(in: text, keepSetenvOpt: true) { tokens in
+        forEachDirective(in: text, keepSetenvOpt: true) { _, tokens in
             guard let option = openVPNOption(tokens), option.first == "tls-version-min" else { return }
             // OpenVPN: `p[1] && !p[3]`, the version from `p[1]` (`tls_version_parse`).
             let args = Array(option.dropFirst())
@@ -186,7 +192,7 @@ public enum OVPNSanitizer {
             guard args.count == 1 else { return tls13SuiteReason }
             let suites = args[0].split(separator: ":", omittingEmptySubsequences: false)
             let valid = suites.allSatisfy {
-                allowedTLS13Suites.contains($0.replacingOccurrences(of: "-", with: "_").uppercased())
+                allowedTLS13Suites.contains(String($0.map { $0 == "-" ? "_" : $0 }).uppercased())
             }
             return valid ? nil : tls13SuiteReason
         case "tls-cipher":
@@ -323,7 +329,7 @@ public enum OVPNSanitizer {
     /// Reads lines as `sanitize` does: inline blocks are skipped, `setenv opt verb …` counts.
     public static func verbosity(of text: String) -> Int? {
         var level: Int?
-        forEachDirective(in: text) { tokens in
+        forEachDirective(in: text) { _, tokens in
             if normalize(tokens[0]) == "verb", tokens.count >= 2, let n = Int(tokens[1]) { level = max(0, n) }
         }
         return level
@@ -333,7 +339,7 @@ public enum OVPNSanitizer {
     /// uses the last one; all of them are listed, so a check of each errs on the strict side.
     public static func deviceNames(of text: String) -> [String] {
         var names: [String] = []
-        forEachDirective(in: text) { tokens in
+        forEachDirective(in: text) { _, tokens in
             if normalize(tokens[0]) == "dev", tokens.count == 2 { names.append(tokens[1]) }
         }
         return names
@@ -387,7 +393,25 @@ public enum OVPNSanitizer {
         }
     }
 
-    static func forEachDirective(in text: String, keepSetenvOpt: Bool = false, _ body: ([String]) -> Void) {
+    /// A directive as the checks read it: `name` normalized, without a `setenv opt` prefix. `<name>` starts an inline block.
+    public struct Directive {
+        public let line: Int
+        public let name: String
+        public let args: [String]
+        public let isBlock: Bool
+    }
+
+    /// Calls `body` with every directive and every start of an inline block, for rules that only one system needs.
+    public static func forEachDirective(in text: String, _ body: (Directive) -> Void) {
+        forEachDirective(
+            in: text, block: { body(Directive(line: $0, name: normalize($1), args: [], isBlock: true)) },
+            { body(Directive(line: $0, name: normalize($1[0]), args: Array($1.dropFirst()), isBlock: false)) })
+    }
+
+    static func forEachDirective(
+        in text: String, keepSetenvOpt: Bool = false, block startsBlock: (Int, String) -> Void = { _, _ in },
+        _ body: (Int, [String]) -> Void
+    ) {
         var block: (tag: String, verbatim: Bool)?
         for (index, line) in splitLines(text).enumerated() {
             var content = line.content
@@ -399,12 +423,13 @@ public enum OVPNSanitizer {
             guard case .success(var tokens) = tokenize(content), !tokens.isEmpty else { continue }
             if tokens.count == 1, let tag = blockTag(tokens[0]) {
                 block = (tag: tag, verbatim: normalize(tag) != "connection")
+                startsBlock(index + 1, tag)
                 continue
             }
             if !keepSetenvOpt, normalize(tokens[0]) == "setenv", tokens.count >= 3, tokens[1].lowercased() == "opt" {
                 tokens.removeFirst(2)
             }
-            body(tokens)
+            body(index + 1, tokens)
         }
     }
 

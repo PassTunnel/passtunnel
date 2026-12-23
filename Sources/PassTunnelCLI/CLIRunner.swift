@@ -25,7 +25,7 @@ final class CLIRunner {
     var copyToClipboard: (String) throws -> Void = {
         try CLIClipboard.copyConcealed($0, clearingAfter: Preferences.load().clearClipboardAfter)
     }
-    private var json = false
+    private(set) var json = false
     private var managerStorage: ConnectionManager?
     private var automationStorage: AutomationService?
     private var bag: Set<AnyCancellable> = []
@@ -33,8 +33,14 @@ final class CLIRunner {
 
     /// Tells a running app that profiles changed; nothing in tests.
     private let announceChanges: () -> Void
-    private let appLauncher: MenuBarAppLauncher
+    let appLauncher: MenuBarAppLauncher
     private let routeLookup: RouteLookup
+    #if os(macOS)
+    /// `passtunnel update`: what replaces the app (nil: a build that has no updater), and what is known of this
+    /// process before it starts. Set by `PassTunnelCLI.run`, and in tests.
+    var updater: (@MainActor () -> AppUpdating?)?
+    var updateConditions: @MainActor () -> UpdateConditions = UpdateConditions.current
+    #endif
 
     /// `manager`, `macOS`, `helperInspector` and `announceChanges` are for tests: a manager over a fake helper, a macOS
     /// other than the one running, a helper report that asks no installed helper, no signal to the user's running app.
@@ -111,13 +117,17 @@ final class CLIRunner {
         switch command {
         case let .status(_, json), let .code(_, _, json), let .list(json, _), let .show(_, json), let .toggle(_, json, _),
             let .set(_, _, json), let .add(_, _, json, _), let .importFile(_, _, json), let .export(_, _, json),
-            let .remove(_, _, json), let .secret(_, _, json), let .setDefault(_, json), let .pin(_, json),
+            let .remove(_, _, json), let .secret(_, _, json), let .certificate(_, _, _, json), let .setDefault(_, json), let .pin(_, json),
             let .unpin(_, json), let .route(_, json), let .diagnose(_, json), let .helper(_, json), let .version(json):
             return json
         case let .connect(_, _, json, _, _, _), let .disconnect(_, _, json, _, _), let .log(_, _, json, _, _):
             return json
         #if os(Linux)
         case let .secretStore(_, json):
+            return json
+        #endif
+        #if os(macOS)
+        case let .update(_, _, json):
             return json
         #endif
         default:
@@ -129,7 +139,7 @@ final class CLIRunner {
     /// the app's file watcher; Keychain items (`secret`, `rm`) only through this signal.
     static func changesProfiles(_ command: CLICommand) -> Bool {
         switch command {
-        case .set, .add, .importFile, .remove, .secret, .setDefault, .pin, .unpin: return true
+        case .set, .add, .importFile, .remove, .secret, .certificate, .setDefault, .pin, .unpin: return true
         default: return false
         }
     }
@@ -159,6 +169,8 @@ final class CLIRunner {
         case let .importFile(path, name, _): return try importFile(path, name: name)
         case let .export(id, output, _): return try export(id, output: output)
         case let .remove(id, yes, _): return try await remove(id, yes: yes)
+        case let .certificate(id, file, key, _):
+            return try certificate(id, file: file, key: key)
         case let .secret(id, kind, _): return try await secret(id, kind: kind)
         #if os(Linux)
         case let .secretStore(choice, _): return try secretStore(choice)
@@ -171,6 +183,9 @@ final class CLIRunner {
         case let .route(target, _): return try await route(target)
         case let .diagnose(checkClock, _): return try await diagnose(checkClock: checkClock)
         case let .helper(action, _): return try await helper(action)
+        #if os(macOS)
+        case let .update(check, _, _): return try await update(check: check)
+        #endif
         case let .mcp(allowConnect):
             return await MCPServer.runStdio(service: automation, allowConnect: allowConnect)
         #if DEBUG
@@ -372,6 +387,7 @@ final class CLIRunner {
         let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         source.setEventHandler { [weak self] in
             Task { @MainActor in
+                PrivateToolFiles.shared.shutdown()
                 if !started.value { exit(130) }
                 CLITerminal.err(String(localized: "Cancelling…"))
                 _ = try? await self?.manager.disconnect(p.id)
@@ -637,6 +653,7 @@ final class CLIRunner {
         var rows: [(String, String)] = [("id", p.id), ("type", p.type.rawValue)]
         rows += ProfileFields.keys(for: p.type).map { ($0, ProfileFields.value(p, key: $0)) }
         if usesPassword { rows.append(("password", saved(.password))) }
+        if p.clientIdentity != nil { rows.append(("client_identity", saved(.identity))) }
         if p.otpMode == .totp { rows.append(("totp_secret", saved(.totp))) }
         if p.type == .openvpn {
             rows.append(("config", hasConfig ? store.ovpnURL(id).path : missing))
@@ -851,6 +868,35 @@ final class CLIRunner {
         var encrypted: Bool
     }
 
+    private func certificate(_ id: String, file: String?, key: String?) throws -> Int32 {
+        let p = try store.get(id)
+        guard p.type == .forti || p.type.usesOpenConnect else { throw PTError.invalidField("client_identity") }
+        if let file {
+            let password: String
+            if options.noInput {
+                password = ""
+            } else if CLITerminal.stdinIsTTY {
+                guard let answer = CLITerminal.askSecret(String(localized: "Certificate passphrase (empty for none): ")) else {
+                    throw PTError.userConfirmationCancelled
+                }
+                password = answer
+            } else {
+                password = CLITerminal.readAllStdin()
+            }
+            let identity = try ClientCertificate.load(
+                URL(fileURLWithPath: file), keyFile: key.map { URL(fileURLWithPath: $0) }, passphrase: password)
+            try ClientCertificate.save(identity, id: id, store: store, vault: manager.vault)
+        } else {
+            try ClientCertificate.save(nil, id: id, store: store, vault: manager.vault)
+        }
+        if json {
+            try printJSON(SecretJSON(id: id, secret: "certificate", saved: file != nil, encrypted: Secrets.isProtected(id, .identity)))
+        } else {
+            CLITerminal.out(file == nil ? String(localized: "Client certificate removed.") : String(localized: "Client certificate saved."))
+        }
+        return 0
+    }
+
     private func secret(_ id: String, kind: SecretKind) async throws -> Int32 {
         let original = try store.get(id)
         var p = original
@@ -871,6 +917,7 @@ final class CLIRunner {
         guard !value.isEmpty else { throw AutomationError(.invalidArgument, String(localized: "Nothing was entered.")) }
 
         switch kind {
+        case .identity: throw PTError.invalidField("client_identity")
         case .password:
             p.passwordMode = .keychain
             // Encrypted with the profile's public key when require_auth protects it: no prompt.
@@ -1432,7 +1479,7 @@ final class CLIRunner {
 
     // MARK: output
 
-    private func printJSON<T: Encodable>(_ value: T) throws {
+    func printJSON<T: Encodable>(_ value: T) throws {
         let data = try AutomationJSON.encoder().encode(value)
         FileHandle.standardOutput.write(data + Data("\n".utf8))
     }

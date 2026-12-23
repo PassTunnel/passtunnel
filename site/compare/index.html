@@ -144,7 +144,7 @@
     <header class="doc-head">
       <p class="eyebrow">Comparison</p>
       <h1 id="doc-title">PassTunnel compared with other Mac VPN clients</h1>
-      <p class="doc-lead">PassTunnel is a free, open-source macOS client that signs in to FortiGate SSL VPN, GlobalProtect, Cisco AnyConnect and OpenVPN servers with a password and a one-time code. It isn’t a full replacement if your company requires single sign-on, host checks or client certificates outside OpenVPN.</p>
+      <p class="doc-lead">PassTunnel is a free, open-source macOS client that signs in to FortiGate SSL VPN, GlobalProtect, Cisco AnyConnect and OpenVPN servers with a password and a one-time code. All four VPN types support client certificates from .p12, .pfx or PEM files. Keep the vendor’s client if you need single sign-on or host checks.</p>
     </header>
 
     <section class="glance" id="glance" aria-labelledby="glance-title">
@@ -235,7 +235,7 @@
             </tr>
             <tr>
               <th scope="row">Client certificates</th>
-              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>OpenVPN only</small></td>
+              <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Depends</span> <small>From a file</small></td>
               <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
               <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
               <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Yes</span></td>
@@ -279,7 +279,8 @@
       <h2 id="limits-title">When to keep the vendor’s client</h2>
       <ul>
         <li>Your company requires single sign-on (SAML) or a host check such as a HIP report or host scan.</li>
-        <li>You need a client certificate for FortiGate, Cisco AnyConnect or GlobalProtect. PassTunnel supports client certificates only for OpenVPN.</li>
+        <li>Your client certificate requires a smart card, a token or a private key you cannot export from the macOS Keychain.</li>
+        <li>Your GlobalProtect gateway asks for the certificate again during tunnel setup.</li>
         <li>Your VPN requires IPsec.</li>
         <li>You use an Intel Mac or need Windows today. PassTunnel for Windows is coming soon (in development).</li>
         <li>Your IT policy requires the vendor’s client.</li>
@@ -344,7 +345,7 @@
             </tr>
             <tr>
               <th scope="row">Client certificates</th>
-              <td>Not supported for FortiGate SSL VPN</td>
+              <td>Yes, from a .p12, .pfx or PEM file only.</td>
               <td>Yes</td>
             </tr>
             <tr>
@@ -414,7 +415,7 @@
             </tr>
             <tr>
               <th scope="row">Client certificates</th>
-              <td>Not supported for Palo Alto GlobalProtect</td>
+              <td>Yes, from a .p12, .pfx or PEM file only. The gateway must not request the certificate again during tunnel setup.</td>
               <td>Yes</td>
             </tr>
             <tr>
@@ -484,7 +485,7 @@
             </tr>
             <tr>
               <th scope="row">Client certificates</th>
-              <td>Not supported for Cisco AnyConnect</td>
+              <td>Yes, from a .p12, .pfx or PEM file only.</td>
               <td>Yes, from the macOS certificate stores.</td>
             </tr>
             <tr>
@@ -554,7 +555,7 @@
             </tr>
             <tr>
               <th scope="row">Client certificates</th>
-              <td>Yes for OpenVPN</td>
+              <td>Yes, from a .p12, .pfx or PEM file only. Configure it in the .ovpn file.</td>
               <td>Yes</td>
             </tr>
             <tr>

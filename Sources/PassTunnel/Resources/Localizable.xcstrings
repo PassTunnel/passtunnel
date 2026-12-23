@@ -1,6 +1,150 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Client certificate saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client certificate saved."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası kaydedildi."
+          }
+        }
+      }
+    },
+    "Client certificate removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client certificate removed."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası kaldırıldı."
+          }
+        }
+      }
+    },
+    "Certificate passphrase (empty for none): " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate passphrase (empty for none): "
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifika parolası (yoksa boş bırakın): "
+          }
+        }
+      }
+    },
+    "Only certificate accepts --key or --remove." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only certificate accepts --key or --remove."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--key ve --remove yalnızca certificate ile kullanılabilir."
+          }
+        }
+      }
+    },
+    "Cannot combine --key and --remove." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot combine --key and --remove."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--key ve --remove birlikte kullanılamaz."
+          }
+        }
+      }
+    },
+    "Import PKCS #12 or PEM. Enter the passphrase at the prompt or on standard input. Leave it empty for an unlocked key." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import PKCS #12 or PEM. Enter the passphrase at the prompt or on standard input. Leave it empty for an unlocked key."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PKCS #12 veya PEM içe aktarın. Parolayı istendiğinde veya standart girdiden girin. Şifresiz anahtar için boş bırakın."
+          }
+        }
+      }
+    },
+    "The saved client certificate cannot be decrypted. Import it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The saved client certificate cannot be decrypted. Import it again."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıtlı istemci sertifikasının şifresi çözülemiyor. Sertifikayı yeniden içe aktarın."
+          }
+        }
+      }
+    },
+    "Import the client certificate again and replace any other protected credentials." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import the client certificate again and replace any other protected credentials."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasını yeniden içe aktarın ve korunan diğer kimlik bilgilerini değiştirin."
+          }
+        }
+      }
+    },
+    "Unknown secret “%@” (use password, totp or certificate)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown secret “%@” (use password, totp or certificate)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilinmeyen gizli bilgi “%@” (password, totp veya certificate kullanın)."
+          }
+        }
+      }
+    },
     "%@ +%lld more" : {
       "localizations" : {
         "tr" : {
@@ -12871,6 +13015,916 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Parola şifrelenir. Kopyalamadan önce Mac parolanızla onay istenir."
+          }
+        }
+      }
+    },
+    "certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sertifika"
+          }
+        }
+      }
+    },
+    "saved" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "kayıtlı"
+          }
+        }
+      }
+    },
+    "missing" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "eksik"
+          }
+        }
+      }
+    },
+    "The server requires a client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucu bir istemci sertifikası istiyor"
+          }
+        }
+      }
+    },
+    "The server refused the client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucu istemci sertifikasını reddetti"
+          }
+        }
+      }
+    },
+    "The gateway asked for the certificate again" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ağ geçidi sertifikayı yeniden istedi"
+          }
+        }
+      }
+    },
+    "The client certificate has expired" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasının süresi doldu"
+          }
+        }
+      }
+    },
+    "The client certificate is missing" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası eksik"
+          }
+        }
+      }
+    },
+    "The client certificate can’t be used" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası kullanılamıyor"
+          }
+        }
+      }
+    },
+    "Change it in PassTunnel" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’da değiştirin"
+          }
+        }
+      }
+    },
+    "The client certificate expires today" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasının süresi bugün doluyor"
+          }
+        }
+      }
+    },
+    "The client certificate expires tomorrow" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasının süresi yarın doluyor"
+          }
+        }
+      }
+    },
+    "The client certificate expires in %lld days" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasının süresi %lld gün içinde doluyor"
+          }
+        }
+      }
+    },
+    "This profile has a valid certificate now" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu profilin artık geçerli bir sertifikası var"
+          }
+        }
+      }
+    },
+    "Add Certificate…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifika Ekle…"
+          }
+        }
+      }
+    },
+    "Change Certificate…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifikayı Değiştir…"
+          }
+        }
+      }
+    },
+    "This server accepts the sign-in only with a client certificate." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sunucu oturum açmayı yalnızca bir istemci sertifikasıyla kabul ediyor."
+          }
+        }
+      }
+    },
+    "The server didn’t accept the certificate of this profile." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucu bu profilin sertifikasını kabul etmedi."
+          }
+        }
+      }
+    },
+    "The gateway wanted the certificate once more while the tunnel was set up. PassTunnel can use it only for the sign-in." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ağ geçidi tünel kurulurken sertifikayı bir kez daha istedi. PassTunnel sertifikayı yalnızca oturum açarken kullanabilir."
+          }
+        }
+      }
+    },
+    "The certificate of this profile is no longer valid, so PassTunnel didn’t use it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu profilin sertifikası artık geçerli değil, bu yüzden PassTunnel onu kullanmadı."
+          }
+        }
+      }
+    },
+    "The Keychain doesn’t have the certificate this profile names." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu profilin belirttiği sertifika Anahtar Zinciri’nde yok."
+          }
+        }
+      }
+    },
+    "PassTunnel couldn’t open the saved certificate. Choose its file again." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel kayıtlı sertifikayı açamadı. Dosyasını yeniden seçin."
+          }
+        }
+      }
+    },
+    "They can give you the certificate file (.p12, .pfx or PEM) and its passphrase." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Size sertifika dosyasını (.p12, .pfx ya da PEM) ve parola ifadesini verebilirler."
+          }
+        }
+      }
+    },
+    "The certificate may be revoked, or issued for another server or user." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifika iptal edilmiş ya da başka bir sunucu veya kullanıcı için verilmiş olabilir."
+          }
+        }
+      }
+    },
+    "There may be a gateway that asks for the certificate only at the sign-in." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifikayı yalnızca oturum açarken isteyen bir ağ geçidi olabilir."
+          }
+        }
+      }
+    },
+    "They can issue a new certificate." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni bir sertifika verebilirler."
+          }
+        }
+      }
+    },
+    "They can give you the certificate file again if you no longer have it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosya artık sizde yoksa sertifikayı yeniden verebilirler."
+          }
+        }
+      }
+    },
+    "The password, the TOTP secret and the client certificate are encrypted. PassTunnel asks for Touch ID or your Mac password before it connects and before it shows, copies or types the code; codes stay hidden until you confirm." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola, TOTP gizli anahtarı ve istemci sertifikası şifrelenir. PassTunnel bağlanmadan ve kodu göstermeden, kopyalamadan veya yazmadan önce Touch ID ya da Mac parolanızla onay ister; siz onaylayana kadar kodlar gizli kalır."
+          }
+        }
+      }
+    },
+    "Client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası"
+          }
+        }
+      }
+    },
+    "The saved certificate is missing. Choose its file again." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıtlı sertifika eksik. Dosyasını yeniden seçin."
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geri Al"
+          }
+        }
+      }
+    },
+    "Keep the client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasını koru"
+          }
+        }
+      }
+    },
+    "Remove the client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasını kaldır"
+          }
+        }
+      }
+    },
+    "Replace the client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikasını değiştir"
+          }
+        }
+      }
+    },
+    "Choose a client certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci sertifikası seç"
+          }
+        }
+      }
+    },
+    "The saved certificate is removed when you save." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydettiğinizde kayıtlı sertifika kaldırılır."
+          }
+        }
+      }
+    },
+    "Saved in the Keychain when you save. The passphrase is not kept." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydettiğinizde Anahtar Zinciri’ne eklenir. Parola ifadesi saklanmaz."
+          }
+        }
+      }
+    },
+    "Only if your IT team gave you a certificate file (.p12, .pfx or PEM)." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca BT ekibiniz size bir sertifika dosyası (.p12, .pfx ya da PEM) verdiyse."
+          }
+        }
+      }
+    },
+    "Used for the sign-in only. Gateways that ask for it again while the tunnel is set up are not supported." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca oturum açarken kullanılır. Tünel kurulurken sertifikayı yeniden isteyen ağ geçitleri desteklenmez."
+          }
+        }
+      }
+    },
+    "To see its name and expiry date, click Show under One-time code." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adını ve bitiş tarihini görmek için Tek kullanımlık kod altındaki Göster’e tıklayın."
+          }
+        }
+      }
+    },
+    "Its name and expiry date are protected like the password." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adı ve bitiş tarihi parola gibi korunur."
+          }
+        }
+      }
+    },
+    "Private key" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel anahtar"
+          }
+        }
+      }
+    },
+    "Not chosen" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçilmedi"
+          }
+        }
+      }
+    },
+    "Choose the private key" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel anahtarı seç"
+          }
+        }
+      }
+    },
+    "This file has no private key. Choose the key file that came with it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosyada özel anahtar yok. Birlikte verilen anahtar dosyasını seçin."
+          }
+        }
+      }
+    },
+    "Passphrase" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola ifadesi"
+          }
+        }
+      }
+    },
+    "Unlock" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kilidi Aç"
+          }
+        }
+      }
+    },
+    "Unlock the certificate file" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifika dosyasının kilidini aç"
+          }
+        }
+      }
+    },
+    "The passphrase that came with the file." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyayla birlikte verilen parola ifadesi."
+          }
+        }
+      }
+    },
+    "Choose Client Certificate" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstemci Sertifikası Seç"
+          }
+        }
+      }
+    },
+    "Choose the .p12, .pfx or PEM file your IT team gave you." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BT ekibinizin verdiği .p12, .pfx ya da PEM dosyasını seçin."
+          }
+        }
+      }
+    },
+    "Choose Private Key" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel Anahtar Seç"
+          }
+        }
+      }
+    },
+    "Choose the PEM file with the private key of this certificate." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sertifikanın özel anahtarını içeren PEM dosyasını seçin."
+          }
+        }
+      }
+    },
+    "Certificate without a name" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adsız sertifika"
+          }
+        }
+      }
+    },
+    "Valid until %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tarihine kadar geçerli"
+          }
+        }
+      }
+    },
+    "Expires today" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Süresi bugün doluyor"
+          }
+        }
+      }
+    },
+    "Expires tomorrow" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Süresi yarın doluyor"
+          }
+        }
+      }
+    },
+    "Expires in %lld days, on %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Süresi %1$lld gün içinde, %2$@ tarihinde doluyor"
+          }
+        }
+      }
+    },
+    "Expired on %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Süresi %@ tarihinde doldu"
+          }
+        }
+      }
+    },
+    "Choose the private key that belongs to this certificate." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sertifikaya ait özel anahtarı seçin."
+          }
+        }
+      }
+    },
+    "Enter the passphrase of this file." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosyanın parola ifadesini girin."
+          }
+        }
+      }
+    },
+    "This file can’t be used. Choose a .p12 or .pfx file, or a PEM file with one certificate and its private key." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosya kullanılamıyor. Bir .p12 ya da .pfx dosyası veya bir sertifika ile özel anahtarını içeren bir PEM dosyası seçin."
+          }
+        }
+      }
+    },
+    "The file didn’t open. Check the passphrase." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosya açılamadı. Parola ifadesini kontrol edin."
+          }
+        }
+      }
+    },
+    "The private key doesn’t belong to this certificate." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel anahtar bu sertifikaya ait değil."
+          }
+        }
+      }
+    },
+    "This certificate has expired. Ask your IT team for a new one." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sertifikanın süresi dolmuş. BT ekibinizden yenisini isteyin."
+          }
+        }
+      }
+    },
+    "The certificate couldn’t be checked on this Mac. Try again." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sertifika bu Mac’te denetlenemedi. Yeniden deneyin."
+          }
+        }
+      }
+    },
+    "Certificate “%@”" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” sertifikası"
+          }
+        }
+      }
+    },
+    "Run “passtunnel update” without sudo. macOS asks for an administrator if one is needed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“passtunnel update” komutunu sudo olmadan çalıştırın. Gerekirse macOS bir yönetici ister."
+          }
+        }
+      }
+    },
+    "PassTunnel can be updated only in a session with a desktop, not over SSH. Nothing was changed. “passtunnel update --check” works here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel yalnızca masaüstü olan bir oturumda güncellenebilir, SSH üzerinden güncellenemez. Hiçbir şey değiştirilmedi. “passtunnel update --check” burada da çalışır."
+          }
+        }
+      }
+    },
+    "macOS has to ask for an administrator to replace PassTunnel, and --no-auth-prompt forbids that. Nothing was changed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ı değiştirmek için macOS’in bir yönetici istemesi gerekiyor, --no-auth-prompt ise buna izin vermiyor. Hiçbir şey değiştirilmedi."
+          }
+        }
+      }
+    },
+    "This copy of PassTunnel cannot update itself. Install PassTunnel.app and try again." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın bu kopyası kendini güncelleyemez. PassTunnel.app’i yükleyip yeniden deneyin."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ is available. Installed: %@." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %1$@ çıktı. Yüklü olan: %2$@."
+          }
+        }
+      }
+    },
+    "Run “passtunnel update” to install it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklemek için “passtunnel update” komutunu çalıştırın."
+          }
+        }
+      }
+    },
+    "Another “passtunnel update” is running." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka bir “passtunnel update” çalışıyor."
+          }
+        }
+      }
+    },
+    "PassTunnel closes if it is open. VPN connections stay up." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel açıksa kapanır. VPN bağlantıları kesilmez."
+          }
+        }
+      }
+    },
+    "Downloading…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İndiriliyor…"
+          }
+        }
+      }
+    },
+    "Checking the download…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İndirilen dosya denetleniyor…"
+          }
+        }
+      }
+    },
+    "macOS asks for an administrator to replace PassTunnel." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ı değiştirmek için macOS bir yönetici ister."
+          }
+        }
+      }
+    },
+    "Waiting for PassTunnel to close…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın kapanması bekleniyor…"
+          }
+        }
+      }
+    },
+    "PassTunnel was updated from %@ to %@." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %1$@ sürümünden %2$@ sürümüne güncellendi."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ is up to date." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ güncel."
+          }
+        }
+      }
+    },
+    "Look for a new version of PassTunnel and install it, as Check for Updates does in the app. --check only looks (exit code 8 when there is one)." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın yeni sürümünü arar ve yükler; uygulamadaki Güncellemeleri Denetle gibi. --check yalnızca arar (yeni sürüm varsa çıkış kodu 8)."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ was not installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ yüklenmedi."
+          }
+        }
+      }
+    },
+    "The question of macOS was cancelled. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS’in sorusu iptal edildi. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "macOS could not ask for an administrator. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS yönetici isteyemedi. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "PassTunnel did not close. The update is installed as soon as you quit it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel kapanmadı. Siz PassTunnel’dan çıkınca güncelleme yüklenecek."
+          }
+        }
+      }
+    },
+    "--yes answers the question whether a VPN connection may end. On the Mac an update ends none, so it asks nothing." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--yes, bir VPN bağlantısının kesilip kesilemeyeceği sorusunu yanıtlar. Mac’te güncelleme bağlantı kesmez, bu yüzden bir şey sormaz."
+          }
+        }
+      }
+    },
+    "With update: 8 there is a newer version, 9 it could not be looked for or installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "update ile: 8 yeni bir sürüm var, 9 aranamadı ya da yüklenemedi."
+          }
+        }
+      }
+    },
+    "The update did not go on, so the command stopped waiting. “passtunnel version” shows what is installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncelleme ilerlemedi, komut da beklemeyi bıraktı. Yüklü sürümü “passtunnel version” gösterir."
+          }
+        }
+      }
+    },
+    "The list of updates is not signed as it should be. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncelleme listesi olması gerektiği gibi imzalanmamış. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ can only be installed by hand. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ yalnızca elle yüklenebilir. PassTunnel güncellenmedi."
           }
         }
       }

@@ -26,14 +26,19 @@ struct ProfileEditorView: View {
     @State private var contentHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
     @FocusState private var focus: Field?
+    /// Save, while it opens the chosen client certificate; Cancel stops it.
+    @State private var opening: Task<Void, Never>?
+    /// The field the sheet opens at ("Add Certificate…" on a failure card).
+    private var opensAt: Field?
 
-    init(profileID: String?, newType: VPNType?, onClose: @escaping () -> Void) {
+    init(profileID: String?, newType: VPNType?, opensAt: Field? = nil, onClose: @escaping () -> Void) {
         _model = StateObject(
             wrappedValue: EditorModel(
                 profileID: profileID, newType: newType,
                 vault: AppModel.shared?.vault ?? SecretVault(),
                 typeRefusal: { AppModel.shared?.connectRefusal($0) ?? ConnectionManager.connectRefusal($0) },
                 gatewayChoice: profileID.flatMap { AppModel.shared?.connections.gatewayChoice($0) }))
+        self.opensAt = opensAt
         self.onClose = onClose
     }
 
@@ -89,7 +94,11 @@ struct ProfileEditorView: View {
                 }
         }
         .frame(minWidth: 620, idealWidth: 660, minHeight: 560, idealHeight: 700)
-        .onAppear { if model.isNew { focus = .name } }
+        .onDisappear { opening?.cancel() }
+        .onAppear {
+            if model.isNew { focus = .name }
+            if let opensAt { DispatchQueue.main.async { scrollTarget = Self.anchor(opensAt) } }  // once the rows exist
+        }
         .alert(fingerprintAlertTitle, isPresented: fingerprintAlertShown) {
             Button(p.type.usesOpenConnect ? LocalizedStringKey("Trust Key") : LocalizedStringKey("Trust Certificate")) {
                 model.acceptFetchedFingerprint()
@@ -143,6 +152,20 @@ struct ProfileEditorView: View {
     /// (`SecretVault.applyProtection`): turning it on encrypts them; lowering it decrypts them, which
     /// asks for Touch ID or the Mac password (otherwise the protection would be one click away).
     private func save() {
+        // Return in the passphrase field saves: the certificate is opened first.
+        if model.takesCertificate, model.certificate.isPending, model.certificate.error == nil || model.certificate.asksPassphrase {
+            guard opening == nil else { return }
+            opening = Task {
+                await model.openCertificate()
+                opening = nil
+                if !Task.isCancelled { saveChecked() }
+            }
+        } else {
+            saveChecked()
+        }
+    }
+
+    private func saveChecked() {
         guard model.validateForSave() else { return showFirstError() }
         guard !model.isNew, let original = model.original else { return finishSave() }
         let edited = model.normalized
@@ -152,7 +175,7 @@ struct ProfileEditorView: View {
                 finishSave()
             } catch {
                 if (error as? PTError) != .userConfirmationCancelled {
-                    model.saveErrors[EditorModel.field(for: error)] = error.localizedDescription
+                    model.saveErrors[EditorModel.field(for: error)] = EditorModel.message(for: error)
                     showFirstError()
                 }
             }
@@ -170,6 +193,7 @@ struct ProfileEditorView: View {
         } else {
             scrollTarget = anchor
         }
+        if field == .certificate && !model.certificate.asksPassphrase { return }  // no field to type in
         if field != .general && field != .config && (field != .totpSecret || advanced) { focus = field }
     }
 
@@ -223,6 +247,8 @@ struct ProfileEditorView: View {
 
             EditorRow(Text("Password")) { passwordContent }
                 .id(Self.anchor(.password))
+
+            if model.takesCertificate { CertificateRows(model: model, focus: $focus).id(Self.anchor(.certificate)) }
         }
     }
 
@@ -838,6 +864,11 @@ struct ProfileEditorView: View {
             return String(
                 localized:
                     "Saved passwords and TOTP secrets are encrypted. Confirm before copying the password or using the code."
+            )
+        case .always where model.usesCertificate:
+            return String(
+                localized:
+                    "The password, the TOTP secret and the client certificate are encrypted. PassTunnel asks for Touch ID or your Mac password before it connects and before it shows, copies or types the code; codes stay hidden until you confirm."
             )
         case .always:
             return String(

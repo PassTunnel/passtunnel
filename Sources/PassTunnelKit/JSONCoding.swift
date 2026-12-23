@@ -4,6 +4,12 @@ import Foundation
 import Glibc
 #endif
 
+#if os(Windows)
+public typealias PassTunnelFileMode = Int32
+#else
+public typealias PassTunnelFileMode = mode_t
+#endif
+
 /// The single JSON style used for every file: snake_case keys, pretty printed, sorted keys.
 public enum JSONCoding {
     public static func encoder() -> JSONEncoder {
@@ -37,9 +43,9 @@ public enum JSONCoding {
         }
     }
 
-    /// Encodes and writes atomically (temp file + rename) with the given permissions.
+    /// Writes atomically. Windows uses inherited permissions and rejects owner-only modes.
     public static func write<T: Encodable>(
-        _ value: T, to url: URL, mode: mode_t = 0o644,
+        _ value: T, to url: URL, mode: PassTunnelFileMode = 0o644,
         userInfo: [CodingUserInfoKey: Any] = [:]
     ) throws {
         var data = try encode(value, userInfo: userInfo)
@@ -73,19 +79,45 @@ package enum FileIO {
         throw PTError.invalidFile(url.lastPathComponent)
     }
 
+    #if os(Windows)
+    // Foundation does not set an owner-only Windows ACL. Refuse private modes until we can enforce one.
+    private static func checkWindowsMode(_ mode: Int) throws {
+        guard mode & 0o077 != 0 else {
+            throw PTError.fileError("Owner-only permissions are unsupported on Windows")
+        }
+    }
+    #endif
+
     package static func makeDirectory(_ url: URL, mode: Int = 0o700) throws {
+        #if os(Windows)
+        try checkWindowsMode(mode)
+        #endif
         do {
+            #if os(Windows)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            #else
             try FileManager.default.createDirectory(
                 at: url, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: mode])
+            #endif
         } catch {
             throw PTError.fileError(url.path)
         }
     }
 
-    /// Writes `data` to a temp file in the same directory, sets `mode`, then renames over `url`.
-    package static func writeAtomically(_ data: Data, to url: URL, mode: mode_t) throws {
+    /// Writes `data` atomically in the same directory and applies `mode` on POSIX platforms.
+    package static func writeAtomically(_ data: Data, to url: URL, mode: PassTunnelFileMode) throws {
         let dir = url.deletingLastPathComponent()
+        #if os(Windows)
+        try checkWindowsMode(Int(mode))
+        // Both the parent and the file rely on inherited ACLs for non-private writes.
+        try makeDirectory(dir, mode: 0o755)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            throw PTError.fileError(url.path)
+        }
+        #else
         try makeDirectory(dir)
         let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
@@ -113,5 +145,6 @@ package enum FileIO {
             unlink(tmp.path)
             throw PTError.fileError(url.path)
         }
+        #endif
     }
 }

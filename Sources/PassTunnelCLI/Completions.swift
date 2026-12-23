@@ -35,6 +35,15 @@ enum CLICompletions {
     static let bashSecretStore = ""
     #endif
 
+    /// `update`, on the Mac only: put in like `secret-store`.
+    #if os(macOS)
+    static let zshUpdate = "update) _arguments '--check[only look]' '--yes' '--json' '--no-auth-prompt' ;;\n    "
+    static let bashUpdate = "update) COMPREPLY=($(compgen -W \"--check --yes --json --no-auth-prompt\" -- \"$cur\")) ;;\n    "
+    #else
+    static let zshUpdate = ""
+    static let bashUpdate = ""
+    #endif
+
     static var zsh: String {
         """
         #compdef passtunnel
@@ -55,7 +64,7 @@ enum CLICompletions {
                 ids=(${(f)"$(passtunnel list --quiet 2>/dev/null)"})
                 _describe 'profile' ids
               elif [[ $cmd == secret ]]; then
-                _values 'secret' password totp
+                _values 'secret' password totp certificate
               elif [[ $cmd == copy ]]; then
                 _values 'field' username password code
               elif [[ $cmd == set ]]; then
@@ -70,7 +79,7 @@ enum CLICompletions {
             add) _arguments '--type[profile type]:type:(openvpn forti anyconnect globalprotect code)' '--server[Cisco AnyConnect or Palo Alto GlobalProtect server address]:url:' '--json' ;;
             helper) _values 'action' status install uninstall ;;
             diagnose) _arguments '--check-clock[also ask the time server]' '--json' ;;
-            \(zshSecretStore)mcp) _arguments '--allow-connect[also offer connect and disconnect]' '--no-auth-prompt' ;;
+            \(zshSecretStore)\(zshUpdate)mcp) _arguments '--allow-connect[also offer connect and disconnect]' '--no-auth-prompt' ;;
             list|route|version) _arguments '--json' ;;
             completion) _values 'shell' zsh bash fish ;;
             help) _describe 'command' commands ;;
@@ -97,7 +106,7 @@ enum CLICompletions {
               if [[ $COMP_CWORD -eq 2 ]]; then
                 COMPREPLY=($(compgen -W "$(passtunnel list --quiet 2>/dev/null)" -- "$cur"))
               elif [[ $cmd == secret ]]; then
-                COMPREPLY=($(compgen -W "password totp" -- "$cur"))
+                COMPREPLY=($(compgen -W "password totp certificate" -- "$cur"))
               elif [[ $cmd == copy ]]; then
                 COMPREPLY=($(compgen -W "username password code" -- "$cur"))
               elif [[ $cmd == set ]]; then
@@ -113,7 +122,7 @@ enum CLICompletions {
             add) COMPREPLY=($(compgen -W "--type openvpn forti anyconnect globalprotect code --server --json" -- "$cur")) ;;
             helper) COMPREPLY=($(compgen -W "status install uninstall --json" -- "$cur")) ;;
             diagnose) COMPREPLY=($(compgen -W "--check-clock --json" -- "$cur")) ;;
-            \(bashSecretStore)mcp) COMPREPLY=($(compgen -W "--allow-connect --no-auth-prompt" -- "$cur")) ;;
+            \(bashSecretStore)\(bashUpdate)mcp) COMPREPLY=($(compgen -W "--allow-connect --no-auth-prompt" -- "$cur")) ;;
             route) COMPREPLY=($(compgen -W "--json" -- "$cur")) ;;
             list|version) COMPREPLY=($(compgen -W "--json --quiet" -- "$cur")) ;;
             completion) COMPREPLY=($(compgen -W "zsh bash fish" -- "$cur")) ;;
@@ -133,7 +142,7 @@ enum CLICompletions {
             "complete -c passtunnel -n '__fish_seen_subcommand_from \(profileCommands.joined(separator: " "))' "
                 + "-a '(passtunnel list --quiet 2>/dev/null)'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from copy' -a 'username password code'",
-            "complete -c passtunnel -n '__fish_seen_subcommand_from secret' -a 'password totp'",
+            "complete -c passtunnel -n '__fish_seen_subcommand_from secret' -a 'password totp certificate'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from set' -a '\(ProfileFields.keys.map { $0 + "=" }.joined(separator: " "))'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from add' -l type -xa 'openvpn forti anyconnect globalprotect code'",
             "complete -c passtunnel -n '__fish_seen_subcommand_from add' -l server -x -d 'Cisco AnyConnect or Palo Alto GlobalProtect server address'",
@@ -150,11 +159,13 @@ enum CLICompletions {
             at: lines.count - 1)
         let jsonCommands = commonJSONCommands + " secret-store"
         #else
-        let jsonCommands = commonJSONCommands
+        let jsonCommands = commonJSONCommands + " update"
+        lines.append("complete -c passtunnel -n '__fish_seen_subcommand_from update' -l check -d 'only look'")
         #endif
+        let yesCommands = CLICommand.commandNames.contains("update") ? "rm update" : "rm"
         for (flag, cmds) in [
             ("json", jsonCommands), ("all", "disconnect"), ("copy", "code"),
-            ("follow", "log"), ("lines", "log"), ("activity", "log"), ("yes", "rm"), ("force", "connect"), ("name", "import"),
+            ("follow", "log"), ("lines", "log"), ("activity", "log"), ("yes", yesCommands), ("force", "connect"), ("name", "import"),
             ("output", "export"), ("wait", "connect disconnect"), ("timeout", "connect disconnect"),
             ("no-app", "connect toggle on up"),
             ("allow-connect", "mcp"), ("check-clock", "diagnose"), ("no-input", commands), ("no-auth-prompt", commands)

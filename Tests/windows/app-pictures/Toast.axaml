@@ -1,0 +1,16 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:s="using:PassTunnel.App.State"
+             x:Class="PassTunnel.App.Pictures.Toast" x:DataType="s:Notice">
+  <!-- About as Windows 11 draws a notification. The app only gives it the text. -->
+  <Border Background="{DynamicResource Mica}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" CornerRadius="8" Padding="16,14">
+    <StackPanel Spacing="10">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Image Source="avares://PassTunnel/Assets/PassTunnel.png" Width="16" Height="16" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        <TextBlock Classes="note" Text="PassTunnel" />
+      </StackPanel>
+      <StackPanel Spacing="2">
+        <TextBlock Classes="strong wrap" Text="{Binding Title}" />
+        <TextBlock Classes="wrap quiet" Text="{Binding Text}" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

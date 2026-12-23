@@ -213,7 +213,7 @@
           "name": "PassTunnel hangi VPN türlerini destekliyor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect. İmzalı openvpn, openfortivpn ve openconnect uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan, istemci sertifikaları ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; çoklu oturum açma (SSO) ve istemci sertifikaları desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir."
+            "text": "OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. İmzalı openvpn, openfortivpn ve openconnect uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; tek oturum açma (SSO) desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir."
           }
         },
         {
@@ -221,7 +221,7 @@
           "name": "PassTunnel, FortiClient, GlobalProtect, Cisco Secure Client veya Tunnelblick yerine kullanılabilir mi?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Parola ve tek kullanımlık kod yeterliyse evet. Tek oturum açma (SAML), cihaz denetimi veya OpenVPN dışındaki bağlantılarda istemci sertifikası gerekiyorsa hayır. VPN istemcilerini karşılaştırın (İngilizce)."
+            "text": "PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin. VPN istemcilerini karşılaştırın (İngilizce)."
           }
         },
         {
@@ -726,7 +726,7 @@
         <p class="eyebrow">Karşılaştırma</p>
         <h2 class="h2" id="compare-title">Sizin için doğru istemci mi?</h2>
       </div>
-      <p class="lead">Oturum açmak için parola ve tek kullanımlık kod yeterliyse evet. Şirketiniz tek oturum açma (SAML), cihaz denetimi veya OpenVPN dışındaki bağlantılarda istemci sertifikası istiyorsa üreticinin istemcisini kullanmaya devam edin.</p>
+      <p class="lead">PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin.</p>
     </div>
 
     <p class="glance-legend">
@@ -791,7 +791,7 @@
           </tr>
           <tr>
             <th scope="row">İstemci sertifikaları</th>
-            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Duruma göre</span> <small>Yalnızca OpenVPN</small></td>
+            <td><svg class="icon mark-depends" width="22" height="22" aria-hidden="true"><use href="#i-depends"/></svg><span class="sr-only">Duruma göre</span> <small>Dosyadan</small></td>
             <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
             <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
             <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
@@ -887,11 +887,11 @@
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel hangi VPN türlerini destekliyor?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect. İmzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code> uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan, istemci sertifikaları ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; çoklu oturum açma (SSO) ve istemci sertifikaları desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir.</p>
+        <p class="faq-body">OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. İmzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code> uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; tek oturum açma (SSO) desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel, FortiClient, GlobalProtect, Cisco Secure Client veya Tunnelblick yerine kullanılabilir mi?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Parola ve tek kullanımlık kod yeterliyse evet. Tek oturum açma (SAML), cihaz denetimi veya OpenVPN dışındaki bağlantılarda istemci sertifikası gerekiyorsa hayır. <a class="text-link" href="/compare/" hreflang="en">VPN istemcilerini karşılaştırın (İngilizce)</a>.</p>
+        <p class="faq-body">PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin. <a class="text-link" href="/compare/" hreflang="en">VPN istemcilerini karşılaştırın (İngilizce)</a>.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel tek kullanımlık kodu nasıl gönderiyor?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>

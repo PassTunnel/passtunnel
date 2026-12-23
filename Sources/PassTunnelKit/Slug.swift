@@ -37,7 +37,7 @@ public enum Slug {
             }
         }
         if out.count > maxLength {
-            out = String(out.prefix(maxLength))
+            out = String(out.prefix(max(0, maxLength)))
             while out.hasSuffix("-") { out.removeLast() }
         }
         return out

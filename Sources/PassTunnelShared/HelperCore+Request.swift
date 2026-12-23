@@ -1,7 +1,7 @@
 import Foundation
 
 extension HelperCore {
-    /// Largest request the helper accepts. Real requests are well under 8 KiB.
+    /// Largest request the helper accepts. Includes the bounded FortiGate identity when present.
     public static let maxRequestBytes = 1 << 16
     /// Protocol of clients that did not send `protocol_version` yet.
     public static let unversionedProtocol = 2

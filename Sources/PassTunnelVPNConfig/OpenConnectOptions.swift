@@ -57,10 +57,10 @@ public enum OpenConnectOptions {
         .init(name: "mca-key-password", takesValue: true)
     ]
 
-    /// Options neither rendered file ever contains, each with the reason (for either protocol, Cisco
+    /// Options refused in both baseline files, each with the reason (for either protocol, Cisco
     /// AnyConnect's and Palo Alto GlobalProtect's). Together with the two files' `renderedKeys` this covers
     /// `all`. `disable-ipv6` is rendered only in GlobalProtect files (for a Linux openconnect older than 9.20)
-    /// and refused in every other.
+    /// and refused in every other. Only an explicit sign-in directory enables certificate and sslkey.
     public static let refused: [(option: String, reason: String)] = [
         // Run a program, or change who or what runs.
         ("script-tun", "hands the tunnel to a program instead of a tun device"),
@@ -84,8 +84,8 @@ public enum OpenConnectOptions {
         ("xmlconfig", "writes the server's XML profile to a path, as root"),
         ("certificate", "reads a client certificate file or PKCS#11 object, as root"),
         ("sslkey", "reads a private key file or PKCS#11 object, as root"),
-        ("key-password", "a secret for a key file; no client certificates in Phase 1"),
-        ("key-password-from-fsid", "derives a key password from a file system id; no client certificates"),
+        ("key-password", "the key is unlocked during import"),
+        ("key-password-from-fsid", "the key is unlocked during import"),
         ("mca-certificate", "reads a second client certificate, as root"),
         ("mca-key", "reads a second private key, as root"),
         ("mca-key-password", "a secret for the second key"),

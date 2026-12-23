@@ -7,6 +7,7 @@ import SwiftUI
 /// row of its own when it is sent separately. Then the format and which code the preview holds. Built with a
 /// placeholder password, never the real one. VoiceOver reads the card as one element.
 struct ServerReceivesCard: View {
+    @EnvironmentObject private var model: AppModel
     let profile: Profile
     let receives: ServerReceives
 
@@ -15,6 +16,18 @@ struct ServerReceivesCard: View {
             SectionLabel(String(localized: "What the server receives"))
             if !receives.rows.isEmpty {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.s, verticalSpacing: Spacing.xxs) {
+                    // First, as in the sign-in: the certificate goes with the TLS handshake.
+                    if let certificate {
+                        GridRow {
+                            Text(String(localized: "certificate"))
+                                .foregroundStyle(Palette.fg3)
+                                .fixedSize()
+                            Text(verbatim: certificate.text)
+                                .foregroundStyle(certificate.dimmed ? Palette.fg3 : Palette.fg)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                     ForEach(Array(receives.rows.enumerated()), id: \.offset) { _, row in
                         GridRow {
                             // The labels keep their width; the values take the rest and wrap.
@@ -44,6 +57,16 @@ struct ServerReceivesCard: View {
         .accessibilityIdentifier("profile.\(profile.id).serverReceives")
     }
 
+    /// Who the client certificate is issued to; that there is one while the name is locked or unknown.
+    private var certificate: (text: String, dimmed: Bool)? {
+        switch model.storedCertificate(profile) {
+        case .none: return nil
+        case .details(let details) where !details.subject.isEmpty: return (details.subject, false)
+        case .details, .locked: return (String(localized: "saved"), true)
+        case .missing: return (String(localized: "missing"), true)
+        }
+    }
+
     /// The row's value; bullets, example digits and words that stand for a value are dimmed.
     private static func line(_ segments: [ServerReceives.Segment]) -> AttributedString {
         segments.reduce(into: AttributedString()) { line, segment in
@@ -58,7 +81,8 @@ struct ServerReceivesCard: View {
         let rows = receives.rows.map { row in
             ([row.field.label] + row.segments.map(Self.spoken)).joined(separator: " ")
         }
-        return (rows + [receives.footer]).joined(separator: ", ")
+        let sent = certificate.map { [String(localized: "certificate") + " " + $0.text] } ?? []
+        return (sent + rows + [receives.footer]).joined(separator: ", ")
     }
 
     private static func spoken(_ segment: ServerReceives.Segment) -> String {

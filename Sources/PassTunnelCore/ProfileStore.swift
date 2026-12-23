@@ -151,7 +151,7 @@ public struct ProfileStore {
         }
     }
 
-    /// Removes the profile directory, both Keychain items, and the default if it pointed here.
+    /// Removes the profile directory, all its secret items, and the default if it pointed here.
     /// Locked like `update`, so an update running in another process cannot write the profile back.
     public func delete(_ id: String) throws {
         try checkID(id)

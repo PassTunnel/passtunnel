@@ -61,6 +61,7 @@ public struct ShareFile: Codable {
         }
         // Not for the profile an import creates or updates: this version cannot check them.
         profile.unknownKeys = UnknownProfileKeys()
+        profile.clientIdentity = nil
         files = c.lenient([String: Data].self, .files) ?? [:]
     }
 
