@@ -41,6 +41,7 @@ internal static class ReconnectChecks
         ("reconnect: nothing begins right before sleep", BeforeSleep),
         ("reconnect: nothing begins while the PC sleeps, also when it wakes for a moment", WakesForAMoment),
         ("reconnect: with the times measured on a laptop, it connects after sleep and on another Wi-Fi", Measured),
+        ("reconnect: the line about the end has the service's time", TimeOfTheEnd),
         ("reconnect: a try that sleep cut off is not repeated in doubt", SleptInTry),
         ("reconnect: a connection that is there is taken as it is", TakesWhatIsThere),
         ("reconnect: another connection is left alone", LeavesOthers),
@@ -978,6 +979,31 @@ internal static class ReconnectChecks
             That(work.IsUp, $"{what}: it is {work.Connection}");
             That(Since() < steady + 25 && Connects(world) <= 4, $"{what}: up after {Since()} s, {Connects(world) - 1} tries");
         }
+    }
+
+    private static void TimeOfTheEnd()
+    {
+        // When the line says that it was, in seconds from the service's time.
+        double End(World world, ProfileState work, double ago, double slept)
+        {
+            var at = world.Time.GetUtcNow().AddSeconds(slept - ago);
+            world.Service.Status = ReconnectChecks.End(world, work) with { LastEnd = ReconnectChecks.End(world, work).LastEnd! with { At = at } };
+            world.Sleep(slept);
+            world.Pass(2.25);
+            That(!work.IsUp, "the drop was not noticed");
+            That(work.Activity.Zip(work.Activity.Skip(1)).All(two => two.First.At <= two.Second.At), "the list is out of order");
+            var line = work.Activity.Last(entry => entry.Text.StartsWith(Texts.ActivityDropped[..10]));
+            return (line.At - at).TotalSeconds;
+        }
+        var (world, work) = Up();
+        Same(0.0, End(world, work, 62, 62), "it learned of it when the PC woke up");
+        // From before the last line, or from a clock that was ahead.
+        (world, work) = Up();
+        var last = work.Activity[^1].At;
+        End(world, work, 5000, 62);
+        Same(last, work.Activity.Last(entry => entry.Text.StartsWith(Texts.ActivityDropped[..10])).At, "an end before the last line");
+        (world, work) = Up();
+        That(End(world, work, -500, 62) is < -490 and >= -500, "an end that is still to come");
     }
 
     private static void SleptInTry()

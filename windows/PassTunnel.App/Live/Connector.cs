@@ -62,6 +62,9 @@ public sealed class Connector(
         public Connection.Up? Up { get; set; }
         public long? CodeEnd { get; set; }
         public DateTimeOffset SentAt { get; set; }
+
+        /// When the service says that it ended.
+        public DateTimeOffset? EndedAt { get; set; }
         public int? SecondsLeft { get; set; }
 
         /// What the user typed for this connect alone.
@@ -291,9 +294,17 @@ public sealed class Connector(
         profile.NotSet = [];
         profile.Connection = failure == null ? new Connection.None() : new Connection.Failed(failure);
         var (text, tone) = Describe(failure);
-        profile.Log(time.GetLocalNow(), text, tone);
+        profile.Log(EndOf(attempt), text, tone);
         attempt.Stopping?.TrySetResult(true);
         if (failure != null) events.Failed(profile, failure, attempt.Up != null);
+    }
+
+    /// The service's time: the app can learn of it much later, when the PC wakes up. The list stays in its order.
+    private DateTimeOffset EndOf(Attempt attempt)
+    {
+        var now = time.GetLocalNow();
+        if (attempt.EndedAt is not { } end || end >= now) return now;
+        return attempt.Profile.Activity is [.., { At: var last }] && last > end ? last < now ? last : now : TimeZoneInfo.ConvertTime(end, time.LocalTimeZone);
     }
 
     private static (string, Tone) Describe(Failure? failure) => failure?.Kind switch
@@ -501,6 +512,7 @@ public sealed class Connector(
                 else if (reply.Code != "connecting")
                 {
                     known = reply.LastEnd?.ProfileId == attempt.Profile.Id ? reply.LastEnd : null;
+                    attempt.EndedAt = known?.At;
                     return Failures.Explain(Echo.WithoutServer(reply), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft, hasMoved());
                 }
             }

@@ -192,6 +192,7 @@ send the same code once. The second is refused by the server, and its user has t
 - When a connection drops there is a notification, if the setting is on, and the reason on the profile's page. It has no buttons. A
   connection that the user ended is no drop. If the server or a route was lost within 150 seconds after this PC's network changed, the app says that the network changed.
   OpenVPN's own word for a lost server, such as `connection-reset`, is only in the service's log and reply and in "Copy details".
+  The line about the end has the service's time, because the app can learn of it much later, when the PC wakes up.
 - Address, routes and DNS come from the service's reply. So does the line of a profile that the service refuses.
 - What a server says when it refuses is shown as it is, except when the password, the code or both together are in it, also in Base64, hex or the usual
   escapes. Then its words are left out everywhere. They are left out as well when it refuses after the connection was up, because the app no longer knows what it sent.
