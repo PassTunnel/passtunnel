@@ -51,7 +51,8 @@ public sealed record Reply(
 /// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
 /// <param name="SignInSent">As in the reply.</param>
-public sealed record SessionEnd(string ProfileId, DateTimeOffset At, string Code, string? Reason, long? ConnectMilliseconds, bool SignInSent);
+public sealed record SessionEnd(
+    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);

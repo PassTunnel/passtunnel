@@ -29,8 +29,10 @@ public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop
     public void Save(IFiles files) => files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
 }
 
-/// Only to recover when the sign-in was sent. The service identifies the connection and reports its start.
-public sealed record SessionRecord(string Profile, DateTimeOffset Since, DateTimeOffset SentAt)
+/// What an app that starts again has to know of a connection that is still up. The service identifies it and reports its start.
+/// <param name="IsUnwanted">The user asked for its end, and the service did not confirm it.</param>
+/// <param name="Drops">Set while it is new and was made without the user: how often in a row one before it did not hold.</param>
+public sealed record SessionRecord(string Profile, DateTimeOffset Since, DateTimeOffset SentAt, bool IsUnwanted = false, int? Drops = null)
 {
     private const string FileName = "session.json";
 

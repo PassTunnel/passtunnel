@@ -191,6 +191,56 @@ function Invoke-App($User, [string]$Expected) {
     Assert-Reply (ConvertFrom-Json $line) $Expected
 }
 
+# The same, while this script takes the connection away in the ways that the app asks for (`Reconnects` in WholeWay.cs).
+function Invoke-AppReconnect($User, [string]$Expected) {
+    if (!('PassTunnelProof.Hold' -as [type])) {
+        Add-Type -Namespace PassTunnelProof -Name Hold -MemberDefinition @'
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+'@
+    }
+    $kill = { Invoke-Tool "$system32\taskkill.exe" /F /PID @(Get-ServiceOpenVpn)[0].ProcessId }
+    $isStopped = $false
+    $gateway = $null
+    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, $Expected) $password -WithProfile
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $line = $process.StandardOutput.ReadLineAsync()
+            if (!$line.Wait([int][Math]::Max(1000, 900000 - $clock.ElapsedMilliseconds))) { throw 'The app did not end.' }
+            if ($null -eq $line.Result) { throw 'The app ended and said nothing.' }
+            if ($line.Result.StartsWith('{')) { return Assert-Reply (ConvertFrom-Json $line.Result) $Expected }
+            Write-Evidence "  $([int]$clock.Elapsed.TotalSeconds) s: $($line.Result)"
+            switch -CaseSensitive ($line.Result) {
+                'please kill openvpn' { & $kill }
+                'please take the route' { Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -InterfaceIndex $adapterIndex -Confirm:$false }
+                # It keeps its port and says nothing, as a server behind a network that is gone.
+                'please stop the server' { $isStopped = $true; Invoke-Linux pkill -STOP -f 'openvpn --config app-server.conf' }
+                'please continue the server' { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf'; $isStopped = $false }
+                # A second gateway at the runner's own adapter, so far down that nothing uses it. Only at the end of the proof: in run 51228747549 Windows
+                # no longer asked the usual servers for names afterwards. Another address there instead probably cut the runner off (51235226165, 51243902359).
+                'please change the network' {
+                    $gateway = @{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = $uplink.ifIndex; NextHop = $uplink.NextHop -replace '\d+$', '2'; PolicyStore = 'ActiveStore' }
+                    $null = New-NetRoute @gateway -RouteMetric 9000
+                }
+                'please kill openvpn and hold this process' {
+                    & $kill
+                    # The app has seen it by then, and waits for its first try.
+                    Start-Sleep -Milliseconds 3500
+                    if ([PassTunnelProof.Hold]::NtSuspendProcess($process.Handle)) { throw 'The app cannot be held.' }
+                    try { Start-Sleep -Seconds 40 } finally { $null = [PassTunnelProof.Hold]::NtResumeProcess($process.Handle) }
+                }
+                default { throw "The app says '$($line.Result)'." }
+            }
+        }
+    } finally {
+        if (!$process.WaitForExit(5000)) { $process.Kill() }
+        if ($isStopped) { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf' }
+        if ($gateway) { Remove-NetRoute @gateway -Confirm:$false }
+        Save-ServiceLogs
+    }
+}
+
 # The sessions of Windows in which a user is signed in.
 function Get-WindowsSession($User) {
     # It ends with 1 when it finds nobody, and sometimes when it does.
@@ -1186,6 +1236,15 @@ try {
         Assert-AllUndone
         Assert-NoTrace @($password)
     }
+    Step 'the app connects again after a drop, a silent server and a pause, and not after a cancel' {
+        $before = @(Get-SignIns)
+        "sleep on this machine: $((& "$system32\powercfg.exe" /a | Where-Object { $_.Trim() }) -join ' ' -replace '\s+', ' ')"
+        Invoke-AppReconnect $alice 'reconnected'
+        # Six connects, each with a code of its own: the server refuses one that comes twice.
+        Assert-SignIns $before @(@('alice appended accepted') * 6)
+        Assert-AllUndone
+        Assert-NoTrace @($password)
+    }
     Step 'the app of a user outside the group says so' {
         $before = @(Get-SignIns)
         Invoke-App $mallory 'NoAccess'
@@ -1364,10 +1423,14 @@ try {
         $programs = @(Get-CimInstance Win32_Process -Filter "Name='calc.exe' OR Name='CalculatorApp.exe'").Count
         $said = Connect-Alice (Join-Path $profileDir 'hostile.ovpn') '10.83.0.2/24, *; 1 routes; DNS 10.83.0.1 for every name'
         $said
-        foreach ($reason in '*this computer is in that network*', '*the VPN server itself*', '*127.0.0.0/8 (not allowed*', '*224.0.0.0/4 (not allowed*',
+        foreach ($reason in '*this computer is in that network*', '*127.0.0.0/8 (not allowed*', '*224.0.0.0/4 (not allowed*',
             '*10.98.0.0/16 (unknown gateway*', '*2001:db8:5::/48 (IPv6*', '*fd00::2/64 (IPv6*', '*fd00::1*') {
             if (!@($said | Where-Object { $_ -clike "left out: $reason" }).Count) { throw "The reply does not say '$reason'." }
         }
+        # Nobody misses that one, so only the log has it.
+        if (@($said | Where-Object { $_ -clike '*the VPN server itself*' }).Count) { throw 'The reply warns of the route to the VPN server.' }
+        $lastLines = @(Get-Content -LiteralPath (Join-Path $stateDir 'service.log') -Tail 60)
+        if (!@($lastLines | Where-Object { $_ -clike '*not needed: route */32 (the VPN server itself)' }).Count) { throw 'The log does not have the route to the VPN server.' }
         $routes = @(Get-NetRoute -InterfaceIndex $adapterIndex -AddressFamily IPv4 | Where-Object DestinationPrefix -notlike '10.83.0.*' |
             Where-Object DestinationPrefix -notin '224.0.0.0/4', '255.255.255.255/32', '169.254.0.0/16' | Where-Object DestinationPrefix -notlike '169.254.*').DestinationPrefix -join ', '
         if ($routes -cne '10.99.0.0/24') { throw "The adapter has the routes $routes." }
@@ -1620,6 +1683,16 @@ try {
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'signed_out'
             "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s after the sign-out began"
         } finally { Undo-RemoteDesktop }
+    }
+    # The last one, because Windows is not as before afterwards.
+    Step 'the app connects again at once when the network is another one' {
+        # With the rule for names from group policy, which stays until the end.
+        $baseline = Get-ComparableState
+        $before = @(Get-SignIns)
+        Invoke-AppReconnect $alice 'moved'
+        Assert-SignIns $before @(@('alice appended accepted') * 2)
+        Wait-Clean
+        Assert-NoFilter
     }
 } catch {
     $problems.Add("setup: $($_.Exception.Message)")

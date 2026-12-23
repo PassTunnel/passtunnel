@@ -41,12 +41,15 @@ internal sealed class FakeTime(Func<Loop> loop, DateTimeOffset start) : TimeProv
     private readonly List<Timer> timers = [];
     private DateTimeOffset now = start;
 
-    public override DateTimeOffset GetUtcNow() => now;
+    /// How far the clock of the PC is off. Only it can be set back, and not the time that passes.
+    public TimeSpan ClockIsOff { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => now + ClockIsOff;
     public override long GetTimestamp() => now.UtcTicks;
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 
-    /// As if the user, or a time server, changed the clock.
+    /// As if the user, or a time server, changed the clock. What is measured jumps with it, as it does over sleep.
     public void Set(DateTimeOffset time) => now = time;
 
     /// <param name="each">Called every 250 ms, as the app's own clock does.</param>
@@ -210,7 +213,9 @@ internal sealed class FakeService : IService
         });
         if (request.Op == "connect" && result.Code == "connected")
             (current, since) = (request.ProfileId, time.GetUtcNow());
-        return result.Code == "connected" ? result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since } : result;
+        if (result.Code == "connected") result = result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since };
+        // As it comes out of the pipe: what the service leaves out must not be missed.
+        return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
     }
 
     public void Reset()
@@ -438,4 +443,12 @@ internal sealed class FakeUpdateFolder : IUpdateFolder
     {
         if (!IsHeld) Files.Clear();
     }
+}
+
+/// As the check says.
+internal sealed class FakeNetwork : INetwork
+{
+    public static readonly NetworkState Home = new(true, "Wi-Fi 192.0.2.7"), Cable = new(true, "Ethernet 198.51.100.7"), None = new(false, "");
+    public NetworkState? State { get; set; } = Home;
+    public void Refresh() { }
 }

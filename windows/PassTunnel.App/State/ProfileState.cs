@@ -18,7 +18,8 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private DateTimeOffset now;
     private IReadOnlyList<ProfileLine> leftOut = [];
     private IReadOnlyList<ActivityEntry> activity = [];
-    private bool signsIn = true, sendsCodeSeparately, asksPassword, asksCode, hasPassword = true;
+    private bool signsIn = true, sendsCodeSeparately, asksPassword, asksCode, hasPassword = true, reconnects;
+    private Reconnect? reconnect;
     private IReadOnlyList<string> notSet = [];
     private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
     private FailureCard? failure;
@@ -49,6 +50,12 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool AsksPassword { get => asksPassword; set => Set(ref asksPassword, value); }
     public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
     public bool Asks => asksPassword || asksCode;
+
+    /// A lost connection is made again without the user.
+    public bool Reconnects { get => reconnects; set => Set(ref reconnects, value); }
+
+    /// While that goes on.
+    public Reconnect? Reconnect { get => reconnect; set => Set(ref reconnect, value); }
 
     /// A code secret is saved, whether it can be decrypted or not.
     public bool HasSecret { get; set; }
@@ -98,12 +105,15 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public Connection.Up? Up => connection as Connection.Up;
     public bool IsUp => Up != null;
-    public bool IsBusy => connection is Connection.Connecting or Connection.WaitingForCode or Connection.Disconnecting;
+    public bool IsBusy => connection is Connection.Connecting or Connection.WaitingForCode or Connection.Disconnecting or Connection.Reconnecting;
     public bool IsDisconnecting => connection is Connection.Disconnecting;
 
     /// Nothing to ask for until the disconnect is done.
     public bool CanAct => !IsDisconnecting;
     public bool IsActive => IsUp || IsBusy;
+
+    /// There is a connection, or one is about to be. Not while the next try is only waited for.
+    public bool HoldsConnection => IsActive && connection is not Connection.Reconnecting;
     public FailureCard? Failure => failure;
     public bool HasFailure => failure != null;
     public bool HasNoFailure => failure == null;
@@ -112,7 +122,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     {
         Connection.Up => StatusSign.On,
         Connection.Connecting or Connection.Disconnecting => StatusSign.Busy,
-        Connection.WaitingForCode => StatusSign.Waiting,
+        Connection.WaitingForCode or Connection.Reconnecting => StatusSign.Waiting,
         Connection.Failed { Failure.Kind: FailureKind.Unreachable } => StatusSign.Unreachable,
         Connection.Failed when failure!.IsError => StatusSign.Error,
         Connection.Failed => StatusSign.Notice,
@@ -132,6 +142,10 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string RowStatus => connection switch
     {
         Connection.Up up => Join(Texts.Connected, Uptime(up)),
+        Connection.Reconnecting { Seconds: { } seconds } => Tries(Texts.ReconnectRow, seconds),
+        Connection.Reconnecting => Texts.ReconnectRowOffline,
+        Connection.Connecting when reconnect != null => Tries(Texts.ReconnectRowNow),
+        Connection.WaitingForCode waiting when reconnect != null => Tries(Texts.ReconnectRowCode, waiting.Seconds),
         Connection.Connecting => Texts.Connecting,
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingRow, waiting.Seconds),
@@ -142,16 +156,24 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string LongStatus => connection switch
     {
         Connection.Up up => Join(Texts.Connected, Uptime(up), up.Address),
+        Connection.Reconnecting { Seconds: { } seconds } => Tries(Texts.ReconnectLong, seconds),
+        Connection.Reconnecting => Texts.ReconnectLongOffline,
+        Connection.Connecting when reconnect != null => Tries(Texts.ReconnectLongNow, server),
+        Connection.WaitingForCode waiting when reconnect != null => Tries(Texts.ReconnectLongCode, waiting.Seconds),
         Connection.Connecting => string.Format(Texts.ConnectingTo, server),
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingLong, waiting.Seconds),
         _ => failure?.Long ?? (IsVpn ? Texts.Disconnected : Texts.Account)
     };
 
+    /// {0} and {1} are the try, {2} the rest.
+    private string Tries(string text, object? rest = null) => string.Format(text, reconnect?.Try ?? 1, Reconnect.MaxTries, rest);
+
     public LastEnd? LastEnd { get => lastEnd; set => Set(ref lastEnd, value); }
 
     /// Below "Disconnected": "Last connection ended at 8:29 AM · you disconnected". A failure has a card of its own.
-    public string? LastLine => connection is Connection.None && lastEnd is { } last
+    /// Also while it reconnects, because then it says why.
+    public string? LastLine => connection is Connection.None or Connection.Reconnecting && lastEnd is { } last
         ? Join(string.Format(last.WasUp ? Texts.LastEnded : Texts.LastFailed, last.At.ToString(last.At.Date == now.Date ? "t" : "g", CultureInfo.CurrentCulture)), last.Why ?? "")
         : null;
     public bool HasLastLine => LastLine != null;
@@ -163,7 +185,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string ActionText => connection switch
     {
         Connection.Up or Connection.Disconnecting => Texts.Disconnect,
-        Connection.Connecting or Connection.WaitingForCode => Texts.Cancel,
+        Connection.Connecting or Connection.WaitingForCode or Connection.Reconnecting => Texts.Cancel,
         Connection.Failed { Failure.Kind: FailureKind.SignInExpired or FailureKind.Dropped } => Texts.Connect,
         Connection.Failed => Texts.TryAgain,
         _ => Texts.Connect
@@ -289,6 +311,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     {
         Connection.Up up => Join(Texts.Connected, up.Address),
         Connection.WaitingForCode => Texts.FreshCode,
+        Connection.Reconnecting { Seconds: not null } => Tries(Texts.ReconnectSpoken),
         _ => LongStatus
     };
 

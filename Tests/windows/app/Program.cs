@@ -5,7 +5,7 @@ using PassTunnel.CoreInterface;
 
 // PassTunnel.App.Checks LIBRARY [WORD]     what the app does, with everything around it made up
 // PassTunnel.App.Checks windows [WORD]     the calls that only Windows has; changes the clipboard and an entry of this user's registry
-// PassTunnel.App.Checks whole LIBRARY PROFILE connected|NoAccess|NotRunning     the app with the real service; the password on standard input
+// PassTunnel.App.Checks whole LIBRARY PROFILE connected|reconnected|moved|NoAccess|NotRunning     the app with the real service; the password on standard input
 // Five more are for the checks themselves: they start this program again.
 switch (args)
 {
@@ -18,7 +18,7 @@ switch (args)
     case ["windows", .. var words]: return Run(WindowsChecks.All, words);
     case [var library, .. var words]:
         World.Library = new Library(new PassTunnelCore(Path.GetFullPath(library)));
-        try { return Run([.. CommandChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
+        try { return Run([.. CommandChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. ReconnectChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
         finally { Directory.Delete(World.Folder, recursive: true); }
     default:
         Console.Error.WriteLine("PassTunnel.App.Checks LIBRARY|windows [WORD]");
