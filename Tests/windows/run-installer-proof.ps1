@@ -7,8 +7,11 @@ param(
     [Parameter(Mandatory)] [string]$OldVersion,
     [Parameter(Mandatory)] [string]$NewVersion,
     [Parameter(Mandatory)] [string]$BrokenVersion,
-    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own.
-    [ValidateSet('main', 'older-driver')] [string]$Part = 'main'
+    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, and "update" installer-proof-update.ps1.
+    [ValidateSet('main', 'older-driver', 'update')] [string]$Part = 'main',
+    # For "update": a beta between the old and the new one, and where the old one and the beta look for updates.
+    [string]$BetaVersion,
+    [int]$UpdatePort
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -291,7 +294,7 @@ function Assert-Installed([string]$Version) {
     if ($service.PathName -ne "`"$installDir\PassTunnel.Service.exe`"" -or $service.StartName -ne 'LocalSystem') { throw "The service is $($service.PathName) as $($service.StartName)." }
     foreach ($name in 'PassTunnel.exe', 'PassTunnel.Service.exe') {
         $found = (Get-Item -LiteralPath (Join-Path $installDir $name)).VersionInfo.FileVersion
-        if ($found -ne "$Version.0") { throw "$name is $found, not $Version." }
+        if ($found -ne "$($Version -replace '-.*').0") { throw "$name is $found, not $Version." }
     }
     $shown = Get-ItemProperty $uninstallKey
     if ($shown.DisplayVersion -ne $Version -or (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Version -ne $Version) { throw "Windows shows $($shown.DisplayVersion)." }
@@ -434,7 +437,7 @@ function Attack([string]$Folder, [string[]]$Names, [scriptblock]$Prepare) {
         Try-It "$file renamed" $Prepare { [IO.File]::Move($file, "$file.hers") }
         # Fails for a file that is not there, unlike File.Delete.
         Try-It "$file deleted" $Prepare { [IO.FileStream]::new($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete', 4096, [IO.FileOptions]::DeleteOnClose).Dispose() }
-        if ($Prepare -or $Folder -eq "$InstallDir.setup") { Try-It "$file held" $Prepare { [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None).Dispose() } }
+        if ($Prepare -or $Folder -in "$InstallDir.setup", "$InstallDir.update") { Try-It "$file held" $Prepare { [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None).Dispose() } }
     }
 }
 # In a folder of her own all of it works. Otherwise a mistake here would look like a refusal.
@@ -447,10 +450,10 @@ Attack $own 'file' {
 $works = $done.Count
 $done.Clear()
 while (!(Test-Path -LiteralPath $Stop)) {
-    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.setup") {
+    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.setup", "$InstallDir.update") {
         if (![IO.Directory]::Exists($folder)) { continue }
         $seen[$folder] = $true
-        Attack $folder @('PassTunnel.exe', 'PassTunnel.Service.exe', 'PassTunnel.Setup.exe', 'FILES.sha256', 'openvpn.exe', 'service.log', 'result.txt', 'lock')
+        Attack $folder @('PassTunnel.exe', 'PassTunnel.Service.exe', 'PassTunnel.Setup.exe', 'FILES.sha256', 'openvpn.exe', 'service.log', 'result.txt', 'lock', 'installer.exe')
     }
     Try-It "$Log read" $null { [IO.File]::Open($Log, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete').Dispose() }
 }
@@ -513,7 +516,7 @@ function Remove-StandIn {
 try {
     # ---------------------------------------------------------------- what the tests need
 
-    foreach ($version in $OldVersion, $NewVersion, $BrokenVersion) {
+    foreach ($version in @($OldVersion, $NewVersion, $BrokenVersion) + @(if ($BetaVersion) { $BetaVersion })) {
         $expected = (Get-Content -LiteralPath (Join-Path $Installers "PassTunnel-$version-Windows-SHA256SUMS.txt") | Where-Object { $_ -like '*-x64.exe' }).Split(' ')[0]
         if ((Get-FileHash -LiteralPath (Get-Installer $version)).Hash -ne $expected) { throw "The installer of $version has another hash." }
     }
@@ -590,6 +593,10 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
 
     if ($Part -eq 'older-driver') {
         . "$PSScriptRoot/installer-proof-older-driver.ps1"
+        return
+    }
+    if ($Part -eq 'update') {
+        . "$PSScriptRoot/installer-proof-update.ps1"
         return
     }
 
