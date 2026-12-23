@@ -33,11 +33,17 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     private static readonly TimeSpan[] Delays = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45)];
     private static readonly TimeSpan Later = TimeSpan.FromSeconds(30);
 
-    /// A network that has just come needs a moment, and one that comes in several steps starts it again. After waking up it takes longer.
-    private static readonly TimeSpan AfterNetwork = TimeSpan.FromSeconds(2), AfterWaking = TimeSpan.FromSeconds(4);
+    /// A network that has just come needs a moment, and one that comes in several steps starts it again.
+    ///
+    /// After waking up it takes much longer: on a laptop with Wi-Fi, names were found again after 42 s. And a PC can wake up for a moment only: a try that sleep
+    /// cuts off can have sent its sign-in, and then the app has to stop for good.
+    private static readonly TimeSpan AfterNetwork = TimeSpan.FromSeconds(2), AfterWaking = TimeSpan.FromSeconds(30);
 
     /// The clock of the app runs every 250 ms, and stands still while the PC sleeps.
     private static readonly TimeSpan Asleep = TimeSpan.FromSeconds(30), SameWaking = TimeSpan.FromSeconds(15), JustAwake = TimeSpan.FromMinutes(1);
+
+    /// Windows said that it sleeps, and not that it woke up. If the app runs on for so long, it does not sleep.
+    private static readonly TimeSpan NoSleep = TimeSpan.FromMinutes(5);
 
     /// Windows is about to end the app. If it does not, the next drop is followed again.
     private static readonly TimeSpan Ending = TimeSpan.FromMinutes(1);
@@ -71,7 +77,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// What the command can read at the moment.
     private ReconnectRecord? noted;
     private NetworkState? seen;
-    private long? lastTick, wokeAt, endingAt, movedAt;
+    private long? lastTick, wokeAt, endingAt, movedAt, asleepAt;
 
     /// Nothing is sent before: the PC falls asleep or has just woken up, or its network has just changed.
     private long quietUntil = long.MinValue;
@@ -179,17 +185,20 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         Cancel();
     }
 
-    /// Windows is about to sleep: nothing begins that sleep would cut off.
+    /// Windows is about to sleep: nothing begins that sleep would cut off, until Windows says that it woke up. The app can still run for a while, and
+    /// again for a moment in between.
     public void FallsAsleep()
     {
-        quietUntil = From(Asleep);
+        asleepAt = time.GetTimestamp();
+        quietUntil = Math.Max(quietUntil, From(Asleep));
         if (round is { Phase: Phase.Waiting, Due: { } due } mine) mine.Due = Math.Max(due, quietUntil);
     }
 
     /// Windows says so, or the clock of the app has stood still. Often both.
     public void WokeUp()
     {
-        if (IsWithin(wokeAt, SameWaking)) return;
+        if (asleepAt == null && IsWithin(wokeAt, SameWaking)) return;
+        asleepAt = null;
         wokeAt = time.GetTimestamp();
         quietUntil = From(AfterWaking);
         network.Refresh();
@@ -209,8 +218,13 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         }
         if (round is { Phase: Phase.Waiting, Due: { } due } mine)
         {
-            if (time.GetTimestamp() >= due) Try(mine);
-            else ShowSeconds(mine);
+            if (time.GetTimestamp() < due) ShowSeconds(mine);
+            else if (asleepAt == null) Try(mine);
+            else
+            {
+                mine.Due = From(Asleep);
+                Show(mine);
+            }
         }
         if (round is { Phase: not Phase.Up } now) Note(now);
     }
@@ -219,7 +233,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     private bool MayBegin()
     {
         Observe();
-        return seen is { IsOnline: true } && time.GetTimestamp() >= quietUntil;
+        return seen is { IsOnline: true } && asleepAt == null && time.GetTimestamp() >= quietUntil;
     }
 
     /// Whether the network of this PC changed shortly before, while there was a connection. For every profile.
@@ -235,7 +249,13 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Whether the PC has slept, and which network it has.
     private void Observe()
     {
-        if (lastTick is { } last && time.GetElapsedTime(last) > Asleep) WokeUp();
+        if (lastTick is { } last && time.GetElapsedTime(last) > Asleep)
+        {
+            // Not if Windows has said that it sleeps: then it says that it woke up, too.
+            if (asleepAt == null) WokeUp();
+            else asleepAt = time.GetTimestamp();
+        }
+        else if (asleepAt is { } since && time.GetElapsedTime(since) > NoSleep) WokeUp();
         lastTick = time.GetTimestamp();
         if (round == null && !connector.IsBusy)
         {

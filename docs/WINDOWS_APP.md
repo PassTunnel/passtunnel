@@ -214,7 +214,9 @@ a profile that asks for its password or code: what was typed is not kept. The ru
   A code with a period of 5 seconds or less always has so few, so there it is sent if it was not used. While nobody knows [which codes were used](#a-code-is-used-once), the app stops.
 
 **When:** after 5, 15 and 45 seconds, then every 30, ten tries in all. Without a network (no adapter with a gateway, apart from the VPN's own) it waits, for as long as it takes, and tries nothing. A network that comes or changes
-begins the count again, with a try after 2 quiet seconds. So does waking up, with a try 4 seconds later at the earliest. The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
+begins the count again, with a try after 2 quiet seconds. So does waking up, with a try 30 seconds later at the earliest: a laptop with Wi-Fi was measured to find names again after 42 seconds, and a PC can wake up for a moment only.
+From the moment Windows says that it sleeps until it says that it woke up, or the app ran on for 5 minutes, nothing begins, because a try that sleep cuts off can have sent its sign-in.
+The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
 network with them, only move the time of the one next try. A try that waited for its code meanwhile sends nothing, does not count, and begins again after the same quiet time.
 
 **Each try begins with what the service has.** If this profile is connected, the app takes that connection. If there is another one, it stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,

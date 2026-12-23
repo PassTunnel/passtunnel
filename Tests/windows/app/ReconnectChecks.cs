@@ -39,6 +39,8 @@ internal static class ReconnectChecks
         ("reconnect: after hours of sleep it connects once", Sleeps),
         ("reconnect: sleep reported twice and a network change give one try", TwoReports),
         ("reconnect: nothing begins right before sleep", BeforeSleep),
+        ("reconnect: nothing begins while the PC sleeps, also when it wakes for a moment", WakesForAMoment),
+        ("reconnect: with the times measured on a laptop, it connects after sleep and on another Wi-Fi", Measured),
         ("reconnect: a try that sleep cut off is not repeated in doubt", SleptInTry),
         ("reconnect: a connection that is there is taken as it is", TakesWhatIsThere),
         ("reconnect: another connection is left alone", LeavesOthers),
@@ -811,7 +813,7 @@ internal static class ReconnectChecks
             if (isLate) world.Network.State = FakeNetwork.None;
             world.Service.Status = End(world, work);
             world.Sleep(9 * 3600);
-            world.Pass(3);
+            world.Pass(29);
             Same(1, Connects(world), "connects at once");
             if (isLate)
             {
@@ -836,7 +838,7 @@ internal static class ReconnectChecks
             Same(before, Connects(world), "connects in the moment of waking up");
             That(work.Reconnect is { Try: 1 }, "it does not count from zero");
             world.Service.Reset();
-            world.Pass(12);
+            world.Pass(40);
             That(work.IsUp && Connects(world) == before + 1, "it is not up after waking");
         }
     }
@@ -858,16 +860,10 @@ internal static class ReconnectChecks
         world.Actions.WokeUp();
         world.Pass(1);
         That(work.Reconnect is { Try: 1 } && Connects(world) == 1, "a try begins before the networks are back");
-        world.Pass(1);
-        That(work.Reconnect is { Try: 1 } && Connects(world) == 1, "a try begins 3.5 s after waking up");
+        world.Pass(27);
+        That(work.Reconnect is { Try: 1 } && Connects(world) == 1, "a try begins 29.5 s after waking up");
         for (var i = 0; i < 40 && Connects(world) < 2; i++) world.Pass(0.25);
         Same(2, Connects(world), "connects for all of it");
-        // One more report, after the try that it was about.
-        world.Pass(1);
-        That(work.Reconnect is { Try: 2 }, "the try is not counted");
-        world.Actions.WokeUp();
-        world.Pass(0.25);
-        That(work.Reconnect is { Try: 2 }, "a late report of the same waking up starts the count again");
     }
 
     private static void BeforeSleep()
@@ -879,14 +875,109 @@ internal static class ReconnectChecks
         world.Pass(5);
         Same(1, Connects(world), "connects while it falls asleep");
         world.Sleep(3600);
-        world.Pass(12);
+        world.Actions.WokeUp();
+        world.Pass(45);
         That(work.IsUp && Connects(world) == 2, "it is not up after waking");
-        // It did not sleep after all.
+        // It did not sleep after all, or not for long, and Windows says so or not.
+        foreach (var isTold in new[] { true, false })
+        {
+            (world, work) = Up();
+            Drop(world, work);
+            world.Actions.FallsAsleep();
+            world.Pass(210);
+            Same(1, Connects(world), "connects while Windows says that it sleeps");
+            if (isTold) world.Actions.WokeUp();
+            world.Pass(isTold ? 45 : 140);
+            That(work.IsUp, "it waits for a sleep that never came");
+        }
+    }
+
+    private static void WakesForAMoment()
+    {
+        // The drop comes 16 s after Windows has said that it sleeps. Then the app stands still, and runs for some seconds in between.
+        var (world, work) = Up();
+        world.Actions.FallsAsleep();
+        world.Pass(14);
+        Drop(world, work);
+        for (var i = 0; i < 30; i++)
+        {
+            world.Pass(50);
+            world.Sleep(868);
+        }
+        Same(1, Connects(world), "connects while the PC sleeps");
+        That(work.Activity.Count(entry => entry.Text == Texts.ActivityWokeUp) == 0, "it says that the PC woke up");
+        world.Actions.WokeUp();
+        world.Pass(45);
+        That(work.IsUp && Connects(world) == 2, "it is not up after waking");
+
+        // Windows has said nothing. A moment is too short for a try.
+        (world, work) = Up();
+        world.Service.Status = End(world, work);
+        for (var i = 0; i < 30; i++)
+        {
+            world.Sleep(868);
+            world.Pass(25);
+        }
+        Same(1, Connects(world), "connects in a moment between two sleeps");
+        world.Pass(20);
+        That(work.IsUp && Connects(world) == 2, "it is not up after the last sleep");
+
+        // It wakes up right after another waking up.
         (world, work) = Up();
         Drop(world, work);
+        world.Actions.WokeUp();
+        world.Pass(5);
         world.Actions.FallsAsleep();
+        world.Pass(5);
+        world.Actions.WokeUp();
         world.Pass(45);
-        That(work.IsUp, "it waits for a sleep that never came");
+        That(work.IsUp, "the second waking up is taken for the first");
+    }
+
+    /// A real laptop, 2026-12-23. Starting OpenVPN and hearing that it finds no name or gets no answer takes a second at least.
+    private static void Measured()
+    {
+        foreach (var isSleep in new[] { true, false })
+        foreach (var failure in new[] { 1.0, 2, 6, 10 })
+        foreach (var gateway in isSleep ? new[] { 0, 5, 12, 22 } : [0])
+        {
+            var what = $"{(isSleep ? "sleep" : "another Wi-Fi")}, a failure takes {failure} s, a gateway after {gateway} s";
+            var (world, work) = Up();
+            // Found from then on, but for one more failure.
+            var (found, steady) = isSleep ? (42, 46) : (22, 30);
+            DateTimeOffset start = default;
+            double Since() => (world.Time.GetUtcNow() - start).TotalSeconds;
+            var usual = world.Service.Connect;
+            world.Service.Connect = request => Since() >= steady ? usual(request) : Fails();
+            async Task<Reply> Fails()
+            {
+                // The sign-in checks have shown that such a hole does not leave a sign-in in doubt.
+                await Task.Delay(TimeSpan.FromSeconds(failure), world.Time);
+                return world.Service.Status = End(world, work, Reasons.OpenVpnExited, "connect_failed", wasUp: false, sent: false);
+            }
+            if (isSleep)
+            {
+                world.Actions.FallsAsleep();
+                world.Pass(14);
+                Drop(world, work);
+                world.Network.State = FakeNetwork.None;
+                world.Sleep(868);
+                start = world.Time.GetUtcNow();
+                world.Actions.WokeUp();
+                world.Pass(gateway);
+                world.Network.State = FakeNetwork.Home;
+            }
+            else
+            {
+                start = world.Time.GetUtcNow();
+                world.Network.State = FakeNetwork.Cable;
+                world.Pass(9);
+                Drop(world, work);
+            }
+            for (var i = 0; i < 1000 && !work.IsUp && !work.HasFailure; i++) world.Pass(0.25);
+            That(work.IsUp, $"{what}: it is {work.Connection}");
+            That(Since() < steady + 25 && Connects(world) <= 4, $"{what}: up after {Since()} s, {Connects(world) - 1} tries");
+        }
     }
 
     private static void SleptInTry()
@@ -1006,9 +1097,9 @@ internal static class ReconnectChecks
         WaitForCode(world, work);
         world.Sleep(3600);
         Same(1, Connects(world), "connects in the moment of waking up");
-        world.Pass(3.5);
+        world.Pass(29);
         Same(1, Connects(world), "connects before the networks are back");
-        world.Pass(12);
+        world.Pass(35);
         That(work.IsUp && Connects(world) == 2, "it is not up after waking");
 
         // Windows says that it is about to sleep, and the code comes before it does.
