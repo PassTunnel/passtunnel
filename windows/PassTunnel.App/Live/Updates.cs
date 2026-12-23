@@ -1,138 +1,267 @@
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using PassTunnel.App.State;
+using PassTunnel.Shared;
 
 namespace PassTunnel.App.Live;
 
 public interface IReleases
 {
-    /// What GitHub says about the latest release, or null when it does not answer. Nothing of it can be trusted.
-    Task<byte[]?> Latest();
+    /// The most that one page has.
+    const int PerPage = 100;
+
+    /// What GitHub says about its releases, or null when it does not answer. Nothing of it can be trusted.
+    /// <param name="page">The first is 1 and has the last releases.</param>
+    /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
+    Task<byte[]?> List(int page, CancellationToken cancel);
+
+    /// Writes a file of a release into `target`. Nothing of that can be trusted either.
+    /// <param name="limit">In bytes. More than that is no answer.</param>
+    /// <param name="progress">Called on any thread, with the bytes so far, and also with those that are too many.</param>
+    /// <returns>False when GitHub does not answer, or stops in the middle.</returns>
+    /// <exception cref="IOException">`target` does not take it.</exception>
+    /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
+    Task<bool> Download(long asset, long limit, Stream target, Action<long> progress, CancellationToken cancel);
 }
 
-/// The app's one connection to the internet. It tells nothing about the user, the profiles or the version.
-public sealed class GitHubReleases(Uri? address = null) : IReleases
+/// The app's connections to the internet. They tell nothing about the user, the profiles or the version.
+/// <param name="server">For the checks, instead of GitHub.</param>
+public sealed class GitHubReleases(Uri? server = null) : IReleases
 {
-    public const string Address = "https://api.github.com/repos/PassTunnel/passtunnel/releases/latest";
-    private const int MaxAnswer = 1024 * 1024;
+    /// `releases/latest` would leave out betas, and an installer for Windows whose release was followed by one for the Mac alone.
+    public const string Address = "https://api.github.com/repos/PassTunnel/passtunnel/releases";
+    private const string Storage = ".githubusercontent.com";
+
+    /// 100 releases have about 1.3 MB.
+    private const int MaxAnswer = 4 * 1024 * 1024;
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+
+    /// However steadily it comes. The installer has 60 MB, which a line with 10 KB in a second gets in this time.
+    internal TimeSpan LongestAnswer { get; init; } = TimeSpan.FromSeconds(30);
+    internal TimeSpan LongestFile { get; init; } = TimeSpan.FromHours(2);
+
+    private readonly string address = server == null ? Address : server.AbsoluteUri.TrimEnd('/') + "/repos/PassTunnel/passtunnel/releases";
+
+    /// <summary>GitHub, or the server that the installer's proof was built with.</summary>
+    public static GitHubReleases OfThisBuild => new(typeof(GitHubReleases).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .FirstOrDefault(data => data.Key == "UpdateServer")?.Value is { Length: > 0 } own ? new Uri(own) : null);
 
     // Not on the caller's thread: Windows can take a while to find a proxy.
-    public Task<byte[]?> Latest() => Task.Run(Ask);
-
-    private async Task<byte[]?> Ask()
+    public Task<byte[]?> List(int page, CancellationToken cancel) => Task.Run(async () =>
     {
-        // No redirect: GitHub needs none, and it could lead anywhere.
+        using var content = new MemoryStream();
+        return await Get(new Uri($"{address}?per_page={IReleases.PerPage}&page={page}"), "application/vnd.github+json", follows: false, MaxAnswer, content, _ => { }, cancel)
+            ? content.ToArray() : null;
+    }, cancel);
+
+    public Task<bool> Download(long asset, long limit, Stream target, Action<long> progress, CancellationToken cancel) =>
+        Task.Run(() => Get(new Uri($"{address}/assets/{asset}"), "application/octet-stream", follows: true, limit, target, progress, cancel), cancel);
+
+    /// <param name="follows">GitHub keeps files on another server and sends there once. The list needs no redirect, which could lead anywhere.</param>
+    private async Task<bool> Get(Uri from, string accept, bool follows, long limit, Stream target, Action<long> progress, CancellationToken cancel)
+    {
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null };
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = MaxAnswer };
-        using var request = new HttpRequestMessage(HttpMethod.Get, address ?? new Uri(Address));
-        // GitHub refuses requests without a name.
-        request.Headers.Add("User-Agent", "PassTunnel");
-        request.Headers.Add("Accept", "application/vnd.github+json");
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var end = new CancellationTokenSource(limit <= MaxAnswer ? LongestAnswer : LongestFile);
+        using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancel, end.Token);
         try
         {
-            using var response = await client.SendAsync(request);
-            return response.StatusCode == HttpStatusCode.OK ? await response.Content.ReadAsByteArrayAsync() : null;
+            silence.CancelAfter(Patience);
+            using var response = await Ask(from);
+            if (!follows || response.StatusCode != HttpStatusCode.Found) return await Take(response);
+            if (response.Headers.Location is not { } location || !Uri.TryCreate(from, location, out var next) || !MayFollow(server, next)) return false;
+            using var file = await Ask(next);
+            return await Take(file);
         }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException) { return null; }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return false; }
+
+        async Task<HttpResponseMessage> Ask(Uri address)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, address);
+            // GitHub refuses requests without a name.
+            request.Headers.Add("User-Agent", "PassTunnel");
+            request.Headers.Add("Accept", accept);
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, silence.Token);
+        }
+
+        async Task<bool> Take(HttpResponseMessage response)
+        {
+            if (response.StatusCode != HttpStatusCode.OK) return false;
+            await using var body = await response.Content.ReadAsStreamAsync(silence.Token);
+            var buffer = new byte[64 * 1024];
+            for (long total = 0; ;)
+            {
+                // For each part anew: a slow line is no reason to stop, one that says nothing is.
+                silence.CancelAfter(Patience);
+                int read;
+                try { read = await body.ReadAsync(buffer, silence.Token); }
+                // An exception of `target` is not caught here.
+                catch (IOException) { return false; }
+                if (read == 0) return true;
+                progress(total += read);
+                if (total > limit) return false;
+                await target.WriteAsync(buffer.AsMemory(0, read), cancel);
+            }
+        }
     }
+
+    /// <param name="server">Null: GitHub.</param>
+    internal static bool MayFollow(Uri? server, Uri to) => to.IsAbsoluteUri && to.UserInfo == ""
+        && (server == null ? to is { Scheme: "https", IsDefaultPort: true } && to.Host.EndsWith(Storage, StringComparison.Ordinal)
+            : to.GetLeftPart(UriPartial.Authority) == server.GetLeftPart(UriPartial.Authority));
 }
 
-/// Takes one thing from an answer: the number of a version that can be installed on Windows. No address, name or text.
-public static partial class Release
+/// A release that can be installed on Windows.
+/// <param name="Installer">GitHub's number for the file.</param>
+/// <param name="Statement">Of the signature. Null when the release has none.</param>
+public sealed record Release(ReleaseVersion Version, long Installer, long? Statement)
 {
-    /// <param name="version">Null when the release has no installer for Windows.</param>
-    /// <returns>False for everything that is not the answer about a release.</returns>
-    public static bool TryRead(byte[] answer, out Version? version)
+    /// Takes from the answer the numbers of versions and files. No address and no text.
+    /// <param name="found">The newest, or null when there is none for Windows.</param>
+    /// <param name="count">Of all releases on the page.</param>
+    /// <returns>False for everything that is not a list of releases.</returns>
+    public static bool TryRead(byte[] answer, bool withBetas, out Release? found, out int count)
     {
-        version = null;
+        (found, count) = (null, 0);
         try
         {
             using var document = JsonDocument.Parse(answer);
-            if (document.RootElement is not { ValueKind: JsonValueKind.Object } release
-                || !release.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String || Parse(tag.GetString()!) is not { } number
-                || !release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return false;
-            if (IsTrue(release, "draft") || IsTrue(release, "prerelease")) return true;
-            var installer = $"PassTunnel-{number}-Windows-x64.exe";
-            if (assets.EnumerateArray().Any(asset => asset.ValueKind == JsonValueKind.Object && asset.TryGetProperty("name", out var name)
-                && name.ValueKind == JsonValueKind.String && name.GetString() == installer)) version = number;
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return false;
+            foreach (var one in document.RootElement.EnumerateArray())
+            {
+                count++;
+                if (one.ValueKind != JsonValueKind.Object) return false;
+                // Another kind of release is nobody's fault.
+                if (Read(one) is { } release && (withBetas || !release.Version.IsBeta) && release.Version > found?.Version) found = release;
+            }
             return true;
         }
         // The second: text that is not Unicode.
         catch (Exception e) when (e is JsonException or InvalidOperationException) { return false; }
     }
 
+    private static Release? Read(JsonElement release)
+    {
+        if (!release.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String || OfTag(tag.GetString()) is not { } version
+            || !release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
+        // A number without "beta" that GitHub calls a pre-release was not meant for everybody yet.
+        if (IsTrue(release, "draft") || !version.IsBeta && IsTrue(release, "prerelease")) return null;
+        return Asset(UpdateStatement.InstallerOf(version)) is { } installer ? new(version, installer, Asset(UpdateStatement.NameOf(version))) : null;
+
+        long? Asset(string name)
+        {
+            foreach (var asset in assets.EnumerateArray())
+                if (asset.ValueKind == JsonValueKind.Object && asset.TryGetProperty("name", out var called) && called.ValueKind == JsonValueKind.String && called.GetString() == name
+                    && asset.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var number) && number > 0) return number;
+            return null;
+        }
+    }
+
     private static bool IsTrue(JsonElement release, string name) => release.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     /// `v1.8.11`, as every tag here is.
-    public static Version? Parse(string tag) => Tag().IsMatch(tag) ? new Version(tag[1..]) : null;
-
-    [GeneratedRegex(@"\Av(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z")]
-    private static partial Regex Tag();
+    public static ReleaseVersion? OfTag(string? tag) => tag?.StartsWith('v') == true ? ReleaseVersion.Parse(tag[1..]) : null;
 }
 
-/// Asks once a day whether there is a newer version, and only says so. The installer is the user's to download and run.
+/// Asks once a day whether there is a newer version, and only says so. What the user does with it is in `Updating`.
 public sealed class Updates
 {
     /// <param name="Newer">The tag of the newer version that was there, so that it is still shown after a restart.</param>
-    private sealed record Seen(DateTimeOffset At, string? Newer);
+    /// <param name="Installs">Whether this app could install it.</param>
+    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false);
 
     private const string FileName = "updates.json";
     private static readonly TimeSpan Day = TimeSpan.FromDays(1), AfterStart = TimeSpan.FromMinutes(1);
 
-    private readonly IReleases releases;
+    private readonly Updater updater;
     private readonly IFiles files;
     private readonly TimeProvider time;
     private readonly SettingsState shown;
-    private readonly Version own;
     private readonly long start;
     private DateTimeOffset? last;
+    private bool withBetas;
 
     /// `files` keeps when it was asked, and what it said.
-    public Updates(IReleases releases, IFiles files, TimeProvider time, SettingsState shown)
+    public Updates(Updater updater, IFiles files, TimeProvider time, SettingsState shown)
     {
-        (this.releases, this.files, this.time, this.shown, own, start) = (releases, files, time, shown, shown.AppVersion, time.GetTimestamp());
+        (this.updater, this.files, this.time, this.shown, start, withBetas) = (updater, files, time, shown, time.GetTimestamp(), shown.GetsBetas);
         Seen? seen = null;
         try { seen = files.Read(FileName) is { } data ? JsonSerializer.Deserialize<Seen>(data) : null; }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { /* As if it had never asked. */ }
         if (seen == null) return;
         last = seen.At;
         shown.LastUpdateCheck = seen.At.ToLocalTime();
-        if (Release.Parse(seen.Newer ?? "") is { } version && version > own) (shown.NewVersion, shown.Update) = (version, UpdateState.Available);
+        if (Release.OfTag(seen.Newer) is { } version && version > updater.Own && (withBetas || !version.IsBeta))
+            (shown.NewVersion, shown.InstallsUpdates, shown.Update) = (version, updater.CanInstall && seen.Installs, UpdateState.Available);
     }
 
     /// Several times a second. Not at once after the start, when Windows may just be connecting to the network.
     public void Tick()
     {
-        if (!shown.CheckForUpdates || shown.Update == UpdateState.Checking || time.GetElapsedTime(start) < AfterStart) return;
+        // An answer that is on its way sees by itself that it was another question.
+        if (shown.Update == UpdateState.Checking) return;
+        // The version that is shown is the one that is being installed.
+        if (shown.Step != UpdateStep.None) return;
+        if (shown.GetsBetas != withBetas) ChooseBetas();
+        if (!shown.CheckForUpdates || time.GetElapsedTime(start) < AfterStart) return;
         // Also when the clock was set back, and the last time is far ahead.
         if (last is { } before && (time.GetUtcNow() - before).Duration() < Day) return;
         Check();
     }
 
-    public async void Check()
+    /// The user has just changed it. The last answer was to another question.
+    private void ChooseBetas()
     {
-        if (shown.Update == UpdateState.Checking) return;
+        withBetas = shown.GetsBetas;
+        last = null;
+        DropBeta();
+    }
+
+    private void DropBeta()
+    {
+        if (shown.GetsBetas || shown.NewVersion is not { IsBeta: true }) return;
+        (shown.NewVersion, shown.Update) = (null, UpdateState.Unknown);
+    }
+
+    public async void Check() => await Look();
+
+    /// <returns>What there is to install now. Null also when nobody answers, which the settings say.</returns>
+    public async Task<Release?> Look()
+    {
+        if (shown.Update == UpdateState.Checking) return null;
         shown.Update = UpdateState.Checking;
         // Before the answer: one that never comes counts too, so that it is not more than once a day.
         last = time.GetUtcNow();
         Save();
-        var answer = await releases.Latest();
-        shown.LastUpdateCheck = last.Value.ToLocalTime();
-        if (answer == null || !Release.TryRead(answer, out var version))
+        Release? found;
+        try
         {
+            // Again if the user has changed that meanwhile: then the answer is not used.
+            do found = await updater.Look(withBetas = shown.GetsBetas, CancellationToken.None);
+            while (withBetas != shown.GetsBetas);
+        }
+        catch (UpdateFailed)
+        {
+            DropBeta();
+            shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
             // What was seen before still holds.
             shown.Update = UpdateState.Failed;
-            return;
+            return null;
         }
-        shown.NewVersion = version > own ? version : null;
+        shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
+        shown.NewVersion = found?.Version;
+        shown.InstallsUpdates = updater.CanInstall && found is not { Statement: null };
         shown.Update = shown.HasNewVersion ? UpdateState.Available : UpdateState.UpToDate;
         Save();
+        return found;
     }
 
     private void Save()
     {
-        var seen = new Seen(last!.Value, shown.NewVersion is { } version ? $"v{version}" : null);
+        if (last is not { } at) return;
+        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates);
         try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(seen)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
     }

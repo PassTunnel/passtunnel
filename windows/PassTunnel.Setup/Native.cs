@@ -161,6 +161,10 @@ internal static class Native
     public static extern bool CreateProcessWithTokenW(nint token, uint logonFlags, string? application, [In, Out] char[] commandLine, uint flags,
         nint environment, string? directory, ref StartupInfo startup, out ProcessInfo process);
 
+    /// The path is to be freed, also after an error.
+    [DllImport("shell32")]
+    public static extern int SHGetKnownFolderPath(in Guid folder, uint flags, nint token, out nint path);
+
     [DllImport("userenv", SetLastError = true)]
     public static extern bool CreateEnvironmentBlock(out nint environment, nint token, bool inherit);
 

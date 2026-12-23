@@ -54,6 +54,11 @@ public sealed class UsedCodes
     /// Only back to a few days before, or a file that was damaged while the clock was years ahead would keep every code from being sent.
     private bool IsInDoubt(CodeMoment code) => code.End - code.Period <= content.DoubtUntil && code.End > content.DoubtUntil - KeptSeconds;
 
+    /// Whether codes of this time can have been sent although nothing says so: the file could not be read, and the clock may have been ahead before that.
+    /// A user who connects takes that risk once, and sees what comes of it. Nothing does it by itself.
+    public bool IsInDoubt(DateTimeOffset now) =>
+        content.DoubtUntil != long.MinValue && Math.Abs(now.ToUnixTimeSeconds() - content.DoubtUntil) <= KeptSeconds;
+
     /// <exception cref="IOException">It could not be written down. Then the code must not be sent.</exception>
     public void Add(string secret, CodeMoment code) =>
         Change(Key(secret, code), ends => [.. ends.Where((end, i) => i > ends.Count - KeptForEach || end > code.End - KeptSeconds), code.End]);

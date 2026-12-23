@@ -8,7 +8,7 @@ The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`
 `HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
 For accounts, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
-On Windows there are only `list` and `status`, with fewer fields and two of their own ([WINDOWS_APP.md](WINDOWS_APP.md#command-line)).
+On Windows there are only `list`, `status` and `update`, with fewer fields and some of their own ([WINDOWS_APP.md](WINDOWS_APP.md#command-line)).
 
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
 Only `code --json` returns a one-time code in JSON. The MCP server has no such tool.
@@ -689,7 +689,7 @@ From `update` and `update --check`, on the Mac and on Windows with the same name
 | `version` | the version that was installed when the command started |
 | `new_version` | the version found, or now installed; absent when `up_to_date` |
 | `ends_connections` | whether installing it ends (`available`) or ended (`installed`) a VPN connection; absent when `up_to_date`. Always `false` on the Mac: the helper keeps the connections while the app is replaced |
-| `last_update` | Windows only, with `--check`: how the last installer that `update` or the app started ended: `version`, `at` (UTC), `status` (`installing`, `installed`, `failed`) and, once it ended, `exit_code` of the installer. Absent when there was none, or when a failed one no longer matters |
+| `last_update` | Windows only, with `--check`: how the last installer that `update` or the app started ended: `version`, `at` (UTC), `status` (`installing`, `installed`, `failed`) and, once it ended, `exit_code` of the installer. Absent when there was none, or when a failed one no longer matters. It also stands beside `error` when `--check` gets no answer from GitHub, because that update may be why there is no network |
 
 Exit code: 0 for `up_to_date` and `installed`, 8 for `available`. Everything else is an [error](#errors):
 9 when it failed or cannot be done here, 4 when a question was answered no or could not be asked,

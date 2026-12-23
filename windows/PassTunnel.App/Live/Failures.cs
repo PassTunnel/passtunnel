@@ -8,7 +8,24 @@ public static class Failures
 {
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
-    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null)
+    /// <param name="hasMoved">This PC has got another network, or lost its own, shortly before.</param>
+    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false) =>
+        ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
+
+    /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
+    private static bool IsTemporary(Reply reply, bool sent, bool wasUp) => wasUp
+        ? reply is { Code: "service_stopping" } || reply.Code == "disconnected" && IsLoss(reply.Reason)
+            // A service that has just started and knows of no connection: the one before it ended without a word, and OpenVPN with it.
+            || reply is { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
+        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
+
+    private static bool IsLoss(string? reason) => reason is
+        Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost;
+
+    /// It was up, and nobody ended it.
+    internal static bool IsLost(SessionEnd end) => end is { Code: "disconnected", ConnectMilliseconds: not null } && IsLoss(end.Reason);
+
+    private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft, bool hasMoved)
     {
         switch (reply.Code)
         {
@@ -21,6 +38,8 @@ public static class Failures
             // Somebody else's session can only be there when this one is over.
             case "in_use" when !wasUp: return new(FailureKind.InUse, sent);
         }
+        if (wasUp && reply is { Code: "disconnected", Reason: Reasons.ServerLost or Reasons.RouteLost })
+            return new(FailureKind.Dropped, sent, WhyLost(reply.Reason, hasMoved), Word: Words(reply.Detail));
         if (wasUp) return new(FailureKind.Dropped, sent, reply.Code == "disconnected" ? Shown(reply) : Reason(reply));
         if (reply is { Code: "connect_failed", Reason: Reasons.Timeout })
             return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, PipeClient.ConnectSeconds));
@@ -31,7 +50,10 @@ public static class Failures
     }
 
     /// <param name="noReply">Other words for a request without a reply.</param>
-    public static Failure Explain(ServiceFailure failure, bool sent, string? noReply = null) => failure switch
+    public static Failure Explain(ServiceFailure failure, bool sent, string? noReply = null) =>
+        ExplainKind(failure, sent, noReply) with { IsTemporary = !sent && failure is { State: ServiceState.NotRunning or null, Code: null } };
+
+    private static Failure ExplainKind(ServiceFailure failure, bool sent, string? noReply) => failure switch
     {
         { State: ServiceState.NoAccess } => new(FailureKind.NoAccess, sent),
         { Code: { } code } => new(FailureKind.Other, sent, Reason(new Reply(code)) + "."),
@@ -44,8 +66,12 @@ public static class Failures
     internal static bool IsNoAnswer(string code, string? reason, bool sent) =>
         code == "connect_failed" && (reason is Reasons.Timeout or Reasons.ServerLost || !sent && reason == Reasons.OpenVpnExited);
 
+    /// After a change of network neither the server nor another program had anything to do with it.
+    private static string WhyLost(string reason, bool hasMoved) =>
+        hasMoved ? Texts.DetailNetworkChanged : Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture)!;
+
     /// How the last connection ended, for a page that has nothing newer to say. Null for a try that the user has given up.
-    public static LastEnd? Explain(SessionEnd end)
+    public static LastEnd? Explain(SessionEnd end, bool hasMoved = false)
     {
         var wasUp = end.ConnectMilliseconds != null;
         if (!wasUp && end.Code == "disconnected") return null;
@@ -55,6 +81,7 @@ public static class Failures
             { Code: "sign_in_expired" } => Texts.LastExpired,
             _ when !wasUp => IsNoAnswer(end.Code, end.Reason, end.SignInSent) ? Texts.LastNoAnswer : null,
             { Reason: Reasons.Requested } => Texts.LastByYou,
+            { Reason: Reasons.ServerLost or Reasons.RouteLost } => WhyLost(end.Reason, hasMoved),
             { Reason: { } reason } => Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture),
             _ => null
         };

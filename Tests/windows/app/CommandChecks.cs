@@ -17,13 +17,13 @@ internal static class CommandChecks
         ("command line gives up on a service that does not answer", Silent)
     ];
 
-    private static string Run(World world, int expected, params string[] args)
+    internal static string Run(World world, int expected, params string[] args)
     {
         var output = new StringWriter();
         var errors = new StringWriter();
         var before = world.Protector.GivenOut.Count;
         var exit = CommandLine.Run(args, () => new(world.Files, world.Protector, World.Library),
-            world.Service, world.Time, output, errors).GetAwaiter().GetResult();
+            world.Service, world.Time, output, errors, () => ReconnectRecord.Load(world.Files)).GetAwaiter().GetResult();
         Same(expected, exit, "exit");
         Same(before, world.Protector.GivenOut.Count, "secrets opened");
         var all = output.ToString() + errors;
@@ -33,7 +33,7 @@ internal static class CommandChecks
         return output.ToString();
     }
 
-    private static JsonNode Json(World world, string command = "status", int expected = 0) =>
+    internal static JsonNode Json(World world, string command = "status", int expected = 0) =>
         JsonNode.Parse(Run(world, expected, command, "--json"))!;
 
     private static void Connected()

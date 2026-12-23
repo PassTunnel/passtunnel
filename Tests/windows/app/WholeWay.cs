@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.App.Windows;
@@ -18,6 +19,7 @@ internal static class WholeWay
     {
         private readonly Loop loop = new();
         private readonly FakeDesktop desktop = new();
+        private readonly WindowsNetwork network = new();
         public AppState State { get; }
         public LiveActions Actions => (LiveActions)State.Actions;
         public bool HasExited => desktop.HasExited;
@@ -26,7 +28,7 @@ internal static class WholeWay
         {
             SynchronizationContext.SetSynchronizationContext(loop);
             State = LiveActions.Start(new(
-                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled), desktop, new FakeClipboard(), TimeProvider.System, new FakeReleases()));
+                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled), desktop, new FakeClipboard(), TimeProvider.System, new Updater(new FakeReleases(), new FakeUpdateFolder(), new FakeInstaller(new()), null, SettingsState.AppVersion), network));
             Actions.CheckService();
         }
 
@@ -75,9 +77,9 @@ internal static class WholeWay
         var (code, detail) = ("failed", "");
         try
         {
-            That(!Directory.Exists(DiskFiles.DefaultRoot), "this user has the app already");
+            That(Directory.Exists(DiskFiles.DefaultRoot) == expected is "reconnected" or "moved", "this user has the app already, or not yet");
             var core = new Library(new(library));
-            detail = expected == "connected" ? Connects(core, profile, password) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
+            detail = expected == "connected" ? Connects(core, profile, password) : expected == "reconnected" ? Reconnects(core) : expected == "moved" ? Moves(core) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
             code = expected;
         }
         catch (CheckFailed e) { detail = e.Message; }
@@ -126,11 +128,107 @@ internal static class WholeWay
         return $"{files} files without a secret, two connects, one found again, address, routes and DNS as shown";
     }
 
+    /// Loses the connection in the ways a runner allows. Each time this asks for one on standard output, and the script, which has the rights, does it.
+    /// With the profile that `Connects` has left.
+    private static string Reconnects(Library library)
+    {
+        static void Ask(string what) => Console.WriteLine($"please {what}");
+
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var work = app.State.Profiles.Single();
+        That(!work.Reconnects, "it is on at first");
+        work.Edit.Execute(null);
+        var edit = (EditState)app.State.Dialog!;
+        edit.Reconnects = true;
+        edit.Save.Execute(null);
+        That(work.Reconnects, $"not saved: {edit.Problem}");
+
+        var said = new List<string>();
+        void UpAgain(string after)
+        {
+            // It can have to wait for a code.
+            app.Until(() => work.IsUp || work.HasFailure, $"the connection after {after}", 200);
+            That(work.IsUp, $"it stopped after {after}: {(work.HasFailure ? work.Failure!.Message : "")}");
+            Same("10.86.0.2", work.Address, $"address after {after}");
+            Uses();
+            said.Add(after);
+        }
+        void Lost(string what, int seconds = 20)
+        {
+            app.Until(() => !work.IsUp, $"the end by {what}", seconds);
+            That(work.Reconnect != null, $"it does not reconnect after {what}: {work.LongStatus} {work.Failure?.Message}");
+        }
+
+        app.Connect(work);
+        Ask("kill openvpn");
+        Lost("openvpn");
+        var output = new StringWriter();
+        // On a thread of its own, because the command is a program without the loop that this one stops for it.
+        var exit = Task.Run(() => CommandLine.Run(
+            ["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library), new PipeService(ServiceManager.IsInstalled),
+            TimeProvider.System, output, output, () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)))).GetAwaiter().GetResult();
+        That(exit == 0, $"the command ends with {exit}: {output}");
+        var status = JsonNode.Parse(output.ToString())![0]!;
+        That((string?)status["state"] == "disconnected" && (string?)status["reconnect"]?["phase"] == "waiting" && (int?)status["reconnect"]?["attempt"] == 1, $"the command says: {output}");
+        UpAgain("openvpn.exe was killed");
+        Ask("take the route");
+        Lost("the route");
+        UpAgain("its route was taken away");
+
+        // The user begins again, so what comes does not count as a connection that never holds.
+        app.Disconnect(work);
+        app.Connect(work);
+        Ask("stop the server");
+        Lost("the silent server", 90);
+        // A real try that nobody answers. It must have sent nothing, or it would be the last.
+        app.Until(() => work.Reconnect is { Try: 2 } || work.HasFailure, "a try without an answer", 120);
+        That(!work.HasFailure, $"it stopped: {work.Failure?.Message}");
+        Ask("continue the server");
+        UpAgain("the server was silent");
+
+        // Nothing here can sleep. For the app it is the same when Windows holds it for a while.
+        Ask("kill openvpn and hold this process");
+        app.Until(() => work.Activity.Any(entry => entry.Text == Texts.ActivityWokeUp), "waking up", 90);
+        UpAgain("the process was held for 40 s");
+
+        Ask("kill openvpn");
+        Lost("openvpn at the end");
+        app.Disconnect(work);
+        var end = DateTime.UtcNow.AddSeconds(15);
+        app.Until(() => DateTime.UtcNow > end, "nothing more");
+        That(work.Connection is Connection.None, $"it goes on after a cancel: {work.LongStatus}");
+        return string.Join(", ", said) + ", and not after a cancel";
+    }
+
+    /// While it waits for the next try, the network is another one. With the profile that `Reconnects` has left.
+    private static string Moves(Library library)
+    {
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var work = app.State.Profiles.Single();
+        That(work.Reconnects, "it was not saved that it reconnects");
+        app.Connect(work);
+        Console.WriteLine("please stop the server");
+        app.Until(() => work.Reconnect is { Try: 3 } || work.HasFailure, "two tries without an answer", 200);
+        That(!work.HasFailure, $"it stopped: {work.Failure?.Message}");
+        Console.WriteLine("please continue the server");
+        Console.WriteLine("please change the network");
+        app.Until(() => work.Activity.Any(entry => entry.Text == Texts.ActivityNetwork), "the other network", 30);
+        That(work.Reconnect is { Try: 1 }, $"it does not count from the start: {work.LongStatus}");
+        app.Until(() => work.IsUp || work.HasFailure, "the connection on the other network", 60);
+        That(work.IsUp, $"it stopped: {work.Failure?.Message}");
+        // Not by a name: group policy has a rule for names by then, so the service sets no DNS.
+        Uses(isByName: false);
+        app.Disconnect(work);
+        return "after two tries without an answer the count began again, and the first try connected";
+    }
+
     /// The network behind the server, by a name that only its DNS server knows. Several tries: the server's own link comes and goes
     /// (wsl-server.sh). That the first packet arrives is shown elsewhere.
-    private static void Uses()
+    private static void Uses(bool isByName = true)
     {
-        var name = $"n{RandomNumberGenerator.GetInt32(1_000_000, 10_000_000)}.corp.example";
+        var name = !isByName ? "10.99.0.1" : $"n{RandomNumberGenerator.GetInt32(1_000_000, 10_000_000)}.corp.example";
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(4) };
         for (var end = DateTime.UtcNow.AddSeconds(30); ;)
         {

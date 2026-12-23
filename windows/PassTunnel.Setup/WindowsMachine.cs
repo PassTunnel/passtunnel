@@ -23,6 +23,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
 
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
+    public static string InstalledSetup => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe");
     private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
     private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", _ => "" });
@@ -46,53 +47,18 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         get
         {
             using var key = Registry.LocalMachine.OpenSubKey(RecordKey);
-            if (key == null) return new();
-            return new()
-            {
-                Version = VersionText.Parse(key.GetValue("Version") as string ?? ""),
-                IsUnfinished = key.GetValue("Unfinished") is not null and not 0,
-                Adapter = Guid.TryParse(key.GetValue("Adapter") as string, out var adapter) ? adapter : null,
-                Drivers = ReadDrivers("Drivers"),
-                AddsDriver = Version.TryParse(key.GetValue("AddsDriver") as string, out var adds) ? adds : null,
-                DriversBefore = ReadDrivers("DriversBefore"),
-                AddedPath = key.GetValue("AddedPath") is 1,
-                PathWasMissing = key.GetValue("PathWasMissing") is 1,
-                MadeGroup = key.GetValue("MadeGroup") is not null and not 0
-            };
-
-            IReadOnlyList<Driver> ReadDrivers(string name) => [.. (key.GetValue(name) as string[] ?? []).Select(ReadDriver).OfType<Driver>()];
+            return key == null ? new() : RecordValues.Read(name => key.GetValue(name));
         }
         set
         {
             using var key = Registry.LocalMachine.CreateSubKey(RecordKey);
-            // Before the others when it is set, and after them when it is not.
-            if (value.IsUnfinished) key.SetValue("Unfinished", 1);
-            Put("Version", value.Version?.ToString());
-            Put("Adapter", value.Adapter?.ToString("B"));
-            Put("Drivers", Write(value.Drivers));
-            // The second is useless without the first, not the other way round.
-            Put("DriversBefore", Write(value.DriversBefore));
-            key.Flush();
-            Put("AddsDriver", value.AddsDriver?.ToString());
-            Put("PathWasMissing", value.PathWasMissing ? 1 : null);
-            Put("AddedPath", value.AddedPath ? 1 : null);
-            Put("MadeGroup", value.MadeGroup ? 1 : null);
-            key.Flush();
-            if (!value.IsUnfinished) key.DeleteValue("Unfinished", throwOnMissingValue: false);
-            key.Flush();
-
-            static string[]? Write(IReadOnlyList<Driver> drivers) => drivers.Count == 0 ? null : [.. drivers.Select(driver => $"{driver.Name} {driver.Version}")];
-
-            void Put(string name, object? content)
+            RecordValues.Write(value, (name, content) =>
             {
                 if (content == null) key.DeleteValue(name, throwOnMissingValue: false);
                 else key.SetValue(name, content);
-            }
+            }, key.Flush);
         }
     }
-
-    private static Driver? ReadDriver(string text) =>
-        text.Split(' ') is [var name, var number] && Version.TryParse(number, out var version) ? new(name, version) : null;
 
     public void DeleteRecord() => Registry.LocalMachine.DeleteSubKeyTree(RecordKey, throwOnMissingSubKey: false);
 
@@ -121,7 +87,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     }
 
     /// A virus scanner can have a file open that was just written or run.
-    private static void Patiently(Action action)
+    public static void Patiently(Action action)
     {
         for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
         {
@@ -217,6 +183,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         var commands = ProcessesOf(Command);
         if (running.Count + commands.Count == 0) return;
         using var self = Process.GetCurrentProcess();
+        if (running.Any(process => process.SessionId == self.SessionId)) Update.NoteApp();
         AskToClose(running.Where(process => process.SessionId == self.SessionId));
         foreach (var session in running.Select(process => process.SessionId).Where(session => session != self.SessionId && session != 0).Distinct()) Tell((uint)session);
         // Whoever did not listen. The windows and files of other people belong to other users.
@@ -229,6 +196,16 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 process.Kill();
                 if (!process.WaitForExit(TimeSpan.FromSeconds(15))) throw new TimeoutException("the app does not end");
             }
+        }
+    }
+
+    /// Where this runs, not in the session of somebody else.
+    public static bool IsAppRunning
+    {
+        get
+        {
+            using var self = Process.GetCurrentProcess();
+            return ProcessesOf(App).Any(process => process.SessionId == self.SessionId);
         }
     }
 
@@ -284,6 +261,28 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     }
 
     // MARK: the service
+
+    /// The service runs one openvpn.exe for each. Before that it can prepare the adapter for some seconds, and has the connection's log open already.
+    public bool HasConnection
+    {
+        get
+        {
+            Person.ReachOthers();
+            return ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count > 0 || IsWritten(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"));
+        }
+    }
+
+    /// Whether a program has it open to write. Whoever reads it does not count.
+    private static bool IsWritten(string path)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        try
+        {
+            new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose();
+            return false;
+        }
+        catch (IOException e) { return e.HResult == sharingViolation; }
+    }
 
     private static string ServiceProgram => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Service.exe");
     public ServiceState Service => WindowsService.State;
@@ -443,12 +442,14 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
+    public void DeleteUpdate() => Update.Delete();
+
     public bool HasDesktop => Person.HasDesktop;
 
     public void DeleteProfiles()
     {
         // Not the program that runs now: only administrators can read that one.
-        var code = Person.Run(Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe"), "forget-mine");
+        var code = Person.Run(InstalledSetup, "forget-mine");
         if (code != 0) throw new InvalidOperationException($"exit code {code}");
     }
 

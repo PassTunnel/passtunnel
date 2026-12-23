@@ -21,6 +21,9 @@
     <PassTunnelLock>packages.$(PassTunnelFramework)</PassTunnelLock>
     <PassTunnelLock Condition="'$(RuntimeIdentifier)' != ''">$(PassTunnelLock).$(RuntimeIdentifier)</PassTunnelLock>
     <NuGetLockFilePath>$(MSBuildProjectDirectory)/$(PassTunnelLock).lock.json</NuGetLockFilePath>
+    <!-- The public half of the key that signs updates. As long as there is none, the app only opens the release's page. The proof of the installer
+         builds with a key and a server of its own (scripts/build-windows-installer.ps1). -->
+    <PassTunnelUpdateKey Condition="'$(PassTunnelUpdateKey)' == ''">$(MSBuildThisFileDirectory)Shared/update-key.pem</PassTunnelUpdateKey>
   </PropertyGroup>
   <!-- NuGet would write a new one. -->
   <Target Name="NeedLockFile" BeforeTargets="_GenerateProjectRestoreGraph" Condition="'$(RestoreLockedMode)' == 'true' and !Exists('$(NuGetLockFilePath)')">

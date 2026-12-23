@@ -14,7 +14,7 @@ public static class FailureDetails
             string.Format(Texts.DetailsProfile, profile.Name),
             string.Format(Texts.DetailsServer, profile.Server, profile.Transport),
             string.Format(Texts.DetailsResult, WithoutUser(profile.Failure!.Long, profile.UserName)),
-            failure.Reason is { Length: > 0 } reason ? string.Format(Texts.DetailsReason, WithoutUser(reason, profile.UserName)) : null,
+            failure.Reason is { Length: > 0 } reason ? string.Format(Texts.DetailsReason, WithoutUser(failure.Word is { } word ? $"{reason} ({word})" : reason, profile.UserName)) : null,
             failure.Line is { } line ? string.Format(Texts.LineAndReason, line.Number, line.Text) : null,
             failure.SignInSent ? Texts.DetailsSent : Texts.DetailsNotSent,
             failure is { SignInSent: true, SecondsLeft: { } left } ? string.Format(Texts.DetailsCode, left) : null,

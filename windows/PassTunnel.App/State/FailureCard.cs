@@ -27,8 +27,26 @@ public sealed class FailureCard
     /// Red is for what went wrong. A user who waits for somebody else, or has to sign in again, did nothing wrong.
     public bool IsError { get; }
 
+    /// For a profile that reconnects by itself: why it did not, or no longer.
+    public string? WhyItStopped { get; }
+
+    public static string WhyStopped(StopReason reason) => reason switch
+    {
+        StopReason.TriesUsed => string.Format(Texts.StoppedTries, Reconnect.MaxTries),
+        StopReason.Refused => Texts.StoppedRefused,
+        StopReason.InDoubt => Texts.StoppedInDoubt,
+        StopReason.AskedAgain => Texts.StoppedAskedAgain,
+        StopReason.Unstable => Texts.StoppedUnstable,
+        StopReason.OtherConnection => Texts.StoppedOther,
+        StopReason.NotLost => Texts.StoppedNotLost,
+        StopReason.Unwanted => Texts.StoppedUnwanted,
+        StopReason.CodesInDoubt => Texts.StoppedCodes,
+        _ => Texts.StoppedNoUse
+    };
+
     public FailureCard(Failure failure, ProfileState profile, IAppActions actions)
     {
+        WhyItStopped = failure.Stopped is { } stopped ? WhyStopped(stopped) : null;
         var edit = new Command(() => profile.App.StartEdit(profile));
         var notSent = failure.SignInSent ? "" : " " + Texts.NotSent;
         IsError = true;
@@ -87,8 +105,10 @@ public sealed class FailureCard
                 break;
             case FailureKind.Dropped:
                 (Row, Long) = (Texts.DroppedRow, Texts.DroppedLong);
-                Message = failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage;
+                Message = (failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage)
+                    + (WhyItStopped == null ? " " + Texts.DroppedStays : "");
                 Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : profile.HasCode ? Texts.ExpiredConnectWhy : null)];
+                if (profile is { Reconnects: false, Asks: false }) Facts = [.. Facts, new(FactKind.Hint, Texts.ReconnectOffer, null, Texts.ReconnectTurnOn, edit)];
                 break;
             case FailureKind.Unreadable:
                 (Row, Long) = (Texts.UnreadableRow, Texts.UnreadableLong);
@@ -115,5 +135,7 @@ public sealed class FailureCard
                 Facts = [];
                 break;
         }
+        // The text for a refused sign-in says it already.
+        if (WhyItStopped != null && failure.Kind != FailureKind.SignInRejected) Message = $"{Message} {WhyItStopped}".Trim();
     }
 }

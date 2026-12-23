@@ -1,8 +1,10 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup.Checks;
 
 internal static class SetupChecks
 {
-    private static readonly Version V1 = new(1, 8, 0), V2 = new(1, 9, 0);
+    private static readonly ReleaseVersion V1 = new(1, 8, 0), V2 = new(1, 9, 0);
     private static readonly User Alice = new(@"PC\alice", "S-1-5-21-1-2-3-1001"), Bob = new(@"PC\bob", "S-1-5-21-1-2-3-1002");
 
     public static IReadOnlyList<(string, Action)> All { get; } =
@@ -12,6 +14,9 @@ internal static class SetupChecks
         ("the first installation makes everything, and the person can connect", First),
         ("an update keeps adapter, group, members and logs", Updated),
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
+        ("an update by the app adds nobody at all, and says it when nobody is in the group", AppAddsNobody),
+        ("an update by the app stops at a connection that nobody has agreed to end", StopsAtConnection),
+        ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
         ("a program that has our files open is named before anything changes", Held),
         ("a service of somebody else is refused, and a changed one is corrected", OthersService),
@@ -22,8 +27,10 @@ internal static class SetupChecks
         ("damaged files and an old Windows are refused before anything changes", RefusedFirst),
         ("a failure at any point leaves everything as it was", FailsAnywhere),
         ("a version whose service does not start gives way to the old one", BrokenUpdate),
-        ("what cannot be undone is said", NotUndone),
+        ("what cannot be undone is said, and the next installer goes back to the version before", NotUndone),
         ("a power cut at any point is repaired by the next installer", CutAnywhere),
+        ("after a power cut the record and the files are of the same version, also when nothing is installed then", CutThenRefused),
+        ("a power cut never puts older files that were left in the place of the version before", CutWithRest),
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
         ("a driver that somebody else adds meanwhile is not ours", OthersDriverMeanwhile),
@@ -59,13 +66,69 @@ internal static class SetupChecks
         return ExitCode.Ok;
     }
 
-    private static FakeMachine Unpacked(FakeMachine machine, Version version)
+    private static void AppAddsNobody()
+    {
+        var machine = Installed();
+        machine.Members = [];
+        Same(ExitCode.NobodyMay, new Setup(Unpacked(machine, V2)).Install(V2, Bob, isNamed: true, isConfirmed: true, isUpdate: true), "with a name that no window has shown");
+        Same(0, machine.Members!.Count, "members");
+        // Somebody has deleted the group. A window would have to say who gets into the new one.
+        machine = Installed();
+        machine.Members = null;
+        Same(ExitCode.NobodyMay, new Setup(Unpacked(machine, V2)).Install(V2, Alice, isUpdate: true), "without the group");
+        Same(0, machine.Members!.Count, "members of the new group");
+    }
+
+    private static void StopsAtConnection()
+    {
+        foreach (var isLate in new[] { false, true })
+        {
+            var machine = Unpacked(Installed(), V2);
+            (machine.HasConnection, machine.ConnectsMeanwhile) = (!isLate, isLate);
+            machine.Folders[Place.New] = machine.Folders[Place.New] with { IsProtected = true };
+            var before = machine.All;
+            Same(ExitCode.Connected, Code(() => new Setup(machine).Install(V2, Alice, isUpdate: true)), "with a connection");
+            Same((before, ServiceState.Running, !isLate), (machine.All, machine.State, machine.AppRuns), "the computer");
+            Same(ExitCode.Ok, new Setup(machine).Install(V2, Alice, isUpdate: true, endsConnection: true), "with a yes");
+        }
+        // The installer's own window says it.
+        var other = Installed();
+        other.HasConnection = true;
+        Same(ExitCode.Ok, Install(other, V2), "by hand");
+    }
+
+    private static void LogFails()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-log-").FullName;
+        try
+        {
+            var machine = Unpacked(Installed(), V2);
+            machine.Broken = V2;
+            var before = machine.Folders[Place.Installed];
+            var log = Path.Combine(folder, "setup.log");
+            var output = new Output(log);
+            machine.Writes = text =>
+            {
+                output.Say(text);
+                if (text != "Stopping the service") return;
+                // From now on nothing can be written.
+                That(File.ReadAllText(log).Contains(text), "the log is empty");
+                File.Delete(log);
+                Directory.CreateDirectory(log);
+            };
+            Same(ExitCode.Undone, Code(() => new Setup(machine).Install(V2, Alice)), "a version that does not start");
+            Same((before, ServiceState.Running), (machine.Folders[Place.Installed], machine.State), "the version before");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static FakeMachine Unpacked(FakeMachine machine, ReleaseVersion version)
     {
         machine.Folders[Place.New] = new(version, IsProtected: false);
         return machine;
     }
 
-    private static ExitCode Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
+    private static ExitCode Install(FakeMachine machine, ReleaseVersion version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
         new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed, isConfirmed);
 
     /// With an older version that is in use.
@@ -297,17 +360,40 @@ internal static class SetupChecks
 
     private static void NotUndone()
     {
-        var machine = Installed();
-        // The new one does not start, and by then the old one does not either.
-        machine.Broken = V2;
-        var start = machine.Changes;
-        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "exit code");
-        var last = machine.Changes;
-        machine = Installed();
-        machine.Broken = V2;
-        machine.FailsAt = machine.Changes + last - start;
-        Same(ExitCode.NotUndone, Code(() => Install(machine, V2)), "exit code when the old service does not start again");
-        That(machine.Said.Any(line => line.StartsWith("Could not start the service")), "it does not say what is left");
+        // The new one does not start. Then each step back fails once.
+        FakeMachine Broken()
+        {
+            var machine = Installed();
+            machine.Broken = V2;
+            return machine;
+        }
+        var good = Broken();
+        var first = good.Changes;
+        Same(ExitCode.Undone, Code(() => Install(good, V2)), "exit code");
+        var said = new List<string>();
+        for (var at = first + 1; at <= good.Changes; at++)
+        {
+            var machine = Broken();
+            machine.FailsAt = at;
+            var code = Code(() => Install(machine, V2));
+            if (code == ExitCode.Undone) continue;
+            var where = $"change {at - first}";
+            Same((ExitCode.NotUndone, true), (code, machine.Kept.IsUnfinished), $"{where}: exit code and record");
+            said.AddRange(machine.Said.Where(line => line.StartsWith("Could not")));
+            BackToV1(machine, where);
+        }
+        foreach (var what in new[] { "start the service", "move the files back", "restore the record" }) That(said.Any(line => line.StartsWith($"Could not {what}")), $"it was not tried, or not said: {what}");
+    }
+
+    /// With an installer that then installs nothing.
+    private static void BackToV1(FakeMachine machine, string where)
+    {
+        machine.FailsAt = 0;
+        machine.DamageOfNew = "PassTunnel.dll is missing";
+        Same(ExitCode.Damaged, Code(() => Install(machine, V2)), $"{where}: the next installer");
+        Settled(machine);
+        Same((V1, false, ServiceState.Running), (machine.Kept.Version, machine.Kept.IsUnfinished, machine.State), $"{where}: record and service");
+        Same(new Files(V1, HasState: true), machine.Folders.Single().Value, $"{where}: files");
     }
 
     private static IEnumerable<(string, FakeMachine)> Cut()
@@ -343,6 +429,51 @@ internal static class SetupChecks
             Same((ServiceState.Running, V2, false), (machine.State, machine.Kept.Version, machine.Kept.IsUnfinished), name);
             Same(new Files(V2, HasState: true), machine.Folders.Single().Value, $"{name}: files");
             Same(machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Id, machine.Kept.Adapter, $"{name}: adapter");
+        }
+    }
+
+    private static void CutThenRefused()
+    {
+        var versions = new HashSet<ReleaseVersion>();
+        foreach (var (name, machine) in Cut())
+        {
+            machine.DamageOfNew = "PassTunnel.dll is missing";
+            Same(ExitCode.Damaged, Code(() => Install(machine, V2)), $"{name}: exit code");
+            Settled(machine);
+            var files = machine.Folders.GetValueOrDefault(Place.Installed);
+            Same((files?.Version, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"{name}: record");
+            That(machine.Folders.Count == (files == null ? 0 : 1), $"{name}: folders\n{machine.All}");
+            if (files != null) versions.Add(files.Version);
+        }
+        Same(2, versions.Count, "versions that were found");
+    }
+
+    private static void CutWithRest()
+    {
+        FakeMachine WithRest()
+        {
+            var machine = Installed();
+            machine.Folders[Place.Old] = new(new(1, 7, 0));
+            // The next installer cannot delete it at once either.
+            machine.FailsAt = machine.Changes + 1;
+            return machine;
+        }
+        var good = WithRest();
+        var first = good.Changes;
+        Install(good, V2);
+        That(good.Said.Any(line => line.StartsWith("Could not delete the old files")), "the old files did not stay");
+        for (var at = first + 2; at <= good.Changes; at++)
+        {
+            var machine = WithRest();
+            machine.CutAt = at;
+            try { Install(machine, V2); }
+            catch (Exception e) when (e is PowerCut or SetupFailed) { }
+            machine.PowerOn();
+            if (machine.State == ServiceState.Running) machine.State = ServiceState.Stopped;
+            machine.AppRuns = false;
+            machine.DamageOfNew = "PassTunnel.dll is missing";
+            Same(ExitCode.Damaged, Code(() => Install(machine, V2)), "exit code");
+            Same(machine.Folders[Place.Installed].Version, machine.Kept.Version, $"files and record after change {at - first}");
         }
     }
 
@@ -528,7 +659,7 @@ internal static class SetupChecks
     {
         var before = new FakeMachine().All;
         var machine = Installed();
-        machine.HasNameRule = true;
+        machine.HasNameRule = machine.HasUpdateFolder = true;
         new Setup(machine).Uninstall(forgets: false);
         Same(before, machine.All, "computer");
     }

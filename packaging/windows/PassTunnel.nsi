@@ -1,6 +1,7 @@
 ; The installer for Windows, docs/WINDOWS_INSTALLER.md. It has the windows, unpacks, and makes the shortcut and the entry in "Installed apps".
 ; Everything that can fail half-way is done, and undone, by PassTunnel.Setup.exe. scripts/build-windows-installer.ps1 calls this with:
-;   /DVERSION=X.Y.Z  /DPAYLOAD=FOLDER  /DOUTPUT=FILE  /DICON=FILE  /DSIZE=KIB  and perhaps  /DSIGN=COMMAND
+;   /DVERSION=X.Y.Z[-beta.N]  /DNUMBERS=X.Y.Z  /DPAYLOAD=FOLDER  /DOUTPUT=FILE  /DICON=FILE  /DSIZE=KIB  and perhaps  /DSIGN=COMMAND
+; From the app, by PassTunnel.Setup.exe: /UPDATE shows only the progress, and nothing has to be clicked. If it fails, it says why.
 ; Silent: /S [/USER=DOMAIN\alice], and /S [/FORGET] for the uninstaller.
 ;
 ; Whoever starts this chooses the words after it, and an administrator who allows it to start does not see them. So no path comes from there, and a
@@ -38,7 +39,7 @@ InstallDir "$PROGRAMFILES64\PassTunnel"
 ShowInstDetails hide
 ShowUninstDetails hide
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMBERS}.0"
 VIAddVersionKey "ProductName" "PassTunnel"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -63,6 +64,8 @@ Var ForgetBox
 ; Open as long as this runs. Empty: another one has it, or it cannot be written, which stops nothing.
 Var Trace
 Var IsDone
+; Whether it was started with /UPDATE
+Var IsUpdate
 
 ; ---------------------------------------------------------------- the windows
 
@@ -77,6 +80,7 @@ Var IsDone
 
 !define MUI_WELCOMEPAGE_TITLE "Install PassTunnel ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "PassTunnel connects your VPN and works out the one-time code for it.$\r$\n$\r$\nThis installs the app, a Windows service that connects for it, a network adapter named PassTunnel, and OpenVPN for PassTunnel's own use. An OpenVPN that you have already is not changed.$\r$\n$\r$\nIf PassTunnel is connected now, the connection ends. Your profiles stay.$WhoText"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipForUpdate
 !insertmacro MUI_PAGE_WELCOME
 
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "PassTunnel is installed"
@@ -91,6 +95,7 @@ Var IsDone
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start PassTunnel"
 !define MUI_FINISHPAGE_RUN_FUNCTION StartApp
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipLastForUpdate
 !insertmacro MUI_PAGE_FINISH
 
 UninstPage custom un.AskPage un.AskPageLeave
@@ -239,6 +244,7 @@ UninstPage custom un.AskPage un.AskPageLeave
   MessageBox MB_OK|MB_ICONSTOP "$Message" /SD IDOK
   SetErrorLevel $Code
   ${If} ${Silent}
+  ${OrIf} $IsUpdate = 1
     !insertmacro CLOSE_TOOLS
     Quit
   ${EndIf}
@@ -257,7 +263,20 @@ Function .onInit
   StrCpy $Options ""
   StrCpy $Who ""
   StrCpy $WhoText ""
+  StrCpy $IsUpdate 0
   ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate 1
+    SetAutoClose true
+    StrCpy $Options " --update"
+    ClearErrors
+    ${GetOptions} $R0 "/ENDS" $R1
+    ${IfNot} ${Errors}
+      StrCpy $Options "$Options --ends-connection"
+    ${EndIf}
+  ${EndIf}
   ClearErrors
   ${GetOptions} $R0 "/USER=" $R1
   ${IfNot} ${Errors}
@@ -270,7 +289,11 @@ FunctionEnd
 ; Takes the name in $R1, which is never shown: who knows what it says. $Who and $WhoText have the user as Windows writes it.
 Function FindUser
   Call IsPlain
-  ${If} $0 = 0
+  ${If} $IsUpdate = 1
+    ; No page would show whom it lets connect.
+    StrCpy $Code 2
+    StrCpy $Message "/USER= does not go with /UPDATE."
+  ${ElseIf} $0 = 0
     StrCpy $Code 2
     StrCpy $Message "The name after /USER= has characters that no user name has."
   ${Else}
@@ -312,6 +335,23 @@ Function IsPlain
     ${Next}
   ${Next}
   StrCpy $0 1
+FunctionEnd
+
+; The person has said yes in the app, and to Windows.
+Function SkipForUpdate
+  ${If} $IsUpdate = 1
+    ; Whoever started this may have no window that could bring it to the front.
+    BringToFront
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Unless there is something to say. The app opens again by itself.
+Function SkipLastForUpdate
+  ${If} $IsUpdate = 1
+  ${AndIf} $Code <> 11
+    Abort
+  ${EndIf}
 FunctionEnd
 
 ; Not called when there are no windows.

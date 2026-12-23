@@ -1,7 +1,9 @@
+using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.CoreInterface;
+using PassTunnel.Shared;
 
 namespace PassTunnel.App.Checks;
 
@@ -45,6 +47,18 @@ internal sealed class World
     public FakeProtector Protector { get; set; } = new();
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
+    public FakeNetwork Network { get; } = new();
+    public FakeUpdateFolder UpdateFolder { get; } = new();
+    public FakeInstaller Installer { get; }
+
+    /// The version of this app, and the one that `Offer` in `UpdateChecks` has.
+    public ReleaseVersion Own { get; set; } = new(1, 8, 0);
+    public static readonly ReleaseVersion Newer = new(9, 8, 7);
+    public static readonly ECDsa UpdateSigner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+    /// Null: a build without one.
+    public string? UpdateKey { get; set; } = UpdateSigner.ExportSubjectPublicKeyInfoPem();
+    public Updater Updater => new(Releases, UpdateFolder, Installer, UpdateKey, Own);
     public FakeDesktop Desktop { get; private set; } = new();
     public AppState App { get; private set; } = null!;
     public LiveActions Actions => (LiveActions)App.Actions;
@@ -53,6 +67,7 @@ internal sealed class World
     {
         Time = new(() => Loop, Start);
         Service = new(Time);
+        Installer = new(UpdateFolder);
         Files = files ?? Files;
         Protector = protector ?? Protector;
         Restart();
@@ -64,8 +79,15 @@ internal sealed class World
         Loop = new();
         SynchronizationContext.SetSynchronizationContext(Loop);
         Desktop = new();
-        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Releases));
+        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network));
         Loop.Settle();
+    }
+
+    /// The PC sleeps: time goes on, and the app does not.
+    public void Sleep(double seconds)
+    {
+        Time.Set(Time.GetUtcNow().AddSeconds(seconds));
+        Pass(0.25);
     }
 
     public void Pass(double seconds) => Time.Pass(seconds, Actions.Tick);

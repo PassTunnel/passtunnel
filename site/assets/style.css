@@ -2125,6 +2125,10 @@ kbd {
   color: var(--fg-3);
 }
 
+.doc-download {
+  margin-top: 28px;
+}
+
 .doc-summary {
   margin-top: 40px;
 }

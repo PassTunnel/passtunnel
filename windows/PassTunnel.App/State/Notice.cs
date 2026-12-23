@@ -8,10 +8,19 @@ public sealed record Notice(ProfileState Profile, string Title, string Text)
     public static Notice Dropped(ProfileState profile) =>
         new(profile, string.Format(Texts.NoticeDropped, profile.Name), Texts.NoticeDroppedText);
 
+    /// It dropped, and the app makes it again.
+    public static Notice Reconnecting(ProfileState profile) =>
+        new(profile, string.Format(Texts.NoticeDropped, profile.Name),
+            profile.Connection is Connection.Reconnecting { Seconds: null } ? Texts.NoticeReconnectingOffline
+            : profile.HasCode ? Texts.NoticeReconnectingCode : Texts.NoticeReconnecting);
+
+    public static Notice NotReconnected(ProfileState profile) =>
+        new(profile, string.Format(Texts.NoticeNotReconnected, profile.Name), profile.Failure!.WhyItStopped!);
+
     public static Notice SignInExpired(ProfileState profile) =>
         new(profile, string.Format(Texts.NoticeExpired, profile.Name), Texts.NoticeExpiredText);
 
-    /// Only while the window is not visible, as is `Failed`.
+    /// Only while the window is not visible, as is `Failed`. After a drop always, because then nobody clicked.
     public static Notice Connected(ProfileState profile) =>
         new(profile, string.Format(Texts.ConnectedTo, profile.Name), $"{profile.Address} · {profile.Server.Split(':')[0]}");
 

@@ -53,6 +53,12 @@ public interface IAppActions
 
     /// Asks GitHub now. The settings show the answer.
     void CheckForUpdates();
+
+    /// Downloads the new version, checks it and starts its installer. Asks before it ends a connection. The settings show how it goes.
+    void InstallUpdate();
+
+    /// Only while it downloads.
+    void CancelUpdate();
     void OpenDateAndTime();
     void OpenPage(AppPage page);
     void ShowWindow();

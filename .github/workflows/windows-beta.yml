@@ -1,0 +1,260 @@
+# Publishes a beta of PassTunnel for Windows as a GitHub release of its own (docs/RELEASING.md, "Betas for Windows"). A maintainer starts it by hand on
+# main, with the version:
+#
+#   plan        scripts/windows-beta.sh check: the version is X.Y.Z-beta.N and higher than every one before, and the app has a key for its updates.
+#   build       windows-build.yml, without secrets: the installer, its SHA256SUMS and the source the GPL wants. Their hashes go on as an output.
+#   try         opens the installer on Windows 11.
+#   publish     waits for the approval in the environment "release". Compares the files with the hashes of the build, signs the installer for the app's
+#               updates, attests the files, tags the commit, makes a draft with everything and publishes it as a pre-release (scripts/windows-beta.sh).
+#   rehearse    instead of publish when "rehearsal" is chosen, and for pull requests that change how a beta is made: the same up to the notes, with a key that is
+#               made for the run and thrown away. It has no secret and may not write, so it can publish nothing. The files and the notes are artifacts.
+#
+# The secrets of the environment "release" that it uses:
+#
+#   WINDOWS_UPDATE_KEY   the private key for the app's updates on Windows, as PEM. Only one step gets it, and hands it on through standard input.
+#   TAG_SIGNING_KEY      the key for release tags, as in release.yml
+#
+# Nothing here changes the version for Mac: the release is never "latest", which appcast.xml and the download links follow, has no file for the Mac, and does not
+# reach Homebrew or the MCP Registry (publish-mcp.yml leaves pre-releases out, and a release that a workflow publishes starts no other workflow).
+#
+# If it fails after the tag was pushed, take the next number: a tag or a release that is there is never changed.
+name: Windows beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, X.Y.Z-beta.N. X.Y.Z is one patch above the last release, for example 1.9.1-beta.1 after 1.9.0
+        type: string
+        required: true
+      changes:
+        description: What is new, in Markdown (optional)
+        type: string
+        required: false
+      rehearsal:
+        description: Rehearsal, publish nothing (possible on every branch)
+        type: boolean
+        default: false
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/windows-beta.yml
+      - .github/workflows/windows-build.yml
+      - scripts/windows-beta.sh
+
+permissions: {}
+
+# Not the group of release.yml: a beta that waits there could push out a release that waits.
+concurrency:
+  group: windows-beta-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # A pull request has no inputs, and its version is never published.
+  VERSION: ${{ inputs.version || '99.0.0-beta.1' }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version and the key
+        id: check
+        env:
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && !inputs.rehearsal }}
+        run: |
+          if [[ "$PUBLISH" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::a beta is published from main only. Choose main, or a rehearsal"; exit 1; }
+            scripts/windows-beta.sh check "$VERSION"
+          else
+            scripts/windows-beta.sh check "$VERSION" --rehearsal
+            echo "::notice title=Rehearsal::nothing is published"
+          fi
+          { echo "version=$VERSION"; echo "publish=$PUBLISH"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  try:
+    name: Open it on Windows 11
+    needs: [plan, build]
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/files
+
+      - name: Open it
+        shell: pwsh
+        run: ./Tests/windows/installer-start.ps1 -Installer "$env:RUNNER_TEMP/files/PassTunnel-$env:VERSION-Windows-x64.exe"
+
+  rehearse:
+    name: Rehearse
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/files
+
+      - name: Check the files, sign them with a key of this run, and write the notes
+        env:
+          HASHES: ${{ needs.build.outputs.hashes }}
+          CHANGES: ${{ inputs.changes }}
+        run: |
+          cd "$RUNNER_TEMP"
+          beta="$GITHUB_WORKSPACE/scripts/windows-beta.sh"
+          printf '%s\n' "$HASHES" > hashes
+          printf '%s' "$CHANGES" > changes.md
+          openssl ecparam -name prime256v1 -genkey -noout -out key.pem
+          openssl ec -in key.pem -pubout -out public.pem
+          # The app's own key must refuse it.
+          if [[ -f "$GITHUB_WORKSPACE/windows/Shared/update-key.pem" ]] && "$beta" sign "$VERSION" files hashes < key.pem; then
+            echo "::error::a key that does not belong to the app was taken"; exit 1
+          fi
+          "$beta" sign "$VERSION" files hashes public.pem < key.pem
+          rm key.pem
+          mkdir rehearsal
+          "$beta" notes "$VERSION" files changes.md > rehearsal/notes.md
+          mv files/*.update rehearsal/
+          cat rehearsal/notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the notes and the signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-beta-rehearsal
+          path: ${{ runner.temp }}/rehearsal/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Sign and publish
+    needs: [plan, build, try]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write       # push the tag, create and publish the release
+      id-token: write       # sign the attestation
+      attestations: write   # store it
+    steps:
+      # Full history: scripts/windows-beta.sh looks whether the commit is on main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/files
+
+      # Before anything else, so that a missing secret or a wrong file stops it at once. The key is in no file of this job and in no program's words
+      # or environment: only sign-windows-update.sh writes it, into a folder of its own, for as long as openssl needs it.
+      - name: Check the files and sign the installer for the app's updates
+        env:
+          WINDOWS_UPDATE_KEY: ${{ secrets.WINDOWS_UPDATE_KEY }}
+          HASHES: ${{ needs.build.outputs.hashes }}
+        run: |
+          key="$WINDOWS_UPDATE_KEY"
+          unset WINDOWS_UPDATE_KEY
+          printf '%s\n' "$HASHES" > "$RUNNER_TEMP/hashes"
+          printf '%s\n' "$key" | scripts/windows-beta.sh sign "$VERSION" "$RUNNER_TEMP/files" "$RUNNER_TEMP/hashes"
+
+      # As in release.yml.
+      - name: Set up the tag signing key
+        env:
+          TAG_SIGNING_KEY: ${{ secrets.TAG_SIGNING_KEY }}
+        run: |
+          umask 077
+          [[ -n "$TAG_SIGNING_KEY" ]] || { echo "::error::the secret TAG_SIGNING_KEY is not set in the environment 'release'"; exit 1; }
+          key="$RUNNER_TEMP/secrets/tag-signing-key"
+          mkdir -p "$RUNNER_TEMP/secrets"
+          printf '%s\n' "$TAG_SIGNING_KEY" > "$key"
+          public="$(ssh-keygen -y -P '' -f "$key" | cut -d ' ' -f 1,2)" \
+            || { echo "::error::TAG_SIGNING_KEY is not an OpenSSH private key without a passphrase"; exit 1; }
+          grep -qF " $public " .github/allowed_signers \
+            || { echo "::error::TAG_SIGNING_KEY ($public) is not the key in .github/allowed_signers"; exit 1; }
+          git config gpg.format ssh
+          git config user.signingkey "$key"
+          git config user.name Furkanprlk
+          git config user.email 18267444+Furkanprlk@users.noreply.github.com
+
+      - name: Attest the files
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/files/PassTunnel-${{ env.VERSION }}-Windows-x64.exe
+            ${{ runner.temp }}/files/PassTunnel-${{ env.VERSION }}-Windows-third-party-source.zip
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          CHANGES: ${{ inputs.changes }}
+          REPO: ${{ github.repository }}
+        run: |
+          files="$RUNNER_TEMP/files"
+          provenance="$files/PassTunnel-$VERSION-Windows.intoto.jsonl"
+          cp "$BUNDLE" "$provenance"
+          for file in "$files/PassTunnel-$VERSION-Windows-x64.exe" "$files/PassTunnel-$VERSION-Windows-third-party-source.zip"; do
+            gh attestation verify "$file" --repo "$REPO" --bundle "$provenance" \
+              --signer-workflow "$REPO/.github/workflows/windows-beta.yml" --source-ref refs/heads/main >/dev/null
+          done
+          printf '%s' "$CHANGES" > "$RUNNER_TEMP/changes.md"
+          scripts/windows-beta.sh notes "$VERSION" "$files" "$RUNNER_TEMP/changes.md" > "$RUNNER_TEMP/notes.md"
+          # git push uses GH_TOKEN (gh as git's credential helper).
+          gh auth setup-git
+          scripts/windows-beta.sh publish "$VERSION" "$files" "$RUNNER_TEMP/notes.md"
+          {
+            echo "## [PassTunnel $VERSION for Windows](https://github.com/$REPO/releases/tag/v$VERSION)"
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the tag signing key
+        if: always()
+        run: |
+          [[ ! -d "$RUNNER_TEMP/secrets" ]] || find "$RUNNER_TEMP/secrets" -type f -exec shred -u {} +

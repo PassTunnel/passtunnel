@@ -12,6 +12,7 @@
     <Version>0.1.0</Version>
     <NeutralLanguage>en</NeutralLanguage>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ChecksUpdates>true</ChecksUpdates>
     <!-- The taskbar, the Start menu and "Installed apps" take it from the exe. -->
     <ApplicationIcon>Assets/PassTunnel.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -26,6 +27,10 @@
     <Compile Include="../../Tests/windows/core-interface/PassTunnelCore.cs" Link="Live/PassTunnelCore.cs" />
     <InternalsVisibleTo Include="PassTunnel.App.Checks" />
     <InternalsVisibleTo Include="PassTunnel.App.Start" />
+  </ItemGroup>
+  <!-- Where the app looks for updates in the installer's proof. Not in a build that anybody gets. -->
+  <ItemGroup Condition="'$(PassTunnelUpdateServer)' != ''">
+    <AssemblyMetadata Include="UpdateServer" Value="$(PassTunnelUpdateServer)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />

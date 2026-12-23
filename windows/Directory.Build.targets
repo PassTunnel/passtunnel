@@ -3,4 +3,10 @@
     <!-- Each SDK would take the version it knows, which the lock files could not follow. The installer's build gives one with RuntimeFrameworkVersion. -->
     <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="9.0.4" Condition="'$(PassTunnelFramework)' == 'net9.0-windows'" />
   </ItemGroup>
+  <!-- For the programs that look at an update: the app, and the setup once more as administrator. -->
+  <ItemGroup Condition="'$(ChecksUpdates)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/ReleaseVersion.cs" Link="ReleaseVersion.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/UpdateStatement.cs" Link="UpdateStatement.cs" />
+    <EmbeddedResource Include="$(PassTunnelUpdateKey)" LogicalName="update-key.pem" Condition="Exists('$(PassTunnelUpdateKey)')" />
+  </ItemGroup>
 </Project>
