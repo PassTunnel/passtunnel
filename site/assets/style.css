@@ -1021,6 +1021,13 @@ kbd {
   gap: 12px;
 }
 
+/* One column on a tablet: the card in the middle, not beside an empty half. */
+@media (min-width: 640px) and (max-width: 979.98px) {
+  .demo-col {
+    margin-inline: auto;
+  }
+}
+
 .demo-caption {
   font-size: 13px;
   color: var(--fg-2);
@@ -1538,7 +1545,7 @@ kbd {
   color: var(--fg-2);
 }
 
-@media (min-width: 820px) {
+@media (min-width: 640px) {
   .panels {
     grid-template-columns: repeat(2, minmax(0, 360px));
     justify-content: space-between;
@@ -1631,6 +1638,22 @@ kbd {
   }
 }
 
+/* Room for the longest words ("GlobalProtect", "Gereksinimler"); below 340px the table scrolls. */
+@media (max-width: 399.98px) {
+  .platforms .comparison table {
+    min-width: 312px;
+    font-size: 13px;
+  }
+
+  .platforms .comparison :is(th, td) {
+    padding: 12px 8px;
+  }
+
+  .platforms .comparison thead th:first-child {
+    width: 36%;
+  }
+}
+
 .stack {
   display: grid;
   grid-auto-rows: 1fr;
@@ -1707,8 +1730,9 @@ kbd {
   flex: 1 1 480px;
 }
 
+/* The terminal fills what the taller card beside it leaves. */
 .cli-grid .code {
-  margin-top: auto;
+  flex: 1 1 auto;
 }
 
 .checks {
@@ -1726,6 +1750,21 @@ kbd {
 
 .checks code {
   color: var(--fg);
+}
+
+/* What to know, without the check marks of .checks. */
+.notes {
+  display: grid;
+  gap: 12px;
+  padding-left: 20px;
+  list-style: disc;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+
+.notes li::marker {
+  color: var(--fg-3);
 }
 
 .checks .icon {

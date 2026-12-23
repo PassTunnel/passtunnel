@@ -230,7 +230,7 @@
           "name": "PassTunnel, FortiClient, GlobalProtect, Cisco Secure Client veya Tunnelblick yerine kullanılabilir mi?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin. VPN istemcilerini karşılaştırın (İngilizce)."
+            "text": "PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Mac’te dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin. VPN istemcilerini karşılaştırın (İngilizce)."
           }
         },
         {
@@ -238,7 +238,7 @@
           "name": "PassTunnel tek kullanımlık kodu nasıl gönderiyor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Bağlan’a tıkladığınızda PassTunnel geçerli TOTP kodunu hesaplar ve parolanızla birlikte, sunucunuzun beklediği ve her profil için seçtiğiniz biçimde gönderir: parolanın sonuna ya da başına eklenmiş, parola:kod ya da parola,kod olarak, {password} ve {otp} içeren özel bir şablonla ya da ayrı olarak (OpenVPN static challenge, FortiGate OTP alanı ya da Cisco AnyConnect ve Palo Alto GlobalProtect’in ikinci parola alanı). Kodun süresinin dolmasına 5 saniye ya da daha az kaldıysa yeni kodu bekler (varsayılan olarak açık bir ayar) ve aynı kodu hiçbir zaman iki kez göndermez. Her biçimi İngilizce kullanım kılavuzu gösteriyor."
+            "text": "Bağlan’a tıkladığınızda PassTunnel geçerli TOTP kodunu hesaplar ve parolanızla birlikte, sunucunuzun beklediği ve her profil için seçtiğiniz biçimde gönderir: parolanın sonuna ya da başına eklenmiş, parola:kod ya da parola,kod olarak ya da ayrı olarak (OpenVPN static challenge, FortiGate OTP alanı ya da Cisco AnyConnect ve Palo Alto GlobalProtect’in ikinci parola alanı). Mac’te {password} ve {otp} içeren kendi şablonunuzu da yazabilirsiniz. Kodun süresinin dolmasına 5 saniye ya da daha az kaldıysa yeni kodu bekler (varsayılan olarak açık bir ayar) ve aynı kodu hiçbir zaman iki kez göndermez. Her biçimi İngilizce kullanım kılavuzu gösteriyor."
           }
         },
         {
@@ -603,7 +603,7 @@
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-reconnect"/></svg></div>
           <h3>Bağlı kalır</h3>
-          <p>Profilde açın; PassTunnel bir kopmadan, uykudan ya da ağ değişikliğinden sonra yeniden bağlansın. Mac uygulaması VPN’in hâlâ yanıt verdiğini de denetler. <a class="text-link" href="/guide/reconnect/" hreflang="en">Yeniden bağlanma ayarları (İngilizce)</a></p>
+          <p>Profilde açın; PassTunnel bir kopmadan, uykudan ya da ağ değişikliğinden sonra yeniden bağlansın. Mac uygulaması VPN’in hâlâ yanıt verdiğini de denetler. <a class="text-link" href="/guide/reconnect/" hreflang="en">Mac’te yeniden bağlanma ayarları (İngilizce)</a></p>
           <p class="on">Mac ve Windows</p>
         </article>
         <article class="card card-row">
@@ -731,14 +731,16 @@
         <div class="code">
           <div class="code-head">
             <span>Terminal</span>
-            <button type="button" class="copy copy-dark" data-copy="passtunnel connect work&#10;passtunnel code work -c&#10;passtunnel status --json" aria-label="Komut satırı örneklerini kopyala">
+            <button type="button" class="copy copy-dark" data-copy="passtunnel connect work&#10;passtunnel code work -c&#10;passtunnel status --json&#10;passtunnel diagnose&#10;passtunnel disconnect --all" aria-label="Komut satırı örneklerini kopyala">
               <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-copy"/></svg>
               <span data-copy-label>Kopyala</span>
             </button>
           </div>
 <pre tabindex="0" aria-label="Komut satırı örnekleri"><span class="prompt" aria-hidden="true">$ </span>passtunnel connect work
 <span class="prompt" aria-hidden="true">$ </span>passtunnel code work -c
-<span class="prompt" aria-hidden="true">$ </span>passtunnel status --json</pre>
+<span class="prompt" aria-hidden="true">$ </span>passtunnel status --json
+<span class="prompt" aria-hidden="true">$ </span>passtunnel diagnose
+<span class="prompt" aria-hidden="true">$ </span>passtunnel disconnect --all</pre>
         </div>
       </article>
 
@@ -839,7 +841,7 @@
         <a class="card card-row card-link" href="https://github.com/PassTunnel/passtunnel/blob/main/SECURITY.md">
           <span class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-file"/></svg></span>
           <span class="card-link-title">Güvenlik modelinin tamamını okuyun<svg class="icon icon-bold" width="18" height="18" aria-hidden="true"><use href="#i-arrow"/></svg></span>
-          <span class="card-link-desc">SECURITY.md (İngilizce): PassTunnel’ın neye karşı koruma sağlamadığı da dâhil.</span>
+          <span class="card-link-desc">SECURITY.md (İngilizce), Mac ve Windows için: PassTunnel’ın neye karşı koruma sağlamadığı da dâhil.</span>
         </a>
       </div>
       <figure class="figure-card">
@@ -859,7 +861,7 @@
         <p class="eyebrow">Karşılaştırma</p>
         <h2 class="h2" id="compare-title">Sizin için doğru istemci mi?</h2>
       </div>
-      <p class="lead">PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin.</p>
+      <p class="lead">PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Mac’te dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin.</p>
     </div>
 
     <p class="glance-legend">
@@ -990,11 +992,11 @@
         </a>
         <p class="install-note">İndirme sayfasında (İngilizce) her zaman en yeni sürüm bulunur.</p>
         <div>
-          <h4>Windows’un göstereceği uyarı</h4>
-          <ul class="checks">
-            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Kurulum dosyası Windows’un tanıdığı bir sertifikayla imzalı değildir, bu yüzden Windows sizi uyarabilir. İndirme sayfası, dosyayı önce nasıl denetleyeceğinizi gösterir.</span></li>
-            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Kurulumu bilgisayarın bir yöneticisi onaylamalıdır.</span></li>
-            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>OpenVPN birlikte kurulur. Sonraki sürümler uygulamanın içinden kurulur.</span></li>
+          <h4>Kurulumda karşınıza çıkacaklar</h4>
+          <ul class="notes">
+            <li>Kurulum dosyası Windows’un tanıdığı bir sertifikayla imzalı değildir, bu yüzden Windows sizi uyarabilir. İndirme sayfası, dosyayı önce nasıl denetleyeceğinizi gösterir.</li>
+            <li>Kurulumu bilgisayarın bir yöneticisi onaylamalıdır.</li>
+            <li>OpenVPN birlikte kurulur. Sonraki sürümler uygulamanın içinden kurulur.</li>
           </ul>
         </div>
       </article>
@@ -1032,11 +1034,11 @@
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel, FortiClient, GlobalProtect, Cisco Secure Client veya Tunnelblick yerine kullanılabilir mi?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin. <a class="text-link" href="/compare/" hreflang="en">VPN istemcilerini karşılaştırın (İngilizce)</a>.</p>
+        <p class="faq-body">PassTunnel parola ve tek kullanımlık kodla oturum açmayı destekler. Mac’te dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kart veya token üzerindeki sertifikalar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleri desteklenmez. Tek oturum açma (SAML) veya cihaz denetimi gerekiyorsa üreticinin istemcisini kullanmaya devam edin. <a class="text-link" href="/compare/" hreflang="en">VPN istemcilerini karşılaştırın (İngilizce)</a>.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel tek kullanımlık kodu nasıl gönderiyor?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Bağlan’a tıkladığınızda PassTunnel geçerli TOTP kodunu hesaplar ve parolanızla birlikte, sunucunuzun beklediği ve her profil için seçtiğiniz biçimde gönderir: parolanın sonuna ya da başına eklenmiş, <code>parola:kod</code> ya da <code>parola,kod</code> olarak, <code>{password}</code> ve <code>{otp}</code> içeren özel bir şablonla ya da ayrı olarak (OpenVPN static challenge, FortiGate OTP alanı ya da Cisco AnyConnect ve Palo Alto GlobalProtect’in ikinci parola alanı). Kodun süresinin dolmasına 5 saniye ya da daha az kaldıysa yeni kodu bekler (varsayılan olarak açık bir ayar) ve aynı kodu hiçbir zaman iki kez göndermez. Her biçimi İngilizce <a class="text-link" href="/guide/#format" hreflang="en">kullanım kılavuzu</a> gösteriyor.</p>
+        <p class="faq-body">Bağlan’a tıkladığınızda PassTunnel geçerli TOTP kodunu hesaplar ve parolanızla birlikte, sunucunuzun beklediği ve her profil için seçtiğiniz biçimde gönderir: parolanın sonuna ya da başına eklenmiş, <code>parola:kod</code> ya da <code>parola,kod</code> olarak ya da ayrı olarak (OpenVPN static challenge, FortiGate OTP alanı ya da Cisco AnyConnect ve Palo Alto GlobalProtect’in ikinci parola alanı). Mac’te <code>{password}</code> ve <code>{otp}</code> içeren kendi şablonunuzu da yazabilirsiniz. Kodun süresinin dolmasına 5 saniye ya da daha az kaldıysa yeni kodu bekler (varsayılan olarak açık bir ayar) ve aynı kodu hiçbir zaman iki kez göndermez. Her biçimi İngilizce <a class="text-link" href="/guide/#format" hreflang="en">kullanım kılavuzu</a> gösteriyor.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel TOTP olmadan da çalışır mı?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
