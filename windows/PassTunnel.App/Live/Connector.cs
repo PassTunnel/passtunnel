@@ -25,7 +25,7 @@ public interface IConnectorEvents
 /// Nothing is tried again here: that is up to the user, or to `Reconnector` for a connection that was lost.
 public sealed class Connector(
     IService service, ProfileStore store, Library library, UsedCodes used, IFiles files, TimeProvider time, Func<bool> waitsForFreshCode,
-    IConnectorEvents events)
+    IConnectorEvents events, Func<bool> hasMoved)
 {
     /// Longer than `PipeClient` waits, which is longer than the service takes.
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(95), DisconnectLimit = TimeSpan.FromSeconds(30);
@@ -501,7 +501,7 @@ public sealed class Connector(
                 else if (reply.Code != "connecting")
                 {
                     known = reply.LastEnd?.ProfileId == attempt.Profile.Id ? reply.LastEnd : null;
-                    return Failures.Explain(Echo.WithoutServer(reply), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
+                    return Failures.Explain(Echo.WithoutServer(reply), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft, hasMoved());
                 }
             }
             // The service ends the connection of a user who was removed from the group, but does not answer that user any more.

@@ -227,6 +227,7 @@
   <data name="Reason_connect_failed" xml:space="preserve"><value>OpenVPN could not connect</value></data>
   <data name="Reason_disconnected" xml:space="preserve"><value>The connection ended</value></data>
   <data name="Detail_server_lost" xml:space="preserve"><value>the server no longer answers</value><comment>These stand inside a sentence.</comment></data>
+  <data name="DetailNetworkChanged" xml:space="preserve"><value>the network of this PC changed</value></data>
   <data name="Detail_openvpn_exited" xml:space="preserve"><value>OpenVPN has ended</value></data>
   <data name="Detail_openvpn_not_started" xml:space="preserve"><value>OpenVPN did not start</value></data>
   <data name="Detail_requested" xml:space="preserve"><value>another program ended it</value></data>

@@ -224,8 +224,8 @@ internal static class Scenes
             Texts.ActivityRefused)),
         new("12-error-no-access", () => Fail(new(FailureKind.NoAccess), Texts.ActivityAccess)),
         new("12-error-dropped", () => Fail(
-            new(FailureKind.Dropped, true, "the server no longer answers: ping-exit"),
-            string.Format(Texts.ActivityDropped, "the server no longer answers: ping-exit"))),
+            new(FailureKind.Dropped, true, "the server no longer answers"),
+            string.Format(Texts.ActivityDropped, "the server no longer answers"))),
         new("12-error-unreadable", () => Profile(p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
         new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
             Texts.ActivityFailed)),
@@ -246,7 +246,7 @@ internal static class Scenes
         new("19-reconnect-tray-trying", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.Connecting(), 10)), 408, 420, 2, false),
         new("19-reconnect-tray-code", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.WaitingForCode(28), 10)), 408, 420, 2, false),
         new("19-reconnect-tray-no-network", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.Reconnecting(null), 1)), 408, 420, 2, false),
-        new("19-reconnect-notifications", ReconnectNotifications, 420, 640, 2, false),
+        new("19-reconnect-notifications", ReconnectNotifications, 420, 860, 2, false),
         new("13-settings", () => App(app => { app.Settings.StartWithWindows = true; app.OpenSettings.Execute(null); }), Title: "Settings"),
         new("13-settings-narrow", () => App(app => { app.Settings.Service = ServiceState.NotRunning; app.OpenSettings.Execute(null); }), Narrow),
         new("13-settings-no-access", () => App(app => { app.Settings.Service = ServiceState.NoAccess; app.OpenSettings.Execute(null); })),
@@ -359,7 +359,15 @@ internal static class Scenes
         new($"19-reconnect-code{suffix}", () => Profile(p => Reconnect(p, new Connection.WaitingForCode(4), 2)), width),
         new($"19-reconnect-gave-up{suffix}", () => GaveUp(new(FailureKind.Unreachable, Reason: Texts.Detail_server_lost, Stopped: StopReason.TriesUsed)), width),
         new($"19-reconnect-refused{suffix}", () => GaveUp(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26, Stopped: StopReason.Refused)), width),
-        new($"19-reconnect-unstable{suffix}", () => GaveUp(new(FailureKind.Dropped, true, Texts.Detail_server_lost, Stopped: StopReason.Unstable)), width)
+        new($"19-reconnect-unstable{suffix}", () => GaveUp(new(FailureKind.Dropped, true, Texts.Detail_server_lost, Stopped: StopReason.Unstable)), width),
+        new($"19-reconnect-unwanted{suffix}", () => GaveUp(new(FailureKind.Dropped, true, Texts.DetailNetworkChanged, Stopped: StopReason.Unwanted)), width),
+        new($"19-reconnect-codes{suffix}", () => GaveUp(new(FailureKind.Other, Stopped: StopReason.CodesInDoubt)), width),
+        new($"19-reconnect-moved{suffix}", () => Profile(p =>
+        {
+            Reconnect(p, new Connection.Reconnecting(2), 1);
+            p.LastEnd = new(Now.AddSeconds(-20), true, Texts.DetailNetworkChanged);
+            p.Activity = [.. p.Activity.Select(entry => entry with { Text = entry.Text.Replace(Texts.Detail_server_lost, Texts.DetailNetworkChanged) })];
+        }), width)
     ];
 
     private static Control GaveUp(Failure failure) => Profile(p =>
@@ -378,7 +386,7 @@ internal static class Scenes
         profile.Connection = new Connection.Reconnecting(null);
         var offline = Notice.Reconnecting(profile);
         List<Notice> notices = [first, offline];
-        foreach (var reason in new[] { StopReason.TriesUsed, StopReason.InDoubt })
+        foreach (var reason in new[] { StopReason.TriesUsed, StopReason.InDoubt, StopReason.Unwanted, StopReason.CodesInDoubt })
         {
             profile.Connection = new Connection.Failed(new(FailureKind.Other, Stopped: reason));
             notices.Add(Notice.NotReconnected(profile));

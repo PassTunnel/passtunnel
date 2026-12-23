@@ -50,6 +50,7 @@ internal static class ReconnectChecks
         ("reconnect: a service that is gone for a moment is waited for", ServiceComesBack),
         ("reconnect: a try without an answer ends nothing, and what came of it is found", LostReply),
         ("reconnect: a cancelled try ends nothing of another program", CancelLeavesOthers),
+        ("reconnect: after a change of network the server is not blamed", Moved),
         ("reconnect: window, tray and notifications say the same", Words),
         ("reconnect: the command says the same", Command),
         ("reconnect: the command does not believe an app that has ended", DeadApp),
@@ -1093,6 +1094,46 @@ internal static class ReconnectChecks
     }
 
     // MARK: what is said
+
+    private static void Moved()
+    {
+        foreach (var reason in new[] { Reasons.ServerLost, Reasons.RouteLost })
+        foreach (var reconnects in new[] { true, false })
+        {
+            // OpenVPN's word is for the service's log and the IT team.
+            (World, ProfileState) Lose(NetworkState? next, double after)
+            {
+                var (world, work) = Up();
+                if (!reconnects) Switch(world, work, false);
+                if (next != null) world.Network.State = next;
+                world.Pass(after);
+                world.Service.Status = End(world, work, reason) with { Detail = "connection-reset" };
+                world.Pass(2.25);
+                That(!work.IsUp, "the drop was not noticed");
+                return (world, work);
+            }
+            static string Said(ProfileState work) => string.Join(" | ", work.Activity.Select(entry => entry.Text)) + $" | {work.Failure?.Message} | {work.LastLine}";
+            var usual = Texts.ResourceManager.GetString("Detail_" + reason)!;
+
+            // The network came back before the drop was noticed, or is still away.
+            foreach (var next in new[] { FakeNetwork.Cable, FakeNetwork.None })
+            {
+                var (world, work) = Lose(next, 60);
+                That(Said(work).Contains(Texts.DetailNetworkChanged) && !Said(work).Contains(usual) && !Said(work).Contains("connection-reset"), Said(work));
+                if (reconnects) That(work.LastLine!.EndsWith(Texts.DetailNetworkChanged), work.LastLine!);
+                else
+                {
+                    world.Actions.CopyDetails(work);
+                    That(world.Clipboard.Text!.Contains($"{Texts.DetailNetworkChanged} (connection-reset)"), world.Clipboard.Text!);
+                }
+                // The command keeps the service's word.
+                Same(reason, (string?)CommandChecks.Json(world)[0]!["last_end"]!["reason"], "the command");
+            }
+            // No change, or one that is long ago.
+            foreach (var (_, work) in new[] { Lose(null, 1), Lose(FakeNetwork.Cable, 600) })
+                That(!Said(work).Contains(Texts.DetailNetworkChanged) && Said(work).Contains(usual) && !Said(work).Contains("connection-reset"), Said(work));
+        }
+    }
 
     private static void Words()
     {

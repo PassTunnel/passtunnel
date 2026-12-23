@@ -42,6 +42,9 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Windows is about to end the app. If it does not, the next drop is followed again.
     private static readonly TimeSpan Ending = TimeSpan.FromMinutes(1);
 
+    /// OpenVPN can take two minutes to notice that the server no longer answers.
+    private static readonly TimeSpan JustMoved = TimeSpan.FromSeconds(150);
+
     private enum Phase { Waiting, Trying, Up }
 
     private sealed class Round(ProfileState profile)
@@ -68,7 +71,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// What the command can read at the moment.
     private ReconnectRecord? noted;
     private NetworkState? seen;
-    private long? lastTick, wokeAt, endingAt;
+    private long? lastTick, wokeAt, endingAt, movedAt;
 
     /// Nothing is sent before: the PC falls asleep or has just woken up, or its network has just changed.
     private long quietUntil = long.MinValue;
@@ -219,15 +222,32 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         return seen is { IsOnline: true } && time.GetTimestamp() >= quietUntil;
     }
 
+    /// Whether the network of this PC changed shortly before, while there was a connection. For every profile.
+    public bool HasMoved
+    {
+        get
+        {
+            Observe();
+            return IsWithin(movedAt, JustMoved);
+        }
+    }
+
     /// Whether the PC has slept, and which network it has.
     private void Observe()
     {
         if (lastTick is { } last && time.GetElapsedTime(last) > Asleep) WokeUp();
         lastTick = time.GetTimestamp();
-        if (round is not { } mine) return;
+        if (round == null && !connector.IsBusy)
+        {
+            // Nobody asks what changes meanwhile.
+            seen = null;
+            return;
+        }
         var now = network.State;
         if (now == seen) return;
+        if (seen != null) movedAt = time.GetTimestamp();
         seen = now;
+        if (round is not { } mine) return;
         if (now is { IsOnline: true } && mine.Phase != Phase.Up)
         {
             quietUntil = Math.Max(quietUntil, From(AfterNetwork));

@@ -48,7 +48,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         store = new ProfileStore(files, from.Protector, library);
         copied = new CopiedCode(clipboard, time);
         connector = new Connector(
-            from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this);
+            from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this,
+            () => reconnector!.HasMoved);
         reconnector = new Reconnector(connector, store, from.Network, files, time);
         // Of an app that has ended. Nothing goes on by itself after a start.
         reconnector.End();
@@ -599,10 +600,14 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
 
+    /// The end that was told last, and whether the network had just changed when it was told first.
+    private (SessionEnd? End, bool HasMoved) ended;
+
     void IConnectorEvents.Ended(SessionEnd? last)
     {
+        if (last != ended.End) ended = (last, reconnector.HasMoved);
         foreach (var profile in app.Profiles)
-            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? Failures.Explain(last) : null;
+            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? Failures.Explain(last, ended.HasMoved) : null;
     }
 
     void IConnectorEvents.CameUp(ProfileState profile)

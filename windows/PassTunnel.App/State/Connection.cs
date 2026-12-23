@@ -92,10 +92,11 @@ public enum FailureKind
 /// <param name="Line">Of the profile, that the service refused.</param>
 /// <param name="IsTemporary">A lost connection, or a try of which it is certain that no sign-in was sent. Only then can the app try again without the
 /// user: an account must not get locked by it.</param>
+/// <param name="Word">OpenVPN's own word for it, which says something to an IT team alone.</param>
 /// <param name="Stopped">For a profile that reconnects by itself: why it did not, or no longer.</param>
 public sealed record Failure(
     FailureKind Kind, bool SignInSent = false, string? Reason = null, int? SecondsLeft = null, ProfileLine? Line = null, bool IsTemporary = false,
-    StopReason? Stopped = null);
+    StopReason? Stopped = null, string? Word = null);
 
 /// <summary>A line of an OpenVPN profile that PassTunnel does not use.</summary>
 public sealed record ProfileLine(int Number, string Text)
