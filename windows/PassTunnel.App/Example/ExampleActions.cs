@@ -50,6 +50,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
         var profile = edit.Profile;
         (profile.Name, profile.UserName, profile.FileName) = (edit.Name.Trim(), edit.UserName.Trim(), edit.File);
         (profile.Format, profile.Code, profile.Codes) = ((CodeFormat)edit.FormatIndex, edit.AsksCode ? null : edit.Secret.Code, edit.Secret.Settings);
+        profile.Reconnects = edit.Reconnects;
         (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (edit.AsksPassword, edit.AsksCode, !edit.AsksPassword);
         return true;
     }

@@ -19,7 +19,7 @@ public interface IConnectorEvents
 /// else can come in between.
 ///
 /// A one-time code is written down as used before the service gets it, and only taken back when the service says that it was not sent.
-/// Nothing is tried again without the user.
+/// Nothing is tried again here: that is up to the user, or to `Reconnector` for a connection that was lost.
 public sealed class Connector(
     IService service, ProfileStore store, Library library, UsedCodes used, IFiles files, TimeProvider time, Func<bool> waitsForFreshCode,
     IConnectorEvents events)
@@ -42,6 +42,12 @@ public sealed class Connector(
 
         /// The user wanted the end, also if the service did not confirm it at once.
         public bool IsUnwanted { get; set; }
+
+        /// It was so at some time. Then its end is never followed by another connect.
+        public bool WasUnwanted { get; private set; }
+
+        /// Nobody clicked: it makes a lost connection again. Then it takes no risk that a user could take.
+        public bool IsAutomatic { get; init; }
         public Connection.Up? Up { get; set; }
         public long? CodeEnd { get; set; }
         public DateTimeOffset SentAt { get; set; }
@@ -67,7 +73,7 @@ public sealed class Connector(
         public Task<bool> RequestStop()
         {
             if (Stopping != null) return Stopping.Task;
-            IsUnwanted = true;
+            IsUnwanted = WasUnwanted = true;
             var stopping = Stopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
             if (profile.IsActive) profile.Connection = new Connection.Disconnecting();
             // Last, because the attempt goes on at once.
@@ -111,6 +117,46 @@ public sealed class Connector(
             return await Make(attempt, stored);
         });
     }
+
+    /// Makes a connection again that was lost at `lostAt`, for a profile that asks for nothing. From what the service has now: a connection that is
+    /// there is taken as it is, and never ended.
+    /// <returns>Whether it began. What came of it, the events say.</returns>
+    public bool Reconnect(ProfileState profile, DateTimeOffset lostAt)
+    {
+        if (IsBusy || store.Find(profile.Id) is not { Reconnects: true } stored) return false;
+        var attempt = new Attempt(profile) { IsAutomatic = true };
+        attempts.Add(attempt);
+        profile.NotSet = [];
+        profile.Connection = new Connection.Connecting();
+        _ = Run(attempt, async () =>
+        {
+            await Task.WhenAny(clearing, attempt.Stopped);
+            return await Look(attempt, stored, lostAt) is var (isThere, failure) && isThere ? failure : await Make(attempt, stored);
+        });
+        return true;
+    }
+
+    /// Whether there is a connection already, or a reason to make none. Then the second value is how it ended.
+    private async Task<(bool, Failure?)> Look(Attempt attempt, StoredProfile stored, DateTimeOffset? lostAt)
+    {
+        var asking = Status();
+        await Task.WhenAny(asking, attempt.Stopped);
+        if (attempt.IsStopped) throw new OperationCanceledException();
+        var answer = await asking;
+        if (answer.Reply is not { } reply) return (true, Failures.Explain(answer.Failure!, sent: false));
+        if (reply.Code is "connected" or "connecting")
+        {
+            if (reply.ProfileId != stored.Id) return (true, OtherConnection);
+            attempt.IsSent = stored.SignsIn;
+            return (true, await Follow(attempt, reply));
+        }
+        // Somebody has signed in since then, and it came to nothing: this app before a crash, for example.
+        if (reply.LastEnd is { SignInSent: true, ConnectMilliseconds: null } last && last.At > lostAt)
+            return (true, new Failure(last.Code == "sign_in_refused" ? FailureKind.SignInRejected : FailureKind.Other, true, Texts.LastRefused + "."));
+        return (false, null);
+    }
+
+    private static Failure OtherConnection => new(FailureKind.Other, Reason: Texts.ReasonOtherConnection + ".", Stopped: StopReason.OtherConnection);
 
     /// True when it is over, false when the service did not confirm it: then the connection may still be up.
     public Task<bool> Stop(ProfileState profile) =>
@@ -165,6 +211,7 @@ public sealed class Connector(
         // The kind only: a message could have something of the profile in it.
         catch (Exception e) { failure = new(FailureKind.Other, attempt.IsSent, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
         if (attempt.IsUnwanted) failure = null;
+        else if (attempt.WasUnwanted && failure != null) failure = failure with { IsTemporary = false };
         attempt.Forget();
 
         attempts.Remove(attempt);
@@ -201,7 +248,7 @@ public sealed class Connector(
         for (var isAgain = false; ; isAgain = true)
         {
             var (answer, refusal) = await SignIn(attempt, stored);
-            var isLost = !isAgain && !attempt.IsStopped && answer?.Reply?.Code == "already_connected";
+            var isLost = !isAgain && !attempt.IsStopped && !attempt.IsAutomatic && answer?.Reply?.Code == "already_connected";
             if (!isLost) attempt.Forget();
             if (refusal != null) return refusal;
             if (answer!.Reply is not { } reply)
@@ -216,6 +263,9 @@ public sealed class Connector(
                 ShowUp(attempt, reply);
                 return await Follow(attempt, null);
             }
+            // It came up in the moment since the app looked.
+            if (attempt.IsAutomatic && reply.Code == "already_connected")
+                return await Look(attempt, stored, null) is var (isThere, failure) && isThere ? failure : OtherConnection;
             // A connection of this user that the app has lost. It was not looked at, let alone given the code.
             if (!isLost)
                 return Failures.Explain(reply, attempt.IsSent, wasUp: false, attempt.SecondsLeft);
@@ -298,7 +348,7 @@ public sealed class Connector(
 
             var left = fresh.Code.SecondsLeft(now);
             var isUsed = used.IsUsed(fresh.Secret, fresh.Code);
-            var isEnding = waitsForFreshCode() && stored.Codes.Period > CodeState.FewSeconds && left <= CodeState.FewSeconds;
+            var isEnding = (attempt.IsAutomatic || waitsForFreshCode()) && stored.Codes.Period > CodeState.FewSeconds && left <= CodeState.FewSeconds;
             if (!isUsed && !isEnding) return fresh;
 
             attempt.CodeEnd = fresh.Code.End;
@@ -360,7 +410,10 @@ public sealed class Connector(
             // Without the service there is no connection: OpenVPN ends with it. Twice, because it could just be starting again.
             else if (answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled)
             {
-                if (++silent == 2) return new Failure(attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong);
+                if (++silent == 2)
+                    return new Failure(
+                        attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong,
+                        IsTemporary: attempt.Up != null && answer.Failure.State == ServiceState.NotRunning);
             }
         }
     }

@@ -8,7 +8,18 @@ public static class Failures
 {
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
-    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null)
+    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null) =>
+        ExplainKind(reply, sent, wasUp, secondsLeft) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
+
+    /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
+    private static bool IsTemporary(Reply reply, bool sent, bool wasUp) => wasUp
+        ? reply is { Code: "service_stopping" }
+            or { Code: "disconnected", Reason: Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost }
+            // A service that has just started and knows of no connection: the one before it ended without a word, and OpenVPN with it.
+            or { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
+        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
+
+    private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft)
     {
         switch (reply.Code)
         {
@@ -31,7 +42,10 @@ public static class Failures
     }
 
     /// <param name="noReply">Other words for a request without a reply.</param>
-    public static Failure Explain(ServiceFailure failure, bool sent, string? noReply = null) => failure switch
+    public static Failure Explain(ServiceFailure failure, bool sent, string? noReply = null) =>
+        ExplainKind(failure, sent, noReply) with { IsTemporary = !sent && failure is { State: ServiceState.NotRunning or null, Code: null } };
+
+    private static Failure ExplainKind(ServiceFailure failure, bool sent, string? noReply) => failure switch
     {
         { State: ServiceState.NoAccess } => new(FailureKind.NoAccess, sent),
         { Code: { } code } => new(FailureKind.Other, sent, Reason(new Reply(code)) + "."),

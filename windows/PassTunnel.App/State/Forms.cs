@@ -311,14 +311,14 @@ public sealed class EditState : FormState
     private readonly IAppActions actions;
     private string name, userName, password = "", file, fileText;
     private string? fileNote, problem;
-    private bool signsIn, asksPassword, asksCode;
+    private bool signsIn, asksPassword, asksCode, reconnects;
     private int formatIndex;
 
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
-        (asksPassword, asksCode) = (profile.AsksPassword, profile.AsksCode);
+        (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
         Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
@@ -355,6 +355,11 @@ public sealed class EditState : FormState
             Set(ref asksCode, value);
         }
     }
+
+    /// Without the user there is nobody to ask. What was chosen comes back when nothing is asked any more.
+    public bool CanReconnect => !signsIn || !asksPassword && !asksCode;
+    public bool Reconnects { get => reconnects && CanReconnect; set { if (CanReconnect) Set(ref reconnects, value); } }
+    public string ReconnectWhy => CanReconnect ? Texts.ReconnectWhy : Texts.ReconnectAsks;
     public string AskPasswordWhy => Texts.AskPasswordWhy + (HasSaved ? " " + Texts.AskPasswordRemoves : "");
     public string AskCodeWhy => Texts.AskCodeWhy + (Profile.HasCode ? " " + Texts.AskCodeRemoves : "");
 
@@ -420,7 +425,7 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
 {
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
     public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;
-    public bool IsActive => profile.IsActive;
+    public bool IsActive => profile.HoldsConnection;
     public Command Delete => new(() => { app.Dialog = null; actions.Delete(profile); });
     public override Command Close => new(() => app.Dialog = null);
 }

@@ -1,0 +1,280 @@
+using PassTunnel.App.State;
+
+namespace PassTunnel.App.Live;
+
+/// What became of a connection that ended.
+public enum Followed
+{
+    /// Nothing: it does not reconnect, or nobody lost anything.
+    No,
+    /// It is made again after a while.
+    Waits,
+    /// It would be made again, but not now. The failure says why.
+    GaveUp
+}
+
+/// Makes a lost connection again, for profiles that want it. One profile at a time, and only a connection that was up.
+///
+/// An account must not get locked by it. So a try is only followed by another when it is certain that no sign-in was sent: not after one that was
+/// refused, and not when nobody knows. All that happens meanwhile (a network that comes or changes, a PC that wakes up) only moves the time of the
+/// next try, so two reports of the same thing never make two tries. `Tick` alone starts one.
+///
+/// What the user does has the last word: `End` and `Cancel`. Nothing of it is read again after a restart.
+public sealed class Reconnector(Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time)
+{
+    public const int MaxTries = Reconnect.MaxTries;
+
+    /// Dropped so soon after it was made, the connection does not hold: every time costs a sign-in.
+    private const int MaxShort = 3;
+    private static readonly TimeSpan Short = TimeSpan.FromMinutes(2);
+
+    /// As on the Mac: 5, 15 and 45 s (decision D-7), then every 30 s.
+    private static readonly TimeSpan[] Delays = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45)];
+    private static readonly TimeSpan Later = TimeSpan.FromSeconds(30);
+
+    /// A network that has just come needs a moment, and one that comes in several steps starts it again. After waking up it takes longer.
+    private static readonly TimeSpan AfterNetwork = TimeSpan.FromSeconds(2), AfterWaking = TimeSpan.FromSeconds(4);
+
+    /// The clock of the app runs every 250 ms, and stands still while the PC sleeps.
+    private static readonly TimeSpan Asleep = TimeSpan.FromSeconds(30), SameWaking = TimeSpan.FromSeconds(15), JustAwake = TimeSpan.FromMinutes(1);
+
+    /// Windows is about to end the app. If it does not, the next drop is followed again.
+    private static readonly TimeSpan Ending = TimeSpan.FromMinutes(1);
+
+    private enum Phase { Waiting, Trying, Up }
+
+    private sealed class Round(ProfileState profile)
+    {
+        public ProfileState Profile => profile;
+        public Phase Phase { get; set; }
+
+        /// Those that have begun, since it was last counted from zero.
+        public int Tries { get; set; }
+
+        /// How often in a row the connection did not hold.
+        public int Drops { get; set; }
+
+        /// When the next one begins. Null without a network.
+        public long? Due { get; set; }
+        public long UpAt { get; set; }
+        public DateTimeOffset LostAt { get; set; }
+
+        /// The network is another one, or the PC woke up, while a try was running.
+        public bool IsFresh { get; set; }
+    }
+
+    private Round? round;
+    private NetworkState? seen;
+    private long? lastTick, wokeAt, endingAt;
+
+    // MARK: what happens
+
+    /// The connection of `profile` ended with `failure`, or a try to make it again.
+    public Followed After(ProfileState profile, Failure failure, bool wasUp)
+    {
+        var last = round?.Profile == profile ? round : null;
+        if (!wasUp && last?.Phase != Phase.Trying) return Followed.No;
+        if (store.Find(profile.Id) is not { Reconnects: true } || IsWithin(endingAt, Ending))
+        {
+            End();
+            return Followed.No;
+        }
+        if (wasUp)
+        {
+            var isShort = last is { Phase: Phase.Up } && time.GetElapsedTime(last.UpAt) < Short;
+            round = last = new Round(profile) { Tries = isShort ? last!.Tries : 0, Drops = isShort ? last!.Drops + 1 : 0, LostAt = time.GetUtcNow() };
+        }
+        StopReason? stop = !failure.IsTemporary ? failure.Stopped ?? ReasonOf(failure, wasUp)
+            : last!.Drops >= MaxShort ? StopReason.Unstable
+            : last.Tries >= MaxTries ? StopReason.TriesUsed : null;
+        if (stop is { } reason)
+        {
+            GiveUp(last!, failure, reason);
+            return Followed.GaveUp;
+        }
+        Wait(last!);
+        return Followed.Waits;
+    }
+
+    private static StopReason ReasonOf(Failure failure, bool wasUp) => failure.Kind switch
+    {
+        FailureKind.SignInRejected => StopReason.Refused,
+        FailureKind.SignInExpired => StopReason.AskedAgain,
+        FailureKind.InUse => StopReason.OtherConnection,
+        _ when wasUp => StopReason.NotLost,
+        _ => failure.SignInSent ? StopReason.InDoubt : StopReason.NoUse
+    };
+
+    /// Whether it was this that made the connection.
+    public bool CameUp(ProfileState profile)
+    {
+        if (round is not { Phase: Phase.Trying } mine || mine.Profile != profile) return false;
+        (mine.Phase, mine.UpAt) = (Phase.Up, time.GetTimestamp());
+        profile.Reconnect = null;
+        ReconnectRecord.Delete(files);
+        return true;
+    }
+
+    /// The user wants something else. A try that is running is the caller's to stop.
+    public void End()
+    {
+        var old = round;
+        round = null;
+        ReconnectRecord.Delete(files);
+        if (old == null) return;
+        old.Profile.Reconnect = null;
+        if (old.Profile.Connection is not Connection.Reconnecting) return;
+        old.Profile.Connection = new Connection.None();
+        old.Profile.Log(time.GetLocalNow(), Texts.ActivityReconnectEnded);
+    }
+
+    public void End(ProfileState profile)
+    {
+        if (round?.Profile == profile) End();
+    }
+
+    /// Ends it together with a try that is running. A connection that is up stays.
+    public void Cancel(ProfileState? profile = null)
+    {
+        if (round is not { } mine || profile != null && mine.Profile != profile) return;
+        var isTrying = mine.Phase == Phase.Trying;
+        End();
+        if (isTrying) _ = connector.Stop(mine.Profile);
+    }
+
+    /// Windows signs the user out, restarts, or ends the app for an update.
+    public void WindowsEnds()
+    {
+        endingAt = time.GetTimestamp();
+        Cancel();
+    }
+
+    /// Windows is about to sleep: nothing begins that sleep would cut off.
+    public void FallsAsleep()
+    {
+        if (round is { Phase: Phase.Waiting, Due: { } due } mine) mine.Due = Math.Max(due, From(Asleep));
+    }
+
+    /// Windows says so, or the clock of the app has stood still. Often both.
+    public void WokeUp()
+    {
+        if (IsWithin(wokeAt, SameWaking)) return;
+        wokeAt = time.GetTimestamp();
+        network.Refresh();
+        if (round is not { } mine || mine.Phase == Phase.Up) return;
+        mine.Profile.Log(time.GetLocalNow(), Texts.ActivityWokeUp);
+        StartOver(mine, AfterWaking);
+    }
+
+    /// Several times a second.
+    public void Tick()
+    {
+        if (lastTick is { } last && time.GetElapsedTime(last) > Asleep) WokeUp();
+        lastTick = time.GetTimestamp();
+        if (round is not { } mine) return;
+        var now = network.State;
+        if (now != seen)
+        {
+            var isNew = now is { IsOnline: true } && mine.Phase != Phase.Up;
+            seen = now;
+            if (isNew)
+            {
+                mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
+                StartOver(mine, AfterNetwork);
+            }
+            else if (mine.Phase == Phase.Waiting)
+            {
+                mine.Due = null;
+                Show(mine);
+            }
+        }
+        if (mine is not { Phase: Phase.Waiting, Due: { } due }) return;
+        if (time.GetTimestamp() >= due) Try(mine);
+        else ShowSeconds(mine);
+    }
+
+    // MARK: one round
+
+    private bool IsWithin(long? start, TimeSpan length) => start is { } at && time.GetElapsedTime(at) < length;
+    private long From(TimeSpan delay) => time.GetTimestamp() + (long)(delay.TotalSeconds * time.TimestampFrequency);
+
+    /// The next try is the first again, because what was wrong before says nothing about now.
+    private void StartOver(Round mine, TimeSpan delay)
+    {
+        mine.Tries = 0;
+        mine.IsFresh = true;
+        if (mine.Phase == Phase.Waiting) Wait(mine, delay);
+    }
+
+    private void Wait(Round mine, TimeSpan? delay = null)
+    {
+        mine.Phase = Phase.Waiting;
+        delay ??= mine.IsFresh || mine.Tries == 0 && IsWithin(wokeAt, JustAwake) ? AfterNetwork
+            : mine.Tries < Delays.Length ? Delays[mine.Tries] : Later;
+        mine.IsFresh = false;
+        seen = network.State;
+        mine.Due = seen is { IsOnline: true } ? From(delay.Value) : null;
+        // Not before the networks are back, whatever they say meanwhile.
+        if (mine.Due is { } due && wokeAt is { } woke) mine.Due = Math.Max(due, woke + (long)(AfterWaking.TotalSeconds * time.TimestampFrequency));
+        Show(mine);
+        mine.Profile.Log(
+            time.GetLocalNow(), mine.Due is null ? Texts.ActivityNoNetwork : string.Format(Texts.ActivityReconnecting, Seconds(mine), mine.Tries + 1, MaxTries),
+            Tone.Waiting);
+    }
+
+    private int? Seconds(Round mine) => mine.Due is { } due
+        ? Math.Max(1, (int)Math.Ceiling((due - time.GetTimestamp()) / (double)time.TimestampFrequency)) : null;
+
+    private void Show(Round mine)
+    {
+        mine.Profile.Reconnect = new(mine.Tries + 1);
+        ShowSeconds(mine);
+        var record = ReconnectRecord.New(mine.Profile.Id, mine.Due == null ? ReconnectRecord.NoNetwork : ReconnectRecord.Waiting, mine.Tries + 1, MaxTries);
+        (record with { NextTryAt = mine.Due == null ? null : time.GetUtcNow().AddSeconds((mine.Due.Value - time.GetTimestamp()) / (double)time.TimestampFrequency) }).Save(files);
+    }
+
+    private void ShowSeconds(Round mine)
+    {
+        var next = new Connection.Reconnecting(Seconds(mine));
+        if (mine.Profile.Connection is not Connection.Reconnecting before || before != next) mine.Profile.Connection = next;
+    }
+
+    private void Try(Round mine)
+    {
+        // Something else has begun, which nobody told this one.
+        if (connector.IsBusy)
+        {
+            End();
+            return;
+        }
+        mine.Phase = Phase.Trying;
+        mine.Tries++;
+        mine.Due = null;
+        mine.Profile.Reconnect = new(mine.Tries);
+        ReconnectRecord.New(mine.Profile.Id, ReconnectRecord.Connecting, mine.Tries, MaxTries).Save(files);
+        if (!connector.Reconnect(mine.Profile, mine.LostAt)) End();
+    }
+
+    private void GiveUp(Round mine, Failure failure, StopReason reason)
+    {
+        var profile = mine.Profile;
+        round = null;
+        profile.Reconnect = null;
+        profile.Connection = new Connection.Failed(failure with { Stopped = reason });
+        profile.Log(time.GetLocalNow(), FailureCard.WhyStopped(reason), Tone.Bad);
+        (ReconnectRecord.New(profile.Id, ReconnectRecord.GaveUp, mine.Tries, MaxTries) with { StoppedAt = time.GetUtcNow(), Stopped = WordOf(reason) }).Save(files);
+    }
+
+    /// For `passtunnel status`. They stay as they are.
+    internal static string WordOf(StopReason reason) => reason switch
+    {
+        StopReason.TriesUsed => "tries_used",
+        StopReason.Refused => "sign_in_refused",
+        StopReason.InDoubt => "sign_in_in_doubt",
+        StopReason.AskedAgain => "sign_in_expired",
+        StopReason.Unstable => "unstable",
+        StopReason.OtherConnection => "in_use",
+        StopReason.NotLost => "not_lost",
+        _ => "no_use"
+    };
+}

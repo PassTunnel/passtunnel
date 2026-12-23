@@ -18,6 +18,7 @@ internal static class WholeWay
     {
         private readonly Loop loop = new();
         private readonly FakeDesktop desktop = new();
+        private readonly WindowsNetwork network = new();
         public AppState State { get; }
         public LiveActions Actions => (LiveActions)State.Actions;
         public bool HasExited => desktop.HasExited;
@@ -26,7 +27,7 @@ internal static class WholeWay
         {
             SynchronizationContext.SetSynchronizationContext(loop);
             State = LiveActions.Start(new(
-                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled), desktop, new FakeClipboard(), TimeProvider.System, new FakeReleases()));
+                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled), desktop, new FakeClipboard(), TimeProvider.System, new FakeReleases(), network));
             Actions.CheckService();
         }
 

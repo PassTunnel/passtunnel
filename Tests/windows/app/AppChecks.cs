@@ -346,12 +346,15 @@ internal static class AppChecks
 
     private static void OneConnection()
     {
-        // `System.Net.Primitives` only has addresses. What connects is in the others.
-        string[] allowed = ["System.Net.Primitives", "System.Net.Http"];
+        // `System.Net.Primitives` only has addresses, and `NetworkInformation` tells about the adapters. What connects is in the others.
+        string[] allowed = ["System.Net.Primitives", "System.Net.Http", "System.Net.NetworkInformation"];
         foreach (var assembly in new[] { typeof(App).Assembly, typeof(PipeClient).Assembly })
         {
             var found = assembly.GetReferencedAssemblies().Select(name => name.Name!).Where(name => name.StartsWith("System.Net") || name.Contains("Telemetry")).Except(allowed);
             Same("", string.Join(", ", found), $"network parts in {assembly.GetName().Name}");
+            using var file = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(assembly.Location));
+            var data = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(file);
+            That(!data.TypeReferences.Any(type => data.GetString(data.GetTypeReference(type).Name) == "Ping"), "it can ask servers whether they are there");
         }
         That(!typeof(PipeClient).Assembly.GetReferencedAssemblies().Any(name => name.Name == "System.Net.Http"), "the service's client uses the network");
         const System.Reflection.BindingFlags all = (System.Reflection.BindingFlags)(-1) & ~System.Reflection.BindingFlags.IgnoreReturn;

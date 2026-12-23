@@ -45,6 +45,7 @@ internal sealed class World
     public FakeProtector Protector { get; set; } = new();
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
+    public FakeNetwork Network { get; } = new();
     public FakeDesktop Desktop { get; private set; } = new();
     public AppState App { get; private set; } = null!;
     public LiveActions Actions => (LiveActions)App.Actions;
@@ -64,8 +65,15 @@ internal sealed class World
         Loop = new();
         SynchronizationContext.SetSynchronizationContext(Loop);
         Desktop = new();
-        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Releases));
+        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Releases, Network));
         Loop.Settle();
+    }
+
+    /// The PC sleeps: time goes on, and the app does not.
+    public void Sleep(double seconds)
+    {
+        Time.Set(Time.GetUtcNow().AddSeconds(seconds));
+        Pass(0.25);
     }
 
     public void Pass(double seconds) => Time.Pass(seconds, Actions.Tick);

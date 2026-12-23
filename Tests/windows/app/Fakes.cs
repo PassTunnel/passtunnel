@@ -328,3 +328,11 @@ internal sealed class FakeReleases : IReleases
         return Waits?.Task ?? Task.FromResult(Answer is { } text ? Encoding.UTF8.GetBytes(text) : null);
     }
 }
+
+/// As the check says.
+internal sealed class FakeNetwork : INetwork
+{
+    public static readonly NetworkState Home = new(true, "Wi-Fi 192.0.2.7"), Cable = new(true, "Ethernet 198.51.100.7"), None = new(false, "");
+    public NetworkState? State { get; set; } = Home;
+    public void Refresh() { }
+}
