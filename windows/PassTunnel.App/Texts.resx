@@ -418,6 +418,23 @@
   <data name="UpdateNone" xml:space="preserve"><value>PassTunnel is up to date</value></data>
   <data name="UpdateFailed" xml:space="preserve"><value>GitHub didn’t answer</value></data>
   <data name="UpdateAvailable" xml:space="preserve"><value>Version {0} is available</value></data>
+  <data name="UpdateInstall" xml:space="preserve"><value>Update</value></data>
+  <data name="UpdateDownloading" xml:space="preserve"><value>Downloading version {0}</value></data>
+  <data name="UpdateAsking" xml:space="preserve"><value>Windows asks for administrator rights</value></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>The installer is running. PassTunnel closes and opens again when it is done</value></data>
+  <data name="UpdateCut" xml:space="preserve"><value>The download did not finish. Nothing was changed. Check the internet connection and try again.</value></data>
+  <data name="UpdateNotGenuine" xml:space="preserve"><value>The download is not the update it should be, so it was deleted. Nothing was changed.</value></data>
+  <data name="UpdateNoRoom" xml:space="preserve"><value>There is not enough space on the disk for the update. Nothing was changed.</value></data>
+  <data name="UpdateDeclined" xml:space="preserve"><value>The update needs administrator rights, which were not given. Nothing was changed.</value></data>
+  <data name="UpdateNoDesktop" xml:space="preserve"><value>Windows cannot ask for administrator rights here. Nothing was changed.</value></data>
+  <data name="UpdateBusy" xml:space="preserve"><value>PassTunnel is being installed or updated already.</value></data>
+  <data name="UpdateNotFromHere" xml:space="preserve"><value>This version can only be installed from its page.</value></data>
+  <data name="UpdateNotInstalled" xml:space="preserve"><value>The update was not installed. The version you have still works.</value></data>
+  <data name="GetBetas" xml:space="preserve"><value>Get beta versions</value></data>
+  <data name="GetBetasWhy" xml:space="preserve"><value>New versions earlier, before they are ready for everybody</value></data>
+  <data name="UpdateQuestion" xml:space="preserve"><value>Update PassTunnel?</value></data>
+  <data name="UpdateQuestionText" xml:space="preserve"><value>{0} is connected. The update ends the connection.</value><comment>{0}: the name of a profile</comment></data>
+  <data name="UpdateAndDisconnect" xml:space="preserve"><value>Disconnect and update</value></data>
   <data name="OpenDownload" xml:space="preserve"><value>Open download page</value></data>
   <data name="ServiceNoAccess" xml:space="preserve"><value>No access</value></data>
   <data name="Licenses" xml:space="preserve"><value>Licenses</value></data>

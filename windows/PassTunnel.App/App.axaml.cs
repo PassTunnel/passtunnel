@@ -34,7 +34,7 @@ public sealed class App : Application
         var windows = new WindowsDesktop(window, flyout, () => desktop.Shutdown());
         var state = LiveActions.Start(new Surroundings(
             new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), Library!, new PipeService(ServiceManager.IsInstalled), windows, new WindowsClipboard(), TimeProvider.System,
-            new GitHubReleases()));
+            UpdateInstaller.OfThisBuild));
         var actions = (LiveActions)state.Actions;
         window.DataContext = flyout.DataContext = state;
 

@@ -1,12 +1,16 @@
 using System.Text.Json;
 using PassTunnel.App.State;
+using PassTunnel.Shared;
 
 namespace PassTunnel.App.Live;
 
 /// The settings on disk. "Start with Windows" is not here: Windows itself knows it.
 public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop = true, int ClearCodeSeconds = 60, AppTheme Theme = AppTheme.System,
-    bool CheckForUpdates = true)
+    bool CheckForUpdates = true, bool? Betas = null)
 {
+    /// Whether the app also tells about betas. Whoever has not chosen gets more of what is installed: only a beta tells about the next one.
+    public bool GetsBetas(ReleaseVersion own) => Betas ?? own.IsBeta;
+
     public static readonly IReadOnlyList<int> ClearCodeChoices = [30, 60, 120];
 
     private const string FileName = "settings.json";

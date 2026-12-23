@@ -358,9 +358,10 @@ internal static class AppChecks
         var users = typeof(App).Assembly.GetTypes().Where(type => type.GetMethods(all).Where(method => method.DeclaringType == type)
             .Any(method => method.GetMethodBody()?.LocalVariables.Any(local => local.LocalType.Assembly.GetName().Name == "System.Net.Http") == true)
             || type.GetFields(all).Any(field => field.FieldType.Assembly.GetName().Name == "System.Net.Http"));
-        // The compiler makes a class of its own for an asynchronous method.
-        Same("GitHubReleases", string.Join(", ", users.Select(type => (type.DeclaringType ?? type).Name).Distinct()), "what connects");
-        Same("https://api.github.com/repos/PassTunnel/passtunnel/releases/latest", GitHubReleases.Address, "address");
+        // The compiler makes a class of its own for an asynchronous method, and perhaps one in that.
+        static Type Written(Type type) => type.DeclaringType is { } outer ? Written(outer) : type;
+        Same("GitHubReleases", string.Join(", ", users.Select(type => Written(type).Name).Distinct()), "what connects");
+        Same("https://api.github.com/repos/PassTunnel/passtunnel/releases", GitHubReleases.Address, "address");
     }
 
     private static void TextsFit()

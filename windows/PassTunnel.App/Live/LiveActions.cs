@@ -8,7 +8,7 @@ namespace PassTunnel.App.Live;
 /// Everything the app needs from outside, so that the checks can give it something else.
 public sealed record Surroundings(
     IFiles Files, IProtector Protector, Library Library, IService Service, IDesktop Desktop, IClipboard Clipboard, TimeProvider Time,
-    IReleases Releases);
+    Updater Updater);
 
 /// The real app behind the views. Everything runs on the thread of the window.
 public sealed class LiveActions : IAppActions, IConnectorEvents
@@ -32,8 +32,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     /// The code of a saved secret with settings that are not saved.
     private (SecretState Secret, CodeSettings Settings, CodeMoment Code)? tried;
-    private readonly IReleases releases;
+    private readonly Updater updater;
     private Updates? updates;
+    private Updating? updating;
     private Preferences preferences;
     private bool isLoading, isChecking, isLeaving, wasChecked;
     private long lastCheck;
@@ -42,7 +43,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         this.app = app;
         (files, library, desktop, clipboard, time) = (from.Files, from.Library, from.Desktop, from.Clipboard, from.Time);
-        releases = from.Releases;
+        updater = from.Updater;
         preferences = Preferences.Load(files);
         store = new ProfileStore(files, from.Protector, library);
         copied = new CopiedCode(clipboard, time);
@@ -64,9 +65,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var settings = app.Settings;
         (settings.WaitForFreshCode, settings.NotifyOnDrop) = (preferences.WaitForFreshCode, preferences.NotifyOnDrop);
         (settings.ClearCodeIndex, settings.ThemeIndex) = (Preferences.ClearCodeChoices.ToList().IndexOf(preferences.ClearCodeSeconds), (int)preferences.Theme);
-        settings.CheckForUpdates = preferences.CheckForUpdates;
+        (settings.CheckForUpdates, settings.GetsBetas) = (preferences.CheckForUpdates, preferences.GetsBetas(updater.Own));
         settings.StartWithWindows = desktop.StartsWithWindows;
-        updates = new Updates(releases, files, time, settings);
+        updates = new Updates(updater, files, time, settings);
+        updating = new Updating(app, updates, updater, desktop, time);
         settings.PropertyChanged += (_, _) => SaveSettings();
         isLoading = false;
 
@@ -112,6 +114,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         connector.Tick();
         updates?.Tick();
+        updating?.Tick();
         if (app.Dialog is FormState edit) ShowCode(edit.Secret, edit.Profile);
         else if (app.Page is ReviewState review) ShowCode(review.Secret, null);
         if (app.Page is SetupState && time.GetElapsedTime(lastCheck) >= SetupPoll) CheckService();
@@ -165,7 +168,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var settings = app.Settings;
         var next = new Preferences(
             settings.WaitForFreshCode, settings.NotifyOnDrop, Preferences.ClearCodeChoices[Math.Clamp(settings.ClearCodeIndex, 0, Preferences.ClearCodeChoices.Count - 1)],
-            settings.Theme, settings.CheckForUpdates);
+            settings.Theme, settings.CheckForUpdates, settings.GetsBetas == preferences.GetsBetas(updater.Own) ? preferences.Betas : settings.GetsBetas);
         if (next != preferences)
         {
             preferences = next;
@@ -605,7 +608,14 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: the app itself
 
-    public void CheckForUpdates() => updates?.Check();
+    public void CheckForUpdates()
+    {
+        app.Settings.Problem = null;
+        updates?.Check();
+    }
+
+    public void InstallUpdate() => updating?.Start();
+    public void CancelUpdate() => updating?.Cancel();
 
     public void OpenDateAndTime() => desktop.Open("ms-settings:dateandtime");
 

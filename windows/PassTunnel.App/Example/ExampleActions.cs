@@ -80,6 +80,8 @@ public sealed class ExampleActions(AppState app) : IAppActions
     }
 
     public void CheckForUpdates() { }
+    public void InstallUpdate() { }
+    public void CancelUpdate() { }
     public void OpenDateAndTime() { }
     public void OpenPage(AppPage page) { }
     public void ShowWindow() { }

@@ -5,6 +5,7 @@ using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.ServiceClient;
+using PassTunnel.Shared;
 
 namespace PassTunnel.App.Checks;
 
@@ -322,9 +323,110 @@ internal sealed class FakeReleases : IReleases
     /// Set while the answer takes its time.
     public TaskCompletionSource<byte[]?>? Waits { get; set; }
 
-    public Task<byte[]?> Latest()
+    /// The files by their numbers.
+    public Dictionary<long, byte[]> Assets { get; } = [];
+    public List<long> Downloaded { get; } = [];
+
+    /// Set while a download does not go on. It has written half of the file then.
+    public TaskCompletionSource<bool>? Holds { get; set; }
+
+    public Task<byte[]?> List()
     {
         Asked++;
         return Waits?.Task ?? Task.FromResult(Answer is { } text ? Encoding.UTF8.GetBytes(text) : null);
+    }
+
+    /// As strict as the real one, which `UpdateChecks` compares.
+    public async Task<bool> Download(long asset, long limit, Stream target, Action<long> progress, CancellationToken cancel)
+    {
+        Downloaded.Add(asset);
+        if (!Assets.TryGetValue(asset, out var content)) return false;
+        var half = content.Length / 2;
+        progress(half);
+        if (half > limit) return false;
+        await target.WriteAsync(content.AsMemory(0, half), cancel);
+        if (Holds is { } holds && content.Length > UpdateStatement.MaxBytes && !await holds.Task.WaitAsync(cancel)) return false;
+        progress(content.Length);
+        if (content.Length > limit) return false;
+        await target.WriteAsync(content.AsMemory(half), cancel);
+        return true;
+    }
+}
+
+/// Windows' question and PassTunnel.Setup.
+internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
+{
+    public bool IsInstalled { get; set; } = true;
+    public bool HasDesktop { get; set; } = true;
+
+    /// What comes of it, or null when it starts.
+    public UpdateProblem? Problem { get; set; }
+
+    /// Set while Windows asks.
+    public TaskCompletionSource? Asks { get; set; }
+    public LastUpdate? Last { get; set; }
+
+    /// The files that were there each time it was started.
+    public List<Dictionary<string, byte[]>> Started { get; } = [];
+
+    public async Task<UpdateProblem?> Start()
+    {
+        World.That(folder.IsHeld, "the folder is free while the setup reads it");
+        Started.Add(new(folder.Files));
+        if (Asks is { } asks) await asks.Task;
+        if (Problem != null) return Problem;
+        Last = new(World.Newer, null, World.Start);
+        return null;
+    }
+}
+
+internal sealed class FakeUpdateFolder : IUpdateFolder
+{
+    private sealed class Held(FakeUpdateFolder folder) : IDisposable
+    {
+        public void Dispose() => folder.IsHeld = false;
+    }
+
+    private sealed class Full(int code) : MemoryStream
+    {
+        private IOException Refusal => new("There is not enough space on the disk.", code);
+        public override void Write(ReadOnlySpan<byte> buffer) => throw Refusal;
+        public override void Write(byte[] buffer, int offset, int count) => throw Refusal;
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancel = default) => ValueTask.FromException(Refusal);
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancel) => Task.FromException(Refusal);
+    }
+
+    private sealed class Kept(Action<byte[]> save) : MemoryStream
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) save(ToArray());
+            base.Dispose(disposing);
+        }
+    }
+
+    public Dictionary<string, byte[]> Files { get; } = [];
+    public bool IsHeld { get; set; }
+
+    /// Windows' number for what the disk says to a write, if it is full.
+    public int? Error { get; set; }
+
+    public IDisposable? Open()
+    {
+        if (IsHeld) return null;
+        Files.Clear();
+        IsHeld = true;
+        return new Held(this);
+    }
+
+    public Stream Create(string name)
+    {
+        World.That(IsHeld, "a file is written into a folder that others can use");
+        return Error is { } code ? new Full(code) : new Kept(content => Files[name] = content);
+    }
+
+    public void Clear()
+    {
+        if (!IsHeld) Files.Clear();
     }
 }

@@ -84,15 +84,33 @@
         </Grid>
       </Border>
       <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.GetBetas}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.GetBetasWhy}" />
+          </StackPanel>
+          <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                     Text="{Binding GetsBetas, Converter={x:Static v:SettingsView.OnOff}}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding GetsBetas}" AutomationProperties.Name="{x:Static t:Texts.GetBetas}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
           <StackPanel VerticalAlignment="Center" Spacing="1">
             <TextBlock Classes="wrap" Text="{Binding UpdateText}" AutomationProperties.LiveSetting="Polite" />
             <TextBlock Classes="note" Text="{Binding LastUpdateCheckText}" />
+            <TextBlock Classes="note waiting" Text="{Binding ProblemText}" IsVisible="{Binding HasProblem}" AutomationProperties.LiveSetting="Polite" />
             <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.OpenDownload}" Command="{Binding OpenDownload}" HorizontalAlignment="Left"
                     IsVisible="{Binding HasNewVersion}" />
+            <ProgressBar MinWidth="0" Minimum="0" Maximum="1" Value="{Binding Downloaded}" IsVisible="{Binding IsDownloading}" Margin="0,8,0,4"
+                         AutomationProperties.Name="{Binding UpdateText}" />
           </StackPanel>
           <Button Grid.Column="1" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.CheckNow}" Command="{Binding CheckNow}"
-                  IsEnabled="{Binding CanCheckForUpdates}" />
+                  IsVisible="{Binding ShowsCheck}" IsEnabled="{Binding CanCheckForUpdates}" />
+          <Button Grid.Column="1" Classes="main" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.UpdateInstall}" Command="{Binding Install}"
+                  IsVisible="{Binding ShowsInstall}" IsEnabled="{Binding CanCheckForUpdates}" />
+          <Button Grid.Column="1" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.Cancel}" Command="{Binding CancelInstall}"
+                  IsVisible="{Binding IsDownloading}" />
         </Grid>
       </Border>
       <WrapPanel ItemSpacing="20" LineSpacing="4" Margin="0,12,0,0">

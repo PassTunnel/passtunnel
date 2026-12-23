@@ -453,3 +453,19 @@ public sealed class QuitQuestion(ProfileState profile, AppState app, IAppActions
     public Command Quit => new(() => { if (CanQuit) actions.DisconnectAndQuit(this); });
     public override Command Close => new(() => app.Dialog = null);
 }
+
+/// Before an update ends a connection.
+public sealed class UpdateQuestion(ProfileState profile, AppState app) : DialogState
+{
+    private readonly TaskCompletionSource<bool> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public ProfileState Profile => profile;
+    public override string Title => Texts.UpdateQuestion;
+    public string Text => string.Format(Texts.UpdateQuestionText, profile.Name);
+
+    /// Also when the question is closed in any other way.
+    public Task<bool> Answer => answer.Task;
+    public Command Update => new(() => { answer.TrySetResult(true); app.Dialog = null; });
+    public override Command Close => new(() => app.Dialog = null);
+    public override void Forget() => answer.TrySetResult(false);
+}
