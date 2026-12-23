@@ -84,7 +84,8 @@ PassTunnel. With `--no-auth-prompt`, a connect that would need a new Touch ID pr
 Exit codes: `0` ok, `1` error, `2` usage, `3` profile not found, or `status ID` when that profile is
 not connected (also while connecting), `4` confirmation or input cancelled or not possible, `5`
 helper missing, unapproved, outdated or not answering, `6` connecting failed, `7` timeout, `130`
-interrupted.
+interrupted. `passtunnel update --check` exits `8` when there is a newer version and `9` when it could
+not look; run `passtunnel update`, which closes the app and replaces it, only when the user asks.
 
 ## Troubleshooting
 

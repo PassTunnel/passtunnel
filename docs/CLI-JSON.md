@@ -51,7 +51,8 @@ human confirmation, and a script cannot answer it.
 | 6 | Connection failed or a credential is missing | `connect_failed`, `server_unreachable`, `host_not_found`, `credentials_rejected`, `credentials_missing`, `other_vpn_active`, `destination_changed` |
 | 7 | Timeout | `timeout` |
 | 8 | `update --check`: there is a newer version | |
-| 9 | PassTunnel could not look for an update or install it | `update_failed`, `update_unavailable`, `update_in_progress` |
+| 9 | `update`: PassTunnel could not look for an update or install it | `update_failed`, `update_unavailable`, `update_in_progress` |
+| 10 | `update`, Windows only: the installer was started and goes on without the command | |
 | 130 | Interrupted (Ctrl-C) | |
 
 `status ID` exits 3 when the profile is not connected but still prints its status object.
@@ -95,7 +96,7 @@ human confirmation, and a script cannot answer it.
 | `timeout` | `--timeout` passed, or the VPN tool's own limit; `update`: PassTunnel did not close in time to be replaced |
 | `update_failed` | Looking for the update, downloading, checking or installing it failed (no network, a wrong signature). The installed version stays |
 | `update_unavailable` | This copy cannot be updated from here: no desktop session, not an installed app, a disk image or another place that cannot be written, `sudo`, or the new version does not run on this system. Nothing was changed |
-| `update_in_progress` | Another `passtunnel update` is running |
+| `update_in_progress` | PassTunnel is being updated already |
 | `config_invalid` | Missing or rejected OpenVPN configuration, missing FortiGate or Cisco AnyConnect server, unreadable file, a profile or share file of a VPN type that needs a newer PassTunnel, a Cisco AnyConnect profile on macOS older than 15.4 ("Cisco AnyConnect requires macOS 15.4 or later.") or on Linux without the distribution's openconnect 9.01 or later ("Cisco AnyConnect cannot be used here: openconnect 8.20 is too old: PassTunnel needs 9.01 or later. Update the openconnect package.") |
 | `file_error` | A file could not be read or written |
 | `keychain_error` | The secret store (the Keychain on the Mac; on Linux secret-service, systemd-creds or the passphrase-encrypted file) refused or cannot be used, or a protected secret cannot be decrypted; `message` says why |
@@ -670,7 +671,8 @@ the ones you do not know.
 
 ### UpdateReport
 
-From `update` and `update --check`, the same on the Mac and on Windows.
+From `update` and `update --check`, on the Mac and on Windows with the same names and exit codes. Linux has no
+`update`.
 
 ```json
 {
@@ -683,15 +685,20 @@ From `update` and `update --check`, the same on the Mac and on Windows.
 
 | Field | |
 |---|---|
-| `status` | `up_to_date`, `available` (only with `--check`) or `installed` |
+| `status` | `up_to_date`, `available` (only with `--check`), `installed`, or on Windows `installing` |
 | `version` | the version that was installed when the command started |
 | `new_version` | the version found, or now installed; absent when `up_to_date` |
 | `ends_connections` | whether installing it ends (`available`) or ended (`installed`) a VPN connection; absent when `up_to_date`. Always `false` on the Mac: the helper keeps the connections while the app is replaced |
+| `last_update` | Windows only, with `--check`: how the last installer that `update` or the app started ended: `version`, `at` (UTC), `status` (`installing`, `installed`, `failed`) and, once it ended, `exit_code` of the installer. Absent when there was none, or when a failed one no longer matters |
 
 Exit code: 0 for `up_to_date` and `installed`, 8 for `available`. Everything else is an [error](#errors):
 9 when it failed or cannot be done here, 4 when a question was answered no or could not be asked,
 7 when PassTunnel did not close. `--yes` answers the question about a connection that would end, never one that
-the system asks.
+the system asks; on the Mac no connection ends, so there is no such question.
+
+On the Mac the command stays until the app is replaced, so `installed` is the result, read from the app on the
+disk. On Windows the command is one of the files that are replaced: it ends with `installing` (exit code 10), and
+the next `update --check` tells in `last_update` how that went.
 
 ## Commands
 
