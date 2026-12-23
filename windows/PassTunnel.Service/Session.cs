@@ -227,7 +227,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel,
                     Since: DateTimeOffset.UtcNow, ConnectMilliseconds: connecting.ElapsedMilliseconds));
             }
-            else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", Reason: Reasons.Timeout);
+            else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", control.Step, Reason: Reasons.Timeout);
         }
     }
 

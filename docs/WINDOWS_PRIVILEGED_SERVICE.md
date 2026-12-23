@@ -132,7 +132,9 @@ set of rules, and would refuse profiles that the app accepted on import. What re
   change something outside the tunnel or replace what the service does. Many profiles have them, so the service turns
   such lines into comments instead of refusing the profile. The Swift library names the lines (`OVPNWindowsOptions`), because it
   splits a line as OpenVPN does; a second tokenizer in C# had missed some spaces. On the Mac these options have no effect either, or
-  OpenVPN does not know them. The app shows them from the same list before it stores a profile. `dns`, `dhcp-option` and `pull-filter` become comments too, but the service follows them itself.
+  OpenVPN does not know them. `route-delay` is one of them (issue #437): with it OpenVPN first waits until the adapter has the address (`test_routes` in route.c), and
+  only then sends the `>UPDOWN` from which the service learns the address to set (`do_route` in init.c). Both wait for each other, until OpenVPN gives up after 30 seconds and says
+  `CONNECTED,ERROR`. In run 51331460492 every connect with it failed, over UDP and TCP, and every one without it worked. A server's `route-delay` is dropped like every push that is not accepted (below). The app shows them from the same list before it stores a profile. `dns`, `dhcp-option` and `pull-filter` become comments too, but the service follows them itself.
   Options that change the form of OpenVPN's log go, because the service reads it. `cryptoapicert` is refused, because OpenVPN would look in the machine's
   certificate store, and so is `block-local`, which cannot be left out without exposing what it is meant to protect.
 - **The command line.** After `--config`, so that it wins: no scripts, no network settings, the adapter, one try for each server, log
@@ -316,7 +318,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `adapter_in_use` | another program has the adapter open |
 | `driver_not_supported` | the adapter's driver, or the one that runs, is a version PassTunnel does not work with. Another program's installer can bring one at any time |
 | `adapter_not_usable` | Windows does not let `openvpn.exe` open the adapter, even after the service gave it an access list, or OpenVPN does not find the driver, even after the adapter was restarted |
-| `connect_failed`, `disconnected` | anything else, with a `reason`, and in `detail` what OpenVPN says |
+| `connect_failed`, `disconnected` | anything else, with a `reason`, and in `detail` what OpenVPN says, or with `timeout` how far it got: `waiting for the server`, `signing in`, `waiting for the server's settings` or `setting up the adapter` |
 
 `signInSent` is in every reply that ends a session, whatever ended it. If it is false, the app can use the code again. OpenVPN does not
 tell when it sends the sign-in, and logs its first line about the encryption only after the server's answer to it. So the service

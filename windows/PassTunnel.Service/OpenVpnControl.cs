@@ -40,6 +40,9 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     public ReportedRoutes? Routes { get; private set; }
     public bool IsCompleted { get; private set; }
 
+    /// How far it got, for people.
+    public string Step { get; private set; } = "waiting for the server";
+
     /// Why OpenVPN says it is ending.
     public string? ExitReason { get; private set; }
 
@@ -210,8 +213,20 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
     private void State(string[] fields)
     {
         if (fields.Length < 3) return;
-        // "ROUTE_ERROR" and "ERROR" instead of "SUCCESS" mean that something is missing.
-        if (fields[1] == "CONNECTED" && fields[2] == "SUCCESS") IsCompleted = true;
+        Step = fields[1] switch
+        {
+            "CONNECTING" or "TCP_CONNECT" or "WAIT" or "RECONNECTING" => "waiting for the server",
+            "AUTH" => "signing in",
+            "GET_CONFIG" => "waiting for the server's settings",
+            "ASSIGN_IP" or "ADD_ROUTES" or "CONNECTED" => "setting up the adapter",
+            _ => Step
+        };
+        if (fields[1] == "CONNECTED")
+        {
+            // "ROUTE_ERROR" and "ERROR" instead of "SUCCESS" mean that something is missing, and OpenVPN does not say "SUCCESS" later.
+            if (fields[2] != "SUCCESS") throw new RefusedException("internal_error", $"OpenVPN is connected, but with {Clean(fields[2])}");
+            IsCompleted = true;
+        }
         if (fields[1] == "RECONNECTING") restartReason = Clean(fields[2]);
         if (fields[1] == "EXITING") ExitReason ??= Clean(fields[2]);
     }

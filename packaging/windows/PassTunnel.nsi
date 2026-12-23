@@ -66,6 +66,11 @@ Var Trace
 Var IsDone
 ; Whether it was started with /UPDATE
 Var IsUpdate
+; 1 when the person has seen $Message already.
+Var IsShown
+; What the button says that is "Cancel" at first
+Var CancelText
+MiscButtonText "" "" $CancelText ""
 
 ; ---------------------------------------------------------------- the windows
 
@@ -86,7 +91,7 @@ Var IsUpdate
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "PassTunnel is installed"
 !define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT " "
 !define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "PassTunnel was not installed"
-!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "The details say what happened."
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "The details say what happened. Nothing runs any more, and you can close this window."
 !insertmacro MUI_PAGE_INSTFILES
 
 !define MUI_FINISHPAGE_TITLE "PassTunnel ${VERSION} is installed"
@@ -105,7 +110,7 @@ UninstPage custom un.AskPage un.AskPageLeave
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "PassTunnel is removed"
 !define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT " "
 !define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "PassTunnel was not removed completely"
-!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "The details say what is left."
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "The details say what is left. Nothing runs any more, and you can close this window."
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
@@ -239,21 +244,44 @@ UninstPage custom un.AskPage un.AskPageLeave
   ${EndIf}
 !macroend
 
+; Again as long as another program has files open (25) and the person wants to try it once more. Nothing was changed then.
+!macro RUN_SETUP_AGAIN HOW WORDS
+  ${Do}
+    !insertmacro RUN_SETUP ${HOW} '${WORDS}'
+    StrCpy $IsShown 0
+    ${If} $Code != 25
+    ${OrIf} ${Silent}
+    ${OrIf} $IsUpdate = 1
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $IsShown 1
+    SetDetailsView show
+    ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$Message" /SD IDCANCEL IDCANCEL`
+      ${ExitDo}
+    ${EndIf}
+  ${Loop}
+!macroend
+
 !macro FAIL
   SetDetailsView show
-  MessageBox MB_OK|MB_ICONSTOP "$Message" /SD IDOK
+  ${If} $IsShown = 0
+    MessageBox MB_OK|MB_ICONSTOP "$Message" /SD IDOK
+  ${EndIf}
   SetErrorLevel $Code
   ${If} ${Silent}
   ${OrIf} $IsUpdate = 1
     !insertmacro CLOSE_TOOLS
     Quit
   ${EndIf}
+  ; The only button that works then. "Cancel" would sound as if something still ran. NSIS writes the button anew when the section has ended.
+  StrCpy $CancelText "&Close"
   Abort
 !macroend
 
 ; ---------------------------------------------------------------- the installer
 
 Function .onInit
+  StrCpy $CancelText "Cancel"
   !insertmacro OPEN_TRACE "installer"
   SetRegView 64
   !insertmacro OPEN_TOOLS
@@ -395,7 +423,7 @@ Section "PassTunnel"
     StrCpy $Options "$Options --confirmed"
   ${EndIf}
   !insertmacro TRACE "the helper installs, which is in setup.log"
-  !insertmacro RUN_SETUP ExecToLog 'install ${VERSION}$Options'
+  !insertmacro RUN_SETUP_AGAIN ExecToLog 'install ${VERSION}$Options'
   ${If} $Code != 0
   ${AndIf} $Code != 11
     RMDir /r "$INSTDIR.new"
@@ -442,6 +470,7 @@ FunctionEnd
 ; ---------------------------------------------------------------- the uninstaller
 
 Function un.onInit
+  StrCpy $CancelText "Cancel"
   !insertmacro OPEN_TRACE "uninstaller"
   SetRegView 64
   !insertmacro OPEN_TOOLS
@@ -498,7 +527,7 @@ Section "Uninstall"
     StrCpy $Options " --forget"
   ${EndIf}
   !insertmacro TRACE "the helper uninstalls, which is in setup.log"
-  !insertmacro RUN_SETUP ExecToLog 'uninstall$Options'
+  !insertmacro RUN_SETUP_AGAIN ExecToLog 'uninstall$Options'
   ${If} $Code != 0
     !insertmacro FAIL
   ${EndIf}

@@ -131,12 +131,20 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     {
         get
         {
-            // A virus scanner that looks at a file is gone in a moment.
-            for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
-            {
-                var programs = ProgramsWith(FolderOf(Place.Installed));
-                if (programs.Count == 0 || clock.Elapsed > TimeSpan.FromSeconds(10)) return programs;
-            }
+            var clock = Stopwatch.StartNew();
+            return Settled(() => ProgramsWith(FolderOf(Place.Installed)), () => clock.Elapsed, () => Thread.Sleep(500));
+        }
+    }
+
+    /// A virus scanner that looks at a file is gone in a moment. Windows can take a minute for its answer, and whoever it names may have ended by then
+    /// (issue #440). So one look is never enough, however long it took.
+    internal static IReadOnlyList<string> Settled(Func<IReadOnlyList<string>> look, Func<TimeSpan> clock, Action pause)
+    {
+        for (var isFirst = true; ; isFirst = false)
+        {
+            var programs = look();
+            if (programs.Count == 0 || !isFirst && clock() > TimeSpan.FromSeconds(10)) return programs;
+            pause();
         }
     }
 
@@ -161,7 +169,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             }
             Check(error);
             var installed = FolderOf(Place.Installed) + Path.DirectorySeparatorChar;
-            return [.. programs.Take((int)count).Where(program => PathOf(program.Process.Id)?.StartsWith(installed, StringComparison.OrdinalIgnoreCase) != true).Select(NameOf).Distinct()];
+            return [.. programs.Take((int)count).Where(program => Runs(program.Process)).Where(program => PathOf(program.Process.Id)?.StartsWith(installed, StringComparison.OrdinalIgnoreCase) != true).Select(NameOf).Distinct()];
         }
         finally { _ = Native.RmEndSession(session); }
 
@@ -171,8 +179,28 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    private static unsafe string NameOf(Native.AffectedProgram program) =>
-        $"{Path.GetFileName(PathOf(program.Process.Id)) ?? new string(program.Name)} (process {program.Process.Id})";
+    private static unsafe string NameOf(Native.AffectedProgram program)
+    {
+        var name = Path.GetFileName(PathOf(program.Process.Id)) ?? new string(program.Name);
+        return $"{(string.IsNullOrWhiteSpace(name) ? "a program without a name" : name)} (process {program.Process.Id})";
+    }
+
+    /// Whether it is still that process, and not one that has ended or a later one with its number. One that Windows does not let us ask counts as running.
+    internal static bool Runs(Native.UniqueProcess process)
+    {
+        const uint queryLimited = 0x1000;
+        const int noSuchProcess = 87;
+        const uint stillActive = 259;
+        var handle = Native.OpenProcess(queryLimited, false, process.Id);
+        if (handle == 0) return Marshal.GetLastPInvokeError() != noSuchProcess;
+        try
+        {
+            if (Native.GetProcessTimes(handle, out var created, out _, out _, out _)
+                && ((uint)created != process.StartLow || (uint)(created >> 32) != process.StartHigh)) return false;
+            return !Native.GetExitCodeProcess(handle, out var code) || code == stillActive;
+        }
+        finally { Native.CloseHandle(handle); }
+    }
 
     // MARK: the app
 
@@ -233,7 +261,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         _ = Native.WTSSendMessageW(0, session, Setup.Name, Setup.Name.Length * sizeof(char), text, text.Length * sizeof(char), isInformation, 30, out _, true);
     }
 
-    private static Native.UniqueProcess? NumberOf(Process process)
+    internal static Native.UniqueProcess? NumberOf(Process process)
     {
         const uint queryLimited = 0x1000;
         var handle = Native.OpenProcess(queryLimited, false, (uint)process.Id);

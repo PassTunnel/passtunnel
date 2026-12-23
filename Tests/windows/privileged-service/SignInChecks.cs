@@ -67,6 +67,7 @@ internal static class SignInChecks
             Reported("a pushed redirect-gateway", Connect(Password + Code, "push \"redirect-gateway def1 bypass-dhcp\""), $"1; {route}; {dns}");
             Reported("a pushed redirect-gateway with block-local", Connect(Password + Code, "push \"redirect-gateway block-local\""), "block-local");
             Reported("pushed IPv6", Connect(Password + Code, "push \"route-ipv6 2000::/3\""), $"0; {route}; {dns} | route-ipv6 2000::/3");
+            Reported("a pushed route-delay", Connect(Password + Code, "push \"route-delay 0\"", profileOptions: "pull-filter accept \"\""), $"0; {route}; {dns}");
             Reported("route-nopull", Connect(Password + Code, profileOptions: "route-nopull"), $"0; ; {dns}");
             Reported("a pull filter of the profile", Connect(Password + Code, profileOptions: "pull-filter ignore \"route 10.99\""), $"0; ; {dns}");
             Reported("a pull filter that wants more than the service takes", Connect(Password + Code, "push \"route-metric 5\"", profileOptions: "pull-filter accept \"\""), $"0; {route}; {dns}");
