@@ -279,6 +279,18 @@ internal static class UpdateChecks
             That(world.Installer.Chosen?.Version != "9.9.0-beta.2", "the beta is installed");
             Same(installs ? 1 : 0, world.Installer.Started.Count, "started");
         }
+        // And nobody answers.
+        var silent = Offer();
+        silent.App.Settings.GetsBetas = true;
+        silent.Releases.Answer = list;
+        Check(silent);
+        That(silent.App.Settings.NewVersion is { IsBeta: true }, "no beta");
+        var none = silent.Releases.Waits = new();
+        silent.App.Settings.CheckNow.Execute(null);
+        silent.App.Settings.GetsBetas = false;
+        none.SetResult(null);
+        silent.Loop.Settle();
+        Same((UpdateState.Failed, false), (silent.App.Settings.Update, silent.App.Settings.HasNewVersion), "a beta without an answer");
         // While the beta itself is.
         var second = Offer();
         second.App.Settings.GetsBetas = true;

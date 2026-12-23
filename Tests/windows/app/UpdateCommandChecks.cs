@@ -165,6 +165,9 @@ internal static class UpdateCommandChecks
         var alone = UpdateChecks.Offer();
         Run(alone, "");
         That(alone.Installer.Chosen is { Version: "9.8.7", EndsConnection: false }, "a connection may end that nobody was asked about");
+        // Whoever says yes beforehand means also one that comes up while Windows asks.
+        Run(alone = UpdateChecks.Offer(), "--yes");
+        That(alone.Installer.Chosen is { EndsConnection: true }, "--yes does not count for later");
         // Without a service there is no connection. One that does not say is asked about.
         foreach (var (state, asks) in new[] { ((ServiceState?)ServiceState.NotRunning, false), (ServiceState.NotInstalled, false), (null, true) })
         {
