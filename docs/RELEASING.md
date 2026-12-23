@@ -694,12 +694,12 @@ A beta for Windows is a GitHub release of its own, so that nothing changes for t
 
 1. Everything the beta should have is on `main`. A merge of `dev` with a `feat` or `fix` also makes a stable release for the Mac, as always. Wait until that is published, because the beta has to be higher.
 2. Choose the version: **one patch above the last stable release**, so `1.9.1-beta.1` after `1.9.0`, and then `-beta.2`. The next stable version is never below that. With `1.10.0-beta.1`, people who have the beta would
-   not be offered a stable `1.9.1`.
+   not be offered a stable `1.9.1`. The workflow refuses every other X.Y.Z and names the version it expects. Only a rehearsal takes any higher one.
 3. Actions → Windows beta → Run workflow → branch `main`, the version, and what is new. Or:
    `gh workflow run windows-beta.yml --ref main -f version=1.9.1-beta.1 -f changes='- First beta'`.
 4. It checks the version and the public key, builds without any secret, and opens the installer on Windows 11. That takes up to an hour. Then approve it in the environment `release`.
-5. It compares the files with the hashes that the build has told, signs the installer for the app's updates, attests the files, pushes the signed tag, makes a draft, compares what GitHub has with what it sent, and publishes
-   the pre-release.
+5. It compares the files with the hashes that the build has told, signs the installer for the app's updates, attests the files, pushes the signed tag, makes a draft, compares what GitHub has with what it sent, publishes
+   the pre-release, and compares the published files once more.
 
 People download it at <https://passtunnel.github.io/windows/>, which always leads to the newest installer for Windows ([WEBSITE.md](WEBSITE.md#windows-page)), or on the page of the release. GitHub has no such link of its own for pre-releases.
 

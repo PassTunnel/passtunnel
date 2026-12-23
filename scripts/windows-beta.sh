@@ -3,8 +3,9 @@
 # these in this order:
 #
 #   scripts/windows-beta.sh check VERSION [--rehearsal]
-#       Before the build: VERSION is X.Y.Z-beta.N and higher than every version there is a tag for, and windows/Shared/update-key.pem is a public
-#       key for the app's updates. With --rehearsal, which publishes nothing, that file may be missing.
+#       Before the build: VERSION is X.Y.Z-beta.N, one patch above the last stable version and higher than every version there is a tag for, and
+#       windows/Shared/update-key.pem is a public key for the app's updates. With --rehearsal, which publishes nothing, that file may be missing and
+#       X.Y.Z may be any higher one.
 #   scripts/windows-beta.sh sign VERSION FOLDER HASHES [PUBLIC_KEY] < PRIVATE_KEY
 #       FOLDER must have the three files of build-windows-installer.ps1 and nothing else, with the hashes in the file HASHES ("hash  name" lines, which
 #       the job that built them has told). Then writes the .update file (sign-windows-update.sh). PUBLIC_KEY is only for a rehearsal.
@@ -12,8 +13,8 @@
 #       Prints the release notes. CHANGES is a file with what is new, in Markdown.
 #   scripts/windows-beta.sh publish VERSION FOLDER NOTES
 #       Checks again, makes the signed tag and pushes it, makes a draft with the files, compares them with FOLDER, and publishes it as a pre-release that
-#       is never "latest". FOLDER must have the five files. A tag or a release that is there, a draft too, is never changed: the next attempt takes the
-#       next N. Needs gh and a git that may push and has the key for tags.
+#       is never "latest". Then compares what is published with FOLDER again. FOLDER must have the five files. A tag or a release that is
+#       there, a draft too, is never changed: the next attempt takes the next N. Needs gh and a git that may push and has the key for tags.
 #
 # Runs on Linux and on a Mac. Only `publish` changes anything outside FOLDER.
 set -euo pipefail
@@ -57,9 +58,9 @@ order() {
     printf '1%05d%05d%05d%05d\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[5]:-10000}"
 }
 
-# From GitHub and not from this clone, which may be older.
+# From GitHub and not from this clone, which may be older. With --rehearsal, X.Y.Z may be any higher one.
 check_version() {
-    local tags one highest="" value
+    local tags one highest="" stable="" value base expected next=1
     tags="$(git -C "$ROOT" ls-remote --tags --refs origin 'v*')" || fail "the tags on GitHub cannot be read"
     tags="$(cut -f 2 <<<"$tags" | sed 's|^refs/tags/||')"
     [[ -n "$tags" ]] || fail "GitHub has no tags, which cannot be"
@@ -67,10 +68,20 @@ check_version() {
         [[ "$one" != "$tag" ]] || fail "the tag $tag exists. It is never changed: take the next number"
         value="$(order "$one")" || continue
         [[ -n "$highest" && "$value" < "$(order "$highest")" ]] || highest="$one"
+        [[ "$one" == *-* || ( -n "$stable" && "$value" < "$(order "$stable")" ) ]] || stable="$one"
     done <<<"$tags"
+    [[ -n "$stable" ]] || fail "GitHub has no tag of a stable version, which cannot be"
+    base="${stable#v}"
+    base="${base%.*}.$((${base##*.} + 1))"
+    while IFS= read -r one; do
+        if [[ "$one" =~ ^v([0-9.]+)-beta\.([1-9][0-9]{0,3})$ && "${BASH_REMATCH[1]}" == "$base" ]] && ((BASH_REMATCH[2] >= next)); then next=$((BASH_REMATCH[2] + 1)); fi
+    done <<<"$tags"
+    expected="the next beta is $base-beta.$next"
     # Otherwise the app and the page for downloads would go on offering the other one.
-    [[ -z "$highest" || "$(order "$version")" > "$(order "$highest")" ]] || fail "$version is not higher than $highest, so nobody would be offered it"
-    echo "$version is higher than ${highest:-everything}"
+    [[ "$(order "$version")" > "$(order "$highest")" ]] || fail "$version is not higher than $highest, so nobody would be offered it: $expected"
+    # Whoever has a beta of a later version would not be offered the next stable one.
+    [[ "${1:-}" == --rehearsal || "${version%-beta.*}" == "$base" ]] || fail "$version is not one patch above the last stable version, $stable: $expected"
+    echo "$version is higher than $highest"
 }
 
 check_public_key() {
@@ -81,10 +92,23 @@ check_public_key() {
         || fail "$file is not a public key of the kind the app takes (docs/RELEASING.md, Signing updates for Windows)"
 }
 
+# same_files FOLDER TAG WHERE [ADVICE]: what GitHub gives for TAG is what is in FOLDER, no more and no less.
+same_files() {
+    local folder="$1" tag="$2" where="$3" advice="${4:-}" file
+    rm -rf "$work/files"
+    mkdir "$work/files"
+    gh release download "$tag" --repo "$GITHUB_REPO" --dir "$work/files" || fail "the files of $where cannot be read$advice"
+    for file in "${published[@]}"; do
+        [[ -f "$work/files/$file" ]] || fail "$file is missing in $where$advice"
+        cmp "$folder/$file" "$work/files/$file" || fail "$file in $where is not the one that was uploaded$advice"
+    done
+    expect_files "$work/files" "${published[@]}"
+}
+
 case "$command" in
 check)
     [[ $# -eq 0 || ( $# -eq 1 && "$1" == --rehearsal ) ]] || usage
-    check_version
+    check_version "$@"
     key="$ROOT/windows/Shared/update-key.pem"
     if [[ -e "$key" ]]; then
         check_public_key "$key"
@@ -193,14 +217,14 @@ publish)
     gh release create "$tag" --repo "$GITHUB_REPO" --verify-tag --draft --prerelease --latest=false --title "PassTunnel $version for Windows" --notes-file "$notes" "${files[@]}"
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
-    gh release download "$tag" --repo "$GITHUB_REPO" --dir "$work"
-    expect_files "$work" "${published[@]}"
-    for file in "${published[@]}"; do cmp "$folder/$file" "$work/$file" || fail "$file in the draft is not the one that was uploaded"; done
+    same_files "$folder" "$tag" "the draft"
     gh release edit "$tag" --repo "$GITHUB_REPO" --draft=false --prerelease --latest=false
 
     [[ "$(gh api "repos/$GITHUB_REPO/releases/tags/$tag" --jq '"\(.draft) \(.prerelease)"')" == "false true" ]] || fail "$tag is not a published pre-release. Look at it on GitHub now"
     latest="$(gh api "repos/$GITHUB_REPO/releases/latest" --jq .tag_name)" || fail "GitHub does not say which release is the latest. Look at it now"
     [[ "$latest" != "$tag" ]] || fail "$tag became the latest release, which Mac users get. Make the last stable one the latest again now"
+    # What people get from now on, and not only what the draft had.
+    same_files "$folder" "$tag" "the published release" ". People can download it already: look at it on GitHub now"
     echo "Published: https://github.com/$GITHUB_REPO/releases/tag/$tag (the latest release is still $latest)" ;;
 
 *) usage ;;

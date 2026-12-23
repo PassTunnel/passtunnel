@@ -44,10 +44,10 @@ cp own.pub "$KEY"
 git -C repo add .
 git -C repo commit -q -m "feat: something"
 git -C repo remote add origin "$WORK/github.git"
-for tag in v1.8.11 v1.9.0 v1.9.0-rc.1 v1.10.0-beta.2; do git -C repo tag "$tag"; done
+for tag in v1.8.11 v1.9.0 v1.9.0-rc.1 v1.9.1-beta.2; do git -C repo tag "$tag"; done
 git -C repo push -q origin main --tags
 # What a clone does not know yet.
-git -C repo tag -d v1.10.0-beta.2 >/dev/null
+git -C repo tag -d v1.9.1-beta.2 >/dev/null
 
 # ---------------------------------------------------------------- a gh that keeps releases/TAG/{draft,prerelease,notes,files/}
 
@@ -98,6 +98,11 @@ case "$1 ${2:-}" in
     flag --draft=false "$@" || no "$@"
     echo false >"releases/$tag/draft"
     if ! flag --prerelease "$@" || [[ "${GH_FAULT:-}" == stable ]]; then echo false >"releases/$tag/prerelease"; fi
+    case "${GH_FAULT:-}" in
+        lost-later) rm "releases/$tag/files/"*.update ;;
+        changed-later) echo >>"$(ls "releases/$tag/files/"*.exe)" ;;
+        more-later) echo >"releases/$tag/files/other.exe" ;;
+    esac
     if ! flag --latest=false "$@" || [[ "${GH_FAULT:-}" == latest ]]; then echo "$tag" >latest; fi ;;
 *) no "$@" ;;
 esac
@@ -129,7 +134,7 @@ accepts() {
 # installer FILE VERSION: the smallest program that sign-windows-update.sh takes for an installer (test-sign-windows-update.sh).
 eval "$(sed -n '/^installer() {$/,/^}$/p' "$SCRIPTS/test-sign-windows-update.sh")"
 
-VERSION=1.10.0-beta.3
+VERSION=1.9.1-beta.3
 NAME="PassTunnel-$VERSION-Windows"
 # What build-windows-installer.ps1 makes, and what its job says about it.
 build() {
@@ -145,16 +150,24 @@ sign() { local key="$1"; shift; beta sign "$VERSION" files hashes "$@" <"$key"; 
 # ---------------------------------------------------------------- check
 
 accepts "a version above all others" beta check "$VERSION"
-for wrong in 1.10.0 v1.10.0-beta.3 1.10.0-beta.0 1.10.0-beta.03 1.10-beta.3 1.10.0-rc.3 1.10.0-beta.3.1 1.010.0-beta.3 '1.10.0-beta.3;id' $'1.10.0-beta.3\n' ''; do
+for wrong in 1.9.1 v1.9.1-beta.3 1.9.1-beta.0 1.9.1-beta.03 1.9-beta.3 1.9.1-rc.3 1.9.1-beta.3.1 1.09.1-beta.3 '1.9.1-beta.3;id' $'1.9.1-beta.3\n' ''; do
     refuses "the version '$wrong'" "X.Y.Z-beta.N" beta check "$wrong"
 done
-refuses "a tag that is only on GitHub" "exists" beta check 1.10.0-beta.2
-refuses "a beta before one that is there" "not higher than v1.10.0-beta.2" beta check 1.10.0-beta.1
+refuses "a tag that is only on GitHub" "exists" beta check 1.9.1-beta.2
+refuses "a beta before one that is there" "not higher than v1.9.1-beta.2" beta check 1.9.1-beta.1
 refuses "a beta of a version that is out" "not higher" beta check 1.9.0-beta.7
-accepts "numbers are compared as numbers" beta check 1.10.0-beta.10
-git --git-dir=github.git tag v1.10.0 main
-refuses "a beta after its stable version" "not higher than v1.10.0" beta check "$VERSION"
-git --git-dir=github.git tag -d v1.10.0 >/dev/null
+accepts "numbers are compared as numbers" beta check 1.9.1-beta.10
+for wrong in 1.9.2-beta.1 1.10.0-beta.1 2.0.0-beta.1; do
+    refuses "$wrong, which is not one patch above the last stable version" "above the last stable version, v1.9.0: the next beta is 1.9.1-beta.3" beta check "$wrong"
+done
+accepts "a rehearsal with any higher version" beta check 99.0.0-beta.1 --rehearsal
+refuses "a rehearsal with a version that is not higher" "not higher" beta check 1.9.0-beta.7 --rehearsal
+git --git-dir=github.git tag v1.9.1 main
+refuses "a beta after its stable version" "not higher than v1.9.1, so nobody would be offered it: the next beta is 1.9.2-beta.1" beta check "$VERSION"
+accepts "the first beta after a stable version" beta check 1.9.2-beta.1
+git --git-dir=github.git tag v1.9.10 main
+accepts "one patch above 1.9.10" beta check 1.9.11-beta.1
+git --git-dir=github.git tag -d v1.9.1 v1.9.10 >/dev/null
 git -C repo remote set-url origin "$WORK/nowhere.git"
 refuses "a GitHub that does not answer" "cannot be read" beta check "$VERSION"
 git init -q --bare empty.git
@@ -276,7 +289,7 @@ git -C repo config --unset user.signingkey
 
 # From here on there is a tag, so each attempt needs a new "GitHub".
 save() { rm -rf saved && mkdir saved && cp -R github.git releases latest saved/; }
-restore() { rm -rf github.git releases latest && cp -R saved/ .; git -C repo tag -d "v$VERSION" >/dev/null; }
+restore() { rm -rf github.git releases latest && cp -R saved/. .; git -C repo tag -d "v$VERSION" >/dev/null; }
 # stops WHAT WHY DRAFT: with this fault it fails, and the release is still a draft (true) or not (false).
 stops() {
     local what="$1" why="$2" draft="$3" said
@@ -287,11 +300,14 @@ stops() {
     restore
 }
 save
-GH_FAULT=lost stops "a file that did not arrive" "x64.update is missing" true
-GH_FAULT=changed stops "a file that arrived changed" "is not the one that was uploaded" true
+GH_FAULT=lost stops "a file that did not arrive" "x64.update is missing in the draft" true
+GH_FAULT=changed stops "a file that arrived changed" "x64.exe in the draft is not the one that was uploaded" true
 GH_FAULT=stable stops "a release that is no pre-release" "not a published pre-release" false
 GH_FAULT=quiet stops "that nobody knows the latest release" "does not say" false
 GH_FAULT=latest stops "a beta that became the latest" "became the latest" false
+GH_FAULT=lost-later stops "a published release without a file" "x64.update is missing in the published release. People can download it already" false
+GH_FAULT=changed-later stops "a published file that is another one" "x64.exe in the published release is not the one" false
+GH_FAULT=more-later stops "a published file that nobody expected" "more than the files" false
 
 : >calls
 others="$(git --git-dir=github.git for-each-ref; cksum releases/v1.9.0/* latest 2>/dev/null || true)"
@@ -299,7 +315,7 @@ accepts "publishes" beta publish "$VERSION" files notes
 [[ "$(cat "releases/v$VERSION/draft" "releases/v$VERSION/prerelease" latest | tr '\n' ' ')" == "false true v1.9.0 " ]] || fail "it is not a pre-release beside the latest one"
 diff -r files "releases/v$VERSION/files" || fail "the release has other files"
 cmp notes "releases/v$VERSION/notes" || fail "the release has other notes"
-[[ "$(grep -n '^release' calls | cut -d ' ' -f 2 | tr '\n' ' ')" == "create download edit " ]] || fail "it called gh in another order: $(cat calls)"
+[[ "$(grep -n '^release' calls | cut -d ' ' -f 2 | tr '\n' ' ')" == "create download edit download " ]] || fail "it called gh in another order: $(cat calls)"
 grep -q '^release create .*--draft .*--latest=false' calls || fail "it was not a draft first"
 [[ "$(git --git-dir=github.git for-each-ref | grep -vF "refs/tags/v$VERSION"; cksum releases/v1.9.0/* latest 2>/dev/null || true)" == "$others" ]] || fail "it changed something else"
 git --git-dir=github.git -c gpg.ssh.allowedSignersFile="$WORK/repo/.github/allowed_signers" tag -v "v$VERSION" >/dev/null 2>&1 || fail "the tag on GitHub is not signed"
