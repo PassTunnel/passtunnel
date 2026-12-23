@@ -45,6 +45,16 @@ function Invoke-Update([string[]]$Words, [int]$Expected) {
     ConvertFrom-Json $said
 }
 
+# What the installed Setup gets from the app, which has put both files there for this user. The administrator's question is off on this computer.
+function Invoke-Setup([string]$Installer, [string]$Statement, [string]$Chosen, [string]$Hash = (Get-FileHash -LiteralPath (Get-Installer $Chosen)).Hash.ToLowerInvariant(), [string[]]$More = @()) {
+    $null = New-Item -ItemType Directory -Force -Path $download
+    Copy-Item -LiteralPath $Installer -Destination (Join-Path $download 'installer.exe')
+    if ($Statement) { Copy-Item -LiteralPath $Statement -Destination (Join-Path $download 'statement') }
+    $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') (@('update', $Chosen, $Hash) + $More)
+    Remove-Item -LiteralPath $download -Recurse -Force
+    $code
+}
+
 function Connect-Here {
     $line = & $client connect $profilePath | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
     Assert-Reply (ConvertFrom-Json $line) 'connected' '10.77.0.2/24, *'
@@ -90,7 +100,7 @@ Set-Releases @()
 $server = Start-Process -FilePath (Get-Process -Id $PID).Path -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$PSScriptRoot/update-server.ps1`"", '-Port', $UpdatePort, '-Folder', "`"$serverDir`"")
 try {
     for ($i = 0; $i -lt 60; $i++) {
-        try { $null = Invoke-WebRequest "http://127.0.0.1:$UpdatePort/repos/PassTunnel/passtunnel/releases?per_page=100" -TimeoutSec 5; break } catch { Start-Sleep 1 }
+        try { $null = Invoke-WebRequest "http://127.0.0.1:$UpdatePort/repos/PassTunnel/passtunnel/releases?per_page=100&page=1" -TimeoutSec 5; break } catch { Start-Sleep 1 }
     }
     Remove-Item -LiteralPath $requests
 
@@ -106,21 +116,32 @@ try {
     Step 'what an administrator is asked for is checked again, whatever the app has said' {
         $service = (Get-CimInstance Win32_Service -Filter "Name='PassTunnel'").ProcessId
         $cases = @(
-            @('one bit changed', $tampered, (Get-Statement $NewVersion), 23),
-            @('signed with another key', (Get-Installer $NewVersion), (Get-Statement $NewVersion $otherKey), 23),
-            @('another true installer', (Get-Installer $BetaVersion), (Get-Statement $NewVersion), 23),
-            @('the version that is installed', (Get-Installer $OldVersion), (Get-Statement $OldVersion), 20),
-            @('no statement', (Get-Installer $NewVersion), $null, 1))
+            @('one bit changed', $tampered, (Get-Statement $NewVersion), $NewVersion, 23),
+            @('signed with another key', (Get-Installer $NewVersion), (Get-Statement $NewVersion $otherKey), $NewVersion, 23),
+            @('another true installer', (Get-Installer $BetaVersion), (Get-Statement $NewVersion), $NewVersion, 23),
+            @('another true installer with its own true statement', (Get-Installer $BetaVersion), (Get-Statement $BetaVersion), $NewVersion, 23),
+            @('the version that is installed', (Get-Installer $OldVersion), (Get-Statement $OldVersion), $OldVersion, 20),
+            @('no statement', (Get-Installer $NewVersion), $null, $NewVersion, 1))
         foreach ($case in $cases) {
-            $null = New-Item -ItemType Directory -Force -Path $download
-            Copy-Item -LiteralPath $case[1] -Destination (Join-Path $download 'installer.exe')
-            if ($case[2]) { Copy-Item -LiteralPath $case[2] -Destination (Join-Path $download 'statement') }
-            $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') @('update')
-            Remove-Item -LiteralPath $download -Recurse -Force
-            if ($code -ne $case[3]) { throw "$($case[0]): $code, expected $($case[3]). $(Get-SetupLogEnd)" }
+            $code = Invoke-Setup $case[1] $case[2] $case[3]
+            if ($code -ne $case[4]) { throw "$($case[0]): $code, expected $($case[4]). $(Get-SetupLogEnd)" }
             if (Test-Path -LiteralPath $updateDir) { throw "$($case[0]): $updateDir is left." }
             "$($case[0]): $code"
         }
+        $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') @('update')
+        if ($code -ne 2) { throw "Without a version: $code." }
+        # Left by one that was ended in the middle. Nobody has checked it, although it is a true one.
+        $null = New-Item -ItemType Directory -Path $updateDir
+        Copy-Item -LiteralPath (Get-Installer $NewVersion) -Destination (Join-Path $updateDir 'installer.exe')
+        $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') @('finish-update', $NewVersion, (Get-FileHash -LiteralPath (Get-Installer $NewVersion)).Hash.ToLowerInvariant())
+        Remove-Item -LiteralPath $updateDir -Recurse -Force
+        if ($code -ne 1) { throw "With an installer that was left: $code. $(Get-SetupLogEnd)" }
+        "an installer that was left: $code"
+        # Nobody would see whom it lets connect.
+        $code = Invoke-Program (Get-Installer $NewVersion) @('/S', '/UPDATE', "/USER=$($alice.Name)")
+        if ($code -ne 2) { throw "/UPDATE with /USER=: $code. $(Get-SetupLogEnd)" }
+        if (@(Get-LocalGroupMember -Name $groupName).Name -match "\\$($alice.Name)$") { throw 'A user got into the group whom nobody has seen.' }
+        "/UPDATE with /USER=: $code"
         if ((Get-CimInstance Win32_Service -Filter "Name='PassTunnel'").ProcessId -ne $service) { throw 'The service was stopped.' }
         if (Get-LastUpdate) { throw "An update was written down: $(Get-LastUpdate)" }
         Assert-Installed $OldVersion
@@ -169,9 +190,30 @@ try {
         if ($said.new_version -cne $NewVersion -or $said.ends_connections -ne $true) { throw "It says $said." }
         $said = Invoke-Update @('--json') 4
         if ($said.error.code -cne 'input_required') { throw "It says $($said.error)." }
-        if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -ne 1) { throw 'The connection has ended.' }
+        # As if it had come up while Windows asked: the installer stops by itself.
+        $openvpn = (Get-Process -Name openvpn).Id
+        $code = Invoke-Setup (Get-Installer $NewVersion) (Get-Statement $NewVersion) $NewVersion
+        if ($code -ne 0) { throw "The installer did not start: $code. $(Get-SetupLogEnd)" }
+        Invoke-Clicks @($pictures, 'message', 'connection')
+        Wait-Update $NewVersion 27
+        if ((Get-Process -Name openvpn -ErrorAction SilentlyContinue).Id -ne $openvpn) { throw 'The connection has ended.' }
         Assert-NothingLeft
         Assert-Installed $BetaVersion
+    }
+    Step 'it says that another user is connected, and no more' {
+        & $client disconnect | Out-Null
+        for ($i = 0; $i -lt 30 -and @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep 1 }
+        $said = Invoke-Update @('--check', '--json') 8
+        if ($said.ends_connections -ne $false) { throw "Without a connection it says $said." }
+        Add-LocalGroupMember -Name $groupName -Member $alice.Name
+        Connect-User $alice
+        $said = Invoke-Update @('--json') 4
+        if ($said.error.code -cne 'input_required' -or $said.error.message -notlike 'Another user of this PC is connected.*' -or $said.error.message -like "*$($alice.Name)*") { throw "It says $($said.error)." }
+        $null = Invoke-Client $alice @('disconnect')
+        Remove-LocalGroupMember -Name $groupName -Member $alice.Name
+        Assert-NothingLeft
+        Assert-Installed $BetaVersion
+        Connect-Here
     }
     Step 'the command updates while connected, and another user can change nothing meanwhile' {
         $before = @(Get-Mine)
@@ -193,11 +235,7 @@ try {
         "nothing written, renamed or deleted in $($result.seen -join ', ')"
     }
     Step 'the version for everybody does not take what the test builds take' {
-        $null = New-Item -ItemType Directory -Force -Path $download
-        Copy-Item -LiteralPath (Get-Installer $BrokenVersion) -Destination (Join-Path $download 'installer.exe')
-        Copy-Item -LiteralPath (Get-Statement $BrokenVersion) -Destination (Join-Path $download 'statement')
-        $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') @('update')
-        Remove-Item -LiteralPath $download -Recurse -Force
+        $code = Invoke-Setup (Get-Installer $BrokenVersion) (Get-Statement $BrokenVersion) $BrokenVersion
         # 1: no key at all yet. 23: another one.
         if ($code -notin 1, 23) { throw "It ended with $code. $(Get-SetupLogEnd)" }
         Assert-Installed $NewVersion
@@ -207,7 +245,7 @@ try {
         $lines = @(Get-Content -LiteralPath $requests)
         if ($lines.Count -lt 10) { throw "There are only $($lines.Count)." }
         foreach ($line in $lines) {
-            if ($line -cnotmatch '^GET (/repos/PassTunnel/passtunnel/releases(\?per_page=100|/assets/[0-9]+)|/files/[0-9]+) \| ') { throw "Not expected: $line" }
+            if ($line -cnotmatch '^GET (/repos/PassTunnel/passtunnel/releases(\?per_page=100&page=1|/assets/[0-9]+)|/files/[0-9]+) \| ') { throw "Not expected: $line" }
             foreach ($header in ($line -split ' \| ' | Select-Object -Skip 1)) {
                 if ($header -cnotmatch "^(Host: 127\.0\.0\.1:$UpdatePort|User-Agent: PassTunnel|Accept: application/(vnd\.github\+json|octet-stream)|Connection: Keep-Alive)$") { throw "Not expected: $header" }
             }

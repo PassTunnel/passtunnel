@@ -11,12 +11,12 @@ namespace PassTunnel.App.Start;
 /// `install`: clicks "Update", waits until the app has closed, and until that version has opened by itself with the profile.
 /// `refused`: clicks "Update". The app must say that this is not the update, still run and offer the page.
 /// Adds a profile if there is none.
-/// `PassTunnel.App.Start update FOLDER message`: waits for what an update's installer says when it has failed, and clicks "OK".
+/// `PassTunnel.App.Start update FOLDER message [NAME]`: waits for what an update's installer says when it has failed, and clicks "OK". The picture is `update-NAME.png`.
 internal static class UpdateClicks
 {
     public static int Run(string[] args)
     {
-        if (args is [var pictures, "message"]) return Message(pictures);
+        if (args is [var pictures, "message", .. { Length: < 2 } name]) return Message(pictures, name is [var one] ? one : "failed");
         if (args is not [var app, var folder, var version, "none" or "betas" or "install" or "refused"])
         {
             Console.Error.WriteLine("update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|refused");
@@ -110,7 +110,7 @@ internal static class UpdateClicks
         }
     }
 
-    private static int Message(string folder)
+    private static int Message(string folder, string name)
     {
         for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromMinutes(5); Thread.Sleep(500))
         {
@@ -121,7 +121,7 @@ internal static class UpdateClicks
                 {
                     if (Find(window, ControlType.Button, "OK") is not { } ok) continue;
                     Directory.CreateDirectory(folder);
-                    Screen.Save(window.Current.NativeWindowHandle, Path.Combine(folder, "update-failed.png"));
+                    Screen.Save(window.Current.NativeWindowHandle, Path.Combine(folder, $"update-{name}.png"));
                     Console.WriteLine($"the installer says: {string.Join(" | ", WhatItSays(window))}");
                     ((InvokePattern)ok.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
                     return 0;

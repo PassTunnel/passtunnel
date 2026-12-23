@@ -15,9 +15,9 @@ while ($true) {
         $headers = foreach ($name in $request.Headers.AllKeys) { "${name}: $($request.Headers[$name])" }
         Add-Content -LiteralPath "$Folder/requests.log" -Value "$($request.HttpMethod) $($request.RawUrl) | $($headers -join ' | ')"
         $files = Get-Content -LiteralPath "$Folder/files.json" -Raw | ConvertFrom-Json -AsHashtable
-        if ($request.RawUrl -ceq '/repos/PassTunnel/passtunnel/releases?per_page=100') {
+        if ($request.RawUrl -cmatch '^/repos/PassTunnel/passtunnel/releases\?per_page=100&page=([1-5])$') {
             $response.ContentType = 'application/json'
-            $response.OutputStream.Write([IO.File]::ReadAllBytes("$Folder/releases.json"))
+            $response.OutputStream.Write($(if ($Matches[1] -eq 1) { [IO.File]::ReadAllBytes("$Folder/releases.json") } else { [byte[]](91, 93) }))
         } elseif ($request.RawUrl -cmatch '^/repos/PassTunnel/passtunnel/releases/assets/([0-9]+)$' -and $files[$Matches[1]]) {
             # As GitHub does it.
             $response.StatusCode = 302

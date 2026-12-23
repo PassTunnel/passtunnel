@@ -110,8 +110,22 @@ jobs:
             "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
           }
 
+      - name: Make a key for the updates of this run, and another one
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          for name in proof other; do
+            openssl ecparam -name prime256v1 -genkey -noout -out "$RUNNER_TEMP/keys/$name-private.pem"
+            openssl ec -in "$RUNNER_TEMP/keys/$name-private.pem" -pubout -out "$RUNNER_TEMP/keys/$name-public.pem"
+          done
+
       - name: Build the installer
         timeout-minutes: 20
+        env:
+          # What this computer happens to have must not get into a build for others. The script looks for it in the finished programs.
+          PassTunnelUpdateKey: ${{ runner.temp }}/keys/proof-public.pem
+          PassTunnelUpdateServer: http://127.0.0.1:1
         run: |
           ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE `
             -Output "$env:RUNNER_TEMP/installer" -Work "$env:RUNNER_TEMP/installer-work"
@@ -131,16 +145,6 @@ jobs:
             $refusal = try { ./scripts/build-windows-installer.ps1 -Version 0.9.3 -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Output "$env:RUNNER_TEMP/refused" @other } catch { "$_" }
             if ("$refusal" -notlike '*only for a test build*') { throw "It was not refused: $refusal" }
           }
-
-      - name: Make a key for the updates of this run, and another one
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/keys"
-          for name in proof other; do
-            openssl ecparam -name prime256v1 -genkey -noout -out "$RUNNER_TEMP/keys/$name-private.pem"
-            openssl ec -in "$RUNNER_TEMP/keys/$name-private.pem" -pubout -out "$RUNNER_TEMP/keys/$name-public.pem"
-          done
 
       - name: Build an older one, a beta, and one whose service cannot start
         timeout-minutes: 30
