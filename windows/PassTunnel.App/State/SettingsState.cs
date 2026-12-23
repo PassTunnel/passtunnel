@@ -39,7 +39,7 @@ public enum UpdateProblem
 
 public sealed class SettingsState(AppState app, IAppActions actions) : Observable
 {
-    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, checkForUpdates = true, getsBetas;
+    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, checkForUpdates = true, getsBetas, installsUpdates;
     private ServiceState service;
     private int clearCodeIndex = 1, themeIndex;
     private UpdateState update;
@@ -126,8 +126,8 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
         _ => Texts.UpdateNotInstalled
     };
 
-    /// Whether this app can install updates at all. If not, there is still the page.
-    public bool InstallsUpdates { get; set; }
+    /// Whether this app can install the new version. If not, there is still the page.
+    public bool InstallsUpdates { get => installsUpdates; set => Set(ref installsUpdates, value); }
     public bool ShowsInstall => InstallsUpdates && HasNewVersion && step != UpdateStep.Downloading;
     public bool ShowsCheck => !ShowsInstall && step != UpdateStep.Downloading;
     public bool CanCheckForUpdates => update != UpdateState.Checking && step == UpdateStep.None;

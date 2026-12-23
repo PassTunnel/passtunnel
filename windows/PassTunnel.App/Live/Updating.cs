@@ -14,6 +14,10 @@ public sealed class Updating
     private readonly TimeProvider time;
     private readonly SettingsState shown;
     private CancellationTokenSource? cancel;
+    private bool isBeta;
+
+    /// Stands for the connection of another user of this PC.
+    private static readonly object Others = new();
     private long lastLook;
 
     public Updating(AppState app, Updates updates, Updater updater, IDesktop desktop, TimeProvider time)
@@ -26,6 +30,8 @@ public sealed class Updating
     /// Several times a second.
     public void Tick()
     {
+        // Not wanted any more.
+        if (isBeta && !shown.GetsBetas) Cancel();
         if (shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
         lastLook = time.GetTimestamp();
         // An installer that got as far as closing the app also starts it again, so this one is still here because it ended before.
@@ -40,17 +46,14 @@ public sealed class Updating
         if (shown.Step != UpdateStep.None || shown.Update == UpdateState.Checking) return;
         shown.Problem = null;
         // First of all, so that nobody waits for a download that is not wanted then.
-        ProfileState? agreed = null;
-        if (app.Active is { } profile)
-        {
-            if (!await Ask(profile)) return;
-            agreed = profile;
-        }
+        var agreed = Connection;
+        if (agreed != null && !await Ask(agreed)) return;
         // The list can be a day old, and a release can have been taken back.
         if (await updates.Look() is not { } release) return;
 
         (shown.Downloaded, shown.Step) = (0, UpdateStep.Downloading);
         using var stop = cancel = new CancellationTokenSource();
+        isBeta = release.Version.IsBeta;
         var progress = new Progress<double>(done => { if (cancel == stop && done - shown.Downloaded is >= 0.01 or < 0) shown.Downloaded = done; });
         try
         {
@@ -61,20 +64,24 @@ public sealed class Updating
         catch (UpdateFailed e) { (shown.Step, shown.Problem) = (UpdateStep.None, e.Problem); }
         finally { cancel = null; }
 
-        async Task<bool> MayStart()
+        async Task<Consent> MayStart()
         {
             // The installer closes the app, and with it what is just being typed.
             while (app.Dialog != null || app.Page is ReviewState) await Task.Delay(Moment, time, stop.Token);
             // Made while it downloaded.
-            if (app.Active is { } now && now != agreed && !await Ask(now)) return false;
+            var now = Connection;
+            if (now != null && now != agreed && !await Ask(now) || isBeta && !shown.GetsBetas) return Consent.No;
             shown.Step = UpdateStep.Asking;
-            return true;
+            return now == null ? Consent.Yes : Consent.YesAndDisconnect;
         }
     }
 
-    private Task<bool> Ask(ProfileState profile)
+    /// What the update would end: a profile, `Others`, or null for nothing.
+    private object? Connection => app.Active ?? (updater.Installer.HasConnection ? Others : null);
+
+    private Task<bool> Ask(object connection)
     {
-        var question = new UpdateQuestion(profile, app);
+        var question = new UpdateQuestion(connection as ProfileState, app);
         desktop.ShowWindow();
         app.Dialog = question;
         return question.Answer;

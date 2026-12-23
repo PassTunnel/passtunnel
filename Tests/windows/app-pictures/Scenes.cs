@@ -250,6 +250,7 @@ internal static class Scenes
         new("13-settings-not-genuine-narrow", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), Narrow, After: ScrollToEnd),
         new("13-update-question", () => UpdateQuestion()),
         new("13-update-question-narrow", () => UpdateQuestion(), Narrow),
+        new("13-update-question-other", () => UpdateQuestion(isOther: true)),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
         new("13-setup-limited", () => Setup(ServiceState.Limited)),
@@ -448,12 +449,12 @@ internal static class Scenes
         app.OpenSettings.Execute(null);
     });
 
-    private static Control UpdateQuestion() => App(app =>
+    private static Control UpdateQuestion(bool isOther = false) => App(app =>
     {
-        Connect(app.Profiles[0]);
+        if (!isOther) Connect(app.Profiles[0]);
         (app.Settings.InstallsUpdates, app.Settings.NewVersion, app.Settings.Update, app.Settings.LastUpdateCheck) = (true, new(1, 9, 0), UpdateState.Available, Now);
         app.OpenSettings.Execute(null);
-        app.Dialog = new UpdateQuestion(app.Profiles[0], app);
+        app.Dialog = new UpdateQuestion(isOther ? null : app.Profiles[0], app);
     });
 
     private static Control Quit(Action<QuitQuestion>? change = null) => App(app =>

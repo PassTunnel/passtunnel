@@ -86,6 +86,15 @@ internal static class UpdateCommandChecks
             Same((status, "9.8.7", code, "2026-12-21T09:41:10Z"), ((string)last["status"]!, (string)last["version"]!, (int?)last["exit_code"], (string)last["at"]!), "the last update");
         }
         That(Run(world, "--check").Output.Contains("did not succeed (exit code 30)"), "no words for a failure");
+        // It may be the reason why there is no network.
+        var list = world.Releases.Answer;
+        world.Releases.Answer = null;
+        var said = Run(world, "--check --json");
+        Error(said, 9, "update_failed");
+        Same(30, (int?)said.Json["last_update"]?["exit_code"], "the last update without a network");
+        said = Run(world, "--check");
+        That(said.Exit == 9 && said.Output.Contains("did not succeed (exit code 30)") && said.Errors.Contains("GitHub did not answer"), "no words without a network");
+        world.Releases.Answer = list;
         // An installer that was started by hand has done it since.
         world.Own = Newer;
         That(Run(world, "--check --json").Json["last_update"] == null, "a failure is told that is over");
@@ -129,7 +138,8 @@ internal static class UpdateCommandChecks
             var said = Run(world, "", says: true);
             That(said.Errors.Contains("https://github.com/PassTunnel/passtunnel/releases") && said.Questions.Count == 0, "no page, or a question for nothing");
             Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Started.Count), "downloads and starts");
-            Same(8, Run(world, "--check").Exit, "--check");
+            var looked = Run(world, "--check");
+            Same((8, world.Installer.HasDesktop), (looked.Exit, looked.Errors.Contains("from its page")), "--check");
         }
     }
 
@@ -143,6 +153,18 @@ internal static class UpdateCommandChecks
             else Same((exit, true), (said.Exit, (bool?)said.Json["ends_connections"]), "installed");
             Same((words.Contains("-y") ? 0 : 1, code == null ? 2 : 0), (said.Questions.Count, world.Releases.Downloaded.Count), "questions and downloads");
         }
+        // Of another user, whom only Windows knows about.
+        foreach (var (words, says, exit) in new[] { ("", (bool?)null, 4), ("", true, 10), ("--yes", null, 10) })
+        {
+            var world = UpdateChecks.Offer();
+            world.Installer.HasConnection = true;
+            var said = Run(world, words, says);
+            Same((exit, words == "" ? 1 : 0, exit == 10), (said.Exit, said.Questions.Count, world.Installer.Chosen?.EndsConnection == true), "a connection of another user");
+            That(words != "" || said.Questions[0].StartsWith("Another user"), "whose it is");
+        }
+        var alone = UpdateChecks.Offer();
+        Run(alone, "");
+        That(alone.Installer.Chosen is { Version: "9.8.7", EndsConnection: false }, "a connection may end that nobody was asked about");
         // Without a service there is no connection. One that does not say is asked about.
         foreach (var (state, asks) in new[] { ((ServiceState?)ServiceState.NotRunning, false), (ServiceState.NotInstalled, false), (null, true) })
         {
@@ -182,6 +204,12 @@ internal static class UpdateCommandChecks
         using var stop = new CancellationTokenSource(100);
         Same(130, Run(world, "", cancel: stop.Token).Exit, "exit");
         Same((0, 0, false), (world.Installer.Started.Count, world.UpdateFolder.Files.Count, world.UpdateFolder.IsHeld), "started, and left");
+        foreach (var words in new[] { "", "--check" })
+        {
+            world.Releases.Waits = new();
+            using var sooner = new CancellationTokenSource(100);
+            Same(130, Run(world, words, cancel: sooner.Token).Exit, $"exit of \"{words}\" while GitHub is asked");
+        }
     }
 
     private static void Words()

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using PassTunnel.App.State;
 using PassTunnel.Shared;
@@ -12,7 +13,31 @@ public sealed class UpdateFailed(UpdateProblem problem) : Exception(problem.ToSt
 
 /// How the last installer ended that this app or `passtunnel update` has started. Written by PassTunnel.Setup.
 /// <param name="ExitCode">Null while it works.</param>
-public sealed record LastUpdate(ReleaseVersion Version, int? ExitCode, DateTimeOffset At);
+public sealed record LastUpdate(ReleaseVersion Version, int? ExitCode, DateTimeOffset At)
+{
+    /// PassTunnel.Setup waits 30 minutes for an installer. One that says nothing for longer was ended in the middle.
+    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(35);
+
+    /// <param name="text">`1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
+    /// <param name="runs">Whether there is a process that could be it.</param>
+    public static LastUpdate? Read(string? text, bool runs, DateTimeOffset now)
+    {
+        if (text?.Split(' ') is not [var name, var result, var at] || ReleaseVersion.Parse(name) is not { } version
+            || !DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)) return null;
+        if (int.TryParse(result, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)) return new(version, code, time);
+        return new(version, runs && (now - time).Duration() < Longest ? null : 1, time);
+    }
+}
+
+/// What the user has agreed to when everything is there.
+public enum Consent
+{
+    No,
+
+    /// But if there is a connection after all, nothing happens.
+    Yes,
+    YesAndDisconnect
+}
 
 /// What only Windows can do about an update.
 public interface IUpdateInstaller
@@ -23,10 +48,15 @@ public interface IUpdateInstaller
     /// Whether Windows can ask this person for administrator rights here.
     bool HasDesktop { get; }
 
-    /// Asks for administrator rights and has the files in the folder checked again and started. Returns when the installer has started. Not on the
+    /// Whether anybody on this PC has a connection, or is just making one. Not who.
+    bool HasConnection { get; }
+
+    /// Asks for administrator rights and has the files in the folder checked again and started. Returns when the installer runs. Not on the
     /// caller's thread, because the user takes a while to answer.
+    /// <param name="chosen">What the user has seen. Another version is not installed.</param>
+    /// <param name="endsConnection">Otherwise the installer stops when there is a connection.</param>
     /// <returns>Why it was not started, or null.</returns>
-    Task<UpdateProblem?> Start();
+    Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection);
     LastUpdate? Last { get; }
 }
 
@@ -98,21 +128,30 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     /// Of an app that has ended in the middle.
     public void Clear() => folder.Clear();
 
+    /// Looks no further than this, so that no answer keeps it busy. All releases of years.
+    private const int Pages = 5;
+
     /// <returns>Null when there is nothing newer.</returns>
     /// <exception cref="UpdateFailed">There is no answer, or none that makes sense.</exception>
-    public async Task<Release?> Look(bool withBetas)
+    /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
+    public async Task<Release?> Look(bool withBetas, CancellationToken cancel)
     {
-        if (await releases.List() is not { } answer || !Release.TryRead(answer, withBetas, out var found)) throw new UpdateFailed(UpdateProblem.NoAnswer);
-        return found?.Version > own ? found : null;
+        for (var page = 1; page <= Pages; page++)
+        {
+            if (await releases.List(page, cancel) is not { } answer || !Release.TryRead(answer, withBetas, out var found, out var count)) throw new UpdateFailed(UpdateProblem.NoAnswer);
+            // The first page is enough, unless it has only releases for others: the later ones are older.
+            if (found != null || count < IReleases.PerPage) return found?.Version > own ? found : null;
+        }
+        return null;
     }
 
     /// Downloads the update, checks it and has it started.
     /// <param name="progress">From 0 to 1, on any thread.</param>
-    /// <param name="mayStart">Asked when everything is there. False ends it without a problem.</param>
+    /// <param name="mayStart">Asked when everything is there. `No` ends it without a problem.</param>
     /// <returns>Whether the installer has started.</returns>
     /// <exception cref="UpdateFailed">Nothing was started.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
-    public async Task<bool> Install(Release release, Action<double> progress, Func<Task<bool>> mayStart, CancellationToken cancel)
+    public async Task<bool> Install(Release release, Action<double> progress, Func<Task<Consent>> mayStart, CancellationToken cancel)
     {
         if (!CanInstall || release.Statement == null) throw new UpdateFailed(UpdateProblem.NotFromHere);
         if (!installer.HasDesktop) throw new UpdateFailed(UpdateProblem.NoDesktop);
@@ -120,10 +159,11 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         {
             using var held = folder.Open() ?? throw new UpdateFailed(UpdateProblem.Busy);
             if (installer.Last is { ExitCode: null }) throw new UpdateFailed(UpdateProblem.Busy);
-            await Fetch(release, progress, cancel);
-            if (!await mayStart()) return false;
+            var statement = await Fetch(release, progress, cancel);
+            var consent = await mayStart();
             cancel.ThrowIfCancellationRequested();
-            if (await installer.Start() is { } problem) throw new UpdateFailed(problem);
+            if (consent == Consent.No) return false;
+            if (await installer.Start(statement, consent == Consent.YesAndDisconnect) is { } problem) throw new UpdateFailed(problem);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -134,7 +174,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         finally { folder.Clear(); }
     }
 
-    private async Task Fetch(Release release, Action<double> progress, CancellationToken cancel)
+    private async Task<UpdateStatement> Fetch(Release release, Action<double> progress, CancellationToken cancel)
     {
         using var text = new MemoryStream();
         if (!await releases.Download(release.Statement!.Value, UpdateStatement.MaxBytes, text, _ => { }, cancel)) throw new UpdateFailed(UpdateProblem.NoAnswer);
@@ -156,5 +196,6 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         if (!statement.IsHash(hash.Hash!)) throw new UpdateFailed(UpdateProblem.NotGenuine);
         await using var beside = folder.Create(UpdateFolder.Statement);
         await beside.WriteAsync(text.ToArray(), cancel);
+        return statement;
     }
 }

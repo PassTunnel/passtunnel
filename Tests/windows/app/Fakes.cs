@@ -330,10 +330,14 @@ internal sealed class FakeReleases : IReleases
     /// Set while a download does not go on. It has written half of the file then.
     public TaskCompletionSource<bool>? Holds { get; set; }
 
-    public Task<byte[]?> List()
+    /// After the first page, which is `Answer`.
+    public List<string> MorePages { get; } = [];
+
+    public async Task<byte[]?> List(int page, CancellationToken cancel)
     {
         Asked++;
-        return Waits?.Task ?? Task.FromResult(Answer is { } text ? Encoding.UTF8.GetBytes(text) : null);
+        if (Waits is { } waits) return await waits.Task.WaitAsync(cancel);
+        return (page == 1 ? Answer : MorePages.ElementAtOrDefault(page - 2) ?? "[]") is { } text ? Encoding.UTF8.GetBytes(text) : null;
     }
 
     /// As strict as the real one, which `UpdateChecks` compares.
@@ -358,6 +362,10 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
 {
     public bool IsInstalled { get; set; } = true;
     public bool HasDesktop { get; set; } = true;
+    public bool HasConnection { get; set; }
+
+    /// What it was started with the last time.
+    public (string Version, string Sha256, bool EndsConnection)? Chosen { get; private set; }
 
     /// What comes of it, or null when it starts.
     public UpdateProblem? Problem { get; set; }
@@ -369,8 +377,9 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
     /// The files that were there each time it was started.
     public List<Dictionary<string, byte[]>> Started { get; } = [];
 
-    public async Task<UpdateProblem?> Start()
+    public async Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection)
     {
+        Chosen = (chosen.Version.ToString(), chosen.Sha256, endsConnection);
         World.That(folder.IsHeld, "the folder is free while the setup reads it");
         Started.Add(new(folder.Files));
         if (Asks is { } asks) await asks.Task;

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using PassTunnel.App.Live;
@@ -9,8 +8,8 @@ using PassTunnel.Shared;
 
 namespace PassTunnel.App.Windows;
 
-/// Has the installed PassTunnel.Setup do the rest as administrator. It lies where only administrators can change it, and it takes no path and no version
-/// from here: it looks for the two files itself, copies them to a place that nobody else can write to, and checks them there again.
+/// Has the installed PassTunnel.Setup do the rest as administrator. It lies where only administrators can change it, and it takes no path
+/// from here: it looks for the two files itself and starts the installer only if it is the one with the version and the hash that it is told.
 internal sealed class UpdateInstaller : IUpdateInstaller
 {
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PassTunnel");
@@ -46,17 +45,45 @@ internal sealed class UpdateInstaller : IUpdateInstaller
         }
     }
 
-    public Task<UpdateProblem?> Start() => Task.Run(() =>
+    /// As PassTunnel.Setup decides it too, which has the rights to. The service tells nobody about somebody else's connection, but Windows
+    /// tells everybody which programs run.
+    public bool HasConnection
+    {
+        get
+        {
+            var programs = Process.GetProcessesByName("openvpn");
+            foreach (var program in programs) program.Dispose();
+            // One question too many is better than none.
+            return programs.Any(program => PathOf(program.Id) is not { } path || path.EndsWith(OpenVpn, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static readonly string OpenVpn = @"\" + Folder[Path.GetPathRoot(Folder)!.Length..] + @"\openvpn\openvpn.exe";
+
+    /// With Windows' own name for the drive: `\Device\HarddiskVolume3\Program Files\...`. Opening the process of another user needs rights, and this does not.
+    private static unsafe string? PathOf(int process)
+    {
+        const int processImageName = 88;
+        var name = new char[1024];
+        fixed (char* buffer = name)
+        {
+            var question = new ProcessImageName { Process = process, Size = (ushort)(name.Length * sizeof(char)), Text = buffer };
+            return NtQuerySystemInformation(processImageName, ref question, sizeof(ProcessImageName), out _) == 0 ? new(name, 0, question.Length / sizeof(char)) : null;
+        }
+    }
+
+    public Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection) => Task.Run(() =>
     {
         const int cancelled = 1223, wrongFile = 23, notNewer = 20, inUse = 25;
         try
         {
-            using var setup = Process.Start(new ProcessStartInfo(Setup, "update")
+            using var setup = Process.Start(new ProcessStartInfo(Setup, $"update {chosen.Version} {chosen.Sha256}{(endsConnection ? " --ends-connection" : "")}")
             {
                 UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory
             });
             if (setup == null) return UpdateProblem.Failed;
-            setup.WaitForExit();
+            // It ends by itself before that, whatever holds it up.
+            if (!setup.WaitForExit(TimeSpan.FromMinutes(5))) return UpdateProblem.Failed;
             return setup.ExitCode switch
             {
                 0 => (UpdateProblem?)null,
@@ -69,7 +96,6 @@ internal sealed class UpdateInstaller : IUpdateInstaller
         catch (InvalidOperationException) { return UpdateProblem.Failed; }
     });
 
-    /// `1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.
     public LastUpdate? Last
     {
         get
@@ -77,18 +103,24 @@ internal sealed class UpdateInstaller : IUpdateInstaller
             try
             {
                 using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\PassTunnel");
-                if ((key?.GetValue("LastUpdate") as string)?.Split(' ') is not [var name, var result, var at] || ReleaseVersion.Parse(name) is not { } version
-                    || !DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)) return null;
-                if (int.TryParse(result, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)) return new(version, code, time);
-                // Of one that was ended in the middle nobody has written the end.
                 var setups = Process.GetProcessesByName("PassTunnel.Setup");
                 foreach (var setup in setups) setup.Dispose();
-                return new(version, setups.Length == 0 ? 1 : null, time);
+                return LastUpdate.Read(key?.GetValue("LastUpdate") as string, setups.Length > 0, DateTimeOffset.UtcNow);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
         }
     }
 
+    /// SYSTEM_PROCESS_ID_INFORMATION, with its UNICODE_STRING.
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct ProcessImageName
+    {
+        public nint Process;
+        public ushort Length, Size;
+        public char* Text;
+    }
+
+    [DllImport("ntdll")] private static extern int NtQuerySystemInformation(int what, ref ProcessImageName question, int size, out int length);
     [DllImport("user32")] private static extern nint GetShellWindow();
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("kernel32", SetLastError = true)] private static extern nint OpenProcess(uint access, bool inherit, uint process);

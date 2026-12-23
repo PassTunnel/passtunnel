@@ -8,8 +8,13 @@ namespace PassTunnel.App.Live;
 
 public interface IReleases
 {
-    /// What GitHub says about the last releases, or null when it does not answer. Nothing of it can be trusted.
-    Task<byte[]?> List();
+    /// The most that one page has.
+    const int PerPage = 100;
+
+    /// What GitHub says about its releases, or null when it does not answer. Nothing of it can be trusted.
+    /// <param name="page">The first is 1 and has the last releases.</param>
+    /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
+    Task<byte[]?> List(int page, CancellationToken cancel);
 
     /// Writes a file of a release into `target`. Nothing of that can be trusted either.
     /// <param name="limit">In bytes. More than that is no answer.</param>
@@ -32,6 +37,10 @@ public sealed class GitHubReleases(Uri? server = null) : IReleases
     private const int MaxAnswer = 4 * 1024 * 1024;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
+    /// However steadily it comes. The installer has 60 MB, which a line with 10 KB in a second gets in this time.
+    internal TimeSpan LongestAnswer { get; init; } = TimeSpan.FromSeconds(30);
+    internal TimeSpan LongestFile { get; init; } = TimeSpan.FromHours(2);
+
     private readonly string address = server == null ? Address : server.AbsoluteUri.TrimEnd('/') + "/repos/PassTunnel/passtunnel/releases";
 
     /// <summary>GitHub, or the server that the installer's proof was built with.</summary>
@@ -39,12 +48,12 @@ public sealed class GitHubReleases(Uri? server = null) : IReleases
         .FirstOrDefault(data => data.Key == "UpdateServer")?.Value is { Length: > 0 } own ? new Uri(own) : null);
 
     // Not on the caller's thread: Windows can take a while to find a proxy.
-    public Task<byte[]?> List() => Task.Run(async () =>
+    public Task<byte[]?> List(int page, CancellationToken cancel) => Task.Run(async () =>
     {
         using var content = new MemoryStream();
-        return await Get(new Uri($"{address}?per_page=100"), "application/vnd.github+json", follows: false, MaxAnswer, content, _ => { }, CancellationToken.None)
+        return await Get(new Uri($"{address}?per_page={IReleases.PerPage}&page={page}"), "application/vnd.github+json", follows: false, MaxAnswer, content, _ => { }, cancel)
             ? content.ToArray() : null;
-    });
+    }, cancel);
 
     public Task<bool> Download(long asset, long limit, Stream target, Action<long> progress, CancellationToken cancel) =>
         Task.Run(() => Get(new Uri($"{address}/assets/{asset}"), "application/octet-stream", follows: true, limit, target, progress, cancel), cancel);
@@ -54,7 +63,8 @@ public sealed class GitHubReleases(Uri? server = null) : IReleases
     {
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        using var end = new CancellationTokenSource(limit <= MaxAnswer ? LongestAnswer : LongestFile);
+        using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancel, end.Token);
         try
         {
             silence.CancelAfter(Patience);
@@ -110,16 +120,18 @@ public sealed record Release(ReleaseVersion Version, long Installer, long? State
 {
     /// Takes from the answer the numbers of versions and files. No address and no text.
     /// <param name="found">The newest, or null when there is none for Windows.</param>
+    /// <param name="count">Of all releases on the page.</param>
     /// <returns>False for everything that is not a list of releases.</returns>
-    public static bool TryRead(byte[] answer, bool withBetas, out Release? found)
+    public static bool TryRead(byte[] answer, bool withBetas, out Release? found, out int count)
     {
-        found = null;
+        (found, count) = (null, 0);
         try
         {
             using var document = JsonDocument.Parse(answer);
             if (document.RootElement.ValueKind != JsonValueKind.Array) return false;
             foreach (var one in document.RootElement.EnumerateArray())
             {
+                count++;
                 if (one.ValueKind != JsonValueKind.Object) return false;
                 // Another kind of release is nobody's fault.
                 if (Read(one) is { } release && (withBetas || !release.Version.IsBeta) && release.Version > found?.Version) found = release;
@@ -187,8 +199,10 @@ public sealed class Updates
     /// Several times a second. Not at once after the start, when Windows may just be connecting to the network.
     public void Tick()
     {
+        // An answer that is on its way sees by itself that it was another question.
+        if (shown.Update == UpdateState.Checking) return;
         if (shown.GetsBetas != withBetas) ChooseBetas();
-        if (!shown.CheckForUpdates || shown.Update == UpdateState.Checking || time.GetElapsedTime(start) < AfterStart) return;
+        if (!shown.CheckForUpdates || time.GetElapsedTime(start) < AfterStart) return;
         // Also when the clock was set back, and the last time is far ahead.
         if (last is { } before && (time.GetUtcNow() - before).Duration() < Day) return;
         Check();
@@ -199,7 +213,12 @@ public sealed class Updates
     {
         withBetas = shown.GetsBetas;
         last = null;
-        if (withBetas || shown.NewVersion is not { IsBeta: true }) return;
+        DropBeta();
+    }
+
+    private void DropBeta()
+    {
+        if (shown.GetsBetas || shown.NewVersion is not { IsBeta: true }) return;
         (shown.NewVersion, shown.Update) = (null, UpdateState.Unknown);
     }
 
@@ -214,9 +233,15 @@ public sealed class Updates
         last = time.GetUtcNow();
         Save();
         Release? found;
-        try { found = await updater.Look(shown.GetsBetas); }
+        try
+        {
+            // Again if the user has changed that meanwhile: then the answer is not used.
+            do found = await updater.Look(withBetas = shown.GetsBetas, CancellationToken.None);
+            while (withBetas != shown.GetsBetas);
+        }
         catch (UpdateFailed)
         {
+            DropBeta();
             shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
             // What was seen before still holds.
             shown.Update = UpdateState.Failed;
@@ -224,6 +249,7 @@ public sealed class Updates
         }
         shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
         shown.NewVersion = found?.Version;
+        shown.InstallsUpdates = updater.CanInstall && found is not { Statement: null };
         shown.Update = shown.HasNewVersion ? UpdateState.Available : UpdateState.UpToDate;
         Save();
         return found;

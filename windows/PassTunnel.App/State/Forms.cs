@@ -455,13 +455,13 @@ public sealed class QuitQuestion(ProfileState profile, AppState app, IAppActions
 }
 
 /// Before an update ends a connection.
-public sealed class UpdateQuestion(ProfileState profile, AppState app) : DialogState
+/// <param name="profile">Null: another user of this PC is connected, and nobody is told who or with what.</param>
+public sealed class UpdateQuestion(ProfileState? profile, AppState app) : DialogState
 {
     private readonly TaskCompletionSource<bool> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public ProfileState Profile => profile;
     public override string Title => Texts.UpdateQuestion;
-    public string Text => string.Format(Texts.UpdateQuestionText, profile.Name);
+    public string Text => profile == null ? Texts.UpdateQuestionOther : string.Format(Texts.UpdateQuestionText, profile.Name);
 
     /// Also when the question is closed in any other way.
     public Task<bool> Answer => answer.Task;
