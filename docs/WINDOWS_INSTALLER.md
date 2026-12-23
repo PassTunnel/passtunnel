@@ -326,9 +326,9 @@ signed, so neither an old installer nor any other true file of ours can be passe
 
 ### One click
 
-1. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
+1. **Question.** If the user is connected, the app says that the connection ends. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
+2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it.
-2. **Question.** If the user is connected, the app says that the connection ends. "Cancel" changes nothing.
 3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder.
 4. **Checked again, as administrator.** Setup copies both files to `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and compares the signature, the hash and the version of the copy: only
    one that is newer than the installed version goes on. It reads the download with the rights of the person at the desktop, so that a link there leads to nothing that person cannot read.
