@@ -5,7 +5,9 @@
 #
 # writes PassTunnel-VERSION-Windows-x64.update beside the installer. The private key is PEM and comes from standard input. It is in a folder of
 # this user alone while openssl needs it, and never in the words of a program. PUBLIC_KEY is the file that the app was built with: a key that does not
-# belong to it signs nothing. Runs on Linux, on a Mac and in Git's bash on Windows, and needs openssl. To make a pair for a test:
+# belong to it signs nothing. INSTALLER must say of itself that it is PassTunnel's installer of VERSION, and be no larger than the app takes: a
+# file with the right name can still be another one. Runs on Linux, on a Mac and in Git's bash on Windows, and needs openssl and perl. To make a
+# pair for a test:
 #
 #   openssl ecparam -name prime256v1 -genkey -noout -out private.pem && openssl ec -in private.pem -pubout -out public.pem
 set -euo pipefail
@@ -29,6 +31,18 @@ grep -q "PRIVATE KEY" "$work/key" || fail "no private key on standard input"
 hash="$(openssl dgst -sha256 -r "$installer" | cut -d ' ' -f 1)"
 size="$(wc -c <"$installer" | tr -d '[:space:]')"
 [[ "$hash" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[1-9][0-9]*$ ]] || fail "the installer cannot be read"
+# UpdateStatement.MaxInstaller
+((size <= 512 * 1024 * 1024)) || fail "the installer has $size bytes, which no app takes"
+# What packaging/windows/PassTunnel.nsi writes into the file: each text of the version's resource has its name before it, in UTF-16.
+perl -e '
+    my ($path, @texts) = @ARGV;
+    open(my $file, "<:raw", $path) or exit 1;
+    my $content = do { local $/; <$file> };
+    exit 1 unless substr($content, 0, 2) eq "MZ";
+    while (my ($name, $value) = splice(@texts, 0, 2)) {
+        my ($first, $second) = map { join("", map { "$_\0" } split(//, $_)) } $name, $value;
+        exit 1 unless $content =~ /\Q$first\E(?:\0\0){1,3}\Q$second\E\0\0/;
+    }' "$installer" ProductName PassTunnel FileDescription "PassTunnel installer" ProductVersion "$version" || fail "$installer is not PassTunnel's installer of $version"
 printf 'PassTunnel update 1\nversion %s\nplatform windows-x64\nfile %s\nsize %s\nsha256 %s\n' "$version" "$name.exe" "$size" "$hash" >"$work/text"
 openssl dgst -sha256 -sign "$work/key" -out "$work/signature" "$work/text" 2>/dev/null || fail "openssl cannot sign with this key"
 rm -f "$work/key"

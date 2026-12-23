@@ -151,8 +151,9 @@ try {
         '-p:DisableTransitiveFrameworkReferenceDownloads=true',
         # News about a package must not stop a release. The other builds tell about it, as errors.
         '-p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904', "-p:RestorePackagesPath=$packages", '--artifacts-path', (Join-Path $build 'artifacts'), '--nologo')
-    if ($UpdateKey) { $settings += "-p:PassTunnelUpdateKey=$UpdateKey" }
-    if ($UpdateServer) { $settings += "-p:PassTunnelUpdateServer=$UpdateServer" }
+    # Always given, also the empty one: otherwise an environment variable with such a name would choose.
+    $updateKeyFile = if ($UpdateKey) { $UpdateKey } else { "$root/windows/Shared/update-key.pem" }
+    $settings += "-p:PassTunnelUpdateKey=$updateKeyFile", "-p:PassTunnelUpdateServer=$UpdateServer"
     $programs = 'PassTunnel.App', 'PassTunnel.Service', 'PassTunnel.Setup'
     foreach ($program in $programs) {
         $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
@@ -357,6 +358,19 @@ if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
     }
 }
 
+# Which updates the finished programs take, whatever the build was told: only those of this key, from GitHub.
+$latin = [Text.Encoding]::Latin1
+$expected = if (Test-Path -LiteralPath $updateKeyFile) { $latin.GetString([IO.File]::ReadAllBytes($updateKeyFile)).Trim() } else { '' }
+foreach ($name in 'PassTunnel.dll', 'PassTunnel.Setup.exe') {
+    Invoke-Part {
+        $content = $latin.GetString([IO.File]::ReadAllBytes((Join-Path $payload $name)))
+        $keys = @([regex]::Matches($content, '-----BEGIN PUBLIC KEY-----[A-Za-z0-9+/=\s]+-----END PUBLIC KEY-----') | ForEach-Object Value)
+        if (($keys -join '|') -cne $expected) { throw "$name has $($keys.Count) keys for updates, or another one than $updateKeyFile." }
+        # As the attribute has it: the length, the name, the length, the address.
+        $servers = @([regex]::Matches($content, "\x0CUpdateServer.(http[!-~]+)") | ForEach-Object { $_.Groups[1].Value })
+        if (($servers -join '|') -cne $(if ($name -eq 'PassTunnel.dll') { $UpdateServer } else { '' })) { throw "$name looks for updates at $($servers -join ', ')." }
+    }
+}
 Invoke-Part { & "$PSScriptRoot/assert-windows-x64.ps1" -Path $payload }
 Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payload 'PassTunnel.exe') }
 

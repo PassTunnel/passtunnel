@@ -24,16 +24,24 @@ expect_refused() {
     if compgen -G "*.update" >/dev/null; then fail "$what left a file"; rm -f ./*.update; fi
 }
 
+# installer FILE VERSION [DESCRIPTION]: what the script looks at in an installer, and nothing else of one.
+installer() {
+    {
+        printf 'MZ'
+        for text in ProductName PassTunnel FileDescription "${3:-PassTunnel installer}" ProductVersion "$2"; do printf '%s' "$text" | sed 's/./&@/g'; printf '@@'; done
+    } | tr '@' '\0' >"$1"
+}
+
 for version in 1.9.0 1.9.0-beta.2; do
     file="PassTunnel-$version-Windows-x64.exe"
-    printf 'an installer' >"$file"
+    installer "$file" "$version"
     "$SCRIPT" "$version" "$file" own.pub <own.pem >/dev/null || { fail "$version was not signed"; continue; }
     statement="PassTunnel-$version-Windows-x64.update"
     expected="PassTunnel update 1
 version $version
 platform windows-x64
 file $file
-size 12
+size $(wc -c <"$file" | tr -d '[:space:]')
 sha256 $(openssl dgst -sha256 -r "$file" | cut -d ' ' -f 1)"
     [[ "$(sed '$d' "$statement")" == "$expected" ]] || fail "$version: the text is $(cat "$statement")"
     sed '$d' "$statement" >text
@@ -46,8 +54,22 @@ expect_refused "with a key that is not the app's" other.pem 1.9.0 PassTunnel-1.9
 expect_refused "without a private key" own.pub 1.9.0 PassTunnel-1.9.0-Windows-x64.exe own.pub
 expect_refused "a file of another version" own.pem 1.9.1 PassTunnel-1.9.0-Windows-x64.exe own.pub
 expect_refused "a file that is not there" own.pem 1.9.1 PassTunnel-1.9.1-Windows-x64.exe own.pub
-printf 'an installer' >PassTunnel-1.9-Windows-x64.exe
+installer PassTunnel-1.9-Windows-x64.exe 1.9
 expect_refused "what is no version" own.pem 1.9 PassTunnel-1.9-Windows-x64.exe own.pub
+
+# The right name, and another file.
+file=PassTunnel-2.0.0-Windows-x64.exe
+printf 'an installer' >"$file"
+expect_refused "what is no program" own.pem 2.0.0 "$file" own.pub
+for version in 1.9.0 2.0.0-beta.1 2.0.01 12.0.0; do
+    installer "$file" "$version"
+    expect_refused "the installer of $version under the name of 2.0.0" own.pem 2.0.0 "$file" own.pub
+done
+installer "$file" 2.0.0 "PassTunnel"
+expect_refused "the app under the name of its installer" own.pem 2.0.0 "$file" own.pub
+installer "$file" 2.0.0
+dd if=/dev/zero of="$file" bs=1 count=1 seek=$((512 * 1024 * 1024)) conv=notrunc 2>/dev/null
+expect_refused "more than the app takes" own.pem 2.0.0 "$file" own.pub
 
 if [[ $FAILED -eq 0 ]]; then echo "all ok"; fi
 exit $FAILED
