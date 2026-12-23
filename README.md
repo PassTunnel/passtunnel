@@ -127,7 +127,7 @@ code layout is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Requires **macOS 13 Ventura or later** on a Mac with **Apple silicon**. Cisco AnyConnect and Palo Alto GlobalProtect profiles
 need **macOS 15.4 or later**; on an older macOS the rest of the app works as usual.
 
-**Windows:** not available yet. A Windows version is in development and coming soon.
+**Windows:** there is a beta for OpenVPN profiles, for Windows 11 and Windows 10 (version 1809 or later) on x64. [Download it and read what it needs](https://passtunnel.github.io/windows/). The rest of this section is about the Mac.
 
 ### Download
 
@@ -593,8 +593,9 @@ share the `.ovpn` itself.
 <details>
 <summary><b>Does PassTunnel work on Windows?</b></summary>
 
-Not yet. A Windows version is in development and coming soon. Today PassTunnel runs on macOS 13 or
-later on Apple silicon.
+Yes, as a [beta](https://passtunnel.github.io/windows/). It connects OpenVPN profiles, fills in the one-time code and
+can reconnect after a drop, on Windows 11 and Windows 10 (version 1809 or later) with an x64 processor. FortiGate, Cisco
+AnyConnect, Palo Alto GlobalProtect, several VPNs at once and the MCP server are only in the Mac app for now.
 </details>
 
 <details>

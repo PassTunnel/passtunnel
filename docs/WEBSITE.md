@@ -85,21 +85,30 @@ maintained. The code in `site/` is the source of truth for the exact look.
 
 Calm and mostly monochrome: lots of white (pure black in dark mode), generous whitespace, large
 and tight system-font headings (weight 500, negative tracking), black pill buttons (white in dark
-mode), soft rounded cards with 1 px borders instead of heavy shadows. The only color is a soft
-green–blue–indigo glow behind the hero and the final call to action, and the green/amber state
-colors (connected, waiting) that the app itself uses. Monospace only for code, commands and
+mode), soft rounded cards with 1 px borders instead of heavy shadows. The color comes from the app icon:
+its flat blue (`--brand`) behind the two windows below the hero and behind the final call to action, and its
+amber strip (`--code`) behind a one-time code, and only there. No gradients or glow. Besides these only the
+green/amber state colors (connected, waiting) that the app itself uses. Monospace only for code, commands and
 one-time codes.
+
+Mac and Windows stand side by side: every feature that only one of them has says so ("Mac only"), and nothing
+is promised for Windows that the beta does not do.
 
 ## Sections
 
 Header (sticky, translucent): app icon + name, section links, "Compare" (the [comparison page](#comparison-page)), "Guide" (the user guide), GitHub, theme button, Download.
 Every page with the header has the same links; the comparison page and the user guide mark their own
 with `aria-current="page"`.
-Every Download button (header, hero, Install, call to action) links straight to the latest disk
+The header's Download button leads to the Install section of the home page, where the visitor chooses Mac or
+Windows. "Download for Mac" (hero, Install, call to action) links straight to the latest disk
 image, <https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg> (every
 release also uploads its DMG under that name without the version, see
-[RELEASING.md](RELEASING.md)); release notes and the footer's Releases link go to
+[RELEASING.md](RELEASING.md)); "Download for Windows" leads to the [Windows page](#windows-page), which finds
+the newest beta. Release notes and the footer's Releases link go to
 <https://github.com/PassTunnel/passtunnel/releases/latest>.
+`theme.js` names the visitor's system in `data-os` (`mac` or `windows`, from the user agent, nothing is sent);
+`style.css` then leaves that system's download filled in the hero and outlines the other one. Without a
+known system or without scripts both are filled.
 Below 900 px the section links move into a menu button (disclosure pattern: `aria-expanded`,
 closes on Escape, on outside click and when a link is chosen). From 900 px up the links stay on one
 line: `style.css` tightens their spacing and hides the GitHub link below 1200 px, and tightens once more
@@ -109,29 +118,25 @@ Below 400 px the header keeps the page gutters but uses tighter spacing. Below 3
 gets smaller. Below 340 px the app icon stays visible and the name "PassTunnel" remains
 available only to screen readers.
 
-1. **Hero.** Eyebrow "For OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect on macOS", the tagline as `h1`, one
-   sentence of explanation, "Download for Mac" (the latest disk image) and the Homebrew one-liner
-   with a copy button (`brew trust passtunnel/tap && brew install --cask passtunnel/tap/passtunnel`).
-   The one-liner is focusable and scrolls sideways with a fade at the cut edge; below 640 px it is
-   replaced by an "Install with Homebrew" button that jumps to the Install section. Then
-   "macOS 13+ · Apple silicon · Free & open source (MIT)" (the Cisco AnyConnect and Palo Alto GlobalProtect requirement of macOS 15.4 is stated where the types are listed: the FAQ, Install and the call to action). Below that, on the glow: the live code
-   demo next to the main window screenshot (stacked on narrow screens, demo first).
+1. **Hero.** The tagline as `h1`, one sentence of explanation, "Download for Mac" and "Download for Windows", each
+   with what it needs below it (Windows: beta, OpenVPN only), "Free and open source" with a link to the other
+   ways to install. Next to it the live code demo. Below, on the blue panel: the main window on the Mac and on
+   Windows, overlapping from 980 px up, stacked below that.
 2. **One-time codes, handled.** Format picker (Append, Prepend, password:code, password,code,
-   Custom template, Sent separately) showing what the server receives; Custom template shows the
+   Custom template (Mac only), Sent separately) showing what the server receives; Custom template shows the
    `{password}` / `{otp}` placeholders; Sent separately shows the password and the code as two
    fields (OpenVPN static challenge, FortiGate OTP field, the second password field of Cisco AnyConnect and Palo Alto GlobalProtect). Next to it the profile editor
    screenshot (a saved profile with its code and what the server receives). Four cards: authenticator-style window (live codes, countdown ring,
-   click to copy, clipboard cleared after 1 minute, codes can be hidden), QR import (scan on screen, drop,
-   choose or paste), Touch ID per profile (secrets then encrypted with a Secure Enclave key), auto-type
-   shortcut ⌃⌥C.
-3. **VPN client.** OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect with signed `openvpn` / `openfortivpn` /
-   `openconnect` bundled.
-   Menu bar card: text next to the rendered menu bar panel (profiles with state, code and switch,
-   the copy items), light and dark.
-   Cards: stays connected (auto-reconnect with backoff, health check, reconnect after wake,
-   session limit reminder), several VPNs at once, shareable `.passtunnel` profiles (never contain
-   passwords, TOTP secrets or user names), English and Turkish. General settings screenshot.
-4. **CLI & MCP.** CLI card (same features, `--json`, stable exit codes, copyable example block:
+   click to copy, clipboard cleared after 1 minute), QR import (scan on screen, drop,
+   choose or paste), both for Mac and Windows; Touch ID per profile (secrets then encrypted with a Secure Enclave
+   key) and the auto-type shortcut ⌃⌥C, both Mac only.
+3. **VPN client.** The four types on the Mac, OpenVPN on Windows, with the VPN tools bundled on both.
+   Card with the menu bar panel (Mac) and the panel of the notification area (Windows). The Windows window
+   while it reconnects. Cards: stays connected (both; the health check only on the Mac), several VPNs at once
+   and shareable `.passtunnel` profiles that never contain passwords, TOTP secrets or user names (Mac only).
+   **Mac and Windows** (`#platforms`): a table of what each version does today. Update it, and the "Mac only"
+   notes, with every Windows release that adds one of these features.
+4. **CLI & MCP.** The lead says what the command does on Windows (`list`, `status`, `update`). CLI card (same features, `--json`, stable exit codes, copyable example block:
    `passtunnel connect work`, `passtunnel code work -c`, `passtunnel status --json`). MCP card:
    `passtunnel mcp` works with Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, VS Code and
    other MCP clients to check status, read logs and diagnose; read-only by default, connecting needs
@@ -139,30 +144,33 @@ available only to screen readers.
    secrets or codes; copyable `claude mcp add passtunnel -- passtunnel mcp`; the Claude Desktop
    `.mcpb` bundle from the latest release (double-click); the agent skill for Claude Code, Codex,
    Cursor and Gemini CLI (`skills/passtunnel/SKILL.md`), linked to the guide's Agent skill section.
-5. **Security model.** Diagram: PassTunnel.app (Developer ID, notarized, signature-checked
-   updates) → XPC → privileged helper (approved once in System Settings, accepts only the signed
-   app) → bundled `openvpn` / `openfortivpn` / `openconnect` (signed, sanitized OpenVPN configurations); a text
-   equivalent for screen readers. Two cards: login Keychain without iCloud sync; nothing sent
-   anywhere except your VPN server (no sudoers rule, no admin password at every connect).
+5. **Security model.** Two diagrams, each with a text equivalent for screen readers. Mac: PassTunnel.app
+   (Developer ID, notarized, signature-checked updates) → XPC → privileged helper (approved once in System
+   Settings, accepts only the signed app) → bundled `openvpn` / `openfortivpn` / `openconnect` (signed, sanitized
+   OpenVPN configurations). Windows: the app without administrator rights → named pipe → the service that comes
+   with the installer and accepts only users who were given access → the `openvpn.exe` installed with the app.
+   Two cards: where secrets are kept (login Keychain without iCloud sync; DPAPI for the Windows user), and that
+   they go only to the VPN server.
    First-run screenshot (Add your first VPN, with the Install the helper card). Link: "Read the full security model" → SECURITY.md.
    Touch ID/Secure Enclave is covered in section 2 and the FAQ, not repeated here.
 6. **Comparison** (`#compare`). Who PassTunnel is for and when to keep the vendor’s client, then a
    short version of the comparison page’s “At a glance” table: the same five clients, the same legend
    and marks, and six rows (fills in the one-time code, reconnects after a drop, free, single sign-on,
    host checks, client certificates), so it shows PassTunnel’s limits as well as its strengths. Below it
-   the documentation reading date, what “Not documented” means and a link to the
+   the note that the PassTunnel column is the Mac app, the documentation reading date, what “Not documented” means and a link to the
    [comparison page](#comparison-page), whose rules apply here too.
-7. **Install.** ("macOS 13 or later on Apple silicon (Cisco AnyConnect and Palo Alto GlobalProtect need macOS 15.4)".) Download ("Download the disk image, open it and drag PassTunnel to
-   Applications", a "Release notes" link to the latest release, "Download for Mac"), Homebrew (the
-   two commands, copyable), build from source (README). The lead points to the user guide.
+7. **Install.** Two cards. Mac: what it needs, "Download for Mac", drag to Applications, release notes, Homebrew (the
+   two commands, copyable). Windows: what it needs, "Download for Windows" (the Windows page), the warning about
+   the installer, the administrator's approval, updates from the app. Below them build from source (README). The
+   lead points to the user guide.
 8. **FAQ** (`<details>`), questions phrased the way people ask them and answers that each read
    correctly when quoted alone. First, open by default, "What is PassTunnel?": the definition (free,
-   open-source VPN client for macOS, the four types, TOTP secret in the Keychain, code sent with the
-   password on Connect, Apple silicon and macOS 13, CLI and MCP server). Then: free and open source
+   open-source VPN client for Mac and Windows, the types on each, TOTP secret encrypted on the computer, code sent
+   with the password on Connect, what each needs, CLI and MCP server). Then: free and open source
    (MIT, GitHub, no accounts or tracking, link to the privacy policy), which Macs and macOS versions
    (13 on Apple silicon, 15.4 for Cisco AnyConnect and Palo Alto GlobalProtect, 14 for scanning a QR
-   code on screen), "Does PassTunnel work on Windows?" ("Not yet. A Windows version is in development
-   and coming soon. Today PassTunnel runs on macOS 13 or later on Apple silicon."),
+   code on screen), "Does PassTunnel work on Windows?" (yes, as a beta: what it does,
+   what it needs, what only the Mac app has, link to the Windows page),
    which VPN types, when PassTunnel can replace another client (link to `/compare/`),
    how the one-time code is sent (the formats, waiting for a fresh
    code, never twice), does it work without TOTP ("None" or "Ask each time"), where passwords and TOTP
@@ -175,7 +183,7 @@ available only to screen readers.
    the host information report is never sent so access may be limited; macOS 15.4).
    The FAQ covers file-based client certificates and the limits described below.
    The FAQ is mirrored word for word in the page's `FAQPage` structured data (see below).
-9. **Call to action**, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
+9. **Call to action** on the blue panel, with both downloads, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
    (the Turkish page, `hreflang="tr"`), and
    "PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco, Palo Alto Networks or the Tunnelblick project. OpenVPN, FortiGate,
    FortiClient, Cisco AnyConnect, Cisco Secure Client, Palo Alto GlobalProtect and Tunnelblick
@@ -249,7 +257,6 @@ Every statement must match the notes in `scripts/windows-beta.sh` and `docs/WIND
 - **Policy.** Only this page has `connect-src https://api.github.com` in its Content Security Policy;
   `check-site.sh` refuses it on any other page.
 - **No Download button in the header**, because that is the disk image for the Mac.
-- No other page links to it yet. The first beta should change "not available yet" in `README.md`,
   `llms.txt`, the FAQ of both home pages, the guide and the comparison, together with a link to this page.
 
 ## Comparison page
@@ -437,7 +444,8 @@ All screenshots are produced by the app's offscreen renderer with sample profile
 Keychain service, never from a real Mac's data:
 
 ```sh
-scripts/site-assets.sh          # builds the app, renders, converts to WebP, writes site/assets/img/
+scripts/site-assets.sh             # builds the app, renders, converts to WebP, writes site/assets/img/
+scripts/site-assets.sh --windows   # only the screenshots of the Windows app and the social image
 ```
 
 The script runs `PASSTUNNEL_RENDER=<tmp> .build/…/PassTunnel`, picks the screens the site uses
@@ -446,8 +454,9 @@ menu bar panel `menubar-panel`, General settings without its version line, the `
 writes the screenshots as 1x, 1.5x and 2x near-lossless WebP and the icons as 1x and 2x lossless WebP,
 the 2x screenshots the README shows as PNG in `docs/images/`,
 the favicon and Apple touch icon from `Resources/AppIcon.icns`, and the 1200×630 social image from
-`scripts/site/og.html` (headless Chrome). It needs `cwebp` (`brew install webp`) and
-Google Chrome. Rerun it after UI changes that show up in these screens.
+`scripts/site/og.html` (headless Chrome). The screenshots of the Windows app (`win-main`, `win-reconnect`,
+`win-tray`) come from `Tests/windows/app-pictures`, which draws its real views on a Mac too. It needs the .NET SDK,
+`cwebp` (`brew install webp`) and Google Chrome. Rerun it after UI changes that show up in these screens.
 
 ## Checks
 
