@@ -218,16 +218,17 @@ internal static class WholeWay
         That(work.Reconnect is { Try: 1 }, $"it does not count from the start: {work.LongStatus}");
         app.Until(() => work.IsUp || work.HasFailure, "the connection on the other network", 60);
         That(work.IsUp, $"it stopped: {work.Failure?.Message}");
-        Uses();
+        // Not by a name: with this gateway, which is none, Windows is slow to find names or does not.
+        Uses(isByName: false);
         app.Disconnect(work);
         return "after two tries without an answer the count began again, and the first try connected";
     }
 
     /// The network behind the server, by a name that only its DNS server knows. Several tries: the server's own link comes and goes
     /// (wsl-server.sh). That the first packet arrives is shown elsewhere.
-    private static void Uses()
+    private static void Uses(bool isByName = true)
     {
-        var name = $"n{RandomNumberGenerator.GetInt32(1_000_000, 10_000_000)}.corp.example";
+        var name = !isByName ? "10.99.0.1" : $"n{RandomNumberGenerator.GetInt32(1_000_000, 10_000_000)}.corp.example";
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(4) };
         for (var end = DateTime.UtcNow.AddSeconds(30); ;)
         {
