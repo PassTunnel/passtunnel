@@ -23,6 +23,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
 
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
+    public static string InstalledSetup => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe");
     private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
     private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", _ => "" });
@@ -49,7 +50,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             if (key == null) return new();
             return new()
             {
-                Version = VersionText.Parse(key.GetValue("Version") as string ?? ""),
+                Version = ReleaseVersion.Parse(key.GetValue("Version") as string ?? ""),
                 IsUnfinished = key.GetValue("Unfinished") is not null and not 0,
                 Adapter = Guid.TryParse(key.GetValue("Adapter") as string, out var adapter) ? adapter : null,
                 Drivers = ReadDrivers("Drivers"),
@@ -121,7 +122,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     }
 
     /// A virus scanner can have a file open that was just written or run.
-    private static void Patiently(Action action)
+    public static void Patiently(Action action)
     {
         for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
         {
@@ -229,6 +230,16 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 process.Kill();
                 if (!process.WaitForExit(TimeSpan.FromSeconds(15))) throw new TimeoutException("the app does not end");
             }
+        }
+    }
+
+    /// Where this runs, not in the session of somebody else.
+    public static bool IsAppRunning
+    {
+        get
+        {
+            using var self = Process.GetCurrentProcess();
+            return ProcessesOf(App).Any(process => process.SessionId == self.SessionId);
         }
     }
 
@@ -443,12 +454,14 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
+    public void DeleteUpdate() => Update.Delete();
+
     public bool HasDesktop => Person.HasDesktop;
 
     public void DeleteProfiles()
     {
         // Not the program that runs now: only administrators can read that one.
-        var code = Person.Run(Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe"), "forget-mine");
+        var code = Person.Run(InstalledSetup, "forget-mine");
         if (code != 0) throw new InvalidOperationException($"exit code {code}");
     }
 

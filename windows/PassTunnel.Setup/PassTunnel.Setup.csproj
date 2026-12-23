@@ -10,6 +10,7 @@
     <!-- Only the installer's build names a runtime. The others need no native compiler. -->
     <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ChecksUpdates>true</ChecksUpdates>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/AdapterDevice.cs" Link="AdapterDevice.cs" />

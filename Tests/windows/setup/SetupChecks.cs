@@ -1,8 +1,10 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup.Checks;
 
 internal static class SetupChecks
 {
-    private static readonly Version V1 = new(1, 8, 0), V2 = new(1, 9, 0);
+    private static readonly ReleaseVersion V1 = new(1, 8, 0), V2 = new(1, 9, 0);
     private static readonly User Alice = new(@"PC\alice", "S-1-5-21-1-2-3-1001"), Bob = new(@"PC\bob", "S-1-5-21-1-2-3-1002");
 
     public static IReadOnlyList<(string, Action)> All { get; } =
@@ -59,13 +61,13 @@ internal static class SetupChecks
         return ExitCode.Ok;
     }
 
-    private static FakeMachine Unpacked(FakeMachine machine, Version version)
+    private static FakeMachine Unpacked(FakeMachine machine, ReleaseVersion version)
     {
         machine.Folders[Place.New] = new(version, IsProtected: false);
         return machine;
     }
 
-    private static ExitCode Install(FakeMachine machine, Version version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
+    private static ExitCode Install(FakeMachine machine, ReleaseVersion version, User? user = null, bool isNamed = false, bool isConfirmed = false) =>
         new Setup(Unpacked(machine, version)).Install(version, user ?? Alice, isNamed, isConfirmed);
 
     /// With an older version that is in use.
@@ -528,7 +530,7 @@ internal static class SetupChecks
     {
         var before = new FakeMachine().All;
         var machine = Installed();
-        machine.HasNameRule = true;
+        machine.HasNameRule = machine.HasUpdateFolder = true;
         new Setup(machine).Uninstall(forgets: false);
         Same(before, machine.All, "computer");
     }

@@ -11,7 +11,7 @@ internal static class FileChecks
         ("a driver file is recognized by its hardware", DriverFiles),
         ("a device is only an adapter's if Windows says so", Devices),
         ("the list of files finds what is missing, different or too many", Lists),
-        ("a version has three numbers and nothing else", Versions),
+        ("a version has three numbers, or is a beta of one, and nothing else", Versions),
         ("a user's name with quotes, line ends or what is not seen is refused", UserNames),
         ("a line of the log stays one line", OneLine)
     ];
@@ -120,8 +120,8 @@ internal static class FileChecks
 
     private static void Versions()
     {
-        foreach (var text in new[] { "1.8.11", "0.0.1", "10.20.30" }) Same(text, VersionText.Parse(text)?.ToString(), "version");
+        foreach (var text in new[] { "1.8.11", "0.0.1", "10.20.30" }) Same(text, ReleaseVersion.Parse(text)?.ToString(), "version");
         foreach (var text in new[] { "", "1", "1.2", "1.2.3.4", "v1.2.3", "1.2.3\n", " 1.2.3", "01.2.3", "1.2.-3", "1.2.3-beta", "123456.0.0", "١.٢.٣" })
-            Same(null, VersionText.Parse(text), $"\"{text}\"");
+            Same(null, ReleaseVersion.Parse(text), $"\"{text}\"");
     }
 }

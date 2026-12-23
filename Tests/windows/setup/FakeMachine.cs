@@ -1,10 +1,12 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup.Checks;
 
 /// The power went off, or somebody ended the installer: nothing works any more.
 internal sealed class PowerCut : Exception;
 
 /// A folder below Program Files.
-internal sealed record Files(Version Version, bool HasState = false, bool IsProtected = true);
+internal sealed record Files(ReleaseVersion Version, bool HasState = false, bool IsProtected = true);
 
 /// A computer in memory, as strict as Windows where it matters: a folder in use cannot be moved, and nothing starts that is not complete.
 internal sealed class FakeMachine : IMachine
@@ -35,7 +37,7 @@ internal sealed class FakeMachine : IMachine
     public List<string> Said { get; } = [];
 
     /// A version whose service does not start.
-    public Version? Broken { get; set; }
+    public ReleaseVersion? Broken { get; set; }
     public string? DamageOfNew { get; set; }
 
     /// The change with this number fails, the first being 1.
@@ -65,7 +67,7 @@ internal sealed class FakeMachine : IMachine
         Folders.OrderBy(folder => folder.Key).Select(folder => $"{folder.Key}: {folder.Value}")
             .Concat(DriverList.Select(driver => driver.ToString()).Order())
             .Concat(AdapterList.Select(adapter => adapter.ToString()).Order())
-            .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}")
+            .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}, update {HasUpdateFolder}")
             .Append($"path {path} {Kept.AddedPath} {Kept.PathWasMissing}")
             .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
 
@@ -125,6 +127,10 @@ internal sealed class FakeMachine : IMachine
             (Folders[from], Folders[to]) = (source with { HasState = false }, target with { HasState = true });
         });
     }
+
+    /// Left by one that was ended in the middle.
+    public bool HasUpdateFolder { get; set; }
+    public void DeleteUpdate() => Do(() => HasUpdateFolder = false);
 
     public string? Damage(Place place) => DamageOfNew;
     public void Protect(Place place) => Do(() => Folders[place] = Folders[place] with { IsProtected = true });

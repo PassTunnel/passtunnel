@@ -1,3 +1,5 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup;
 
 internal enum ExitCode
@@ -37,7 +39,7 @@ internal sealed class Setup(IMachine machine)
     /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
     /// <returns>`Ok` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
-    public ExitCode Install(Version version, User? user, bool isNamed = false, bool isConfirmed = false)
+    public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false)
     {
         if (machine.Unsupported is { } reason) throw new SetupFailed(ExitCode.Unsupported, reason);
         NeedFree();
@@ -66,7 +68,7 @@ internal sealed class Setup(IMachine machine)
     }
 
     /// Each undoing is noted before its change, because a change that fails can have happened in part.
-    private ExitCode Change(Version version, User? user, bool isNamed, bool isConfirmed, Record before, DriverPlan driver)
+    private ExitCode Change(ReleaseVersion version, User? user, bool isNamed, bool isConfirmed, Record before, DriverPlan driver)
     {
         machine.Protect(Place.New);
         machine.Say("Closing PassTunnel");
@@ -247,6 +249,7 @@ internal sealed class Setup(IMachine machine)
         // An app that runs would write them again.
         var isClean = Try("close PassTunnel", machine.CloseApp);
         if (forgets) isClean &= Try("delete the profiles", machine.DeleteProfiles);
+        isClean &= Try("delete the files of an update", machine.DeleteUpdate);
         isClean &= RemoveAll(Complete(machine.Record), keepsFiles: !isClean);
         if (!isClean) throw new SetupFailed(ExitCode.Failed, "Something could not be removed. Restart the computer and uninstall PassTunnel again.");
         // Of an installer that was ended while it unpacked.

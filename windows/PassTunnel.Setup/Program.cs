@@ -1,13 +1,17 @@
 using System.Security.AccessControl;
 using System.Text;
-using System.Text.RegularExpressions;
 using PassTunnel.Setup;
+using PassTunnel.Shared;
 
 // Called by the installer and the uninstaller (packaging/windows/PassTunnel.nsi), as administrator:
 //   install VERSION [--user NAME [--confirmed]]     the files are in %ProgramFiles%\PassTunnel.new. Confirmed: the installer's window has shown the name
 //   uninstall [--forget]                            with --forget also the profiles of the person who is signed in
 //   start                                           the app, as the person who is signed in
 //   name NAME                                       the user with this name, as Windows writes it
+// by the app and `passtunnel update`, for which Windows asks for an administrator, and then by itself (Update.cs):
+//   update                                          the files are where the app has put them for the person who is signed in
+//   finish-update VERSION
+//   tidy
 // and by itself, as that person:
 //   forget-mine
 // The one line that the installer's window shows goes to `WindowsMachine.Result`, and what happened to `Output.Log`. No path comes from outside:
@@ -16,6 +20,7 @@ var words = args.ToList();
 var user = Take("--user");
 var (forgets, isConfirmed) = (words.Remove("--forget"), words.Remove("--confirmed"));
 var isAdministrator = words is not ["forget-mine"];
+var isForInstaller = words is ["install" or "uninstall" or "start" or "name", ..];
 using var output = new Output(isAdministrator);
 var code = Run();
 return (int)code;
@@ -26,7 +31,7 @@ ExitCode Run()
     {
         switch (words)
         {
-            case ["install", var text] when VersionText.Parse(text) is { } version:
+            case ["install", var text] when ReleaseVersion.Parse(text) is { } version:
                 output.Say($"Installing PassTunnel {version}");
                 var machine = new WindowsMachine(output.Say);
                 var person = user == null ? Person.SignedIn() : Person.Find(user);
@@ -44,6 +49,15 @@ ExitCode Run()
             case ["name", var name]:
                 Show(Person.Find(name).Name);
                 return ExitCode.Ok;
+            case ["update"]:
+                Update.Start(output.Say);
+                return ExitCode.Ok;
+            case ["finish-update", var text] when ReleaseVersion.Parse(text) is { } version:
+                Update.Finish(version, output.Say);
+                return ExitCode.Ok;
+            case ["tidy"]:
+                Update.Tidy();
+                return ExitCode.Ok;
             case ["forget-mine"]:
                 WindowsMachine.DeleteMyProfiles();
                 return ExitCode.Ok;
@@ -60,7 +74,7 @@ ExitCode Run()
 ExitCode Tell(string message, ExitCode code)
 {
     output.Say(message);
-    if (isAdministrator) Show(message);
+    if (isForInstaller) Show(message);
     return code;
 }
 
@@ -83,15 +97,6 @@ string? Take(string option)
 
 namespace PassTunnel.Setup
 {
-    /// The three numbers of a release. No others exist.
-    internal static partial class VersionText
-    {
-        public static Version? Parse(string text) => Numbers().IsMatch(text) ? new Version(text) : null;
-
-        [GeneratedRegex(@"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z")]
-        private static partial Regex Numbers();
-    }
-
     /// The installer's window shows it as details.
     internal sealed class Output(bool isAdministrator) : IDisposable
     {
@@ -100,7 +105,8 @@ namespace PassTunnel.Setup
         /// Always this one. Windows' own setups write there, and administrators alone can change or read ours.
         public static readonly string Log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Logs", "PassTunnel", "setup.log");
 
-        private readonly StreamWriter? file = isAdministrator ? Open() : null;
+        // Not before there is something to write: `finish-update` waits for an installer that writes there too.
+        private readonly Lazy<StreamWriter?> file = new(() => isAdministrator ? Open() : null);
 
         /// Null: a log that cannot be written stops no installation.
         private static StreamWriter? Open()
@@ -128,9 +134,12 @@ namespace PassTunnel.Setup
         public void Say(string text)
         {
             Console.WriteLine(Line(text));
-            file?.WriteLine($"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {Line(text)}");
+            file.Value?.WriteLine($"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {Line(text)}");
         }
 
-        public void Dispose() => file?.Dispose();
+        public void Dispose()
+        {
+            if (file.IsValueCreated) file.Value?.Dispose();
+        }
     }
 }
