@@ -74,9 +74,10 @@ connected. It also shows how long connecting took and, when nothing is connected
 `passtunnel update` does what the button "Update" in the settings does, with the same checks ([Updates](WINDOWS_INSTALLER.md#updates)). Its JSON, errors and exit codes are the Mac's
 ([UpdateReport](CLI-JSON.md#updatereport)). What is different here:
 
-- **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`.
+- **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`,
+  also beside `error` when GitHub does not answer.
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
-- **It ends a connection**, so it asks first. `--yes` answers that question and no other. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
+- **It ends a connection**, also one of another user of the PC, so it asks first. `--yes` answers that question and no other. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
 - Betas are included if the settings of the app say so.
 

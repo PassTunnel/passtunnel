@@ -642,7 +642,7 @@ scripts/sign-windows-update.sh X.Y.Z PassTunnel-X.Y.Z-Windows-x64.exe windows/Sh
 ```
 
 writes the `.update` file beside the installer. It needs only bash and openssl, so it can run on the Mac in **Build and publish**, after the hashes were checked. The key comes from standard input. It fails if the key
-does not belong to the public one in the app. `scripts/test-sign-windows-update.sh` tries it with keys of its own. If the installer gets an Authenticode signature one day, that comes first, because it changes the file.
+does not belong to the public one in the app, if the file does not say of itself that it is the installer of X.Y.Z, and if it is larger than the 512 MiB that the app takes. `scripts/test-sign-windows-update.sh` tries it with keys of its own. If the installer gets an Authenticode signature one day, that comes first, because it changes the file.
 
 **Once, by the owner**, before the first installer that is given to anybody. An installed version without the public key has to be updated by hand:
 
@@ -650,15 +650,25 @@ does not belong to the public one in the app. `scripts/test-sign-windows-update.
 
    ```sh
    umask 077
-   openssl ecparam -name prime256v1 -genkey -noout -out ~/Desktop/passtunnel-windows-update.pem
-   openssl ec -in ~/Desktop/passtunnel-windows-update.pem -pubout -out windows/Shared/update-key.pem
+   mkdir ~/.passtunnel-update-key && tmutil addexclusion ~/.passtunnel-update-key
+   openssl ecparam -name prime256v1 -genkey -noout -out ~/.passtunnel-update-key/private.pem
+   openssl ec -in ~/.passtunnel-update-key/private.pem -pubout -out windows/Shared/update-key.pem
    ```
 
-2. Keep the private file offline, beside Sparkle's. **Without it, installed copies cannot update themselves any more**, and need one update by hand.
-3. Put it into the environment `release` as the secret `WINDOWS_UPDATE_KEY`: `gh secret set WINDOWS_UPDATE_KEY --env release --repo PassTunnel/passtunnel < ~/Desktop/passtunnel-windows-update.pem`.
-4. Delete it from the Mac (`rm -P`), and merge `windows/Shared/update-key.pem`, the public half, through a pull request.
+   Not on the Desktop or in Documents: iCloud may copy these folders. The second command keeps it out of Time Machine.
+2. Keep a copy of the private file offline, beside Sparkle's. **Without it, installed copies cannot update themselves any more**, and need one update by hand.
+3. Put it into the environment `release` as the secret `WINDOWS_UPDATE_KEY`: `gh secret set WINDOWS_UPDATE_KEY --env release --repo PassTunnel/passtunnel < ~/.passtunnel-update-key/private.pem`.
+4. Delete the folder from the Mac (`rm -rf ~/.passtunnel-update-key`), and merge `windows/Shared/update-key.pem`, the public half, through a pull request.
 
-If the key leaks: make a new pair, release a version with the new public key that is still signed with the old private one, and say in the notes that whoever does not have it yet should download it by hand.
+**If the key has to change**, the installed copies still know only the old one. So exactly one version carries the new public key and is signed with the old private one:
+
+1. Keep the old public key: `git show origin/main:windows/Shared/update-key.pem > old-update-key.pem`. Make the new pair as above, and merge the new public key.
+2. Sign that one version with `scripts/sign-windows-update.sh X.Y.Z INSTALLER old-update-key.pem < OLD_PRIVATE_KEY`. With the new public key as the third word the script refuses, and rightly: no installed copy would take it.
+3. Then put the new private key into the environment. All later versions are signed with it. Whoever skipped that one version has to download by hand, which its notes and those of the next ones should say.
+
+If the old key has leaked, do this at once: until a copy has the new key, whoever has the old one can sign for it.
+
+**A release that must not be installed any more** needs a higher version. Taking it back does not end offers by an old answer ([Finding one](WINDOWS_INSTALLER.md#finding-one)).
 
 ### Betas for Windows
 

@@ -91,8 +91,9 @@ An administrator who allows the installer to start sees PassTunnel's name, but n
   What was typed is never shown or written down: the first page shows the user as Windows writes it, and says that it came from the command.
 - **Helper**: `PassTunnel.Setup.exe` runs from `%ProgramFiles%\PassTunnel.setup`, which only administrators can even read. A file in it, open for the installer
   alone, makes sure that only one runs at a time. A standard user can neither change the program nor pretend that an installer is running.
-- **`/UPDATE`** leaves out the first and the last page. Any program can start the installer with it, and the question of Windows is still there. It chooses nothing else.
-- **`PassTunnel.Setup.exe update`** takes no path and no version. It looks for the two files itself ([One click](#one-click)).
+- **`/UPDATE`** leaves out the first and the last page. Any program can start the installer with it, and the question of Windows is still there. `/ENDS` beside it says that a connection may end. It chooses nothing else,
+  and does not go with `/USER=`, because no page would show the name.
+- **`PassTunnel.Setup.exe update VERSION SHA256`** takes no path. It looks for the two files itself, and they must be that version with that hash ([One click](#one-click)).
 - **What is left:** NSIS unpacks its own plug-ins and pictures below `%TEMP%` and copies the uninstaller there before it runs. Those folders are writable for administrators
   alone, but `%TEMP%` itself belongs to the account that elevates. If that is the person's own account, a program that already runs as this person could try to exchange such a
   folder in the moment before it is used. With another administrator's account it cannot. NSIS has no other place for them.
@@ -248,6 +249,7 @@ the PATH of the computer, where other programs look for commands and DLLs. It is
 | 24 | this Windows is too old or not x64 |
 | 25 | another program has files of PassTunnel open. The log names it |
 | 26 | a service with the name `PassTunnel` that is not ours |
+| 27 | an update by the app would end a connection, and nobody has agreed to that ([One click](#one-click)) |
 | 30 | it failed, and everything is as it was |
 | 31 | it failed, and something could not be undone. The log says what |
 
@@ -291,15 +293,18 @@ It never starts by itself.
 
 ### Finding one
 
-The app asks GitHub at most once a day. "Check for updates automatically" turns that off, and "Check now" asks at once.
+The app asks GitHub once a day, and once more when betas were turned on or off. "Check for updates automatically" turns that off, and "Check now" asks at once.
 
-- **What is asked.** One `GET https://api.github.com/repos/PassTunnel/passtunnel/releases?per_page=100`, with the name `PassTunnel` as the user agent, which GitHub asks for
+- **What is asked.** One `GET https://api.github.com/repos/PassTunnel/passtunnel/releases?per_page=100&page=1`, with the name `PassTunnel` as the user agent, which GitHub asks for
   (<https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api>). Not `releases/latest`: that leaves out betas, and a release for the Mac alone would hide the installer in the one before.
+  Only if all 100 releases of a page are for others does it ask for the next one, up to the fifth.
 - **What counts.** The highest version among the releases that have the installer for Windows. A release without one is passed over.
-- **Betas.** `vX.Y.Z-beta.N` is one, and is older than `vX.Y.Z`. "Get beta versions" in the settings is off for whoever has a stable version. Whoever has a beta gets the next one without a choice, because
-  nothing else would tell about it, and the stable version when it is there. A pre-release on GitHub without `-beta.N` in its tag is not shown to anybody.
-- **What a hostile answer could do.** From the answer the app takes version numbers and GitHub's numbers for two files, no address and no text, and at most 4 MiB. It follows no redirect. So the worst is a wrong
-  "Version X.Y.Z is available", for which there is then no signature. Or it keeps quiet about a new version, which nobody notices.
+- **Betas.** `vX.Y.Z-beta.N` is one, and is older than `vX.Y.Z`. "Get beta versions" in the settings is off for whoever has a stable version. Whoever has a beta gets the next one unless that was turned off, because
+  nothing else would tell about it, and the stable version when it is there. Turning it off also ends the download of a beta, and an answer that was on its way is not used. A pre-release on GitHub without `-beta.N` in its tag is not shown to anybody.
+- **What a hostile answer could do.** From the answer the app takes version numbers and GitHub's numbers for two files, no address and no text, and at most 4 MiB. It follows no redirect. It can say
+  "Version X.Y.Z is available", for which there is then no signature. It can keep quiet about a new version, which nobody notices. And it can **offer an older true version as the newest**, if that is still newer than the installed one,
+  also one that was taken back: the signature says that a version is ours, not that it is the last. Remembering the highest version once seen would not help an app that has not seen it, and would keep everybody from the version before a
+  release that was taken back. So a release with a fault needs a higher version, not only to be deleted. An answer has 30 seconds, however steadily it comes.
 
 ### The proof of a download
 
@@ -316,7 +321,7 @@ signature …
 ```
 
 The signature is ECDSA with P-256 and SHA-256 over the six lines before it. The public key is `windows/Shared/update-key.pem`, built into the app and into `PassTunnel.Setup`. Version, platform, name, size and hash are all
-signed, so neither an old installer nor any other true file of ours can be passed off as this update. **Without that file a build has no key and installs nothing**: the button opens the page, as before.
+signed, so no other true file of ours can be passed off as this version, and nothing that is not newer than the installed one is taken. **Without that file a build has no key and installs nothing**: the button opens the page, as before.
 
 **Why not Sparkle's key**, which signs the Mac's updates:
 
@@ -329,16 +334,20 @@ signed, so neither an old installer nor any other true file of ours can be passe
 
 ### One click
 
-1. **Question.** If the user is connected, the app says that the connection ends. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
+1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, it says that too, and not who or with what: the service keeps that to itself, but Windows tells everybody which programs
+   run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
-   compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it.
-3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder.
-4. **Checked again, as administrator.** Setup copies both files to `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and compares the signature, the hash and the version of the copy: only
-   one that is newer than the installed version goes on. It reads the download with the rights of the person at the desktop, so that a link there leads to nothing that person cannot read.
+   compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
+3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
+4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads the download with the
+   rights of the person at the desktop, so that a link there leads to nothing that person cannot read. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
+   compared before a byte of it is written, copied, and the copy compared again. It is then started without closing the file in between, so nobody can change it. Whatever was in the folder before is deleted, never started.
 5. **The installer runs** from there with `/UPDATE`: a window with the progress and nothing to click, and the rules under [Installing](#installing), so that a failure brings the old version back. If it fails, it says why.
-6. **Afterwards** the app opens again if it was open, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
+   If there is a connection of anybody now and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
+6. **Afterwards** the app opens again if the installer has closed it, not if the user had, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
 
-Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download and still offers the page.
+Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can and still offers the page. No step waits for ever: 4 minutes until the installer runs, and 30 until it is done.
+"Cancel" and Ctrl+C work until Windows asks.
 
 ### Who could exchange the file
 
@@ -346,8 +355,8 @@ Whatever goes wrong before step 5 changes nothing: the app says it in a sentence
 |---|---|
 | GitHub, a proxy, somebody in between | cannot: the signature is not theirs. They can keep a new version from being seen |
 | another user of the PC | cannot: neither folder is open to that user |
-| another program of the same user | can change the download, which step 4 then refuses. It cannot change the copy, and nothing is started from the download |
-| the same, against the question of Windows | can ask for administrator rights itself, at a moment when the user expects it. That is so without PassTunnel too. It can also change the running app, whose words then mean nothing, but not step 4 |
+| another program of the same user | can change the download, which step 4 then refuses, also if it is another true version. It cannot change the copy, and nothing is started from the download |
+| the same, against the question of Windows | can ask for administrator rights itself, at a moment when the user expects it, also for our Setup with a true newer version that the user has not seen. That is so without PassTunnel too. It can also change the running app, whose words then mean nothing, but not step 4 |
 | a program that already runs as administrator | everything. On an account with administrator rights, Windows itself does not call its question a boundary (<https://www.microsoft.com/en-us/msrc/windows-security-servicing-criteria>) |
 
 The question of Windows shows "Unknown publisher" until our programs are signed.
@@ -423,14 +432,16 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
 On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
-thrown away. The script refuses both options for a build with its source, which is what others get.
+thrown away. The script refuses both options for a build with its source, which is what others get. It also looks into the finished programs for keys and servers, and the workflow builds the version for others while the environment
+names other ones.
 
 1. a beta is not offered to a stable version, nor a newer release for the Mac alone
-2. `PassTunnel.Setup.exe update`, as administrator, refuses one changed bit, another key, another true installer, the installed version and a missing signature. Nothing is stopped or left
+2. `PassTunnel.Setup.exe update`, as administrator, refuses one changed bit, another key, another true installer with and without its own signature, the installed version and a missing signature. Nothing is stopped or left.
+   It does not start a true installer that lies in the protected folder. `/UPDATE` with `/USER=` is refused, and that user is not in the group
 3. the app says that a changed download is not the update, and still offers the page. The command refuses it, one with another key, and a true older one under a new number
 4. betas are turned on in the app's window and "Update" is clicked: the beta is installed and the app is open again, with the same profiles and settings
 5. `passtunnel update` with the one that fails: its message, the beta still works, and `update --check` tells it
-6. while connected, the command wants an answer and changes nothing without one. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
+6. while connected, the command wants an answer and changes nothing without one. Setup without the word that a connection may end stops with 27, and the connection stays. When another user is connected, the command says so without a name. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
 7. the version that others get refuses what the test builds take
 8. every request had only the address, the host and the name `PassTunnel`; after uninstalling, the computer is as before
 
@@ -453,8 +464,10 @@ If the job ends with "The hosted runner lost communication with the server", see
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
 - **Updates were only tried against a server on the same computer**, not with a real release, and never with the real question of Windows: on the runner it is off, so the rights are there without it. So nobody has seen
   what happens when it is refused, or when the name of another administrator is typed.
-- If GitHub answers with an old list, or not at all, the app cannot know that there is something newer. It says when it last asked.
-- A connection of another user of the PC ends with an update too. The service tells nobody about it, so there is no question for it, as with the installer.
+- If GitHub answers with an old list, or not at all, the app cannot know that there is something newer, and may offer an older true version that is newer than the installed one ([Finding one](#finding-one)). It says when it last asked.
+- Another user whose connection an update ends is only told by the message that the app closes, so not if the app does not run there. Somebody who connects in the last moment, after the installer has looked, is not asked either.
+- A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
+- The first installer by hand warns about a connection on its first page, whether there is one or not.
 - If the update's installer is ended by force, `%ProgramFiles%\PassTunnel.update` stays until the next update or the uninstaller.
 - How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen
   with another one Windows enlarges the window and it is less sharp.
