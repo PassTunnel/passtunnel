@@ -35,6 +35,7 @@ internal sealed class FakeMachine : IMachine
     public SearchPath MachinePath { get => path; set => Do(() => path = value); }
     public Record Kept { get; set; } = new();
     public List<string> Said { get; } = [];
+    public Action<string>? Writes { get; set; }
 
     /// A version whose service does not start.
     public ReleaseVersion? Broken { get; set; }
@@ -96,7 +97,9 @@ internal sealed class FakeMachine : IMachine
 
     public void Say(string text)
     {
-        if (!isOff) Said.Add(text);
+        if (isOff) return;
+        Said.Add(text);
+        Writes?.Invoke(text);
     }
 
     public Record Record { get => Kept; set => Do(() => Kept = value); }
@@ -140,7 +143,13 @@ internal sealed class FakeMachine : IMachine
     public void CloseApp()
     {
         if (AppRuns) Do(() => AppRuns = false);
+        HasConnection |= ConnectsMeanwhile;
     }
+
+    public bool HasConnection { get; set; }
+
+    /// Somebody connects while the app is closed.
+    public bool ConnectsMeanwhile { get; set; }
 
     public ServiceState Service => State;
 

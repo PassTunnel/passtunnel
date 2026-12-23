@@ -28,7 +28,7 @@ public sealed record UpdateStatement(ReleaseVersion Version, string File, long S
         if (Value(signature, "signature") is not { } proof || !IsSigned(content[..^(signature.Length + 1)], proof, key)) return null;
         if (ReleaseVersion.Parse(Value(version, "version")) is not { } number || Value(platform, "platform") != Platform || Value(file, "file") != InstallerOf(number)
             || !long.TryParse(Value(size, "size"), NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) || bytes is <= 0 or > MaxInstaller
-            || Value(hash, "sha256") is not { Length: 64 } sha256 || sha256.Any(letter => !char.IsAsciiHexDigitLower(letter))) return null;
+            || Value(hash, "sha256") is not { } sha256 || !IsHash(sha256)) return null;
         return new(number, InstallerOf(number), bytes, sha256);
     }
 
@@ -47,8 +47,12 @@ public sealed record UpdateStatement(ReleaseVersion Version, string File, long S
         catch (Exception e) when (e is CryptographicException or ArgumentException) { return false; }
     }
 
-    /// Copies the installer, and reads no more than it should have.
-    /// <returns>Whether it is the file that is meant.</returns>
+    public static bool IsHash(string text) => text.Length == 64 && text.All(char.IsAsciiHexDigitLower);
+
+    /// Whether this is the installer that is meant. Reads no more than it should have.
+    public bool IsFile(Stream file) => Copy(file, Stream.Null);
+
+    /// <returns>Whether it is the installer that is meant. Never writes more than that one has.</returns>
     public bool Copy(Stream from, Stream to)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

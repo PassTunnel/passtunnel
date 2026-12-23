@@ -270,6 +270,12 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $IsUpdate 1
     SetAutoClose true
+    StrCpy $Options " --update"
+    ClearErrors
+    ${GetOptions} $R0 "/ENDS" $R1
+    ${IfNot} ${Errors}
+      StrCpy $Options "$Options --ends-connection"
+    ${EndIf}
   ${EndIf}
   ClearErrors
   ${GetOptions} $R0 "/USER=" $R1
@@ -283,7 +289,11 @@ FunctionEnd
 ; Takes the name in $R1, which is never shown: who knows what it says. $Who and $WhoText have the user as Windows writes it.
 Function FindUser
   Call IsPlain
-  ${If} $0 = 0
+  ${If} $IsUpdate = 1
+    ; No page would show whom it lets connect.
+    StrCpy $Code 2
+    StrCpy $Message "/USER= does not go with /UPDATE."
+  ${ElseIf} $0 = 0
     StrCpy $Code 2
     StrCpy $Message "The name after /USER= has characters that no user name has."
   ${Else}

@@ -95,6 +95,9 @@ internal interface IMachine
     /// For every user, who is asked or told first. Afterwards the app does not run. No other program is ended.
     void CloseApp();
 
+    /// Whether anybody on this computer has a VPN connection of ours, or is just making one.
+    bool HasConnection { get; }
+
     ServiceState Service { get; }
 
     /// Whether the service with our name starts our program with the account it needs.

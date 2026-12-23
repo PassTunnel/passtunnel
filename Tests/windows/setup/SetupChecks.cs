@@ -14,6 +14,9 @@ internal static class SetupChecks
         ("the first installation makes everything, and the person can connect", First),
         ("an update keeps adapter, group, members and logs", Updated),
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
+        ("an update by the app adds nobody at all, and says it when nobody is in the group", AppAddsNobody),
+        ("an update by the app stops at a connection that nobody has agreed to end", StopsAtConnection),
+        ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
         ("a program that has our files open is named before anything changes", Held),
         ("a service of somebody else is refused, and a changed one is corrected", OthersService),
@@ -59,6 +62,62 @@ internal static class SetupChecks
         try { action(); }
         catch (SetupFailed e) { return e.Code; }
         return ExitCode.Ok;
+    }
+
+    private static void AppAddsNobody()
+    {
+        var machine = Installed();
+        machine.Members = [];
+        Same(ExitCode.NobodyMay, new Setup(Unpacked(machine, V2)).Install(V2, Bob, isNamed: true, isConfirmed: true, isUpdate: true), "with a name that no window has shown");
+        Same(0, machine.Members!.Count, "members");
+        // Somebody has deleted the group. A window would have to say who gets into the new one.
+        machine = Installed();
+        machine.Members = null;
+        Same(ExitCode.NobodyMay, new Setup(Unpacked(machine, V2)).Install(V2, Alice, isUpdate: true), "without the group");
+        Same(0, machine.Members!.Count, "members of the new group");
+    }
+
+    private static void StopsAtConnection()
+    {
+        foreach (var isLate in new[] { false, true })
+        {
+            var machine = Unpacked(Installed(), V2);
+            (machine.HasConnection, machine.ConnectsMeanwhile) = (!isLate, isLate);
+            machine.Folders[Place.New] = machine.Folders[Place.New] with { IsProtected = true };
+            var before = machine.All;
+            Same(ExitCode.Connected, Code(() => new Setup(machine).Install(V2, Alice, isUpdate: true)), "with a connection");
+            Same((before, ServiceState.Running, !isLate), (machine.All, machine.State, machine.AppRuns), "the computer");
+            Same(ExitCode.Ok, new Setup(machine).Install(V2, Alice, isUpdate: true, endsConnection: true), "with a yes");
+        }
+        // The installer's own window says it.
+        var other = Installed();
+        other.HasConnection = true;
+        Same(ExitCode.Ok, Install(other, V2), "by hand");
+    }
+
+    private static void LogFails()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-log-").FullName;
+        try
+        {
+            var machine = Unpacked(Installed(), V2);
+            machine.Broken = V2;
+            var before = machine.Folders[Place.Installed];
+            var log = Path.Combine(folder, "setup.log");
+            var output = new Output(log);
+            machine.Writes = text =>
+            {
+                output.Say(text);
+                if (text != "Stopping the service") return;
+                // From now on nothing can be written.
+                That(File.ReadAllText(log).Contains(text), "the log is empty");
+                File.Delete(log);
+                Directory.CreateDirectory(log);
+            };
+            Same(ExitCode.Undone, Code(() => new Setup(machine).Install(V2, Alice)), "a version that does not start");
+            Same((before, ServiceState.Running), (machine.Folders[Place.Installed], machine.State), "the version before");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
     }
 
     private static FakeMachine Unpacked(FakeMachine machine, ReleaseVersion version)

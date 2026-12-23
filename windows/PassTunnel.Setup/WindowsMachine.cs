@@ -218,6 +218,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         var commands = ProcessesOf(Command);
         if (running.Count + commands.Count == 0) return;
         using var self = Process.GetCurrentProcess();
+        if (running.Any(process => process.SessionId == self.SessionId)) Update.NoteApp();
         AskToClose(running.Where(process => process.SessionId == self.SessionId));
         foreach (var session in running.Select(process => process.SessionId).Where(session => session != self.SessionId && session != 0).Distinct()) Tell((uint)session);
         // Whoever did not listen. The windows and files of other people belong to other users.
@@ -295,6 +296,16 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     }
 
     // MARK: the service
+
+    /// The service runs one for each connection, from its first step to its last.
+    public bool HasConnection
+    {
+        get
+        {
+            Person.ReachOthers();
+            return ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count > 0;
+        }
+    }
 
     private static string ServiceProgram => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Service.exe");
     public ServiceState Service => WindowsService.State;

@@ -6,23 +6,40 @@ using PassTunnel.Shared;
 
 namespace PassTunnel.Setup;
 
+/// What the person has said yes to, in the words of the app or of `passtunnel update`.
+/// <param name="EndsConnection">Whether that person also agreed that a VPN connection on this PC ends.</param>
+internal sealed record Chosen(ReleaseVersion Version, string Sha256, bool EndsConnection)
+{
+    public const string Ends = "--ends-connection";
+
+    public override string ToString() => $"{Version} {Sha256}{(EndsConnection ? $" {Ends}" : "")}";
+}
+
 /// An update that the app or `passtunnel update` has downloaded. They have checked it, but where it lies, every program of that person can change it.
-/// So here, with the rights of an administrator, it is first copied to where nobody else can write, and only the copy is checked and started.
+/// So here, with the rights of an administrator, it is checked again, and only the very file that was chosen is started.
 /// Three programs, one after the other, because each is in the way of the next:
-/// `update` is the installed one, for which Windows asks. It ends at once, since the installer replaces it.
-/// `finish-update` is a copy of it beside the copied installer. It waits for that, writes down how it ended and opens the app again.
+/// `update` is the installed one, for which Windows asks. It ends as soon as the installer runs, which replaces it.
+/// `finish-update` is a copy of it in a folder where only administrators can write. It alone copies the installer there, checks the copy and starts
+/// it, without letting go of the file in between. Then it waits, writes down how it ended and opens the app again.
 /// `tidy` is the installed one again, perhaps the new one. It deletes the folder that the other two were in.
 internal static class Update
 {
     private const string RecordKey = @"SOFTWARE\PassTunnel", LastUpdate = "LastUpdate";
-    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Setup.Name + ".update");
-    private static readonly string Installer = Path.Combine(Folder, "installer.exe"), Helper = Path.Combine(Folder, "PassTunnel.Setup.exe");
 
-    /// <param name="statement">Both are from the person's folder, so they can be anything.</param>
-    /// <param name="to">Where only administrators can write.</param>
-    /// <returns>What `to` is now the installer of.</returns>
-    /// <exception cref="SetupFailed">It must not be started.</exception>
-    public static ReleaseVersion Take(Stream statement, Stream installer, Stream to, string? key, ReleaseVersion? installed)
+    /// What the copy says when the installer runs.
+    private const string Started = "The installer has started";
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Setup.Name + ".update");
+    private static readonly string Installer = Path.Combine(Folder, "installer.exe"), Helper = Path.Combine(Folder, "PassTunnel.Setup.exe"), AppMark = Path.Combine(Folder, "app-was-open");
+
+    /// Until the installer runs, which is after a copy of 60 MB. The app waits a little longer (`UpdateInstaller`).
+    private static readonly TimeSpan UntilStarted = TimeSpan.FromMinutes(4);
+
+    /// It can show a message that somebody has to read. The app believes a little longer that it runs (`LastUpdate`).
+    private static readonly TimeSpan UntilDone = TimeSpan.FromMinutes(30);
+
+    /// <param name="statement">From the person's folder, so it can be anything.</param>
+    /// <exception cref="SetupFailed">It is not about the installer that was chosen, or that one must not be started.</exception>
+    public static UpdateStatement Check(Stream statement, string? key, ReleaseVersion? installed, Chosen chosen)
     {
         if (key == null) throw new SetupFailed(ExitCode.Failed, "This build has no key to check updates with.");
         if (installed == null) throw new SetupFailed(ExitCode.Failed, "PassTunnel is not installed completely, so it cannot be updated. Run the installer again.");
@@ -30,33 +47,55 @@ internal static class Update
         var length = statement.ReadAtLeast(text, text.Length, throwOnEndOfStream: false);
         if (UpdateStatement.Read(text.AsSpan(0, length), key) is not { } about) throw new SetupFailed(ExitCode.Damaged, "The update has no valid signature.");
         if (!(about.Version > installed)) throw new SetupFailed(ExitCode.Newer, $"The update is {about.Version}, which is not newer than the installed {installed}.");
-        if (!about.Copy(installer, to)) throw new SetupFailed(ExitCode.Damaged, "The installer is not the one that was signed.");
-        return about.Version;
+        // Also a genuine one: the person has seen another version.
+        if (about.Version != chosen.Version || about.Sha256 != chosen.Sha256) throw new SetupFailed(ExitCode.Damaged, $"The update is not the {chosen.Version} that was chosen.");
+        return about;
     }
 
-    /// <exception cref="SetupFailed">Nothing was started.</exception>
-    public static void Start(Action<string> say)
+    /// <param name="installer">From the person's folder too.</param>
+    /// <param name="path">Where only administrators can write. Nothing is left there that is not the signed file.</param>
+    /// <returns>As long as it is open, nobody can change the file.</returns>
+    /// <exception cref="SetupFailed">It is another file.</exception>
+    public static FileStream Keep(UpdateStatement about, Stream installer, string path)
     {
-        var installed = new WindowsMachine(say).Record;
+        // Before the first byte is written, so that nothing is left if somebody ends this program in the middle.
+        if (!about.IsFile(installer)) throw new SetupFailed(ExitCode.Damaged, "The installer is not the one that was signed.");
+        installer.Position = 0;
+        FileStream? kept = null;
+        try
+        {
+            using (var copy = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) about.Copy(installer, copy);
+            kept = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return about.IsFile(kept) ? kept : throw new SetupFailed(ExitCode.Damaged, "The installer has changed while it was copied.");
+        }
+        catch
+        {
+            kept?.Dispose();
+            File.Delete(path);
+            throw;
+        }
+    }
+
+    /// <returns>`Ok` when the installer runs. Otherwise nothing was started.</returns>
+    public static ExitCode Start(Chosen chosen)
+    {
         MakeFolder();
         try
         {
-            ReleaseVersion version;
-            // With that person's rights, so that nothing is read here which that person cannot read.
-            var (statement, installer) = Person.Open("PassTunnel", "update", ["statement", "installer.exe"]) is [var one, var two] ? (one, two) : throw new InvalidOperationException();
-            using (statement)
-            using (installer)
-            using (var copy = new FileStream(Installer, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                version = Take(statement, installer, copy, UpdateKey.Built, installed.IsUnfinished ? null : installed.Version);
             File.Copy(Environment.ProcessPath!, Helper);
-            say($"Updating PassTunnel {installed.Version} to {version}");
-            Write(version, null);
-            try { Run(Helper, $"finish-update {version}"); }
-            catch
+            using var helper = Run(Helper, $"finish-update {chosen}", isRead: true);
+            var starts = Task.Run(() =>
             {
-                Write(version, ExitCode.Failed);
-                throw;
-            }
+                while (helper.StandardOutput.ReadLine() is { } line)
+                    if (line == Started) return true;
+                return false;
+            });
+            if (starts.Wait(UntilStarted) && starts.Result) return ExitCode.Ok;
+            // It reads what belongs to the person, and that can take for ever.
+            if (!helper.WaitForExit(TimeSpan.FromSeconds(5))) helper.Kill();
+            var code = helper.WaitForExit(TimeSpan.FromSeconds(5)) ? (ExitCode)helper.ExitCode : ExitCode.Failed;
+            Tidy();
+            return code is ExitCode.Damaged or ExitCode.Newer or ExitCode.InUse ? code : ExitCode.Failed;
         }
         catch
         {
@@ -66,27 +105,50 @@ internal static class Update
     }
 
     /// Runs as the copy, so that nothing of it is in the installed folder.
-    public static void Finish(ReleaseVersion version, Action<string> say)
+    /// <exception cref="SetupFailed">Nothing was started.</exception>
+    public static void Finish(Chosen chosen, Action<string> say)
     {
-        var ran = WindowsMachine.IsAppRunning;
-        var code = (int)ExitCode.Failed;
+        var installed = new WindowsMachine(say).Record;
+        using var kept = Take();
+        say($"Updating PassTunnel {installed.Version} to {chosen.Version}");
+        Write(chosen.Version, null);
+        var (code, isOver) = ((int)ExitCode.Failed, true);
         try
         {
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
-            var start = new ProcessStartInfo(Installer, "/UPDATE") { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+            var start = new ProcessStartInfo(Installer, chosen.EndsConnection ? "/UPDATE /ENDS" : "/UPDATE") { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
             // The usual one belongs to the person, whose programs could change what the installer puts there.
             (start.Environment["TEMP"], start.Environment["TMP"]) = (temporary, temporary);
             using var installer = Process.Start(start)!;
-            installer.WaitForExit();
+            say(Started);
+            isOver = installer.WaitForExit(UntilDone);
             // What counts is what is there now.
             var record = new WindowsMachine(say).Record;
-            code = record.Version == version && !record.IsUnfinished ? 0 : installer.ExitCode == 0 ? (int)ExitCode.Failed : installer.ExitCode;
+            code = record.Version == chosen.Version && !record.IsUnfinished ? 0 : !isOver || installer.ExitCode == 0 ? (int)ExitCode.Failed : installer.ExitCode;
         }
-        finally { Write(version, (ExitCode)code); }
-        say(code == 0 ? $"The update to {version} is done" : $"The update to {version} ended with {code}");
-        try { if (ran && !WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
+        finally { Write(chosen.Version, (ExitCode)code); }
+        say(code == 0 ? $"The update to {chosen.Version} is done" : $"The update to {chosen.Version} ended with {code}");
+        // It still uses the folder, and may still have the app closed.
+        if (!isOver) return;
+        try { if (File.Exists(AppMark) && !WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
         catch (Exception e) { say($"The app could not be opened again: {e.Message}"); }
-        Run(WindowsMachine.InstalledSetup, "tidy");
+        Run(WindowsMachine.InstalledSetup, "tidy").Dispose();
+
+        FileStream Take()
+        {
+            // With that person's rights, so that nothing is read here which that person cannot read.
+            var (statement, installer) = Person.Open("PassTunnel", "update", ["statement", "installer.exe"]) is [var one, var two] ? (one, two) : throw new InvalidOperationException();
+            using (statement)
+            using (installer)
+                return Keep(Check(statement, UpdateKey.Built, installed.IsUnfinished ? null : installed.Version, chosen), installer, Installer);
+        }
+    }
+
+    /// The installer closes the app now. If the person had ended it before, it would not be opened again.
+    public static void NoteApp()
+    {
+        try { if (Directory.Exists(Folder)) File.WriteAllBytes(AppMark, []); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// What cannot be deleted now, the next update deletes, or the uninstaller.
@@ -120,8 +182,6 @@ internal static class Update
         key?.SetValue(LastUpdate, string.Create(CultureInfo.InvariantCulture, $"{version} {(code is { } known ? (int)known : "-")} {DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}"));
     }
 
-    private static void Run(string program, string words)
-    {
-        using var process = Process.Start(new ProcessStartInfo(program, words) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
-    }
+    private static Process Run(string program, string words, bool isRead = false) =>
+        Process.Start(new ProcessStartInfo(program, words) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory, RedirectStandardOutput = isRead })!;
 }

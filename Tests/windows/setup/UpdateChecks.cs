@@ -15,7 +15,10 @@ internal static class UpdateChecks
         ("an update of the same or an older version is refused, also with a true signature", Older),
         ("an update with one byte changed anywhere in its statement is refused", Changed),
         ("a statement about another platform or file is refused, also with a true signature", Others),
-        ("an installer that is not the signed one is refused, and no more than its size is copied", OtherFile),
+        ("an installer that is not the signed one is refused, and nothing of it is left", OtherFile),
+        ("another genuine installer than the chosen one is refused", OtherChoice),
+        ("nobody can change the installer until it is over", Held),
+        ("a hash is 64 small letters and digits", Hashes),
         ("without a key, or with nothing installed, there is no update", NoKey),
         ("an update from a beta to the version leaves the record of the version", FromBeta)
     ];
@@ -54,17 +57,26 @@ internal static class UpdateChecks
     private static byte[] Signed(string text, ECDsa? signer = null) => Encoding.ASCII.GetBytes(
         $"{text}signature {Convert.ToBase64String((signer ?? Signer).SignData(Encoding.ASCII.GetBytes(text), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))}\n");
 
-    private static (ExitCode Code, long Copied) Take(byte[] statement, byte[]? file = null, ReleaseVersion? installed = null, string? key = null)
+    /// <param name="chosen">Null: what the statement says, whoever has signed it.</param>
+    /// <returns>And how long the file is that is left.</returns>
+    private static (ExitCode Code, long Left) Take(byte[] statement, byte[]? file = null, ReleaseVersion? installed = null, string? key = null, Chosen? chosen = null)
     {
-        var copy = new MemoryStream();
+        if (chosen == null)
+        {
+            var lines = Encoding.ASCII.GetString(statement).Split('\n');
+            string Of(string name) => lines.FirstOrDefault(line => line.StartsWith(name + " "))?[(name.Length + 1)..] ?? "";
+            chosen = new(ReleaseVersion.Parse(Of("version")) ?? V2, Of("sha256"), false);
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"passtunnel-update-{Guid.NewGuid()}");
+        long Left() => System.IO.File.Exists(path) ? new FileInfo(path).Length : 0;
         try
         {
-            var version = Update.Take(new MemoryStream(statement), new MemoryStream(file ?? File), copy, key ?? Key, installed ?? V1);
-            if (!copy.ToArray().SequenceEqual(file ?? File)) throw new CheckFailed("the copy is another file");
-            if (!(version > (installed ?? V1))) throw new CheckFailed("the version is not newer");
-            return (ExitCode.Ok, copy.Length);
+            using var kept = Update.Keep(Update.Check(new MemoryStream(statement), key ?? Key, installed ?? V1, chosen), new MemoryStream(file ?? File), path);
+            if (!System.IO.File.ReadAllBytes(path).SequenceEqual(file ?? File)) throw new CheckFailed("the copy is another file");
+            return (ExitCode.Ok, Left());
         }
-        catch (SetupFailed e) { return (e.Code, copy.Length); }
+        catch (SetupFailed e) { return (e.Code, Left()); }
+        finally { System.IO.File.Delete(path); }
     }
 
     private static void Order()
@@ -134,17 +146,83 @@ internal static class UpdateChecks
         Same(ExitCode.Damaged, Take(Signed(Text()), File[..^1]).Code, "one byte less");
         Same(ExitCode.Damaged, Take(Signed(Text()), [.. File, 0]).Code, "one byte more");
         Same(ExitCode.Damaged, Take(Signed(Text()), []).Code, "nothing");
-        var (code, copied) = Take(Signed(Text()), new byte[50_000_000]);
-        Same((ExitCode.Damaged, true), (code, copied <= File.Length), "a file without an end");
+        Same((ExitCode.Damaged, 0), Take(Signed(Text()), new byte[50_000_000]), "a file without an end");
+        // Not even for a moment: somebody could end the setup then.
+        var path = Path.Combine(Path.GetTempPath(), $"passtunnel-update-{Guid.NewGuid()}");
+        var about = UpdateStatement.Read(Signed(Text()), Key)!;
+        try { Update.Keep(about, new Watched(other, () => { if (System.IO.File.Exists(path)) throw new CheckFailed("it is written before it is checked"); }), path); }
+        catch (SetupFailed) { }
+        // It changes after the first look.
+        try
+        {
+            Update.Keep(about, new Changing(File, other), path).Dispose();
+            throw new CheckFailed("a file that changes was taken");
+        }
+        catch (SetupFailed e) { Same((ExitCode.Damaged, false), (e.Code, System.IO.File.Exists(path)), "a file that changes"); }
+    }
+
+    private sealed class Watched(byte[] content, Action onRead) : MemoryStream(content)
+    {
+        public override int Read(byte[] buffer, int offset, int count) { onRead(); return base.Read(buffer, offset, count); }
+        public override int Read(Span<byte> buffer) { onRead(); return base.Read(buffer); }
+    }
+
+    /// Has the second content as soon as somebody goes back to its start.
+    private sealed class Changing(byte[] first, byte[] second) : MemoryStream([.. first])
+    {
+        public override long Position
+        {
+            get => base.Position;
+            set
+            {
+                base.Position = 0;
+                Write(second);
+                base.Position = value;
+            }
+        }
+    }
+
+    private static void OtherChoice()
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(File));
+        Same((ExitCode.Ok, File.Length), Take(Signed(Text()), chosen: new(V2, hash, false)), "the chosen one");
+        // Genuine and newer than the installed one, but not what the person has seen.
+        foreach (var version in new[] { "1.8.5", "1.9.0-beta.1", "1.9.1" })
+            Same((ExitCode.Damaged, 0), Take(Signed(Text(version)), chosen: new(V2, hash, false)), version);
+        Same((ExitCode.Damaged, 0), Take(Signed(Text()), chosen: new(V2, new('0', 64), false)), "another file of the same version");
+        Same($"1.9.0 {hash}", new Chosen(V2, hash, false).ToString(), "words");
+        Same($"1.9.0 {hash} --ends-connection", new Chosen(V2, hash, true).ToString(), "words with a connection");
+    }
+
+    private static void Held()
+    {
+        // Other systems do not keep a program from writing to a file that another one has open.
+        if (!OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(Path.GetTempPath(), $"passtunnel-update-{Guid.NewGuid()}");
+        try
+        {
+            using (Update.Keep(UpdateStatement.Read(Signed(Text()), Key)!, new MemoryStream(File), path))
+            {
+                try { new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose(); }
+                catch (IOException) { return; }
+                throw new CheckFailed("it can be written to");
+            }
+        }
+        finally { System.IO.File.Delete(path); }
+    }
+
+    private static void Hashes()
+    {
+        Same(true, UpdateStatement.IsHash(new('a', 64)), "a hash");
+        foreach (var text in new[] { "", new('a', 63), new('a', 65), new('A', 64), new('g', 64), new string('a', 63) + " " }) Same(false, UpdateStatement.IsHash(text), text);
     }
 
     private static void NoKey()
     {
         foreach (var (key, installed) in new (string?, ReleaseVersion?)[] { (null, V1), (Key, null) })
         {
-            var copy = new MemoryStream();
-            try { Update.Take(new MemoryStream(Signed(Text())), new MemoryStream(File), copy, key, installed); }
-            catch (SetupFailed e) when (e.Code == ExitCode.Failed && copy.Length == 0) { continue; }
+            try { Update.Check(new MemoryStream(Signed(Text())), key, installed, new(V2, Convert.ToHexStringLower(SHA256.HashData(File)), false)); }
+            catch (SetupFailed e) when (e.Code == ExitCode.Failed) { continue; }
             throw new CheckFailed("it was taken");
         }
         Same(ExitCode.Damaged, Take(Signed(Text()), key: "no key").Code, "a key that is none");
