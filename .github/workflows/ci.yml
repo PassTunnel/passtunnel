@@ -39,9 +39,11 @@
 #                     make-system-symbols.sh and test-bundled-config-paths.sh, swift-retry.sh and its test,
 #                     apt-install.sh and its test, the scripts of Tests/ocserv and Tests/globalprotect, and
 #                     the self-tests of scripts/next-version.sh and scripts/update-notes.sh (in temporary
-#                     repositories), swift-retry.sh and apt-install.sh
+#                     repositories), swift-retry.sh and apt-install.sh, and of windows-beta.sh, which
+#                     publishes betas for Windows (with a throwaway key and a made-up GitHub)
 #   Site              shellcheck of the site scripts and scripts/check-site.sh, the static checks
-#                     of the website in site/ (docs/WEBSITE.md)
+#                     of the website in site/ (docs/WEBSITE.md), and the self-test of its download for
+#                     Windows
 #
 # The checks of the pull request itself (title, linked issue, source branch) are in
 # pull-request.yml, which also runs when the title, body or base branch is edited. Whether the release
@@ -1101,6 +1103,7 @@ jobs:
             scripts/compare-app.sh scripts/verify-build.sh scripts/check-tool-symbols.sh scripts/test-check-tool-symbols.sh \
             scripts/make-system-symbols.sh scripts/test-bundled-config-paths.sh \
             scripts/sign-windows-update.sh scripts/test-sign-windows-update.sh \
+            scripts/windows-beta.sh scripts/test-windows-beta.sh \
             scripts/swift-retry.sh scripts/test-swift-retry.sh scripts/apt-install.sh scripts/test-apt-install.sh \
             Tests/ocserv/entrypoint.sh Tests/ocserv/cut.sh Tests/ocserv/tunnel-test.sh Tests/ocserv/run-tunnel-tests.sh \
             Tests/globalprotect/entrypoint.sh Tests/globalprotect/start-server.sh
@@ -1130,6 +1133,9 @@ jobs:
       - name: Self-test of sign-windows-update.sh
         run: scripts/test-sign-windows-update.sh
 
+      - name: Self-test of windows-beta.sh
+        run: scripts/test-windows-beta.sh
+
       - name: Self-test of swift-retry.sh
         run: scripts/test-swift-retry.sh
 
@@ -1150,3 +1156,6 @@ jobs:
 
       - name: Check the site
         run: scripts/check-site.sh
+
+      - name: Self-test of the download for Windows
+        run: node scripts/test-windows-download.js

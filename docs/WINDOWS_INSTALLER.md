@@ -396,10 +396,9 @@ A beta is `X.Y.Z-beta.N`, with a tag of its own ([Betas for Windows](RELEASING.m
 
 ## Publishing it with a release
 
-Not done yet, and `release.yml` is unchanged: whether the Windows version is ready is the owner's decision. [RELEASING.md](RELEASING.md#windows-installer) says what
+Betas have a workflow of their own ([Betas for Windows](RELEASING.md#betas-for-windows)), and the page <https://passtunnel.github.io/windows/> leads to the newest one. Stable releases do not have the installer yet, and `release.yml` is
+unchanged: whether the Windows version is ready is the owner's decision. [RELEASING.md](RELEASING.md#windows-installer) says what
 a release would have to do. As soon as one has the installer, the app tells its users about it.
-
-Before the first one: the [privacy page](../site/privacy/index.html) speaks of the Mac alone where it says who asks GitHub for updates.
 
 ## Checks
 

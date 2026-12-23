@@ -269,7 +269,7 @@ maintainer's approval, and holds these secrets:
 | `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD` | the Developer ID Application certificate and its private key, as a base64 `.p12` and its password. Export only that one identity. |
 | `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | an App Store Connect API key with the Developer role (Users and Access → Integrations → Team Keys), for notarytool |
 | `SPARKLE_PRIVATE_KEY` | the Sparkle EdDSA private key, as `generate_keys -x` writes it |
-| `WINDOWS_UPDATE_KEY` | the private key for the app's updates on Windows, as PEM. Not there yet, and nothing uses it ([Signing updates for Windows](#signing-updates-for-windows)) |
+| `WINDOWS_UPDATE_KEY` | the private key for the app's updates on Windows, as PEM. The workflow for [betas for Windows](#betas-for-windows) uses it ([Signing updates for Windows](#signing-updates-for-windows)) |
 | `TAP_DEPLOY_KEY` | the private half of an ed25519 deploy key with write access on `TAP_REPO` |
 | `TAG_SIGNING_KEY` | the private half of the ed25519 key that signs release tags, in OpenSSH format without a passphrase. Its public half is `.github/allowed_signers` and a *signing* key of the maintainer's GitHub account; the workflow stops when the secret does not match that file ([Signed tags](#signed-tags)) |
 
@@ -611,10 +611,10 @@ script before they build (`swift package resolve`, which changes nothing that is
 
 ## Windows installer
 
-`scripts/build-windows-installer.ps1` builds it on Windows, and the workflow "Windows installer" tries it. A release does not have it yet
+`scripts/build-windows-installer.ps1` builds it on Windows, and the workflow "Windows installer" tries it. A stable release does not have it yet, only [betas](#betas-for-windows)
 ([WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md#publishing-it-with-a-release)). For that, `release.yml` would have to:
 
-1. have a job on `windows-2025` after **Plan**, which builds the two Swift libraries as that workflow does and runs the script with the planned version.
+1. have a job on `windows-2025` after **Plan**, for which `.github/workflows/windows-build.yml` can be called with the planned version, as the betas do.
    It needs Python, which that runner has, and no secret while the installer is unsigned. It takes about 15 minutes, before the approval is asked for;
 2. hand on the three files it makes: `PassTunnel-X.Y.Z-Windows-x64.exe`, `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt` and
    `PassTunnel-X.Y.Z-Windows-third-party-source.zip`. The last one is not optional: the GPL wants OpenVPN's source in the same place as the installer;
@@ -683,12 +683,33 @@ If the old key has leaked, do this at once: until a copy has the new key, whoeve
 A beta for Windows is a GitHub release of its own, so that nothing changes for the Mac:
 
 - The tag is `vX.Y.Z-beta.N`, where X.Y.Z is the version it leads to and higher than the last stable one. `v1.9.0-beta.2` comes after `v1.9.0-beta.1` and before `v1.9.0`.
-- It is a **pre-release**, never "latest", and has the four files above and nothing for the Mac: no disk image, zip or `appcast.xml`. The Homebrew tap and the MCP Registry stay as they are. `releases/latest` leaves pre-releases out, so
+- It is a **pre-release**, never "latest", and has the four files above, the proof of the build (`PassTunnel-X.Y.Z-beta.N-Windows.intoto.jsonl`) and nothing for the Mac: no disk image, zip or `appcast.xml`. The Homebrew tap and the MCP Registry stay as they are. `releases/latest` leaves pre-releases out, so
   Sparkle and the download links do not see it.
 - `scripts/next-version.sh` counts only `vX.Y.Z` tags, so a beta changes no stable version.
 - `scripts/build-app.sh` without `--version` takes the number from the nearest tag. A build made by hand on a Mac right after a beta's tag is therefore called X.Y.Z. A release always gives the version.
-- The environment `release` is open to the branch `main` alone, so a workflow can sign a beta only from there. From another branch the owner would sign by hand, with the offline key.
+- The environment `release` is open to the branch `main` alone, so a beta is published only from there, and has what `main` has.
 - Apps for Windows with a stable version do not offer it, unless "Get beta versions" is on ([Updates](WINDOWS_INSTALLER.md#finding-one)).
+
+**To publish one**, start the workflow [`Windows beta`](../.github/workflows/windows-beta.yml) on `main`:
+
+1. Everything the beta should have is on `main`. A merge of `dev` with a `feat` or `fix` also makes a stable release for the Mac, as always. Wait until that is published, because the beta has to be higher.
+2. Choose the version: **one patch above the last stable release**, so `1.9.1-beta.1` after `1.9.0`, and then `-beta.2`. The next stable version is never below that. With `1.10.0-beta.1`, people who have the beta would
+   not be offered a stable `1.9.1`.
+3. Actions → Windows beta → Run workflow → branch `main`, the version, and what is new. Or:
+   `gh workflow run windows-beta.yml --ref main -f version=1.9.1-beta.1 -f changes='- First beta'`.
+4. It checks the version and the public key, builds without any secret, and opens the installer on Windows 11. That takes up to an hour. Then approve it in the environment `release`.
+5. It compares the files with the hashes that the build has told, signs the installer for the app's updates, attests the files, pushes the signed tag, makes a draft, compares what GitHub has with what it sent, and publishes
+   the pre-release.
+
+People download it at <https://passtunnel.github.io/windows/>, which always leads to the newest installer for Windows ([WEBSITE.md](WEBSITE.md#windows-page)), or on the page of the release. GitHub has no such link of its own for pre-releases.
+
+**A rehearsal** (`-f rehearsal=true`, on any branch) does the same up to the notes, with a key that is made for the run and thrown away, and without the environment, secrets or rights to write. It also runs for pull requests that
+change the two workflows or the script. It does not try the last part, which needs GitHub: `scripts/test-windows-beta.sh` (CI job "Release scripts") does that with a made-up one.
+
+**When it fails** before "Publish the pre-release", nothing is published: fix the cause and start it again with the same version. After the tag was pushed, take the next number: a tag or release that is there, a draft too, is
+never changed. Delete a draft that is left by hand.
+
+A beta has not been through the [proof of the installer](WINDOWS_INSTALLER.md#checks): that ran for the pull requests that changed it. If in doubt, run "Windows installer" on `main` first.
 
 ## Verifying a release
 
