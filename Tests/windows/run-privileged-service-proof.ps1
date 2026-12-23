@@ -667,6 +667,15 @@ try {
     [IO.File]::WriteAllText($appProfile, $signInText.Replace(' 11941', ' 11948'))
     Invoke-Tool "$system32\icacls.exe" $appProfile /grant "$($mallory.Name):R"
     $password = Invoke-Linux cat "$linuxRoot/password"
+    $tcpProfile = Join-Path $profileDir 'tcp.ovpn'
+    $tcpText = $signInText.Replace(' 11941', ' 11949') -replace '(?m)^proto udp4$', 'proto tcp'
+    if (!$tcpText.Contains('proto tcp')) { throw 'The TCP profile is not one.' }
+    [IO.File]::WriteAllText($tcpProfile, $tcpText)
+    # As some servers' profiles for Windows have it. OpenVPN then looks for its address and routes itself.
+    $delayProfile = Join-Path $profileDir 'delay.ovpn'
+    $tcpDelayProfile = Join-Path $profileDir 'tcp-delay.ovpn'
+    [IO.File]::WriteAllText($delayProfile, $signInText + "route-delay 0`n")
+    [IO.File]::WriteAllText($tcpDelayProfile, $tcpText + "route-delay 0`n")
 
     # Somebody else's OpenVPN: it never gets an answer and keeps trying.
     $unrelatedProfile = Join-Path $proofRoot 'service-unrelated.ovpn'
@@ -1211,6 +1220,39 @@ try {
         Assert-Traffic $alice '10.80.0'
         Assert-SignIns $before @('alice appended accepted')
         Assert-NoTrace @($password)
+    }
+    Step 'over TCP: sign-in, route, DNS and a clean end' {
+        $before = @(Get-SignIns)
+        $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $tcpProfile
+        Assert-Reply $reply 'connected' '10.87.0.2/24, *; 1 routes; DNS 10.87.0.1 for corp.example'
+        if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'TCP_CLIENT link remote' -Quiet)) { throw 'It was not over TCP.' }
+        Assert-Traffic $alice '10.87.0' '10.99.0.1'
+        Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'tcp'
+        Assert-SignIns $before @('alice appended accepted')
+        Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+        Assert-AllUndone
+    }
+    Step 'over TCP, a server that goes away ends the session' {
+        $null = Assert-Reply (Connect-WithSignIn "$password$(New-Code)" 'one-time' $tcpProfile) 'connected'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        # It closes every connection and begins anew.
+        Invoke-Linux pkill -USR1 -f 'openvpn --config tcp-server.conf'
+        for ($i = 0; $i -lt 90 -and (Invoke-Client $alice @('status')).code -ceq 'connected'; $i++) { Start-Sleep -Milliseconds 500 }
+        "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s later: $(Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'server_lost*')"
+        Assert-AllUndone
+    }
+    # OpenVPN's own look at the address and routes, which it does not set here, is none of the service's business (issue #437).
+    Step 'a profile with route-delay connects at once' {
+        foreach ($case in @{ Path = $delayProfile; Network = '10.79.0'; Address = '10.79.0.1' }, @{ Path = $tcpDelayProfile; Network = '10.87.0'; Address = '10.99.0.1' }) {
+            $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $case.Path
+            $null = Assert-Reply $reply 'connected' "$($case.Network).2/24, *"
+            if (Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'TEST ROUTES' -Quiet) { throw 'OpenVPN still looks for its routes.' }
+            if ($reply.connectMilliseconds -gt 15000) { throw "It took $($reply.connectMilliseconds) ms." }
+            "$($reply.connectMilliseconds) ms"
+            $null = Assert-Traffic $alice $case.Network $case.Address
+        }
+        $null = Invoke-Client $alice @('disconnect')
+        Wait-Clean
     }
 
     Step 'while connected, nobody else gets in the way' {
