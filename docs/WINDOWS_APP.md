@@ -55,16 +55,16 @@ Only on Windows, because the service there remembers it:
 | `connect_milliseconds` | how long connecting took, from the moment the service began. Waiting for a fresh code is not in it |
 | `last_end` | how this user's last connection ended, with the profile it was: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
 
-While the app makes a [lost connection](#a-lost-connection) again, `state` is `disconnected`, or `connecting` during a try, and there is more. `tries` and `next_try_at` are the Mac's:
+While the app makes a [lost connection](#a-lost-connection) again, `state` is `disconnected`, or `connecting` once the service has begun a try, and there is more. `tries` and `next_try_at` are the Mac's:
 
 | Field | |
 |---|---|
 | `tries` | how many have failed. From zero again when the network is another one or the PC woke up |
-| `next_try_at` | when the next one begins. Not there while one runs or without a network |
-| `reconnect` | only on Windows: the `phase` (`waiting`, `no_network`, `connecting` or `stopped`), and `attempt` and `of`: which try of how many |
+| `next_try_at` | when the next one begins, or when the code comes that a try waits for. Not there while one runs or without a network |
+| `reconnect` | only on Windows: the `phase` (`waiting`, also for a code, `no_network`, `connecting` or `stopped`), and `attempt` and `of`: which try of how many |
 
 After the app has given up, `reconnect` stays with the phase `stopped`, `stopped_at` and `reason`, until the next connect: `tries_used`, `sign_in_refused`, `sign_in_in_doubt`, `sign_in_expired`,
-`unstable`, `in_use`, `not_lost` or `no_use`. This comes from the app and not from the service, so the command only believes it while that app runs, and never against the service.
+`unstable`, `in_use`, `not_lost`, `no_use`, `unwanted` or `codes_in_doubt`. This comes from the app and not from the service, so the command only believes it while that app runs, and never against the service.
 
 If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
 service's fixed word for it here, not a sentence.
@@ -87,7 +87,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 |---|---|
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
-| `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
+| `session.json` | for an app that starts again while connected: when the sign-in was sent, whether the user asked for the end, and how often in a row the connection did not hold. Which profile it is, the service says |
 | `reconnect.json` | while a lost connection is made again, and after that was given up: which profile, which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
 | `updates.json` | when it was last asked whether there is a newer version, and which |
@@ -179,7 +179,7 @@ A server takes each one-time code once, and some lock an account after a few tha
 - This belongs to the code secret and not to the profile, because two profiles for one account have the same codes.
 - It also belongs to the period. A secret has other codes with another one, so after a wrong period was put right nobody waits for a code that was never sent.
 - Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
-  code up to that moment counts as used, and that is stored too.
+  code up to that moment counts as used, and that is stored too. The clock may have been ahead before, so for three days no code is sent without the user.
 - After a sign-in was refused, nothing is tried again by itself. That also holds for a [lost connection](#a-lost-connection).
 - All this is for codes that the app makes. One that the user types is sent as it is, as on the Mac: the app does not know when it ends.
 
@@ -190,7 +190,8 @@ send the same code once. The second is refused by the server, and its user has t
 
 - One connection at a time. To connect another profile the app asks, and ends the first one before.
 - When a connection drops there is a notification, if the setting is on, and the reason on the profile's page. It has no buttons. A
-  connection that the user ended is no drop.
+  connection that the user ended is no drop. If the server or a route was lost within 150 seconds after this PC's network changed, the app says that the network changed.
+  OpenVPN's own word for a lost server, such as `connection-reset`, is only in the service's log and reply and in "Copy details".
 - Address, routes and DNS come from the service's reply. So does the line of a profile that the service refuses.
 - What a server says when it refuses is shown as it is, except when the password, the code or both together are in it, also in Base64, hex or the usual
   escapes. Then its words are left out everywhere. They are left out as well when it refuses after the connection was up, because the app no longer knows what it sent.
@@ -205,20 +206,28 @@ a profile that asks for its password or code: what was typed is not kept. The ru
 
 - Only a connection that was up is followed, and only if it got lost: the server or OpenVPN is gone, the address changed, something took away the routes, DNS or the filter, or the service ended or started
   again. Not if somebody ended it, the user signed out, or the server asked for a new sign-in.
+- Right before it sends anything, also after a wait for a code, a try asks the service once more. If another program has signed in for this user since the connection was lost, the app stops, whatever became of it.
+  It compares the last end the service knows with the one it knows itself, and not their times: a clock can be set back.
 - A try is followed by another only if the service says that **no sign-in was sent**. After one that was refused, after one that was sent and did not connect, and when nobody knows, the app stops and says so.
 - A connection that drops again within 2 minutes counts as a failed try. After the third in a row the app stops, because each of them is a sign-in.
 - The codes go the usual way: each is written down before it is sent and never sent again. A try waits for the next code if this one was used, or has 5 seconds or less left, whatever the setting says.
+  A code with a period of 5 seconds or less always has so few, so there it is sent if it was not used. While nobody knows [which codes were used](#a-code-is-used-once), the app stops.
 
 **When:** after 5, 15 and 45 seconds, then every 30, ten tries in all. Without a network (no adapter with a gateway, apart from the VPN's own) it waits, for as long as it takes, and tries nothing. A network that comes or changes
 begins the count again, with a try after 2 quiet seconds. So does waking up, with a try 4 seconds later at the earliest. The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
-network with them, only move the time of the one next try.
+network with them, only move the time of the one next try. A try that waited for its code meanwhile sends nothing, does not count, and begins again after the same quiet time.
 
-**Each try begins with what the service has.** If this profile is connected, the app takes that connection. If there is another one, it stops. Unlike a click on Connect, a try never ends a connection.
+**Each try begins with what the service has.** If this profile is connected, the app takes that connection. If there is another one, it stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,
+the app asks what the service has: it goes on with a connection of this profile, and otherwise stops and says that it does not know. Cancel ends only a connection of this profile.
 
 **The user's word ends it at once**, also a try that is running: Cancel, connecting anything, deleting the profile, turning the switch off, Quit. So does Windows when it ends the app, for a sign-out or an update. A connection that
-the user wanted to end, and that the service did not confirm as ended, is not made again later. Nothing goes on after a restart of the app.
+the user wanted to end, and that the service did not confirm as ended, is not made again later.
 
-The page, the list, the notification area and `passtunnel status` show which try it is, when it comes, and why the app gave up. "Notify when a connection drops" also covers "reconnecting", "connected" and "could not reconnect".
+**After a restart of the app** no wait and no try goes on. A connection that is still up is followed as before, because the switch says so. `session.json` keeps what counts for that: whether the user asked for its
+end, and how often in a row it did not hold. A connection that the file does not know is shown and not followed.
+
+The page, the list, the notification area and `passtunnel status` show which try it is, when it comes, and why the app gave up. "Notify when a connection drops" also covers "reconnecting", "connected" and "could not reconnect", whether the window is
+visible or not.
 
 What is different from the Mac (decision D-7 in [ARCHITECTURE.md](ARCHITECTURE.md)):
 
