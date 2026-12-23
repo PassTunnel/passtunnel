@@ -166,8 +166,9 @@ OpenVPN reports the server's address and the routes, those of the server and of 
 (`>UPDOWN:ENV`). `RoutePolicy` decides about all of them before the first is added.
 
 - **One route that cannot be used is left out**, as on the Mac, and the reply names it with the reason in `leftOut` (20 at most, then
-  how many more). That is a network this computer is in or a part of it, one inside any route of another adapter but the default route, also in
-  parts and whatever its next hop, the VPN server itself, loopback, link-local and multicast, a gateway that is neither the VPN's nor the present default gateway, and IPv6.
+  how many more, each once). That is a network this computer is in or a part of it, one inside any route of another adapter but the default route, also in
+  parts and whatever its next hop, loopback, link-local and multicast, a gateway that is neither the VPN's nor the present default gateway, and IPv6.
+  A route to the VPN server alone is left out too, but nobody misses it: it must not go into the tunnel, and the way there is seen to below. So only `service.log` has it, beside everything else that was not set.
   A wider route than another adapter's is added: the narrower one still wins, so that network stays reachable. So with two
   tunnels at once, the first keeps its networks, and the second gets the rest.
 - **The way to the VPN server.** If a route contains the server's address, the service first adds a route to that one address through the
@@ -296,7 +297,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `reason` | with `connect_failed` and `disconnected`: `requested`, `signed_out`, `not_a_member`, `timeout`, `server_lost`, `openvpn_exited`, `openvpn_not_started`, `address_changed`, `route_lost`, `dns_lost` or `filter_lost` |
 | `line` | with `config_not_allowed`: the number, the directive and why. Not if it is about the profile as a whole |
 | `tunnel` | with `connected`, also as the answer to `status`: address, routes (`0.0.0.0/0` alone for all traffic), DNS servers and the names they are for |
-| `leftOut` | with `connected`: what the session does without |
+| `leftOut` | with `connected`: what the session does without and the user can miss |
 | `profileId` | with `connecting` and `connected`: what the app called the profile |
 | `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
