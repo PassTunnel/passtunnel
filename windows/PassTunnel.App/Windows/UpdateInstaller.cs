@@ -52,9 +52,12 @@ internal sealed class UpdateInstaller : IUpdateInstaller
         get
         {
             var programs = Process.GetProcessesByName("openvpn");
-            foreach (var program in programs) program.Dispose();
-            // One question too many is better than none.
-            return programs.Any(program => PathOf(program.Id) is not { } path || path.EndsWith(OpenVpn, StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                // One question too many is better than none.
+                return programs.Any(program => PathOf(program.Id) is not { } path || path.EndsWith(OpenVpn, StringComparison.OrdinalIgnoreCase));
+            }
+            finally { foreach (var program in programs) program.Dispose(); }
         }
     }
 
