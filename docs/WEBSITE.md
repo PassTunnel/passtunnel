@@ -16,9 +16,10 @@ maintained. The code in `site/` is the source of truth for the exact look.
 
 ## Rules
 
-- **Static and self-contained.** Plain HTML, one stylesheet, two small vanilla scripts. No
+- **Static and self-contained.** Plain HTML, one stylesheet, three small vanilla scripts. No
   framework, no build step, no package manager, no CDN, no web fonts, no trackers, analytics,
-  cookies or third-party requests of any kind. Everything a page loads comes from `site/`.
+  cookies or third-party requests of any kind. Everything a page loads comes from `site/`. The one
+  exception is a click on the download of the [Windows page](#windows-page), which asks GitHub's API.
 - **Strict Content Security Policy** (meta tag): `default-src 'none'; script-src 'self';
   style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`. That means no inline `<script>`, no `style="…"` attributes and no
   `on…=` handlers anywhere; SVG presentation attributes (`fill`, `stroke`, …) are fine. The one
@@ -65,10 +66,13 @@ maintained. The code in `site/` is the source of truth for the exact look.
 | `site/guide/reconnect/index.html` | [Automatic reconnect](#automatic-reconnect) |
 | `site/guide/mcp/index.html` | [MCP server](#mcp-server) |
 | `site/compare/index.html` | [Comparison page](#comparison-page) |
+| `site/windows/index.html` | [Windows page](#windows-page): the download of the newest beta |
 | `site/privacy/index.html` | The privacy policy (see [Privacy policy](#privacy-policy)) |
 | `site/assets/style.css` | All styles; design tokens as custom properties on `:root` |
 | `site/assets/theme.js` | Loaded in `<head>` before the stylesheet paints: applies the saved theme (no flash) |
 | `site/assets/main.js` | Theme button, mobile menu, copy buttons, format picker, live code demo (strings in English and Turkish) |
+| `site/assets/windows.js` | Only on the Windows page: finds the newest installer when its button is clicked |
+| `scripts/test-windows-download.js` | Self-test of that script, with a made-up GitHub (CI job **Site**, needs Node) |
 | `site/assets/img/` | Generated images (do not edit by hand) |
 | `site/llms.txt` | Plain-text summary for language-model tools: what it is, install, CLI, MCP setup, the agent skill, links (including the FAQ) |
 | `site/404.html`, `site/robots.txt`, `site/sitemap.xml` | The usual (the sitemap lists every indexable page with its `lastmod`, and both main pages with their `xhtml:link` language alternates) |
@@ -183,7 +187,7 @@ available only to screen readers.
 apps link to it ([MOBILE.md](MOBILE.md), phase 0). The same header (section links point to `/#…`) and footer as
 the main page, then one readable column (`.doc`): eyebrow "Privacy", `h1`, a one-sentence summary,
 "Last updated" with a `<time>`, an "In short" card, and short sections: who publishes PassTunnel,
-what the policy covers (the Mac app and CLI, the Android and iPhone apps, described as in
+what the policy covers (the Mac app and CLI, the Windows beta, the Android and iPhone apps, described as in
 development, and this website), information collected (none), what stays on the device (per
 platform), network connections (per platform: the user's VPN servers, the Mac's health check and
 *Fetch fingerprint* (FortiGate and Cisco AnyConnect), its clock checks (the FortiGate gateway after a rejected sign-in, Apple's time
@@ -226,6 +230,26 @@ diagnosis and Touch ID. Keep ordinary drop retries distinct from the app’s unr
 `site/guide/mcp/index.html` expands “Use with AI assistants (MCP)”. It explains the read-only tools,
 optional connect and disconnect, privacy and confirmation, setup for each client, the agent skill
 and platform availability. Keep commands in sync with `README.md` and `site/llms.txt`.
+
+## Windows page
+
+`site/windows/index.html`, English only: the link for people that always leads to the newest installer
+for Windows. GitHub's `releases/latest` leaves pre-releases out, and betas are pre-releases
+([RELEASING.md](RELEASING.md#betas-for-windows)). One readable column (`.doc`): the button, what it needs,
+install (with what Windows shows for an unsigned installer), check the file, update, uninstall, problems.
+Every statement must match the notes in `scripts/windows-beta.sh` and `docs/WINDOWS_INSTALLER.md`.
+
+- **The button** asks `https://api.github.com/repos/PassTunnel/passtunnel/releases` only when it is
+  clicked, without cookies or referrer, and never when the page opens. It takes the highest version that
+  has the installer, by the rules of the app (`windows/PassTunnel.App/Live/Updates.cs`), and builds the
+  address itself. Without scripts, and when GitHub does not answer, it leads to the list of releases.
+- **While nothing is published** it says so after the click. The page has no version and no date, so it
+  is never out of date.
+- **Policy.** Only this page has `connect-src https://api.github.com` in its Content Security Policy;
+  `check-site.sh` refuses it on any other page.
+- **No Download button in the header**, because that is the disk image for the Mac.
+- No other page links to it yet. The first beta should change "not available yet" in `README.md`,
+  `llms.txt`, the FAQ of both home pages, the guide and the comparison, together with a link to this page.
 
 ## Comparison page
 
@@ -367,6 +391,7 @@ the same reason.
   - Automatic reconnect: "VPN keeps disconnecting on your Mac? Set up auto-reconnect".
   - MCP server: "PassTunnel MCP server for AI assistants: VPN status and diagnosis".
   - Comparison: "FortiClient, GlobalProtect, Cisco and Tunnelblick alternative for Mac".
+  - Windows: "PassTunnel for Windows (beta): download and install".
   - Privacy: "Privacy policy · PassTunnel".
 - **JSON-LD**, one `<script type="application/ld+json">` block per page in `<head>`, a `@graph` of
   nodes that refer to each other by `@id` (`https://passtunnel.github.io/#organization`, `#website`,
@@ -383,6 +408,7 @@ the same reason.
   - Automatic reconnect and MCP server: each has a `TechArticle` with its section headings and
     a `BreadcrumbList` from Home through User guide to that page.
   - Comparison: `TechArticle` with its section headings and a `BreadcrumbList` from Home to the comparison.
+  - Windows: `WebPage` and a `BreadcrumbList`.
   - Privacy: `WebPage` with `dateModified` equal to its "Last updated" date, and a `BreadcrumbList`.
   - A change to the visible text that a block repeats (the FAQ, the guide's steps or section titles,
     the privacy date, a title or description) updates the block in the same pull request;
@@ -448,7 +474,7 @@ macOS 15 and GitHub's runners have) fails when:
   descriptors without `sizes`;
 - a resource loads from another origin (links to github.com and the site's own address are fine);
 - an `<img>` lacks `alt`, `width` or `height`;
-- the CSP meta tag is missing or changed.
+- the CSP meta tag is missing or changed (the [Windows page](#windows-page) has its own).
 
 ## Preview and deploy
 
