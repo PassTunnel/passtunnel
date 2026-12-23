@@ -15,6 +15,9 @@ again, and a person who was signed in before the installation connected at once 
 Windows 11 for ARM64 its first page opened, and a silent installation was refused with exit code 24. In run 51059139779 the first part passed again with the real 32-bit installer of 0.9.1 as the older version.
 Whether it starts on the PC of issue #408 is [open](#what-stays-open).
 
+**Updates by the app and by `passtunnel update`** (issue #430): in run 51283224274 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 18 seconds until the app was open again, and the command took
+that to 0.9.2.
+
 **Beside an older driver of another program** (issue #402), run 51003019954 showed with OpenVPN 2.6.19 and ovpn-dco 1.3.3: installing, connecting, the access list, the driver unloaded and loaded again, an update, a repair,
 and uninstalling with everything as before. After the other OpenVPN was uninstalled, PassTunnel did not connect any more. The service now restarts its adapter for that. In run 51010414163 every step of both parts
 of the proof passed, and with them what was open: PassTunnel goes on after OpenVPN 2.6 is uninstalled, an adapter that another program holds is left alone, one of theirs with our old device number too, and with
