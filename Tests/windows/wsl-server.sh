@@ -156,6 +156,7 @@ pushing_server tcp 11949 tun9 10.87.0.0 <<'EOF2'
 route 10.99.0.0 255.255.255.0
 dns server 1 address 10.87.0.1
 dns server 1 resolve-domains corp.example
+route-delay 0
 EOF2
 sed -i 's/^proto .*/proto tcp4-server/' tcp-server.conf
 cat >> tcp-server.conf <<EOF2

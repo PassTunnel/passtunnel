@@ -1226,6 +1226,9 @@ try {
         $reply = Connect-WithSignIn "$password$(New-Code)" 'one-time' $tcpProfile
         Assert-Reply $reply 'connected' '10.87.0.2/24, *; 1 routes; DNS 10.87.0.1 for corp.example'
         if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'TCP_CLIENT link remote' -Quiet)) { throw 'It was not over TCP.' }
+        # This server pushes it (issue #437).
+        if (!(Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch "Pushed option removed by filter: 'route-delay 0'" -Quiet)) { throw 'The pushed route-delay was not dropped.' }
+        if (Select-String -LiteralPath (Join-Path $stateDir 'openvpn.log') -SimpleMatch 'TEST ROUTES' -Quiet) { throw 'OpenVPN looks for its routes.' }
         Assert-Traffic $alice '10.87.0' '10.99.0.1'
         Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'tcp'
         Assert-SignIns $before @('alice appended accepted')

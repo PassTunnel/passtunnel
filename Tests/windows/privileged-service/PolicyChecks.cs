@@ -197,6 +197,11 @@ internal static class PolicyChecks
         Check("the config comes on standard input", arguments[configAt + 1] == "stdin");
         Check("the last filter drops what no other accepts, and all are before the config",
             Array.LastIndexOf(arguments, "--pull-filter") is var last && last < configAt && arguments[last + 1] == "ignore" && arguments[last + 2] == "");
+        // OpenVPN would wait for an address that the service does not know yet (issue #437).
+        foreach (var text in new[] { null, "", "route", "route-delay" })
+            Check($"a pushed route-delay is dropped, whatever the profile accepts ({text ?? "nothing"})",
+                PullFilters.Merge(text == null ? [] : [new PullFilter("accept", text)], OpenVpnArguments.AcceptedPushes)
+                    .First(filter => "route-delay 0".StartsWith(filter.Text, StringComparison.Ordinal)).Action == "ignore");
         foreach (var name in new[] { "--script-security", "--ifconfig-noexec", "--route-noexec", "--auth-retry", "--verb", "--mute", "--dev-node" })
             Check($"{name} wins over the config", Array.IndexOf(arguments, name) > configAt);
         // Level 3 has the server's DNS settings, level 4 the session token.
