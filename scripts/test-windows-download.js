@@ -79,6 +79,9 @@ async function findsNothing(what, words, pages) {
   await finds('a beta of the next version above a stable one', '1.10.0-beta.1', [[release('1.9.1'), release('1.10.0-beta.1')]]);
   await finds('1.10 above 1.9', '1.10.0', [[release('1.9.9'), release('1.10.0')]]);
   await finds('one on the second page', '1.9.1-beta.1', [full, [release('1.9.1-beta.1')]]);
+  await finds('a higher one on the second page', '1.9.1', [[release('1.9.1-beta.1'), ...full.slice(1)], [release('1.9.1'), release('1.9.0')]]);
+  await finds('a higher one on the first page', '1.9.1', [[release('1.9.1'), ...full.slice(1)], [release('1.9.1-beta.1')]]);
+  await finds('a higher one on the fifth page, which is the last', '1.9.1', [[release('1.9.1-beta.1'), ...full.slice(1)], full, full, full, [release('1.9.1'), ...full.slice(1)]]);
   await finds('no draft, no other kind of tag, no pre-release without a beta number, nothing broken', '1.0.0', [[
     release('3.0.0', { draft: true }), release('3.0.0-rc.1'), release('2.0.0', { beta: true }), release('4.0.0', { files: ['PassTunnel-3.0.0-Windows-x64.exe'] }),
     { ...release('5.0.0'), tag_name: 'v5.0.0/../../../x' }, null, {}, { tag_name: 'v6.0.0' }, { tag_name: 7 }, release('1.0.0')]]);

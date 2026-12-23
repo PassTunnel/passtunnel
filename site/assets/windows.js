@@ -40,15 +40,16 @@
     return found;
   }
 
-  function ask(page, signal) {
+  // The newest version of this page and all after it, or `found` when that is newer. A higher version can be on an older page.
+  function ask(page, signal, found) {
     return window.fetch(API + page, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: signal }).then(function (answer) {
       if (!answer.ok) throw new Error('GitHub answered ' + answer.status);
       return answer.json();
     }).then(function (releases) {
       if (!Array.isArray(releases)) throw new Error('not a list');
       var version = newest(releases);
-      // Only when a whole page is for others.
-      return version || releases.length < 100 || page === PAGES ? version : ask(page + 1, signal);
+      if (!version || (found && isNewer(found, version))) version = found;
+      return releases.length < 100 || page === PAGES ? version : ask(page + 1, signal, version);
     });
   }
 
@@ -78,7 +79,7 @@
     say('Asking GitHub for the newest version…');
     var stop = new window.AbortController();
     var timer = window.setTimeout(function () { stop.abort(); }, PATIENCE);
-    ask(1, stop.signal).then(function (version) {
+    ask(1, stop.signal, null).then(function (version) {
       if (!version) {
         say('There is no version for Windows to download yet. New ones appear in the ', 'list of releases', RELEASES);
         return;

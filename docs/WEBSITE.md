@@ -241,8 +241,9 @@ Every statement must match the notes in `scripts/windows-beta.sh` and `docs/WIND
 
 - **The button** asks `https://api.github.com/repos/PassTunnel/passtunnel/releases` only when it is
   clicked, without cookies or referrer, and never when the page opens. It takes the highest version that
-  has the installer, by the rules of the app (`windows/PassTunnel.App/Live/Updates.cs`), and builds the
-  address itself. Without scripts, and when GitHub does not answer, it leads to the list of releases.
+  has the installer, of all releases up to the fifth page of 100, by the rules of the app for versions
+  (`windows/PassTunnel.App/Live/Updates.cs`), and builds the address itself. Without scripts,
+  and when GitHub does not answer, it leads to the list of releases.
 - **While nothing is published** it says so after the click. The page has no version and no date, so it
   is never out of date.
 - **Policy.** Only this page has `connect-src https://api.github.com` in its Content Security Policy;
