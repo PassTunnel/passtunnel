@@ -458,6 +458,8 @@ little about a PC with x64, and nothing is installed.
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 The version of the one to try is 0.9.2. To tell a new build from the one on a computer, start the workflow by hand with another
 X.Y.Z above 0.9.1: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
+With X.Y.Z-beta.N, such as 0.9.4-beta.1, whoever installs it is offered the betas after it without a setting. Such a run leaves out the part
+"Update from the app and the command", which needs a stable version.
 
 If the job ends with "The hosted runner lost communication with the server", see [A lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner).
 

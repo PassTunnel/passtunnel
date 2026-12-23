@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version of the installer to try (X.Y.Z, higher than 0.9.1)
+        description: Version of the installer to try (X.Y.Z, or X.Y.Z-beta.N to be offered the betas after it. Higher than 0.9.1)
         type: string
         required: false
         default: 0.9.2
@@ -77,11 +77,12 @@ jobs:
         run: |
           # The value is not printed: it is whatever was typed when the workflow was started.
           $part = '(0|[1-9][0-9]{0,3})'
-          if ($env:NEW_VERSION -cnotmatch "\A$part\.$part\.$part\z") {
-            throw "The version must be X.Y.Z with plain numbers from 0 to 9999, for example 0.9.4."
+          if ($env:NEW_VERSION -cnotmatch "\A$part\.$part\.$part(-beta\.[1-9][0-9]{0,3})?\z") {
+            throw "The version must be X.Y.Z or X.Y.Z-beta.N with plain numbers up to 9999, for example 0.9.4 or 0.9.4-beta.1."
           }
           $beta = $env:BETA_VERSION -replace '-.*'
-          if ([Version]$env:NEW_VERSION -le [Version]$beta -or [Version]$env:NEW_VERSION -ge [Version]$env:BROKEN_VERSION) {
+          $new = $env:NEW_VERSION -replace '-.*'
+          if ([Version]$new -le [Version]$beta -or [Version]$new -ge [Version]$env:BROKEN_VERSION) {
             throw "The version must be higher than $beta and lower than $env:BROKEN_VERSION."
           }
 
@@ -215,6 +216,8 @@ jobs:
           path: ${{ runner.temp }}/installers
 
       - name: Install, connect, update and uninstall
+        # The part for updates needs a stable version: it offers the one to try to an app that takes no betas.
+        if: matrix.part != 'update' || !contains(inputs.version, '-')
         timeout-minutes: 65
         run: |
           ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" `
