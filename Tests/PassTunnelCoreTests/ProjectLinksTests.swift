@@ -48,6 +48,29 @@ final class ProjectLinksTests: XCTestCase {
         XCTAssertFalse(Self.sameRepository("passtunnel/homebrew-tap", "passtunnel/passtunnel"))
     }
 
+    /// Owner and name of every address of the app's repository or the tap, whoever the owner is, and of
+    /// every repository in an address of GitHub's API, whatever its name is.
+    static func repositories(in text: String) throws -> [String] {
+        let patterns = [
+            #"(?<!\bapi\.)github\.com/([A-Za-z0-9_.-]+/(?:passtunnel|homebrew-tap))\b"#,
+            #"\bapi\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]*[A-Za-z0-9_])"#,
+        ]
+        return try patterns.flatMap { pattern in
+            try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+                .matches(in: text, range: NSRange(text.startIndex..., in: text))
+                .map { String(text[Range($0.range(at: 1), in: text)!]) }
+        }
+    }
+
+    func testRepositoriesAreFoundInAddressesOfPagesAndOfTheAPI() throws {
+        XCTAssertEqual(try Self.repositories(in: "https://github.com/PassTunnel/passtunnel/releases"), ["PassTunnel/passtunnel"])
+        XCTAssertEqual(try Self.repositories(in: "git@github.com/acme/homebrew-tap.git"), ["acme/homebrew-tap"])
+        XCTAssertEqual(try Self.repositories(in: "https://api.github.com/repos/PassTunnel/passtunnel/releases?page=1"), ["PassTunnel/passtunnel"])
+        XCTAssertEqual(try Self.repositories(in: "https://api.github.com/repos/acme/passtunnel."), ["acme/passtunnel"])
+        XCTAssertEqual(try Self.repositories(in: "https://api.github.com/repos/PassTunnel/other/releases"), ["PassTunnel/other"])
+        XCTAssertEqual(try Self.repositories(in: "https://api.github.com/meta"), [])
+    }
+
     func testRepositoryAndTapMatchReleaseEnv() throws {
         let env = try Self.releaseEnv()
         let repo = try XCTUnwrap(env["GITHUB_REPO"])
@@ -55,9 +78,6 @@ final class ProjectLinksTests: XCTestCase {
         let tapOwner = try XCTUnwrap(tapRepo.split(separator: "/").first)
         let tapName = "\(tapOwner)/\(tapRepo.split(separator: "/")[1].replacingOccurrences(of: "homebrew-", with: ""))"
 
-        let repoPattern = try NSRegularExpression(
-            pattern: #"github\.com/([A-Za-z0-9_.-]+/(?:passtunnel|homebrew-tap))\b"#,
-            options: .caseInsensitive)
         let tapPattern = try NSRegularExpression(
             pattern: #"\b([A-Za-z0-9_.-]+/tap)/passtunnel\b|brew trust ([A-Za-z0-9_.-]+/tap)\b"#,
             options: .caseInsensitive)
@@ -67,8 +87,7 @@ final class ProjectLinksTests: XCTestCase {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let range = NSRange(text.startIndex..., in: text)
             let name = url.path.replacingOccurrences(of: Self.root.path + "/", with: "")
-            for m in repoPattern.matches(in: text, range: range) {
-                let found = String(text[Range(m.range(at: 1), in: text)!])
+            for found in try Self.repositories(in: text) {
                 seen += 1
                 let expected = found.lowercased().hasSuffix("/homebrew-tap") ? tapRepo : repo
                 if !Self.sameRepository(found, expected) { problems.append("\(name): github.com/\(found), expected \(expected)") }
