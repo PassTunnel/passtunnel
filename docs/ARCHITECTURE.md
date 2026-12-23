@@ -891,7 +891,8 @@ PassTunnel session is active. Sessions are counted by `HelperSessions` from the 
 only root writes there), which is where tools adopted by a restarted helper run, with launchd as their
 parent; and the same tools inside an app bundle whose identifier is PassTunnel's (or that is gone,
 replaced by the update). So other users' sessions and adopted tools count too;
-plus the profiles the app itself sees as active. While sessions are active it notifies once ("The
+plus the profiles the app itself sees as active. If macOS does not list the processes, the update waits as if one
+were running. While sessions are active it notifies once ("The
 helper needs an update"), Settings → Helper says it updates itself, and the app re-evaluates on every
 5 s reload, so the update runs right after the last session ends.
 
