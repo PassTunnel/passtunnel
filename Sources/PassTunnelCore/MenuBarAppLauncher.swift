@@ -24,6 +24,18 @@ public struct MenuBarAppLauncher {
         }
     }
 
+    /// For a command that replaces the app: notes now where the app is and whether it runs, and returns what
+    /// opens it afterwards. Afterwards this process's own path leads to the replaced copy. Waits until it runs: a
+    /// command that ends right after `open` opens nothing.
+    @MainActor public func reopening(optedOut: Bool) -> @MainActor () async -> Void {
+        let url = appURL()
+        guard let url, Self.shouldLaunch(appURL: url, isRunning: isRunning(url), optedOut: optedOut) else { return {} }
+        return {
+            open(url)
+            for _ in 0..<50 where !isRunning(url) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
+    }
+
     #if os(macOS)
     public static let system = Self(
         appURL: {
