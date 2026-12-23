@@ -194,7 +194,7 @@ and Windows 11, x64. On a 32-bit Windows the file does not start, and Windows sa
 The folder is always `%ProgramFiles%\PassTunnel`. The service trusts only a folder that administrators alone can change, and a choice would make it easy
 to pick another.
 
-1. Look: no other program has an installed file open, the files are complete, no newer version is installed, the driver, the service and the adapter's name are free or ours.
+1. Look: no other program has an installed file open ([Files that are open](#files-that-are-open)), the files are complete, no newer version is installed, the driver, the service and the adapter's name are free or ours.
    Until here nothing is changed. A program that has a file open is named with its process number, and never ended.
 2. Close the app of every user. It is asked first, as Windows does it for an update. Windows cannot ask in another session, so the person there gets a message for half a
    minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
@@ -211,6 +211,12 @@ From step 3 on the registry says `Unfinished`, with the version before. Taking t
 written beside it. If the way back does not work either (exit code 31), the value and the old folder stay, and the next installer goes back first, also one that then installs nothing.
 
 The same version again repairs an installation, also a service that starts another program or as another account. An older one is refused.
+
+### Files that are open
+
+Windows tells which programs have an installed file open (Restart Manager). On a real PC it took 60 seconds to answer, and named two processes that were gone by then (issue #440). So whoever it names is asked for
+by number and start time, and a process that has ended does not count. The installer looks at least twice and gives them ten seconds. After that it names them and offers to try again; nothing was changed then. Without windows,
+and in an update from the app, it stops with the exit code 25. After any failure the button of the window says "Close".
 
 ### The group, and the first start
 
