@@ -169,7 +169,8 @@ public sealed record Release(ReleaseVersion Version, long Installer, long? State
 public sealed class Updates
 {
     /// <param name="Newer">The tag of the newer version that was there, so that it is still shown after a restart.</param>
-    private sealed record Seen(DateTimeOffset At, string? Newer);
+    /// <param name="Installs">Whether this app could install it.</param>
+    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false);
 
     private const string FileName = "updates.json";
     private static readonly TimeSpan Day = TimeSpan.FromDays(1), AfterStart = TimeSpan.FromMinutes(1);
@@ -193,7 +194,7 @@ public sealed class Updates
         last = seen.At;
         shown.LastUpdateCheck = seen.At.ToLocalTime();
         if (Release.OfTag(seen.Newer) is { } version && version > updater.Own && (withBetas || !version.IsBeta))
-            (shown.NewVersion, shown.Update) = (version, UpdateState.Available);
+            (shown.NewVersion, shown.InstallsUpdates, shown.Update) = (version, updater.CanInstall && seen.Installs, UpdateState.Available);
     }
 
     /// Several times a second. Not at once after the start, when Windows may just be connecting to the network.
@@ -201,6 +202,8 @@ public sealed class Updates
     {
         // An answer that is on its way sees by itself that it was another question.
         if (shown.Update == UpdateState.Checking) return;
+        // The version that is shown is the one that is being installed.
+        if (shown.Step != UpdateStep.None) return;
         if (shown.GetsBetas != withBetas) ChooseBetas();
         if (!shown.CheckForUpdates || time.GetElapsedTime(start) < AfterStart) return;
         // Also when the clock was set back, and the last time is far ahead.
@@ -258,7 +261,7 @@ public sealed class Updates
     private void Save()
     {
         if (last is not { } at) return;
-        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null);
+        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates);
         try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(seen)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
     }

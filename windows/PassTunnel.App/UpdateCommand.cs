@@ -10,15 +10,16 @@ namespace PassTunnel.App;
 /// `passtunnel update [--check] [--yes] [--json]`: the button "Update" for a command line, with the same `Updater`. Names, exit codes, errors and
 /// words are the Mac's (docs/CLI-JSON.md), and what it does meanwhile goes to the standard error there too. One thing differs: this program lies in the folder that the installer replaces, so it has to end before the installer
 /// is done. It says so with an exit code and a status of its own, and `update --check` tells afterwards how it went.
-internal sealed class UpdateCommand(Updater updater, bool withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask)
+internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask)
 {
     public const string Usage = "passtunnel update [--check] [-y|--yes] [--json]";
 
     private const int Ok = 0, Usages = 2, Refused = 4, Available = 8, Failed = 9, Started = 10, Interrupted = 130;
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
+    /// <param name="withBetas">Asked again before the installer starts: the user can turn them off in the app meanwhile.</param>
     /// <param name="ask">Shows a question and returns the answer, or null when there is nobody to ask.</param>
-    public static async Task<int> Run(string[] args, Updater updater, bool withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors,
+    public static async Task<int> Run(string[] args, Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors,
         Func<string, bool?> ask, CancellationToken cancel = default)
     {
         var command = new UpdateCommand(updater, withBetas, service, time, output, errors, ask) { isJson = args.Contains("--json") };
@@ -37,7 +38,7 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
         // A failure is over when that version is here after all.
         var last = updater.Installer.Last is { } known && (known.ExitCode is null or 0 || known.Version > updater.Own) ? known : null;
         Release? found;
-        try { found = await updater.Look(withBetas, cancel); }
+        try { found = await updater.Look(withBetas(), cancel); }
         catch (UpdateFailed e)
         {
             // Perhaps there is no network because that update went wrong.
@@ -64,7 +65,7 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
 
     private async Task<int> Update(bool isAgreed, CancellationToken cancel)
     {
-        if (await updater.Look(withBetas, cancel) is not { } found)
+        if (await updater.Look(withBetas(), cancel) is not { } found)
         {
             if (isJson) Report("up_to_date", null, false, null);
             else output.WriteLine(UpToDate);
@@ -82,6 +83,11 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
         int? stopped = null;
         var isStarted = await updater.Install(found, _ => { }, async () =>
         {
+            if (found.Version.IsBeta && !withBetas())
+            {
+                stopped = Error(Refused, "cancelled", "Betas were turned off in the app meanwhile. Nothing was changed.");
+                return Consent.No;
+            }
             // Made while it downloaded.
             var now = await Ending();
             if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;

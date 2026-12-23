@@ -29,6 +29,8 @@ internal static class UpdateChecks
         ("a download follows one redirect, to GitHub's storage", Redirects),
         ("a download that is cut, too long or refused is none", Cut),
         ("one click downloads, checks and starts the update", Clicked),
+        ("another version than the clicked one is shown first, and needs a click of its own", OnlyWhatWasClicked),
+        ("the version that is shown is the one that is being installed", ShownIsInstalled),
         ("without a valid signature nothing is started", NotSigned),
         ("a signed older version is no update", Downgrade),
         ("another file than the signed one is not started", OtherFile),
@@ -37,7 +39,7 @@ internal static class UpdateChecks
         ("a download can be cancelled, and goes on in the background", Cancelled),
         ("the setup is told what was chosen, and whether a connection may end", ToldWhat),
         ("it asks before it ends the connection of another user, and says no more than that", AsksForOthers),
-        ("an installer that nobody hears of any more does not run", LastRead),
+        ("an update runs as long as its own programs do", LastRead),
         ("it asks before it ends a connection", AsksFirst),
         ("it asks about a connection that came up meanwhile, and waits for a form", AsksAgain),
         ("nothing is installed without a click", NeverAlone),
@@ -68,6 +70,14 @@ internal static class UpdateChecks
         world ??= new World();
         world.Releases.Answer = Answer($"v{Newer}");
         (world.Releases.Assets[5], world.Releases.Assets[6]) = (Installer, Signed(Newer.ToString(), Installer));
+        return world;
+    }
+
+    internal static World OfferBeta()
+    {
+        var world = Offer();
+        world.Releases.Answer = Answer("v9.9.0-beta.2", more: "\"prerelease\":true,");
+        world.Releases.Assets[6] = Signed("9.9.0-beta.2", Installer);
         return world;
     }
 
@@ -159,7 +169,7 @@ internal static class UpdateChecks
         var world = new World { Releases = { Answer = Answer("v9.8.7") } };
         Check(world);
         world.Restart();
-        Same((UpdateState.Available, Newer), (world.App.Settings.Update, world.App.Settings.NewVersion), "after a restart");
+        Same((UpdateState.Available, Newer, true), (world.App.Settings.Update, world.App.Settings.NewVersion, world.App.Settings.ShowsInstall), "after a restart");
         world.Releases.Answer = null;
         Check(world);
         Same((UpdateState.Failed, true), (world.App.Settings.Update, world.App.Settings.HasNewVersion), "without an answer");
@@ -276,8 +286,10 @@ internal static class UpdateChecks
             waits.SetResult(Encoding.UTF8.GetBytes(list));
             world.Loop.Settle();
             Same((UpdateState.Available, Newer), (settings.Update, settings.NewVersion), "the version for everybody");
-            That(world.Installer.Chosen?.Version != "9.9.0-beta.2", "the beta is installed");
-            Same(installs ? 1 : 0, world.Installer.Started.Count, "started");
+            // Whoever has clicked has seen the beta.
+            Same(0, world.Installer.Started.Count, "started");
+            Click(world);
+            Same("9.8.7", world.Installer.Chosen?.Version, "after another click");
         }
         // And nobody answers.
         var silent = Offer();
@@ -292,10 +304,8 @@ internal static class UpdateChecks
         silent.Loop.Settle();
         Same((UpdateState.Failed, false), (silent.App.Settings.Update, silent.App.Settings.HasNewVersion), "a beta without an answer");
         // While the beta itself is.
-        var second = Offer();
+        var second = OfferBeta();
         second.App.Settings.GetsBetas = true;
-        second.Releases.Answer = Answer("v9.9.0-beta.2", more: beta);
-        second.Releases.Assets[6] = Signed("9.9.0-beta.2", Installer);
         Check(second);
         second.Releases.Holds = new();
         Click(second);
@@ -513,6 +523,51 @@ internal static class UpdateChecks
         Same(1, world.Installer.Started.Count, "started");
     }
 
+    private static void OnlyWhatWasClicked()
+    {
+        foreach (var other in new[] { "9.8.6", "9.8.8" })
+        {
+            var world = Found();
+            world.Releases.Answer = Answer($"v{other}");
+            world.Releases.Assets[6] = Signed(other, Installer);
+            Click(world);
+            Same((other, UpdateStep.None, 0, 0), (world.App.Settings.NewVersion!.ToString(), world.App.Settings.Step, world.Releases.Downloaded.Count, world.Installer.Started.Count), "the first click");
+            That(world.App.Settings.ShowsInstall && world.App.Settings.UpdateText.Contains(other), "it is not shown");
+            Click(world);
+            Same(other, world.Installer.Chosen?.Version, "the second click");
+        }
+        // It changes while the app asks about the connection.
+        var asked = new World();
+        asked.Connect(asked.Add());
+        Found(asked);
+        Click(asked);
+        asked.Releases.Answer = Answer("v9.8.8");
+        asked.Pass(120);
+        asked.Time.Set(Start.AddSeconds(2 * Day));
+        asked.Pass(1);
+        Same("9.8.8", asked.App.Settings.NewVersion!.ToString(), "looked meanwhile");
+        ((UpdateQuestion)asked.App.Dialog!).Update.Execute(null);
+        asked.Loop.Settle();
+        Same((0, 0), (asked.Releases.Downloaded.Count, asked.Installer.Started.Count), "after the answer");
+    }
+
+    private static void ShownIsInstalled()
+    {
+        var world = Found();
+        world.Pass(61);
+        world.Releases.Holds = new();
+        Click(world);
+        var asked = world.Releases.Asked;
+        world.Releases.Answer = $"[{One("v9.9.0-beta.2", more: "\"prerelease\":true,")},{One("v9.9.0")}]";
+        world.App.Settings.GetsBetas = true;
+        world.Time.Set(Start.AddSeconds(2 * Day));
+        world.Pass(5);
+        Same((UpdateStep.Downloading, Newer, asked), (world.App.Settings.Step, world.App.Settings.NewVersion, world.Releases.Asked), "while it downloads");
+        world.App.Settings.CancelInstall.Execute(null);
+        world.Pass(5);
+        Same((UpdateStep.None, new ReleaseVersion(9, 9, 0)), (world.App.Settings.Step, world.App.Settings.NewVersion!), "afterwards");
+    }
+
     private static void NotSigned()
     {
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -628,6 +683,8 @@ internal static class UpdateChecks
         That(unsigned.App.Settings is { HasNewVersion: true, ShowsInstall: false, ShowsCheck: true }, "a release without a signature has a button to update");
         Click(unsigned);
         Refuses(unsigned);
+        unsigned.Restart();
+        That(unsigned.App.Settings is { HasNewVersion: true, ShowsInstall: false, ShowsCheck: true }, "it has the button after a restart");
         // The next one has it again.
         Check(Offer(unsigned));
         That(unsigned.App.Settings.ShowsInstall, "there is no button any more");
@@ -721,14 +778,11 @@ internal static class UpdateChecks
 
     private static void LastRead()
     {
-        LastUpdate? Read(string? text, bool runs = true, int minutes = 1) => LastUpdate.Read(text, runs, Start.AddMinutes(minutes));
+        LastUpdate? Read(string? text, bool runs = true) => LastUpdate.Read(text, runs);
         var began = $"9.8.7 - {Start.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}";
         Same(new LastUpdate(Newer, null, Start), Read(began), "while it works");
         Same(new LastUpdate(Newer, 1, Start), Read(began, runs: false), "without a process");
-        // Another program can have the name of the setup.
-        Same(new LastUpdate(Newer, 1, Start), Read(began, minutes: 36), "after a long time");
-        Same(new LastUpdate(Newer, 1, Start), Read(began, minutes: -36), "from the future");
-        Same(new LastUpdate(Newer, 27, Start), Read(began.Replace('-', '#').Replace(" # ", " 27 ").Replace('#', '-'), minutes: 500), "its end");
+        Same(new LastUpdate(Newer, 27, Start), Read(began.Replace('-', '#').Replace(" # ", " 27 ").Replace('#', '-')), "its end");
         foreach (var text in new[] { null, "", "9.8.7", "9.8 0 2026-12-23T10:00:00Z", "9.8.7 0 yesterday", began + " more" }) Same(null, Read(text), $"\"{text}\"");
     }
 

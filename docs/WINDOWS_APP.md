@@ -79,7 +79,7 @@ connected. It also shows how long connecting took and, when nothing is connected
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
 - **It ends a connection**, also one of another user of the PC, so it asks first. `--yes` answers that question and no other. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
-- Betas are included if the settings of the app say so.
+- Betas are included if the settings of the app say so. If they are turned off while a beta is downloaded, it is not installed: `cancelled`, with the exit code 4.
 
 ## What it stores
 
@@ -92,7 +92,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
 | `settings.json` | the settings |
 | `update` | a folder with the download of an update, only while one is being installed |
-| `updates.json` | when it was last asked whether there is a newer version, and which |
+| `updates.json` | when it was last asked whether there is a newer version, which, and whether it can be installed from the app |
 | `running` | open while the app runs, always empty |
 
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another

@@ -23,7 +23,6 @@ public sealed class Updating
     public Updating(AppState app, Updates updates, Updater updater, IDesktop desktop, TimeProvider time)
     {
         (this.app, this.updates, this.updater, this.desktop, this.time, shown) = (app, updates, updater, desktop, time, app.Settings);
-        shown.InstallsUpdates = updater.CanInstall;
         updater.Clear();
     }
 
@@ -45,11 +44,13 @@ public sealed class Updating
     {
         if (shown.Step != UpdateStep.None || shown.Update == UpdateState.Checking) return;
         shown.Problem = null;
+        // What the user has clicked.
+        var offer = shown.NewVersion;
         // First of all, so that nobody waits for a download that is not wanted then.
         var agreed = Connection;
         if (agreed != null && !await Ask(agreed)) return;
-        // The list can be a day old, and a release can have been taken back.
-        if (await updates.Look() is not { } release) return;
+        // The list can be a day old, and a release can have been taken back. Another one is shown now, and needs another click.
+        if (await updates.Look() is not { } release || release.Version != offer) return;
 
         (shown.Downloaded, shown.Step) = (0, UpdateStep.Downloading);
         using var stop = cancel = new CancellationTokenSource();

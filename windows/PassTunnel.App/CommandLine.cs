@@ -52,7 +52,7 @@ internal static class CommandLine
         {
             Console.OutputEncoding = new UTF8Encoding(false);
             var updater = UpdateInstaller.OfThisBuild;
-            return UpdateCommand.Run(args, updater, Preferences.Load(new DiskFiles(DiskFiles.DefaultRoot)).GetsBetas(updater.Own), new PipeService(ServiceManager.IsInstalled),
+            return UpdateCommand.Run(args, updater, () => Preferences.Load(new DiskFiles(DiskFiles.DefaultRoot)).GetsBetas(updater.Own), new PipeService(ServiceManager.IsInstalled),
                 TimeProvider.System, Console.Out, Console.Error, Ask, stop.Token).GetAwaiter().GetResult();
         }
         finally { Console.OutputEncoding = before; }

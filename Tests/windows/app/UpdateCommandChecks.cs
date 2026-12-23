@@ -18,6 +18,7 @@ internal static class UpdateCommandChecks
         ("command line: update says what is missing before it downloads", NotHere),
         ("command line: update asks before it ends a connection, and --yes answers", Asks),
         ("command line: update asks about a connection that came up meanwhile", AsksAgain),
+        ("command line: update installs no beta when betas are turned off meanwhile", BetasOff),
         ("command line: update answers nothing that Windows asks", Declined),
         ("command line: update can be interrupted", Interrupted),
         ("command line: update takes no other words", Words)
@@ -28,13 +29,13 @@ internal static class UpdateCommandChecks
         public JsonObject Json => JsonNode.Parse(Output)!.AsObject();
     }
 
-    private static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default)
+    private static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null)
     {
         // There is no window, so nothing takes turns.
         SynchronizationContext.SetSynchronizationContext(null);
         var (output, errors, questions) = (new StringWriter(), new StringWriter(), new List<string>());
         var updater = world.Updater;
-        var exit = UpdateCommand.Run([.. $"update {words}".Split(' ', StringSplitOptions.RemoveEmptyEntries)], updater, updater.Own.IsBeta, world.Service, world.Time, output, errors, question =>
+        var exit = UpdateCommand.Run([.. $"update {words}".Split(' ', StringSplitOptions.RemoveEmptyEntries)], updater, withBetas ?? (() => updater.Own.IsBeta), world.Service, world.Time, output, errors, question =>
         {
             questions.Add(question);
             return says;
@@ -187,6 +188,20 @@ internal static class UpdateCommandChecks
             world.Service.AnswersStatus = () => Task.FromResult(asked++ == 0 ? new Reply("disconnected") : FakeService.Connected);
             var said = Run(world, "", says);
             Same((says ? 10 : 4, 1, says ? 1 : 0), (said.Exit, said.Questions.Count, world.Installer.Started.Count), "after the answer");
+        }
+    }
+
+    private static void BetasOff()
+    {
+        foreach (var isOff in new[] { false, true })
+        {
+            var world = UpdateChecks.OfferBeta();
+            // The choice is read when it looks, and again before the installer starts.
+            var asked = 0;
+            var said = Run(world, "--yes --json", withBetas: () => asked++ == 0 || !isOff);
+            if (isOff) Error(said, 4, "cancelled");
+            else Same(10, said.Exit, "a beta that is wanted");
+            Same((isOff ? 0 : 1, 0), (world.Installer.Started.Count, world.UpdateFolder.Files.Count), "started, and left");
         }
     }
 
