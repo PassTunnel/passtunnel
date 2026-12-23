@@ -42,7 +42,7 @@ public static class Failures
             return new(FailureKind.Dropped, sent, WhyLost(reply.Reason, hasMoved), Word: Words(reply.Detail));
         if (wasUp) return new(FailureKind.Dropped, sent, reply.Code == "disconnected" ? Shown(reply) : Reason(reply));
         if (reply is { Code: "connect_failed", Reason: Reasons.Timeout })
-            return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, PipeClient.ConnectSeconds));
+            return new(FailureKind.Unreachable, sent, string.Format(Texts.TimedOut, PipeClient.ConnectSeconds), Word: Words(reply.Detail));
         // OpenVPN ends without having sent anything when no server answers.
         if (IsNoAnswer(reply.Code, reply.Reason, sent))
             return new(FailureKind.Unreachable, sent, Words(reply.Detail));

@@ -7,6 +7,8 @@ public struct OVPNWindowsOptions {
     static let ignored: Set<String> = [
         "block-outside-dns", "register-dns", "dhcp-renew", "dhcp-release", "dhcp-pre-release", "dhcp-internal",
         "rdns-internal", "ip-win32", "route-method", "tap-sleep", "pause-exit", "windows-driver", "disable-dco",
+        // Makes OpenVPN look for up to 30 seconds whether Windows has its address and routes, which it does not set here.
+        "route-delay",
         // The service reads what OpenVPN prints, so its form is not the profile's to choose.
         "suppress-timestamps", "machine-readable-output", "errors-to-stderr"
     ]

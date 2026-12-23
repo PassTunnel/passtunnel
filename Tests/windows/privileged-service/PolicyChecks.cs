@@ -103,7 +103,7 @@ internal static class PolicyChecks
         foreach (var line in new[]
         {
             "block-outside-dns", "setenv opt block-outside-dns", "\"block-outside-dns\"", "--block-outside-dns", " \tregister-dns\r",
-            "'ip-win32' netsh", "ip-win32 dynamic", "route-method exe", "dhcp-renew", "pause-exit", "windows-driver wintun",
+            "'ip-win32' netsh", "ip-win32 dynamic", "route-method exe", "dhcp-renew", "pause-exit", "windows-driver wintun", "route-delay", "route-delay 5 30",
             "disable-dco", "register-dns # comment", "\\ register-dns",
             // OpenVPN splits at everything C's isspace() knows.
             "setenv\vopt block-outside-dns", "\fregister-dns", "ip-win32\fnetsh", "route-method\rexe"
@@ -401,8 +401,14 @@ internal static class PolicyChecks
         Check("the address counts once it is complete", up.Address == null);
         up.Handle(">UPDOWN:ENV,END");
         Check("the address and MTU are read", up.Address == new TunnelAddress(IPAddress.Parse("10.77.0.2"), 24) && up.Mtu == 1400);
-        up.Handle(">STATE:1,CONNECTED,ERROR,10.77.0.2,,,,");
-        Check("connected with errors is not connected", !up.IsCompleted);
+        foreach (var error in new[] { "ERROR", "ROUTE_ERROR" })
+            Check($"connected with {error} is not connected, and ends the session at once",
+                Code(() => up.Handle($">STATE:1,CONNECTED,{error},10.77.0.2,,,,")) == "internal_error" && !up.IsCompleted);
+        var (steps, _) = New();
+        string StepAfter(string state) { steps.Handle($">STATE:1,{state},,,,,,"); return steps.Step; }
+        Check("how far it got", steps.Step == "waiting for the server" && StepAfter("TCP_CONNECT") == "waiting for the server" && StepAfter("AUTH") == "signing in"
+            && StepAfter("GET_CONFIG") == "waiting for the server's settings" && StepAfter("ASSIGN_IP") == "setting up the adapter"
+            && StepAfter("SOMETHING_NEW") == "setting up the adapter" && StepAfter("RECONNECTING") == "waiting for the server");
         up.Handle(">STATE:1,CONNECTED,SUCCESS,10.77.0.2,192.0.2.1,1194,,");
         Check("connected", up.IsCompleted);
         up.Handle(">STATE:1,EXITING,tls-error,,,,,");
