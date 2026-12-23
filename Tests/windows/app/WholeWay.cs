@@ -164,8 +164,11 @@ internal static class WholeWay
         Ask("kill openvpn");
         Lost("openvpn");
         var output = new StringWriter();
-        Same(0, CommandLine.Run(["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library),
-            new PipeService(ServiceManager.IsInstalled), TimeProvider.System, output, new StringWriter(), () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot))).GetAwaiter().GetResult(), "exit of the command");
+        // On a thread of its own, because the command is a program without the loop that this one stops for it.
+        var exit = Task.Run(() => CommandLine.Run(
+            ["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library), new PipeService(ServiceManager.IsInstalled),
+            TimeProvider.System, output, output, () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)))).GetAwaiter().GetResult();
+        That(exit == 0, $"the command ends with {exit}: {output}");
         var status = JsonNode.Parse(output.ToString())![0]!;
         That((string?)status["state"] == "disconnected" && (string?)status["reconnect"]?["phase"] == "waiting" && (int?)status["reconnect"]?["attempt"] == 1, $"the command says: {output}");
         UpAgain("openvpn.exe was killed");
