@@ -64,6 +64,9 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     }
 
     private Round? round;
+
+    /// What the command can read at the moment.
+    private ReconnectRecord? noted;
     private NetworkState? seen;
     private long? lastTick, wokeAt, endingAt;
 
@@ -128,7 +131,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         if (round is not { Phase: Phase.Trying } mine || mine.Profile != profile) return false;
         (mine.Phase, mine.UpAt) = (Phase.Up, time.GetTimestamp());
         profile.Reconnect = null;
-        ReconnectRecord.Delete(files);
+        Forget();
         return true;
     }
 
@@ -144,7 +147,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     {
         var old = round;
         round = null;
-        ReconnectRecord.Delete(files);
+        Forget();
         if (old == null) return;
         old.Profile.Reconnect = null;
         if (old.Profile.Connection is not Connection.Reconnecting) return;
@@ -201,9 +204,12 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
             round = null;
             connector.Held(up.Profile);
         }
-        if (round is not { Phase: Phase.Waiting, Due: { } due } mine) return;
-        if (time.GetTimestamp() >= due) Try(mine);
-        else ShowSeconds(mine);
+        if (round is { Phase: Phase.Waiting, Due: { } due } mine)
+        {
+            if (time.GetTimestamp() >= due) Try(mine);
+            else ShowSeconds(mine);
+        }
+        if (round is { Phase: not Phase.Up } now) Note(now);
     }
 
     /// Right before a try sends something. It can have waited for its code for minutes, and be faster than the next `Tick`.
@@ -269,8 +275,31 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     {
         mine.Profile.Reconnect = new(mine.Tries + 1);
         ShowSeconds(mine);
-        var record = ReconnectRecord.New(mine.Profile.Id, mine.Due == null ? ReconnectRecord.NoNetwork : ReconnectRecord.Waiting, mine.Tries + 1, MaxTries);
-        (record with { NextTryAt = mine.Due == null ? null : time.GetUtcNow().AddSeconds((mine.Due.Value - time.GetTimestamp()) / (double)time.TimestampFrequency) }).Save(files);
+        Note(mine);
+    }
+
+    /// For `passtunnel status`. A try that waits for its code waits there too: nothing has begun yet. The time of the next one is written anew when the clock
+    /// was changed.
+    private void Note(Round mine)
+    {
+        var isTrying = mine.Phase == Phase.Trying;
+        var seconds = isTrying ? (mine.Profile.Connection as Connection.WaitingForCode)?.Seconds
+            : mine.Due is { } due ? (due - time.GetTimestamp()) / (double)time.TimestampFrequency : (double?)null;
+        var phase = seconds != null ? ReconnectRecord.Waiting : isTrying ? ReconnectRecord.Connecting : ReconnectRecord.NoNetwork;
+        var next = ReconnectRecord.New(mine.Profile.Id, phase, isTrying ? Math.Max(1, mine.Tries) : mine.Tries + 1, MaxTries) with
+        {
+            NextTryAt = seconds is { } left ? time.GetUtcNow().AddSeconds(left) : null
+        };
+        // The seconds of a code are whole ones.
+        if (noted != null && noted with { NextTryAt = next.NextTryAt } == next && !((next.NextTryAt - noted.NextTryAt)?.Duration() >= TimeSpan.FromSeconds(2))) return;
+        noted = next;
+        next.Save(files);
+    }
+
+    private void Forget()
+    {
+        noted = null;
+        ReconnectRecord.Delete(files);
     }
 
     private void ShowSeconds(Round mine)
@@ -291,7 +320,6 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         mine.Tries++;
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
-        ReconnectRecord.New(mine.Profile.Id, ReconnectRecord.Connecting, mine.Tries, MaxTries).Save(files);
         if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops)) End();
     }
 
@@ -299,6 +327,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     {
         var profile = mine.Profile;
         round = null;
+        noted = null;
         profile.Reconnect = null;
         profile.Connection = new Connection.Failed(failure with { Stopped = reason });
         profile.Log(time.GetLocalNow(), FailureCard.WhyStopped(reason), Tone.Bad);

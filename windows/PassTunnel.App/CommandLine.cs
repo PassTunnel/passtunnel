@@ -93,7 +93,7 @@ internal static class CommandLine
                     return Unavailable();
                 var now = time.GetUtcNow();
                 // The service knows of a connection better than the app's file, and a file of an app that has ended says nothing of what comes.
-                if (reconnects?.Invoke() is { } record && (record.Phase == ReconnectRecord.GaveUp || record.IsAlive) && !rows.Any(row => row.Status.State == "connected")
+                if (reconnects?.Invoke() is { } record && record.IsAlive && !rows.Any(row => row.Status.State == "connected")
                     && rows.FindIndex(row => row.Profile.Id == record.Profile) is >= 0 and var at
                     && !rows.Where((_, i) => i != at).Any(row => row.Status.State != "disconnected"))
                     rows[at] = rows[at] with { Reconnect = record };

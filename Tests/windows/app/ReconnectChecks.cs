@@ -1171,6 +1171,13 @@ internal static class ReconnectChecks
         var next = world.Time.GetUtcNow().AddSeconds(5);
         That(Math.Abs((DateTimeOffset.Parse((string)row["next_try_at"]!) - next).TotalSeconds) < 2, "when the next one is");
         That(Text().Contains($"reconnecting, try 1 of 10 at {(string)row["next_try_at"]!}"), Text());
+        foreach (var off in new[] { TimeSpan.FromHours(-3), TimeSpan.Zero })
+        {
+            world.Time.ClockIsOff = off;
+            world.Pass(0.25);
+            next = world.Time.GetUtcNow().AddSeconds(5);
+            That(Math.Abs((DateTimeOffset.Parse((string)Row()["next_try_at"]!) - next).TotalSeconds) < 2, $"when the next one is, with a clock that is {off} off: {Text()}");
+        }
         world.Pass(12);
         Same((2, 1), ((int)Row()["reconnect"]!["attempt"]!, (int)Row()["tries"]!), "after one that failed");
 
@@ -1200,6 +1207,17 @@ internal static class ReconnectChecks
         That(!world.Files.Contents.ContainsKey("reconnect.json"), "the note stays");
         Same(null, CommandChecks.Json(world)[1]!["reconnect"], "another profile");
         That(!other.IsActive, "the other one");
+        // While a try waits for its code, nothing has begun, and the window says the same.
+        {
+            (world, work) = Up();
+            WaitForCode(world, work);
+            world.Pass(0.5);
+            row = Row();
+            var seconds = ((Connection.WaitingForCode)work.Connection).Seconds;
+            Same(("disconnected", "waiting", 1, 0), ((string?)row["state"], (string?)row["reconnect"]!["phase"], (int)row["reconnect"]!["attempt"]!, (int)row["tries"]!), "while it waits for a code");
+            That(Math.Abs((DateTimeOffset.Parse((string)row["next_try_at"]!) - world.Time.GetUtcNow()).TotalSeconds - seconds) < 2, $"when the code comes: {Text()}, {seconds} s");
+        }
+
         // What a program can read is said once and for all.
         Same(
             "tries_used sign_in_refused sign_in_in_doubt sign_in_expired unstable in_use not_lost no_use unwanted codes_in_doubt",
@@ -1218,6 +1236,9 @@ internal static class ReconnectChecks
             dead.Save(world.Files);
             var row = CommandChecks.Json(world)[0]!;
             That(row["reconnect"] == null && row["next_try_at"] == null && row["tries"] == null, "an app that has ended reconnects");
+            // Nor what it said when it gave up.
+            (dead with { Phase = ReconnectRecord.GaveUp, Stopped = "tries_used", StoppedAt = Start }).Save(world.Files);
+            That(CommandChecks.Json(world)[0]!["reconnect"] == null, "an app that has ended has given up");
         }
         // Another connection is what counts.
         record.Save(world.Files);
