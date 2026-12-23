@@ -83,14 +83,15 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         int? stopped = null;
         var isStarted = await updater.Install(found, _ => { }, async () =>
         {
+            // Made while it downloaded.
+            var now = await Ending();
+            if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
+            // Last, because the question can stay open for long.
             if (found.Version.IsBeta && !withBetas())
             {
                 stopped = Error(Refused, "cancelled", "Betas were turned off in the app meanwhile. Nothing was changed.");
                 return Consent.No;
             }
-            // Made while it downloaded.
-            var now = await Ending();
-            if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
             ending = now;
             errors.WriteLine("Windows asks for an administrator to replace PassTunnel.");
             return isAgreed || now != null ? Consent.YesAndDisconnect : Consent.Yes;

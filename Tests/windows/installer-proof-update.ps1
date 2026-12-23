@@ -207,7 +207,9 @@ try {
     }
     Step 'another program with the name of the setup is not an update' {
         $before = Get-LastUpdate
-        $decoy = Join-Path $proofRoot 'PassTunnel.Setup.exe'
+        # Even the end of its path is the same.
+        $decoy = Join-Path $proofRoot 'Program Files\PassTunnel.update\PassTunnel.Setup.exe'
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $decoy)
         Copy-Item -LiteralPath "$system32\cmd.exe" -Destination $decoy
         $process = Start-Process -FilePath $decoy -ArgumentList '/d', '/c', "$system32\ping.exe -n 600 127.0.0.1 >nul" -PassThru -WindowStyle Hidden
         try {

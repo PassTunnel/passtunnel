@@ -778,11 +778,17 @@ internal static class UpdateChecks
 
     private static void LastRead()
     {
-        LastUpdate? Read(string? text, bool runs = true) => LastUpdate.Read(text, runs);
+        LastUpdate? Read(string? text, bool runs = true) => LastUpdate.Read(() => text, () => runs);
         var began = $"9.8.7 - {Start.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}";
         Same(new LastUpdate(Newer, null, Start), Read(began), "while it works");
         Same(new LastUpdate(Newer, 1, Start), Read(began, runs: false), "without a process");
         Same(new LastUpdate(Newer, 27, Start), Read(began.Replace('-', '#').Replace(" # ", " 27 ").Replace('#', '-')), "its end");
+        var record = began;
+        Same(new LastUpdate(Newer, 27, Start), LastUpdate.Read(() => record, () =>
+        {
+            record = record.Replace(" - ", " 27 ");
+            return false;
+        }), "an end that comes between the two looks");
         foreach (var text in new[] { null, "", "9.8.7", "9.8 0 2026-12-23T10:00:00Z", "9.8.7 0 yesterday", began + " more" }) Same(null, Read(text), $"\"{text}\"");
     }
 

@@ -47,14 +47,20 @@ internal sealed class UpdateInstaller : IUpdateInstaller
 
     /// As PassTunnel.Setup decides it too, which has the rights to. The service tells nobody about somebody else's connection, but Windows
     /// tells everybody which programs run.
-    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"));
+    /// One question too many is better than none.
+    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"), ifUnknown: true);
 
-    /// Any program can have the same name, but not the same path: only administrators can write in these folders. One whose path Windows does not say counts.
-    private static bool Runs(string program)
+    /// Any program can have the same name, but not the same path: only administrators can write in these folders.
+    /// <param name="ifUnknown">What a process with this name counts as when Windows does not say its path.</param>
+    private static unsafe bool Runs(string program, bool ifUnknown)
     {
-        var end = @"\" + program[Path.GetPathRoot(program)!.Length..];
+        // `C:` is `\Device\HarddiskVolume3`. A drive can have several names, each with a zero behind it, and the first one counts.
+        var name = new char[1024];
+        fixed (char* buffer = name)
+            if (QueryDosDeviceW(program[..2], buffer, (uint)name.Length) == 0) return ifUnknown;
+        var whole = new string(name, 0, Array.IndexOf(name, '\0')) + program[2..];
         var found = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program));
-        try { return found.Any(process => PathOf(process.Id) is not { } path || path.EndsWith(end, StringComparison.OrdinalIgnoreCase)); }
+        try { return found.Any(process => PathOf(process.Id)?.Equals(whole, StringComparison.OrdinalIgnoreCase) ?? ifUnknown); }
         finally { foreach (var process in found) process.Dispose(); }
     }
 
@@ -102,7 +108,8 @@ internal sealed class UpdateInstaller : IUpdateInstaller
             {
                 using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\PassTunnel");
                 // The copy of the setup that waits for the installer, and the installer.
-                return LastUpdate.Read(key?.GetValue("LastUpdate") as string, Runs(Path.Combine(Folder + ".update", "PassTunnel.Setup.exe")) || Runs(Path.Combine(Folder + ".update", "installer.exe")));
+                return LastUpdate.Read(() => key?.GetValue("LastUpdate") as string,
+                    () => new[] { "PassTunnel.Setup.exe", "installer.exe" }.Any(program => Runs(Path.Combine(Folder + ".update", program), ifUnknown: false)));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
         }
@@ -118,6 +125,7 @@ internal sealed class UpdateInstaller : IUpdateInstaller
     }
 
     [DllImport("ntdll")] private static extern int NtQuerySystemInformation(int what, ref ProcessImageName question, int size, out int length);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern unsafe uint QueryDosDeviceW(string drive, char* target, uint size);
     [DllImport("user32")] private static extern nint GetShellWindow();
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("kernel32", SetLastError = true)] private static extern nint OpenProcess(uint access, bool inherit, uint process);

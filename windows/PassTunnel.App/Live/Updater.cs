@@ -15,14 +15,22 @@ public sealed class UpdateFailed(UpdateProblem problem) : Exception(problem.ToSt
 /// <param name="ExitCode">Null while it works.</param>
 public sealed record LastUpdate(ReleaseVersion Version, int? ExitCode, DateTimeOffset At)
 {
-    /// <param name="text">`1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
+    /// <param name="read">`1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
     /// <param name="runs">Whether PassTunnel.Setup or the installer is still at it. Otherwise it was ended in the middle.</param>
-    public static LastUpdate? Read(string? text, bool runs)
+    public static LastUpdate? Read(Func<string?> read, Func<bool> runs)
+    {
+        var last = Read(read());
+        if (last is not { ExitCode: null } || runs()) return last;
+        // It can have written its end and gone since the first look.
+        last = Read(read());
+        return last is { ExitCode: null } ? last with { ExitCode = 1 } : last;
+    }
+
+    private static LastUpdate? Read(string? text)
     {
         if (text?.Split(' ') is not [var name, var result, var at] || ReleaseVersion.Parse(name) is not { } version
             || !DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)) return null;
-        if (int.TryParse(result, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)) return new(version, code, time);
-        return new(version, runs ? null : 1, time);
+        return new(version, int.TryParse(result, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code) ? code : null, time);
     }
 }
 
