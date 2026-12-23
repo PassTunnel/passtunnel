@@ -641,24 +641,32 @@ The names must be exactly these: the app looks for the first two. A release with
 scripts/sign-windows-update.sh X.Y.Z PassTunnel-X.Y.Z-Windows-x64.exe windows/Shared/update-key.pem < PRIVATE_KEY
 ```
 
-writes the `.update` file beside the installer. It needs only bash and openssl, so it can run on the Mac in **Build and publish**, after the hashes were checked. The key comes from standard input. It fails if the key
-does not belong to the public one in the app, if the file does not say of itself that it is the installer of X.Y.Z, and if it is larger than the 512 MiB that the app takes. `scripts/test-sign-windows-update.sh` tries it with keys of its own. If the installer gets an Authenticode signature one day, that comes first, because it changes the file.
+writes the `.update` file beside the installer. It needs bash, openssl and perl, which a Mac has, so it can run on the Mac in **Build and publish**, after the hashes were checked. The key comes from standard input. It fails if the key
+does not belong to the public one in the app, if the file does not say of itself that it is the installer of X.Y.Z, and if it is larger than the 512 MiB that the app takes. What a file says of itself, in its version
+resource, finds a mix-up and proves nothing about where the file comes from: that is what the hashes are for. Nor does the script see which public key is inside the installer. `scripts/test-sign-windows-update.sh` tries it with keys of its own. If the installer gets an Authenticode signature one day, that comes first, because it changes the file.
 
 **Once, by the owner**, before the first installer that is given to anybody. An installed version without the public key has to be updated by hand:
 
 1. On the Mac, make the pair outside the repository:
 
    ```sh
-   umask 077
-   mkdir ~/.passtunnel-update-key && tmutil addexclusion ~/.passtunnel-update-key
-   openssl ecparam -name prime256v1 -genkey -noout -out ~/.passtunnel-update-key/private.pem
-   openssl ec -in ~/.passtunnel-update-key/private.pem -pubout -out windows/Shared/update-key.pem
+   (
+     set -e
+     umask 077
+     mkdir ~/.passtunnel-update-key
+     tmutil addexclusion ~/.passtunnel-update-key
+     openssl ecparam -name prime256v1 -genkey -noout -out ~/.passtunnel-update-key/private.pem
+     openssl ec -in ~/.passtunnel-update-key/private.pem -pubout -out ~/.passtunnel-update-key/public.pem
+     echo "The pair is ready"
+   )
    ```
 
-   Not on the Desktop or in Documents: iCloud may copy these folders. The second command keeps it out of Time Machine.
+   It stops at the first problem, so go on only after "The pair is ready". If the folder is there already, it stops before anything else, and a key in it stays as it is: look what it is before you delete it.
+   Not on the Desktop or in Documents: iCloud may copy these folders. `tmutil` keeps it out of Time Machine.
 2. Keep a copy of the private file offline, beside Sparkle's. **Without it, installed copies cannot update themselves any more**, and need one update by hand.
 3. Put it into the environment `release` as the secret `WINDOWS_UPDATE_KEY`: `gh secret set WINDOWS_UPDATE_KEY --env release --repo PassTunnel/passtunnel < ~/.passtunnel-update-key/private.pem`.
-4. Delete the folder from the Mac (`rm -rf ~/.passtunnel-update-key`), and merge `windows/Shared/update-key.pem`, the public half, through a pull request.
+4. Copy the public half into the repository (`cp ~/.passtunnel-update-key/public.pem windows/Shared/update-key.pem`) and merge it through a pull request.
+5. When the copy of step 2 can be read and the secret is there, delete the folder from the Mac (`rm -rf ~/.passtunnel-update-key`).
 
 **If the key has to change**, the installed copies still know only the old one. So exactly one version carries the new public key and is signed with the old private one:
 

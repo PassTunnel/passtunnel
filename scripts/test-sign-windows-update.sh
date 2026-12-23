@@ -24,12 +24,26 @@ expect_refused() {
     if compgen -G "*.update" >/dev/null; then fail "$what left a file"; rm -f ./*.update; fi
 }
 
-# installer FILE VERSION [DESCRIPTION]: what the script looks at in an installer, and nothing else of one.
+# installer FILE VERSION [DESCRIPTION [MACHINE]]: the smallest program that has a version resource, and nothing else of an installer.
 installer() {
-    {
-        printf 'MZ'
-        for text in ProductName PassTunnel FileDescription "${3:-PassTunnel installer}" ProductVersion "$2"; do printf '%s' "$text" | sed 's/./&@/g'; printf '@@'; done
-    } | tr '@' '\0' >"$1"
+    perl -e '
+        my ($version, $description, $machine) = @ARGV;
+        sub wide { return join("", map { "$_\0" } split(//, shift)) . "\0\0"; }
+        sub block { my ($name, $kind, $length, $value, @inner) = @_; my $all = join("", "\0" x 4, pack("v", $kind), wide($name)); $all .= "\0\0" if length($all) % 4; $all .= $value;
+            for (@inner) { $all .= "\0" while length($all) % 4; $all .= $_; } substr($all, 0, 4) = pack("vv", length $all, $length); return $all; }
+        my @texts = (ProductName => "PassTunnel", FileDescription => $description, ProductVersion => $version);
+        my @blocks;
+        while (my ($name, $value) = splice(@texts, 0, 2)) { push @blocks, block($name, 1, length($value) + 1, wide($value)); }
+        my $about = block("VS_VERSION_INFO", 0, 52, "\0" x 52, block("StringFileInfo", 1, 0, "", block("040904b0", 1, 0, "", @blocks)));
+        # An icon first, then the version: each level has one name and one language, and then where it is.
+        my $level = sub { return pack("VVvvvv", 0, 0, 0, 0, 0, scalar(@_) / 2) . pack("V*", @_); };
+        my $tree = $level->(3, 0x80000020, 16, 0x80000020) . $level->(1, 0x80000038) . $level->(1033, 0x50) . pack("VVVV", 0x1060, length $about, 0, 0) . $about;
+        my $program = pack("VvvVVVvv", 0x4550, $machine, 1, 0, 0, 0, 240, 0x22) . pack("v", 0x20b) . "\0" x 126 . pack("VV", 0x1000, length $tree) . "\0" x 104;
+        my $section = pack("a8VVVV", ".rsrc", length $tree, 0x1000, length $tree, 0x200) . "\0" x 16;
+        my $head = "MZ" . "\0" x 58 . pack("V", 64) . $program . $section;
+        binmode STDOUT;
+        print $head, "\0" x (0x200 - length $head), $tree;
+    ' "$2" "${3:-PassTunnel installer}" "${4:-34404}" >"$1"
 }
 
 for version in 1.9.0 1.9.0-beta.2; do
@@ -67,6 +81,12 @@ for version in 1.9.0 2.0.0-beta.1 2.0.01 12.0.0; do
 done
 installer "$file" 2.0.0 "PassTunnel"
 expect_refused "the app under the name of its installer" own.pem 2.0.0 "$file" own.pub
+installer "$file" 2.0.0 "PassTunnel installer" 332
+expect_refused "a 32-bit program" own.pem 2.0.0 "$file" own.pub
+# The right words, but not where Windows looks for them.
+installer "$file" 1.9.0
+{ printf '@@@A@'; printf 'ProductVersion' | sed 's/./&@/g'; printf '@@@@2@.@0@.@0@@@'; } | tr '@A' '\0\001' >>"$file"
+expect_refused "an older installer with the words of a newer one behind it" own.pem 2.0.0 "$file" own.pub
 installer "$file" 2.0.0
 dd if=/dev/zero of="$file" bs=1 count=1 seek=$((512 * 1024 * 1024)) conv=notrunc 2>/dev/null
 expect_refused "more than the app takes" own.pem 2.0.0 "$file" own.pub
