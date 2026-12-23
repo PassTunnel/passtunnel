@@ -209,7 +209,9 @@ internal sealed class FakeService : IService
         });
         if (request.Op == "connect" && result.Code == "connected")
             (current, since) = (request.ProfileId, time.GetUtcNow());
-        return result.Code == "connected" ? result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since } : result;
+        if (result.Code == "connected") result = result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since };
+        // As it comes out of the pipe: what the service leaves out must not be missed.
+        return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
     }
 
     public void Reset()

@@ -530,6 +530,8 @@ internal static class PolicyChecks
             Reasons.Requested, new(1, "up", "not allowed"), "work", DateTimeOffset.UtcNow, 123,
             new("other", DateTimeOffset.UnixEpoch, "disconnected", Reasons.Requested, 789, false));
         Check("a reply with everything survives it, too", Frame.ToJson(ReadBack<Reply, Reply>(reply)) == Frame.ToJson(reply));
+        foreach (var end in new SessionEnd[] { new("work", default, "sign_in_refused", null, null, true), new("work", default, "connect_failed", Reasons.OpenVpnExited, null, false) })
+            Check($"a reply after a connection that never came up is understood ({end.Code})", ReadBack<Reply, Reply>(new Reply(end.Code, LastEnd: end)).LastEnd == end);
         Check("a reply with nothing in a field leaves it out, for an older app", Frame.ToJson(new Reply("disconnected")) == "{\"code\":\"disconnected\",\"signInSent\":false}");
         Check("a newer service may say more", ReadBack<object, Reply>(new { code = "connected", mood = "good" }).Code == "connected");
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");
