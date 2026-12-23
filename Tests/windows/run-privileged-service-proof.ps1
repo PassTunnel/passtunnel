@@ -1682,6 +1682,8 @@ try {
     }
     # The last one, because Windows is not as before afterwards.
     Step 'the app connects again at once when the network is another one' {
+        # With the rule for names from group policy, which stays until the end.
+        $baseline = Get-ComparableState
         $before = @(Get-SignIns)
         Invoke-AppReconnect $alice 'moved'
         Assert-SignIns $before @(@('alice appended accepted') * 2)

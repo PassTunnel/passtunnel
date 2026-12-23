@@ -218,7 +218,7 @@ internal static class WholeWay
         That(work.Reconnect is { Try: 1 }, $"it does not count from the start: {work.LongStatus}");
         app.Until(() => work.IsUp || work.HasFailure, "the connection on the other network", 60);
         That(work.IsUp, $"it stopped: {work.Failure?.Message}");
-        // Not by a name: with this gateway, which is none, Windows is slow to find names or does not.
+        // Not by a name: group policy has a rule for names by then, so the service sets no DNS.
         Uses(isByName: false);
         app.Disconnect(work);
         return "after two tries without an answer the count began again, and the first try connected";
