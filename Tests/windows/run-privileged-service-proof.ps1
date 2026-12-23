@@ -217,9 +217,10 @@ function Invoke-AppReconnect($User) {
                 # It keeps its port and says nothing, as a server behind a network that is gone.
                 'please stop the server' { $isStopped = $true; Invoke-Linux pkill -STOP -f 'openvpn --config app-server.conf' }
                 'please continue the server' { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf'; $isStopped = $false }
-                # A second way out of this PC, which nothing uses. The runner's own must stay as it is.
+                # A second gateway at the runner's own adapter, so far down that nothing uses it. Not at the one of WSL: Windows sets that one up anew
+                # when it gets a gateway, and takes this proof's own address and routes away with it.
                 'please change the network' {
-                    $gateway = @{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = $wslIndex; NextHop = $serverAddress; PolicyStore = 'ActiveStore' }
+                    $gateway = @{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = $uplink.ifIndex; NextHop = $uplink.NextHop -replace '\d+$', '2'; PolicyStore = 'ActiveStore' }
                     $null = New-NetRoute @gateway -RouteMetric 9000
                 }
                 'please kill openvpn and hold this process' {
