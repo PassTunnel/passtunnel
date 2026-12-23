@@ -251,7 +251,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 |---|---|
 | `Tests/windows/app` with the library | the logic, with a made-up clock, service and clipboard. Runs on a Mac too |
 | the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance |
-| the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. A user outside the group, and one whose service is stopped, get the right page |
+| the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. Then it loses the connection and makes it again: `openvpn.exe` is killed, a route is taken away, the server goes silent while another way into a network appears, and the process is held for 40 seconds, which is the closest a runner comes to sleep. Each sign-in has a code of its own, and after Cancel none follows. A user outside the group, and one whose service is stopped, get the right page |
 | `Tests/windows/app-pictures` | every view in light and dark, with example data, and what can be dropped on them |
 | `Tests/windows/app-start` | the real window, for a new user and with a stored profile, in light and dark |
 
@@ -262,4 +262,4 @@ dotnet run --project Tests/windows/app-pictures -- FOLDER
 ```
 
 The rest runs on GitHub: `whole` in the workflow "Windows OpenVPN tunnel", because it needs a server, and everything else in "Windows".
-**None of the checks that need Windows has run yet** with the app as it is described here.
+**Not tried:** a real sleep, a real change from Wi-Fi to cable, and Windows ending the app for a sign-out or an update while it reconnects.

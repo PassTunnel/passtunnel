@@ -505,7 +505,7 @@ service's and OpenVPN's logs.
 - Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
   address is only added after the service's own OpenVPN has opened the adapter. In the prototype's run the driver refused a
   second open in both orders, so the race ends in a failed connect.
-- ARM64, sleep and network changes, and a second OpenVPN connected through another adapter at the same time are not tested.
+- ARM64, a real sleep and a real change of network, and a second OpenVPN connected through another adapter at the same time are not tested.
 
 ## The server's link in the proof
 
