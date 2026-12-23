@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Input.Raw;
 using PassTunnel.App.Example;
 using PassTunnel.App.State;
+using PassTunnel.Shared;
 using PassTunnel.App.Views;
 
 namespace PassTunnel.App.Pictures;
@@ -239,6 +240,16 @@ internal static class Scenes
             (app.Settings.NewVersion, app.Settings.Update, app.Settings.LastUpdateCheck) = (new(1, 9, 0), UpdateState.Available, Now);
             app.OpenSettings.Execute(null);
         }), Narrow),
+        new("13-settings-install", () => Settings(settings => { }), Title: "A new version", After: ScrollToEnd),
+        new("13-settings-install-narrow", () => Settings(settings => settings.GetsBetas = true, new(1, 9, 0, 2)), Narrow, After: ScrollToEnd),
+        new("13-settings-downloading", () => Settings(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4)), After: ScrollToEnd),
+        new("13-settings-downloading-narrow", () => Settings(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4)), Narrow, After: ScrollToEnd),
+        new("13-settings-asking", () => Settings(settings => settings.Step = UpdateStep.Asking), Narrow, After: ScrollToEnd),
+        new("13-settings-installing", () => Settings(settings => settings.Step = UpdateStep.Installing), Narrow, After: ScrollToEnd),
+        new("13-settings-not-genuine", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), After: ScrollToEnd),
+        new("13-settings-not-genuine-narrow", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), Narrow, After: ScrollToEnd),
+        new("13-update-question", () => UpdateQuestion()),
+        new("13-update-question-narrow", () => UpdateQuestion(), Narrow),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
         new("13-setup-limited", () => Setup(ServiceState.Limited)),
@@ -427,6 +438,23 @@ internal static class Scenes
         list.Children.AddRange(notices.Select(notice => new Toast { DataContext = notice }));
         return Desk(list);
     }
+
+    /// To be shown with `ScrollToEnd`: the updates are the last of it.
+    private static Control Settings(Action<SettingsState> change, ReleaseVersion? version = null) => App(app =>
+    {
+        var settings = app.Settings;
+        (settings.InstallsUpdates, settings.NewVersion, settings.Update, settings.LastUpdateCheck) = (true, version ?? new(1, 9, 0), UpdateState.Available, Now);
+        change(settings);
+        app.OpenSettings.Execute(null);
+    });
+
+    private static Control UpdateQuestion() => App(app =>
+    {
+        Connect(app.Profiles[0]);
+        (app.Settings.InstallsUpdates, app.Settings.NewVersion, app.Settings.Update, app.Settings.LastUpdateCheck) = (true, new(1, 9, 0), UpdateState.Available, Now);
+        app.OpenSettings.Execute(null);
+        app.Dialog = new UpdateQuestion(app.Profiles[0], app);
+    });
 
     private static Control Quit(Action<QuitQuestion>? change = null) => App(app =>
     {
