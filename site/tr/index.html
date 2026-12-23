@@ -8,8 +8,8 @@
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<title>PassTunnel – Otomatik TOTP ve yeniden bağlanma, Mac VPN istemcisi</title>
-<meta name="description" content="OpenVPN, FortiGate, Cisco AnyConnect ve GlobalProtect için ücretsiz, açık kaynaklı Mac istemcisi. Tek kullanımlık kodu girer, bağlantı koparsa yeniden bağlanır.">
+<title>PassTunnel – Mac ve Windows için kodu kendi giren VPN istemcisi</title>
+<meta name="description" content="Tek kullanımlık kodu giren ve yeniden bağlanan ücretsiz, açık kaynak VPN istemcisi. Mac’te OpenVPN, FortiGate, Cisco AnyConnect, GlobalProtect; Windows’ta OpenVPN (beta).">
 <link rel="canonical" href="https://passtunnel.github.io/tr/">
 <link rel="alternate" hreflang="en" href="https://passtunnel.github.io/">
 <link rel="alternate" hreflang="tr" href="https://passtunnel.github.io/tr/">
@@ -18,20 +18,20 @@
 <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PassTunnel">
-<meta property="og:title" content="PassTunnel – Otomatik TOTP ve yeniden bağlanma, Mac VPN istemcisi">
-<meta property="og:description" content="OpenVPN, FortiGate, Cisco AnyConnect ve GlobalProtect için ücretsiz, açık kaynaklı Mac istemcisi. Tek kullanımlık kodu girer, bağlantı koparsa yeniden bağlanır.">
+<meta property="og:title" content="PassTunnel – Mac ve Windows için kodu kendi giren VPN istemcisi">
+<meta property="og:description" content="Tek kullanımlık kodu giren ve yeniden bağlanan ücretsiz, açık kaynak VPN istemcisi. Mac’te OpenVPN, FortiGate, Cisco AnyConnect, GlobalProtect; Windows’ta OpenVPN (beta).">
 <meta property="og:url" content="https://passtunnel.github.io/tr/">
 <meta property="og:image" content="https://passtunnel.github.io/assets/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="PassTunnel: VPN’inize bir daha tek kullanımlık kod yazmadan bağlanın. Ana pencere VPN profillerini listeler; seçili profilin canlı kodunu ve sunucuya ne gönderildiğini gösterir.">
+<meta property="og:image:alt" content="PassTunnel: VPN’inize bir daha tek kullanımlık kod yazmadan bağlanın. Mac’teki ve Windows’taki PassTunnel pencereleri; ikisinde de bağlı bir VPN profili ve canlı kodu görünüyor.">
 <meta property="og:locale" content="tr_TR">
 <meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="PassTunnel – Otomatik TOTP ve yeniden bağlanma, Mac VPN istemcisi">
-<meta name="twitter:description" content="OpenVPN, FortiGate, Cisco AnyConnect ve GlobalProtect için ücretsiz, açık kaynaklı Mac istemcisi. Tek kullanımlık kodu girer, bağlantı koparsa yeniden bağlanır.">
+<meta name="twitter:title" content="PassTunnel – Mac ve Windows için kodu kendi giren VPN istemcisi">
+<meta name="twitter:description" content="Tek kullanımlık kodu giren ve yeniden bağlanan ücretsiz, açık kaynak VPN istemcisi. Mac’te OpenVPN, FortiGate, Cisco AnyConnect, GlobalProtect; Windows’ta OpenVPN (beta).">
 <meta name="twitter:image" content="https://passtunnel.github.io/assets/img/og.png">
-<meta name="twitter:image:alt" content="PassTunnel: VPN’inize bir daha tek kullanımlık kod yazmadan bağlanın. Ana pencere VPN profillerini listeler; seçili profilin canlı kodunu ve sunucuya ne gönderildiğini gösterir.">
+<meta name="twitter:image:alt" content="PassTunnel: VPN’inize bir daha tek kullanımlık kod yazmadan bağlanın. Mac’teki ve Windows’taki PassTunnel pencereleri; ikisinde de bağlı bir VPN profili ve canlı kodu görünüyor.">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt">
 <script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/style.css">
@@ -60,7 +60,7 @@
       "@id": "https://passtunnel.github.io/#website",
       "url": "https://passtunnel.github.io/",
       "name": "PassTunnel",
-      "description": "OpenVPN, FortiGate, Cisco AnyConnect ve GlobalProtect için ücretsiz, açık kaynaklı Mac istemcisi. Tek kullanımlık kodu girer, bağlantı koparsa yeniden bağlanır.",
+      "description": "Tek kullanımlık kodu giren ve yeniden bağlanan ücretsiz, açık kaynak VPN istemcisi. Mac’te OpenVPN, FortiGate, Cisco AnyConnect, GlobalProtect; Windows’ta OpenVPN (beta).",
       "inLanguage": [
         "en",
         "tr"
@@ -73,13 +73,13 @@
       "@type": "SoftwareApplication",
       "@id": "https://passtunnel.github.io/#app",
       "name": "PassTunnel",
-      "description": "PassTunnel, OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect sunucularına bağlanan, macOS için ücretsiz ve açık kaynak bir VPN istemcisidir. TOTP gizli anahtarınızı macOS Anahtar Zinciri’nde saklar, geçerli tek kullanımlık kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir; böylece doğrulayıcı uygulamanızdaki iki adımlı doğrulama kodunu yazmanız gerekmez. macOS 13 veya sonrasının yüklü olduğu Apple silicon işlemcili Mac’lerde çalışır; passtunnel komut satırı aracı ve yerleşik bir MCP sunucusuyla birlikte gelir.",
+      "description": "PassTunnel, Mac ve Windows için ücretsiz ve açık kaynak bir VPN istemcisidir. Mac’te OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect sunucularına, Windows’ta (beta) OpenVPN sunucularına bağlanır. TOTP gizli anahtarınızı bilgisayarınızda şifreli olarak saklar, geçerli tek kullanımlık kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir; böylece doğrulayıcı uygulamanızdaki iki adımlı doğrulama kodunu yazmanız gerekmez. macOS 13 veya sonrasının yüklü olduğu Apple silicon işlemcili Mac’lerde ve Windows 10 ya da 11 yüklü (x64) bilgisayarlarda çalışır. passtunnel komut satırı aracıyla, Mac’te ayrıca yerleşik bir MCP sunucusuyla birlikte gelir.",
       "url": "https://passtunnel.github.io/",
       "applicationCategory": "UtilitiesApplication",
       "applicationSubCategory": "VPN istemcisi",
-      "operatingSystem": "macOS 13 Ventura veya sonrası",
-      "processorRequirements": "Apple silicon",
-      "softwareRequirements": "Apple silicon işlemcili Mac’te macOS 13 Ventura veya sonrası; Cisco AnyConnect ve Palo Alto GlobalProtect macOS 15.4 veya sonrasını ister",
+      "operatingSystem": "macOS 13 Ventura veya sonrası; Windows 10 sürüm 1809 veya sonrası (beta)",
+      "processorRequirements": "Mac’te Apple silicon, Windows’ta x64",
+      "softwareRequirements": "Apple silicon işlemcili Mac’te macOS 13 Ventura veya sonrası; Cisco AnyConnect ve Palo Alto GlobalProtect macOS 15.4 veya sonrasını ister; Windows betası için Windows 11 ya da Windows 10 (sürüm 1809 ve sonrası)",
       "isAccessibleForFree": true,
       "offers": {
         "@type": "Offer",
@@ -87,7 +87,10 @@
         "priceCurrency": "USD"
       },
       "license": "https://github.com/PassTunnel/passtunnel/blob/main/LICENSE",
-      "downloadUrl": "https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg",
+      "downloadUrl": [
+        "https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg",
+        "https://passtunnel.github.io/windows/"
+      ],
       "releaseNotes": "https://github.com/PassTunnel/passtunnel/releases/latest",
       "softwareHelp": {
         "@type": "TechArticle",
@@ -113,7 +116,8 @@
         "Varsayılan olarak salt okunur, yerleşik MCP sunucusu (passtunnel mcp)",
         "Parolalar ve TOTP gizli anahtarları giriş anahtar zincirinde, iCloud eşzamanlaması olmadan",
         "Sistem Ayarları’nda bir kez onaylanan küçük bir ayrıcalıklı yardımcı: ne sudoers kuralı ne de her bağlantıda yönetici parolası gerekir",
-        "İngilizce ve Türkçe arayüz"
+        "İngilizce ve Türkçe arayüz",
+        "OpenVPN profilleri, tek kullanımlık kodlar, otomatik yeniden bağlanma ve uygulama içinden güncelleme sunan bir Windows betası"
       ],
       "screenshot": [
         {
@@ -125,6 +129,11 @@
           "@type": "ImageObject",
           "url": "https://passtunnel.github.io/assets/img/menubar-panel-light@2x.webp",
           "caption": "PassTunnel menü çubuğu paneli."
+        },
+        {
+          "@type": "ImageObject",
+          "url": "https://passtunnel.github.io/assets/img/win-main-light@2x.webp",
+          "caption": "Windows’ta PassTunnel penceresi, bağlı bir OpenVPN profiliyle."
         }
       ],
       "image": "https://passtunnel.github.io/assets/img/og.png",
@@ -156,8 +165,8 @@
       "@type": "FAQPage",
       "@id": "https://passtunnel.github.io/tr/#webpage",
       "url": "https://passtunnel.github.io/tr/",
-      "name": "PassTunnel – Otomatik TOTP ve yeniden bağlanma, Mac VPN istemcisi",
-      "description": "OpenVPN, FortiGate, Cisco AnyConnect ve GlobalProtect için ücretsiz, açık kaynaklı Mac istemcisi. Tek kullanımlık kodu girer, bağlantı koparsa yeniden bağlanır.",
+      "name": "PassTunnel – Mac ve Windows için kodu kendi giren VPN istemcisi",
+      "description": "Tek kullanımlık kodu giren ve yeniden bağlanan ücretsiz, açık kaynak VPN istemcisi. Mac’te OpenVPN, FortiGate, Cisco AnyConnect, GlobalProtect; Windows’ta OpenVPN (beta).",
       "inLanguage": "tr",
       "isPartOf": {
         "@id": "https://passtunnel.github.io/#website"
@@ -181,7 +190,7 @@
           "name": "PassTunnel nedir?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "PassTunnel, OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect sunucularına bağlanan, macOS için ücretsiz ve açık kaynak bir VPN istemcisidir. TOTP gizli anahtarınızı macOS Anahtar Zinciri’nde saklar, geçerli tek kullanımlık kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir; böylece doğrulayıcı uygulamanızdaki iki adımlı doğrulama kodunu yazmanız gerekmez. macOS 13 veya sonrasının yüklü olduğu Apple silicon işlemcili Mac’lerde çalışır; passtunnel komut satırı aracı ve yerleşik bir MCP sunucusuyla birlikte gelir."
+            "text": "PassTunnel, Mac ve Windows için ücretsiz ve açık kaynak bir VPN istemcisidir. Mac’te OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect sunucularına, Windows’ta (beta) OpenVPN sunucularına bağlanır. TOTP gizli anahtarınızı bilgisayarınızda şifreli olarak saklar, geçerli tek kullanımlık kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir; böylece doğrulayıcı uygulamanızdaki iki adımlı doğrulama kodunu yazmanız gerekmez. macOS 13 veya sonrasının yüklü olduğu Apple silicon işlemcili Mac’lerde ve Windows 10 ya da 11 yüklü (x64) bilgisayarlarda çalışır. passtunnel komut satırı aracıyla, Mac’te ayrıca yerleşik bir MCP sunucusuyla birlikte gelir."
           }
         },
         {
@@ -205,7 +214,7 @@
           "name": "PassTunnel Windows’ta çalışıyor mu?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Henüz değil. Windows sürümü geliştiriliyor, yakında çıkacak. Şu an PassTunnel, Apple silicon Mac’lerde macOS 13 ve üzerinde çalışır."
+            "text": "Evet, beta olarak. Windows için PassTunnel OpenVPN profillerine bağlanır, tek kullanımlık kodu sizin yerinize girer ve bağlantı kopunca yeniden bağlanabilir. x64 işlemcili bir bilgisayarda Windows 11 ya da Windows 10 (sürüm 1809 ve sonrası) gerekir. FortiGate SSL VPN, Cisco AnyConnect, Palo Alto GlobalProtect, aynı anda birden çok VPN ve MCP sunucusu şimdilik yalnızca Mac uygulamasında var. İngilizce Windows sayfasından indirebilirsiniz."
           }
         },
         {
@@ -213,7 +222,7 @@
           "name": "PassTunnel hangi VPN türlerini destekliyor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. İmzalı openvpn, openfortivpn ve openconnect uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; tek oturum açma (SSO) desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir."
+            "text": "Mac’te OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect; Windows’ta (beta) OpenVPN. Mac’te dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. İmzalı openvpn, openfortivpn ve openconnect uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; tek oturum açma (SSO) desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir."
           }
         },
         {
@@ -245,7 +254,7 @@
           "name": "Parolalarım ve TOTP gizli anahtarlarım nerede saklanıyor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "PassTunnel bunları Mac’teki giriş anahtar zincirinizde, iCloud eşzamanlaması olmadan saklar. Bir profil için Touch ID açıksa o profilin gizli bilgileri bir Secure Enclave anahtarıyla şifrelenir. Profil ayarları yalnızca kullanıcı hesabınızın okuyabildiği dosyalardır, paylaşılan .passtunnel profilleri hiçbir zaman parola, TOTP gizli anahtarı ya da kullanıcı adı içermez ve kimlik bilgileriniz yalnızca profillerinizdeki VPN sunucularına gider."
+            "text": "PassTunnel bunları Mac’te giriş anahtar zincirinizde, iCloud eşzamanlaması olmadan saklar. Windows’ta o bilgisayardaki Windows kullanıcınız için şifreler (DPAPI); başka bir kullanıcı ya da başka bir bilgisayardaki bir kopya bunları okuyamaz. Mac’te bir profil için Touch ID açıksa o profilin gizli bilgileri bir Secure Enclave anahtarıyla şifrelenir. Profil ayarları yalnızca kullanıcı hesabınızın okuyabildiği dosyalardır, paylaşılan .passtunnel profilleri hiçbir zaman parola, TOTP gizli anahtarı ya da kullanıcı adı içermez ve kimlik bilgileriniz yalnızca profillerinizdeki VPN sunucularına gider."
           }
         },
         {
@@ -253,7 +262,7 @@
           "name": "PassTunnel neden ayrıcalıklı bir yardımcı kullanıyor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Tünel arayüzü oluşturmak, yönlendirmeleri ve DNS’i değiştirmek root yetkisi gerektirir. PassTunnel, sudoers kuralı ya da her bağlantıda yönetici parolası yerine Sistem Ayarları’nda bir kez onayladığınız küçük bir yardımcı kullanır (adım adım anlatımı İngilizce kılavuzda). Yardımcı yalnızca imzalı uygulamayı kabul eder ve yalnızca uygulamanın içindeki imzalı openvpn, openfortivpn ve openconnect’i, temizlenmiş OpenVPN yapılandırmalarıyla çalıştırır."
+            "text": "Tünel arayüzü oluşturmak, yönlendirmeleri ve DNS’i değiştirmek root yetkisi gerektirir. PassTunnel, sudoers kuralı ya da her bağlantıda yönetici parolası yerine Sistem Ayarları’nda bir kez onayladığınız küçük bir yardımcı kullanır (adım adım anlatımı İngilizce kılavuzda). Yardımcı yalnızca imzalı uygulamayı kabul eder ve yalnızca uygulamanın içindeki imzalı openvpn, openfortivpn ve openconnect’i, temizlenmiş OpenVPN yapılandırmalarıyla çalıştırır. Windows’ta aynı işi kurulumla gelen küçük bir hizmet yapar."
           }
         },
         {
@@ -261,7 +270,7 @@
           "name": "VPN’e komut satırından bağlanabilir miyim?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Evet. passtunnel komutu uygulamanın yaptığı her şeyi yapar; örneğin passtunnel connect work, canlı kodu gösterip kopyalamak için passtunnel code work -c ve passtunnel status --json. Profil ekleyip değiştirebilir de; örneğin passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff. Sonuç döndüren her komut --json alır ve çıkış kodları sürümden sürüme değişmez. Komut Homebrew cask’iyle gelir; ya da Ayarlar → Genel → Diğer → Komut satırı aracı bölümünden kurun (ayrıntılar İngilizce kılavuzda)."
+            "text": "Evet. passtunnel komutu uygulamanın yaptığı her şeyi yapar; örneğin passtunnel connect work, canlı kodu gösterip kopyalamak için passtunnel code work -c ve passtunnel status --json. Profil ekleyip değiştirebilir de; örneğin passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff. Sonuç döndüren her komut --json alır ve çıkış kodları sürümden sürüme değişmez. Komut Homebrew cask’iyle gelir; ya da Ayarlar → Genel → Diğer → Komut satırı aracı bölümünden kurun (ayrıntılar İngilizce kılavuzda). Windows’ta komutta şimdilik list, status ve update var."
           }
         },
         {
@@ -269,7 +278,7 @@
           "name": "PassTunnel’ın MCP sunucusu var mı?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Evet. passtunnel mcp, Mac’in VPN bağlantıları için yerleşik bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Cursor ve VS Code gibi yapay zekâ asistanları VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir. Varsayılan olarak salt okunurdur: bağlanmak ve bağlantıyı kesmek için --allow-connect gerekir, Touch ID korumalı profiller yine de Mac’te onay ister ve parolaları, TOTP gizli anahtarlarını ya da tek kullanımlık kodları hiçbir zaman vermez. Claude Code için claude mcp add passtunnel -- passtunnel mcp komutunu çalıştırın; Claude Desktop için son sürümdeki .mcpb paketine çift tıklayın. Diğer istemcileri İngilizce kullanım kılavuzu anlatıyor."
+            "text": "Evet. passtunnel mcp, Mac’in VPN bağlantıları için yerleşik bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Cursor ve VS Code gibi yapay zekâ asistanları VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir. Varsayılan olarak salt okunurdur: bağlanmak ve bağlantıyı kesmek için --allow-connect gerekir, Touch ID korumalı profiller yine de Mac’te onay ister ve parolaları, TOTP gizli anahtarlarını ya da tek kullanımlık kodları hiçbir zaman vermez. Claude Code için claude mcp add passtunnel -- passtunnel mcp komutunu çalıştırın; Claude Desktop için son sürümdeki .mcpb paketine çift tıklayın. Diğer istemcileri İngilizce kullanım kılavuzu anlatıyor. Windows uygulamasında henüz MCP sunucusu yok."
           }
         },
         {
@@ -285,7 +294,7 @@
           "name": "PassTunnel nasıl kurulur?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Disk görüntüsünü indirin, açın ve PassTunnel’ı Uygulamalar klasörüne sürükleyin ya da Homebrew ile kurun: önce brew trust passtunnel/tap, sonra brew install --cask passtunnel/tap/passtunnel. PassTunnel’ı Uygulamalar klasöründen açın ve yardımcısını Sistem Ayarları → Genel → Giriş Öğeleri bölümünde bir kez onaylayın. Uygulama Developer ID ile imzalıdır, Apple onaylıdır (notarized) ve kendini güncel tutar. İlk açılışı İngilizce kullanım kılavuzu adım adım anlatıyor."
+            "text": "Mac’te disk görüntüsünü indirin, açın ve PassTunnel’ı Uygulamalar klasörüne sürükleyin ya da Homebrew ile kurun: önce brew trust passtunnel/tap, sonra brew install --cask passtunnel/tap/passtunnel. PassTunnel’ı Uygulamalar klasöründen açın ve yardımcısını Sistem Ayarları → Genel → Giriş Öğeleri bölümünde bir kez onaylayın. Uygulama Developer ID ile imzalıdır, Apple onaylıdır (notarized) ve kendini güncel tutar. İlk açılışı İngilizce kullanım kılavuzu adım adım anlatıyor. Windows’ta kurulum dosyasını İngilizce Windows sayfasından indirin; sayfa, Windows’un gösterebileceği uyarıyı da açıklar."
           }
         },
         {
@@ -293,7 +302,7 @@
           "name": "PassTunnel nasıl kaldırılır?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Tüm profillerin bağlantısını kesin ve uygulamayı silmeden önce yardımcıyı kaldırın (Ayarlar → Yardımcı → Yardımcıyı Kaldır… ya da passtunnel helper uninstall). “Oturum açıldığında menü çubuğunda aç” ayarını kapatın, ardından PassTunnel’dan çıkın ve uygulamayı Çöp Sepeti’ne taşıyın. Profiller, yapılandırmalar ve günlükler siz silene kadar ~/Library/Application Support/PassTunnel içinde, parolalar ve gizli anahtarlar da Anahtar Zinciri’nde kalır; gereken komutlar İngilizce kullanım kılavuzunda. Homebrew ile brew uninstall --zap --cask passtunnel verilerinizi ve Anahtar Zinciri öğelerini de siler."
+            "text": "Mac’te tüm profillerin bağlantısını kesin ve uygulamayı silmeden önce yardımcıyı kaldırın (Ayarlar → Yardımcı → Yardımcıyı Kaldır… ya da passtunnel helper uninstall). “Oturum açıldığında menü çubuğunda aç” ayarını kapatın, ardından PassTunnel’dan çıkın ve uygulamayı Çöp Sepeti’ne taşıyın. Profiller, yapılandırmalar ve günlükler siz silene kadar ~/Library/Application Support/PassTunnel içinde, parolalar ve gizli anahtarlar da Anahtar Zinciri’nde kalır; gereken komutlar İngilizce kullanım kılavuzunda. Homebrew ile brew uninstall --zap --cask passtunnel verilerinizi ve Anahtar Zinciri öğelerini de siler. Windows’ta, Windows ayarlarındaki Yüklü uygulamalar bölümünden kaldırın; silmeyi seçmediğiniz sürece profilleriniz kalır."
           }
         },
         {
@@ -354,7 +363,7 @@
       <li><a class="nav-link" href="#client">VPN istemcisi</a></li>
       <li><a class="nav-link" href="#cli">CLI ve MCP</a></li>
       <li><a class="nav-link" href="#security">Güvenlik</a></li>
-      <li><a class="nav-link" href="#install">Kurulum</a></li>
+      <li><a class="nav-link" href="/windows/" hreflang="en">Windows<span class="nav-lang"> (İngilizce)</span></a></li>
       <li><a class="nav-link" href="#faq">SSS</a></li>
       <li><a class="nav-link" href="/compare/" hreflang="en">Karşılaştırma<span class="nav-lang"> (İngilizce)</span></a></li>
       <li><a class="nav-link" href="/guide/" hreflang="en">Kılavuz<span class="nav-lang"> (İngilizce)</span></a></li>
@@ -367,7 +376,7 @@
         <svg class="icon icon-light" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2"/><path d="M12 19.5v2"/><path d="m5.3 5.3 1.4 1.4"/><path d="m17.3 17.3 1.4 1.4"/><path d="M2.5 12h2"/><path d="M19.5 12h2"/><path d="m5.3 18.7 1.4-1.4"/><path d="m17.3 6.7 1.4-1.4"/></svg>
         <svg class="icon icon-dark" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg>
       </button>
-      <a class="btn btn-primary" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">İndir</a>
+      <a class="btn btn-primary" href="#install">İndir</a>
       <button type="button" class="icon-btn menu-btn" aria-expanded="false" aria-controls="site-menu" aria-label="Menü" data-menu-toggle>
         <svg class="icon icon-bold icon-open" width="20" height="20" aria-hidden="true"><use href="#i-menu"/></svg>
         <svg class="icon icon-bold icon-shut" width="20" height="20" aria-hidden="true"><use href="#i-close"/></svg>
@@ -380,33 +389,29 @@
 <div id="top"></div>
 
 <section class="hero" aria-labelledby="hero-title">
-  <div class="hero-intro">
-    <p class="pill-eyebrow">macOS’te OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect için</p>
-    <h1 id="hero-title">VPN’inize bir daha tek kullanımlık kod yazmadan bağlanın.</h1>
-    <p class="hero-sub">PassTunnel, TOTP gizli anahtarınızı macOS Anahtar Zinciri’nde saklar, geçerli kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir.</p>
-    <div class="hero-ctas">
-      <a class="btn btn-primary btn-lg" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">
-        <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
-        <span>Mac için indir</span>
-      </a>
-      <div class="brew-pill">
-        <div class="scroller" tabindex="0" role="region" aria-label="Homebrew kurulum komutu" data-scroller>
-          <code><span class="prompt" aria-hidden="true">$ </span>brew trust passtunnel/tap &amp;&amp; brew install --cask passtunnel/tap/passtunnel</code>
+  <div class="hero-grid">
+    <div class="hero-intro">
+      <h1 id="hero-title">VPN’inize bir daha tek kullanımlık kod yazmadan bağlanın.</h1>
+      <p class="hero-sub">PassTunnel, kodlarınızı üreten gizli anahtarı bilgisayarınızda saklar, geçerli kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir.</p>
+      <div class="downloads">
+        <div class="download">
+          <a class="btn btn-primary btn-lg dl-mac" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">
+            <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
+            <span>Mac için indir</span>
+          </a>
+          <p>macOS 13 veya sonrası, Apple silicon</p>
         </div>
-        <button type="button" class="copy" data-copy="brew trust passtunnel/tap &amp;&amp; brew install --cask passtunnel/tap/passtunnel" aria-label="Homebrew kurulum komutunu kopyala">
-          <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-copy"/></svg>
-          <span data-copy-label>Kopyala</span>
-        </button>
+        <div class="download">
+          <a class="btn btn-primary btn-lg dl-win" href="/windows/" hreflang="en">
+            <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
+            <span>Windows için indir</span>
+          </a>
+          <p>Beta, yalnızca OpenVPN. Windows 10 veya 11, x64</p>
+        </div>
       </div>
-      <a class="btn btn-ghost btn-lg brew-alt" href="#install">Homebrew ile kur</a>
+      <p class="hero-meta">Ücretsiz ve açık kaynak (MIT). <a class="text-link" href="#install">Homebrew ve diğer kurulum yolları</a></p>
     </div>
-    <p class="hero-meta">macOS 13+ · Apple silicon · Ücretsiz ve açık kaynak (MIT)</p>
-  </div>
-
-  <div class="glow-card hero-stage">
-    <div class="orb orb-hero" aria-hidden="true"></div>
-    <div class="hero-grid">
-      <figure class="demo-col">
+    <figure class="demo-col">
         <div class="demo" data-demo data-phase="idle">
           <p class="sr-only" aria-live="polite" data-demo-announce></p>
           <div class="demo-head">
@@ -443,12 +448,23 @@
         </div>
         <figcaption class="demo-caption">Etkileşimli demo. Bu kodlar gerçek değildir.</figcaption>
       </figure>
+  </div>
 
-      <figure class="hero-shot">
-        <img class="shot shot-window only-light" src="/assets/img/hero-light.webp" srcset="/assets/img/hero-light.webp 640w, /assets/img/hero-light@1.5x.webp 960w, /assets/img/hero-light@2x.webp 1280w" sizes="(max-width: 479.98px) calc(92vw - 26px), (max-width: 764px) calc(84vw - 2px), (max-width: 979.98px) 640px, (max-width: 1320px) calc(88vw - 520px), 640px" width="640" height="532" loading="lazy" decoding="async" alt="PassTunnel ana penceresi: kenar çubuğunda durumu ve canlı tek kullanımlık koduyla iki VPN profili; seçili profil Work bağlı; büyük rakamlarla geçerli kodu, geri sayım halkası, kopyalama düğmeleri, sunucuya gönderilen değer ve etkinlik günlüğü görünüyor.">
-        <img class="shot shot-window only-dark" src="/assets/img/hero-dark.webp" srcset="/assets/img/hero-dark.webp 640w, /assets/img/hero-dark@1.5x.webp 960w, /assets/img/hero-dark@2x.webp 1280w" sizes="(max-width: 479.98px) calc(92vw - 26px), (max-width: 764px) calc(84vw - 2px), (max-width: 979.98px) 640px, (max-width: 1320px) calc(88vw - 520px), 640px" width="640" height="532" loading="lazy" decoding="async" alt="PassTunnel ana penceresi: kenar çubuğunda durumu ve canlı tek kullanımlık koduyla iki VPN profili; seçili profil Work bağlı; büyük rakamlarla geçerli kodu, geri sayım halkası, kopyalama düğmeleri, sunucuya gönderilen değer ve etkinlik günlüğü görünüyor.">
-      </figure>
-    </div>
+  <div class="stage">
+    <figure class="stage-mac">
+      <figcaption>Mac</figcaption>
+      <div>
+        <img class="shot shot-window only-light" src="/assets/img/hero-light.webp" srcset="/assets/img/hero-light.webp 640w, /assets/img/hero-light@1.5x.webp 960w, /assets/img/hero-light@2x.webp 1280w" sizes="(max-width: 979.98px) calc(92vw - 40px), 590px" width="640" height="532" loading="lazy" decoding="async" alt="PassTunnel ana penceresi: kenar çubuğunda durumu ve canlı tek kullanımlık koduyla iki VPN profili; seçili profil Work bağlı; büyük rakamlarla geçerli kodu, geri sayım halkası, kopyalama düğmeleri, sunucuya gönderilen değer ve etkinlik günlüğü görünüyor.">
+        <img class="shot shot-window only-dark" src="/assets/img/hero-dark.webp" srcset="/assets/img/hero-dark.webp 640w, /assets/img/hero-dark@1.5x.webp 960w, /assets/img/hero-dark@2x.webp 1280w" sizes="(max-width: 979.98px) calc(92vw - 40px), 590px" width="640" height="532" loading="lazy" decoding="async" alt="PassTunnel ana penceresi: kenar çubuğunda durumu ve canlı tek kullanımlık koduyla iki VPN profili; seçili profil Work bağlı; büyük rakamlarla geçerli kodu, geri sayım halkası, kopyalama düğmeleri, sunucuya gönderilen değer ve etkinlik günlüğü görünüyor.">
+      </div>
+    </figure>
+    <figure class="stage-win">
+      <figcaption>Windows <span>beta</span></figcaption>
+      <div>
+        <img class="shot shot-win only-light" src="/assets/img/win-main-light.webp" srcset="/assets/img/win-main-light.webp 720w, /assets/img/win-main-light@1.5x.webp 1080w, /assets/img/win-main-light@2x.webp 1440w" sizes="(max-width: 979.98px) calc(92vw - 40px), 700px" width="720" height="480" loading="lazy" decoding="async" alt="Windows’ta PassTunnel penceresi (arayüzü İngilizce): kenar çubuğunda kodlarıyla dört VPN profili; seçili profil Work bağlı; büyük rakamlarla geçerli kodu ve geri sayımı, sunucuya gönderilen değer, adresi, yönlendirmeleri, DNS’i ve etkinliği görünüyor.">
+        <img class="shot shot-win only-dark" src="/assets/img/win-main-dark.webp" srcset="/assets/img/win-main-dark.webp 720w, /assets/img/win-main-dark@1.5x.webp 1080w, /assets/img/win-main-dark@2x.webp 1440w" sizes="(max-width: 979.98px) calc(92vw - 40px), 700px" width="720" height="480" loading="lazy" decoding="async" alt="Windows’ta PassTunnel penceresi (arayüzü İngilizce): kenar çubuğunda kodlarıyla dört VPN profili; seçili profil Work bağlı; büyük rakamlarla geçerli kodu ve geri sayımı, sunucuya gönderilen değer, adresi, yönlendirmeleri, DNS’i ve etkinliği görünüyor.">
+      </div>
+    </figure>
   </div>
 </section>
 
@@ -502,7 +518,7 @@
               <p class="fmt-row"><span class="fmt-row-label">Şablon</span><code class="fmt-row-value is-small"><span class="ph">{otp}</span><span class="ph-lit">:</span><span class="ph">{password}</span></code></p>
               <p class="fmt-row"><span class="fmt-row-label">VPN sunucunuza gönderilen</span><span class="fmt-row-value"><span class="sr-only">Kod, iki nokta üst üste, ardından parola: </span><span class="seg-code">482913</span><span class="seg-sep" aria-hidden="true">:</span><span class="seg-pw" aria-hidden="true">••••••••</span></span></p>
             </div>
-            <p class="fmt-note"><code>{password}</code> ve <code>{otp}</code> yerine parola ve kod gelir; diğer her şey yazıldığı gibi gönderilir. Başka bir düzen bekleyen sunucular için.</p>
+            <p class="fmt-note"><code>{password}</code> ve <code>{otp}</code> yerine parola ve kod gelir; diğer her şey yazıldığı gibi gönderilir. Başka bir düzen bekleyen sunucular için. Mac’te.</p>
           </div>
           <div class="fmt-panel" data-format-panel="separate" hidden>
             <div class="fmt-rows">
@@ -517,7 +533,7 @@
       <figure class="figure-card">
         <img class="shot only-light" src="/assets/img/editor-code-light.webp" srcset="/assets/img/editor-code-light.webp 480w, /assets/img/editor-code-light@1.5x.webp 720w, /assets/img/editor-code-light@2x.webp 960w" sizes="(max-width: 559px) calc(92vw - 34px), (max-width: 1035.98px) 480px, (max-width: 1284px) calc(45.2vw - 100px), 480px" width="480" height="512" loading="lazy" decoding="async" alt="Profil düzenleyici: ad, yapılandırma, kullanıcı adı ve parola; eklenmiş tek kullanımlık kod gizli anahtarı ve canlı kodu; Sona ekle kod biçimi ve parolası gizlenmiş hâliyle sunucuya gönderilen değer; Touch ID ve otomatik yeniden bağlanma düğmeleri.">
         <img class="shot only-dark" src="/assets/img/editor-code-dark.webp" srcset="/assets/img/editor-code-dark.webp 480w, /assets/img/editor-code-dark@1.5x.webp 720w, /assets/img/editor-code-dark@2x.webp 960w" sizes="(max-width: 559px) calc(92vw - 34px), (max-width: 1035.98px) 480px, (max-width: 1284px) calc(45.2vw - 100px), 480px" width="480" height="512" loading="lazy" decoding="async" alt="Profil düzenleyici: ad, yapılandırma, kullanıcı adı ve parola; eklenmiş tek kullanımlık kod gizli anahtarı ve canlı kodu; Sona ekle kod biçimi ve parolası gizlenmiş hâliyle sunucuya gönderilen değer; Touch ID ve otomatik yeniden bağlanma düğmeleri.">
-        <figcaption>Profil düzenleyici; sunucuya ne gönderildiğini de gösterir.</figcaption>
+        <figcaption>Mac’teki profil düzenleyici; sunucuya ne gönderildiğini de gösterir.</figcaption>
       </figure>
     </div>
 
@@ -525,22 +541,26 @@
       <article class="card">
         <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-clock"/></svg></div>
         <h3>Yerleşik doğrulayıcı</h3>
-        <p>Büyük rakamlarla canlı kodlar ve geri sayım halkası. Kopyalamak için tıklayın; pano bir dakika sonra ya da seçtiğiniz sürenin sonunda temizlenir. Kodlar gizlenebilir.</p>
+        <p>Büyük rakamlarla canlı kodlar ve geri sayım halkası. Kopyalamak için tıklayın; pano bir dakika sonra ya da seçtiğiniz sürenin sonunda temizlenir.</p>
+        <p class="on">Mac ve Windows</p>
       </article>
       <article class="card">
         <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-qr"/></svg></div>
         <h3>QR ile içe aktarma</h3>
         <p>Ekranda tarayın, bir ekran görüntüsü bırakın, bir görüntü seçin ya da yapıştırın. Gizli anahtarı elle yeniden yazmanız gerekmez.</p>
+        <p class="on">Mac ve Windows</p>
       </article>
       <article class="card">
         <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-fingerprint"/></svg></div>
         <h3>Her profil için Touch ID</h3>
         <p>İsterseniz bir profili Touch ID ile koruyun. Bu durumda profilin gizli bilgileri bir Secure Enclave anahtarıyla şifrelenir.</p>
+        <p class="on">Yalnızca Mac</p>
       </article>
       <article class="card">
         <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-keyboard"/></svg></div>
         <h3>Web portalları için otomatik yazma</h3>
         <p>İsteğe bağlı <kbd>⌃⌥C</kbd> kısayolu, hâlâ kod isteyen portallarda kodu sizin yerinize yazar.</p>
+        <p class="on">Yalnızca Mac</p>
       </article>
     </div>
   </div>
@@ -553,49 +573,140 @@
         <p class="eyebrow">VPN istemcisi</p>
         <h2 class="h2" id="client-title">Eksiksiz bir VPN istemcisi. Başka bir şey kurmanız gerekmez.</h2>
       </div>
-      <p class="lead">OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect; imzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code> uygulamanın içinde gelir.</p>
+      <p class="lead">Mac uygulaması OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect’e, Windows betası OpenVPN’e bağlanır. VPN araçları ikisinde de uygulamayla birlikte gelir.</p>
     </div>
 
-    <article class="card card-soft mb-card">
-      <div class="mb-text">
-        <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-menubar"/></svg></div>
+    <article class="card card-soft panels">
+      <div class="panels-text">
         <h3>VPN’leriniz bir tık uzağınızda</h3>
-        <p>PassTunnel menü çubuğunda durur. Paneli, sabitlenmiş ya da etkin her profili (hiçbiri sabitlenmemişse tüm profilleri) durumu, canlı kodu ve bağlanıp bağlantıyı kesmek için bir düğmeyle listeler. Pencereyi açmadan geçerli kodu kopyalayın; otomatik yazma açıksa kodu PassTunnel sizin yerinize yazsın.</p>
+        <p>PassTunnel, Mac’te menü çubuğunda, Windows’ta bildirim alanında durur. Panel, profillerinizi durumları, canlı kodları ve birer düğmeyle listeler; pencereyi açmadan bağlanırsınız.</p>
       </div>
-      <figure class="mb-shot">
+      <figure>
         <img class="shot only-light" src="/assets/img/menubar-panel-light.webp" srcset="/assets/img/menubar-panel-light.webp 360w, /assets/img/menubar-panel-light@1.5x.webp 540w, /assets/img/menubar-panel-light@2x.webp 720w" sizes="(max-width: 479.98px) calc(92vw - 50px), 360px" width="360" height="364" loading="lazy" decoding="async" alt="Menü çubuğundan açılan PassTunnel paneli: Work bağlı, canlı kodu ve düğmesiyle; Staging Touch ID bekliyor; Travel’ın bağlantısı kopmuş; ardından Work kodunu kopyala, Work parolasını ve kodunu kopyala, Work kodunu yaz, PassTunnel’ı Aç, Ayarlar ve Çık.">
         <img class="shot only-dark" src="/assets/img/menubar-panel-dark.webp" srcset="/assets/img/menubar-panel-dark.webp 360w, /assets/img/menubar-panel-dark@1.5x.webp 540w, /assets/img/menubar-panel-dark@2x.webp 720w" sizes="(max-width: 479.98px) calc(92vw - 50px), 360px" width="360" height="364" loading="lazy" decoding="async" alt="Menü çubuğundan açılan PassTunnel paneli: Work bağlı, canlı kodu ve düğmesiyle; Staging Touch ID bekliyor; Travel’ın bağlantısı kopmuş; ardından Work kodunu kopyala, Work parolasını ve kodunu kopyala, Work kodunu yaz, PassTunnel’ı Aç, Ayarlar ve Çık.">
+        <figcaption>Mac, menü çubuğu</figcaption>
+      </figure>
+      <figure>
+        <img class="shot shot-win only-light" src="/assets/img/win-tray-light.webp" srcset="/assets/img/win-tray-light.webp 360w, /assets/img/win-tray-light@1.5x.webp 540w, /assets/img/win-tray-light@2x.webp 720w" sizes="(max-width: 479.98px) calc(92vw - 50px), 360px" width="360" height="312" loading="lazy" decoding="async" alt="Windows bildirim alanındaki PassTunnel paneli: Work bağlı, canlı kodu ve düğmesiyle; ardından bağlı olmayan Lab, Data Center ve Staging, her biri kendi düğmesiyle.">
+        <img class="shot shot-win only-dark" src="/assets/img/win-tray-dark.webp" srcset="/assets/img/win-tray-dark.webp 360w, /assets/img/win-tray-dark@1.5x.webp 540w, /assets/img/win-tray-dark@2x.webp 720w" sizes="(max-width: 479.98px) calc(92vw - 50px), 360px" width="360" height="312" loading="lazy" decoding="async" alt="Windows bildirim alanındaki PassTunnel paneli: Work bağlı, canlı kodu ve düğmesiyle; ardından bağlı olmayan Lab, Data Center ve Staging, her biri kendi düğmesiyle.">
+        <figcaption>Windows, bildirim alanı</figcaption>
       </figure>
     </article>
 
     <div class="split client-more">
+      <figure class="figure-card">
+        <img class="shot shot-win only-light" src="/assets/img/win-reconnect-light.webp" srcset="/assets/img/win-reconnect-light.webp 640w, /assets/img/win-reconnect-light@1.5x.webp 960w, /assets/img/win-reconnect-light@2x.webp 1280w" sizes="(max-width: 723px) calc(92vw - 34px), 640px" width="640" height="427" loading="lazy" decoding="async" alt="Bağlantı koptuktan sonra Windows’ta PassTunnel penceresi: 12 saniye sonra yeniden bağlanacak, 10 denemeden 2.; nedeni, geçerli kod ve etkinlik görünüyor.">
+        <img class="shot shot-win only-dark" src="/assets/img/win-reconnect-dark.webp" srcset="/assets/img/win-reconnect-dark.webp 640w, /assets/img/win-reconnect-dark@1.5x.webp 960w, /assets/img/win-reconnect-dark@2x.webp 1280w" sizes="(max-width: 723px) calc(92vw - 34px), 640px" width="640" height="427" loading="lazy" decoding="async" alt="Bağlantı koptuktan sonra Windows’ta PassTunnel penceresi: 12 saniye sonra yeniden bağlanacak, 10 denemeden 2.; nedeni, geçerli kod ve etkinlik görünüyor.">
+        <figcaption>Windows’ta kopan bir bağlantı: nedeni, sonraki deneme ve olanlar.</figcaption>
+      </figure>
       <div class="stack">
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-reconnect"/></svg></div>
           <h3>Bağlı kalır</h3>
-          <p>Giderek uzayan aralıklarla otomatik yeniden bağlanma, sağlık kontrolü, uykudan sonra yeniden bağlanma ve oturum limiti hatırlatıcısı. <a class="text-link" href="/guide/reconnect/" hreflang="en">Yeniden bağlanma ayarları (İngilizce)</a></p>
+          <p>Profilde açın; PassTunnel bir kopmadan, uykudan ya da ağ değişikliğinden sonra yeniden bağlansın. Mac uygulaması VPN’in hâlâ yanıt verdiğini de denetler. <a class="text-link" href="/guide/reconnect/" hreflang="en">Yeniden bağlanma ayarları (İngilizce)</a></p>
+          <p class="on">Mac ve Windows</p>
         </article>
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-layers"/></svg></div>
           <h3>Aynı anda birden çok VPN</h3>
           <p>Work ve Lab’ı yan yana bağlı tutun; her birinin kendi durumu, günlüğü ve ayarları olur.</p>
+          <p class="on">Yalnızca Mac</p>
         </article>
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-file"/></svg></div>
           <h3>Ekibinizle paylaşabileceğiniz profiller</h3>
           <p><code>.passtunnel</code> dosyalarını dağıtın. Bu dosyalar hiçbir zaman parola, TOTP gizli anahtarı ya da kullanıcı adı içermez.</p>
-        </article>
-        <article class="card card-row">
-          <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-globe"/></svg></div>
-          <h3>İngilizce ve Türkçe</h3>
-          <p>Arayüz iki dilde de var ve macOS’inizin dilini izler.</p>
+          <p class="on">Yalnızca Mac</p>
         </article>
       </div>
-      <figure class="figure-card">
-        <img class="shot shot-window only-light" src="/assets/img/settings-general-light.webp" srcset="/assets/img/settings-general-light.webp 400w, /assets/img/settings-general-light@1.5x.webp 600w, /assets/img/settings-general-light@2x.webp 800w" sizes="(max-width: 471px) calc(92vw - 34px), 400px" width="400" height="866" loading="lazy" decoding="async" alt="PassTunnel ayarları, Genel: “Oturum açıldığında menü çubuğunda aç”, “Dock simgesini göster”, “Kodları tıklanana kadar gizle”, “Kopyalanan kodu temizle”, “Yeni kod bekle”, bildirimler, bir Touch ID onayının ne kadar geçerli kalacağı, görünüm ve komut satırı aracı.">
-        <img class="shot shot-window only-dark" src="/assets/img/settings-general-dark.webp" srcset="/assets/img/settings-general-dark.webp 400w, /assets/img/settings-general-dark@1.5x.webp 600w, /assets/img/settings-general-dark@2x.webp 800w" sizes="(max-width: 471px) calc(92vw - 34px), 400px" width="400" height="866" loading="lazy" decoding="async" alt="PassTunnel ayarları, Genel: “Oturum açıldığında menü çubuğunda aç”, “Dock simgesini göster”, “Kodları tıklanana kadar gizle”, “Kopyalanan kodu temizle”, “Yeni kod bekle”, bildirimler, bir Touch ID onayının ne kadar geçerli kalacağı, görünüm ve komut satırı aracı.">
-        <figcaption>Genel ayarlar.</figcaption>
-      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="platforms" aria-labelledby="platforms-title">
+  <div class="wrap platforms">
+    <div>
+      <p class="eyebrow">Mac ve Windows</p>
+      <h2 class="h2" id="platforms-title">Hangi sürüm bugün ne yapıyor.</h2>
+      <p class="lead">Mac uygulaması önce çıktı ve daha fazlasını yapıyor. Windows uygulaması beta: OpenVPN’i ve tek kullanımlık kodları kapsıyor, Update’e tıkladığınızda kendini güncelliyor.</p>
+      <a class="btn btn-ghost btn-md" href="/windows/" hreflang="en">
+        <span>Windows betası (İngilizce)</span>
+        <svg class="icon icon-bold" width="18" height="18" aria-hidden="true"><use href="#i-arrow"/></svg>
+      </a>
+    </div>
+    <div class="comparison" tabindex="0" role="region" aria-label="Mac ve Windows için PassTunnel">
+      <table>
+        <caption class="sr-only">PassTunnel’ın Mac’te ve Windows’ta yaptıkları</caption>
+        <thead>
+          <tr>
+            <th scope="col">Özellik</th>
+            <th scope="col">Mac</th>
+            <th scope="col">Windows (beta)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">OpenVPN</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+          </tr>
+          <tr>
+            <th scope="row">FortiGate SSL VPN, Cisco AnyConnect, Palo Alto GlobalProtect</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">Hayır</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Tek kullanımlık kodu girer</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Gizli anahtarı QR kodundan alır</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Bağlantı kopunca yeniden bağlanır</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Aynı anda bağlı VPN</th>
+            <td>Birden çok</td>
+            <td>Bir</td>
+          </tr>
+          <tr>
+            <th scope="row">Parmak izi ister</th>
+            <td>Touch ID</td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">Hayır</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Paylaşılabilir profil dosyaları</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">Hayır</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Komut satırı</th>
+            <td>Uygulamanın yaptığı her şey</td>
+            <td><code>list</code>, <code>status</code>, <code>update</code></td>
+          </tr>
+          <tr>
+            <th scope="row">MCP sunucusu</th>
+            <td><svg class="icon mark-yes" width="22" height="22" aria-hidden="true"><use href="#i-yes"/></svg><span class="sr-only">Evet</span></td>
+            <td><svg class="icon mark-no" width="22" height="22" aria-hidden="true"><use href="#i-no"/></svg><span class="sr-only">Hayır</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Arayüz dili</th>
+            <td>İngilizce ve Türkçe</td>
+            <td>İngilizce</td>
+          </tr>
+          <tr>
+            <th scope="row">Gereksinimler</th>
+            <td>Apple silicon Mac’te macOS 13 veya sonrası. Cisco AnyConnect ve Palo Alto GlobalProtect için macOS 15.4</td>
+            <td>x64 işlemcide Windows 11 ya da Windows 10 (sürüm 1809 ve sonrası)</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </section>
@@ -607,7 +718,7 @@
         <p class="eyebrow">CLI ve MCP</p>
         <h2 class="h2" id="cli-title">Komutla yönetin. Ya da asistanınıza sorun.</h2>
       </div>
-      <p class="lead">Uygulamanın yaptığı her şeyi komut satırından da yapabilirsiniz; yerleşik MCP sunucusu da yapay zekâ asistanlarının VPN’inizde neler olduğunu görmesini sağlar.</p>
+      <p class="lead">Mac’te uygulamanın yaptığı her şeyi komut satırından da yapabilirsiniz; yerleşik MCP sunucusu da yapay zekâ asistanlarının VPN’inizde neler olduğunu görmesini sağlar. Windows’ta komut profilleri listeler, durumlarını gösterir ve uygulamayı günceller.</p>
     </div>
 
     <div class="split cli-grid">
@@ -662,13 +773,14 @@
     <div class="section-head">
       <div>
         <p class="eyebrow">Güvenlik modeli</p>
-        <h2 class="h2" id="security-title">Gizli bilgileriniz Mac’inizde kalır.</h2>
+        <h2 class="h2" id="security-title">Gizli bilgileriniz bilgisayarınızda kalır.</h2>
       </div>
-      <p class="lead">Tünel oluşturmak root yetkisi gerektirir. PassTunnel bu kısmı küçük ve imzası denetlenen bir yardımcıya bırakır; onu bir kez onaylarsınız.</p>
+      <p class="lead">Tünel oluşturmak yönetici yetkisi gerektirir. PassTunnel bunu, bir kez onayladığınız küçük bir parçasına bırakır. Uygulamanın kendisi bu yetki olmadan çalışır.</p>
     </div>
 
     <div class="card card-soft flow-card">
       <h3 class="flow-title">Bağlan’a tıkladığınızda ne olur</h3>
+      <h4 class="flow-os">Mac’te</h4>
       <p class="sr-only">Developer ID ile imzalanmış ve Apple’ın onayından (notarization) geçmiş PassTunnel.app, XPC üzerinden küçük bir ayrıcalıklı yardımcıyla konuşur; bu yardımcıyı Sistem Ayarları’nda bir kez onaylarsınız ve yalnızca imzalı uygulamayı kabul eder. Yardımcı yalnızca uygulamanın içindeki imzalı openvpn, openfortivpn ya da openconnect’i, temizlenmiş OpenVPN yapılandırmalarıyla çalıştırır.</p>
       <div class="flow" aria-hidden="true">
         <div class="flow-node">
@@ -689,19 +801,40 @@
           <span class="flow-desc">Uygulamanın içindeki imzalı araçlar, temizlenmiş OpenVPN yapılandırmalarıyla.</span>
         </div>
       </div>
+      <h4 class="flow-os">Windows’ta</h4>
+      <p class="sr-only">PassTunnel uygulaması yönetici yetkisi olmadan çalışır ve adlandırılmış bir kanal üzerinden PassTunnel hizmetiyle konuşur. Hizmet, bir yöneticinin onayladığı kurulumla gelir ve yalnızca erişim verilmiş kullanıcıları kabul eder. Yalnızca uygulamayla birlikte kurulan openvpn.exe’yi, temizlenmiş OpenVPN yapılandırmalarıyla çalıştırır.</p>
+      <div class="flow" aria-hidden="true">
+        <div class="flow-node">
+          <img src="/assets/img/app-icon-32.webp" srcset="/assets/img/app-icon-32.webp 1x, /assets/img/app-icon-32@2x.webp 2x" width="32" height="32" alt="" loading="lazy" decoding="async">
+          <span class="flow-name">PassTunnel</span>
+          <span class="flow-desc">Yönetici yetkisi olmadan çalışır. Bir güncellemeyi kurmadan önce imzasını denetler.</span>
+        </div>
+        <div class="flow-link"><span class="flow-label">adlandırılmış kanal</span></div>
+        <div class="flow-node">
+          <span class="flow-glyph"><svg class="icon" width="18" height="18"><use href="#i-shield"/></svg></span>
+          <span class="flow-name">PassTunnel hizmeti</span>
+          <span class="flow-desc">Bir yöneticinin onayladığı kurulumla gelir. Yalnızca erişim verilmiş kullanıcıları kabul eder.</span>
+        </div>
+        <div class="flow-link"><span class="flow-label">yalnızca bunu çalıştırır</span></div>
+        <div class="flow-node">
+          <span class="flow-glyph"><svg class="icon" width="18" height="18"><use href="#i-terminal"/></svg></span>
+          <span class="flow-name mono">openvpn.exe</span>
+          <span class="flow-desc">Uygulamayla birlikte kurulur, temizlenmiş OpenVPN yapılandırmalarıyla çalışır.</span>
+        </div>
+      </div>
     </div>
 
     <div class="split security-more">
       <div class="stack">
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-lock"/></svg></div>
-          <h3>Giriş anahtar zinciri, iCloud eşzamanlaması yok</h3>
-          <p>Parolalar ve TOTP gizli anahtarları bu Mac’teki giriş anahtar zincirinizde kalır. iCloud ile eşzamanlanmaz.</p>
+          <h3>Sistem tarafından şifrelenir</h3>
+          <p>Mac’te parolalar ve TOTP gizli anahtarları giriş anahtar zincirinizdedir, iCloud ile eşzamanlanmaz. Windows’ta o bilgisayardaki Windows kullanıcınız için şifrelenir (DPAPI).</p>
         </article>
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-send"/></svg></div>
           <h3>Yalnızca VPN sunucunuz</h3>
-          <p>VPN sunucunuz dışında hiçbir yere hiçbir şey gönderilmez. Ne sudoers kuralı ne de her bağlantıda yönetici parolası gerekir: yardımcıyı bir kez onaylarsınız.</p>
+          <p>Parolalarınız ve kodlarınız yalnızca profilin VPN sunucusuna gider. Hesap ve izleme yoktur; her bağlantıda yönetici parolası da istenmez.</p>
         </article>
         <a class="card card-row card-link" href="https://github.com/PassTunnel/passtunnel/blob/main/SECURITY.md">
           <span class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-file"/></svg></span>
@@ -712,7 +845,7 @@
       <figure class="figure-card">
         <img class="shot shot-window only-light" src="/assets/img/first-run-light.webp" srcset="/assets/img/first-run-light.webp 520w, /assets/img/first-run-light@1.5x.webp 780w, /assets/img/first-run-light@2x.webp 1040w" sizes="(max-width: 515px) calc(92vw - 34px), (max-width: 995.98px) 520px, (max-width: 1239px) calc(45.2vw - 120px), 520px" width="520" height="353" loading="lazy" decoding="async" alt="İlk açılış görünümü: İlk VPN’inizi ekleyin; bir .passtunnel ya da .ovpn dosyası için bırakma alanı, profil eklemenin üç yolu (Ekranda QR kodu tara, QR görüntüsü kullan, Bilgileri elle gir) ve Yardımcıyı yükleyin kartı: VPN tüneli oluşturmak yönetici yetkisi gerektirir; bu kısmı küçük bir yardımcı üstlenir ve yalnızca PassTunnel’ın içindeki imzalı VPN araçlarını çalıştırır.">
         <img class="shot shot-window only-dark" src="/assets/img/first-run-dark.webp" srcset="/assets/img/first-run-dark.webp 520w, /assets/img/first-run-dark@1.5x.webp 780w, /assets/img/first-run-dark@2x.webp 1040w" sizes="(max-width: 515px) calc(92vw - 34px), (max-width: 995.98px) 520px, (max-width: 1239px) calc(45.2vw - 120px), 520px" width="520" height="353" loading="lazy" decoding="async" alt="İlk açılış görünümü: İlk VPN’inizi ekleyin; bir .passtunnel ya da .ovpn dosyası için bırakma alanı, profil eklemenin üç yolu (Ekranda QR kodu tara, QR görüntüsü kullan, Bilgileri elle gir) ve Yardımcıyı yükleyin kartı: VPN tüneli oluşturmak yönetici yetkisi gerektirir; bu kısmı küçük bir yardımcı üstlenir ve yalnızca PassTunnel’ın içindeki imzalı VPN araçlarını çalıştırır.">
-        <figcaption>İlk açılış: bir VPN ekleyin, ardından yardımcıyı bir kez onaylayın.</figcaption>
+        <figcaption>Mac’te ilk açılış: bir VPN ekleyin, ardından yardımcıyı bir kez onaylayın.</figcaption>
       </figure>
     </div>
 
@@ -801,7 +934,7 @@
       </table>
     </div>
     <div class="glance-foot">
-      <p>Üreticilerin herkese açık belgelerini <time datetime="2026-12-16">16 Aralık 2026</time>’da okuduk. “Belgelenmemiş”, okuduğumuz sayfalarda o özellikten söz edilmediği anlamına gelir; özellik yine de sunuluyor olabilir.</p>
+      <p>PassTunnel sütunu Mac uygulamasını gösterir. Üreticilerin herkese açık belgelerini <time datetime="2026-12-16">16 Aralık 2026</time>’da okuduk. “Belgelenmemiş”, okuduğumuz sayfalarda o özellikten söz edilmediği anlamına gelir; özellik yine de sunuluyor olabilir.</p>
       <a class="btn btn-ghost btn-md" href="/compare/" hreflang="en">
         <span>Karşılaştırmanın tamamı (İngilizce)</span>
         <svg class="icon icon-bold" width="18" height="18" aria-hidden="true"><use href="#i-arrow"/></svg>
@@ -815,50 +948,58 @@
     <div class="section-head">
       <div>
         <p class="eyebrow">Kurulum</p>
-        <h2 class="h2" id="install-title">Üç kurulum yolu.</h2>
+        <h2 class="h2" id="install-title">PassTunnel’ı kurun.</h2>
       </div>
-      <p class="lead">Apple silicon işlemcili Mac’te macOS 13 veya sonrası (Cisco AnyConnect ve Palo Alto GlobalProtect macOS 15.4 ister). MIT lisansıyla ücretsiz ve açık kaynak. İlk kez mi kuruyorsunuz? İlk açılışı İngilizce <a class="text-link" href="/guide/#install" hreflang="en">kullanım kılavuzu</a> adım adım anlatıyor.</p>
+      <p class="lead">MIT lisansıyla ücretsiz ve açık kaynak. İlk kez mi kuruyorsunuz? Mac’teki ilk açılışı İngilizce <a class="text-link" href="/guide/#install" hreflang="en">kullanım kılavuzu</a> adım adım anlatıyor.</p>
     </div>
 
-    <div class="grid-cards install-grid">
-      <article class="card card-lg">
+    <div class="install-grid">
+      <article class="card card-lg" id="install-mac">
         <div>
-          <h3>İndirin</h3>
-          <p>Disk görüntüsünü indirin, açın ve PassTunnel’ı Uygulamalar klasörüne sürükleyin. <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">Sürüm notları</a></p>
+          <h3>Mac</h3>
+          <p>Apple silicon işlemcili Mac’te macOS 13 veya sonrası. Cisco AnyConnect ve Palo Alto GlobalProtect macOS 15.4 ister.</p>
         </div>
-        <a class="btn btn-primary btn-md" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">
-          <svg class="icon icon-bold" width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg>
+        <a class="btn btn-primary btn-lg" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">
+          <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
           <span>Mac için indir</span>
         </a>
-      </article>
-      <article class="card card-lg">
+        <p class="install-note">Disk görüntüsünü açın ve PassTunnel’ı Uygulamalar klasörüne sürükleyin. Uygulama Apple onaylıdır (notarized). <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">Sürüm notları</a></p>
         <div>
-          <h3>Homebrew</h3>
-          <p>Önce tap’e güvenin, sonra cask’i kurun.</p>
-        </div>
-        <div class="code">
-          <div class="code-head">
-            <span>Terminal</span>
-            <button type="button" class="copy copy-dark" data-copy="brew trust passtunnel/tap&#10;brew install --cask passtunnel/tap/passtunnel" aria-label="Homebrew komutlarını kopyala">
-              <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-copy"/></svg>
-              <span data-copy-label>Kopyala</span>
-            </button>
-          </div>
+          <h4>Ya da Homebrew ile</h4>
+          <div class="code">
+            <div class="code-head">
+              <span>Terminal</span>
+              <button type="button" class="copy copy-dark" data-copy="brew trust passtunnel/tap&#10;brew install --cask passtunnel/tap/passtunnel" aria-label="Homebrew komutlarını kopyala">
+                <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-copy"/></svg>
+                <span data-copy-label>Kopyala</span>
+              </button>
+            </div>
 <pre tabindex="0" aria-label="Homebrew komutları"><span class="prompt" aria-hidden="true">$ </span>brew trust passtunnel/tap
 <span class="prompt" aria-hidden="true">$ </span>brew install --cask passtunnel/tap/passtunnel</pre>
+          </div>
         </div>
       </article>
-      <article class="card card-lg">
+      <article class="card card-lg" id="install-windows">
         <div>
-          <h3>Kaynaktan derleyin</h3>
-          <p>Depoyu klonlayın ve README’deki adımları izleyin (İngilizce).</p>
+          <h3>Windows <span class="beta">beta</span></h3>
+          <p>Intel ya da AMD işlemcili (x64) bilgisayarda Windows 11 ya da Windows 10 (sürüm 1809 ve sonrası). Şimdilik yalnızca OpenVPN profilleri.</p>
         </div>
-        <a class="btn btn-ghost btn-md" href="https://github.com/PassTunnel/passtunnel#build-from-source">
-          <span>README’yi okuyun</span>
-          <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-external"/></svg>
+        <a class="btn btn-primary btn-lg" href="/windows/" hreflang="en">
+          <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
+          <span>Windows için indir</span>
         </a>
+        <p class="install-note">İndirme sayfasında (İngilizce) her zaman en yeni sürüm bulunur.</p>
+        <div>
+          <h4>Windows’un göstereceği uyarı</h4>
+          <ul class="checks">
+            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Kurulum dosyası Windows’un tanıdığı bir sertifikayla imzalı değildir, bu yüzden Windows sizi uyarabilir. İndirme sayfası, dosyayı önce nasıl denetleyeceğinizi gösterir.</span></li>
+            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Kurulumu bilgisayarın bir yöneticisi onaylamalıdır.</span></li>
+            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>OpenVPN birlikte kurulur. Sonraki sürümler uygulamanın içinden kurulur.</span></li>
+          </ul>
+        </div>
       </article>
     </div>
+    <p class="install-source">Kendiniz mi derlemek istiyorsunuz? <a class="text-link" href="https://github.com/PassTunnel/passtunnel#build-from-source">README’deki adımları izleyin</a> (İngilizce).</p>
   </div>
 </section>
 
@@ -871,7 +1012,7 @@
     <div class="faq-list">
       <details class="faq-item" open>
         <summary><span>PassTunnel nedir?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">PassTunnel, OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect sunucularına bağlanan, macOS için ücretsiz ve açık kaynak bir VPN istemcisidir. TOTP gizli anahtarınızı macOS Anahtar Zinciri’nde saklar, geçerli tek kullanımlık kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir; böylece doğrulayıcı uygulamanızdaki iki adımlı doğrulama kodunu yazmanız gerekmez. macOS 13 veya sonrasının yüklü olduğu Apple silicon işlemcili Mac’lerde çalışır; <code>passtunnel</code> komut satırı aracı ve yerleşik bir MCP sunucusuyla birlikte gelir.</p>
+        <p class="faq-body">PassTunnel, Mac ve Windows için ücretsiz ve açık kaynak bir VPN istemcisidir. Mac’te OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect sunucularına, Windows’ta (beta) OpenVPN sunucularına bağlanır. TOTP gizli anahtarınızı bilgisayarınızda şifreli olarak saklar, geçerli tek kullanımlık kodu hesaplar ve Bağlan’a tıkladığınızda parolanızla birlikte gönderir; böylece doğrulayıcı uygulamanızdaki iki adımlı doğrulama kodunu yazmanız gerekmez. macOS 13 veya sonrasının yüklü olduğu Apple silicon işlemcili Mac’lerde ve Windows 10 ya da 11 yüklü (x64) bilgisayarlarda çalışır. <code>passtunnel</code> komut satırı aracıyla, Mac’te ayrıca yerleşik bir MCP sunucusuyla birlikte gelir.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel ücretsiz ve açık kaynak mı?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
@@ -883,11 +1024,11 @@
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel Windows’ta çalışıyor mu?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Henüz değil. Windows sürümü geliştiriliyor, yakında çıkacak. Şu an PassTunnel, Apple silicon Mac’lerde macOS 13 ve üzerinde çalışır.</p>
+        <p class="faq-body">Evet, beta olarak. Windows için PassTunnel OpenVPN profillerine bağlanır, tek kullanımlık kodu sizin yerinize girer ve bağlantı kopunca yeniden bağlanabilir. x64 işlemcili bir bilgisayarda Windows 11 ya da Windows 10 (sürüm 1809 ve sonrası) gerekir. FortiGate SSL VPN, Cisco AnyConnect, Palo Alto GlobalProtect, aynı anda birden çok VPN ve MCP sunucusu şimdilik yalnızca Mac uygulamasında var. İngilizce <a class="text-link" href="/windows/" hreflang="en">Windows sayfasından</a> indirebilirsiniz.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel hangi VPN türlerini destekliyor?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect. Dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. İmzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code> uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; tek oturum açma (SSO) desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir.</p>
+        <p class="faq-body">Mac’te OpenVPN, FortiGate SSL VPN, Cisco AnyConnect ve Palo Alto GlobalProtect; Windows’ta (beta) OpenVPN. Mac’te dört VPN türü de .p12, .pfx veya PEM dosyasından istemci sertifikası kullanabilir. İmzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code> uygulamayla birlikte gelir; ayrıca kurmanız gereken bir şey yoktur ve aynı anda birden çok VPN’e bağlanabilirsiniz. Cisco AnyConnect parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; web tarayıcısında oturum açma (SAML), host scan ve RSA SecurID desteklenmez. Palo Alto GlobalProtect portala ve ağ geçidine parola ve tek kullanımlık kodla oturum açar ve macOS 15.4 veya sonrasını ister; tek oturum açma (SSO) desteklenmez, cihaz bilgi raporu (HIP) ise hiçbir zaman gönderilmez, bu yüzden ağ geçidi erişimi kısıtlayabilir.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel, FortiClient, GlobalProtect, Cisco Secure Client veya Tunnelblick yerine kullanılabilir mi?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
@@ -903,19 +1044,19 @@
       </details>
       <details class="faq-item">
         <summary><span>Parolalarım ve TOTP gizli anahtarlarım nerede saklanıyor?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">PassTunnel bunları Mac’teki giriş anahtar zincirinizde, iCloud eşzamanlaması olmadan saklar. Bir profil için Touch ID açıksa o profilin gizli bilgileri bir Secure Enclave anahtarıyla şifrelenir. Profil ayarları yalnızca kullanıcı hesabınızın okuyabildiği dosyalardır, paylaşılan <code>.passtunnel</code> profilleri hiçbir zaman parola, TOTP gizli anahtarı ya da kullanıcı adı içermez ve kimlik bilgileriniz yalnızca profillerinizdeki VPN sunucularına gider.</p>
+        <p class="faq-body">PassTunnel bunları Mac’te giriş anahtar zincirinizde, iCloud eşzamanlaması olmadan saklar. Windows’ta o bilgisayardaki Windows kullanıcınız için şifreler (DPAPI); başka bir kullanıcı ya da başka bir bilgisayardaki bir kopya bunları okuyamaz. Mac’te bir profil için Touch ID açıksa o profilin gizli bilgileri bir Secure Enclave anahtarıyla şifrelenir. Profil ayarları yalnızca kullanıcı hesabınızın okuyabildiği dosyalardır, paylaşılan <code>.passtunnel</code> profilleri hiçbir zaman parola, TOTP gizli anahtarı ya da kullanıcı adı içermez ve kimlik bilgileriniz yalnızca profillerinizdeki VPN sunucularına gider.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel neden ayrıcalıklı bir yardımcı kullanıyor?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Tünel arayüzü oluşturmak, yönlendirmeleri ve DNS’i değiştirmek root yetkisi gerektirir. PassTunnel, sudoers kuralı ya da her bağlantıda yönetici parolası yerine Sistem Ayarları’nda bir kez onayladığınız küçük bir yardımcı kullanır (adım adım anlatımı İngilizce <a class="text-link" href="/guide/#helper" hreflang="en">kılavuzda</a>). Yardımcı yalnızca imzalı uygulamayı kabul eder ve yalnızca uygulamanın içindeki imzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code>’i, temizlenmiş OpenVPN yapılandırmalarıyla çalıştırır.</p>
+        <p class="faq-body">Tünel arayüzü oluşturmak, yönlendirmeleri ve DNS’i değiştirmek root yetkisi gerektirir. PassTunnel, sudoers kuralı ya da her bağlantıda yönetici parolası yerine Sistem Ayarları’nda bir kez onayladığınız küçük bir yardımcı kullanır (adım adım anlatımı İngilizce <a class="text-link" href="/guide/#helper" hreflang="en">kılavuzda</a>). Yardımcı yalnızca imzalı uygulamayı kabul eder ve yalnızca uygulamanın içindeki imzalı <code>openvpn</code>, <code>openfortivpn</code> ve <code>openconnect</code>’i, temizlenmiş OpenVPN yapılandırmalarıyla çalıştırır. Windows’ta aynı işi kurulumla gelen küçük bir hizmet yapar.</p>
       </details>
       <details class="faq-item">
         <summary><span>VPN’e komut satırından bağlanabilir miyim?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Evet. <code>passtunnel</code> komutu uygulamanın yaptığı her şeyi yapar; örneğin <code>passtunnel connect work</code>, canlı kodu gösterip kopyalamak için <code>passtunnel code work -c</code> ve <code>passtunnel status --json</code>. Profil ekleyip değiştirebilir de; örneğin <code>passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff</code>. Sonuç döndüren her komut <code>--json</code> alır ve çıkış kodları sürümden sürüme değişmez. Komut Homebrew cask’iyle gelir; ya da Ayarlar → Genel → Diğer → Komut satırı aracı bölümünden kurun (ayrıntılar İngilizce <a class="text-link" href="/guide/#cli" hreflang="en">kılavuzda</a>).</p>
+        <p class="faq-body">Evet. <code>passtunnel</code> komutu uygulamanın yaptığı her şeyi yapar; örneğin <code>passtunnel connect work</code>, canlı kodu gösterip kopyalamak için <code>passtunnel code work -c</code> ve <code>passtunnel status --json</code>. Profil ekleyip değiştirebilir de; örneğin <code>passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff</code>. Sonuç döndüren her komut <code>--json</code> alır ve çıkış kodları sürümden sürüme değişmez. Komut Homebrew cask’iyle gelir; ya da Ayarlar → Genel → Diğer → Komut satırı aracı bölümünden kurun (ayrıntılar İngilizce <a class="text-link" href="/guide/#cli" hreflang="en">kılavuzda</a>). Windows’ta komutta şimdilik <code>list</code>, <code>status</code> ve <code>update</code> var.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel’ın MCP sunucusu var mı?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Evet. <code>passtunnel mcp</code>, Mac’in VPN bağlantıları için yerleşik bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Cursor ve VS Code gibi yapay zekâ asistanları VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir. Varsayılan olarak salt okunurdur: bağlanmak ve bağlantıyı kesmek için <code>--allow-connect</code> gerekir, Touch ID korumalı profiller yine de Mac’te onay ister ve parolaları, TOTP gizli anahtarlarını ya da tek kullanımlık kodları hiçbir zaman vermez. Claude Code için <code>claude mcp add passtunnel -- passtunnel mcp</code> komutunu çalıştırın; Claude Desktop için <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">son sürümdeki</a> <code>.mcpb</code> paketine çift tıklayın. Diğer istemcileri İngilizce <a class="text-link" href="/guide/#mcp" hreflang="en">kullanım kılavuzu</a> anlatıyor.</p>
+        <p class="faq-body">Evet. <code>passtunnel mcp</code>, Mac’in VPN bağlantıları için yerleşik bir MCP sunucusudur; böylece Claude Code, Claude Desktop, Cursor ve VS Code gibi yapay zekâ asistanları VPN durumunu denetleyebilir, günlükleri okuyabilir ve sorunları teşhis edebilir. Varsayılan olarak salt okunurdur: bağlanmak ve bağlantıyı kesmek için <code>--allow-connect</code> gerekir, Touch ID korumalı profiller yine de Mac’te onay ister ve parolaları, TOTP gizli anahtarlarını ya da tek kullanımlık kodları hiçbir zaman vermez. Claude Code için <code>claude mcp add passtunnel -- passtunnel mcp</code> komutunu çalıştırın; Claude Desktop için <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest">son sürümdeki</a> <code>.mcpb</code> paketine çift tıklayın. Diğer istemcileri İngilizce <a class="text-link" href="/guide/#mcp" hreflang="en">kullanım kılavuzu</a> anlatıyor. Windows uygulamasında henüz MCP sunucusu yok.</p>
       </details>
       <details class="faq-item">
         <summary><span>Claude Code, Codex ve diğer yapay zekâ asistanları için bir VPN becerisi (skill) var mı?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
@@ -923,11 +1064,11 @@
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel nasıl kurulur?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body"><a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">Disk görüntüsünü</a> indirin, açın ve PassTunnel’ı Uygulamalar klasörüne sürükleyin ya da Homebrew ile kurun: önce <code>brew trust passtunnel/tap</code>, sonra <code>brew install --cask passtunnel/tap/passtunnel</code>. PassTunnel’ı Uygulamalar klasöründen açın ve yardımcısını Sistem Ayarları → Genel → Giriş Öğeleri bölümünde bir kez onaylayın. Uygulama Developer ID ile imzalıdır, Apple onaylıdır (notarized) ve kendini güncel tutar. İlk açılışı İngilizce <a class="text-link" href="/guide/#install" hreflang="en">kullanım kılavuzu</a> adım adım anlatıyor.</p>
+        <p class="faq-body">Mac’te <a class="text-link" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">disk görüntüsünü</a> indirin, açın ve PassTunnel’ı Uygulamalar klasörüne sürükleyin ya da Homebrew ile kurun: önce <code>brew trust passtunnel/tap</code>, sonra <code>brew install --cask passtunnel/tap/passtunnel</code>. PassTunnel’ı Uygulamalar klasöründen açın ve yardımcısını Sistem Ayarları → Genel → Giriş Öğeleri bölümünde bir kez onaylayın. Uygulama Developer ID ile imzalıdır, Apple onaylıdır (notarized) ve kendini güncel tutar. İlk açılışı İngilizce <a class="text-link" href="/guide/#install" hreflang="en">kullanım kılavuzu</a> adım adım anlatıyor. Windows’ta kurulum dosyasını İngilizce <a class="text-link" href="/windows/" hreflang="en">Windows sayfasından</a> indirin; sayfa, Windows’un gösterebileceği uyarıyı da açıklar.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel nasıl kaldırılır?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Tüm profillerin bağlantısını kesin ve uygulamayı silmeden önce yardımcıyı kaldırın (Ayarlar → Yardımcı → Yardımcıyı Kaldır… ya da <code>passtunnel helper uninstall</code>). “Oturum açıldığında menü çubuğunda aç” ayarını kapatın, ardından PassTunnel’dan çıkın ve uygulamayı Çöp Sepeti’ne taşıyın. Profiller, yapılandırmalar ve günlükler siz silene kadar <code>~/Library/Application Support/PassTunnel</code> içinde, parolalar ve gizli anahtarlar da Anahtar Zinciri’nde kalır; gereken komutlar İngilizce <a class="text-link" href="/guide/#uninstall" hreflang="en">kullanım kılavuzunda</a>. Homebrew ile <code>brew uninstall --zap --cask passtunnel</code> verilerinizi ve Anahtar Zinciri öğelerini de siler.</p>
+        <p class="faq-body">Mac’te tüm profillerin bağlantısını kesin ve uygulamayı silmeden önce yardımcıyı kaldırın (Ayarlar → Yardımcı → Yardımcıyı Kaldır… ya da <code>passtunnel helper uninstall</code>). “Oturum açıldığında menü çubuğunda aç” ayarını kapatın, ardından PassTunnel’dan çıkın ve uygulamayı Çöp Sepeti’ne taşıyın. Profiller, yapılandırmalar ve günlükler siz silene kadar <code>~/Library/Application Support/PassTunnel</code> içinde, parolalar ve gizli anahtarlar da Anahtar Zinciri’nde kalır; gereken komutlar İngilizce <a class="text-link" href="/guide/#uninstall" hreflang="en">kullanım kılavuzunda</a>. Homebrew ile <code>brew uninstall --zap --cask passtunnel</code> verilerinizi ve Anahtar Zinciri öğelerini de siler. Windows’ta, Windows ayarlarındaki Yüklü uygulamalar bölümünden kaldırın; silmeyi seçmediğiniz sürece profilleriniz kalır.</p>
       </details>
       <details class="faq-item">
         <summary><span>PassTunnel için nereden yardım alabilirim?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
@@ -938,21 +1079,23 @@
 </section>
 
 <section class="cta" aria-labelledby="cta-title">
-  <div class="glow-card cta-card">
-    <div class="orb orb-cta" aria-hidden="true"></div>
-    <div class="cta-inner">
-      <img class="cta-icon" src="/assets/img/app-icon-72.webp" srcset="/assets/img/app-icon-72.webp 1x, /assets/img/app-icon-72@2x.webp 2x" width="72" height="72" alt="" loading="lazy" decoding="async">
-      <h2 id="cta-title">Bağlan’a tıklayın. Telefonunuz cebinizde kalsın.</h2>
-      <p>MIT lisansıyla ücretsiz ve açık kaynak. Apple silicon işlemcili Mac’te macOS 13+ (Cisco AnyConnect ve Palo Alto GlobalProtect 15.4 ister).</p>
-      <div class="cta-buttons">
-        <a class="btn btn-primary btn-lg" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">
+  <div class="cta-card">
+    <p class="strip" aria-hidden="true"><span>482</span><span>913</span></p>
+    <h2 id="cta-title">Bağlan’a tıklayın. Telefonunuz cebinizde kalsın.</h2>
+    <div class="downloads downloads-center">
+      <div class="download">
+        <a class="btn btn-primary btn-lg dl-mac" href="https://github.com/PassTunnel/passtunnel/releases/latest/download/PassTunnel.dmg">
           <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
           <span>Mac için indir</span>
         </a>
-        <a class="btn btn-ghost btn-lg" href="https://github.com/PassTunnel/passtunnel">
-          <span>GitHub’da görüntüleyin</span>
-          <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-external"/></svg>
+        <p>macOS 13 veya sonrası, Apple silicon</p>
+      </div>
+      <div class="download">
+        <a class="btn btn-primary btn-lg dl-win" href="/windows/" hreflang="en">
+          <svg class="icon icon-bold" width="19" height="19" aria-hidden="true"><use href="#i-download"/></svg>
+          <span>Windows için indir</span>
         </a>
+        <p>Beta, yalnızca OpenVPN. Windows 10 veya 11, x64</p>
       </div>
     </div>
   </div>

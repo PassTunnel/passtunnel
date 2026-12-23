@@ -2,8 +2,8 @@
 
 The app for Windows runs without administrator rights. A small service connects and disconnects OpenVPN for it, and must not
 give a hostile standard user a way to SYSTEM or to another VPN on the machine (issue #392). The app is described in
-[WINDOWS_APP.md](WINDOWS_APP.md). It is installed as [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md) says. Nothing
-here is shipped yet.
+[WINDOWS_APP.md](WINDOWS_APP.md). It is installed as [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md) says. It ships
+in the betas for Windows.
 
 | Folder | |
 |---|---|

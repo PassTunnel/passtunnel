@@ -1,6 +1,6 @@
 # PassTunnel app for Windows
 
-What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It is not shipped yet.
+What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It ships as a beta.
 Its installer is in [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md). [APP.md](APP.md) is the spec for the Mac. Here is what is different, or decided anew for Windows.
 
 | Folder | |
