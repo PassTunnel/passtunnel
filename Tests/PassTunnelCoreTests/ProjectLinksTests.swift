@@ -53,7 +53,7 @@ final class ProjectLinksTests: XCTestCase {
     static func repositories(in text: String) throws -> [String] {
         let patterns = [
             #"(?<!\bapi\.)github\.com/([A-Za-z0-9_.-]+/(?:passtunnel|homebrew-tap))\b"#,
-            #"\bapi\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]*[A-Za-z0-9_])"#,
+            #"\bapi\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]*[A-Za-z0-9_])"#
         ]
         return try patterns.flatMap { pattern in
             try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
