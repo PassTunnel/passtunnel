@@ -801,6 +801,18 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         Assert-Same $with { Get-MachineState }
         Connect-User $alice
     }
+    Step 'with the windows, the installer offers to try again when a program has a file open' {
+        Remove-Item -LiteralPath $stop
+        $holder = Start-Script $alice 'hold.ps1' @((Join-Path $installDir 'licenses\LICENSE.txt'))
+        if ($holder.StandardOutput.ReadLine() -ne 'open') { throw 'She could not open the file.' }
+        Invoke-Clicker @('retry', (Get-Installer $NewVersion), $pictures, $stop)
+        $null = Wait-Output $holder
+        Assert-Installed $NewVersion
+        Assert-Trace 0
+        # The last page has started it. The uninstaller is to meet the computer as it was before.
+        Get-Process -Name PassTunnel -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $installDir 'PassTunnel.exe') | Stop-Process -Force
+        Connect-User $alice
+    }
 
     # ---------------------------------------------------------------- 3. away again
 
