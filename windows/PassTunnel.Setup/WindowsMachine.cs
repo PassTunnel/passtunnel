@@ -23,6 +23,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
 
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
+    private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
     private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", _ => "" });
 
@@ -54,6 +55,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 Drivers = ReadDrivers("Drivers"),
                 AddsDriver = Version.TryParse(key.GetValue("AddsDriver") as string, out var adds) ? adds : null,
                 DriversBefore = ReadDrivers("DriversBefore"),
+                AddedPath = key.GetValue("AddedPath") is 1,
+                PathWasMissing = key.GetValue("PathWasMissing") is 1,
                 MadeGroup = key.GetValue("MadeGroup") is not null and not 0
             };
 
@@ -71,6 +74,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             Put("DriversBefore", Write(value.DriversBefore));
             key.Flush();
             Put("AddsDriver", value.AddsDriver?.ToString());
+            Put("PathWasMissing", value.PathWasMissing ? 1 : null);
+            Put("AddedPath", value.AddedPath ? 1 : null);
             Put("MadeGroup", value.MadeGroup ? 1 : null);
             key.Flush();
             if (!value.IsUnfinished) key.DeleteValue("Unfinished", throwOnMissingValue: false);
@@ -207,14 +212,16 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public void CloseApp()
     {
-        var running = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(App)).Where(process => App.Equals(PathOf((uint)process.Id), StringComparison.OrdinalIgnoreCase)).ToList();
-        if (running.Count == 0) return;
+        var running = ProcessesOf(App);
+        // The command has nothing to lose. It is over in a moment, unless something holds it up.
+        var commands = ProcessesOf(Command);
+        if (running.Count + commands.Count == 0) return;
         using var self = Process.GetCurrentProcess();
         AskToClose(running.Where(process => process.SessionId == self.SessionId));
         foreach (var session in running.Select(process => process.SessionId).Where(session => session != self.SessionId && session != 0).Distinct()) Tell((uint)session);
         // Whoever did not listen. The windows and files of other people belong to other users.
         Person.ReachOthers();
-        foreach (var process in running)
+        foreach (var process in running.Concat(commands))
         {
             using (process)
             {
@@ -224,6 +231,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             }
         }
     }
+
+    private static List<Process> ProcessesOf(string program) =>
+        [.. Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program)).Where(process => program.Equals(PathOf((uint)process.Id), StringComparison.OrdinalIgnoreCase))];
 
     /// As Windows does before an update, so that the app can still clear a copied code from the clipboard. By their numbers: with the name of the
     /// file, Windows would also close Explorer, a backup or a virus scanner that has it open. Waits for up to 30 seconds.

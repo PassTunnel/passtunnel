@@ -22,6 +22,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private IReadOnlyList<string> notSet = [];
     private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
     private FailureCard? failure;
+    private LastEnd? lastEnd;
 
     public AppState App => app;
 
@@ -147,6 +148,14 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         _ => failure?.Long ?? (IsVpn ? Texts.Disconnected : Texts.Account)
     };
 
+    public LastEnd? LastEnd { get => lastEnd; set => Set(ref lastEnd, value); }
+
+    /// Below "Disconnected": "Last connection ended at 8:29 AM · you disconnected". A failure has a card of its own.
+    public string? LastLine => connection is Connection.None && lastEnd is { } last
+        ? Join(string.Format(last.WasUp ? Texts.LastEnded : Texts.LastFailed, last.At.ToString(last.At.Date == now.Date ? "t" : "g", CultureInfo.CurrentCulture)), last.Why ?? "")
+        : null;
+    public bool HasLastLine => LastLine != null;
+
     public string Subtitle => IsAccount ? Texts.Account : Join(server, "OpenVPN", transport);
 
     // MARK: the main button
@@ -199,6 +208,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string NotSetTitle => notSet.Count == 1 ? Texts.NotSetOne : string.Format(Texts.NotSetMany, notSet.Count);
     public string NotSetWhy => notSet.Count == 1 ? Texts.NotSetWhyOne : Texts.NotSetWhyMany;
     public bool HasNoActivity => activity.Count == 0;
+    public string NoActivityText => HasLastLine ? Texts.NothingYet : Texts.NotConnectedYet;
 
     private bool SendsNext => connection is Connection.WaitingForCode;
 
@@ -228,7 +238,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         : asksCode ? string.Format(Texts.FormatAsks, FormatText)
         : code == null ? Texts.PasswordOnly
         : SendsNext ? string.Format(Texts.FormatNext, FormatText)
-        : Up is { } up ? string.Format(Texts.FormatSent, FormatText, up.CodeSentAt.ToString("HH:mm:ss"))
+        : Up?.CodeSentAt is { } sent ? string.Format(Texts.FormatSent, FormatText, sent.ToString("HH:mm:ss"))
         : string.Format(Texts.FormatPreview, FormatText);
 
     public string ReceivesSpoken => !signsIn ? Texts.CertificateOnly
@@ -237,7 +247,8 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         + (SeparateCode is { } separate && !asksCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
 
     public string? Address => Up?.Address;
-    public string? Since => Up?.Since.ToString("t", CultureInfo.CurrentCulture);
+    public string? Since => Up is not { } up ? null
+        : Join(up.Since.ToString("t", CultureInfo.CurrentCulture), up.ConnectMilliseconds is { } took ? string.Format(Texts.Took, (took / 1000.0).ToString("0.0", CultureInfo.CurrentCulture)) : "");
     public IReadOnlyList<string> Routes => Up switch
     {
         null => [],

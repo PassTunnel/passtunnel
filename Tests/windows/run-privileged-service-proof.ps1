@@ -812,7 +812,7 @@ try {
         $null = Wait-Clean
         Assert-Reply (Invoke-Follower $carolBefore @('connect', $validProfile)) 'connected' '10.77.0.2/24, *'
         Assert-Traffic $carol
-        Assert-Reply (Invoke-Client $alice @('status')) 'in_use'
+        Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
     }
     Step 'a user who is removed while connected loses the connection, and is refused at the next request' {
         $null = Assert-Reply (Invoke-Follower $carolBefore @('status')) 'connected'
@@ -927,7 +927,7 @@ try {
             $null = Read-Line $crowd 'holding 320, *'
             Assert-Reply (Invoke-Client $alice @('status')) 'connected'
             Assert-Traffic $alice
-            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'in_use'
+            Assert-Reply (Invoke-Follower $carolBefore @('status')) 'disconnected'
             if ((Get-ServiceEntry).ProcessId -ne $id) { throw 'The service has started again.' }
 
             # A stop, with some that are not hung up yet.
@@ -1167,7 +1167,7 @@ try {
         $null = Connect-Alice
         Assert-Reply (Invoke-Client $alice @('connect', $validProfile)) 'already_connected'
         Assert-Reply (Invoke-Client $bob @('connect', $validProfile)) 'in_use'
-        Assert-Reply (Invoke-Client $bob @('status')) 'in_use'
+        Assert-Reply (Invoke-Client $bob @('status')) 'disconnected'
         Assert-Reply (Invoke-Client $bob @('disconnect')) 'not_owner'
         Assert-Reply (Invoke-Client $mallory @('disconnect')) 'not_a_member'
         Assert-Reply (Invoke-Client $alice @('hostile', 'read', $validProfile)) 'read'

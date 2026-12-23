@@ -77,6 +77,13 @@
   <data name="Address" xml:space="preserve"><value>Address</value></data>
   <data name="Server" xml:space="preserve"><value>Server</value></data>
   <data name="ConnectedSince" xml:space="preserve"><value>Connected since</value></data>
+  <data name="Took" xml:space="preserve"><value>took {0} s</value><comment>After the time since when it is connected. {0}: seconds, how long connecting took.</comment></data>
+  <data name="LastEnded" xml:space="preserve"><value>Last connection ended at {0}</value><comment>{0}: a time, or a date and a time. One of the reasons below can follow.</comment></data>
+  <data name="LastFailed" xml:space="preserve"><value>Last try failed at {0}</value></data>
+  <data name="LastByYou" xml:space="preserve"><value>you disconnected</value></data>
+  <data name="LastRefused" xml:space="preserve"><value>the server rejected the sign-in</value></data>
+  <data name="LastExpired" xml:space="preserve"><value>the server asked for a new code</value></data>
+  <data name="LastNoAnswer" xml:space="preserve"><value>the server didn’t answer</value></data>
   <data name="Routes" xml:space="preserve"><value>Routes</value></data>
   <data name="Dns" xml:space="preserve"><value>DNS</value></data>
   <data name="DnsFor" xml:space="preserve"><value>{0} for {1}</value><comment>{0}: DNS servers, {1}: the domains they are asked for.</comment></data>
@@ -85,6 +92,7 @@
   <data name="NotReported" xml:space="preserve"><value>Not reported by the service</value></data>
   <data name="Activity" xml:space="preserve"><value>Activity</value></data>
   <data name="NotConnectedYet" xml:space="preserve"><value>Not connected yet</value></data>
+  <data name="NothingYet" xml:space="preserve"><value>Nothing since PassTunnel was started</value></data>
   <data name="ActivityConnecting" xml:space="preserve"><value>Connecting to {0} ({1})</value></data>
   <data name="ActivitySending" xml:space="preserve"><value>Sending {0} / {1}</value></data>
   <data name="ActivitySendingCode" xml:space="preserve"><value>Sending {0} / {1} · {2} s left</value></data>

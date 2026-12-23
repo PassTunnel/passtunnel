@@ -22,7 +22,7 @@ internal static class AccountChecks
         ("a damaged account is named", Damaged)
     ];
 
-    private static ProfileState Add(World world, string name = "Mail", string userName = "alice@example.com", string password = Password, string secret = Secret)
+    internal static ProfileState Add(World world, string name = "Mail", string userName = "alice@example.com", string password = Password, string secret = Secret)
     {
         world.App.StartAdd();
         ((AddState)world.App.Page).NewAccount.Execute(null);

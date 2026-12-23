@@ -7,6 +7,8 @@ internal static class SetupChecks
 
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
+        ("the PATH gets the command and keeps everything else", Command),
+        ("a PATH without room, or that is no text, stops nothing", NoRoomOnPath),
         ("the first installation makes everything, and the person can connect", First),
         ("an update keeps adapter, group, members and logs", Updated),
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
@@ -80,6 +82,51 @@ internal static class SetupChecks
     {
         machine.Folders.Remove(Place.New);
         return machine.All;
+    }
+
+    private static void Command()
+    {
+        var folder = new FakeMachine().CommandFolder;
+        var longPath = string.Concat(Enumerable.Repeat(@"%SystemRoot%\tools;;", 400)) + @"C:\elsewhere";
+        foreach (var kind in new[] { Microsoft.Win32.RegistryValueKind.String, Microsoft.Win32.RegistryValueKind.ExpandString })
+        foreach (var text in new[] { null, "", ";", longPath, longPath + ";", "one;\"" + folder.ToLowerInvariant() + "\\\";two" })
+        {
+            var machine = new FakeMachine();
+            var before = machine.MachinePath = new(text, kind);
+            Install(machine, V1);
+            Install(machine, V2);
+            var expected = string.IsNullOrEmpty(text) ? folder : text.StartsWith("one;") ? text : text + ";" + folder;
+            That(machine.MachinePath == before with { Text = expected }, "PATH or its kind changed on repair");
+            new Setup(machine).Uninstall(false);
+            That(machine.MachinePath == before, "PATH was not restored");
+        }
+        foreach (var ours in new[] { folder, folder.ToUpperInvariant() + "\\", $"\"{folder}\"" })
+        {
+            var installed = Installed();
+            installed.MachinePath = installed.MachinePath with { Text = "first;" + ours + ";;last" };
+            new Setup(installed).Uninstall(false);
+            Same("first;;last", installed.MachinePath.Text, "after what others have added");
+        }
+    }
+
+    private static void NoRoomOnPath()
+    {
+        var full = new string('x', SearchPath.Longest - new FakeMachine().CommandFolder.Length - 1);
+        foreach (var (path, isAdded) in new (SearchPath, bool)[]
+        {
+            (new(full, Microsoft.Win32.RegistryValueKind.ExpandString), true),
+            (new(full + "x", Microsoft.Win32.RegistryValueKind.ExpandString), false),
+            (new(null, Microsoft.Win32.RegistryValueKind.MultiString), false)
+        })
+        {
+            var machine = new FakeMachine { MachinePath = path };
+            Same(ExitCode.Ok, Install(machine, V1), "exit code");
+            Same(isAdded, machine.MachinePath != path, "added");
+            Same(isAdded, machine.Kept.AddedPath, "the record");
+            Same(isAdded, !machine.Said.Any(text => text.Contains("PATH")), "nothing is said");
+            new Setup(machine).Uninstall(false);
+            Same(path, machine.MachinePath, "afterwards");
+        }
     }
 
     private static void First()

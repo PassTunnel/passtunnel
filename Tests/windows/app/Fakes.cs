@@ -194,16 +194,22 @@ internal sealed class FakeService : IService
         Reset();
     }
 
-    public Task<Reply> Send(Request request)
+    private string? current;
+    private DateTimeOffset? since;
+
+    public async Task<Reply> Send(Request request)
     {
         static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
         All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
-        return request.Op switch
+        var result = await (request.Op switch
         {
             "connect" => Connect(request),
             "disconnect" => Disconnect(),
             _ => AnswersStatus?.Invoke() ?? Task.FromResult(Status)
-        };
+        });
+        if (request.Op == "connect" && result.Code == "connected")
+            (current, since) = (request.ProfileId, time.GetUtcNow());
+        return result.Code == "connected" ? result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since } : result;
     }
 
     public void Reset()

@@ -28,7 +28,10 @@ internal sealed class SessionManager(
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
-    private sealed record Current(ISession Session, Caller Owner, string? SignedIn);
+    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId);
+
+    /// The app's are at most 24 characters long.
+    private const int MaxProfileId = 64;
 
     private readonly object gate = new();
 
@@ -36,8 +39,9 @@ internal sealed class SessionManager(
     private readonly Quota checks = new(perUser: 1, total: 8);
     private Current? current;
     private bool stopping;
-    private string? lastOwner;
-    private Reply lastEnd = new("disconnected");
+
+    /// How the last session of each user ended, for that user alone. One short reply each, until the service stops.
+    private readonly Dictionary<string, Reply> ends = [];
 
     /// Before every request, whatever it asks for.
     /// <exception cref="RefusedException">This client may ask for nothing, or Windows does not say whether it may.</exception>
@@ -56,21 +60,22 @@ internal sealed class SessionManager(
             case "status":
                 lock (gate)
                 {
-                    if (current == null) return lastOwner == user ? lastEnd : new Reply("disconnected");
-                    return current.Session.Owner == user ? current.Session.Status : new Reply("in_use");
+                    // Of somebody else's connection, not even that there is one. `connect` has to say it.
+                    if (current == null || current.Session.Owner != user) return ends.GetValueOrDefault(user) ?? new Reply("disconnected");
+                    return For(user, current.ProfileId, current.Session.Status);
                 }
             case "connect":
                 return await Connect(caller, request);
             case "disconnect":
-                ISession session;
+                Current ending;
                 lock (gate)
                 {
                     if (current == null) return new Reply("not_connected");
                     if (current.Session.Owner != user) return new Reply("not_owner");
-                    session = current.Session;
+                    ending = current;
                 }
-                session.RequestStop(Reasons.Requested);
-                return await session.Ended;
+                ending.Session.RequestStop(Reasons.Requested);
+                return For(user, ending.ProfileId, await ending.Session.Ended);
             default:
                 return new Reply("bad_request");
         }
@@ -110,6 +115,10 @@ internal sealed class SessionManager(
     private async Task<Reply> Connect(Caller caller, Request request)
     {
         var user = caller.User;
+        // Only given back to this user. It is no path and gives no right.
+        var id = request.ProfileId;
+        if (id != null && (id.Length is 0 or > MaxProfileId || id.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-')))
+            return new Reply("bad_request");
         // Before anything that takes time, in which the user could sign out.
         var signedIn = userOf(caller.WindowsSession);
         // Before the config is checked, which is the expensive part.
@@ -134,11 +143,13 @@ internal sealed class SessionManager(
                     lock (gate)
                     {
                         current = null;
-                        lastOwner = user;
-                        lastEnd = end;
+                        ends[user] = id == null ? end : end with
+                        {
+                            LastEnd = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, started.Status.ConnectMilliseconds, end.SignInSent)
+                        };
                     }
                 });
-                current = new Current(started, caller, signedIn);
+                current = new Current(started, caller, signedIn, id);
                 session = started;
             }
         }
@@ -152,7 +163,15 @@ internal sealed class SessionManager(
             }
         }
         Log.Write($"session started for {user}");
-        return await session.Connected;
+        return For(user, id, await session.Connected);
+    }
+
+    /// With which profile it is and how this user's last session ended. An app that does not name the profile is older than these fields, and would
+    /// refuse a reply that has them.
+    private Reply For(string user, string? profileId, Reply reply)
+    {
+        if (profileId == null) return reply with { Since = null, ConnectMilliseconds = null };
+        lock (gate) return reply with { ProfileId = profileId, LastEnd = ends.GetValueOrDefault(user)?.LastEnd };
     }
 
     /// Takes what a session needs out of the request and wipes the request, which would otherwise live until the session is

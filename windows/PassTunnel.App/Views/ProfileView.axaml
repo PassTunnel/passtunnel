@@ -21,8 +21,11 @@
         <Grid ColumnDefinitions="Auto,*" Classes.quiet="{Binding ShowsOff}" Classes.good="{Binding ShowsOn}" Classes.waiting="{Binding ShowsWaiting}"
               Classes.bad="{Binding ShowsError}">
           <v:StatusIcon Margin="0,0,10,0" />
-          <TextBlock Grid.Column="1" Classes="strong wrap" Text="{Binding LongStatus}" VerticalAlignment="Center"
-                     AutomationProperties.Name="{Binding Announced}" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="strong wrap" Text="{Binding LongStatus}"
+                       AutomationProperties.Name="{Binding Announced}" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock Classes="note" Text="{Binding LastLine}" IsVisible="{Binding HasLastLine}" />
+          </StackPanel>
         </Grid>
       </Border>
 
@@ -173,7 +176,7 @@
       <Border Classes="card" IsVisible="{Binding IsVpn}">
         <StackPanel Spacing="8">
           <TextBlock Classes="section" Text="{x:Static t:Texts.Activity}" />
-          <TextBlock Classes="quiet" FontSize="13" Text="{x:Static t:Texts.NotConnectedYet}" IsVisible="{Binding HasNoActivity}" />
+          <TextBlock Classes="quiet" FontSize="13" Text="{Binding NoActivityText}" IsVisible="{Binding HasNoActivity}" />
           <ItemsControl ItemsSource="{Binding Activity}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="s:ActivityEntry">

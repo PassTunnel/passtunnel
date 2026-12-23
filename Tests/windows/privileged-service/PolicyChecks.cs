@@ -516,10 +516,10 @@ internal static class PolicyChecks
 
     private static void Pipe()
     {
-        var sent = new Request("connect", Bytes(Valid + "+/=\u00E7"), Bytes("alice"), [0xFB, 0xFF, 0xFE], true);
+        var sent = new Request("connect", Bytes(Valid + "+/=\u00E7"), Bytes("alice"), [0xFB, 0xFF, 0xFE], true, "work");
         var received = ReadBack(sent);
         Check("a request survives the pipe format",
-            received.Op == sent.Op && received.OneTime == true && received.Config!.SequenceEqual(sent.Config!)
+            received.Op == sent.Op && received.ProfileId == "work" && received.OneTime == true && received.Config!.SequenceEqual(sent.Config!)
             && received.Username!.SequenceEqual(sent.Username!) && received.Secret!.SequenceEqual(sent.Secret!));
         Check("no copies of a request are left behind", IsPinned(received.Config!) && IsPinned(received.Username!) && IsPinned(received.Secret!));
         Check("nor of a config", IsPinned(ConfigPolicy.Read(
@@ -527,8 +527,11 @@ internal static class PolicyChecks
         Check("the largest allowed request fits",
             Code(() => ReadBack(new Request("connect", new byte[ConfigPolicy.MaxBytes], new byte[512], new byte[4095], true))) == "ok");
         var reply = new Reply("connected", "detail", true, ["one"], new("10.8.0.6", [.. Enumerable.Range(0, RoutePolicy.MaxRoutes).Select(i => $"172.16.{i % 256}.0/24")], ["10.8.0.1"], ["corp.example"]),
-            Reasons.Requested, new(1, "up", "not allowed"));
+            Reasons.Requested, new(1, "up", "not allowed"), "work", DateTimeOffset.UtcNow, 123,
+            new("other", DateTimeOffset.UnixEpoch, "disconnected", Reasons.Requested, 789, false));
         Check("a reply with everything survives it, too", Frame.ToJson(ReadBack<Reply, Reply>(reply)) == Frame.ToJson(reply));
+        Check("a reply with nothing in a field leaves it out, for an older app", Frame.ToJson(new Reply("disconnected")) == "{\"code\":\"disconnected\",\"signInSent\":false}");
+        Check("a newer service may say more", ReadBack<object, Reply>(new { code = "connected", mood = "good" }).Code == "connected");
         Check("an unknown member is refused", Code(() => ReadBack(new { op = "status", program = "x" })) == "bad_request");
         Check("a request without an operation", Code(() => ReadBack(new { config = "" })) == "bad_request");
         Check("a config that is not Base64", Code(() => ReadBack(new { op = "connect", config = "client\n" })) == "bad_request");

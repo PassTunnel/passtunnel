@@ -87,6 +87,7 @@ $package = @(Get-Packages)
 if ($package.Count -ne 1 -or $package[0].Version -notlike '1.3.3*') { throw "This is not the driver to try: $package" }
 $theirAdapter = @(Get-DcoAdapters)[0].Name
 $with = @(Get-MachineState)
+$pathWith = Get-RawPath
 $with | Set-Content -LiteralPath (Join-Path $results 'before-older-driver.txt')
 $others = @(Get-Theirs)
 
@@ -108,8 +109,7 @@ Step 'installed beside OpenVPN 2.6, and connected for a standard user' {
     $probe = Get-Probe 'PassTunnel'
     if ($probe.loaded -ne '1.3.3') { throw "The driver $($probe.loaded) is loaded." }
     $null = Get-Probe 'PassTunnel' $alice
-    $gone = @(Compare-Object $with @(Get-MachineState) | Where-Object SideIndicator -eq '<=').InputObject
-    if ($gone) { throw "Changed or gone: $($gone -join ', ')" }
+    Assert-NothingGone $with $pathWith
     "adapter on $($ours.Inf) $($ours.Version); theirs: $(Assert-Same $others { Get-Theirs } 0)"
 }
 Step 'an adapter that only administrators may open gets an access list, and nobody else may open it' {

@@ -15,6 +15,12 @@ internal static class Program
     public static void Main(string[] args)
     {
         KeepMemoryOutOfReports();
+        // Started as `passtunnel`: before anything that knows of a window, or of the app that may be running.
+        if (CommandLine.IsMeant)
+        {
+            Environment.ExitCode = CommandLine.Start(args);
+            return;
+        }
         WindowsDesktop.LetOthersComeToFront();
         using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst);
         if (instance == null) return;

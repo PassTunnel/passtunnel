@@ -43,4 +43,11 @@
       <ExcludeAssets Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '9.0.300'))">all</ExcludeAssets>
     </PackageReference>
   </ItemGroup>
+  <!-- `passtunnel` for the command line: a second start file for the same program, with a console. It is alone in its folder, because that folder
+       is on the PATH, where other programs look for commands and DLLs. It finds .NET beside PassTunnel.dll. -->
+  <Target Name="PublishCommand" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true'">
+    <MakeDir Directories="$(PublishDir)bin" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(PublishDir)bin/passtunnel.exe"
+      IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" AppBinaryName="..\PassTunnel.dll" WindowsGraphicalUserInterface="false" />
+  </Target>
 </Project>

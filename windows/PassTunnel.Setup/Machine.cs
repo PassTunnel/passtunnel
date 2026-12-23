@@ -47,6 +47,10 @@ internal sealed record Record
     /// The version of the one that is being added, and what was there before. Whatever else is there then is not ours.
     public Version? AddsDriver { get; init; }
     public IReadOnlyList<Driver> DriversBefore { get; init; } = [];
+
+    /// The command's folder was added to the PATH, or is about to be. And whether there was no PATH at all.
+    public bool AddedPath { get; init; }
+    public bool PathWasMissing { get; init; }
     public bool MadeGroup { get; init; }
 }
 
@@ -62,6 +66,10 @@ internal interface IMachine
     /// Empty when there is none.
     Record Record { get; set; }
     void DeleteRecord();
+
+    /// Where `passtunnel` is, and nothing else.
+    string CommandFolder { get; }
+    SearchPath MachinePath { get; set; }
 
     bool Exists(Place place);
     void Move(Place from, Place to);

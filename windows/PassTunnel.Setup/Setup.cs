@@ -127,6 +127,7 @@ internal sealed class Setup(IMachine machine)
         undo.Push(("stop the service", machine.StopService));
         machine.StartService();
 
+        AddPath(ref record);
         machine.Record = record with { Version = version, IsUnfinished = false };
         undo.Clear();
         // The next installer deletes it if this one cannot.
@@ -276,6 +277,7 @@ internal sealed class Setup(IMachine machine)
             else machine.Say($"The group {Group} stays: it was there before PassTunnel");
         }
         isClean &= Try("remove \"Start with Windows\"", machine.DeleteStartEntries);
+        if (record.AddedPath) isClean &= Try("take the command from the PATH", () => RemovePath(record));
         if (!isClean || keepsFiles || !Try("delete the record", machine.DeleteRecord)) return false;
         machine.Say("Deleting the files");
         DeleteOld();
@@ -283,6 +285,29 @@ internal sealed class Setup(IMachine machine)
         if (machine.Exists(Place.Installed) && !Try("delete the files", () => machine.Move(Place.Installed, Place.Old))) return false;
         DeleteOld();
         return true;
+    }
+
+    /// PassTunnel works without it, so it is no reason to fail that there is no room.
+    private void AddPath(ref Record record)
+    {
+        var path = machine.MachinePath;
+        if (path.Contains(machine.CommandFolder)) return;
+        if (!path.HasRoomFor(machine.CommandFolder))
+        {
+            machine.Say($"The PATH of this computer is full or not readable, so the command passtunnel was not added to it. It is in {machine.CommandFolder}");
+            return;
+        }
+        // The record first, as with the group.
+        var adding = record = machine.Record = record with { AddedPath = true, PathWasMissing = path.Text == null };
+        undo.Push(("take the command from the PATH", () => RemovePath(adding)));
+        machine.MachinePath = path.Add(machine.CommandFolder);
+    }
+
+    private void RemovePath(Record record)
+    {
+        var path = machine.MachinePath;
+        var changed = path.Remove(machine.CommandFolder, record.PathWasMissing);
+        if (changed != path) machine.MachinePath = changed;
     }
 
     /// If it cannot be deleted now, the next installer does it.

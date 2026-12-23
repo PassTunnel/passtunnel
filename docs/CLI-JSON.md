@@ -8,6 +8,8 @@ The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`
 `HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
 For accounts, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
+On Windows there are only `list` and `status`, with fewer fields and two of their own ([WINDOWS_APP.md](WINDOWS_APP.md#command-line)).
+
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
 Only `code --json` returns a one-time code in JSON. The MCP server has no such tool.
 [`copy`](#copying-to-the-clipboard) puts a value on the clipboard without printing it.

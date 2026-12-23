@@ -29,6 +29,45 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 - A connection ends when its user signs out of Windows, or is removed from the group. Locking the screen or switching to another user does not end it.
 - "Start with Windows" is an entry of this user in the registry (`Run`), without a window at the start.
 
+## Command line
+
+`passtunnel` says what the app would show, also while the window is closed. The installer puts it on the PATH ([how](WINDOWS_INSTALLER.md#the-command-on-the-path)),
+so it is there in every terminal that is opened afterwards.
+
+```text
+passtunnel list   [--json]
+passtunnel status [--json]
+```
+
+It only reads. It starts no app, does not touch one that runs, and decrypts nothing: no password, code, secret, key or configuration is in what it prints,
+and neither are the words of a server, which can say anything.
+
+The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md)), with fewer fields, because the app for Windows can do less. It is a list in the order of the sidebar,
+empty without profiles. Without `--json` the same is there for people.
+
+- **`list`** needs no service: `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+- **`status`** asks the service once, and gives up after 10 seconds: `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
+
+Only on Windows, because the service there remembers it:
+
+| Field | |
+|---|---|
+| `connect_milliseconds` | how long connecting took, from the moment the service began. Waiting for a fresh code is not in it |
+| `last_end` | how this user's last connection ended, with the profile it was: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
+
+If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
+service's fixed word for it here, not a sentence.
+
+| Exit code | |
+|---|---|
+| 0 | it worked, whether something is connected or not |
+| 1 | the profiles could not be read (`file_error`). Single files that are damaged are left out, with a word about it on stderr |
+| 2 | another command or option (`invalid_argument`) |
+| 5 | there is no service (`helper_not_installed`), or it does not run, does not answer, or refuses this user (`helper_unavailable`). Also if it has a connection of a profile that is not here: better no answer than a wrong "disconnected" |
+
+**The window and the command cannot disagree**: both ask the service which profile is connected and since when (`Live/TunnelStatus.cs`). The window asks every two seconds while
+connected. It also shows how long connecting took and, when nothing is connected, how the last connection ended.
+
 ## What it stores
 
 Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs with a roaming profile:
@@ -37,7 +76,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 |---|---|
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
-| `session.json` | which profile is connected and since when, for an app that starts again meanwhile |
+| `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
 | `settings.json` | the settings |
 | `updates.json` | when it was last asked whether there is a newer version, and which |
 | `running` | open while the app runs, always empty |
@@ -156,7 +195,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 - **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
-- Share files (`.passtunnel`), groups, a command line, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
+- Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
 ## Checks

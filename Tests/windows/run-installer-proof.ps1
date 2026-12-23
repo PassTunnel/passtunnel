@@ -110,6 +110,36 @@ function Wait-Output($Process, [int]$Seconds = 120) {
     $output.Result.Trim()
 }
 
+# As in a new terminal: a new sign-in gets its PATH from the registry, and this script's own is never changed.
+function Invoke-CommandLine($User, [string]$Words, [int]$Expected = 0) {
+    $process = Start-As $User "$system32\cmd.exe" @('/d', '/c', "passtunnel $Words")
+    $result = Wait-Output $process 30
+    if ($process.ExitCode -ne $Expected -or !$result) { throw "passtunnel $Words failed the output or exit check." }
+    $result
+}
+
+# A command that hangs: .NET waits at its start for a debugger that never comes.
+function Start-HangingCommand($User) {
+    $null = Start-As $User "$system32\cmd.exe" @('/d', '/c', 'set DOTNET_DefaultDiagnosticPortSuspend=1&& passtunnel status')
+    for ($i = 0; $i -lt 100; $i++) {
+        $found = @(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq "$installDir\bin\passtunnel.exe")
+        if ($found.Count -eq 1) {
+            $null = $found[0].Handle
+            Start-Sleep 5
+            if ($found[0].HasExited) { throw 'The command does not hang, so this shows nothing.' }
+            return $found[0]
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'The command did not start.'
+}
+
+# With its kind.
+function Get-RawPath {
+    $key = Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+    "$($key.GetValueKind('Path')) $($key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))"
+}
+
 function Invoke-Client($User, [string[]]$Arguments) {
     $text = Wait-Output (Start-As $User $client $Arguments)
     $line = $text -split '\r?\n' | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
@@ -363,6 +393,13 @@ function Assert-Same([object[]]$Before, [scriptblock]$State, [int]$Seconds = 60,
     throw "Different: $(($changes | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join ', ')"
 }
 
+# While we are installed: only what is ours may be new, and nothing may be gone. The PATH is one value, so it is compared on its own.
+function Assert-NothingGone([object[]]$Before, [string]$PathBefore) {
+    $gone = @(Compare-Object $Before @(Get-MachineState) | Where-Object SideIndicator -eq '<=' | Where-Object InputObject -notmatch '\\Session Manager\\Environment Path ').InputObject
+    if ($gone) { throw "Changed or gone: $($gone -join ', ')" }
+    if ((Get-RawPath) -cne "$PathBefore;$installDir\bin") { throw 'The PATH is not the old one with the command.' }
+}
+
 function Assert-NoTraceOfUs {
     $left = @(
         # Not the program of the proof that stands for Explorer.
@@ -547,6 +584,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         "`$password = @(`$input)[0]; . '$shareDir\early.ps1'") (Invoke-Linux cat "$linuxRoot/password")
 
     Write-Evidence "Server ready on $serverAddress"
+    $originalPath = Get-RawPath
     $clean = @(Get-MachineState)
     $clean | Set-Content -LiteralPath (Join-Path $results 'before.txt')
 
@@ -605,6 +643,26 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     # The profile that app has just stored is what updates and the uninstaller must leave alone.
     $aliceFiles = @(Get-UserFiles $alice)
     $bobFiles = @(Get-UserFiles $bob)
+    Step 'a standard user can ask from a new terminal after the window has closed' {
+        if ((Get-RawPath) -cne "$originalPath;$installDir\bin") { throw 'The PATH is not the old one with the command.' }
+        $beside = @(Get-ChildItem -LiteralPath "$installDir\bin" -Recurse -Force).Name -join ', '
+        if ($beside -cne 'passtunnel.exe') { throw "On the PATH are $beside." }
+        $profiles = ConvertFrom-Json -InputObject (Invoke-CommandLine $alice 'list --json') -NoEnumerate
+        $state = ConvertFrom-Json -InputObject (Invoke-CommandLine $alice 'status --json') -NoEnumerate
+        if ($profiles.Count -ne 1 -or $profiles[0].id -cne 'work' -or $profiles[0].type -cne 'openvpn' -or
+            $state.Count -ne 1 -or $state[0].id -cne 'work' -or $state[0].state -cne 'disconnected' -or
+            $state[0].last_end.reason -cne 'requested' -or !$state[0].last_end.at -or $null -eq $state[0].last_end.connect_milliseconds) {
+            throw 'The command did not find the profile and the last connection.'
+        }
+        if ((Invoke-CommandLine $alice 'list') -cnotmatch 'Work' -or (Invoke-CommandLine $alice 'status') -cnotmatch 'requested') {
+            throw 'The text has no profile or no reason.'
+        }
+        $refusal = ConvertFrom-Json -InputObject (Invoke-CommandLine $bob 'status --json' 5)
+        if ($refusal.error.code -cne 'helper_unavailable' -or (Invoke-CommandLine $bob 'list --json') -cne '[]') {
+            throw 'The command says something else to a user who is not in the group.'
+        }
+        Assert-UserFiles
+    }
     Step 'after the next sign-in the user connects, too, and nobody else' {
         if (!$aliceFiles.Count) { throw 'Alice has no profile, so the later steps show nothing about it.' }
         Connect-User $alice
@@ -616,8 +674,8 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         if ($LASTEXITCODE -ne 0) { throw "The app did not start as it should ($LASTEXITCODE)." }
     }
     Step 'a standard user cannot change what was installed' {
-        foreach ($folder in $installDir, "$installDir\openvpn", "$installDir\driver\win11", (Split-Path $trace), "$env:SystemRoot\Logs") { $null = Assert-Reply (Invoke-Client $alice @('hostile', 'mkdir', "$folder\hers")) 'win32' '5' }
-        'three folders refused, and two for the logs'
+        foreach ($folder in $installDir, "$installDir\bin", "$installDir\openvpn", "$installDir\driver\win11", (Split-Path $trace), "$env:SystemRoot\Logs") { $null = Assert-Reply (Invoke-Client $alice @('hostile', 'mkdir', "$folder\hers")) 'win32' '5' }
+        'four folders refused, and two for the logs'
     }
 
     # ---------------------------------------------------------------- 2. updates
@@ -628,8 +686,11 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         $adapter = $ourAdapters[0]
         Connect-User $alice
         if (!@(Compare-Object $network @(Get-NetworkState)).Count) { throw 'The snapshot does not show the tunnel.' }
+        $hanging = Start-HangingCommand $alice
         Invoke-Installer $NewVersion 0
         Assert-Installed $NewVersion
+        if (!$hanging.HasExited) { throw 'The command of the old version still runs.' }
+        if ((Get-RawPath) -cne "$originalPath;$installDir\bin") { throw 'The update has changed the PATH.' }
         if ((Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel').InterfaceGuid -ne $adapter) { throw 'It is another adapter.' }
         if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN still runs.' }
         Assert-Reply (Invoke-Client $alice @('status')) 'disconnected'
@@ -672,6 +733,10 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     }
     Step 'the same version again repairs' {
         Stop-ServiceAndWait PassTunnel
+        $offline = ConvertFrom-Json -InputObject (Invoke-CommandLine $alice 'status --json' 5)
+        if ($offline.error.code -cne 'helper_unavailable' -or (Invoke-CommandLine $alice 'list') -cnotmatch 'Work') {
+            throw 'The command says something else without the service.'
+        }
         Remove-Item -LiteralPath (Join-Path $installDir 'PassTunnelServiceCore.dll')
         & "$system32\sc.exe" config PassTunnel binPath= "$system32\svchost.exe" obj= 'NT AUTHORITY\LocalService' password= '' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'The service could not be changed.' }
@@ -737,7 +802,9 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
         if (!(Test-Path -LiteralPath $run)) { $null = New-Item -Path $run }
         $null = New-ItemProperty -LiteralPath $run -Name PassTunnel -Value "`"$installDir\PassTunnel.exe`" --background" -Force
+        $null = Start-HangingCommand $alice
         Invoke-Uninstaller
+        if ((Get-RawPath) -cne $originalPath) { throw 'The PATH is not as it was.' }
         Assert-Trace 0
         if ((Get-Item -LiteralPath $run).GetValueNames() -contains 'PassTunnel') { throw 'The entry for the start is left.' }
         Assert-UserFiles
@@ -864,6 +931,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     if (!(Test-Path -LiteralPath "$theirs\openvpn.exe")) { & "$PSScriptRoot/install-openvpn.ps1" }
     Start-Sleep 5
     $withOpenVpn = @(Get-MachineState)
+    $pathWithOpenVpn = Get-RawPath
     if (!@(Compare-Object $clean $withOpenVpn).Count) { throw 'The snapshot does not show OpenVPN.' }
     Step "beside somebody else's OpenVPN" {
         Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
@@ -872,9 +940,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         Connect-User $alice
         $path = (Get-Process -Name openvpn).Path
         if ($path -ne "$installDir\openvpn\openvpn.exe") { throw "It uses $path." }
-        # Only what is ours may be new, and nothing may be gone.
-        $gone = @(Compare-Object $withOpenVpn @(Get-MachineState) | Where-Object SideIndicator -eq '<=').InputObject
-        if ($gone) { throw "Changed or gone: $($gone -join ', ')" }
+        Assert-NothingGone $withOpenVpn $pathWithOpenVpn
         'nothing of it was changed'
         Invoke-Uninstaller
         Assert-NoTraceOfUs

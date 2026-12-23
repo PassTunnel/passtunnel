@@ -191,7 +191,7 @@ to pick another.
    minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
 3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
 4. Driver, adapter, group, service. Those that are there stay.
-5. Start the service, and see that it keeps running.
+5. Start the service, and see that it keeps running. Put the command on the PATH.
 6. Write down the version, and delete the old folder.
 
 If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
@@ -213,6 +213,16 @@ The last page starts the app with the rights of the person whose desktop it is, 
 
 **The person can connect at once**, without signing out of Windows. Windows itself notices a new member only at the next sign-in, so the service looks who is in the
 group ([Who may ask](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask)). The same goes for somebody who is added by hand later.
+
+### The command on the PATH
+
+`bin\passtunnel.exe` is for the [command line](WINDOWS_APP.md#command-line). It is a second start file for the app's program, with a console. The folder `bin` has nothing else in it, because it is on
+the PATH of the computer, where other programs look for commands and DLLs. It is the last entry, and only administrators can change the folder.
+
+- **Only our entry is touched.** The PATH is read and written as it is in the registry, with its variables, its kind (`REG_SZ` or `REG_EXPAND_SZ`) and its empty entries, and never goes through NSIS.
+- **An entry that was there before** stays, also after uninstalling. That ours is ours is written down before it is added, so it is also found after a power cut.
+- **No room.** Above 8191 characters the command line of Windows cannot work with the PATH any more. If ours would go beyond that, or the PATH is no text, it is not added, and the log says so. PassTunnel works without it.
+- **An update** leaves the entry where it is, and adds it again if it is gone. It ends a command that hangs, which would keep the old files in use.
 
 ### For administrators
 
@@ -256,7 +266,7 @@ Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
 ## Uninstalling
 
 It ends the app and a connection, and takes away the service, the rules for names, the adapter, the driver under the conditions above, the group if the
-installer made it, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
+installer made it, the entry in the PATH, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
 rest is, and the entry in "Installed apps" stays, so that it can be tried again. If another program has an installed file open, nothing is removed at all.
 
 - **Profiles and passwords stay**, unless the person ticks "Also delete my profiles and passwords" (`/FORGET` with `/S`), which is off at first. Then the folder
@@ -319,12 +329,12 @@ The workflow "Windows installer" builds three installers: an older version, this
 
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
 2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
-   through the installed service to the server in WSL. Start the installed app
-3. update while connected: the connection ends, the network is as before, the profiles stay
+   through the installed service to the server in WSL. Start the installed app. `passtunnel` is found through the PATH and says the same, and nothing of it to another user
+3. update while connected, and while a `passtunnel` hangs: the connection ends, the network is as before, the profiles stay
 4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
 5. a silent update with a name, which adds nobody. An update while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.setup`
    and `state`. Two installers at once. A file that a standard user's program has open: it is named and nothing changes, for the uninstaller too, with its exit code
-6. uninstall, and compare with before: services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
+6. uninstall, again while a `passtunnel` hangs, and compare with before: the PATH, services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
    lists, rules for names, firewall and certificates
 7. install with the windows, with a picture of each, and uninstall the same way: the box for the profiles is off at first, and with a tick the profiles of
    that user go and not those of the others
