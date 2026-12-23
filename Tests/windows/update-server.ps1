@@ -17,7 +17,8 @@ while ($true) {
         $files = Get-Content -LiteralPath "$Folder/files.json" -Raw | ConvertFrom-Json -AsHashtable
         if ($request.RawUrl -cmatch '^/repos/PassTunnel/passtunnel/releases\?per_page=100&page=([1-5])$') {
             $response.ContentType = 'application/json'
-            $response.OutputStream.Write($(if ($Matches[1] -eq 1) { [IO.File]::ReadAllBytes("$Folder/releases.json") } else { [byte[]](91, 93) }))
+            [byte[]]$list = if ($Matches[1] -eq 1) { [IO.File]::ReadAllBytes("$Folder/releases.json") } else { 91, 93 }
+            $response.OutputStream.Write($list)
         } elseif ($request.RawUrl -cmatch '^/repos/PassTunnel/passtunnel/releases/assets/([0-9]+)$' -and $files[$Matches[1]]) {
             # As GitHub does it.
             $response.StatusCode = 302
