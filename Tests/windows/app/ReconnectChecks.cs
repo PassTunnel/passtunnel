@@ -1,0 +1,959 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using PassTunnel.App.Live;
+using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
+using static PassTunnel.App.Checks.World;
+
+namespace PassTunnel.App.Checks;
+
+/// A lost connection that is made again without the user: when, how often, and above all when not.
+internal static class ReconnectChecks
+{
+    public static IReadOnlyList<(string, Action)> All { get; } =
+    [
+        ("reconnect: off at first, also for a profile that was there before", OffAtFirst),
+        ("reconnect: the file stays one that version 0.9.5 reads", SameFile),
+        ("reconnect: not for a profile that asks for something", NotWhenAsking),
+        ("reconnect: a drop is followed by a sign-in with a fresh code", Once),
+        ("reconnect: ten tries with growing waits, then no more", Tries),
+        ("reconnect: nothing is tried after a sign-in that was refused or may have been", NeverAfterSignIn),
+        ("reconnect: nothing is tried when it would not help", NoUse),
+        ("reconnect: only a lost connection is followed", OnlyLost),
+        ("reconnect: a connect that the user began is not repeated", NotTheFirst),
+        ("reconnect: no code is sent twice, whatever the setting", FreshCodes),
+        ("reconnect: no code is sent twice across a restart, and nothing goes on by itself", Restarts),
+        ("reconnect: a connection that never holds is given up", Unstable),
+        ("reconnect: a connection that held for a while starts the count again", Held),
+        ("reconnect: the user's word ends it, whatever it is doing", UserWins),
+        ("reconnect: a cancelled try cannot come up late", NoLateConnect),
+        ("reconnect: a disconnect that was not confirmed is still the user's word", Unconfirmed),
+        ("reconnect: Windows that ends the app ends it too", WindowsEnds),
+        ("reconnect: no try without a network, for as long as it takes", Offline),
+        ("reconnect: another network starts the count again", OtherNetwork),
+        ("reconnect: a network that comes in steps gives one try", Steps),
+        ("reconnect: after hours of sleep it connects once", Sleeps),
+        ("reconnect: sleep reported twice and a network change give one try", TwoReports),
+        ("reconnect: nothing begins right before sleep", BeforeSleep),
+        ("reconnect: a try that sleep cut off is not repeated in doubt", SleptInTry),
+        ("reconnect: a connection that is there is taken as it is", TakesWhatIsThere),
+        ("reconnect: another connection is left alone", LeavesOthers),
+        ("reconnect: a sign-in that somebody else saw refused counts", RefusedElsewhere),
+        ("reconnect: a service that is gone for a moment is waited for", ServiceComesBack),
+        ("reconnect: nothing is left of a try without an answer", NothingLeft),
+        ("reconnect: window, tray and notifications say the same", Words),
+        ("reconnect: the command says the same", Command),
+        ("reconnect: the command does not believe an app that has ended", DeadApp),
+        ("reconnect: this machine's network is read", RealNetwork)
+    ];
+
+    private static readonly string[] Lost = [Reasons.ServerLost, Reasons.OpenVpnExited, Reasons.AddressChanged, Reasons.RouteLost, Reasons.DnsLost, Reasons.FilterLost];
+
+    /// With the switch on, and 20 s left of the code.
+    private static (World, ProfileState) Ready(string? secret = Secret)
+    {
+        var world = new World();
+        var work = world.Add(secret: secret);
+        Switch(world, work, true);
+        return (world, work);
+    }
+
+    private static void Switch(World world, ProfileState profile, bool isOn)
+    {
+        profile.Edit.Execute(null);
+        var edit = (EditState)world.App.Dialog!;
+        edit.Reconnects = isOn;
+        edit.Save.Execute(null);
+        That(!world.App.HasDialog, $"not saved: {edit.Problem}");
+        world.Loop.Settle();
+    }
+
+    /// Connected for a while, so that the code of the first sign-in is over.
+    private static (World, ProfileState) Up(string? secret = Secret)
+    {
+        var (world, work) = Ready(secret);
+        world.Connect(work);
+        world.Pass(600);
+        That(work.IsUp, "it is not connected");
+        return (world, work);
+    }
+
+    private static Reply End(World world, ProfileState profile, string? reason = Reasons.ServerLost, string code = "disconnected", bool wasUp = true, bool sent = true) =>
+        new(code, "", sent, Reason: reason, LastEnd: new(profile.Id, world.Time.GetUtcNow(), code, reason, wasUp ? 1200 : null, sent));
+
+    /// The service says so at the next look, within 2 s.
+    private static void Drop(World world, ProfileState profile, string? reason = Reasons.ServerLost)
+    {
+        world.Service.Status = End(world, profile, reason);
+        for (var i = 0; i < 9 && profile.IsUp; i++) world.Pass(0.25);
+        That(!profile.IsUp, "the drop was not noticed");
+    }
+
+    private static void NoAnswer(World world, ProfileState profile) => world.Service.Connect = _ =>
+        Task.FromResult(world.Service.Status = End(world, profile, code: "connect_failed", wasUp: false, sent: false));
+
+    private static int Connects(World world) => world.Service.Connects.Count();
+    private static List<string> Codes(World world) => [.. world.Service.Connects.Select(asked => asked.Secret![Password.Length..])];
+
+    private static void Stopped(ProfileState profile, StopReason? reason, string when = "")
+    {
+        That(profile.HasFailure, $"{when}: it is {profile.Connection}");
+        Same(reason, Failed(profile).Stopped, $"{when}: why it stopped");
+    }
+
+    // MARK: for whom
+
+    private static void OffAtFirst()
+    {
+        var world = new World();
+        var work = world.Add();
+        That(!work.Reconnects, "it is on for a new profile");
+        // As a version without it wrote the file.
+        var file = JsonNode.Parse(world.Files.Contents["profiles/work.json"])!;
+        file["profile"]!.AsObject().Remove("auto_reconnect");
+        world.Files.Contents["profiles/work.json"] = Encoding.UTF8.GetBytes(file.ToJsonString());
+        world.Restart();
+        work = world.Find("Work");
+        That(!work.Reconnects && world.App.Damaged.Count == 0, "it is on for an old profile");
+        world.Connect(work);
+        world.Pass(600);
+        Drop(world, work);
+        world.Pass(7200);
+        Same(1, Connects(world), "connects");
+        Stopped(work, null);
+        That(work.Failure!.Message.EndsWith(Texts.DroppedStays) && work.Failure.Facts.Any(fact => fact.Link == Texts.ReconnectTurnOn), "the card does not say how to change that");
+    }
+
+    private static void SameFile()
+    {
+        var (world, work) = Ready();
+        var file = JsonNode.Parse(world.Files.Contents["profiles/work.json"])!;
+        Same((1, true), ((int)file["version"]!, (bool)file["profile"]!["auto_reconnect"]!), "version and switch");
+        Same("code_secret config left_out password profile server transport version", string.Join(' ', file.AsObject().Select(field => field.Key).Order()), "fields");
+        world.Restart();
+        That(world.Find("Work").Reconnects, "it is off after a restart");
+        // A form that says nothing about it keeps it.
+        Switch(world, world.Find("Work"), true);
+        That(world.Find("Work").Reconnects, "a save turns it off");
+        Switch(world, world.Find("Work"), false);
+        world.Restart();
+        That(!world.Find("Work").Reconnects, "it cannot be turned off");
+    }
+
+    private static void NotWhenAsking()
+    {
+        foreach (var isPassword in new[] { true, false })
+        {
+            var (world, work) = Ready();
+            work.Edit.Execute(null);
+            var edit = (EditState)world.App.Dialog!;
+            That(edit.Reconnects && edit.CanReconnect, "it is on");
+            if (isPassword) edit.AsksPassword = true;
+            else edit.AsksCode = true;
+            That(!edit.Reconnects && !edit.CanReconnect && edit.ReconnectWhy == Texts.ReconnectAsks, "the switch stays on");
+            edit.Reconnects = true;
+            That(!edit.Reconnects, "it can be turned on");
+            edit.Save.Execute(null);
+            That(!work.Reconnects && work.Asks, "it is saved as on");
+            // Also if the file says both.
+            var file = JsonNode.Parse(world.Files.Contents["profiles/work.json"])!;
+            file["profile"]!["auto_reconnect"] = true;
+            world.Files.Contents["profiles/work.json"] = Encoding.UTF8.GetBytes(file.ToJsonString());
+            world.Restart();
+            work = world.Find("Work");
+            That(!work.Reconnects, "a file that says both turns it on");
+            world.App.Connect(work);
+            var question = (CredentialQuestion)world.App.Dialog!;
+            (question.Password, question.Code) = (Password, "482913");
+            question.Connect.Execute(null);
+            world.Loop.Settle();
+            That(work.IsUp, "it is not connected");
+            world.Pass(600);
+            Drop(world, work);
+            world.Pass(3600);
+            Same(1, Connects(world), "connects");
+            That(!world.App.HasDialog, "the user is asked without a click");
+        }
+    }
+
+    // MARK: how often
+
+    private static void Once()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        That(work.Connection is Connection.Reconnecting { Seconds: 5 } && work.IsActive && !work.HoldsConnection, $"it is {work.Connection}");
+        world.Pass(4.5);
+        Same(1, Connects(world), "connects before it is time");
+        world.Pass(1);
+        That(work.IsUp && work.Reconnect == null, "it is not up again");
+        Same(2, Codes(world).Distinct().Count(), "codes");
+        Same("connect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
+        Same("Work dropped|Connected to Work", string.Join('|', world.Desktop.Notices.Select(notice => notice.Title)), "notifications");
+        world.Pass(3600);
+        Same(2, Connects(world), "connects later");
+    }
+
+    private static void Tries()
+    {
+        var (world, work) = Up();
+        NoAnswer(world, work);
+        Drop(world, work);
+        var last = world.Time.GetUtcNow();
+        var waits = new List<int>();
+        for (var i = 0; i < 4000; i++)
+        {
+            var before = Connects(world);
+            world.Pass(0.25);
+            if (Connects(world) == before) continue;
+            waits.Add((int)Math.Round((world.Time.GetUtcNow() - last).TotalSeconds));
+            last = world.Time.GetUtcNow();
+        }
+        // A try waits for a code that is not about to end, so it can take up to 5 s longer.
+        int[] least = [5, 15, 45, 30, 30, 30, 30, 30, 30, 30];
+        Same(least.Length, waits.Count, $"tries ({string.Join(' ', waits)})");
+        That(waits.Zip(least).All(pair => pair.First >= pair.Second && pair.First <= pair.Second + 6), $"waits: {string.Join(' ', waits)}");
+        Stopped(work, StopReason.TriesUsed);
+        Same("Work dropped|Could not reconnect Work", string.Join('|', world.Desktop.Notices.Select(notice => notice.Title)), "notifications");
+        world.Pass(7200);
+        world.Sleep(7200);
+        world.Network.State = FakeNetwork.Cable;
+        world.Pass(600);
+        Same(11, Connects(world), "connects after it has given up");
+    }
+
+    private static void NeverAfterSignIn()
+    {
+        foreach (var (what, answer, reason) in new (string, Func<Task<Reply>>, StopReason)[]
+        {
+            ("refused", () => Task.FromResult(new Reply("sign_in_refused", "AUTH_FAILED", true)), StopReason.Refused),
+            // Whatever it says of the sign-in.
+            ("refused, not sent", () => Task.FromResult(new Reply("sign_in_refused", "AUTH_FAILED")), StopReason.Refused),
+            ("expired", () => Task.FromResult(new Reply("sign_in_expired", null, true)), StopReason.AskedAgain),
+            ("unavailable", () => Task.FromResult(new Reply("sign_in_unavailable", null, true)), StopReason.InDoubt),
+            ("timeout", () => Task.FromResult(new Reply("connect_failed", null, true, Reason: Reasons.Timeout)), StopReason.InDoubt),
+            ("server lost", () => Task.FromResult(new Reply("connect_failed", null, true, Reason: Reasons.ServerLost)), StopReason.InDoubt),
+            ("route", () => Task.FromResult(new Reply("route_conflict", null, true)), StopReason.InDoubt),
+            ("defect", () => Task.FromResult(new Reply("internal_error", null, true)), StopReason.InDoubt),
+            ("ended", () => Task.FromResult(new Reply("disconnected", null, true, Reason: Reasons.ServerLost)), StopReason.InDoubt),
+            ("no answer", () => Task.FromException<Reply>(new ServiceFailure(null, mayHaveSent: true)), StopReason.InDoubt),
+            ("broken pipe", () => Task.FromException<Reply>(new IOException("the pipe is broken")), StopReason.InDoubt),
+            ("service away in the middle", () => Task.FromException<Reply>(new ServiceFailure(ServiceState.NotRunning, mayHaveSent: true)), StopReason.InDoubt)
+        })
+        {
+            var (world, work) = Up();
+            Drop(world, work);
+            world.Service.Connect = _ => answer();
+            world.Pass(40);
+            Same(2, Connects(world), $"{what}: connects");
+            Stopped(work, reason, what);
+            world.Network.State = FakeNetwork.None;
+            world.Pass(5);
+            world.Network.State = FakeNetwork.Cable;
+            world.Pass(60);
+            world.Sleep(5 * 3600);
+            world.Actions.WokeUp();
+            world.Pass(3600);
+            Same(2, Connects(world), $"{what}: connects later");
+            Stopped(work, reason, what);
+        }
+
+        // The same while it was up: the server wants a new sign-in.
+        var (again, profile) = Up();
+        again.Service.Status = End(again, profile, null, "sign_in_expired");
+        again.Pass(3600);
+        Same(1, Connects(again), "connects after the server asked again");
+        Stopped(profile, StopReason.AskedAgain);
+    }
+
+    private static void NoUse()
+    {
+        foreach (var (code, reason) in new[]
+        {
+            ("in_use", StopReason.OtherConnection), ("config_not_allowed", StopReason.NoUse), ("untrusted_path", StopReason.NoUse), ("credentials_missing", StopReason.NoUse),
+            ("cleanup_failed", StopReason.NoUse), ("not_owner", StopReason.NoUse), ("something new", StopReason.NoUse)
+        })
+        {
+            var (world, work) = Up();
+            Drop(world, work);
+            world.Service.AnswerConnect(new(code));
+            world.Pass(3600);
+            Same(2, Connects(world), $"{code}: connects");
+            Stopped(work, reason, code);
+        }
+        foreach (var state in new[] { ServiceState.NoAccess, ServiceState.NotInstalled, ServiceState.Limited })
+        {
+            var (world, work) = Up();
+            Drop(world, work);
+            world.Service.Fail(state);
+            world.Pass(3600);
+            Same(1, Connects(world), $"{state}: connects");
+            Stopped(work, StopReason.NoUse, $"{state}");
+        }
+        // The codes cannot be written down, so none may be sent.
+        {
+            var (world, work) = Up();
+            Drop(world, work);
+            world.Files.Fails = name => name == "used-codes";
+            world.Pass(3600);
+            Same(1, Connects(world), "connects with a full disk");
+            Stopped(work, StopReason.NoUse, "full disk");
+        }
+    }
+
+    private static void OnlyLost()
+    {
+        foreach (var reason in Lost)
+        {
+            var (world, work) = Up();
+            Drop(world, work, reason);
+            world.Pass(10);
+            That(work.IsUp && Connects(world) == 2, $"{reason} is not followed");
+        }
+        foreach (var reply in new Reply[]
+        {
+            new("disconnected", null, true, Reason: Reasons.Requested), new("disconnected", null, true, Reason: Reasons.SignedOut),
+            new("disconnected", null, true, Reason: Reasons.NotAMember), new("disconnected", null, true, Reason: "something new"), new("internal_error", null, true),
+            new("sign_in_refused", null, true), new("not_connected"), new("route_conflict")
+        })
+        {
+            var (world, work) = Up();
+            world.Service.Status = reply;
+            world.Pass(3600);
+            Same(1, Connects(world), $"connects after {reply.Code} {reply.Reason}");
+            Same(reply.Code == "sign_in_refused" ? StopReason.Refused : StopReason.NotLost, Failed(work).Stopped, $"{reply.Code} {reply.Reason}");
+        }
+    }
+
+    private static void NotTheFirst()
+    {
+        var (world, work) = Ready();
+        NoAnswer(world, work);
+        world.Connect(work);
+        world.Pass(3600);
+        world.Network.State = FakeNetwork.Cable;
+        world.Pass(3600);
+        Same(1, Connects(world), "connects");
+        Stopped(work, null);
+    }
+
+    // MARK: codes
+
+    private static void FreshCodes()
+    {
+        var (world, work) = Ready();
+        world.App.Settings.WaitForFreshCode = false;
+        // The connection is lost while its code still counts.
+        world.Connect(work);
+        Drop(world, work);
+        world.Pass(5.5);
+        That(work.Connection is Connection.WaitingForCode && work.Reconnect != null, $"it does not wait for the next code, but is {work.Connection}");
+        Same(1, Connects(world), "connects with the same code");
+        world.Pass(20);
+        That(work.IsUp, "it is not up again");
+        Same($"{Code(Start)} {Code(Start.AddSeconds(30))}", string.Join(' ', Codes(world)), "codes");
+
+        // One that is about to end is not sent, although the user would. The try falls on each part of the 30 s.
+        var waited = 0;
+        for (var offset = 0; offset < 30; offset += 2)
+        {
+            (world, work) = Up();
+            world.App.Settings.WaitForFreshCode = false;
+            world.Pass(offset);
+            Drop(world, work);
+            world.Pass(5.5);
+            if (work.Connection is Connection.WaitingForCode) waited++;
+            world.Pass(6);
+            That(work.IsUp, "it is not up again");
+            var left = 30 - world.Service.Connects.Last().At.Second % 30;
+            That(left > 5, $"a code was sent {left} s before its end");
+        }
+        That(waited is > 0 and < 6, $"it waited {waited} times");
+    }
+
+    private static void Restarts()
+    {
+        // The app ends in the middle of a try that has sent a code.
+        var (world, work) = Up();
+        Drop(world, work);
+        world.Service.Connect = _ => new TaskCompletionSource<Reply>().Task;
+        world.Pass(8);
+        Same(2, Connects(world), "connects");
+        That(world.Files.Contents.ContainsKey("reconnect.json"), "nothing is written down");
+        world.Service.Reset();
+        world.Service.Status = End(world, work, code: "connect_failed", wasUp: false);
+        world.Restart();
+        That(!world.Files.Contents.ContainsKey("reconnect.json"), "the note of the old app is still there");
+        world.Actions.CheckService();
+        world.Pass(3600);
+        Same(2, Connects(world), "connects by itself after a restart");
+        That(world.Find("Work").Connection is Connection.None, "it goes on after a restart");
+
+        // While it waits, too.
+        (world, work) = Up();
+        Drop(world, work);
+        world.Restart();
+        world.Actions.CheckService();
+        world.Network.State = FakeNetwork.Cable;
+        world.Pass(3600);
+        Same(1, Connects(world), "connects after a restart while it waited");
+
+        // The code of the first sign-in still counts when the new app connects and loses the connection at once.
+        (world, work) = Ready();
+        world.Connect(work);
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        work = world.Find("Work");
+        That(work.IsUp, "it is not found again");
+        Drop(world, work);
+        world.Pass(5.5);
+        Same(1, Connects(world), "connects with the code of the old app");
+        world.Pass(20);
+        Same(2, Codes(world).Distinct().Count(), "codes");
+    }
+
+    private static void Unstable()
+    {
+        foreach (var isMoving in new[] { false, true })
+        {
+            var (world, work) = Up();
+            for (var i = 0; i < 40 && !work.HasFailure; i++)
+            {
+                if (work.IsUp) world.Service.Status = End(world, work);
+                // Neither does another network each time make it go on.
+                if (isMoving) world.Network.State = i % 2 == 0 ? FakeNetwork.Cable : FakeNetwork.Home;
+                world.Pass(10);
+            }
+            Stopped(work, StopReason.Unstable);
+            Same(4, Connects(world), "sign-ins");
+            Same(4, Codes(world).Distinct().Count(), "codes");
+            world.Pass(3600);
+            Same(4, Connects(world), "sign-ins later");
+        }
+    }
+
+    private static void Held()
+    {
+        var (world, work) = Up();
+        for (var i = 0; i < 6; i++)
+        {
+            Drop(world, work);
+            That(work.Reconnect is { Try: 1 }, "it counts what was before");
+            world.Pass(10);
+            That(work.IsUp, "it is not up again");
+            world.Pass(130);
+        }
+        Same(7, Connects(world), "connects");
+    }
+
+    // MARK: the user
+
+    private static readonly (string Name, Action<World, ProfileState> Prepare)[] Phases =
+    [
+        ("waiting", (world, work) => Drop(world, work)),
+        ("without a network", (world, work) => { world.Network.State = FakeNetwork.None; Drop(world, work); world.Pass(60); }),
+        ("asking the service", (world, work) =>
+        {
+            Drop(world, work);
+            world.Service.AnswersStatus = () => new TaskCompletionSource<Reply>().Task;
+            world.Pass(5.5);
+            That(work.Connection is Connection.Connecting, "no try is running");
+        }),
+        ("waiting for a code", (world, work) =>
+        {
+            world.Pass((52 - world.Time.GetUtcNow().Second + 60) % 60 - 2);
+            Drop(world, work);
+            for (var i = 0; i < 40 && work.Connection is not Connection.WaitingForCode; i++) world.Pass(0.25);
+            That(work.Connection is Connection.WaitingForCode, $"it does not wait for a code, but is {work.Connection}");
+        })
+    ];
+
+    private static void UserWins()
+    {
+        foreach (var (phase, prepare) in Phases)
+        foreach (var (what, act) in new (string, Action<World, ProfileState>)[]
+        {
+            ("disconnect", (world, work) => work.Act.Execute(null)),
+            ("the switch in the tray", (world, work) => work.IsSwitchedOn = false),
+            ("quit", (world, work) =>
+            {
+                world.Actions.Quit();
+                (world.App.Dialog as QuitQuestion)?.Quit.Execute(null);
+                world.Loop.Settle();
+                That(world.Desktop.HasExited, "the app does not end");
+            }),
+            ("the switch in the editor", (world, work) => Switch(world, work, false)),
+            ("delete", (world, work) => world.Actions.Delete(work)),
+            ("Windows", (world, work) => world.Actions.WindowsEnds())
+        })
+        {
+            var (world, work) = Up();
+            prepare(world, work);
+            var before = Connects(world);
+            act(world, work);
+            world.Loop.Settle();
+            That(what == "delete" ? !world.App.Profiles.Contains(work) : work.Connection is Connection.None, $"{what} while {phase}: it is {work.Connection}");
+            That(work.Reconnect == null && !world.Files.Contents.ContainsKey("reconnect.json"), $"{what} while {phase}: something is left");
+            world.Service.AnswersStatus = null;
+            world.Network.State = FakeNetwork.Cable;
+            world.Pass(120);
+            world.Sleep(3600);
+            world.Actions.WokeUp();
+            world.Pass(3600);
+            Same(before, Connects(world), $"{what} while {phase}: connects");
+        }
+
+        // Another profile takes its place, without a question: there is no connection that would end.
+        foreach (var (phase, prepare) in Phases.Take(2))
+        {
+            var (world, work) = Up();
+            var lab = world.Add("Lab", secret: null);
+            prepare(world, work);
+            world.Connect(lab);
+            That(lab.IsUp && !work.IsActive && !world.App.HasDialog, $"while {phase}: it does not switch");
+            world.Network.State = FakeNetwork.Cable;
+            world.Pass(3600);
+            That(lab.IsUp, "the other connection was ended");
+            Same(2, Connects(world), $"while {phase}: connects");
+        }
+    }
+
+    private static void NoLateConnect()
+    {
+        foreach (var isSwitch in new[] { false, true })
+        {
+            var (world, work) = Up();
+            var lab = world.Add("Lab", secret: null);
+            Drop(world, work);
+            var reply = new TaskCompletionSource<Reply>();
+            world.Service.Connect = request => request.ProfileId == work.Id ? reply.Task : Task.FromResult(world.Service.Status = FakeService.Connected);
+            world.Service.Disconnect = () =>
+            {
+                reply.TrySetResult(new("disconnected", null, true, Reason: Reasons.Requested));
+                world.Service.Status = new("disconnected", Reason: Reasons.Requested);
+                return Task.FromResult(world.Service.Status);
+            };
+            for (var i = 0; i < 60 && Connects(world) < 2; i++) world.Pass(0.25);
+            That(work.Connection is Connection.Connecting && work.Reconnect != null, "no try is running");
+            if (isSwitch) world.Actions.Connect(lab);
+            else work.Act.Execute(null);
+            world.Loop.Settle();
+            world.Pass(1);
+            That(work.Connection is Connection.None && lab.IsUp == isSwitch, $"it is {work.Connection}");
+            That(world.Service.Ops.Contains("disconnect"), "the service was not told");
+            world.Pass(3600);
+            Same(isSwitch ? 3 : 2, Connects(world), "connects");
+        }
+    }
+
+    private static void Unconfirmed()
+    {
+        var (world, work) = Up();
+        world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
+        world.Disconnect(work);
+        world.Pass(30);
+        That(work.IsUp, "it is over");
+        Drop(world, work);
+        world.Pass(3600);
+        Same(1, Connects(world), "connects");
+    }
+
+    private static void WindowsEnds()
+    {
+        var (world, work) = Up();
+        world.Actions.WindowsEnds();
+        // What Windows takes down on the way.
+        Drop(world, work);
+        world.Pass(50);
+        Same(1, Connects(world), "connects while Windows ends");
+        // Something kept Windows from it. The next drop is one like any other.
+        (world, work) = Up();
+        world.Actions.WindowsEnds();
+        world.Pass(120);
+        Drop(world, work);
+        world.Pass(10);
+        That(work.IsUp && Connects(world) == 2, "it never reconnects again");
+    }
+
+    // MARK: the network and sleep
+
+    private static void Offline()
+    {
+        var (world, work) = Up();
+        world.Network.State = FakeNetwork.None;
+        Drop(world, work, Reasons.RouteLost);
+        That(work.Connection is Connection.Reconnecting { Seconds: null }, $"it is {work.Connection}");
+        Same(Texts.NoticeReconnectingOffline, world.Desktop.Notices.Single().Text, "notification");
+        world.Pass(3 * 3600);
+        Same(1, Connects(world), "connects without a network");
+        That(work.Connection is Connection.Reconnecting { Seconds: null }, "it has given up");
+        world.Network.State = FakeNetwork.Home;
+        world.Pass(1.5);
+        Same(1, Connects(world), "connects at once");
+        world.Pass(8);
+        That(work.IsUp, "it is not up again");
+
+        // One that goes away while it waits.
+        (world, work) = Up();
+        Drop(world, work);
+        world.Pass(1);
+        world.Network.State = FakeNetwork.None;
+        world.Pass(600);
+        Same(1, Connects(world), "connects after the network went away");
+        // Not known yet is not there.
+        world.Network.State = null;
+        world.Pass(60);
+        Same(1, Connects(world), "connects while nothing is known");
+    }
+
+    private static void OtherNetwork()
+    {
+        var (world, work) = Up();
+        NoAnswer(world, work);
+        Drop(world, work);
+        world.Pass(100);
+        That(work.Reconnect!.Try > 2, "too few tries");
+        var before = Connects(world);
+        world.Network.State = FakeNetwork.Cable;
+        world.Pass(0.5);
+        That(work.Reconnect is { Try: 1 } && work.Connection is Connection.Reconnecting { Seconds: 2 }, $"it goes on with try {work.Reconnect!.Try}, {work.Connection}");
+        world.Service.Reset();
+        world.Pass(8);
+        That(work.IsUp && Connects(world) == before + 1, "it does not connect on the other network");
+    }
+
+    private static void Steps()
+    {
+        var (world, work) = Up();
+        world.Network.State = FakeNetwork.None;
+        Drop(world, work);
+        NoAnswer(world, work);
+        for (var i = 0; i < 6; i++)
+        {
+            world.Network.State = new(i % 3 != 2, $"step {i}");
+            world.Pass(1);
+        }
+        world.Network.State = FakeNetwork.Home;
+        world.Pass(1.5);
+        Same(1, Connects(world), "connects before the network has settled");
+        world.Pass(8);
+        Same(2, Connects(world), "connects after it");
+    }
+
+    private static void Sleeps()
+    {
+        // The connection is lost during sleep, or on waking up; the network is there at once, or later.
+        foreach (var isLate in new[] { false, true })
+        {
+            var (world, work) = Up();
+            if (isLate) world.Network.State = FakeNetwork.None;
+            world.Service.Status = End(world, work);
+            world.Sleep(9 * 3600);
+            world.Pass(3);
+            Same(1, Connects(world), "connects at once");
+            if (isLate)
+            {
+                world.Pass(120);
+                Same(1, Connects(world), "connects without a network");
+                world.Network.State = FakeNetwork.Home;
+            }
+            world.Pass(12);
+            That(work.IsUp, $"it is not up again, but {work.Connection}");
+            world.Pass(3600);
+            Same(2, Connects(world), "connects");
+        }
+
+        // It was waiting already, with most of its tries used.
+        {
+            var (world, work) = Up();
+            NoAnswer(world, work);
+            Drop(world, work);
+            world.Pass(200);
+            var before = Connects(world);
+            world.Sleep(12 * 3600);
+            Same(before, Connects(world), "connects in the moment of waking up");
+            That(work.Reconnect is { Try: 1 }, "it does not count from zero");
+            world.Service.Reset();
+            world.Pass(12);
+            That(work.IsUp && Connects(world) == before + 1, "it is not up after waking");
+        }
+    }
+
+    private static void TwoReports()
+    {
+        var (world, work) = Up();
+        NoAnswer(world, work);
+        Drop(world, work);
+        world.Pass(1);
+        world.Network.State = FakeNetwork.None;
+        world.Sleep(3600);
+        // The clock stood still, Windows says it twice, and the network comes a moment later.
+        world.Actions.WokeUp();
+        world.Pass(0.5);
+        world.Actions.WokeUp();
+        world.Network.State = FakeNetwork.Cable;
+        world.Pass(1);
+        world.Actions.WokeUp();
+        world.Pass(1);
+        That(work.Reconnect is { Try: 1 } && Connects(world) == 1, "a try begins before the networks are back");
+        world.Pass(1);
+        That(work.Reconnect is { Try: 1 } && Connects(world) == 1, "a try begins 3.5 s after waking up");
+        for (var i = 0; i < 40 && Connects(world) < 2; i++) world.Pass(0.25);
+        Same(2, Connects(world), "connects for all of it");
+        // One more report, after the try that it was about.
+        world.Pass(1);
+        That(work.Reconnect is { Try: 2 }, "the try is not counted");
+        world.Actions.WokeUp();
+        world.Pass(0.25);
+        That(work.Reconnect is { Try: 2 }, "a late report of the same waking up starts the count again");
+    }
+
+    private static void BeforeSleep()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        world.Pass(4);
+        world.Actions.FallsAsleep();
+        world.Pass(5);
+        Same(1, Connects(world), "connects while it falls asleep");
+        world.Sleep(3600);
+        world.Pass(12);
+        That(work.IsUp && Connects(world) == 2, "it is not up after waking");
+        // It did not sleep after all.
+        (world, work) = Up();
+        Drop(world, work);
+        world.Actions.FallsAsleep();
+        world.Pass(45);
+        That(work.IsUp, "it waits for a sleep that never came");
+    }
+
+    private static void SleptInTry()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        world.Service.Connect = _ => new TaskCompletionSource<Reply>().Task;
+        for (var i = 0; i < 60 && Connects(world) < 2; i++) world.Pass(0.25);
+        world.Sleep(3600);
+        world.Pass(3600);
+        Same(2, Connects(world), "connects");
+        Stopped(work, StopReason.InDoubt);
+    }
+
+    // MARK: what the service has
+
+    private static void TakesWhatIsThere()
+    {
+        // At the look before the try, and in the moment after it.
+        foreach (var isLate in new[] { false, true })
+        {
+            var (world, work) = Up();
+            Drop(world, work);
+            var there = FakeService.Connected with { ProfileId = work.Id, Since = world.Time.GetUtcNow() };
+            if (!isLate) world.Service.Status = there;
+            else world.Service.Connect = _ => { world.Service.Status = there; return Task.FromResult(new Reply("already_connected")); };
+            world.Pass(12);
+            That(work.IsUp, $"it is {work.Connection}");
+            Same(isLate ? 2 : 1, Connects(world), "connects");
+            That(!world.Service.Ops.Contains("disconnect"), "it ended a connection");
+        }
+    }
+
+    private static void LeavesOthers()
+    {
+        foreach (var isLate in new[] { false, true })
+        {
+            var (world, work) = Up();
+            Drop(world, work);
+            var there = FakeService.Connected with { ProfileId = "other", Since = world.Time.GetUtcNow() };
+            if (!isLate) world.Service.Status = there;
+            else world.Service.Connect = _ => { world.Service.Status = there; return Task.FromResult(new Reply("already_connected")); };
+            world.Pass(3600);
+            Stopped(work, StopReason.OtherConnection);
+            Same(isLate ? 2 : 1, Connects(world), "connects");
+            That(!world.Service.Ops.Contains("disconnect"), "it ended a connection");
+        }
+    }
+
+    private static void RefusedElsewhere()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        world.Pass(1);
+        world.Service.Status = End(world, work, null, "sign_in_refused", wasUp: false);
+        world.Pass(3600);
+        Same(1, Connects(world), "connects");
+        Stopped(work, StopReason.Refused);
+
+        // One from before the connection says nothing about it.
+        (world, work) = Up();
+        Drop(world, work);
+        world.Service.Status = new("disconnected", LastEnd: new(work.Id, Start.AddDays(-1), "sign_in_refused", null, null, true));
+        world.Pass(12);
+        That(work.IsUp, "an old refusal counts");
+    }
+
+    private static void ServiceComesBack()
+    {
+        var (world, work) = Up();
+        world.Service.Fail(ServiceState.NotRunning);
+        world.Pass(5);
+        That(work.Connection is Connection.Reconnecting, $"it is {work.Connection}");
+        world.Pass(20);
+        Same(1, Connects(world), "connects without the service");
+        world.Service.Reset();
+        world.Service.Status = new("disconnected");
+        world.Pass(60);
+        That(work.IsUp && Connects(world) == 2, "it does not connect when the service is back");
+
+        // It started again so fast that nobody saw it gone.
+        (world, work) = Up();
+        world.Service.Status = new("disconnected");
+        world.Pass(12);
+        That(work.IsUp && Connects(world) == 2, "a service that started again is not followed");
+    }
+
+    private static void NothingLeft()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        world.Service.Connect = _ => Task.FromException<Reply>(new ServiceFailure(null, mayHaveSent: true));
+        world.Pass(12);
+        Same("connect connect disconnect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
+        Stopped(work, StopReason.InDoubt);
+    }
+
+    // MARK: what is said
+
+    private static void Words()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        Same("Reconnecting in 5 s · 1 of 10", work.RowStatus, "row");
+        Same("Reconnecting in 5 s · try 1 of 10", work.LongStatus, "page");
+        Same("Reconnecting, try 1 of 10", work.Announced, "for a screen reader");
+        Same(("Reconnecting to Work", "PassTunnel, reconnecting to Work"), (world.App.TrayStatus, world.App.TrayTip), "tray");
+        That(work.LastLine!.EndsWith("the server no longer answers"), "it does not say why");
+        Same((Texts.Cancel, false), (work.ActionText, work.IsMainAction), "button");
+        Same((Texts.NoticeDropped.Replace("{0}", "Work"), Texts.NoticeReconnectingCode), (world.Desktop.Notices.Last().Title, world.Desktop.Notices.Last().Text), "notification");
+        world.Pass(2);
+        Same("Reconnecting in 3 s · 1 of 10", work.RowStatus, "row a little later");
+        world.Network.State = FakeNetwork.None;
+        world.Pass(0.25);
+        Same((Texts.ReconnectRowOffline, Texts.ReconnectLongOffline), (work.RowStatus, work.LongStatus), "without a network");
+        world.Network.State = FakeNetwork.Home;
+        world.Service.AnswersStatus = () => new TaskCompletionSource<Reply>().Task;
+        world.Pass(3);
+        Same(("Reconnecting · 1 of 10", "Reconnecting to vpn.example.com:1194 · try 1 of 10"), (work.RowStatus, work.LongStatus), "a try");
+        Same("PassTunnel, reconnecting to Work", world.App.TrayTip, "tray during a try");
+        world.Disconnect(work);
+        Same("PassTunnel, not connected", world.App.TrayTip, "tray after a cancel");
+
+        (world, work) = Up();
+        Drop(world, work);
+        world.Service.AnswerConnect(new("sign_in_refused", "AUTH_FAILED", true));
+        world.Pass(12);
+        Same(("Could not reconnect Work", Texts.StoppedRefused), (world.Desktop.Notices.Last().Title, world.Desktop.Notices.Last().Text), "notification");
+        That(work.Failure!.Message.Contains("won’t get locked"), "the page does not say why");
+
+        // Each reason has words, and those of the page and the notification are the same.
+        foreach (var reason in Enum.GetValues<StopReason>())
+        {
+            work.Connection = new Connection.Failed(new(FailureKind.Dropped, Reason: "a reason", Stopped: reason));
+            That(work.Failure!.Message.EndsWith(FailureCard.WhyStopped(reason)) && !work.Failure.Message.Contains(Texts.DroppedStays), $"{reason}: {work.Failure.Message}");
+            Same(FailureCard.WhyStopped(reason), Notice.NotReconnected(work).Text, "notification");
+        }
+
+        // Without the setting there is silence, as before.
+        (world, work) = Up();
+        world.App.Settings.NotifyOnDrop = false;
+        Drop(world, work);
+        world.Pass(12);
+        That(work.IsUp && world.Desktop.Notices.Count == 0, "it notifies all the same");
+        // A profile without codes has none that is fresh.
+        (world, work) = Up(secret: null);
+        Drop(world, work);
+        Same(Texts.NoticeReconnecting, world.Desktop.Notices.Single().Text, "notification without a code");
+    }
+
+    private static void Command()
+    {
+        var (world, work) = Up();
+        var other = world.Add("Other");
+        JsonNode Row() => CommandChecks.Json(world)[0]!;
+        string Text() => CommandChecks.Run(world, 0, "status").Split('\n')[0];
+        Same((true, false), ((bool)Row()["auto_reconnect"]!, (bool)CommandChecks.Json(world, "list")[1]!["auto_reconnect"]!), "the switch");
+        That(Row()["reconnect"] == null && Row()["tries"] == null, "it reconnects while connected");
+
+        NoAnswer(world, work);
+        Drop(world, work);
+        var row = Row();
+        Same("disconnected", (string?)row["state"], "state");
+        Same(("waiting", 1, 10, 0), ((string?)row["reconnect"]!["phase"], (int)row["reconnect"]!["attempt"]!, (int)row["reconnect"]!["of"]!, (int)row["tries"]!), "while it waits");
+        var next = world.Time.GetUtcNow().AddSeconds(5);
+        That(Math.Abs((DateTimeOffset.Parse((string)row["next_try_at"]!) - next).TotalSeconds) < 2, "when the next one is");
+        That(Text().Contains($"reconnecting, try 1 of 10 at {(string)row["next_try_at"]!}"), Text());
+        world.Pass(12);
+        Same((2, 1), ((int)Row()["reconnect"]!["attempt"]!, (int)Row()["tries"]!), "after one that failed");
+
+        world.Network.State = FakeNetwork.None;
+        world.Pass(1);
+        row = Row();
+        That((string?)row["reconnect"]!["phase"] == "no_network" && row["next_try_at"] == null && Text().Contains("reconnecting when there is a network"), "without a network");
+
+        world.Network.State = FakeNetwork.Home;
+        var reply = new TaskCompletionSource<Reply>();
+        world.Service.Connect = _ => { world.Service.Status = new("connecting", ProfileId: work.Id); return reply.Task; };
+        world.Pass(9);
+        row = Row();
+        That((string?)row["state"] == "connecting" && (string?)row["reconnect"]!["phase"] == "connecting" && row["next_try_at"] == null && Text().Contains("try 1 of 10 now"), $"a try: {Text()}");
+
+        world.Service.Status = End(world, work, null, "sign_in_refused", wasUp: false);
+        reply.SetResult(world.Service.Status);
+        world.Loop.Settle();
+        row = Row();
+        Same(("stopped", "sign_in_refused", "disconnected"), ((string?)row["reconnect"]!["phase"], (string?)row["reconnect"]!["reason"], (string?)row["state"]), "after it gave up");
+        That(row["reconnect"]!["stopped_at"] != null && row["tries"] == null && Text().Contains("stopped reconnecting") && Text().Contains("(sign_in_refused)"), Text());
+        world.Service.Reset();
+        world.Service.Status = new("disconnected");
+        world.Pass(31);
+        world.Connect(work);
+        That(Row()["reconnect"] == null, "it is said beside a new connection");
+        That(!world.Files.Contents.ContainsKey("reconnect.json"), "the note stays");
+        Same(null, CommandChecks.Json(world)[1]!["reconnect"], "another profile");
+        That(!other.IsActive, "the other one");
+        // What a program can read is said once and for all.
+        Same(
+            "tries_used sign_in_refused sign_in_in_doubt sign_in_expired unstable in_use not_lost no_use",
+            string.Join(' ', Enum.GetValues<StopReason>().Select(Reconnector.WordOf)), "words");
+    }
+
+    private static void DeadApp()
+    {
+        var (world, work) = Up();
+        Drop(world, work);
+        That(CommandChecks.Json(world)[0]!["reconnect"] != null, "it is not said");
+        var record = ReconnectRecord.Load(world.Files)!;
+        // The number belongs to another program now, or to none.
+        foreach (var dead in new[] { record with { Started = record.Started.AddMinutes(-3) }, record with { Process = int.MaxValue } })
+        {
+            dead.Save(world.Files);
+            var row = CommandChecks.Json(world)[0]!;
+            That(row["reconnect"] == null && row["next_try_at"] == null && row["tries"] == null, "an app that has ended reconnects");
+        }
+        // Another connection is what counts.
+        record.Save(world.Files);
+        world.Add("Other");
+        world.Service.Status = FakeService.Connected with { ProfileId = "other", Since = Start };
+        That(CommandChecks.Json(world)[0]!["reconnect"] == null, "it is said beside another connection");
+        world.Files.Contents["reconnect.json"] = [1, 2, 3];
+        CommandChecks.Json(world);
+    }
+
+    private static void RealNetwork()
+    {
+        using var network = new Windows.WindowsNetwork();
+        That(SpinWait.SpinUntil(() => network.State != null, 15_000), "nothing is known after 15 s");
+        Same(network.State, network.State, "the same network twice");
+    }
+}

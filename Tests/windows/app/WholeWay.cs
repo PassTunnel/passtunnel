@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.App.Windows;
@@ -76,9 +77,9 @@ internal static class WholeWay
         var (code, detail) = ("failed", "");
         try
         {
-            That(!Directory.Exists(DiskFiles.DefaultRoot), "this user has the app already");
+            That(Directory.Exists(DiskFiles.DefaultRoot) == (expected == "reconnected"), "this user has the app already, or not yet");
             var core = new Library(new(library));
-            detail = expected == "connected" ? Connects(core, profile, password) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
+            detail = expected == "connected" ? Connects(core, profile, password) : expected == "reconnected" ? Reconnects(core) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
             code = expected;
         }
         catch (CheckFailed e) { detail = e.Message; }
@@ -125,6 +126,78 @@ internal static class WholeWay
         ((QuitQuestion)app.State.Dialog!).Quit.Execute(null);
         app.Until(() => app.HasExited, "the end of the app");
         return $"{files} files without a secret, two connects, one found again, address, routes and DNS as shown";
+    }
+
+    /// Loses the connection in the ways a runner allows. Each time this asks for one on standard output, and the script, which has the rights, does it.
+    /// With the profile that `Connects` has left.
+    private static string Reconnects(Library library)
+    {
+        static void Ask(string what) => Console.WriteLine($"please {what}");
+
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var work = app.State.Profiles.Single();
+        That(!work.Reconnects, "it is on at first");
+        work.Edit.Execute(null);
+        var edit = (EditState)app.State.Dialog!;
+        edit.Reconnects = true;
+        edit.Save.Execute(null);
+        That(work.Reconnects, $"not saved: {edit.Problem}");
+
+        var said = new List<string>();
+        void UpAgain(string after)
+        {
+            // It can have to wait for a code.
+            app.Until(() => work.IsUp || work.HasFailure, $"the connection after {after}", 200);
+            That(work.IsUp, $"it stopped after {after}: {(work.HasFailure ? work.Failure!.Message : "")}");
+            Same("10.86.0.2", work.Address, $"address after {after}");
+            Uses();
+            said.Add(after);
+        }
+        void Lost(string what, int seconds = 20)
+        {
+            app.Until(() => !work.IsUp, $"the end by {what}", seconds);
+            That(work.Reconnect != null, $"it does not reconnect after {what}: {work.LongStatus} {work.Failure?.Message}");
+        }
+
+        app.Connect(work);
+        Ask("kill openvpn");
+        Lost("openvpn");
+        var output = new StringWriter();
+        Same(0, CommandLine.Run(["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library),
+            new PipeService(ServiceManager.IsInstalled), TimeProvider.System, output, new StringWriter(), () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot))).GetAwaiter().GetResult(), "exit of the command");
+        var status = JsonNode.Parse(output.ToString())![0]!;
+        That((string?)status["state"] == "disconnected" && (string?)status["reconnect"]?["phase"] == "waiting" && (int?)status["reconnect"]?["attempt"] == 1, $"the command says: {output}");
+        UpAgain("openvpn.exe was killed");
+        Ask("take the route");
+        Lost("the route");
+        UpAgain("its route was taken away");
+
+        // The user begins again, so what comes does not count as a connection that never holds.
+        app.Disconnect(work);
+        app.Connect(work);
+        Ask("stop the server");
+        Lost("the silent server", 90);
+        // A real try that nobody answers. It must have sent nothing, or it would be the last.
+        app.Until(() => work.Reconnect is { Try: 2 } || work.HasFailure, "a try without an answer", 120);
+        That(!work.HasFailure, $"it stopped: {work.Failure?.Message}");
+        Ask("change the network");
+        app.Until(() => work.Activity.Any(entry => entry.Text == Texts.ActivityNetwork), "the other network", 30);
+        Ask("continue the server");
+        UpAgain("the server was silent and the network changed");
+
+        // Nothing here can sleep. For the app it is the same when Windows holds it for a while.
+        Ask("kill openvpn and hold this process");
+        app.Until(() => work.Activity.Any(entry => entry.Text == Texts.ActivityWokeUp), "waking up", 90);
+        UpAgain("the process was held for 40 s");
+
+        Ask("kill openvpn");
+        Lost("openvpn at the end");
+        app.Disconnect(work);
+        var end = DateTime.UtcNow.AddSeconds(15);
+        app.Until(() => DateTime.UtcNow > end, "nothing more");
+        That(work.Connection is Connection.None, $"it goes on after a cancel: {work.LongStatus}");
+        return string.Join(", ", said) + ", and not after a cancel";
     }
 
     /// The network behind the server, by a name that only its DNS server knows. Several tries: the server's own link comes and goes
