@@ -134,6 +134,6 @@ public sealed class FailureCard
                 break;
         }
         // The text for a refused sign-in says it already.
-        if (WhyItStopped != null && failure.Kind != FailureKind.SignInRejected) Message += " " + WhyItStopped;
+        if (WhyItStopped != null && failure.Kind != FailureKind.SignInRejected) Message = $"{Message} {WhyItStopped}".Trim();
     }
 }

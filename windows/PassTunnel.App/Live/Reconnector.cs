@@ -57,7 +57,6 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         /// When the next one begins. Null without a network.
         public long? Due { get; set; }
         public long UpAt { get; set; }
-        public DateTimeOffset LostAt { get; set; }
 
         /// The network is another one, or the PC woke up, while a try was running.
         public bool IsFresh { get; set; }
@@ -66,6 +65,9 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     private Round? round;
     private NetworkState? seen;
     private long? lastTick, wokeAt, endingAt;
+
+    /// Nothing is sent before: the PC falls asleep or has just woken up, or its network has just changed.
+    private long quietUntil = long.MinValue;
 
     // MARK: what happens
 
@@ -82,7 +84,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         if (wasUp)
         {
             var isShort = last is { Phase: Phase.Up } && time.GetElapsedTime(last.UpAt) < Short;
-            round = last = new Round(profile) { Tries = isShort ? last!.Tries : 0, Drops = isShort ? last!.Drops + 1 : 0, LostAt = time.GetUtcNow() };
+            round = last = new Round(profile) { Tries = isShort ? last!.Tries : 0, Drops = isShort ? last!.Drops + 1 : 0 };
         }
         StopReason? stop = !failure.IsTemporary ? failure.Stopped ?? ReasonOf(failure, wasUp)
             : last!.Drops >= MaxShort ? StopReason.Unstable
@@ -104,6 +106,18 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         _ when wasUp => StopReason.NotLost,
         _ => failure.SignInSent ? StopReason.InDoubt : StopReason.NoUse
     };
+
+    /// The try has sent nothing (`MayBegin`), so it does not count.
+    public void Postponed(ProfileState profile)
+    {
+        if (round is not { Phase: Phase.Trying } mine || mine.Profile != profile)
+        {
+            profile.Connection = new Connection.None();
+            return;
+        }
+        mine.Tries = Math.Max(0, mine.Tries - 1);
+        Wait(mine);
+    }
 
     /// Whether it was this that made the connection.
     public bool CameUp(ProfileState profile)
@@ -152,7 +166,8 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Windows is about to sleep: nothing begins that sleep would cut off.
     public void FallsAsleep()
     {
-        if (round is { Phase: Phase.Waiting, Due: { } due } mine) mine.Due = Math.Max(due, From(Asleep));
+        quietUntil = From(Asleep);
+        if (round is { Phase: Phase.Waiting, Due: { } due } mine) mine.Due = Math.Max(due, quietUntil);
     }
 
     /// Windows says so, or the clock of the app has stood still. Often both.
@@ -160,6 +175,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     {
         if (IsWithin(wokeAt, SameWaking)) return;
         wokeAt = time.GetTimestamp();
+        quietUntil = From(AfterWaking);
         network.Refresh();
         if (round is not { } mine || mine.Phase == Phase.Up) return;
         mine.Profile.Log(time.GetLocalNow(), Texts.ActivityWokeUp);
@@ -169,28 +185,39 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Several times a second.
     public void Tick()
     {
+        Observe();
+        if (round is not { Phase: Phase.Waiting, Due: { } due } mine) return;
+        if (time.GetTimestamp() >= due) Try(mine);
+        else ShowSeconds(mine);
+    }
+
+    /// Right before a try sends something. It can have waited for its code for minutes, and be faster than the next `Tick`.
+    private bool MayBegin()
+    {
+        Observe();
+        return seen is { IsOnline: true } && time.GetTimestamp() >= quietUntil;
+    }
+
+    /// Whether the PC has slept, and which network it has.
+    private void Observe()
+    {
         if (lastTick is { } last && time.GetElapsedTime(last) > Asleep) WokeUp();
         lastTick = time.GetTimestamp();
         if (round is not { } mine) return;
         var now = network.State;
-        if (now != seen)
+        if (now == seen) return;
+        seen = now;
+        if (now is { IsOnline: true } && mine.Phase != Phase.Up)
         {
-            var isNew = now is { IsOnline: true } && mine.Phase != Phase.Up;
-            seen = now;
-            if (isNew)
-            {
-                mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
-                StartOver(mine, AfterNetwork);
-            }
-            else if (mine.Phase == Phase.Waiting)
-            {
-                mine.Due = null;
-                Show(mine);
-            }
+            quietUntil = Math.Max(quietUntil, From(AfterNetwork));
+            mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
+            StartOver(mine, AfterNetwork);
         }
-        if (mine is not { Phase: Phase.Waiting, Due: { } due }) return;
-        if (time.GetTimestamp() >= due) Try(mine);
-        else ShowSeconds(mine);
+        else if (mine.Phase == Phase.Waiting)
+        {
+            mine.Due = null;
+            Show(mine);
+        }
     }
 
     // MARK: one round
@@ -213,9 +240,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
             : mine.Tries < Delays.Length ? Delays[mine.Tries] : Later;
         mine.IsFresh = false;
         seen = network.State;
-        mine.Due = seen is { IsOnline: true } ? From(delay.Value) : null;
-        // Not before the networks are back, whatever they say meanwhile.
-        if (mine.Due is { } due && wokeAt is { } woke) mine.Due = Math.Max(due, woke + (long)(AfterWaking.TotalSeconds * time.TimestampFrequency));
+        mine.Due = seen is { IsOnline: true } ? Math.Max(From(delay.Value), quietUntil) : null;
         Show(mine);
         mine.Profile.Log(
             time.GetLocalNow(), mine.Due is null ? Texts.ActivityNoNetwork : string.Format(Texts.ActivityReconnecting, Seconds(mine), mine.Tries + 1, MaxTries),
@@ -252,7 +277,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
         ReconnectRecord.New(mine.Profile.Id, ReconnectRecord.Connecting, mine.Tries, MaxTries).Save(files);
-        if (!connector.Reconnect(mine.Profile, mine.LostAt)) End();
+        if (!connector.Reconnect(mine.Profile, MayBegin)) End();
     }
 
     private void GiveUp(Round mine, Failure failure, StopReason reason)

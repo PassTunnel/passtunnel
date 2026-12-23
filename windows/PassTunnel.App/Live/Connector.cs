@@ -9,6 +9,9 @@ public interface IConnectorEvents
 {
     void CameUp(ProfileState profile);
     void Failed(ProfileState profile, Failure failure, bool wasUp);
+
+    /// A try to make a lost connection again has sent nothing, because it is no time for it.
+    void Postponed(ProfileState profile);
     void ServiceSeen(ServiceState state);
 
     /// How the last connection ended, whichever profile it was. Null if the service knows of none.
@@ -46,8 +49,12 @@ public sealed class Connector(
         /// It was so at some time. Then its end is never followed by another connect.
         public bool WasUnwanted { get; private set; }
 
-        /// Nobody clicked: it makes a lost connection again. Then it takes no risk that a user could take.
-        public bool IsAutomatic { get; init; }
+        /// Nobody clicked: it makes a lost connection again. Then it takes no risk that a user could take. Says whether it may begin at this moment.
+        public Func<bool>? MayBegin { get; init; }
+        public bool IsAutomatic => MayBegin != null;
+
+        /// It was no time to begin, so nothing was sent.
+        public bool IsPostponed { get; set; }
         public Connection.Up? Up { get; set; }
         public long? CodeEnd { get; set; }
         public DateTimeOffset SentAt { get; set; }
@@ -96,6 +103,10 @@ public sealed class Connector(
     private readonly List<Attempt> attempts = [];
     private Task clearing = Task.CompletedTask;
 
+    /// The last end that is this app's own, as the service told it. The service gives each a time, which only serves to tell one from another: a clock can
+    /// be set back.
+    private SessionEnd? known;
+
     public bool IsBusy => attempts.Count > 0;
 
     /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
@@ -118,26 +129,41 @@ public sealed class Connector(
         });
     }
 
-    /// Makes a connection again that was lost at `lostAt`, for a profile that asks for nothing. From what the service has now: a connection that is
-    /// there is taken as it is, and never ended.
+    /// Makes a connection again that was lost, for a profile that asks for nothing. From what the service has now: a connection that is there is taken as
+    /// it is, and never ended.
+    /// <param name="mayBegin">Asked right before anything is sent.</param>
     /// <returns>Whether it began. What came of it, the events say.</returns>
-    public bool Reconnect(ProfileState profile, DateTimeOffset lostAt)
+    public bool Reconnect(ProfileState profile, Func<bool> mayBegin)
     {
         if (IsBusy || store.Find(profile.Id) is not { Reconnects: true } stored) return false;
-        var attempt = new Attempt(profile) { IsAutomatic = true };
+        var attempt = new Attempt(profile) { MayBegin = mayBegin };
         attempts.Add(attempt);
         profile.NotSet = [];
         profile.Connection = new Connection.Connecting();
         _ = Run(attempt, async () =>
         {
             await Task.WhenAny(clearing, attempt.Stopped);
-            return await Look(attempt, stored, lostAt) is var (isThere, failure) && isThere ? failure : await Make(attempt, stored);
+            while (true)
+            {
+                var (isOver, failure) = await Look(attempt, stored);
+                if (isOver) return failure;
+                if (!attempt.MayBegin!())
+                {
+                    attempt.IsPostponed = true;
+                    return null;
+                }
+                var getting = FreshCode(attempt, stored);
+                var isNow = getting.IsCompleted;
+                var code = await getting;
+                // A wait can take minutes, in which anything can happen. So the service is asked again: nothing is waited for between its answer and the sign-in.
+                if (isNow) return await Make(attempt, stored, code);
+            }
         });
         return true;
     }
 
     /// Whether there is a connection already, or a reason to make none. Then the second value is how it ended.
-    private async Task<(bool, Failure?)> Look(Attempt attempt, StoredProfile stored, DateTimeOffset? lostAt)
+    private async Task<(bool, Failure?)> Look(Attempt attempt, StoredProfile stored)
     {
         var asking = Status();
         await Task.WhenAny(asking, attempt.Stopped);
@@ -150,10 +176,21 @@ public sealed class Connector(
             attempt.IsSent = stored.SignsIn;
             return (true, await Follow(attempt, reply));
         }
-        // Somebody has signed in since then, and it came to nothing: this app before a crash, for example.
-        if (reply.LastEnd is { SignInSent: true, ConnectMilliseconds: null } last && last.At > lostAt)
-            return (true, new Failure(last.Code == "sign_in_refused" ? FailureKind.SignInRejected : FailureKind.Other, true, Texts.LastRefused + "."));
-        return (false, null);
+        var news = Meanwhile(stored, reply);
+        return (news != null, news);
+    }
+
+    /// The service only remembers the last end of this user. If that is not the one this app knows, another program has connected since the connection was
+    /// lost. Then no sign-in follows by itself, unless it is certain that the other one sent none.
+    private Failure? Meanwhile(StoredProfile stored, Reply reply)
+    {
+        // Without `LastEnd` it is a service that has just started, or the program did not say which profile it was.
+        var (code, isSent, wasUp) = reply.LastEnd is { } last ? (last.Code, last.SignInSent, last.ConnectMilliseconds != null) : (reply.Code, reply.SignInSent, false);
+        if (reply.LastEnd != null && (reply.LastEnd == known || reply.LastEnd.ProfileId == stored.Id && Failures.IsLost(reply.LastEnd))) return null;
+        if (code == "sign_in_refused") return new(FailureKind.SignInRejected, true);
+        if (wasUp)
+            return reply.LastEnd!.ProfileId == stored.Id ? new(FailureKind.Dropped, true, Failures.Explain(reply.LastEnd)!.Why, Stopped: StopReason.NotLost) : OtherConnection;
+        return isSent ? new(FailureKind.Other, true) : null;
     }
 
     private static Failure OtherConnection => new(FailureKind.Other, Reason: Texts.ReasonOtherConnection + ".", Stopped: StopReason.OtherConnection);
@@ -210,6 +247,12 @@ public sealed class Connector(
         catch (CryptographicException) { failure = new(FailureKind.Unreadable, attempt.IsSent); }
         // The kind only: a message could have something of the profile in it.
         catch (Exception e) { failure = new(FailureKind.Other, attempt.IsSent, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
+        if (attempt is { IsPostponed: true, IsStopped: false })
+        {
+            attempts.Remove(attempt);
+            events.Postponed(attempt.Profile);
+            return;
+        }
         if (attempt.IsUnwanted) failure = null;
         else if (attempt.WasUnwanted && failure != null) failure = failure with { IsTemporary = false };
         attempt.Forget();
@@ -241,23 +284,29 @@ public sealed class Connector(
         _ => (Texts.ActivityFailed, Tone.Bad)
     };
 
-    private async Task<Failure?> Make(Attempt attempt, StoredProfile stored)
+    /// <param name="ready">For an automatic try, which has waited for its code before.</param>
+    private async Task<Failure?> Make(Attempt attempt, StoredProfile stored, Fresh? ready = null)
     {
         if (attempt.IsStopped) throw new OperationCanceledException();
         attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnecting, stored.Server, stored.Transport));
         for (var isAgain = false; ; isAgain = true)
         {
-            var (answer, refusal) = await SignIn(attempt, stored);
+            var (answer, refusal) = await SignIn(attempt, stored, ready);
             var isLost = !isAgain && !attempt.IsStopped && !attempt.IsAutomatic && answer?.Reply?.Code == "already_connected";
             if (!isLost) attempt.Forget();
             if (refusal != null) return refusal;
             if (answer!.Reply is not { } reply)
             {
                 // Nothing may be left that nobody knows of.
-                if (answer.Failure!.MayHaveSent) await Ask(new Request("disconnect"), DisconnectLimit);
+                if (answer.Failure!.MayHaveSent)
+                {
+                    if (!attempt.IsAutomatic) await Ask(new Request("disconnect"), DisconnectLimit);
+                    else if (await FindOwn(attempt) is { } own) return await Follow(attempt, own);
+                }
                 // The app does not know a code that the user types next, so it cannot wait for another one.
                 return Failures.Explain(answer.Failure, attempt.IsSent, stored.AsksCode ? Texts.ReasonNoReplyAsks : null);
             }
+            known = reply.LastEnd ?? known;
             if (reply.Code == "connected")
             {
                 ShowUp(attempt, reply);
@@ -265,7 +314,7 @@ public sealed class Connector(
             }
             // It came up in the moment since the app looked.
             if (attempt.IsAutomatic && reply.Code == "already_connected")
-                return await Look(attempt, stored, null) is var (isThere, failure) && isThere ? failure : OtherConnection;
+                return await Look(attempt, stored) is var (isThere, failure) && isThere ? failure : OtherConnection;
             // A connection of this user that the app has lost. It was not looked at, let alone given the code.
             if (!isLost)
                 return Failures.Explain(reply, attempt.IsSent, wasUp: false, attempt.SecondsLeft);
@@ -273,11 +322,24 @@ public sealed class Connector(
         }
     }
 
+    /// What the service has of an automatic try that got no reply. Such a try ends nothing by itself, because the connection could be another one's. It may
+    /// be that the service only begins, so it is asked more than once.
+    private async Task<Reply?> FindOwn(Attempt attempt)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            if (i > 0) await Task.Delay(Poll, time);
+            if ((await Status()).Reply is not { Code: "connected" or "connecting" } reply) continue;
+            return reply.ProfileId == attempt.Profile.Id ? reply : null;
+        }
+        return null;
+    }
+
     /// Waits for a code that may be sent, and gives the service all it needs. The second value is why it did not come to that.
-    private async Task<(Answer?, Failure?)> SignIn(Attempt attempt, StoredProfile stored)
+    private async Task<(Answer?, Failure?)> SignIn(Attempt attempt, StoredProfile stored, Fresh? ready)
     {
         var profile = attempt.Profile;
-        var code = stored.SignsIn && !stored.AsksCode ? await FreshCode(attempt, stored) : null;
+        var code = attempt.IsAutomatic ? ready : stored.SignsIn && !stored.AsksCode ? await FreshCode(attempt, stored) : null;
         // Nothing waits from here until the request goes out. The user may have cancelled while a lost connection was ended.
         if (attempt.IsStopped) throw new OperationCanceledException();
         byte[]? config = null, password = null, secret = null, userName = null;
@@ -337,6 +399,7 @@ public sealed class Connector(
     /// user wants it so. (A profile that should have codes and has no secret is damaged, see `ProfileStore.Read`.)
     private async Task<Fresh?> FreshCode(Attempt attempt, StoredProfile stored)
     {
+        if (!stored.SignsIn) return null;
         for (var hasSaid = false; ; hasSaid = true)
         {
             if (attempt.IsStopped) throw new OperationCanceledException();
@@ -371,6 +434,12 @@ public sealed class Connector(
         await Task.WhenAny(asking, attempt.Stopped);
         while (!asking.IsCompleted)
         {
+            // The user cancels a try that nobody clicked for. What is there could be another program's.
+            if (attempt.IsAutomatic && (await Status()).Reply is var there && there?.ProfileId != attempt.Profile.Id)
+            {
+                await Task.WhenAny(asking, Task.Delay(Retry, time));
+                continue;
+            }
             var end = await Ask(new Request("disconnect"), DisconnectLimit);
             // The service may still be looking at the profile. Then there is nothing to end yet.
             if (end.Reply?.Code is null or "not_connected") await Task.WhenAny(asking, Task.Delay(Retry, time));
@@ -402,7 +471,11 @@ public sealed class Connector(
                     // It outlived the wish to end it. If it ends now, that is news.
                     attempt.IsUnwanted = false;
                 }
-                else if (reply.Code != "connecting") return Failures.Explain(Echo.WithoutServer(reply), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
+                else if (reply.Code != "connecting")
+                {
+                    known = reply.LastEnd?.ProfileId == attempt.Profile.Id ? reply.LastEnd : null;
+                    return Failures.Explain(Echo.WithoutServer(reply), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft);
+                }
             }
             // The service ends the connection of a user who was removed from the group, but does not answer that user any more.
             else if (answer.Failure!.State == ServiceState.NoAccess)
@@ -410,10 +483,11 @@ public sealed class Connector(
             // Without the service there is no connection: OpenVPN ends with it. Twice, because it could just be starting again.
             else if (answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled)
             {
-                if (++silent == 2)
-                    return new Failure(
-                        attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong,
-                        IsTemporary: attempt.Up != null && answer.Failure.State == ServiceState.NotRunning);
+                if (++silent < 2) continue;
+                known = null;
+                return new Failure(
+                    attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong,
+                    IsTemporary: attempt.Up != null && answer.Failure.State == ServiceState.NotRunning);
             }
         }
     }

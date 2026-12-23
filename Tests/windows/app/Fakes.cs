@@ -40,12 +40,15 @@ internal sealed class FakeTime(Func<Loop> loop, DateTimeOffset start) : TimeProv
     private readonly List<Timer> timers = [];
     private DateTimeOffset now = start;
 
-    public override DateTimeOffset GetUtcNow() => now;
+    /// How far the clock of the PC is off. Only it can be set back, and not the time that passes.
+    public TimeSpan ClockIsOff { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => now + ClockIsOff;
     public override long GetTimestamp() => now.UtcTicks;
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 
-    /// As if the user, or a time server, changed the clock.
+    /// As if the user, or a time server, changed the clock. What is measured jumps with it, as it does over sleep.
     public void Set(DateTimeOffset time) => now = time;
 
     /// <param name="each">Called every 250 ms, as the app's own clock does.</param>

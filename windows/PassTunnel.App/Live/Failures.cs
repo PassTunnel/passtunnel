@@ -13,11 +13,16 @@ public static class Failures
 
     /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
     private static bool IsTemporary(Reply reply, bool sent, bool wasUp) => wasUp
-        ? reply is { Code: "service_stopping" }
-            or { Code: "disconnected", Reason: Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost }
+        ? reply is { Code: "service_stopping" } || reply.Code == "disconnected" && IsLoss(reply.Reason)
             // A service that has just started and knows of no connection: the one before it ended without a word, and OpenVPN with it.
-            or { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
+            || reply is { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
         : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
+
+    private static bool IsLoss(string? reason) => reason is
+        Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost;
+
+    /// It was up, and nobody ended it.
+    internal static bool IsLost(SessionEnd end) => end is { Code: "disconnected", ConnectMilliseconds: not null } && IsLoss(end.Reason);
 
     private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft)
     {

@@ -611,6 +611,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (reconnector.CameUp(profile) && preferences.NotifyOnDrop || !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
     }
 
+    void IConnectorEvents.Postponed(ProfileState profile) => reconnector.Postponed(profile);
+
     void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp)
     {
         switch (reconnector.After(profile, failure, wasUp))
