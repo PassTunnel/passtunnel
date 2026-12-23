@@ -137,7 +137,7 @@ installed from the Applications folder. The app is signed with a Developer ID an
 Apple. What changed is in the
 [release notes](https://github.com/PassTunnel/passtunnel/releases/latest).
 
-PassTunnel keeps itself up to date (Settings → Updates); updates are signed and checked before
+PassTunnel keeps itself up to date (Settings → Updates, or `passtunnel update`); updates are signed and checked before
 they are installed. After an update, the helper is updated automatically as soon as no VPN
 connection is active (only when PassTunnel runs from the Applications folder).
 
@@ -426,6 +426,7 @@ passtunnel log work --activity                # what PassTunnel did: connecting,
 passtunnel helper status
 passtunnel route 203.0.113.10 --json           # the route, interface, and any matching VPN profile
 passtunnel diagnose --check-clock             # what would stop a connect; is the clock off?
+passtunnel update                             # install the newest version; --check only looks
 passtunnel completion zsh > ~/.zfunc/_passtunnel
 ```
 
@@ -438,7 +439,7 @@ passtunnel completion zsh > ~/.zfunc/_passtunnel
 `PASSTUNNEL_NO_INPUT=1`) and `--no-auth-prompt` (fail instead of showing Touch ID);
 `connect --wait --timeout 90` bounds the wait. Exit codes: `0` ok, `1` error, `2` usage, `3` not
 found or not connected, `4` confirmation cancelled or not possible, `5` helper missing or outdated,
-`6` connection failed, `7` timeout. The objects and codes are described in
+`6` connection failed, `7` timeout, `8` `update --check` found a newer version, `9` update failed. The objects and codes are described in
 [docs/CLI-JSON.md](docs/CLI-JSON.md).
 
 ```sh

@@ -699,6 +699,19 @@ clean tree); `--skip-notarize` skips notarization and stapling for a quick look.
 combined with `--publish`. Running the built app from `dist/` or `build/` never replaces the
 installed helper on its own: the automatic helper update only runs from `/Applications`.
 
+## Trying an update
+
+`passtunnel update` and the app's own update can be tried without a release, the installed app or the real key:
+
+1. Make a key with CryptoKit (`Curve25519.Signing.PrivateKey`, the base64 of its 32 bytes in a file), not with `generate_keys`, which
+   uses the login keychain.
+2. Build two copies of the app with another bundle identifier, two values of `CFBundleVersion`, the test key as
+   `SUPublicEDKey`, `http://127.0.0.1:PORT/appcast.xml` as `SUFeedURL` and `NSAllowsLocalNetworking`; sign them ad hoc.
+   Put a small program in as `CFBundleExecutable` beside `Contents/MacOS/PassTunnel`: macOS opens the app without the
+   variables below, and PassTunnel itself would then use the real profiles.
+3. Zip the newer one, sign the zip and then the appcast with `sign_update --ed-key-file`, and serve both with `python3 -m http.server`.
+4. Run `Contents/MacOS/PassTunnel update` of the older one with `PASSTUNNEL_HOME` and `PASSTUNNEL_KEYCHAIN_SERVICE` set.
+
 ## After an update
 
 Sparkle replaces the app while the helper keeps running the old build (and the tunnels it runs).

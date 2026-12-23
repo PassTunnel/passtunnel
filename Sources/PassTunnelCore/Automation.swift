@@ -29,6 +29,10 @@ public enum AutomationExit {
     public static let helper: Int32 = 5
     public static let connectFailed: Int32 = 6
     public static let timeout: Int32 = 7
+    /// `update --check`: there is a newer version.
+    public static let updateAvailable: Int32 = 8
+    /// Looking for an update or installing it failed, or cannot be done here.
+    public static let updateFailed: Int32 = 9
     public static let interrupted: Int32 = 130
 }
 
@@ -55,6 +59,9 @@ public enum AutomationErrorCode: String, Codable, CaseIterable, Sendable {
     case configInvalid = "config_invalid"
     case fileError = "file_error"
     case keychainError = "keychain_error"
+    case updateFailed = "update_failed"
+    case updateUnavailable = "update_unavailable"
+    case updateInProgress = "update_in_progress"
     case `internal`
 
     public var exitCode: Int32 {
@@ -67,6 +74,7 @@ public enum AutomationErrorCode: String, Codable, CaseIterable, Sendable {
             .destinationChanged:
             return AutomationExit.connectFailed
         case .timeout: return AutomationExit.timeout
+        case .updateFailed, .updateUnavailable, .updateInProgress: return AutomationExit.updateFailed
         case .configInvalid, .fileError, .keychainError, .internal: return AutomationExit.error
         }
     }

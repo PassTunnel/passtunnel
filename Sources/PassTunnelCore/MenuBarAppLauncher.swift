@@ -24,6 +24,23 @@ public struct MenuBarAppLauncher {
         }
     }
 
+    /// For a command that replaces the app: notes now where the app is (afterwards this process's own path leads to the
+    /// replaced copy), and returns what makes sure that it is open afterwards. With `byInstaller` the installer closed
+    /// the app and opens it again itself, which takes a moment. It does not when the user quit the app before it looked.
+    @MainActor public func reopening(optedOut: Bool) -> @MainActor (_ byInstaller: Bool) async -> Void {
+        guard !optedOut, let url = appURL() else { return { _ in } }
+        // `open` too: a command that ends right after it opens nothing.
+        @MainActor func waitUntilItRuns() async {
+            for _ in 0..<50 where !isRunning(url) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        return { byInstaller in
+            if byInstaller { await waitUntilItRuns() }
+            guard !isRunning(url) else { return }
+            open(url)
+            await waitUntilItRuns()
+        }
+    }
+
     #if os(macOS)
     public static let system = Self(
         appURL: {
