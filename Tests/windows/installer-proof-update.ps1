@@ -317,8 +317,8 @@ try {
     }
     Step 'the version for everybody does not take what the test builds take' {
         $code = Invoke-Setup (Get-Installer $BrokenVersion) (Get-Statement $BrokenVersion) $BrokenVersion
-        # 1: no key at all yet. 23: another one.
-        if ($code -notin 1, 23) { throw "It ended with $code. $(Get-SetupLogEnd)" }
+        # 23: signed with another key. 1 would mean that this build has none, and could never be updated.
+        if ($code -ne 23) { throw "It ended with $code. $(Get-SetupLogEnd)" }
         Assert-Installed $NewVersion
         Get-SetupLogEnd
     }
