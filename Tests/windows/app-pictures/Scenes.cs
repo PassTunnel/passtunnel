@@ -229,6 +229,24 @@ internal static class Scenes
         new("12-error-unreadable", () => Profile(p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
         new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
             Texts.ActivityFailed)),
+        .. Reconnecting(""),
+        .. Reconnecting("-narrow", Narrow),
+        new("19-reconnect-off", () => Fail(new(FailureKind.Dropped, true, "the server no longer answers"), string.Format(Texts.ActivityDropped, "the server no longer answers"))),
+        new("19-reconnect-edit", () => Profile(p => { p.Reconnects = true; p.Edit.Execute(null); }), Height: 860),
+        new("19-reconnect-edit-narrow", () => Profile(p => { p.Reconnects = true; p.Edit.Execute(null); }), Narrow, 900),
+        new("19-reconnect-edit-asks", () => Profile(p => { p.Reconnects = true; Ask(p, true, true); p.Edit.Execute(null); }), Height: 860),
+        new("19-reconnect-edit-asks-narrow", () => Profile(p => { Ask(p, false, true); p.Edit.Execute(null); }), Narrow, 900),
+        new("19-reconnect-long-names-narrow", () =>
+        {
+            var app = WithLongNames();
+            Reconnect(app.Profiles[0], new Connection.Reconnecting(28), 10);
+            return Window(app);
+        }, Narrow),
+        new("19-reconnect-tray", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.Reconnecting(12), 2)), 408, 420, 2, false),
+        new("19-reconnect-tray-trying", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.Connecting(), 10)), 408, 420, 2, false),
+        new("19-reconnect-tray-code", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.WaitingForCode(28), 10)), 408, 420, 2, false),
+        new("19-reconnect-tray-no-network", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.Reconnecting(null), 1)), 408, 420, 2, false),
+        new("19-reconnect-notifications", ReconnectNotifications, 420, 640, 2, false),
         new("13-settings", () => App(app => { app.Settings.StartWithWindows = true; app.OpenSettings.Execute(null); }), Title: "Settings"),
         new("13-settings-narrow", () => App(app => { app.Settings.Service = ServiceState.NotRunning; app.OpenSettings.Execute(null); }), Narrow),
         new("13-settings-no-access", () => App(app => { app.Settings.Service = ServiceState.NoAccess; app.OpenSettings.Execute(null); })),
@@ -315,6 +333,59 @@ internal static class Scenes
     {
         profile.Connection = ExampleData.Up(Since);
         profile.Activity = ExampleData.ConnectedActivity(profile, Since);
+    }
+
+    /// A connection that dropped and is made again.
+    private static void Reconnect(ProfileState profile, Connection connection, int number)
+    {
+        Connect(profile);
+        profile.Reconnects = true;
+        profile.Reconnect = new(number);
+        profile.Connection = connection;
+        profile.LastEnd = new(Now.AddSeconds(-20), true, Texts.Detail_server_lost);
+        profile.Activity =
+        [
+            .. profile.Activity, new(Now.AddSeconds(-20), string.Format(Texts.ActivityDropped, Texts.Detail_server_lost), Tone.Bad),
+            connection is Connection.Reconnecting { Seconds: null } ? new(Now.AddSeconds(-20), Texts.ActivityNoNetwork, Tone.Waiting)
+                : new(Now.AddSeconds(-20), string.Format(Texts.ActivityReconnecting, 5, 1, State.Reconnect.MaxTries), Tone.Waiting)
+        ];
+    }
+
+    private static IEnumerable<Scene> Reconnecting(string suffix, int width = 1080) =>
+    [
+        new($"19-reconnect-waiting{suffix}", () => Profile(p => Reconnect(p, new Connection.Reconnecting(12), 2)), width),
+        new($"19-reconnect-no-network{suffix}", () => Profile(p => Reconnect(p, new Connection.Reconnecting(null), 1)), width),
+        new($"19-reconnect-trying{suffix}", () => Profile(p => Reconnect(p, new Connection.Connecting(), 2)), width),
+        new($"19-reconnect-code{suffix}", () => Profile(p => Reconnect(p, new Connection.WaitingForCode(4), 2)), width),
+        new($"19-reconnect-gave-up{suffix}", () => GaveUp(new(FailureKind.Unreachable, Reason: Texts.Detail_server_lost, Stopped: StopReason.TriesUsed)), width),
+        new($"19-reconnect-refused{suffix}", () => GaveUp(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26, Stopped: StopReason.Refused)), width),
+        new($"19-reconnect-unstable{suffix}", () => GaveUp(new(FailureKind.Dropped, true, Texts.Detail_server_lost, Stopped: StopReason.Unstable)), width)
+    ];
+
+    private static Control GaveUp(Failure failure) => Profile(p =>
+    {
+        Reconnect(p, new Connection.Connecting(), 10);
+        p.Reconnect = null;
+        p.Connection = new Connection.Failed(failure);
+        p.Log(Now, FailureCard.WhyStopped(failure.Stopped!.Value), Tone.Bad);
+    });
+
+    private static Control ReconnectNotifications()
+    {
+        var profile = ExampleData.App(Now).Profiles[0];
+        Reconnect(profile, new Connection.Reconnecting(5), 1);
+        var first = Notice.Reconnecting(profile);
+        profile.Connection = new Connection.Reconnecting(null);
+        var offline = Notice.Reconnecting(profile);
+        List<Notice> notices = [first, offline];
+        foreach (var reason in new[] { StopReason.TriesUsed, StopReason.InDoubt })
+        {
+            profile.Connection = new Connection.Failed(new(FailureKind.Other, Stopped: reason));
+            notices.Add(Notice.NotReconnected(profile));
+        }
+        var list = new StackPanel { Spacing = 12, Width = 364 };
+        list.Children.AddRange(notices.Select(notice => new Toast { DataContext = notice }));
+        return Desk(list);
     }
 
     private static void LeaveOut(ProfileState profile) => profile.LeftOut = [new(14, "block-outside-dns"), new(15, "register-dns")];
