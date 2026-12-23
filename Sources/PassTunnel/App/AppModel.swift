@@ -507,7 +507,7 @@ final class AppModel: ObservableObject {
             enabled: prefs.autoInstallHelper, removedByUser: prefs.helperRemoved, status: helperStatus,
             notAnswering: helperNotAnswering, relation: helperRelation,
             activeSessions: repairable
-                ? connections.states.values.filter(\.isActive).count + HelperSessions.runningToolCount() : 0,
+                ? HelperSessions.activeSessions(tracked: connections.states.values.filter(\.isActive).count) : 0,
             busy: helperInstalling || helperUpdating,
             inApplicationsFolder: HelperSessions.isInApplicationsFolder(Bundle.main.bundlePath),
             bundled: Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil)
@@ -683,7 +683,7 @@ final class AppModel: ObservableObject {
         let outdated = helperStatus == .enabled && helperOutdated
         let sessions =
             outdated
-            ? connections.states.values.filter(\.isActive).count + HelperSessions.runningToolCount()
+            ? HelperSessions.activeSessions(tracked: connections.states.values.filter(\.isActive).count)
             : 0
         let situation = HelperAutoUpdate.Situation(
             status: helperStatus, outdated: checkingHelperVersion && !helperOutdated ? nil : helperOutdated,

@@ -8,7 +8,7 @@ namespace PassTunnel.App.Live;
 /// Everything the app needs from outside, so that the checks can give it something else.
 public sealed record Surroundings(
     IFiles Files, IProtector Protector, Library Library, IService Service, IDesktop Desktop, IClipboard Clipboard, TimeProvider Time,
-    Updater Updater);
+    Updater Updater, INetwork Network);
 
 /// The real app behind the views. Everything runs on the thread of the window.
 public sealed class LiveActions : IAppActions, IConnectorEvents
@@ -27,6 +27,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly TimeProvider time;
     private readonly ProfileStore store;
     private readonly Connector connector;
+    private readonly Reconnector reconnector;
     private readonly CopiedCode copied;
     private readonly Dictionary<ProfileState, CodeMoment> codes = [];
 
@@ -48,7 +49,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         store = new ProfileStore(files, from.Protector, library);
         copied = new CopiedCode(clipboard, time);
         connector = new Connector(
-            from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this);
+            from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this,
+            () => reconnector!.HasMoved);
+        reconnector = new Reconnector(connector, store, from.Network, files, time);
+        // Of an app that has ended. Nothing goes on by itself after a start.
+        reconnector.End();
     }
 
     /// The app with everything it had when it ended. `CheckService` is still to be called.
@@ -93,6 +98,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
+        profile.Reconnects = stored.Reconnects;
         (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (stored.AsksPassword, stored.AsksCode, stored.Password != null);
         profile.HasSecret = stored.CodeSecret != null;
         (profile.LeftOut, profile.Codes) = (stored.LeftOut, stored.Codes);
@@ -113,6 +119,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             ShowCode(profile);
         }
         connector.Tick();
+        reconnector.Tick();
         updates?.Tick();
         updating?.Tick();
         if (app.Dialog is FormState edit) ShowCode(edit.Secret, edit.Profile);
@@ -437,9 +444,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved,
-            Format = (CodeFormat)edit.FormatIndex, AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode
+            Format = (CodeFormat)edit.FormatIndex, AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode,
+            Reconnects = edit.Reconnects
         }));
         if (edit.Problem != null) return false;
+        if (!stored!.Reconnects) reconnector.Cancel(profile);
         Show(stored!, profile);
         return true;
     }
@@ -461,6 +470,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public async void Delete(ProfileState profile)
     {
+        reconnector.End(profile);
         // While it may still be connected it stays, so that the user can try again.
         if (!await connector.Stop(profile)) return;
         if (!Try(() => store.Delete(profile.Id)))
@@ -546,10 +556,17 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public void Connect(ProfileState profile, string? password = null, string? code = null)
     {
-        if (!isLeaving) connector.Connect(profile, password, code);
+        if (isLeaving) return;
+        // Whichever profile it was about: there is one connection at a time.
+        reconnector.End();
+        connector.Connect(profile, password, code);
     }
 
-    public void Disconnect(ProfileState profile) => _ = connector.Stop(profile);
+    public void Disconnect(ProfileState profile)
+    {
+        reconnector.End(profile);
+        _ = connector.Stop(profile);
+    }
 
     /// Whether the service can be used. Also finds a connection that was up before the app started.
     public async void CheckService()
@@ -577,27 +594,45 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void Adopt(Reply reply)
     {
+        reconnector.End();
         if (app.Profiles.FirstOrDefault(p => store.Find(p.Id) is { } stored
             && TunnelStatus.For(stored, reply).State != "disconnected") is { } profile)
-            connector.Adopt(profile, reply);
+            reconnector.Adopted(profile, connector.Adopt(profile, reply));
         else connector.Clear();
     }
 
     void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
 
+    /// The end that was told last, and whether the network had just changed when it was told first.
+    private (SessionEnd? End, bool HasMoved) ended;
+
     void IConnectorEvents.Ended(SessionEnd? last)
     {
+        if (last != ended.End) ended = (last, reconnector.HasMoved);
         foreach (var profile in app.Profiles)
-            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? Failures.Explain(last) : null;
+            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? Failures.Explain(last, ended.HasMoved) : null;
     }
 
     void IConnectorEvents.CameUp(ProfileState profile)
     {
-        if (!desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
+        // After a drop nobody clicked. Then the setting alone decides, also while the window is hidden.
+        if (reconnector.CameUp(profile) ? preferences.NotifyOnDrop : !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
     }
+
+    void IConnectorEvents.Postponed(ProfileState profile) => reconnector.Postponed(profile);
 
     void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp)
     {
+        switch (reconnector.After(profile, failure, wasUp))
+        {
+            case Followed.Waits:
+                // Once for each drop, not for each try.
+                if (wasUp && preferences.NotifyOnDrop) desktop.Notify(Notice.Reconnecting(profile));
+                return;
+            case Followed.GaveUp:
+                if (preferences.NotifyOnDrop) desktop.Notify(Notice.NotReconnected(profile));
+                return;
+        }
         if (wasUp)
         {
             if (preferences.NotifyOnDrop)
@@ -632,7 +667,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public void Quit()
     {
-        if (app.Active is not { } profile)
+        // A wait for the next try is nothing to ask about: there is no connection.
+        if (app.Active is not { HoldsConnection: true } profile)
         {
             Leave();
             return;
@@ -647,6 +683,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (!question.HasFailed)
         {
             question.IsDisconnecting = true;
+            reconnector.End();
             var isOver = await connector.Stop(question.Profile);
             question.IsDisconnecting = false;
             // Cancelled in the meantime.
@@ -660,13 +697,21 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         Leave();
     }
 
-    /// Also when Windows ends the app.
-    public void ClearCopied() => copied.Clear();
+    /// The user signs out, restarts the PC or updates the app. It can still go on if something else keeps Windows from it.
+    public void WindowsEnds()
+    {
+        copied.Clear();
+        reconnector.WindowsEnds();
+    }
+
+    public void FallsAsleep() => reconnector.FallsAsleep();
+    public void WokeUp() => reconnector.WokeUp();
 
     private async void Leave()
     {
         if (isLeaving) return;
         isLeaving = true;
+        reconnector.Cancel();
         await copied.ClearAtTheEnd();
         desktop.Exit();
     }

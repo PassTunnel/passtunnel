@@ -29,7 +29,7 @@ internal static class UpdateCommandChecks
         public JsonObject Json => JsonNode.Parse(Output)!.AsObject();
     }
 
-    private static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null)
+    private static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null, Action? whileAsked = null)
     {
         // There is no window, so nothing takes turns.
         SynchronizationContext.SetSynchronizationContext(null);
@@ -38,6 +38,7 @@ internal static class UpdateCommandChecks
         var exit = UpdateCommand.Run([.. $"update {words}".Split(' ', StringSplitOptions.RemoveEmptyEntries)], updater, withBetas ?? (() => updater.Own.IsBeta), world.Service, world.Time, output, errors, question =>
         {
             questions.Add(question);
+            whileAsked?.Invoke();
             return says;
         }, cancel).GetAwaiter().GetResult();
         if (words.Contains("--json")) That(output.ToString().Trim().Split('\n').Length == 1, $"not one line of JSON: {output}{errors}");
@@ -203,6 +204,13 @@ internal static class UpdateCommandChecks
             else Same(10, said.Exit, "a beta that is wanted");
             Same((isOff ? 0 : 1, 0), (world.Installer.Started.Count, world.UpdateFolder.Files.Count), "started, and left");
         }
+        // While the last question is open.
+        var open = UpdateChecks.OfferBeta();
+        var (wants, looks) = (true, 0);
+        open.Service.AnswersStatus = () => Task.FromResult(looks++ == 0 ? new Reply("disconnected") : FakeService.Connected);
+        var late = Run(open, "--json", says: true, withBetas: () => wants, whileAsked: () => wants = false);
+        Error(late, 4, "cancelled");
+        Same((1, 0), (late.Questions.Count, open.Installer.Started.Count), "questions, and started");
     }
 
     private static void Declined()

@@ -56,7 +56,7 @@ clients that never close their end while the service runs, stops or is killed, a
 - **"Connected"** means that OpenVPN has finished, the address is Preferred, Windows chooses the tunnel adapter and
   that address for the tunnel's network, and routes, DNS and the filter are in place. If something else takes one of them away for
   3 seconds, the session **ends** with `route_lost`, `dns_lost` or `filter_lost`. Setting it again could go on for ever against another
-  program, and after a move to another network the same routes can be wrong, so the user has to connect again. The DNS settings
+  program, and after a move to another network the same routes can be wrong. Connecting again is up to the user, or to the app if the profile [says so](WINDOWS_APP.md#a-lost-connection). The DNS settings
   of the adapter itself are not watched.
 - **Cleanup.** Every setting is in a journal, on disk, before it is made: the address, each route, the adapter's DNS and the rule for
   names. The service undoes them one by one, the last first, when OpenVPN exits for any reason, when the service stops, and when it
@@ -166,8 +166,9 @@ OpenVPN reports the server's address and the routes, those of the server and of 
 (`>UPDOWN:ENV`). `RoutePolicy` decides about all of them before the first is added.
 
 - **One route that cannot be used is left out**, as on the Mac, and the reply names it with the reason in `leftOut` (20 at most, then
-  how many more). That is a network this computer is in or a part of it, one inside any route of another adapter but the default route, also in
-  parts and whatever its next hop, the VPN server itself, loopback, link-local and multicast, a gateway that is neither the VPN's nor the present default gateway, and IPv6.
+  how many more, each once). That is a network this computer is in or a part of it, one inside any route of another adapter but the default route, also in
+  parts and whatever its next hop, loopback, link-local and multicast, a gateway that is neither the VPN's nor the present default gateway, and IPv6.
+  A route to the VPN server alone is left out too, but nobody misses it: it must not go into the tunnel, and the way there is seen to below. So only `service.log` has it, beside everything else that was not set.
   A wider route than another adapter's is added: the narrower one still wins, so that network stays reachable. So with two
   tunnels at once, the first keeps its networks, and the second gets the rest.
 - **The way to the VPN server.** If a route contains the server's address, the service first adds a route to that one address through the
@@ -296,7 +297,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `reason` | with `connect_failed` and `disconnected`: `requested`, `signed_out`, `not_a_member`, `timeout`, `server_lost`, `openvpn_exited`, `openvpn_not_started`, `address_changed`, `route_lost`, `dns_lost` or `filter_lost` |
 | `line` | with `config_not_allowed`: the number, the directive and why. Not if it is about the profile as a whole |
 | `tunnel` | with `connected`, also as the answer to `status`: address, routes (`0.0.0.0/0` alone for all traffic), DNS servers and the names they are for |
-| `leftOut` | with `connected`: what the session does without |
+| `leftOut` | with `connected`: what the session does without and the user can miss |
 | `profileId` | with `connecting` and `connected`: what the app called the profile |
 | `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
@@ -459,7 +460,7 @@ dotnet run --project Tests/windows/privileged-service -- sign-in-checks "$(comma
 
 `policy-checks` has the hostile inputs, who may ask, the rules for routes, DNS and the filter, and the journal cut off at every byte. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
 each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, one whose first answers come late with
-two session ids, and one that is gone once it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
+two session ids, one that is gone once it has the code, and a network that fails for some seconds in the middle. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
 On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, nine
@@ -505,7 +506,7 @@ service's and OpenVPN's logs.
 - Between the service's check that its adapter is free and the moment OpenVPN opens it, another OpenVPN could take it. The
   address is only added after the service's own OpenVPN has opened the adapter. In the prototype's run the driver refused a
   second open in both orders, so the race ends in a failed connect.
-- ARM64, sleep and network changes, and a second OpenVPN connected through another adapter at the same time are not tested.
+- ARM64, a real sleep and a real change of network, and a second OpenVPN connected through another adapter at the same time are not tested.
 
 ## The server's link in the proof
 

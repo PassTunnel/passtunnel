@@ -45,7 +45,7 @@ public struct HelperAutoInstall: Equatable, Sendable {
         /// How the helper related to this copy when it last answered; nil when it has not answered.
         public var relation: HelperBuild.Relation?
         /// Active PassTunnel sessions on this Mac, from any user or process (see `HelperSessions`).
-        public var activeSessions: Int
+        public var activeSessions: Int?
         /// An install, update or repair is running.
         public var busy: Bool
         /// The app runs from /Applications (`HelperSessions.isInApplicationsFolder`).
@@ -55,7 +55,7 @@ public struct HelperAutoInstall: Equatable, Sendable {
 
         public init(
             enabled: Bool, removedByUser: Bool, status: HelperStatus, notAnswering: Bool,
-            relation: HelperBuild.Relation?, activeSessions: Int, busy: Bool, inApplicationsFolder: Bool, bundled: Bool
+            relation: HelperBuild.Relation?, activeSessions: Int?, busy: Bool, inApplicationsFolder: Bool, bundled: Bool
         ) {
             self.enabled = enabled
             self.removedByUser = removedByUser

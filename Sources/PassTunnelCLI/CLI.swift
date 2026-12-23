@@ -32,8 +32,17 @@ public enum PassTunnelCLI {
     /// Internal first argument of the process `CLIClipboard` leaves behind to clear a copied code.
     static let clearClipboardArgument = "__clear-clipboard"
 
+    #if os(macOS)
+    /// `updater`: what `update` installs with (`AppUpdating`).
+    public static func run(_ args: [String], updater: @escaping @MainActor () -> AppUpdating?) -> Int32 {
+        run(args) { $0.updater = updater }
+    }
+    #endif
+
     /// Runs the command in `args` (argv including the program name) and returns the exit code.
-    public static func run(_ args: [String]) -> Int32 {
+    public static func run(_ args: [String]) -> Int32 { run(args) { _ in } }
+
+    private static func run(_ args: [String], prepare: @escaping @MainActor (CLIRunner) -> Void) -> Int32 {
         if let code = CLIClipboard.runLeftBehind(args) { return code }
         let arguments = CLICommand.strippingSystemArguments(Array(args.dropFirst()))
         let invocation: CLIInvocation
@@ -80,7 +89,11 @@ public enum PassTunnelCLI {
             for number in signals { signal(number, SIG_DFL) }
         }
         PrivateToolFiles.sweep()
-        return runOnMainRunLoop { await CLIRunner(options: invocation.options).run(invocation.command) }
+        return runOnMainRunLoop {
+            let runner = CLIRunner(options: invocation.options)
+            prepare(runner)
+            return await runner.run(invocation.command)
+        }
     }
 
     #if os(Linux)
@@ -119,6 +132,9 @@ enum CLIHelp {
         #if os(Linux)
         let after = lines.firstIndex { $0.0 == "secret" }! + 1
         lines.insert(("secret-store", "passtunnel secret-store [STORE] [--json]"), at: after)
+        #endif
+        #if os(macOS)
+        lines.insert(("update", "passtunnel update [--check] [-y|--yes] [--json]"), at: lines.firstIndex { $0.0 == "version" }!)
         #endif
         return lines
     }()
@@ -217,6 +233,13 @@ enum CLIHelp {
         case "helper": return String(localized: "Show, install or remove the privileged helper.")
         case "mcp": return String(localized: "Run the MCP server for AI assistants on standard input and output. Read-only unless --allow-connect.")
         case "completion": return String(localized: "Print a shell completion script.")
+        #if os(macOS)
+        case "update":
+            return String(
+                localized:
+                    "Look for a new version of PassTunnel and install it, as Check for Updates does in the app. --check only looks (exit code 8 when there is one)."
+            )
+        #endif
         case "version": return String(localized: "Print the version.")
         #if DEBUG
         case "debug":
@@ -259,6 +282,15 @@ enum CLIHelp {
             if command == "connect" || command == "toggle" {
                 text += "\n  " + String(localized: "--no-app skips opening PassTunnel on macOS.")
             }
+            #if os(macOS)
+            if command == "update" {
+                text +=
+                    "\n  "
+                    + String(
+                        localized:
+                            "--yes answers the question whether a VPN connection may end. On the Mac an update ends none, so it asks nothing.")
+            }
+            #endif
             return text
         }
         var lines = [String(localized: "Usage:")]
@@ -286,6 +318,9 @@ enum CLIHelp {
                 localized:
                     "Exit codes: 0 ok, 1 error, 2 usage, 3 not found or not connected, 4 confirmation cancelled or not possible, 5 helper missing or outdated, 6 connection failed, 7 timeout."
             ))
+        #if os(macOS)
+        lines.append(String(localized: "With update: 8 there is a newer version, 9 it could not be looked for or installed."))
+        #endif
         return lines.joined(separator: "\n")
     }
 }

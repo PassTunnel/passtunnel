@@ -391,7 +391,7 @@ internal static class ConnectChecks
         world.Pass(900);
         Same(1, world.Service.Connects.Count(), "connects");
         Same(FailureKind.Dropped, Failed(work).Kind, "failure");
-        Same("the server no longer answers: ping-exit", Failed(work).Reason, "the reason");
+        Same(("the server no longer answers", "ping-exit"), (Failed(work).Reason, Failed(work).Word), "the reason, and OpenVPN's word");
 
         (world, work) = Ready();
         world.Connect(work);
