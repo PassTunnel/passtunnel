@@ -9,8 +9,8 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App;
 
-/// `passtunnel status` and `passtunnel list`, for people and, with `--json`, for programs (docs/WINDOWS_APP.md). It reads the profiles and asks the
-/// service, and changes nothing.
+/// `passtunnel status` and `passtunnel list`, for people and, with `--json`, for programs (docs/WINDOWS_APP.md). They read the profiles and ask the
+/// service, and change nothing. `passtunnel update` is in `UpdateCommand`.
 internal static class CommandLine
 {
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -21,6 +21,7 @@ internal static class CommandLine
 
     public static int Start(string[] args)
     {
+        if (args is ["update", ..]) return Update(args);
         var (output, errors) = (new StringWriter(), new StringWriter());
         var exit = Run(args, () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(),
             new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))),
@@ -37,6 +38,34 @@ internal static class CommandLine
         return exit;
     }
 
+    /// It takes a while, so what it says is shown at once.
+    private static int Update(string[] args)
+    {
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, press) =>
+        {
+            press.Cancel = true;
+            stop.Cancel();
+        };
+        var before = Console.OutputEncoding;
+        try
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            var updater = UpdateInstaller.OfThisBuild;
+            return UpdateCommand.Run(args, updater, Preferences.Load(new DiskFiles(DiskFiles.DefaultRoot)).GetsBetas(updater.Own), new PipeService(ServiceManager.IsInstalled),
+                TimeProvider.System, Console.Out, Console.Error, Ask, stop.Token).GetAwaiter().GetResult();
+        }
+        finally { Console.OutputEncoding = before; }
+
+        static bool? Ask(string question)
+        {
+            if (Console.IsInputRedirected) return null;
+            // Not into the output, which can go to a file.
+            Console.Error.Write(question);
+            return Console.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes";
+        }
+    }
+
     /// <returns>The exit code, as on the Mac (docs/CLI-JSON.md).</returns>
     internal static async Task<int> Run(string[] args, Func<ProfileStore> open, IService service, TimeProvider time,
         TextWriter output, TextWriter errors)
@@ -50,7 +79,7 @@ internal static class CommandLine
         }
 
         if (args is not (["list" or "status"] or ["list" or "status", "--json"]))
-            return Error(2, "invalid_argument", "Usage: passtunnel status|list [--json]");
+            return Error(2, "invalid_argument", $"Usage: passtunnel status|list [--json], or {UpdateCommand.Usage}");
         try
         {
             var store = open();
