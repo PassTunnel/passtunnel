@@ -45,8 +45,8 @@ and neither are the words of a server, which can say anything.
 The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md)), with fewer fields, because the app for Windows can do less. It is a list in the order of the sidebar,
 empty without profiles. Without `--json` the same is there for people.
 
-- **`list`** needs no service: `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
-- **`status`** asks the service once, and gives up after 10 seconds: `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
+- **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+- **`status`** asks the service once, and gives up after 10 seconds: `auto_reconnect`, `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
 
 Only on Windows, because the service there remembers it:
 
@@ -54,6 +54,17 @@ Only on Windows, because the service there remembers it:
 |---|---|
 | `connect_milliseconds` | how long connecting took, from the moment the service began. Waiting for a fresh code is not in it |
 | `last_end` | how this user's last connection ended, with the profile it was: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
+
+While the app makes a [lost connection](#a-lost-connection) again, `state` is `disconnected`, or `connecting` during a try, and there is more. `tries` and `next_try_at` are the Mac's:
+
+| Field | |
+|---|---|
+| `tries` | how many have failed. From zero again when the network is another one or the PC woke up |
+| `next_try_at` | when the next one begins. Not there while one runs or without a network |
+| `reconnect` | only on Windows: the `phase` (`waiting`, `no_network`, `connecting` or `stopped`), and `attempt` and `of`: which try of how many |
+
+After the app has given up, `reconnect` stays with the phase `stopped`, `stopped_at` and `reason`, until the next connect: `tries_used`, `sign_in_refused`, `sign_in_in_doubt`, `sign_in_expired`,
+`unstable`, `in_use`, `not_lost` or `no_use`. This comes from the app and not from the service, so the command only believes it while that app runs, and never against the service.
 
 If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
 service's fixed word for it here, not a sentence.
@@ -77,6 +88,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
 | `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
+| `reconnect.json` | while a lost connection is made again, and after that was given up: which profile, which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
 | `updates.json` | when it was last asked whether there is a newer version, and which |
 | `running` | open while the app runs, always empty |
@@ -87,6 +99,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 - **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
 - Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account, and a profile that asks for something, as damaged and leaves it alone. Such a
   profile has `"version": 2` for that: 0.9.2 would send its password without the code. All other files keep version 1.
+- "Reconnect automatically" is the Mac's field `auto_reconnect` in the profile. A file without it is off. 0.9.5 and older read files with it, keep it and do nothing with it, so they stay at version 1.
 - **A damaged profile** is left as it is, and named in the sidebar. The others work. It counts as damage too if a profile with codes has no
   code secret, because the app would send the password alone.
 - If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again. A code
@@ -167,7 +180,7 @@ A server takes each one-time code once, and some lock an account after a few tha
 - It also belongs to the period. A secret has other codes with another one, so after a wrong period was put right nobody waits for a code that was never sent.
 - Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
   code up to that moment counts as used, and that is stored too.
-- After a sign-in was refused, nothing is tried again by itself.
+- After a sign-in was refused, nothing is tried again by itself. That also holds for a [lost connection](#a-lost-connection).
 - All this is for codes that the app makes. One that the user types is sent as it is, as on the Mac: the app does not know when it ends.
 
 This holds for one user of one PC. **Two Windows users with the same VPN secret** know nothing of each other, and neither do two PCs or a phone: each can
@@ -183,6 +196,39 @@ send the same code once. The second is refused by the server, and its user has t
   escapes. Then its words are left out everywhere. They are left out as well when it refuses after the connection was up, because the app no longer knows what it sent.
 - "Copy details" is for the user's IT team. It has the server and the reason, but no user name, not even inside the server's own words.
 
+## A lost connection
+
+"Reconnect automatically if the link drops" in the editor makes a lost connection again without the user. It is off for every profile at first, also for those that were there before. It is not possible for
+a profile that asks for its password or code: what was typed is not kept. The rules are in `Live/Reconnector.cs`.
+
+**No account may get locked by it.** That comes before everything else:
+
+- Only a connection that was up is followed, and only if it got lost: the server or OpenVPN is gone, the address changed, something took away the routes, DNS or the filter, or the service ended or started
+  again. Not if somebody ended it, the user signed out, or the server asked for a new sign-in.
+- A try is followed by another only if the service says that **no sign-in was sent**. After one that was refused, after one that was sent and did not connect, and when nobody knows, the app stops and says so.
+- A connection that drops again within 2 minutes counts as a failed try. After the third in a row the app stops, because each of them is a sign-in.
+- The codes go the usual way: each is written down before it is sent and never sent again. A try waits for the next code if this one was used, or has 5 seconds or less left, whatever the setting says.
+
+**When:** after 5, 15 and 45 seconds, then every 30, ten tries in all. Without a network (no adapter with a gateway, apart from the VPN's own) it waits, for as long as it takes, and tries nothing. A network that comes or changes
+begins the count again, with a try after 2 quiet seconds. So does waking up, with a try 4 seconds later at the earliest. The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
+network with them, only move the time of the one next try.
+
+**Each try begins with what the service has.** If this profile is connected, the app takes that connection. If there is another one, it stops. Unlike a click on Connect, a try never ends a connection.
+
+**The user's word ends it at once**, also a try that is running: Cancel, connecting anything, deleting the profile, turning the switch off, Quit. So does Windows when it ends the app, for a sign-out or an update. A connection that
+the user wanted to end, and that the service did not confirm as ended, is not made again later. Nothing goes on after a restart of the app.
+
+The page, the list, the notification area and `passtunnel status` show which try it is, when it comes, and why the app gave up. "Notify when a connection drops" also covers "reconnecting", "connected" and "could not reconnect".
+
+What is different from the Mac (decision D-7 in [ARCHITECTURE.md](ARCHITECTURE.md)):
+
+| Mac | Windows |
+|---|---|
+| tries again after some failures even if the sign-in was sent | never |
+| three tries, up to ten if the server does not answer | one count of ten, because only tries without a sign-in are repeated at all |
+| no limit for a connection that comes up and drops again and again | stops after the third |
+| needs `unattended` | the same thing: neither password nor code is asked |
+
 ## Clipboard
 
 A copied code, password with code, or part of an account is marked so that Windows keeps it out of the clipboard history and the cloud. If a mark cannot
@@ -192,7 +238,8 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 ## What it cannot do yet
 
 - FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect. It has OpenVPN and codes only.
-- **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
+- Connect by itself at the start. A lost connection it can [make again](#a-lost-connection).
+- Make a connection again when the server asks for a new sign-in. The service's answer does not tell a server that only wants a new code from one that has refused the old session.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
 - Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.

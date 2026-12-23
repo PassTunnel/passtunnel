@@ -56,7 +56,7 @@ clients that never close their end while the service runs, stops or is killed, a
 - **"Connected"** means that OpenVPN has finished, the address is Preferred, Windows chooses the tunnel adapter and
   that address for the tunnel's network, and routes, DNS and the filter are in place. If something else takes one of them away for
   3 seconds, the session **ends** with `route_lost`, `dns_lost` or `filter_lost`. Setting it again could go on for ever against another
-  program, and after a move to another network the same routes can be wrong, so the user has to connect again. The DNS settings
+  program, and after a move to another network the same routes can be wrong. Connecting again is up to the user, or to the app if the profile [says so](WINDOWS_APP.md#a-lost-connection). The DNS settings
   of the adapter itself are not watched.
 - **Cleanup.** Every setting is in a journal, on disk, before it is made: the address, each route, the adapter's DNS and the rule for
   names. The service undoes them one by one, the last first, when OpenVPN exits for any reason, when the service stops, and when it
