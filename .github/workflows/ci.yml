@@ -1100,6 +1100,7 @@ jobs:
             scripts/build-linux.sh scripts/coverage-report.sh \
             scripts/compare-app.sh scripts/verify-build.sh scripts/check-tool-symbols.sh scripts/test-check-tool-symbols.sh \
             scripts/make-system-symbols.sh scripts/test-bundled-config-paths.sh \
+            scripts/sign-windows-update.sh scripts/test-sign-windows-update.sh \
             scripts/swift-retry.sh scripts/test-swift-retry.sh scripts/apt-install.sh scripts/test-apt-install.sh \
             Tests/ocserv/entrypoint.sh Tests/ocserv/cut.sh Tests/ocserv/tunnel-test.sh Tests/ocserv/run-tunnel-tests.sh \
             Tests/globalprotect/entrypoint.sh Tests/globalprotect/start-server.sh
@@ -1125,6 +1126,9 @@ jobs:
 
       - name: Self-test of update-notes.sh
         run: scripts/test-update-notes.sh
+
+      - name: Self-test of sign-windows-update.sh
+        run: scripts/test-sign-windows-update.sh
 
       - name: Self-test of swift-retry.sh
         run: scripts/test-swift-retry.sh
