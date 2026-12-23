@@ -191,6 +191,55 @@ function Invoke-App($User, [string]$Expected) {
     Assert-Reply (ConvertFrom-Json $line) $Expected
 }
 
+# The same, while this script takes the connection away in the ways that the app asks for (`Reconnects` in WholeWay.cs).
+function Invoke-AppReconnect($User) {
+    if (!('PassTunnelProof.Hold' -as [type])) {
+        Add-Type -Namespace PassTunnelProof -Name Hold -MemberDefinition @'
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+'@
+    }
+    $kill = { Invoke-Tool "$system32\taskkill.exe" /F /PID @(Get-ServiceOpenVpn)[0].ProcessId }
+    $isStopped = $false
+    $gateway = $null
+    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, 'reconnected') $password -WithProfile
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $line = $process.StandardOutput.ReadLineAsync()
+            if (!$line.Wait([int][Math]::Max(1000, 900000 - $clock.ElapsedMilliseconds))) { throw 'The app did not end.' }
+            if ($null -eq $line.Result) { throw 'The app ended and said nothing.' }
+            if ($line.Result.StartsWith('{')) { return Assert-Reply (ConvertFrom-Json $line.Result) 'reconnected' }
+            Write-Evidence "  $([int]$clock.Elapsed.TotalSeconds) s: $($line.Result)"
+            switch -CaseSensitive ($line.Result) {
+                'please kill openvpn' { & $kill }
+                'please take the route' { Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -InterfaceIndex $adapterIndex -Confirm:$false }
+                # It keeps its port and says nothing, as a server behind a network that is gone.
+                'please stop the server' { $isStopped = $true; Invoke-Linux pkill -STOP -f 'openvpn --config app-server.conf' }
+                'please continue the server' { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf'; $isStopped = $false }
+                # A second way out of this PC, which nothing uses. The runner's own must stay as it is.
+                'please change the network' {
+                    $gateway = @{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = $wslIndex; NextHop = $serverAddress; PolicyStore = 'ActiveStore' }
+                    $null = New-NetRoute @gateway -RouteMetric 9000
+                }
+                'please kill openvpn and hold this process' {
+                    & $kill
+                    # The app has seen it by then, and waits for its first try.
+                    Start-Sleep -Milliseconds 3500
+                    if ([PassTunnelProof.Hold]::NtSuspendProcess($process.Handle)) { throw 'The app cannot be held.' }
+                    try { Start-Sleep -Seconds 40 } finally { $null = [PassTunnelProof.Hold]::NtResumeProcess($process.Handle) }
+                }
+                default { throw "The app says '$($line.Result)'." }
+            }
+        }
+    } finally {
+        if (!$process.WaitForExit(5000)) { $process.Kill() }
+        if ($isStopped) { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf' }
+        if ($gateway) { Remove-NetRoute @gateway -Confirm:$false }
+        Save-ServiceLogs
+    }
+}
+
 # The sessions of Windows in which a user is signed in.
 function Get-WindowsSession($User) {
     # It ends with 1 when it finds nobody, and sometimes when it does.
@@ -1183,6 +1232,15 @@ try {
         Invoke-App $alice 'connected'
         # The server takes each code once, so a code sent twice would be refused here.
         Assert-SignIns $before @('alice appended accepted', 'alice appended accepted')
+        Assert-AllUndone
+        Assert-NoTrace @($password)
+    }
+    Step 'the app connects again after a drop, a silent server, another network and a pause, and not after a cancel' {
+        $before = @(Get-SignIns)
+        "sleep on this machine: $((& "$system32\powercfg.exe" /a | Where-Object { $_.Trim() }) -join ' ' -replace '\s+', ' ')"
+        Invoke-AppReconnect $alice
+        # Six connects, each with a code of its own: the server refuses one that comes twice.
+        Assert-SignIns $before @(@('alice appended accepted') * 6)
         Assert-AllUndone
         Assert-NoTrace @($password)
     }
