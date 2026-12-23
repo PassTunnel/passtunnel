@@ -835,11 +835,12 @@ ile oturum açılır, tarayıcıyla (SAML) oturum açma desteklenmez; GlobalProt
 bağlanırken o anki tek kullanımlık kodu ve parolanızı sizin yerinize gönderir. Telefondan kod bakıp
 yazmanız gerekmez.
 
-Dört VPN türü de `.p12`, `.pfx` veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kartlar,
+Mac’te dört VPN türü de `.p12`, `.pfx` veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kartlar,
 token’lar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel
 kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleriyle bağlantı kurulamaz.
 
-**Windows:** henüz yok. Windows sürümü geliştiriliyor, yakında çıkacak.
+**Windows:** OpenVPN profilleri için bir beta var; x64 işlemcili Windows 11 ve Windows 10 (1809 ve sonrası) ile çalışır.
+[İndirin ve gerekenleri okuyun (İngilizce)](https://passtunnel.github.io/windows/). Buradaki diğer bilgiler Mac içindir.
 
 Kodun nasıl gönderileceğini profil başına seçebilirsiniz: parolanın sonuna veya başına eklenmiş,
 `parola:kod` gibi ayraçlı, kendi şablonunuzla ya da ayrı bir alan olarak. Ana pencere bir

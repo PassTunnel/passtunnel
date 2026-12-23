@@ -229,7 +229,7 @@
           "name": "Is PassTunnel an alternative to FortiClient, GlobalProtect, Cisco Secure Client or Tunnelblick?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "PassTunnel supports passwords and one-time codes. All four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks. Compare VPN clients."
+            "text": "PassTunnel supports passwords and one-time codes. On the Mac, all four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks. Compare VPN clients."
           }
         },
         {
@@ -237,7 +237,7 @@
           "name": "How does PassTunnel send the one-time code?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "When you click Connect, PassTunnel computes the current TOTP code and sends it with your password in the format your server expects, chosen per profile: appended or prepended to the password, as password:code or password,code, through a custom template with {password} and {otp}, or sent separately (the OpenVPN static challenge, the FortiGate OTP field or the second password field of Cisco AnyConnect and Palo Alto GlobalProtect). With 5 seconds or less left in the code window, it waits for a fresh code (a setting, on by default), and it never sends the same code twice. The user guide shows each format."
+            "text": "When you click Connect, PassTunnel computes the current TOTP code and sends it with your password in the format your server expects, chosen per profile: appended or prepended to the password, as password:code or password,code, or sent separately (the OpenVPN static challenge, the FortiGate OTP field or the second password field of Cisco AnyConnect and Palo Alto GlobalProtect). On the Mac you can also write a template with {password} and {otp}. With 5 seconds or less left in the code window, it waits for a fresh code (a setting, on by default), and it never sends the same code twice. The user guide shows each format."
           }
         },
         {
@@ -602,7 +602,7 @@
         <article class="card card-row">
           <div class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-reconnect"/></svg></div>
           <h3>Stays connected</h3>
-          <p>Turn it on for a profile, and PassTunnel connects again after a drop, sleep or a change of network. The Mac app also checks that the VPN still answers. <a class="text-link" href="/guide/reconnect/">Set up automatic reconnect</a></p>
+          <p>Turn it on for a profile, and PassTunnel connects again after a drop, sleep or a change of network. The Mac app also checks that the VPN still answers. <a class="text-link" href="/guide/reconnect/">Set up automatic reconnect on the Mac</a></p>
           <p class="on">Mac and Windows</p>
         </article>
         <article class="card card-row">
@@ -730,14 +730,16 @@
         <div class="code">
           <div class="code-head">
             <span>Terminal</span>
-            <button type="button" class="copy copy-dark" data-copy="passtunnel connect work&#10;passtunnel code work -c&#10;passtunnel status --json" aria-label="Copy the CLI examples">
+            <button type="button" class="copy copy-dark" data-copy="passtunnel connect work&#10;passtunnel code work -c&#10;passtunnel status --json&#10;passtunnel diagnose&#10;passtunnel disconnect --all" aria-label="Copy the CLI examples">
               <svg class="icon icon-bold" width="16" height="16" aria-hidden="true"><use href="#i-copy"/></svg>
               <span data-copy-label>Copy</span>
             </button>
           </div>
 <pre tabindex="0" aria-label="CLI examples"><span class="prompt" aria-hidden="true">$ </span>passtunnel connect work
 <span class="prompt" aria-hidden="true">$ </span>passtunnel code work -c
-<span class="prompt" aria-hidden="true">$ </span>passtunnel status --json</pre>
+<span class="prompt" aria-hidden="true">$ </span>passtunnel status --json
+<span class="prompt" aria-hidden="true">$ </span>passtunnel diagnose
+<span class="prompt" aria-hidden="true">$ </span>passtunnel disconnect --all</pre>
         </div>
       </article>
 
@@ -838,7 +840,7 @@
         <a class="card card-row card-link" href="https://github.com/PassTunnel/passtunnel/blob/main/SECURITY.md">
           <span class="card-icon" aria-hidden="true"><svg class="icon" width="20" height="20"><use href="#i-file"/></svg></span>
           <span class="card-link-title">Read the full security model<svg class="icon icon-bold" width="18" height="18" aria-hidden="true"><use href="#i-arrow"/></svg></span>
-          <span class="card-link-desc">SECURITY.md, including what PassTunnel does not protect against.</span>
+          <span class="card-link-desc">SECURITY.md, for the Mac and Windows, including what PassTunnel does not protect against.</span>
         </a>
       </div>
       <figure class="figure-card">
@@ -858,7 +860,7 @@
         <p class="eyebrow">Comparison</p>
         <h2 class="h2" id="compare-title">Is it the right client for you?</h2>
       </div>
-      <p class="lead">PassTunnel supports passwords and one-time codes. All four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks.</p>
+      <p class="lead">PassTunnel supports passwords and one-time codes. On the Mac, all four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks.</p>
     </div>
 
     <p class="glance-legend">
@@ -989,11 +991,11 @@
         </a>
         <p class="install-note">The download page always has the newest version.</p>
         <div>
-          <h4>What Windows will show</h4>
-          <ul class="checks">
-            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>The installer is not signed with a certificate that Windows knows, so Windows may warn you. The download page shows how to check the file first.</span></li>
-            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>An administrator of the PC has to approve the installation.</span></li>
-            <li><svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>OpenVPN comes with it. Later versions are installed from the app.</span></li>
+          <h4>What to expect when you install it</h4>
+          <ul class="notes">
+            <li>The installer is not signed with a certificate that Windows knows, so Windows may warn you. The download page shows how to check the file first.</li>
+            <li>An administrator of the PC has to approve the installation.</li>
+            <li>OpenVPN comes with it. Later versions are installed from the app.</li>
           </ul>
         </div>
       </article>
@@ -1031,11 +1033,11 @@
       </details>
       <details class="faq-item">
         <summary><span>Is PassTunnel an alternative to FortiClient, GlobalProtect, Cisco Secure Client or Tunnelblick?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">PassTunnel supports passwords and one-time codes. All four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks. <a class="text-link" href="/compare/">Compare VPN clients</a>.</p>
+        <p class="faq-body">PassTunnel supports passwords and one-time codes. On the Mac, all four VPN types support client certificates from .p12, .pfx or PEM files. You cannot use a certificate on a smart card or token, or a private key you cannot export from the macOS Keychain. GlobalProtect gateways that request the certificate again during tunnel setup are unsupported. Keep the vendor’s client if you need single sign-on (SAML) or host checks. <a class="text-link" href="/compare/">Compare VPN clients</a>.</p>
       </details>
       <details class="faq-item">
         <summary><span>How does PassTunnel send the one-time code?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">When you click Connect, PassTunnel computes the current TOTP code and sends it with your password in the format your server expects, chosen per profile: appended or prepended to the password, as <code>password:code</code> or <code>password,code</code>, through a custom template with <code>{password}</code> and <code>{otp}</code>, or sent separately (the OpenVPN static challenge, the FortiGate OTP field or the second password field of Cisco AnyConnect and Palo Alto GlobalProtect). With 5 seconds or less left in the code window, it waits for a fresh code (a setting, on by default), and it never sends the same code twice. The <a class="text-link" href="guide/#format">user guide</a> shows each format.</p>
+        <p class="faq-body">When you click Connect, PassTunnel computes the current TOTP code and sends it with your password in the format your server expects, chosen per profile: appended or prepended to the password, as <code>password:code</code> or <code>password,code</code>, or sent separately (the OpenVPN static challenge, the FortiGate OTP field or the second password field of Cisco AnyConnect and Palo Alto GlobalProtect). On the Mac you can also write a template with <code>{password}</code> and <code>{otp}</code>. With 5 seconds or less left in the code window, it waits for a fresh code (a setting, on by default), and it never sends the same code twice. The <a class="text-link" href="guide/#format">user guide</a> shows each format.</p>
       </details>
       <details class="faq-item">
         <summary><span>Does PassTunnel work without TOTP?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>

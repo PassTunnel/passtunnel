@@ -2,7 +2,8 @@
 
 PassTunnel stores VPN credentials and starts VPN software as root. This document explains, in plain
 language, what runs with which privileges, what checks are in place, and where the limits are.
-Implementation details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Implementation details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). It is about the Mac app unless a section says
+otherwise; the beta for Windows works differently and has [a section of its own](#windows).
 
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 - [Supported versions](#supported-versions)
@@ -19,6 +20,7 @@ Implementation details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [Updates](#updates)
 - [Cryptography](#cryptography)
 - [MCP server and automation](#mcp-server-and-automation)
+- [Windows](#windows)
 - [What is not protected](#what-is-not-protected)
 
 ## Reporting a vulnerability
@@ -28,7 +30,7 @@ Please **do not open a public issue** for security problems.
 Report it privately through GitHub: on
 [github.com/passtunnel/passtunnel](https://github.com/passtunnel/passtunnel) open the **Security**
 tab and choose **Report a vulnerability** (private vulnerability reporting / security advisories).
-Include the version (at the bottom of Settings → General), your macOS version, the steps to reproduce and what an
+Include the version (at the bottom of Settings → General), your macOS or Windows version, the steps to reproduce and what an
 attacker gains.
 
 You can expect an acknowledgement within a few days (at the latest 14). What happens next, and how
@@ -1223,6 +1225,36 @@ command yourself, limited further by the read-only default.**
 For scripts, `--no-input` and `--no-auth-prompt` turn a prompt into an error (`input_required`,
 `auth_unavailable`) instead of waiting for an answer that will not come. Neither skips a check:
 there is no option that connects a protected profile without the confirmation.
+
+## Windows
+
+The app for Windows is a beta. It connects OpenVPN profiles only, one at a time. Details are in
+[docs/WINDOWS_PRIVILEGED_SERVICE.md](docs/WINDOWS_PRIVILEGED_SERVICE.md),
+[docs/WINDOWS_APP.md](docs/WINDOWS_APP.md) and [docs/WINDOWS_INSTALLER.md](docs/WINDOWS_INSTALLER.md).
+
+- **Privileges.** The app runs without administrator rights. A service that runs as LocalSystem starts OpenVPN and sets
+  the address, routes and DNS. `openvpn.exe` itself runs as LOCAL SERVICE with few rights and may start no process.
+- **Who may use the service.** Members of the local group `PassTunnel Users`, checked at each request. It accepts any
+  program of such a user, not only PassTunnel: Windows does not protect a program from others of the same user, so a
+  check of the app's signature would add no real boundary.
+- **Configurations** go through the same [sanitizer](#openvpn-configuration-sanitizer) in the service. Options that would
+  change Windows outside the tunnel are left out, and of what the server pushes only a fixed list is accepted. The
+  configuration and the password reach OpenVPN through a pipe and a local connection and are never on disk for it.
+- **Stored secrets.** The configuration with its private key, the password and the code secret are encrypted with
+  DPAPI for this user on this PC, below `%LOCALAPPDATA%\PassTunnel`. The profile's name, server, user name and settings
+  are not encrypted.
+- **Updates** are signed with a key of their own (ECDSA P-256), not the one of the Mac. The signature, the hash and that
+  the version is newer are checked before the installer runs, and again with administrator rights.
+
+What is not protected on Windows, besides what the next section says about any computer:
+
+- **Another program of the same user** can decrypt the stored secrets. There is no counterpart to Confirm with Touch ID.
+- **The programs and the installer are not signed** with a certificate that Windows knows. Windows shows a warning and
+  "Unknown publisher". [Check the first download](https://passtunnel.github.io/windows/) before you open it.
+- **The service does not check the signature of `openvpn.exe`**, only that nobody but administrators can change the file
+  and its folder.
+- **Other members of the group** can keep you from connecting by holding the one connection. A connection changes routes
+  and DNS for the whole PC.
 
 ## What is not protected
 
