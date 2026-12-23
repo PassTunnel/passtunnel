@@ -77,9 +77,9 @@ internal static class WholeWay
         var (code, detail) = ("failed", "");
         try
         {
-            That(Directory.Exists(DiskFiles.DefaultRoot) == (expected == "reconnected"), "this user has the app already, or not yet");
+            That(Directory.Exists(DiskFiles.DefaultRoot) == expected is "reconnected" or "moved", "this user has the app already, or not yet");
             var core = new Library(new(library));
-            detail = expected == "connected" ? Connects(core, profile, password) : expected == "reconnected" ? Reconnects(core) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
+            detail = expected == "connected" ? Connects(core, profile, password) : expected == "reconnected" ? Reconnects(core) : expected == "moved" ? Moves(core) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
             code = expected;
         }
         catch (CheckFailed e) { detail = e.Message; }
@@ -184,10 +184,8 @@ internal static class WholeWay
         // A real try that nobody answers. It must have sent nothing, or it would be the last.
         app.Until(() => work.Reconnect is { Try: 2 } || work.HasFailure, "a try without an answer", 120);
         That(!work.HasFailure, $"it stopped: {work.Failure?.Message}");
-        Ask("change the network");
-        app.Until(() => work.Activity.Any(entry => entry.Text == Texts.ActivityNetwork), "the other network", 30);
         Ask("continue the server");
-        UpAgain("the server was silent and the network changed");
+        UpAgain("the server was silent");
 
         // Nothing here can sleep. For the app it is the same when Windows holds it for a while.
         Ask("kill openvpn and hold this process");
@@ -201,6 +199,28 @@ internal static class WholeWay
         app.Until(() => DateTime.UtcNow > end, "nothing more");
         That(work.Connection is Connection.None, $"it goes on after a cancel: {work.LongStatus}");
         return string.Join(", ", said) + ", and not after a cancel";
+    }
+
+    /// While it waits for the next try, the network is another one. With the profile that `Reconnects` has left.
+    private static string Moves(Library library)
+    {
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var work = app.State.Profiles.Single();
+        That(work.Reconnects, "it was not saved that it reconnects");
+        app.Connect(work);
+        Console.WriteLine("please stop the server");
+        app.Until(() => work.Reconnect is { Try: 3 } || work.HasFailure, "two tries without an answer", 200);
+        That(!work.HasFailure, $"it stopped: {work.Failure?.Message}");
+        Console.WriteLine("please continue the server");
+        Console.WriteLine("please change the network");
+        app.Until(() => work.Activity.Any(entry => entry.Text == Texts.ActivityNetwork), "the other network", 30);
+        That(work.Reconnect is { Try: 1 }, $"it does not count from the start: {work.LongStatus}");
+        app.Until(() => work.IsUp || work.HasFailure, "the connection on the other network", 60);
+        That(work.IsUp, $"it stopped: {work.Failure?.Message}");
+        Uses();
+        app.Disconnect(work);
+        return "after two tries without an answer the count began again, and the first try connected";
     }
 
     /// The network behind the server, by a name that only its DNS server knows. Several tries: the server's own link comes and goes

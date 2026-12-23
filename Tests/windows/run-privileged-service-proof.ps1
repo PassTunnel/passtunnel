@@ -191,11 +191,8 @@ function Invoke-App($User, [string]$Expected) {
     Assert-Reply (ConvertFrom-Json $line) $Expected
 }
 
-# Whether names are asked for as they are without a tunnel, in words, to find out later what changed that.
-function Get-NameState { try { Assert-Name "$(New-Label).corp.example" '192.0.2.99' 'decoy' } catch { $_.Exception.Message } }
-
 # The same, while this script takes the connection away in the ways that the app asks for (`Reconnects` in WholeWay.cs).
-function Invoke-AppReconnect($User) {
+function Invoke-AppReconnect($User, [string]$Expected) {
     if (!('PassTunnelProof.Hold' -as [type])) {
         Add-Type -Namespace PassTunnelProof -Name Hold -MemberDefinition @'
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
@@ -204,15 +201,15 @@ function Invoke-AppReconnect($User) {
     }
     $kill = { Invoke-Tool "$system32\taskkill.exe" /F /PID @(Get-ServiceOpenVpn)[0].ProcessId }
     $isStopped = $false
-    $address = $null
-    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, 'reconnected') $password -WithProfile
+    $gateway = $null
+    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, $Expected) $password -WithProfile
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while ($true) {
             $line = $process.StandardOutput.ReadLineAsync()
             if (!$line.Wait([int][Math]::Max(1000, 900000 - $clock.ElapsedMilliseconds))) { throw 'The app did not end.' }
             if ($null -eq $line.Result) { throw 'The app ended and said nothing.' }
-            if ($line.Result.StartsWith('{')) { return Assert-Reply (ConvertFrom-Json $line.Result) 'reconnected' }
+            if ($line.Result.StartsWith('{')) { return Assert-Reply (ConvertFrom-Json $line.Result) $Expected }
             Write-Evidence "  $([int]$clock.Elapsed.TotalSeconds) s: $($line.Result)"
             switch -CaseSensitive ($line.Result) {
                 'please kill openvpn' { & $kill }
@@ -220,14 +217,11 @@ function Invoke-AppReconnect($User) {
                 # It keeps its port and says nothing, as a server behind a network that is gone.
                 'please stop the server' { $isStopped = $true; Invoke-Linux pkill -STOP -f 'openvpn --config app-server.conf' }
                 'please continue the server' { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf'; $isStopped = $false }
-                # Another address at the runner's own adapter, which nothing uses. A second gateway, there or at the adapter of WSL, is no good: after both
-                # runs that added one, Windows had lost routes of this proof or no longer asked for names as before.
+                # A second gateway at the runner's own adapter, so far down that nothing uses it. Only at the end of the proof: in run 51228747549 Windows
+                # no longer asked the usual servers for names afterwards. Another address there instead probably cut the runner off (51235226165, 51243902359).
                 'please change the network' {
-                    Write-Evidence "  names before the change: $(Get-NameState)"
-                    $address = @{ IPAddress = '10.91.0.2'; InterfaceIndex = $uplink.ifIndex; PolicyStore = 'ActiveStore' }
-                    $null = New-NetIPAddress @address -PrefixLength 32 -SkipAsSource $true
-                    Wait-ServerLink
-                    Write-Evidence "  names after the change: $(Get-NameState)"
+                    $gateway = @{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = $uplink.ifIndex; NextHop = $uplink.NextHop -replace '\d+$', '2'; PolicyStore = 'ActiveStore' }
+                    $null = New-NetRoute @gateway -RouteMetric 9000
                 }
                 'please kill openvpn and hold this process' {
                     & $kill
@@ -242,10 +236,7 @@ function Invoke-AppReconnect($User) {
     } finally {
         if (!$process.WaitForExit(5000)) { $process.Kill() }
         if ($isStopped) { Invoke-Linux pkill -CONT -f 'openvpn --config app-server.conf' }
-        if ($address) {
-            Write-Evidence "  names at the end: $(Get-NameState)"
-            Remove-NetIPAddress @address -Confirm:$false
-        }
+        if ($gateway) { Remove-NetRoute @gateway -Confirm:$false }
         Save-ServiceLogs
     }
 }
@@ -1245,10 +1236,10 @@ try {
         Assert-AllUndone
         Assert-NoTrace @($password)
     }
-    Step 'the app connects again after a drop, a silent server, another network and a pause, and not after a cancel' {
+    Step 'the app connects again after a drop, a silent server and a pause, and not after a cancel' {
         $before = @(Get-SignIns)
         "sleep on this machine: $((& "$system32\powercfg.exe" /a | Where-Object { $_.Trim() }) -join ' ' -replace '\s+', ' ')"
-        Invoke-AppReconnect $alice
+        Invoke-AppReconnect $alice 'reconnected'
         # Six connects, each with a code of its own: the server refuses one that comes twice.
         Assert-SignIns $before @(@('alice appended accepted') * 6)
         Assert-AllUndone
@@ -1688,6 +1679,14 @@ try {
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' 'signed_out'
             "$($clock.Elapsed.TotalSeconds.ToString('0.0')) s after the sign-out began"
         } finally { Undo-RemoteDesktop }
+    }
+    # The last one, because Windows is not as before afterwards.
+    Step 'the app connects again at once when the network is another one' {
+        $before = @(Get-SignIns)
+        Invoke-AppReconnect $alice 'moved'
+        Assert-SignIns $before @(@('alice appended accepted') * 2)
+        Wait-Clean
+        Assert-NoFilter
     }
 } catch {
     $problems.Add("setup: $($_.Exception.Message)")
