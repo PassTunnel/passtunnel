@@ -593,7 +593,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         reconnector.End();
         if (app.Profiles.FirstOrDefault(p => store.Find(p.Id) is { } stored
             && TunnelStatus.For(stored, reply).State != "disconnected") is { } profile)
-            connector.Adopt(profile, reply);
+            reconnector.Adopted(profile, connector.Adopt(profile, reply));
         else connector.Clear();
     }
 

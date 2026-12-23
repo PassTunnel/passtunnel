@@ -39,6 +39,8 @@ public sealed class FailureCard
         StopReason.Unstable => Texts.StoppedUnstable,
         StopReason.OtherConnection => Texts.StoppedOther,
         StopReason.NotLost => Texts.StoppedNotLost,
+        StopReason.Unwanted => Texts.StoppedUnwanted,
+        StopReason.CodesInDoubt => Texts.StoppedCodes,
         _ => Texts.StoppedNoUse
     };
 

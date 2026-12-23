@@ -23,11 +23,15 @@ internal static class ReconnectChecks
         ("reconnect: a connect that the user began is not repeated", NotTheFirst),
         ("reconnect: no code is sent twice, whatever the setting", FreshCodes),
         ("reconnect: no code is sent twice across a restart, and nothing goes on by itself", Restarts),
+        ("reconnect: no code is sent when nobody knows which ones were", CodesInDoubt),
         ("reconnect: a connection that never holds is given up", Unstable),
+        ("reconnect: also when the app starts again in between", UnstableRestart),
+        ("reconnect: a connection that is found after a restart is followed", Found),
         ("reconnect: a connection that held for a while starts the count again", Held),
         ("reconnect: the user's word ends it, whatever it is doing", UserWins),
         ("reconnect: a cancelled try cannot come up late", NoLateConnect),
         ("reconnect: a disconnect that was not confirmed is still the user's word", Unconfirmed),
+        ("reconnect: also after a restart of the app", UnconfirmedRestart),
         ("reconnect: Windows that ends the app ends it too", WindowsEnds),
         ("reconnect: no try without a network, for as long as it takes", Offline),
         ("reconnect: another network starts the count again", OtherNetwork),
@@ -438,6 +442,112 @@ internal static class ReconnectChecks
         }
     }
 
+    private static void CodesInDoubt()
+    {
+        foreach (var isBack in new[] { true, false })
+        {
+            // The list is lost while connected. The clock may have been ahead when the first code was sent.
+            var (world, work) = Ready();
+            world.Connect(work);
+            if (isBack) world.Time.ClockIsOff = TimeSpan.FromMinutes(-1);
+            world.Files.Contents["used-codes"] = [1];
+            world.Restart();
+            world.Actions.CheckService();
+            world.Loop.Settle();
+            work = world.Find("Work");
+            world.Pass(54);
+            Drop(world, work);
+            world.Pass(3600);
+            Same(1, Codes(world).Count, "connects by itself");
+            Stopped(work, StopReason.CodesInDoubt);
+            // The user can, and days later it goes on by itself.
+            world.Connect(work);
+            world.Pass(4 * 24 * 3600);
+            That(work.IsUp, "the user cannot connect");
+            Drop(world, work);
+            world.Pass(40);
+            That(work.IsUp && Connects(world) == 3, "it never reconnects again");
+        }
+        // Without codes there is no doubt.
+        {
+            var (world, work) = Ready(secret: null);
+            world.Files.Contents["used-codes"] = [1];
+            world.Restart();
+            work = world.Find("Work");
+            world.Connect(work);
+            world.Pass(600);
+            Drop(world, work);
+            world.Pass(12);
+            That(work.IsUp, "a profile without codes is not followed");
+        }
+    }
+
+    private static ProfileState Restart(World world)
+    {
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        var work = world.Find("Work");
+        That(work.IsUp, $"it is not found again, but {work.Connection}");
+        return work;
+    }
+
+    private static void UnstableRestart()
+    {
+        // At each connection, or only at the last one, right before it drops.
+        foreach (var first in new[] { 1, 3 })
+        {
+            var (world, work) = Up();
+            for (var i = 0; i < 12 && !work.HasFailure; i++)
+            {
+                if (Connects(world) > first) work = Restart(world);
+                Drop(world, work);
+                for (var j = 0; j < 200 && !work.IsUp && !work.HasFailure; j++) world.Pass(0.25);
+            }
+            Stopped(work, StopReason.Unstable);
+            Same(4, Connects(world), "sign-ins");
+        }
+
+        // One that has held is a good one, also for the next app.
+        {
+            var (world, work) = Up();
+            for (var i = 0; i < 6; i++)
+            {
+                Drop(world, work);
+                world.Pass(40);
+                That(work.IsUp, $"it is not up again, but {work.Connection}");
+                world.Pass(130);
+                work = Restart(world);
+            }
+            Same(7, Connects(world), "connects");
+        }
+    }
+
+    private static void Found()
+    {
+        var (world, work) = Up();
+        // As version 0.9.6 wrote it.
+        var record = JsonNode.Parse(world.Files.Contents["session.json"])!.AsObject();
+        record.Remove("IsUnwanted");
+        record.Remove("Drops");
+        Same("Profile Since SentAt", string.Join(' ', record.Select(field => field.Key)), "fields for 0.9.6");
+        world.Files.Contents["session.json"] = Encoding.UTF8.GetBytes(record.ToJsonString());
+        work = Restart(world);
+        Drop(world, work);
+        world.Pass(12);
+        That(work.IsUp && Connects(world) == 2, "it is not followed");
+
+        // Not one that this app knows nothing of.
+        (world, work) = Up();
+        world.Files.Contents.Remove("session.json");
+        work = Restart(world);
+        work = Restart(world);
+        Drop(world, work);
+        world.Pass(3600);
+        Same(1, Connects(world), "connects without a record");
+        Stopped(work, StopReason.Unwanted);
+    }
+
     private static void Held()
     {
         var (world, work) = Up();
@@ -570,6 +680,43 @@ internal static class ReconnectChecks
         Drop(world, work);
         world.Pass(3600);
         Same(1, Connects(world), "connects");
+        Stopped(work, StopReason.Unwanted);
+    }
+
+    private static void UnconfirmedRestart()
+    {
+        // The service did not confirm it, or the app was gone before there was an answer.
+        foreach (var hasAnswer in new[] { true, false })
+        {
+            var (world, work) = Up();
+            world.Service.Disconnect = () => hasAnswer ? Task.FromException<Reply>(new ServiceFailure(null, true)) : new TaskCompletionSource<Reply>().Task;
+            world.Disconnect(work);
+            if (hasAnswer) world.Pass(30);
+            for (var i = 0; i < 2; i++) work = Restart(world);
+            Drop(world, work);
+            world.Pass(3600);
+            Same(1, Connects(world), "connects");
+            Stopped(work, StopReason.Unwanted);
+            // The next one is wanted.
+            world.Service.Reset();
+            world.Connect(work);
+            world.Pass(600);
+            Drop(world, work);
+            world.Pass(12);
+            That(work.IsUp && Connects(world) == 3, "it never reconnects again");
+        }
+
+        // A profile that does not reconnect says nothing of it.
+        {
+            var world = new World();
+            var work = world.Add();
+            world.Connect(work);
+            world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
+            world.Disconnect(work);
+            world.Pass(30);
+            Drop(world, work);
+            Stopped(work, null);
+        }
     }
 
     private static void WindowsEnds()
@@ -1046,7 +1193,7 @@ internal static class ReconnectChecks
         That(!other.IsActive, "the other one");
         // What a program can read is said once and for all.
         Same(
-            "tries_used sign_in_refused sign_in_in_doubt sign_in_expired unstable in_use not_lost no_use",
+            "tries_used sign_in_refused sign_in_in_doubt sign_in_expired unstable in_use not_lost no_use unwanted codes_in_doubt",
             string.Join(' ', Enum.GetValues<StopReason>().Select(Reconnector.WordOf)), "words");
     }
 

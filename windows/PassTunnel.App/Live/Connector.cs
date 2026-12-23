@@ -46,8 +46,12 @@ public sealed class Connector(
         /// The user wanted the end, also if the service did not confirm it at once.
         public bool IsUnwanted { get; set; }
 
-        /// It was so at some time. Then its end is never followed by another connect.
-        public bool WasUnwanted { get; private set; }
+        /// It was so at some time, or this app does not know. Then its end is never followed by another connect.
+        public bool WasUnwanted { get; set; }
+
+        /// As in `SessionRecord`.
+        public int? Drops { get; set; }
+        public DateTimeOffset Since { get; set; }
 
         /// Nobody clicked: it makes a lost connection again. Then it takes no risk that a user could take. Says whether it may begin at this moment.
         public Func<bool>? MayBegin { get; init; }
@@ -80,7 +84,7 @@ public sealed class Connector(
         public Task<bool> RequestStop()
         {
             if (Stopping != null) return Stopping.Task;
-            IsUnwanted = WasUnwanted = true;
+            IsUnwanted = true;
             var stopping = Stopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
             if (profile.IsActive) profile.Connection = new Connection.Disconnecting();
             // Last, because the attempt goes on at once.
@@ -132,11 +136,12 @@ public sealed class Connector(
     /// Makes a connection again that was lost, for a profile that asks for nothing. From what the service has now: a connection that is there is taken as
     /// it is, and never ended.
     /// <param name="mayBegin">Asked right before anything is sent.</param>
+    /// <param name="drops">How often in a row it did not hold.</param>
     /// <returns>Whether it began. What came of it, the events say.</returns>
-    public bool Reconnect(ProfileState profile, Func<bool> mayBegin)
+    public bool Reconnect(ProfileState profile, Func<bool> mayBegin, int drops)
     {
         if (IsBusy || store.Find(profile.Id) is not { Reconnects: true } stored) return false;
-        var attempt = new Attempt(profile) { MayBegin = mayBegin };
+        var attempt = new Attempt(profile) { MayBegin = mayBegin, Drops = drops };
         attempts.Add(attempt);
         profile.NotSet = [];
         profile.Connection = new Connection.Connecting();
@@ -152,6 +157,7 @@ public sealed class Connector(
                     attempt.IsPostponed = true;
                     return null;
                 }
+                if (stored.CodeSecret != null && used.IsInDoubt(time.GetUtcNow())) return new Failure(FailureKind.Other, Stopped: StopReason.CodesInDoubt);
                 var getting = FreshCode(attempt, stored);
                 var isNow = getting.IsCompleted;
                 var code = await getting;
@@ -196,22 +202,42 @@ public sealed class Connector(
     private static Failure OtherConnection => new(FailureKind.Other, Reason: Texts.ReasonOtherConnection + ".", Stopped: StopReason.OtherConnection);
 
     /// True when it is over, false when the service did not confirm it: then the connection may still be up.
-    public Task<bool> Stop(ProfileState profile) =>
-        attempts.Find(attempt => attempt.Profile == profile)?.RequestStop() ?? Task.FromResult(true);
+    public Task<bool> Stop(ProfileState profile)
+    {
+        if (attempts.Find(attempt => attempt.Profile == profile) is not { } attempt) return Task.FromResult(true);
+        attempt.WasUnwanted = true;
+        // Before the service is asked: the app can end before there is an answer.
+        if (attempt.HasRecord) Save(attempt);
+        return attempt.RequestStop();
+    }
+
+    /// It has held for a while.
+    public void Held(ProfileState profile)
+    {
+        if (attempts.Find(attempt => attempt.Profile == profile) is not { Drops: not null } attempt) return;
+        attempt.Drops = null;
+        if (attempt.HasRecord) Save(attempt);
+    }
 
     /// Goes on with a connection that was up when the app started.
-    public void Adopt(ProfileState profile, Reply reply)
+    /// <returns>`Drops` of its record.</returns>
+    public int? Adopt(ProfileState profile, Reply reply)
     {
-        if (IsBusy) return;
+        if (IsBusy) return null;
         var record = SessionRecord.Load(files);
         // The record of another connection says nothing about this one. While it is still connecting, the service has no time to compare.
-        var sent = record?.Profile == profile.Id && (reply.Since == null || record.Since == reply.Since) && record.SentAt != default
-            ? record.SentAt.ToLocalTime() : default;
-        var attempt = new Attempt(profile) { SentAt = sent, IsSent = true, HasRecord = true };
+        if (record?.Profile != profile.Id || reply.Since != null && record.Since != reply.Since) record = null;
+        // Without a record nobody knows whether the user still wants it.
+        var attempt = new Attempt(profile)
+        {
+            SentAt = record is { SentAt: var sent } && sent != default ? sent.ToLocalTime() : default, IsSent = true, HasRecord = true,
+            WasUnwanted = record is null or { IsUnwanted: true }, Drops = record?.Drops, Since = record?.Since ?? default
+        };
         attempts.Add(attempt);
         profile.Connection = new Connection.Connecting();
         profile.Log(time.GetLocalNow(), Texts.ActivityFound);
         _ = Run(attempt, () => Follow(attempt, reply));
+        return attempt.Drops;
     }
 
     /// Ends a connection of this user that no profile belongs to. Nobody could see it, or end it later.
@@ -254,7 +280,8 @@ public sealed class Connector(
             return;
         }
         if (attempt.IsUnwanted) failure = null;
-        else if (attempt.WasUnwanted && failure != null) failure = failure with { IsTemporary = false };
+        else if (attempt.WasUnwanted && failure is { IsTemporary: true })
+            failure = failure with { IsTemporary = false, Stopped = store.Find(attempt.Profile.Id) is { Reconnects: true } ? StopReason.Unwanted : null };
         attempt.Forget();
 
         attempts.Remove(attempt);
@@ -525,8 +552,13 @@ public sealed class Connector(
 
     private void Remember(Attempt attempt, DateTimeOffset since)
     {
-        attempt.HasRecord = true;
-        try { new SessionRecord(attempt.Profile.Id, since, attempt.SentAt).Save(files); }
+        (attempt.HasRecord, attempt.Since) = (true, since);
+        Save(attempt);
+    }
+
+    private void Save(Attempt attempt)
+    {
+        try { new SessionRecord(attempt.Profile.Id, attempt.Since, attempt.SentAt, attempt.WasUnwanted, attempt.Drops).Save(files); }
         // Only an app that starts again misses it. It must not take this connection for an earlier one.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Forget(); }
     }

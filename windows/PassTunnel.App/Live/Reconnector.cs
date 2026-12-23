@@ -19,7 +19,8 @@ public enum Followed
 /// refused, and not when nobody knows. All that happens meanwhile (a network that comes or changes, a PC that wakes up) only moves the time of the
 /// next try, so two reports of the same thing never make two tries. `Tick` alone starts one.
 ///
-/// What the user does has the last word: `End` and `Cancel`. Nothing of it is read again after a restart.
+/// What the user does has the last word: `End` and `Cancel`. After a restart of the app no wait and no try goes on. A connection that is still up is
+/// followed as before (`SessionRecord`).
 public sealed class Reconnector(Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time)
 {
     public const int MaxTries = Reconnect.MaxTries;
@@ -122,11 +123,20 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Whether it was this that made the connection.
     public bool CameUp(ProfileState profile)
     {
+        // The app found it while it was still connecting.
+        if (round is { Phase: Phase.Up } found && found.Profile == profile) found.UpAt = time.GetTimestamp();
         if (round is not { Phase: Phase.Trying } mine || mine.Profile != profile) return false;
         (mine.Phase, mine.UpAt) = (Phase.Up, time.GetTimestamp());
         profile.Reconnect = null;
         ReconnectRecord.Delete(files);
         return true;
+    }
+
+    /// The app has started again and found the connection.
+    /// <param name="drops">As in `SessionRecord`. How long it is up already, only a clock could tell that can be set back, so that is counted from now.</param>
+    public void Adopted(ProfileState profile, int? drops)
+    {
+        if (drops is { } count) round = new Round(profile) { Phase = Phase.Up, Drops = count, UpAt = time.GetTimestamp() };
     }
 
     /// The user wants something else. A try that is running is the caller's to stop.
@@ -186,6 +196,11 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     public void Tick()
     {
         Observe();
+        if (round is { Phase: Phase.Up } up && time.GetElapsedTime(up.UpAt) >= Short)
+        {
+            round = null;
+            connector.Held(up.Profile);
+        }
         if (round is not { Phase: Phase.Waiting, Due: { } due } mine) return;
         if (time.GetTimestamp() >= due) Try(mine);
         else ShowSeconds(mine);
@@ -277,7 +292,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
         ReconnectRecord.New(mine.Profile.Id, ReconnectRecord.Connecting, mine.Tries, MaxTries).Save(files);
-        if (!connector.Reconnect(mine.Profile, MayBegin)) End();
+        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops)) End();
     }
 
     private void GiveUp(Round mine, Failure failure, StopReason reason)
@@ -300,6 +315,8 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         StopReason.Unstable => "unstable",
         StopReason.OtherConnection => "in_use",
         StopReason.NotLost => "not_lost",
+        StopReason.Unwanted => "unwanted",
+        StopReason.CodesInDoubt => "codes_in_doubt",
         _ => "no_use"
     };
 }

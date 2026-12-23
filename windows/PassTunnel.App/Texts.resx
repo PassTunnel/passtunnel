@@ -490,6 +490,8 @@
   <data name="StoppedOther" xml:space="preserve"><value>Another connection is in use, so PassTunnel stopped reconnecting.</value></data>
   <data name="StoppedNotLost" xml:space="preserve"><value>PassTunnel only reconnects when a connection was lost.</value></data>
   <data name="StoppedNoUse" xml:space="preserve"><value>PassTunnel stopped reconnecting, because another try would not help.</value></data>
+  <data name="StoppedUnwanted" xml:space="preserve"><value>PassTunnel can’t tell whether you still want this connection, so it leaves that to you.</value></data>
+  <data name="StoppedCodes" xml:space="preserve"><value>PassTunnel can’t tell which codes were already sent, so it leaves the next sign-in to you.</value></data>
   <data name="ReasonOtherConnection" xml:space="preserve"><value>Another connection of yours is up</value></data>
   <data name="DroppedStays" xml:space="preserve"><value>PassTunnel does not reconnect by itself.</value></data>
   <data name="ActivityReconnecting" xml:space="preserve"><value>Reconnecting in {0} s, try {1} of {2}</value></data>

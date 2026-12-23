@@ -51,7 +51,11 @@ public enum StopReason
     /// It did not get lost: something ended it.
     NotLost,
     /// Something on this PC that another try does not put right.
-    NoUse
+    NoUse,
+    /// The user asked for its end before, or this app does not know whether that was so.
+    Unwanted,
+    /// Nobody knows which codes were sent already.
+    CodesInDoubt
 }
 
 /// How the last connection of a profile ended, or the last try. Also from before the app was started.
