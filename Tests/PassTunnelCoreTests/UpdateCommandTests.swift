@@ -101,6 +101,7 @@ final class UpdateCommandTests: CoreTestCase {
         code = await runner().run(.update())
         XCTAssertEqual(code, 0)
         XCTAssertEqual(opened, 1)
+        XCTAssertTrue(appRuns, "waits until it is")
         // Open at first, but the user quit it before the installer looked, which then opens nothing.
         updater.closesApp = false
         updater.whileInstalling = { self.appRuns = false }
