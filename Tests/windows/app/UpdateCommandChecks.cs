@@ -39,7 +39,7 @@ internal static class UpdateCommandChecks
             questions.Add(question);
             return says;
         }, cancel).GetAwaiter().GetResult();
-        if (words.Contains("--json")) That(errors.ToString() == "" && output.ToString().Trim().Split('\n').Length == 1, $"not one line of JSON: {output}{errors}");
+        if (words.Contains("--json")) That(output.ToString().Trim().Split('\n').Length == 1, $"not one line of JSON: {output}{errors}");
         return new(exit, output.ToString(), errors.ToString(), questions);
     }
 
@@ -63,7 +63,7 @@ internal static class UpdateCommandChecks
         Same((8, """{"ends_connections":false,"new_version":"9.8.7","status":"available","version":"1.8.0"}"""), (said.Exit, said.Output.Trim()), "a newer version");
         Same(true, (bool?)Run(Connected(UpdateChecks.Offer()), "--check --json").Json["ends_connections"], "with a connection");
         said = Run(world, "--check");
-        That(said.Exit == 8 && said.Output.Contains("9.8.7") && said.Output.Contains("1.8.0") && said.Errors == "", "words");
+        That(said.Exit == 8 && said.Output.Contains("9.8.7") && said.Output.Contains("Installed: 1.8.0") && said.Errors.Contains("“passtunnel update”"), "words");
 
         world.Own = Newer;
         said = Run(world, "--check --json");
@@ -100,7 +100,7 @@ internal static class UpdateCommandChecks
         Error(Run(world, "--json"), 9, "update_in_progress");
 
         said = Run(UpdateChecks.Offer(), "");
-        That(said.Exit == 10 && said.Output.Contains("9.8.7") && said.Output.Contains("passtunnel update --check") && said.Errors == "" && said.Questions.Count == 0, "words");
+        That(said.Exit == 10 && said.Errors.Contains("9.8.7") && said.Output.Contains("passtunnel update --check") && said.Questions.Count == 0, "words");
         world = UpdateChecks.Offer();
         world.Own = Newer;
         Same((0, "up_to_date", 0), (Run(world, "--json").Exit, (string?)Run(world, "--json").Json["status"], world.Installer.Started.Count), "nothing newer");
@@ -135,13 +135,13 @@ internal static class UpdateCommandChecks
 
     private static void Asks()
     {
-        foreach (var (words, says, exit, code) in new[] { ("--json", (bool?)null, 4, "input_required"), ("--json", false, 4, "cancelled"), ("--json", true, 10, null), ("--yes --json", null, 10, null) })
+        foreach (var (words, says, exit, code) in new[] { ("--json", (bool?)null, 4, "input_required"), ("--json", false, 4, "cancelled"), ("--json", true, 10, null), ("--yes --json", null, 10, null), ("-y --json", null, 10, null) })
         {
             var world = Connected(UpdateChecks.Offer());
             var said = Run(world, words, says);
             if (code != null) Error(said, exit, code);
             else Same((exit, true), (said.Exit, (bool?)said.Json["ends_connections"]), "installed");
-            Same((words.Contains("--yes") ? 0 : 1, code == null ? 2 : 0), (said.Questions.Count, world.Releases.Downloaded.Count), "questions and downloads");
+            Same((words.Contains("-y") ? 0 : 1, code == null ? 2 : 0), (said.Questions.Count, world.Releases.Downloaded.Count), "questions and downloads");
         }
         // Without a service there is no connection. One that does not say is asked about.
         foreach (var (state, asks) in new[] { ((ServiceState?)ServiceState.NotRunning, false), (ServiceState.NotInstalled, false), (null, true) })
@@ -186,7 +186,7 @@ internal static class UpdateCommandChecks
 
     private static void Words()
     {
-        foreach (var words in new[] { "now --json", "--check --check --json", "--json 9.8.7", "--force --json" })
+        foreach (var words in new[] { "now --json", "--check --check --json", "-y --yes --json", "--json 9.8.7", "--force --json" })
         {
             var world = UpdateChecks.Offer();
             Error(Run(world, words), 2, "invalid_argument");

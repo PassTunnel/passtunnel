@@ -7,12 +7,12 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App;
 
-/// `passtunnel update [--check] [--yes] [--json]`: the button "Update" for a command line, with the same `Updater`. Names, exit codes and errors are the
-/// Mac's (docs/CLI-JSON.md). One thing differs: this program lies in the folder that the installer replaces, so it has to end before the installer
+/// `passtunnel update [--check] [--yes] [--json]`: the button "Update" for a command line, with the same `Updater`. Names, exit codes, errors and
+/// words are the Mac's (docs/CLI-JSON.md), and what it does meanwhile goes to the standard error there too. One thing differs: this program lies in the folder that the installer replaces, so it has to end before the installer
 /// is done. It says so with an exit code and a status of its own, and `update --check` tells afterwards how it went.
 internal sealed class UpdateCommand(Updater updater, bool withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask)
 {
-    public const string Usage = "passtunnel update [--check] [--yes] [--json]";
+    public const string Usage = "passtunnel update [--check] [-y|--yes] [--json]";
 
     private const int Ok = 0, Usages = 2, Refused = 4, Available = 8, Failed = 9, Started = 10, Interrupted = 130;
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -22,7 +22,7 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
         Func<string, bool?> ask, CancellationToken cancel = default)
     {
         var command = new UpdateCommand(updater, withBetas, service, time, output, errors, ask) { isJson = args.Contains("--json") };
-        var options = args[1..];
+        var options = args[1..].Select(option => option == "-y" ? "--yes" : option).ToArray();
         if (options.Distinct().Count() != options.Length || options.Except(["--check", "--yes", "--json"]).Any())
             return command.Error(Usages, "invalid_argument", $"Usage: {Usage}");
         try { return options.Contains("--check") ? await command.Check() : await command.Update(options.Contains("--yes"), cancel); }
@@ -41,7 +41,8 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
         if (isJson) Report(found == null ? "up_to_date" : "available", found, ends, last);
         else
         {
-            output.WriteLine(found == null ? $"PassTunnel {updater.Own} is up to date." : $"PassTunnel {found.Version} is available. This is {updater.Own}.");
+            output.WriteLine(found == null ? UpToDate : Newer(found));
+            if (found != null) errors.WriteLine("Run “passtunnel update” to install it.");
             if (last is { ExitCode: null }) output.WriteLine($"PassTunnel {last.Version} is being installed.");
             // One that went well needs no words: it is this version.
             else if (last is { ExitCode: not 0 }) output.WriteLine($"The update to {last.Version} at {Utc(last.At)} did not succeed (exit code {last.ExitCode}).");
@@ -54,28 +55,28 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
         if (await updater.Look(withBetas) is not { } found)
         {
             if (isJson) Report("up_to_date", null, false, null);
-            else output.WriteLine($"PassTunnel {updater.Own} is up to date.");
+            else output.WriteLine(UpToDate);
             return Ok;
         }
-        Say($"PassTunnel {found.Version} is available. This is {updater.Own}.");
+        errors.WriteLine(Newer(found));
         // Before the question, which would be for nothing.
         if (!updater.CanInstall || found.Statement == null) return Tell(UpdateProblem.NotFromHere);
         if (!updater.Installer.HasDesktop) return Tell(UpdateProblem.NoDesktop);
         var ends = await EndsConnection();
         if (ends && !isAgreed && Asked() is { } refusal) return refusal;
 
-        Say("Downloading…");
+        errors.WriteLine("Downloading…");
         int? stopped = null;
         var isStarted = await updater.Install(found, _ => { }, async () =>
         {
             // Made while it downloaded.
             if (!ends && (ends = await EndsConnection()) && !isAgreed && (stopped = Asked()) != null) return false;
-            Say("Windows asks for administrator rights…");
+            errors.WriteLine("Windows asks for an administrator to replace PassTunnel.");
             return true;
         }, cancel);
         if (!isStarted) return stopped ?? Failed;
         if (isJson) Report("installing", found, ends, null);
-        else output.WriteLine("The installer is running. It replaces this command too, so ask in a minute how it went: passtunnel update --check");
+        else output.WriteLine("The installer is running. It replaces this command too, so ask in a minute how it went: “passtunnel update --check”");
         return Started;
     }
 
@@ -101,8 +102,8 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
         UpdateProblem.NoAnswer => Error(Failed, "update_failed", "GitHub did not answer, or the download did not finish. Nothing was changed. " + Page),
         UpdateProblem.NotGenuine => Error(Failed, "update_failed", "The download is not the update it should be, so it was deleted. Nothing was changed. " + Page),
         UpdateProblem.NoRoom => Error(Failed, "update_failed", "There is not enough space on the disk for the update. Nothing was changed."),
-        UpdateProblem.Declined => Error(Refused, "auth_cancelled", "The update needs administrator rights, which were not given. Nothing was changed."),
-        UpdateProblem.NoDesktop => Error(Failed, "update_unavailable", "Windows cannot ask for administrator rights here: this user has no desktop in this session. Nothing was changed. " + Page),
+        UpdateProblem.Declined => Error(Refused, "auth_cancelled", "The question of Windows was cancelled. PassTunnel was not updated."),
+        UpdateProblem.NoDesktop => Error(Failed, "update_unavailable", "PassTunnel can be updated only in a session with a desktop, not over SSH. Nothing was changed. “passtunnel update --check” works here. " + Page),
         UpdateProblem.Busy => Error(Failed, "update_in_progress", "PassTunnel is being installed or updated already."),
         UpdateProblem.NotFromHere => Error(Failed, "update_unavailable", "This version can only be installed from its page. " + Page),
         _ => Error(Failed, "update_failed", "The update was not installed. The version you have still works. " + Page)
@@ -110,10 +111,8 @@ internal sealed class UpdateCommand(Updater updater, bool withBetas, IService se
 
     private const string Page = "Downloads: https://github.com/PassTunnel/passtunnel/releases";
 
-    private void Say(string text)
-    {
-        if (!isJson) output.WriteLine(text);
-    }
+    private string UpToDate => $"PassTunnel {updater.Own} is up to date.";
+    private string Newer(Release found) => $"PassTunnel {found.Version} is available. Installed: {updater.Own}.";
 
     private int Error(int exit, string code, string message)
     {
