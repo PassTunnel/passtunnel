@@ -81,6 +81,14 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
     private Reply Run()
     {
+        // Open from here to the end: by this the installer sees that somebody connects, also before openvpn.exe runs (`HasConnection` in PassTunnel.Setup).
+        var log = new OpenVpnLog(state.OpenVpnLogPath);
+        try { return Run(log); }
+        finally { log.Close(); }
+    }
+
+    private Reply Run(OpenVpnLog log)
+    {
         state.Journal.Undo();
         // The installer's own copy, which no other program updates or removes (docs/WINDOWS_INSTALLER.md).
         var openvpn = Path.Combine(AppContext.BaseDirectory, "openvpn", "openvpn.exe");
@@ -97,26 +105,21 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             AdapterAccess.CheckDriver(adapter.Id);
         }
 
-        var log = new OpenVpnLog(state.OpenVpnLogPath);
-        try
-        {
-            using var listener = new ManagementListener();
-            using var process = new ChildProcess(
-                openvpn, OpenVpnArguments.For(config, TunnelAdapter.Name, listener.Port, credentials != null));
-            Log.Write($"openvpn.exe {process.Id} started");
-            var pushed = new PushedOptions();
-            var output = new LineReader(process.Output, line => { pushed.Observe(line); log.Write(line); });
-            // On another thread, because a process that does not read must not hold up the session.
-            var writing = Task.Run(() => WriteConfig(process.Input));
-            Reply end;
-            try { end = Follow(process, adapter, listener, output, pushed); }
-            catch (RefusedException e) { end = e.Reply; }
-            writing.Wait(TimeSpan.FromSeconds(1));
-            if (log.Refusal != null && control != null && end.Reason is Reasons.OpenVpnExited or Reasons.OpenVpnNotStarted)
-                end = control.Refusal(log.Refusal);
-            return end;
-        }
-        finally { log.Close(); }
+        using var listener = new ManagementListener();
+        using var process = new ChildProcess(
+            openvpn, OpenVpnArguments.For(config, TunnelAdapter.Name, listener.Port, credentials != null));
+        Log.Write($"openvpn.exe {process.Id} started");
+        var pushed = new PushedOptions();
+        var output = new LineReader(process.Output, line => { pushed.Observe(line); log.Write(line); });
+        // On another thread, because a process that does not read must not hold up the session.
+        var writing = Task.Run(() => WriteConfig(process.Input));
+        Reply end;
+        try { end = Follow(process, adapter, listener, output, pushed); }
+        catch (RefusedException e) { end = e.Reply; }
+        writing.Wait(TimeSpan.FromSeconds(1));
+        if (log.Refusal != null && control != null && end.Reason is Reasons.OpenVpnExited or Reasons.OpenVpnNotStarted)
+            end = control.Refusal(log.Refusal);
+        return end;
     }
 
     private void WriteConfig(Stream input)

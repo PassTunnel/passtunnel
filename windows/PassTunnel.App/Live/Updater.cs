@@ -15,17 +15,14 @@ public sealed class UpdateFailed(UpdateProblem problem) : Exception(problem.ToSt
 /// <param name="ExitCode">Null while it works.</param>
 public sealed record LastUpdate(ReleaseVersion Version, int? ExitCode, DateTimeOffset At)
 {
-    /// PassTunnel.Setup waits 30 minutes for an installer. One that says nothing for longer was ended in the middle.
-    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(35);
-
     /// <param name="text">`1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
-    /// <param name="runs">Whether there is a process that could be it.</param>
-    public static LastUpdate? Read(string? text, bool runs, DateTimeOffset now)
+    /// <param name="runs">Whether PassTunnel.Setup or the installer is still at it. Otherwise it was ended in the middle.</param>
+    public static LastUpdate? Read(string? text, bool runs)
     {
         if (text?.Split(' ') is not [var name, var result, var at] || ReleaseVersion.Parse(name) is not { } version
             || !DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)) return null;
         if (int.TryParse(result, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)) return new(version, code, time);
-        return new(version, runs && (now - time).Duration() < Longest ? null : 1, time);
+        return new(version, runs ? null : 1, time);
     }
 }
 

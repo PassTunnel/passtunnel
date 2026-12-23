@@ -33,6 +33,9 @@ internal sealed class Setup(IMachine machine)
 
     private readonly Stack<(string What, Action Action)> undo = [];
 
+    /// The last step of going back. Null as long as the record has not changed.
+    private Action? restore;
+
     /// The files are in `Place.New` already.
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
@@ -90,10 +93,12 @@ internal sealed class Setup(IMachine machine)
         }
 
         machine.Say("Putting the files in place");
+        // Left by an installation that could not delete it. As soon as the record says "unfinished", what is there is the version before.
+        if (machine.Exists(Place.Old)) machine.Delete(Place.Old);
         var record = before with { IsUnfinished = true };
         // A newer driver stays, and is ours.
         Func<IEnumerable<Driver>> kept = () => [];
-        undo.Push(("restore the record", () => RestoreRecord(before with { Drivers = [.. before.Drivers, .. kept()] })));
+        restore = () => RestoreRecord(before with { Drivers = [.. before.Drivers, .. kept()] });
         machine.Record = record;
         if (machine.Exists(Place.Installed)) Move(Place.Installed, Place.Old);
         Move(Place.New, Place.Installed);
@@ -206,8 +211,6 @@ internal sealed class Setup(IMachine machine)
 
     private void Move(Place from, Place to)
     {
-        // Left by an installation that could not delete it.
-        if (machine.Exists(to)) machine.Delete(to);
         undo.Push(("move the files back", () => { if (machine.Exists(to) && !machine.Exists(from)) machine.Move(to, from); }));
         machine.Move(from, to);
     }
@@ -355,11 +358,13 @@ internal sealed class Setup(IMachine machine)
         if (machine.Drivers.Count == 0) Try("remove the rest of the driver", machine.DeleteDriverRest);
     }
 
+    /// If something of it fails, the record goes on saying that the installation is not finished. So the next installer goes back to the version
+    /// before, and does not take its files in `Place.Old` for a rest.
     private bool Undo()
     {
         var isUndone = true;
         while (undo.TryPop(out var step)) isUndone &= Try(step.What, step.Action);
-        return isUndone;
+        return isUndone && (restore == null || Try("restore the record", restore));
     }
 
     private bool Try(string what, Action action)

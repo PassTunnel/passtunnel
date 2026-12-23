@@ -27,8 +27,10 @@ internal static class SetupChecks
         ("damaged files and an old Windows are refused before anything changes", RefusedFirst),
         ("a failure at any point leaves everything as it was", FailsAnywhere),
         ("a version whose service does not start gives way to the old one", BrokenUpdate),
-        ("what cannot be undone is said", NotUndone),
+        ("what cannot be undone is said, and the next installer goes back to the version before", NotUndone),
         ("a power cut at any point is repaired by the next installer", CutAnywhere),
+        ("after a power cut the record and the files are of the same version, also when nothing is installed then", CutThenRefused),
+        ("a power cut never puts older files that were left in the place of the version before", CutWithRest),
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
         ("a driver that somebody else adds meanwhile is not ours", OthersDriverMeanwhile),
@@ -358,17 +360,40 @@ internal static class SetupChecks
 
     private static void NotUndone()
     {
-        var machine = Installed();
-        // The new one does not start, and by then the old one does not either.
-        machine.Broken = V2;
-        var start = machine.Changes;
-        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "exit code");
-        var last = machine.Changes;
-        machine = Installed();
-        machine.Broken = V2;
-        machine.FailsAt = machine.Changes + last - start;
-        Same(ExitCode.NotUndone, Code(() => Install(machine, V2)), "exit code when the old service does not start again");
-        That(machine.Said.Any(line => line.StartsWith("Could not start the service")), "it does not say what is left");
+        // The new one does not start. Then each step back fails once.
+        FakeMachine Broken()
+        {
+            var machine = Installed();
+            machine.Broken = V2;
+            return machine;
+        }
+        var good = Broken();
+        var first = good.Changes;
+        Same(ExitCode.Undone, Code(() => Install(good, V2)), "exit code");
+        var said = new List<string>();
+        for (var at = first + 1; at <= good.Changes; at++)
+        {
+            var machine = Broken();
+            machine.FailsAt = at;
+            var code = Code(() => Install(machine, V2));
+            if (code == ExitCode.Undone) continue;
+            var where = $"change {at - first}";
+            Same((ExitCode.NotUndone, true), (code, machine.Kept.IsUnfinished), $"{where}: exit code and record");
+            said.AddRange(machine.Said.Where(line => line.StartsWith("Could not")));
+            BackToV1(machine, where);
+        }
+        foreach (var what in new[] { "start the service", "move the files back", "restore the record" }) That(said.Any(line => line.StartsWith($"Could not {what}")), $"it was not tried, or not said: {what}");
+    }
+
+    /// With an installer that then installs nothing.
+    private static void BackToV1(FakeMachine machine, string where)
+    {
+        machine.FailsAt = 0;
+        machine.DamageOfNew = "PassTunnel.dll is missing";
+        Same(ExitCode.Damaged, Code(() => Install(machine, V2)), $"{where}: the next installer");
+        Settled(machine);
+        Same((V1, false, ServiceState.Running), (machine.Kept.Version, machine.Kept.IsUnfinished, machine.State), $"{where}: record and service");
+        Same(new Files(V1, HasState: true), machine.Folders.Single().Value, $"{where}: files");
     }
 
     private static IEnumerable<(string, FakeMachine)> Cut()
@@ -404,6 +429,51 @@ internal static class SetupChecks
             Same((ServiceState.Running, V2, false), (machine.State, machine.Kept.Version, machine.Kept.IsUnfinished), name);
             Same(new Files(V2, HasState: true), machine.Folders.Single().Value, $"{name}: files");
             Same(machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Id, machine.Kept.Adapter, $"{name}: adapter");
+        }
+    }
+
+    private static void CutThenRefused()
+    {
+        var versions = new HashSet<ReleaseVersion>();
+        foreach (var (name, machine) in Cut())
+        {
+            machine.DamageOfNew = "PassTunnel.dll is missing";
+            Same(ExitCode.Damaged, Code(() => Install(machine, V2)), $"{name}: exit code");
+            Settled(machine);
+            var files = machine.Folders.GetValueOrDefault(Place.Installed);
+            Same((files?.Version, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"{name}: record");
+            That(machine.Folders.Count == (files == null ? 0 : 1), $"{name}: folders\n{machine.All}");
+            if (files != null) versions.Add(files.Version);
+        }
+        Same(2, versions.Count, "versions that were found");
+    }
+
+    private static void CutWithRest()
+    {
+        FakeMachine WithRest()
+        {
+            var machine = Installed();
+            machine.Folders[Place.Old] = new(new(1, 7, 0));
+            // The next installer cannot delete it at once either.
+            machine.FailsAt = machine.Changes + 1;
+            return machine;
+        }
+        var good = WithRest();
+        var first = good.Changes;
+        Install(good, V2);
+        That(good.Said.Any(line => line.StartsWith("Could not delete the old files")), "the old files did not stay");
+        for (var at = first + 2; at <= good.Changes; at++)
+        {
+            var machine = WithRest();
+            machine.CutAt = at;
+            try { Install(machine, V2); }
+            catch (Exception e) when (e is PowerCut or SetupFailed) { }
+            machine.PowerOn();
+            if (machine.State == ServiceState.Running) machine.State = ServiceState.Stopped;
+            machine.AppRuns = false;
+            machine.DamageOfNew = "PassTunnel.dll is missing";
+            Same(ExitCode.Damaged, Code(() => Install(machine, V2)), "exit code");
+            Same(machine.Folders[Place.Installed].Version, machine.Kept.Version, $"files and record after change {at - first}");
         }
     }
 

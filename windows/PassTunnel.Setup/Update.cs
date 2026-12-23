@@ -20,22 +20,19 @@ internal sealed record Chosen(ReleaseVersion Version, string Sha256, bool EndsCo
 /// Three programs, one after the other, because each is in the way of the next:
 /// `update` is the installed one, for which Windows asks. It ends as soon as the installer runs, which replaces it.
 /// `finish-update` is a copy of it in a folder where only administrators can write. It alone copies the installer there, checks the copy and starts
-/// it, without letting go of the file in between. Then it waits, writes down how it ended and opens the app again.
+/// it when the first one says so, without letting go of the file in between. Then it waits, writes down how it ended and opens the app again.
 /// `tidy` is the installed one again, perhaps the new one. It deletes the folder that the other two were in.
 internal static class Update
 {
     private const string RecordKey = @"SOFTWARE\PassTunnel", LastUpdate = "LastUpdate";
 
-    /// What the copy says when the installer runs.
-    private const string Started = "The installer has started";
+    /// What the copy says, and the word it waits for in between.
+    public const string Ready = "The installer is checked", Go = "start", Started = "The installer has started";
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Setup.Name + ".update");
     private static readonly string Installer = Path.Combine(Folder, "installer.exe"), Helper = Path.Combine(Folder, "PassTunnel.Setup.exe"), AppMark = Path.Combine(Folder, "app-was-open");
 
-    /// Until the installer runs, which is after a copy of 60 MB. The app waits a little longer (`UpdateInstaller`).
-    private static readonly TimeSpan UntilStarted = TimeSpan.FromMinutes(4);
-
-    /// It can show a message that somebody has to read. The app believes a little longer that it runs (`LastUpdate`).
-    private static readonly TimeSpan UntilDone = TimeSpan.FromMinutes(30);
+    /// Until the installer is copied, 60 MB, and checked.
+    private static readonly TimeSpan UntilReady = TimeSpan.FromMinutes(4);
 
     /// <param name="statement">From the person's folder, so it can be anything.</param>
     /// <exception cref="SetupFailed">It is not about the installer that was chosen, or that one must not be started.</exception>
@@ -76,21 +73,15 @@ internal static class Update
         }
     }
 
-    /// <returns>`Ok` when the installer runs. Otherwise nothing was started.</returns>
+    /// <returns>`Ok` when the installer runs. Otherwise nothing was started, and nothing will be.</returns>
     public static ExitCode Start(Chosen chosen)
     {
         MakeFolder();
         try
         {
             File.Copy(Environment.ProcessPath!, Helper);
-            using var helper = Run(Helper, $"finish-update {chosen}", isRead: true);
-            var starts = Task.Run(() =>
-            {
-                while (helper.StandardOutput.ReadLine() is { } line)
-                    if (line == Started) return true;
-                return false;
-            });
-            if (starts.Wait(UntilStarted) && starts.Result) return ExitCode.Ok;
+            using var helper = Run(Helper, $"finish-update {chosen}", isLed: true);
+            if (Lead(helper.StandardOutput, helper.StandardInput, UntilReady)) return ExitCode.Ok;
             // It reads what belongs to the person, and that can take for ever.
             if (!helper.WaitForExit(TimeSpan.FromSeconds(5))) helper.Kill();
             var code = helper.WaitForExit(TimeSpan.FromSeconds(5)) ? (ExitCode)helper.ExitCode : ExitCode.Failed;
@@ -104,15 +95,37 @@ internal static class Update
         }
     }
 
+    /// The copy starts nothing without a word from here, and one that is too slow never gets it. After the word it starts the installer or ends, and
+    /// only that decides, however long it takes.
+    /// <returns>Whether the installer runs.</returns>
+    public static bool Lead(TextReader copy, TextWriter orders, TimeSpan patience)
+    {
+        var isReady = Task.Run(() => Says(Ready));
+        if (!isReady.Wait(patience) || !isReady.Result) return false;
+        orders.WriteLine(Go);
+        orders.Flush();
+        return Says(Started);
+
+        bool Says(string word)
+        {
+            while (copy.ReadLine() is { } line)
+                if (line == word) return true;
+            return false;
+        }
+    }
+
     /// Runs as the copy, so that nothing of it is in the installed folder.
+    /// <param name="orders">From the one that has started it. It ends when that one does.</param>
     /// <exception cref="SetupFailed">Nothing was started.</exception>
-    public static void Finish(Chosen chosen, Action<string> say)
+    public static void Finish(Chosen chosen, Action<string> say, TextReader orders)
     {
         var installed = new WindowsMachine(say).Record;
         using var kept = Take();
+        say(Ready);
+        if (orders.ReadLine() != Go) throw new SetupFailed(ExitCode.Failed, "Nobody waits for this update any more, so its installer was not started.");
         say($"Updating PassTunnel {installed.Version} to {chosen.Version}");
         Write(chosen.Version, null);
-        var (code, isOver) = ((int)ExitCode.Failed, true);
+        var code = (int)ExitCode.Failed;
         try
         {
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
@@ -121,15 +134,14 @@ internal static class Update
             (start.Environment["TEMP"], start.Environment["TMP"]) = (temporary, temporary);
             using var installer = Process.Start(start)!;
             say(Started);
-            isOver = installer.WaitForExit(UntilDone);
+            // Without a limit: it can show a message that somebody has to read, and until then nobody knows how it ended.
+            installer.WaitForExit();
             // What counts is what is there now.
             var record = new WindowsMachine(say).Record;
-            code = record.Version == chosen.Version && !record.IsUnfinished ? 0 : !isOver || installer.ExitCode == 0 ? (int)ExitCode.Failed : installer.ExitCode;
+            code = record.Version == chosen.Version && !record.IsUnfinished ? 0 : installer.ExitCode == 0 ? (int)ExitCode.Failed : installer.ExitCode;
         }
         finally { Write(chosen.Version, (ExitCode)code); }
         say(code == 0 ? $"The update to {chosen.Version} is done" : $"The update to {chosen.Version} ended with {code}");
-        // It still uses the folder, and may still have the app closed.
-        if (!isOver) return;
         try { if (File.Exists(AppMark) && !WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
         catch (Exception e) { say($"The app could not be opened again: {e.Message}"); }
         Run(WindowsMachine.InstalledSetup, "tidy").Dispose();
@@ -182,6 +194,6 @@ internal static class Update
         key?.SetValue(LastUpdate, string.Create(CultureInfo.InvariantCulture, $"{version} {(code is { } known ? (int)known : "-")} {DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}"));
     }
 
-    private static Process Run(string program, string words, bool isRead = false) =>
-        Process.Start(new ProcessStartInfo(program, words) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory, RedirectStandardOutput = isRead })!;
+    private static Process Run(string program, string words, bool isLed = false) =>
+        Process.Start(new ProcessStartInfo(program, words) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory, RedirectStandardOutput = isLed, RedirectStandardInput = isLed })!;
 }

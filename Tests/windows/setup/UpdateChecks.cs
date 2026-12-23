@@ -18,6 +18,7 @@ internal static class UpdateChecks
         ("an installer that is not the signed one is refused, and nothing of it is left", OtherFile),
         ("another genuine installer than the chosen one is refused", OtherChoice),
         ("nobody can change the installer until it is over", Held),
+        ("the copy gets the word to start only in time, and after it only the copy says how it went", Led),
         ("a hash is 64 small letters and digits", Hashes),
         ("without a key, or with nothing installed, there is no update", NoKey),
         ("an update from a beta to the version leaves the record of the version", FromBeta)
@@ -209,6 +210,36 @@ internal static class UpdateChecks
             }
         }
         finally { System.IO.File.Delete(path); }
+    }
+
+    private static void Led()
+    {
+        // The copy says each line after so many milliseconds, and ends then.
+        static (bool Runs, bool HasWord) Lead(int patience, params (int After, string Line)[] lines)
+        {
+            using var pipe = new System.IO.Pipes.AnonymousPipeServerStream(System.IO.Pipes.PipeDirection.Out);
+            using var reader = new StreamReader(new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.In, pipe.ClientSafePipeHandle));
+            var orders = new StringWriter();
+            var copy = Task.Run(() =>
+            {
+                using var writer = new StreamWriter(pipe) { AutoFlush = true };
+                foreach (var (after, line) in lines)
+                {
+                    Thread.Sleep(after);
+                    writer.WriteLine(line);
+                }
+            });
+            var runs = Update.Lead(reader, orders, TimeSpan.FromMilliseconds(patience));
+            var word = orders.ToString();
+            copy.Wait();
+            Same(word, orders.ToString(), "a word that comes later");
+            return (runs, word.Trim() == Update.Go);
+        }
+        Same((true, true), Lead(5000, (0, "Updating"), (0, Update.Ready), (0, Update.Started)), "in time");
+        Same((false, false), Lead(200, (600, Update.Ready), (0, Update.Started)), "too late");
+        Same((true, true), Lead(1000, (0, Update.Ready), (2000, Update.Started)), "an installer that takes long to start");
+        Same((false, false), Lead(5000, (0, "The update has no valid signature.")), "refused");
+        Same((false, true), Lead(5000, (0, Update.Ready), (0, "Access is denied.")), "an installer that does not start");
     }
 
     private static void Hashes()

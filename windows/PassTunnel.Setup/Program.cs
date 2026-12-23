@@ -11,7 +11,7 @@ using PassTunnel.Shared;
 //   name NAME                                       the user with this name, as Windows writes it
 // by the app and `passtunnel update`, for which Windows asks for an administrator, and then by itself (Update.cs):
 //   update VERSION SHA256 [--ends-connection]       what the person has chosen. The files are where the app has put them for the person who is signed in
-//   finish-update, with the same words
+//   finish-update, with the same words              reads one more from its input, without which it starts nothing
 //   tidy
 // and by itself, as that person:
 //   forget-mine
@@ -53,7 +53,7 @@ ExitCode Run()
             case ["update", var text, var hash] when ReleaseVersion.Parse(text) is { } version && UpdateStatement.IsHash(hash):
                 return Update.Start(new(version, hash, ends));
             case ["finish-update", var text, var hash] when ReleaseVersion.Parse(text) is { } version && UpdateStatement.IsHash(hash):
-                Update.Finish(new(version, hash, ends), output.Say);
+                Update.Finish(new(version, hash, ends), output.Say, Console.In);
                 return ExitCode.Ok;
             case ["tidy"]:
                 Update.Tidy();

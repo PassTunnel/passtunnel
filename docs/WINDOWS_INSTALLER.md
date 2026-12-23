@@ -204,8 +204,11 @@ to pick another.
 6. Write down the version, and delete the old folder.
 
 If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
-installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 5, the service may not start until the
+installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 6, the service may not start until the
 installer is run again, which first goes back to the old version.
+
+From step 3 on the registry says `Unfinished`, with the version before. Taking that value away is the last thing an installation does, and one single step: until then the old folder is the version that counts, whatever number is
+written beside it. If the way back does not work either (exit code 31), the value and the old folder stay, and the next installer goes back first, also one that then installs nothing.
 
 The same version again repairs an installation, also a service that starts another program or as another account. An older one is refused.
 
@@ -339,14 +342,17 @@ signed, so no other true file of ours can be passed off as this version, and not
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
 3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
+   Before the download the app has looked once more. If there is another version now than the one that was clicked, it shows that one and waits for another click.
 4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads the download with the
    rights of the person at the desktop, so that a link there leads to nothing that person cannot read. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
    compared before a byte of it is written, copied, and the copy compared again. It is then started without closing the file in between, so nobody can change it. Whatever was in the folder before is deleted, never started.
+   The copy starts it only when the first Setup says so. That one waits 4 minutes at most, and then ends the copy without having said it. So what the app calls failed does not start later.
 5. **The installer runs** from there with `/UPDATE`: a window with the progress and nothing to click, and the rules under [Installing](#installing), so that a failure brings the old version back. If it fails, it says why.
-   If there is a connection of anybody now and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
+   If there is a connection of anybody now, or one is being prepared, and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
 6. **Afterwards** the app opens again if the installer has closed it, not if the user had, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
 
-Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can and still offers the page. No step waits for ever: 4 minutes until the installer runs, and 30 until it is done.
+Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can and still offers the page. How long the installer takes has no limit, because it can show a message that
+somebody has to read. Until that is closed, `update --check` says `installing`, as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
 "Cancel" and Ctrl+C work until Windows asks.
 
 ### Who could exchange the file
@@ -437,10 +443,12 @@ names other ones.
 
 1. a beta is not offered to a stable version, nor a newer release for the Mac alone
 2. `PassTunnel.Setup.exe update`, as administrator, refuses one changed bit, another key, another true installer with and without its own signature, the installed version and a missing signature. Nothing is stopped or left.
-   It does not start a true installer that lies in the protected folder. `/UPDATE` with `/USER=` is refused, and that user is not in the group
+   It does not start a true installer that lies in the protected folder, nor one that it has checked, when the program is gone that waits for it. `/UPDATE` with `/USER=` is refused, and that user is not in the group
 3. the app says that a changed download is not the update, and still offers the page. The command refuses it, one with another key, and a true older one under a new number
 4. betas are turned on in the app's window and "Update" is clicked: the beta is installed and the app is open again, with the same profiles and settings
-5. `passtunnel update` with the one that fails: its message, the beta still works, and `update --check` tells it
+   Then a connection that is only being prepared: Setup stops with 27. Another program with Setup's name is no update that runs
+5. the one that fails, while something keeps the way back from working: exit code 31, and the next installer, which refuses to install, brings the beta back. Then `passtunnel update` with the one that fails: `installing` as long as
+   its message is open, the beta still works, and `update --check` tells it
 6. while connected, the command wants an answer and changes nothing without one. Setup without the word that a connection may end stops with 27, and the connection stays. When another user is connected, the command says so without a name. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
 7. the version that others get refuses what the test builds take
 8. every request had only the address, the host and the name `PassTunnel`; after uninstalling, the computer is as before
@@ -468,6 +476,8 @@ If the job ends with "The hosted runner lost communication with the server", see
 - Another user whose connection an update ends is only told by the message that the app closes, so not if the app does not run there. Somebody who connects in the last moment, after the installer has looked, is not asked either.
 - A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
 - The first installer by hand warns about a connection on its first page, whether there is one or not.
+- If the PC is shut down while the message of a failed update is open, `update --check` says only that it failed. The reason is in `setup.log`. Nobody has left that message open for longer than a minute in the proof.
+- If the local disk does not answer, the app waits for it, with an update as with the profiles.
 - If the update's installer is ended by force, `%ProgramFiles%\PassTunnel.update` stays until the next update or the uninstaller.
 - How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen
   with another one Windows enlarges the window and it is less sharp.

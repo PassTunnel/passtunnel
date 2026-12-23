@@ -33,7 +33,10 @@ internal sealed class FakeMachine : IMachine
     public string CommandFolder => @"C:\Program Files\PassTunnel\bin";
     private SearchPath path = new(null, Microsoft.Win32.RegistryValueKind.ExpandString);
     public SearchPath MachinePath { get => path; set => Do(() => path = value); }
-    public Record Kept { get; set; } = new();
+
+    /// The key in the registry. Each value that changes is a change of its own.
+    private readonly Dictionary<string, object> values = [];
+    public Record Kept => RecordValues.Read(values.GetValueOrDefault);
     public List<string> Said { get; } = [];
     public Action<string>? Writes { get; set; }
 
@@ -102,8 +105,21 @@ internal sealed class FakeMachine : IMachine
         Writes?.Invoke(text);
     }
 
-    public Record Record { get => Kept; set => Do(() => Kept = value); }
-    public void DeleteRecord() => Do(() => Kept = new());
+    public Record Record
+    {
+        get => Kept;
+        set => RecordValues.Write(value, (name, content) =>
+        {
+            static string? Text(object? value) => value is string[] lines ? string.Join('|', lines) : value?.ToString();
+            if (Text(values.GetValueOrDefault(name)) == Text(content)) return;
+            Do(() =>
+            {
+                if (content == null) values.Remove(name);
+                else values[name] = content;
+            });
+        }, () => { });
+    }
+    public void DeleteRecord() => Do(values.Clear);
 
     public bool Exists(Place place) => Folders.ContainsKey(place);
 

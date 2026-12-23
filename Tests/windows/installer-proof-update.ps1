@@ -137,6 +137,16 @@ try {
         Remove-Item -LiteralPath $updateDir -Recurse -Force
         if ($code -ne 1) { throw "With an installer that was left: $code. $(Get-SetupLogEnd)" }
         "an installer that was left: $code"
+        # A true one, but the program that has started the copy is gone: nobody would hear how it went.
+        $null = New-Item -ItemType Directory -Force -Path $download, $updateDir
+        Copy-Item -LiteralPath (Get-Installer $NewVersion) -Destination (Join-Path $download 'installer.exe')
+        Copy-Item -LiteralPath (Get-Statement $NewVersion) -Destination (Join-Path $download 'statement')
+        $words = "finish-update $NewVersion $((Get-FileHash -LiteralPath (Get-Installer $NewVersion)).Hash.ToLowerInvariant())"
+        $code = Invoke-Program "$system32\cmd.exe" @('/d', '/s', '/c', "`"`"$installDir\PassTunnel.Setup.exe`" $words <nul`"")
+        $wasChecked = Test-Path -LiteralPath (Join-Path $updateDir 'installer.exe')
+        Remove-Item -LiteralPath $download, $updateDir -Recurse -Force
+        if ($code -ne 1 -or !$wasChecked) { throw "Without the program that has started it: $code, checked: $wasChecked. $(Get-SetupLogEnd)" }
+        "without the program that has started it: $code"
         # Nobody would see whom it lets connect.
         $code = Invoke-Program (Get-Installer $NewVersion) @('/S', '/UPDATE', "/USER=$($alice.Name)")
         if ($code -ne 2) { throw "/UPDATE with /USER=: $code. $(Get-SetupLogEnd)" }
@@ -173,10 +183,81 @@ try {
         'the profiles and the choice are as before'
     }
     Stop-App
+    Step 'the setup sees a connection that is only being prepared' {
+        $said, $reply = (Join-Path $proofRoot 'update-hold.txt'), (Join-Path $proofRoot 'update-connect.txt')
+        # The service tries for some seconds to get the adapter, and has not started OpenVPN yet.
+        $holder = Start-Process -FilePath $client -ArgumentList 'adapter', 'PassTunnel', 'hold' -PassThru -RedirectStandardOutput $said
+        try {
+            for ($i = 0; $i -lt 50 -and !(Get-Content -LiteralPath $said -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+            if ((Get-Content -LiteralPath $said) -ne 'held') { throw "The adapter is not held: $(Get-Content -LiteralPath $said)" }
+            $connect = Start-Process -FilePath $client -ArgumentList 'connect', "`"$profilePath`"" -PassThru -RedirectStandardOutput $reply
+            Start-Sleep 1
+            # There are no files for it, so it says 23 when it sees nothing.
+            $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') @('install', $NewVersion, '--update')
+            $isEarly = !$connect.HasExited -and !@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count
+            if (!$connect.WaitForExit(60000)) { $connect.Kill($true); throw 'The connect did not end.' }
+        } finally { if (!$holder.HasExited) { $holder.Kill($true); $holder.WaitForExit() } }
+        Assert-Reply (Get-Content -LiteralPath $reply | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1 | ConvertFrom-Json) 'adapter_in_use'
+        if (!$isEarly) { throw "The setup ended with $code, but too late to show anything." }
+        if ($code -ne 27) { throw "The setup ended with $code. $(Get-SetupLogEnd)" }
+        # And no longer afterwards.
+        $code = Invoke-Program (Join-Path $installDir 'PassTunnel.Setup.exe') @('install', $NewVersion, '--update')
+        if ($code -ne 23) { throw "Without a connection it ended with $code. $(Get-SetupLogEnd)" }
+        Assert-Installed $BetaVersion
+    }
+    Step 'another program with the name of the setup is not an update' {
+        $before = Get-LastUpdate
+        $decoy = Join-Path $proofRoot 'PassTunnel.Setup.exe'
+        Copy-Item -LiteralPath "$system32\cmd.exe" -Destination $decoy
+        $process = Start-Process -FilePath $decoy -ArgumentList '/d', '/c', "$system32\ping.exe -n 600 127.0.0.1 >nul" -PassThru -WindowStyle Hidden
+        try {
+            # As if the power had gone off during an update.
+            Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' LastUpdate "0.98.9 - $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+            $said = Invoke-Update @('--check', '--json') 0
+            if ($process.HasExited) { throw 'The other program has ended.' }
+            if ($said.last_update.status -cne 'failed' -or $said.last_update.version -cne '0.98.9') { throw "It says $($said.last_update)." }
+        } finally {
+            if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+            Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' LastUpdate $before
+        }
+        "$($said.last_update)"
+    }
+    Step 'a way back that does not work is said, and the next installer finishes it' {
+        # As soon as the new files are in place, something has one of them open, so that the folder cannot be moved away.
+        $held = [hashtable]::Synchronized(@{})
+        $job = Start-ThreadJob {
+            $held, $folder = $using:held, $using:installDir
+            for ($clock = [Diagnostics.Stopwatch]::StartNew(); !$held.File -and $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 5) {
+                if (Test-Path -LiteralPath "$folder.old") { try { $held.File = [IO.File]::OpenRead("$folder\PassTunnel.Setup.exe") } catch { } }
+            }
+        }
+        try {
+            Invoke-Installer $BrokenVersion 31
+            if (!$held.File) { throw 'No file was held.' }
+            $record = Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel'
+            if ($null -eq $record.Unfinished) { throw 'The record says that all is well.' }
+            if (!(Test-Path -LiteralPath "$installDir.old\PassTunnel.exe")) { throw 'The version before is gone.' }
+        } finally {
+            $null = $job | Wait-Job -Timeout 5
+            $job | Remove-Job -Force
+            if ($held.File) { $held.File.Dispose() }
+        }
+        # As if the power had gone off while the end of a good installation was written down: the number is there, and the word "unfinished" still too.
+        Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' Version $BrokenVersion
+        # One that is refused still goes back first.
+        Invoke-Installer $OldVersion 20
+        if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
+        Assert-Installed $BetaVersion
+    }
     Step 'an update that fails leaves the version that was there, and the command tells it afterwards' {
         Set-Releases (New-Release $BrokenVersion)
         $said = Invoke-Update @('--json') 10
         if ($said.status -cne 'installing' -or $said.new_version -cne $BrokenVersion) { throw "It says $said." }
+        # The installer's message is open now, or in a moment. Until somebody has read it, nobody says that the update has failed.
+        for ($i = 0; $i -lt 120 -and (Get-SetupLogEnd) -notlike '*could not be installed*'; $i++) { Start-Sleep 1 }
+        Start-Sleep 2
+        $said = Invoke-Update @('--check', '--json') 8
+        if ($said.last_update.status -cne 'installing' -or (Get-LastUpdate) -notlike "$BrokenVersion - *") { throw "With the message open it says $($said.last_update), written down: $(Get-LastUpdate)." }
         Invoke-Clicks @($pictures, 'message')
         Wait-Update $BrokenVersion 30
         Assert-Installed $BetaVersion

@@ -47,21 +47,16 @@ internal sealed class UpdateInstaller : IUpdateInstaller
 
     /// As PassTunnel.Setup decides it too, which has the rights to. The service tells nobody about somebody else's connection, but Windows
     /// tells everybody which programs run.
-    public bool HasConnection
-    {
-        get
-        {
-            var programs = Process.GetProcessesByName("openvpn");
-            try
-            {
-                // One question too many is better than none.
-                return programs.Any(program => PathOf(program.Id) is not { } path || path.EndsWith(OpenVpn, StringComparison.OrdinalIgnoreCase));
-            }
-            finally { foreach (var program in programs) program.Dispose(); }
-        }
-    }
+    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"));
 
-    private static readonly string OpenVpn = @"\" + Folder[Path.GetPathRoot(Folder)!.Length..] + @"\openvpn\openvpn.exe";
+    /// Any program can have the same name, but not the same path: only administrators can write in these folders. One whose path Windows does not say counts.
+    private static bool Runs(string program)
+    {
+        var end = @"\" + program[Path.GetPathRoot(program)!.Length..];
+        var found = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program));
+        try { return found.Any(process => PathOf(process.Id) is not { } path || path.EndsWith(end, StringComparison.OrdinalIgnoreCase)); }
+        finally { foreach (var process in found) process.Dispose(); }
+    }
 
     /// With Windows' own name for the drive: `\Device\HarddiskVolume3\Program Files\...`. Opening the process of another user needs rights, and this does not.
     private static unsafe string? PathOf(int process)
@@ -85,8 +80,8 @@ internal sealed class UpdateInstaller : IUpdateInstaller
                 UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory
             });
             if (setup == null) return UpdateProblem.Failed;
-            // It ends by itself before that, whatever holds it up.
-            if (!setup.WaitForExit(TimeSpan.FromMinutes(5))) return UpdateProblem.Failed;
+            // It ends by itself after some minutes. Until then nobody knows whether the installer starts.
+            setup.WaitForExit();
             return setup.ExitCode switch
             {
                 0 => (UpdateProblem?)null,
@@ -106,9 +101,8 @@ internal sealed class UpdateInstaller : IUpdateInstaller
             try
             {
                 using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\PassTunnel");
-                var setups = Process.GetProcessesByName("PassTunnel.Setup");
-                foreach (var setup in setups) setup.Dispose();
-                return LastUpdate.Read(key?.GetValue("LastUpdate") as string, setups.Length > 0, DateTimeOffset.UtcNow);
+                // The copy of the setup that waits for the installer, and the installer.
+                return LastUpdate.Read(key?.GetValue("LastUpdate") as string, Runs(Path.Combine(Folder + ".update", "PassTunnel.Setup.exe")) || Runs(Path.Combine(Folder + ".update", "installer.exe")));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
         }
