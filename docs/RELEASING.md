@@ -269,6 +269,7 @@ maintainer's approval, and holds these secrets:
 | `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD` | the Developer ID Application certificate and its private key, as a base64 `.p12` and its password. Export only that one identity. |
 | `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | an App Store Connect API key with the Developer role (Users and Access → Integrations → Team Keys), for notarytool |
 | `SPARKLE_PRIVATE_KEY` | the Sparkle EdDSA private key, as `generate_keys -x` writes it |
+| `WINDOWS_UPDATE_KEY` | the private key for the app's updates on Windows, as PEM. Not there yet, and nothing uses it ([Signing updates for Windows](#signing-updates-for-windows)) |
 | `TAP_DEPLOY_KEY` | the private half of an ed25519 deploy key with write access on `TAP_REPO` |
 | `TAG_SIGNING_KEY` | the private half of the ed25519 key that signs release tags, in OpenSSH format without a passphrase. Its public half is `.github/allowed_signers` and a *signing* key of the maintainer's GitHub account; the workflow stops when the secret does not match that file ([Signed tags](#signed-tags)) |
 
@@ -620,7 +621,56 @@ script before they build (`swift package resolve`, which changes nothing that is
 3. have the job **Build and publish** wait for it, check the files against the hashes, attest them like the Mac's
    ([Checking the provenance](#checking-the-provenance)), and add one `--attach` for each to the call of `release.sh --publish-draft`. Later is too late: a
    published release cannot be changed;
-4. say in the notes that the installer is unsigned, and how to check its hash.
+4. sign the installer for the app's own updates and add that file too ([below](#signing-updates-for-windows));
+5. say in the notes that the installer is unsigned, and how to check its hash.
+
+A stable release then has, beside the Mac's files and in the same draft:
+
+| File | |
+|---|---|
+| `PassTunnel-X.Y.Z-Windows-x64.exe` | the installer |
+| `PassTunnel-X.Y.Z-Windows-x64.update` | what the app checks it with. Without it the app shows the version and its page, but cannot install it |
+| `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt` | for people who check by hand |
+| `PassTunnel-X.Y.Z-Windows-third-party-source.zip` | the source the GPL wants |
+
+The names must be exactly these: the app looks for the first two. A release without them, for the Mac alone, is fine: the app for Windows goes on offering the one before.
+
+### Signing updates for Windows
+
+```sh
+scripts/sign-windows-update.sh X.Y.Z PassTunnel-X.Y.Z-Windows-x64.exe windows/Shared/update-key.pem < PRIVATE_KEY
+```
+
+writes the `.update` file beside the installer. It needs only bash and openssl, so it can run on the Mac in **Build and publish**, after the hashes were checked. The key comes from standard input. It fails if the key
+does not belong to the public one in the app. `scripts/test-sign-windows-update.sh` tries it with keys of its own. If the installer gets an Authenticode signature one day, that comes first, because it changes the file.
+
+**Once, by the owner**, before the first installer that is given to anybody. An installed version without the public key has to be updated by hand:
+
+1. On the Mac, make the pair outside the repository:
+
+   ```sh
+   umask 077
+   openssl ecparam -name prime256v1 -genkey -noout -out ~/Desktop/passtunnel-windows-update.pem
+   openssl ec -in ~/Desktop/passtunnel-windows-update.pem -pubout -out windows/Shared/update-key.pem
+   ```
+
+2. Keep the private file offline, beside Sparkle's. **Without it, installed copies cannot update themselves any more**, and need one update by hand.
+3. Put it into the environment `release` as the secret `WINDOWS_UPDATE_KEY`: `gh secret set WINDOWS_UPDATE_KEY --env release --repo PassTunnel/passtunnel < ~/Desktop/passtunnel-windows-update.pem`.
+4. Delete it from the Mac (`rm -P`), and merge `windows/Shared/update-key.pem`, the public half, through a pull request.
+
+If the key leaks: make a new pair, release a version with the new public key that is still signed with the old private one, and say in the notes that whoever does not have it yet should download it by hand.
+
+### Betas for Windows
+
+A beta for Windows is a GitHub release of its own, so that nothing changes for the Mac:
+
+- The tag is `vX.Y.Z-beta.N`, where X.Y.Z is the version it leads to and higher than the last stable one. `v1.9.0-beta.2` comes after `v1.9.0-beta.1` and before `v1.9.0`.
+- It is a **pre-release**, never "latest", and has the four files above and nothing for the Mac: no disk image, zip or `appcast.xml`. The Homebrew tap and the MCP Registry stay as they are. `releases/latest` leaves pre-releases out, so
+  Sparkle and the download links do not see it.
+- `scripts/next-version.sh` counts only `vX.Y.Z` tags, so a beta changes no stable version.
+- `scripts/build-app.sh` without `--version` takes the number from the nearest tag. A build made by hand on a Mac right after a beta's tag is therefore called X.Y.Z. A release always gives the version.
+- The environment `release` is open to the branch `main` alone, so a workflow can sign a beta only from there. From another branch the owner would sign by hand, with the offline key.
+- Apps for Windows with a stable version do not offer it, unless "Get beta versions" is on ([Updates](WINDOWS_INSTALLER.md#finding-one)).
 
 ## Verifying a release
 

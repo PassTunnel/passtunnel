@@ -32,6 +32,8 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
+| `Tests/windows/installer-proof-update.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
+| `scripts/sign-windows-update.sh` | signs an installer for the app's updates |
 | `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
 
 ## Choices
@@ -86,9 +88,12 @@ An administrator who allows the installer to start sees PassTunnel's name, but n
   What was typed is never shown or written down: the first page shows the user as Windows writes it, and says that it came from the command.
 - **Helper**: `PassTunnel.Setup.exe` runs from `%ProgramFiles%\PassTunnel.setup`, which only administrators can even read. A file in it, open for the installer
   alone, makes sure that only one runs at a time. A standard user can neither change the program nor pretend that an installer is running.
+- **`/UPDATE`** leaves out the first and the last page. Any program can start the installer with it, and the question of Windows is still there. It chooses nothing else.
+- **`PassTunnel.Setup.exe update`** takes no path and no version. It looks for the two files itself ([One click](#one-click)).
 - **What is left:** NSIS unpacks its own plug-ins and pictures below `%TEMP%` and copies the uninstaller there before it runs. Those folders are writable for administrators
   alone, but `%TEMP%` itself belongs to the account that elevates. If that is the person's own account, a program that already runs as this person could try to exchange such a
   folder in the moment before it is used. With another administrator's account it cannot. NSIS has no other place for them.
+  For an update by the app, `%TEMP%` is a folder in `%ProgramFiles%\PassTunnel.update`, so there this is not open.
 
 ### Packages
 
@@ -236,7 +241,7 @@ the PATH of the computer, where other programs look for commands and DLLs. It is
 | 20 | a newer version is installed |
 | 21 | another program's OpenVPN driver that PassTunnel cannot use, or only with a change to it |
 | 22 | an adapter with the name `PassTunnel` that is not ours |
-| 23 | the files are not complete |
+| 23 | the files are not complete. For `update`: the signature or the file is not right |
 | 24 | this Windows is too old or not x64 |
 | 25 | another program has files of PassTunnel open. The log names it |
 | 26 | a service with the name `PassTunnel` that is not ours |
@@ -278,18 +283,75 @@ rest is, and the entry in "Installed apps" stays, so that it can be tried again.
 
 ## Updates
 
-The app asks GitHub at most once a day which release is the latest, and says so in the settings and in the sidebar. It downloads and installs nothing: a button
-opens the release's page. "Check for updates automatically" turns it off, and "Check now" asks at once. The words follow the Mac app.
+Since issue #430 the app finds the updates that are meant for it and installs one with a click, and `passtunnel update` does the same with the same code (`Live/Updater.cs`).
+It never starts by itself.
 
-- It sends one `GET /repos/PassTunnel/passtunnel/releases/latest` to `https://api.github.com` with the name `PassTunnel` as the user agent, which GitHub asks for
-  (<https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api>). No version, no cookie, nothing about the user. GitHub sees the IP
-  address, as with every download.
-- **What a tampered answer could do.** From the answer the app takes only a version number, and only `vX.Y.Z`, higher than its own, of a release that has the Windows
-  installer. It makes the address of the page itself and never uses one from the answer. It follows no redirect and reads at most 1 MiB. So the worst is a wrong
-  "Version X.Y.Z is available", with a link to a page of the real project.
-- Releases without a Windows installer are not shown, so the Mac's releases do not alarm anybody.
+### Finding one
+
+The app asks GitHub at most once a day. "Check for updates automatically" turns that off, and "Check now" asks at once.
+
+- **What is asked.** One `GET https://api.github.com/repos/PassTunnel/passtunnel/releases?per_page=100`, with the name `PassTunnel` as the user agent, which GitHub asks for
+  (<https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api>). Not `releases/latest`: that leaves out betas, and a release for the Mac alone would hide the installer in the one before.
+- **What counts.** The highest version among the releases that have the installer for Windows. A release without one is passed over.
+- **Betas.** `vX.Y.Z-beta.N` is one, and is older than `vX.Y.Z`. "Get beta versions" in the settings is off for whoever has a stable version. Whoever has a beta gets the next one without a choice, because
+  nothing else would tell about it, and the stable version when it is there. A pre-release on GitHub without `-beta.N` in its tag is not shown to anybody.
+- **What a hostile answer could do.** From the answer the app takes version numbers and GitHub's numbers for two files, no address and no text, and at most 4 MiB. It follows no redirect. So the worst is a wrong
+  "Version X.Y.Z is available", for which there is then no signature. Or it keeps quiet about a new version, which nobody notices.
+
+### The proof of a download
+
+Beside each installer a release has `PassTunnel-X.Y.Z-Windows-x64.update`, a text of seven lines that `scripts/sign-windows-update.sh` writes:
+
+```text
+PassTunnel update 1
+version 1.9.0
+platform windows-x64
+file PassTunnel-1.9.0-Windows-x64.exe
+size 98304000
+sha256 …
+signature …
+```
+
+The signature is ECDSA with P-256 and SHA-256 over the six lines before it. The public key is `windows/Shared/update-key.pem`, built into the app and into `PassTunnel.Setup`. Version, platform, name, size and hash are all
+signed, so neither an old installer nor any other true file of ours can be passed off as this update. **Without that file a build has no key and installs nothing**: the button opens the page, as before.
+
+**Why not Sparkle's key**, which signs the Mac's updates:
+
+| | A key of its own | Sparkle's Ed25519 key |
+|---|---|---|
+| Checking | part of .NET, which calls Windows | neither has Ed25519, so somebody else's cryptography would run as administrator |
+| If it leaks | the Mac is not touched, and the other way round | both platforms at once |
+| If it has to change | a new version for Windows | Mac apps that have the old one could not be updated any more |
+| Cost | one more secret to keep | none |
+
+### One click
+
+1. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
+   compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it.
+2. **Question.** If the user is connected, the app says that the connection ends. "Cancel" changes nothing.
+3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder.
+4. **Checked again, as administrator.** Setup copies both files to `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and compares the signature, the hash and the version of the copy: only
+   one that is newer than the installed version goes on. It reads the download with the rights of the person at the desktop, so that a link there leads to nothing that person cannot read.
+5. **The installer runs** from there with `/UPDATE`: a window with the progress and nothing to click, and the rules under [Installing](#installing), so that a failure brings the old version back. If it fails, it says why.
+6. **Afterwards** the app opens again if it was open, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
+
+Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download and still offers the page.
+
+### Who could exchange the file
+
+| Who | |
+|---|---|
+| GitHub, a proxy, somebody in between | cannot: the signature is not theirs. They can keep a new version from being seen |
+| another user of the PC | cannot: neither folder is open to that user |
+| another program of the same user | can change the download, which step 4 then refuses. It cannot change the copy, and nothing is started from the download |
+| the same, against the question of Windows | can ask for administrator rights itself, at a moment when the user expects it. That is so without PassTunnel too. It can also change the running app, whose words then mean nothing, but not step 4 |
+| a program that already runs as administrator | everything. On an account with administrator rights, Windows itself does not call its question a boundary (<https://www.microsoft.com/en-us/msrc/windows-security-servicing-criteria>) |
+
+The question of Windows shows "Unknown publisher" until our programs are signed.
 
 ## Signing and checking a download
+
+This is about the first download by hand. [The app's own updates](#the-proof-of-a-download) are signed with a key of ours, which Windows does not know.
 
 It is unsigned for now. Windows SmartScreen shows "Windows protected your PC", and the person has to choose "More info", "Run anyway". The question for administrator
 rights says "Unknown publisher". The release page has to say that, and how to check the file:
@@ -312,6 +374,8 @@ There is one version for all platforms, in the git tag; `scripts/next-version.sh
 No file here has a version of its own: `build-windows-installer.ps1 -Version X.Y.Z` gives it to the programs, the installer and "Installed apps", as
 `build-app.sh --version` does on the Mac.
 
+A beta is `X.Y.Z-beta.N`, with a tag of its own ([Betas for Windows](RELEASING.md#betas-for-windows)). `next-version.sh` does not count such tags. In a program's file version, which has only numbers, it is `X.Y.Z.0`.
+
 ## Publishing it with a release
 
 Not done yet, and `release.yml` is unchanged: whether the Windows version is ready is the owner's decision. [RELEASING.md](RELEASING.md#windows-installer) says what
@@ -325,7 +389,7 @@ Before the first one: the [privacy page](../site/privacy/index.html) speaks of t
 dotnet run --project Tests/windows/setup
 ```
 
-The workflow "Windows installer" builds three installers: an older version, this one, and one whose service cannot start. Then, on a fresh runner:
+The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Then, on a fresh runner:
 
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
 2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
@@ -355,12 +419,24 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 
+On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
+thrown away. The script refuses both options for a build with its source, which is what others get.
+
+1. a beta is not offered to a stable version, nor a newer release for the Mac alone
+2. `PassTunnel.Setup.exe update`, as administrator, refuses one changed bit, another key, another true installer, the installed version and a missing signature. Nothing is stopped or left
+3. the app says that a changed download is not the update, and still offers the page. The command refuses it, one with another key, and a true older one under a new number
+4. betas are turned on in the app's window and "Update" is clicked: the beta is installed and the app is open again, with the same profiles and settings
+5. `passtunnel update` with the one that fails: its message, the beta still works, and `update --check` tells it
+6. while connected, the command wants an answer and changes nothing without one. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
+7. the version that others get refuses what the test builds take
+8. every request had only the address, the host and the name `PassTunnel`; after uninstalling, the computer is as before
+
 On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says
 little about a PC with x64, and nothing is installed.
 
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 The version of the one to try is 0.9.2. To tell a new build from the one on a computer, start the workflow by hand with another
-X.Y.Z above 0.9.0: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
+X.Y.Z above 0.9.1: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
 
 If the job ends with "The hosted runner lost communication with the server", see [A lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner).
 
@@ -372,7 +448,11 @@ If the job ends with "The hosted runner lost communication with the server", see
 - The reason of the crash in issue #408, and whether the 64-bit installer starts on that PC.
 - Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
-- The app's own question to GitHub was only tried against a server on the same computer.
+- **Updates were only tried against a server on the same computer**, not with a real release, and never with the real question of Windows: on the runner it is off, so the rights are there without it. So nobody has seen
+  what happens when it is refused, or when the name of another administrator is typed.
+- If GitHub answers with an old list, or not at all, the app cannot know that there is something newer. It says when it last asked.
+- A connection of another user of the PC ends with an update too. The service tells nobody about it, so there is no question for it, as with the installer.
+- If the update's installer is ended by force, `%ProgramFiles%\PassTunnel.update` stays until the next update or the uninstaller.
 - How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen
   with another one Windows enlarges the window and it is less sharp.
 - SmartScreen, the question for administrator rights with another person's password, and virus scanners other than Defender. In the proof a small program stands for

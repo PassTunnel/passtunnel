@@ -18,8 +18,8 @@ It is C#/.NET with Avalonia, and has two parts beside it:
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
   Somebody who is added can connect at once. Everything but connecting works without the service, too.
 
-The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on
-([Updates](WINDOWS_INSTALLER.md#updates)). It installs nothing. Everything else goes through the service's pipe, which is on this PC.
+The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, and downloads one when the user clicks "Update"
+([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC.
 
 ## Process model
 
@@ -37,9 +37,10 @@ so it is there in every terminal that is opened afterwards.
 ```text
 passtunnel list   [--json]
 passtunnel status [--json]
+passtunnel update [--check] [-y|--yes] [--json]
 ```
 
-It only reads. It starts no app, does not touch one that runs, and decrypts nothing: no password, code, secret, key or configuration is in what it prints,
+`list` and `status` only read. They start no app, do not touch one that runs, and decrypt nothing: no password, code, secret, key or configuration is in what they print,
 and neither are the words of a server, which can say anything.
 
 The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md)), with fewer fields, because the app for Windows can do less. It is a list in the order of the sidebar,
@@ -68,6 +69,17 @@ service's fixed word for it here, not a sentence.
 **The window and the command cannot disagree**: both ask the service which profile is connected and since when (`Live/TunnelStatus.cs`). The window asks every two seconds while
 connected. It also shows how long connecting took and, when nothing is connected, how the last connection ended.
 
+### Updating
+
+`passtunnel update` does what the button "Update" in the settings does, with the same checks ([Updates](WINDOWS_INSTALLER.md#updates)). Its JSON, errors and exit codes are the Mac's
+([UpdateReport](CLI-JSON.md#updatereport)). What is different here:
+
+- **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`.
+  Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
+- **It ends a connection**, so it asks first. `--yes` answers that question and no other. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
+- **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
+- Betas are included if the settings of the app say so.
+
 ## What it stores
 
 Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs with a roaming profile:
@@ -78,6 +90,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `used-codes` | which codes were sent, encrypted |
 | `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
 | `settings.json` | the settings |
+| `update` | a folder with the download of an update, only while one is being installed |
 | `updates.json` | when it was last asked whether there is a newer version, and which |
 | `running` | open while the app runs, always empty |
 
