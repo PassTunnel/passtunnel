@@ -68,6 +68,9 @@ Var IsDone
 Var IsUpdate
 ; 1 when the person has seen $Message already.
 Var IsShown
+; What the button says that is "Cancel" at first
+Var CancelText
+MiscButtonText "" "" $CancelText ""
 
 ; ---------------------------------------------------------------- the windows
 
@@ -270,15 +273,15 @@ UninstPage custom un.AskPage un.AskPageLeave
     !insertmacro CLOSE_TOOLS
     Quit
   ${EndIf}
-  ; The only button that works then. "Cancel" would sound as if something still ran.
-  GetDlgItem $0 $HWNDPARENT 2
-  SendMessage $0 ${WM_SETTEXT} 0 "STR:&Close"
+  ; The only button that works then. "Cancel" would sound as if something still ran. NSIS writes the button anew when the section has ended.
+  StrCpy $CancelText "&Close"
   Abort
 !macroend
 
 ; ---------------------------------------------------------------- the installer
 
 Function .onInit
+  StrCpy $CancelText "Cancel"
   !insertmacro OPEN_TRACE "installer"
   SetRegView 64
   !insertmacro OPEN_TOOLS
@@ -467,6 +470,7 @@ FunctionEnd
 ; ---------------------------------------------------------------- the uninstaller
 
 Function un.onInit
+  StrCpy $CancelText "Cancel"
   !insertmacro OPEN_TRACE "uninstaller"
   SetRegView 64
   !insertmacro OPEN_TOOLS

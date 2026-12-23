@@ -145,7 +145,7 @@ Page WaitForEnd()
     {
         if (Page.Find() is not { IsInstaller: true } page) continue;
         last = page;
-        if (page.Has("was not installed") && page.Has("Close") && page.CanPress(Page.Cancel)) return page;
+        if (page.Has("was not installed") && page.TextOfButton(Page.Cancel) == "Close" && page.CanPress(Page.Cancel)) return page;
     }
     throw new InvalidOperationException("the window does not say that it is over");
 }
@@ -167,6 +167,7 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     /// Not a message box, which is a dialog of Windows too.
     public bool IsInstaller => GetDlgItem(window, Branding) != 0;
     public bool Has(string text) => texts.Any(shown => shown.Contains(text, StringComparison.OrdinalIgnoreCase));
+    public string TextOfButton(int button) => TextOf(GetDlgItem(window, button));
     public bool CanPress(int button) => GetDlgItem(window, button) is var found and not 0 && IsWindowVisible(found) && IsWindowEnabled(found);
 
     /// Tells the window what its button tells it after a click. Not BM_CLICK, with which the button plays the mouse: Windows documents that this can
