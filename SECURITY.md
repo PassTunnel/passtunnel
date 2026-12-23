@@ -1094,9 +1094,11 @@ seconds, the host asked and when.
   a feed without a valid signature (`SURequireSignedFeed`) and checks an archive's signature before
   unpacking it (`SUVerifyUpdateBeforeExtraction`). An update is installed only when you click
   Install or run `passtunnel update`.
-- **`passtunnel update`** uses the same updater, feed and key, and nothing on its command line can name another feed, file or version.
+- **`passtunnel update`** uses the same updater, feed and key, and nothing on its command line, in the
+  environment or in the stored settings can name another feed, file or version.
   Any program running as you can start it, as it can start any command. The most it reaches is that the app closes and the newest
-  signed release is installed, never something else or an older version. If macOS asks for an administrator, only you can answer:
+  signed release is installed without your click, never something else or an older version. What Sparkle leaves to your decision, such
+  as a feed that is not signed as it should be, the command refuses. If macOS asks for an administrator, only you can answer:
   `--yes` does not.
 - **Releases** are uploaded to a draft release and published only once every file is attached. The
   release tag is signed with a dedicated SSH key (ed25519) whose public half is in

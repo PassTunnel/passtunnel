@@ -94,7 +94,7 @@ human confirmation, and a script cannot answer it.
 | `other_vpn_active` | Another VPN already routes all traffic (`connect --force` overrides) |
 | `destination_changed` | The server settings changed after you confirmed: connect again and confirm |
 | `timeout` | `--timeout` passed, or the VPN tool's own limit; `update`: PassTunnel did not close in time to be replaced |
-| `update_failed` | Looking for the update, downloading, checking or installing it failed (no network, a wrong signature). The installed version stays |
+| `update_failed` | Looking for the update, downloading, checking or installing it failed (no network, a wrong signature, a lock file that cannot be opened). The installed version stays, unless `message` says that the command only stopped waiting |
 | `update_unavailable` | This copy cannot be updated from here: no desktop session, not an installed app, a disk image or another place that cannot be written, `sudo`, or the new version does not run on this system. Nothing was changed |
 | `update_in_progress` | PassTunnel is being updated already |
 | `config_invalid` | Missing or rejected OpenVPN configuration, missing FortiGate or Cisco AnyConnect server, unreadable file, a profile or share file of a VPN type that needs a newer PassTunnel, a Cisco AnyConnect profile on macOS older than 15.4 ("Cisco AnyConnect requires macOS 15.4 or later.") or on Linux without the distribution's openconnect 9.01 or later ("Cisco AnyConnect cannot be used here: openconnect 8.20 is too old: PassTunnel needs 9.01 or later. Update the openconnect package.") |

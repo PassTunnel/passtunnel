@@ -1074,23 +1074,32 @@ The command runs Sparkle itself, for its own app bundle and without windows (`Co
 its own `SPUUserDriver`, which is how Sparkle's `sparkle-cli` works). It does not ask the running app: so it works while the app is
 closed, needs no request that another program could send, and learns the result although the app is replaced. Feed, key,
 signed feed, check before unpacking and the refusal of an older version are Sparkle's, from the same Info.plist as in the app. No option or
-variable changes them. `PassTunnelCLI` only knows the protocol `AppUpdating`; the app target gives it Sparkle. There is no MCP tool for it.
+variable changes them, and a feed address in the stored settings, which Sparkle would prefer, is not used. `PassTunnelCLI` only knows the protocol `AppUpdating`; the app target gives it Sparkle. There is no MCP tool for it.
 
-- **App open:** Sparkle's installer asks it to quit, replaces it and opens it again. If it does not quit within 60 s the command ends
-  with `timeout`, and the installer goes on waiting: the update is installed when the user quits the app.
+- **App open:** Sparkle's installer asks it to quit, replaces it and opens it again. If it is still open after 60 s the command ends
+  with `timeout`, and the installer goes on waiting: the update is installed when the user quits the app. If the user quits the app
+  before the installer looks, the installer does not open it again, and the command does.
+- **The command always ends** (`UpdateWatch`): also when nothing is heard of Sparkle for 5 minutes, then with `update_failed`. Only
+  macOS's question for an administrator has no limit. The app on the disk decides what is reported.
 - **App closed:** it is replaced, then opened in the menu bar (`--background`), so that it brings the helper up to date.
-  `PASSTUNNEL_NO_APP=1` skips that; until the app was open, commands that need the helper may then say `helper_outdated`.
+  `PASSTUNNEL_NO_APP=1` skips the opening here and above; until the app was open, commands that need the helper may then say `helper_outdated`.
 - **App open for another user of the Mac:** as with the app's own update, that copy runs on until it is opened again.
 - **VPN connections stay up**, as in the app's own update: the helper runs them and is replaced after the last one ended
   ([RELEASING.md](RELEASING.md#after-an-update)). The command says so and has nothing to ask; `--yes` is there for Windows, where they end.
 - **No desktop** (SSH, a background session; `sessionHasGraphicAccess`): refused before anything is downloaded, because Sparkle's installer,
   the app and the question of macOS need one. `sudo` is refused too. `--check` works in both.
 - **The user cannot replace the app** (another owner, a standard user): macOS asks for an administrator, as in the app.
-  With `--no-auth-prompt` the command refuses instead. A disk image or a translocated app is Sparkle's `update_unavailable`.
+  With `--no-auth-prompt` the command refuses instead, before the download by Sparkle's own test, and again when Sparkle starts the
+  installer: `InstallerQuestions` has it launched without permission to ask. That sets a parameter of a private class of the pinned Sparkle;
+  a test fails if an update of Sparkle changes it, and the command then refuses `--no-auth-prompt`. A disk image or a translocated app is Sparkle's `update_unavailable`.
 - **Twice at once:** the second one ends with `update_in_progress` (`UpdateLock`, `.update.lock` in the support folder). An installer that
-  still waits from before is told to go on.
-- **Ctrl-C** while it downloads leaves the installed version. Once the installer has begun it finishes, or waits for the app to quit.
-- `--check` also names a version that the user skipped in the app; installing clears the skip, like Check Now. The setting
+  still waits from before is told to go on with the version it has; a newer one comes with the next `update`.
+- **Ctrl-C** while it downloads, unpacks or checks leaves the installed version. Once the app is asked to quit, the installer goes on
+  without the command: it replaces the app, or waits for it to quit.
+- **What only the user can decide** is refused: a version Sparkle would show with a link only, and a feed that was wrongly signed for
+  20 days, which Sparkle then shows all the same (for a lost key) and leaves to the user's click.
+- `--check` names the version that `update` installs (`CommandLineUpdater.newest`), also one the user skipped in the app; installing
+  clears the skip, like Check Now. The setting
   for automatic checks is never written.
 
 To try all of it without a release: [RELEASING.md](RELEASING.md#trying-an-update).

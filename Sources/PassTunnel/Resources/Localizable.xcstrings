@@ -13898,6 +13898,36 @@
           }
         }
       }
+    },
+    "The update did not go on, so the command stopped waiting. “passtunnel version” shows what is installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncelleme ilerlemedi, komut da beklemeyi bıraktı. Yüklü sürümü “passtunnel version” gösterir."
+          }
+        }
+      }
+    },
+    "The list of updates is not signed as it should be. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncelleme listesi olması gerektiği gibi imzalanmamış. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ can only be installed by hand. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ yalnızca elle yüklenebilir. PassTunnel güncellenmedi."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

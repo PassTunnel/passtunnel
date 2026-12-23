@@ -14,17 +14,22 @@ final class UpdateCommandTests: CoreTestCase {
         var looked = 0
         var installed = 0
         var whileInstalling: () throws -> Void = {}
+        var needsAdministrator = false
+        var mayAsk: Bool?
+        /// The app was open when the installer looked, so it closed it.
+        var closesApp = false
 
         func look() async throws -> String? {
             looked += 1
             return try result.get()
         }
 
-        func install(progress: @escaping (AppUpdateStep) -> Void) async throws -> String? {
+        func install(mayAsk: Bool, progress: @escaping (AppUpdateStep) -> Void) async throws -> String? {
             installed += 1
+            self.mayAsk = mayAsk
             try whileInstalling()
             let version = try result.get()
-            if let version { [.found(version), .downloading, .checking, .closingApp].forEach(progress) }
+            if let version { ([.found(version), .downloading, .checking] + (closesApp ? [.closingApp] : [])).forEach(progress) }
             return version
         }
     }
@@ -66,7 +71,7 @@ final class UpdateCommandTests: CoreTestCase {
 
     func testCheckOnlyLooks() async {
         // Also where nothing could be installed.
-        let conditions = UpdateConditions(isRoot: true, hasDesktop: false, needsAdministrator: true)
+        let conditions = UpdateConditions(isRoot: true, hasDesktop: false)
         var code = await runner(conditions).run(.update(check: true))
         XCTAssertEqual(code, 0)
         updater.result = .success("9.1.0")
@@ -77,16 +82,31 @@ final class UpdateCommandTests: CoreTestCase {
         XCTAssertEqual(opened, 0)
     }
 
-    func testInstallsAndOpensAnAppThatWasClosed() async {
+    func testTheAppIsOpenAfterwards() async {
         updater.result = .success("9.1.0")
+        // Closed all the time.
         var code = await runner().run(.update(json: true))
         XCTAssertEqual(code, 0)
         XCTAssertEqual(updater.installed, 1)
         XCTAssertEqual(opened, 1)
-        // One that ran is opened again by Sparkle.
+        // Open: the installer closes it and opens it again, a moment later.
+        updater.closesApp = true
+        updater.whileInstalling = {
+            self.appRuns = false
+            Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                self.appRuns = true
+            }
+        }
         code = await runner().run(.update())
         XCTAssertEqual(code, 0)
         XCTAssertEqual(opened, 1)
+        // Open at first, but the user quit it before the installer looked, which then opens nothing.
+        updater.closesApp = false
+        updater.whileInstalling = { self.appRuns = false }
+        code = await runner().run(.update())
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(opened, 2)
     }
 
     func testUpToDateAndFailuresOpenNothing() async {
@@ -102,18 +122,23 @@ final class UpdateCommandTests: CoreTestCase {
 
     func testRefusesBeforeAnythingIsDownloaded() async {
         updater.result = .success("9.1.0")
-        for (conditions, noAuthPrompt, exit) in [
-            (UpdateConditions(isRoot: true), false, Int32(9)), (UpdateConditions(hasDesktop: false), false, 9),
-            (UpdateConditions(needsAdministrator: true), true, 4)
-        ] {
-            let code = await runner(conditions, noAuthPrompt: noAuthPrompt).run(.update(yes: true))
-            XCTAssertEqual(code, exit, "\(conditions)")
+        for conditions in [UpdateConditions(isRoot: true), UpdateConditions(hasDesktop: false)] {
+            let code = await runner(conditions).run(.update(yes: true))
+            XCTAssertEqual(code, 9, "\(conditions)")
         }
+        updater.needsAdministrator = true
+        var code = await runner(noAuthPrompt: true).run(.update(yes: true))
+        XCTAssertEqual(code, 4)
         XCTAssertEqual(updater.installed, 0)
         // macOS may ask: that question is left to it, whatever --yes says.
-        let code = await runner(UpdateConditions(needsAdministrator: true)).run(.update(yes: true))
+        code = await runner().run(.update(yes: true))
         XCTAssertEqual(code, 0)
-        XCTAssertEqual(updater.installed, 1)
+        XCTAssertEqual(updater.mayAsk, true)
+        // The installer hears of --no-auth-prompt too: it looks again, later.
+        updater.needsAdministrator = false
+        code = await runner(noAuthPrompt: true).run(.update())
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(updater.mayAsk, false)
     }
 
     func testABuildWithoutAnUpdaterSaysSo() async {
@@ -135,15 +160,17 @@ final class UpdateCommandTests: CoreTestCase {
         XCTAssertNotNil(try UpdateLock(), "free again afterwards")
     }
 
-    func testCanReplace() throws {
-        let folder = home.appendingPathComponent("Folder", isDirectory: true)
-        let app = folder.appendingPathComponent("PassTunnel.app", isDirectory: true)
-        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        XCTAssertTrue(UpdateConditions.canReplace(app))
-        XCTAssertEqual(chmod(folder.path, 0o500), 0)
-        defer { chmod(folder.path, 0o700) }
-        XCTAssertFalse(UpdateConditions.canReplace(app))
-        XCTAssertFalse(UpdateConditions.canReplace(URL(fileURLWithPath: "/System/Applications/Calculator.app")))
+    /// Not "another one is running", and with the exit code of an update that cannot be done.
+    func testALockThatCannotBeOpened() async throws {
+        let paths = AppPaths.default
+        try paths.ensureDirectories()
+        try FileManager.default.createSymbolicLink(
+            at: paths.root.appendingPathComponent(".update.lock"), withDestinationURL: home.appendingPathComponent("elsewhere"))
+        XCTAssertThrowsError(try UpdateLock()) { XCTAssertEqual(($0 as? AutomationError)?.code, .updateFailed) }
+        let code = await runner().run(.update())
+        XCTAssertEqual(code, 9)
+        XCTAssertEqual(updater.installed, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("elsewhere").path), "a link is not followed")
     }
 
     func testReport() throws {

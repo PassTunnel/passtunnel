@@ -10,8 +10,11 @@ import Security
 public protocol AppUpdating: AnyObject {
     /// Only looks. The newer version there is, or nil. Failures are `AutomationError`s.
     func look() async throws -> String?
-    /// Looks and installs. Returns the version that is installed now, or nil when there is no newer one.
-    func install(progress: @escaping (AppUpdateStep) -> Void) async throws -> String?
+    /// This user cannot replace the app, so macOS asks for an administrator.
+    var needsAdministrator: Bool { get }
+    /// Looks and installs. Returns the version that is installed now, or nil when there is no newer one. Without
+    /// `mayAsk` no question of macOS appears: it throws `UpdateConditions.questionForbidden` instead.
+    func install(mayAsk: Bool, progress: @escaping (AppUpdateStep) -> Void) async throws -> String?
 }
 
 public enum AppUpdateStep: Equatable, Sendable {
@@ -50,31 +53,26 @@ struct UpdateReport: Encodable, Equatable {
 }
 
 /// What is known before anything is downloaded, and why an update cannot be installed from here.
-struct UpdateConditions: Equatable {
+public struct UpdateConditions: Equatable {
     var isRoot = false
     /// Whether this login session has a desktop: Sparkle's installer and the question of macOS need one, and the
     /// app has to be closed on it.
     var hasDesktop = true
-    /// This user cannot replace the app, so macOS asks for an administrator.
-    var needsAdministrator = false
 
     @MainActor static func current() -> UpdateConditions {
         var session = SessionAttributeBits()
         let known = SessionGetInfo(callerSecuritySession, nil, &session) == errSessionSuccess
         return UpdateConditions(
-            isRoot: geteuid() == 0, hasDesktop: known && session.contains(.sessionHasGraphicAccess),
-            needsAdministrator: !canReplace(Bundle.main.bundleURL))
+            isRoot: geteuid() == 0, hasDesktop: known && session.contains(.sessionHasGraphicAccess))
     }
 
-    /// As Sparkle decides it: the app and its folder can be written, and a new copy can get the same owner.
-    static func canReplace(_ app: URL) -> Bool {
-        let folder = app.deletingLastPathComponent()
-        guard access(app.path, W_OK) == 0, access(folder.path, W_OK) == 0 else { return false }
-        var info = stat()
-        return stat(app.path, &info) == 0 && info.st_uid == geteuid()
+    public static var questionForbidden: AutomationError {
+        AutomationError(
+            .authUnavailable,
+            String(localized: "macOS has to ask for an administrator to replace PassTunnel, and --no-auth-prompt forbids that. Nothing was changed."))
     }
 
-    func refusal(noAuthPrompt: Bool) -> AutomationError? {
+    var refusal: AutomationError? {
         if isRoot {
             return AutomationError(
                 .updateUnavailable,
@@ -87,13 +85,6 @@ struct UpdateConditions: Equatable {
                     localized:
                         "PassTunnel can be updated only in a session with a desktop, not over SSH. Nothing was changed. “passtunnel update --check” works here."
                 ))
-        }
-        if needsAdministrator && noAuthPrompt {
-            return AutomationError(
-                .authUnavailable,
-                String(
-                    localized: "macOS has to ask for an administrator to replace PassTunnel, and --no-auth-prompt forbids that. Nothing was changed.")
-            )
         }
         return nil
     }
@@ -118,15 +109,17 @@ extension CLIRunner {
             return AutomationExit.updateAvailable
         }
 
-        let conditions = updateConditions()
-        if let refusal = conditions.refusal(noAuthPrompt: options.noAuthPrompt) { throw refusal }
+        if let refusal = updateConditions().refusal { throw refusal }
+        let needsAdministrator = updater.needsAdministrator
+        if needsAdministrator && options.noAuthPrompt { throw UpdateConditions.questionForbidden }
         guard let lock = try UpdateLock() else {
             throw AutomationError(.updateInProgress, String(localized: "Another “passtunnel update” is running."))
         }
         defer { lock.release() }
-        // An app that was closed is opened in the menu bar, as `connect` does: it brings the helper up to date.
+        // The app is open afterwards, as after `connect`: it brings the helper up to date.
         let reopen = appLauncher.reopening(optedOut: ProcessInfo.processInfo.environment["PASSTUNNEL_NO_APP"] == "1")
-        let installed = try await updater.install { step in
+        var closedByInstaller = false
+        let installed = try await updater.install(mayAsk: !options.noAuthPrompt) { step in
             switch step {
             case let .found(new):
                 CLITerminal.err(String(localized: "PassTunnel \(new) is available. Installed: \(version)."))
@@ -134,14 +127,16 @@ extension CLIRunner {
             case .downloading: CLITerminal.err(String(localized: "Downloading…"))
             case .checking:
                 CLITerminal.err(String(localized: "Checking the download…"))
-                if conditions.needsAdministrator {
+                if needsAdministrator {
                     CLITerminal.err(String(localized: "macOS asks for an administrator to replace PassTunnel."))
                 }
-            case .closingApp: CLITerminal.err(String(localized: "Waiting for PassTunnel to close…"))
+            case .closingApp:
+                closedByInstaller = true
+                CLITerminal.err(String(localized: "Waiting for PassTunnel to close…"))
             }
         }
         guard let installed else { return try upToDate(version) }
-        await reopen()
+        await reopen(closedByInstaller)
         if json {
             try printJSON(UpdateReport(.installed, version: version, newVersion: installed))
         } else {
@@ -166,13 +161,15 @@ struct UpdateLock {
 
     /// nil when another process has it.
     init?(paths: AppPaths = .default) throws {
-        try paths.ensureDirectories()
         let path = paths.root.appendingPathComponent(".update.lock").path
+        do { try paths.ensureDirectories() } catch { throw AutomationError(.updateFailed, error.localizedDescription) }
         fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw PTError.fileError(path) }
+        guard fd >= 0 else { throw AutomationError(.updateFailed, PTError.fileError(path).localizedDescription) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let isTaken = errno == EWOULDBLOCK
             close(fd)
-            return nil
+            if isTaken { return nil }
+            throw AutomationError(.updateFailed, PTError.fileError(path).localizedDescription)
         }
     }
 
