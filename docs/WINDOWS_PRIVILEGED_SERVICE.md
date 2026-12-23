@@ -460,7 +460,7 @@ dotnet run --project Tests/windows/privileged-service -- sign-in-checks "$(comma
 
 `policy-checks` has the hostile inputs, who may ask, the rules for routes, DNS and the filter, and the journal cut off at every byte. `sign-in-checks` signs in to a real OpenVPN server on 127.0.0.1 with the service's own code:
 each way to add a code, a refusal, a server that asks again with and without a token, a slow one, a busy one, one whose first answers come late with
-two session ids, and one that is gone once it has the code. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
+two session ids, one that is gone once it has the code, and a network that fails for some seconds in the middle. It also compares what the service reads about routes and DNS with what that server pushed. It needs OpenVPN 2.7. Neither end
 has rights or an adapter, so the network of the machine is not changed.
 
 On Windows, the workflow "Windows OpenVPN tunnel" runs `Tests/windows/run-privileged-service-proof.ps1` with real tunnels, nine
