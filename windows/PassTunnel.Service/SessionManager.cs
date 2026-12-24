@@ -38,7 +38,11 @@ internal sealed class SessionManager(
     /// One config at a time for each user: checking one costs processor time.
     private readonly Quota checks = new(perUser: 1, total: 8);
     private Current? current;
-    private bool stopping;
+    private bool stopping, waitsForSetup;
+    private long waitingSince;
+
+    /// If the setup has died, the service must not refuse for ever.
+    private static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(2);
 
     /// How the last session of each user ended, for that user alone. One short reply each, until the service stops.
     private readonly Dictionary<string, Reply> ends = [];
@@ -79,6 +83,32 @@ internal sealed class SessionManager(
             default:
                 return new Reply("bad_request");
         }
+    }
+
+    /// The installer has just started this service and may have to stop it again.
+    public void WaitForSetup()
+    {
+        lock (gate) (waitsForSetup, waitingSince) = (true, Environment.TickCount64);
+    }
+
+    public void Admit()
+    {
+        lock (gate) waitsForSetup = false;
+    }
+
+    /// Looking and closing are one step: whoever connects is either there already, or is refused from now on. Called where Windows waits, so not for long.
+    /// <returns>Whether the service can stop without ending a connection. Then it has to stop.</returns>
+    public bool CloseIfIdle()
+    {
+        if (!Monitor.TryEnter(gate, TimeSpan.FromSeconds(2))) return false;
+        try { return stopping = stopping || current == null; }
+        finally { Monitor.Exit(gate); }
+    }
+
+    /// Why an update cannot begin now, or null. It is asked again when the service is to stop (`CloseIfIdle`).
+    public Reply? ObstacleToUpdate(string user)
+    {
+        lock (gate) return Obstacle(user);
     }
 
     public void Shutdown()
@@ -196,5 +226,6 @@ internal sealed class SessionManager(
     private Reply? Obstacle(string user) =>
         stopping ? new Reply("service_stopping")
         : current != null ? new Reply(current.Session.Owner == user ? "already_connected" : "in_use")
+        : waitsForSetup && Environment.TickCount64 - waitingSince < LongestWait.TotalMilliseconds ? new Reply(UpdateCodes.Updating)
         : null;
 }

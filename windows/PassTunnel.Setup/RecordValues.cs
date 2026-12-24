@@ -5,18 +5,17 @@ namespace PassTunnel.Setup;
 /// The record as values of a registry key. They are written one by one, and the power can go off after each.
 internal static class RecordValues
 {
-    /// There while an installation is not finished. It has the version before, or no text when there was none. So the new one's number means nothing
-    /// until this value is gone, and that is a single step.
-    private const string Unfinished = "Unfinished";
+    /// There while an installation is not finished. So the new one's number means nothing until this value is gone, and that is a single step.
+    private const string Unfinished = InstalledVersion.Unfinished;
 
     /// <param name="get">Null for a value that is not there.</param>
     public static Record Read(Func<string, object?> get)
     {
-        var unfinished = get(Unfinished);
+        var installed = InstalledVersion.Read(get);
         return new()
         {
-            Version = ReleaseVersion.Parse((unfinished as string ?? get("Version") as string) ?? ""),
-            IsUnfinished = unfinished != null,
+            Version = installed.Version,
+            IsUnfinished = installed.IsUnfinished,
             Adapter = Guid.TryParse(get("Adapter") as string, out var adapter) ? adapter : null,
             Drivers = ReadDrivers("Drivers"),
             AddsDriver = Version.TryParse(get("AddsDriver") as string, out var adds) ? adds : null,

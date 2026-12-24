@@ -11,7 +11,7 @@ namespace PassTunnel.Setup;
 /// This computer. The places are fixed: nothing here comes from a user who is not an administrator.
 internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 {
-    private const string RecordKey = @"SOFTWARE\PassTunnel";
+    private const string RecordKey = InstalledVersion.Key;
     private const string State = "state";
     private static readonly string Programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     private static readonly string System32 = Environment.SystemDirectory;
@@ -23,6 +23,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
 
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
+    /// Where the service puts an update that it has taken from a user. Administrators alone can open it.
+    public static string Staged => Path.Combine(FolderOf(Place.Installed), State, "update");
     public static string InstalledSetup => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe");
     private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
@@ -227,15 +229,29 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    /// Where this runs, not in the session of somebody else.
+    /// Those of the silent update itself have a minute: the app ends when the installer has started, and `passtunnel update` too.
+    public bool AppEnds()
+    {
+        Person.ReachOthers();
+        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+        {
+            if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
+            if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
+        }
+    }
+
+    /// In the Windows session where this runs, not in that of somebody else.
     public static bool IsAppRunning
     {
         get
         {
             using var self = Process.GetCurrentProcess();
-            return ProcessesOf(App).Any(process => process.SessionId == self.SessionId);
+            return RunsAppIn(self.SessionId);
         }
     }
+
+    public static bool RunsAppIn(int session) => ProcessesOf(App).Any(process => process.SessionId == session);
+    public static bool RunsAppBeside(int session) => ProcessesOf(App).Any(process => process.SessionId != session);
 
     private static List<Process> ProcessesOf(string program) =>
         [.. Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program)).Where(process => program.Equals(PathOf((uint)process.Id), StringComparison.OrdinalIgnoreCase))];
@@ -320,6 +336,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public void DeleteService() => WindowsService.Remove(Setup.Name);
     public void StartService() => WindowsService.Run();
     public void StopService() => WindowsService.Halt();
+    public bool StopIdleService() => WindowsService.Halt(() => HasConnection);
+    public void CloseService() => WindowsService.Close();
+    public void AdmitConnections() => WindowsService.Admit();
 
     // MARK: the driver
 

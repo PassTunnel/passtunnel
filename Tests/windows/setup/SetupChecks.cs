@@ -16,6 +16,10 @@ internal static class SetupChecks
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
         ("an update by the app adds nobody at all, and says it when nobody is in the group", AppAddsNobody),
         ("an update by the app stops at a connection that nobody has agreed to end", StopsAtConnection),
+        ("nobody loses a connection that begins in the last moment of an update", KeepsLastMoment),
+        ("a silent update ends no app, and waits for one that ends by itself", Silent),
+        ("a silent update after a power cut ends no app and no connection either", SilentAfterPowerCut),
+        ("the service can connect after every installation, also one that went back", Admits),
         ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
         ("a program that has our files open is named before anything changes", Held),
@@ -95,6 +99,75 @@ internal static class SetupChecks
         var other = Installed();
         other.HasConnection = true;
         Same(ExitCode.Ok, Install(other, V2), "by hand");
+    }
+
+    private static void KeepsLastMoment()
+    {
+        foreach (var isSilent in new[] { false, true })
+        {
+            var machine = Unpacked(Installed(), V2);
+            machine.Folders[Place.New] = machine.Folders[Place.New] with { IsProtected = true };
+            (machine.AppRuns, machine.ConnectsAtTheEnd) = (false, true);
+            var before = machine.All;
+            Same(ExitCode.Connected, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: isSilent)), "exit code");
+            Same((before, true, false), (machine.All, machine.HasConnection, machine.HasLostConnection), "the computer");
+        }
+    }
+
+    private static void Silent()
+    {
+        var machine = Unpacked(Installed(), V2);
+        machine.Folders[Place.New] = machine.Folders[Place.New] with { IsProtected = true };
+        machine.AppRuns = true;
+        var before = machine.All;
+        Same(ExitCode.AppOpen, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true)), "with an app that stays open");
+        Same((before, true, ServiceState.Running), (machine.All, machine.AppRuns, machine.State), "the computer");
+        machine.EndsByItself = true;
+        Same(ExitCode.Ok, new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true), "with one that ends");
+        Same((V2, false), (machine.Kept.Version, machine.HasLostConnection), "afterwards");
+        That(machine.IsServiceClosed, "others can send codes to the service");
+        // The word alone does nothing.
+        machine = Unpacked(Installed(), V2);
+        machine.AppRuns = true;
+        Same(ExitCode.Ok, new Setup(machine).Install(V2, Alice, isSilent: true), "without /UPDATE");
+    }
+
+    private static void SilentAfterPowerCut()
+    {
+        var count = 0;
+        foreach (var (name, machine) in Cut().Where(cut => cut.Item2.Kept is { IsUnfinished: true, Version: not null }))
+        {
+            Unpacked(machine, V2);
+            // Windows starts it when it can.
+            if (machine.State == ServiceState.Stopped && machine.Exists(Place.Installed)) machine.State = ServiceState.Running;
+            var service = machine.State;
+            machine.AppRuns = true;
+            Same(ExitCode.AppOpen, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true)), $"{name}: with the app");
+            That(machine.AppRuns && machine.State == service, $"{name}: something was closed");
+            machine.AppRuns = false;
+            if (service == ServiceState.Running)
+            {
+                machine.ConnectsAtTheEnd = true;
+                Same(ExitCode.Connected, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true)), $"{name}: with a connection");
+                (machine.ConnectsAtTheEnd, machine.HasConnection) = (false, false);
+                count++;
+            }
+            Same(ExitCode.Ok, new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true), $"{name}: at last");
+            Same((V2, false, false), (machine.Kept.Version, machine.Kept.IsUnfinished, machine.HasLostConnection), $"{name}: afterwards");
+        }
+        That(count > 0, "no power cut left a service that runs");
+    }
+
+    private static void Admits()
+    {
+        var machine = Installed();
+        That(machine.Connects, "after the first");
+        machine.Broken = V2;
+        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "a version that does not start");
+        That(machine.State == ServiceState.Running && machine.Connects, "after going back");
+        machine.Broken = null;
+        Install(machine, V2);
+        That(machine.Connects, "after an update");
     }
 
     private static void LogFails()

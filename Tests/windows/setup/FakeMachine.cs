@@ -162,7 +162,27 @@ internal sealed class FakeMachine : IMachine
         HasConnection |= ConnectsMeanwhile;
     }
 
+    /// The app and the command of a silent update do, another one may not.
+    public bool EndsByItself { get; set; }
+
+    public bool AppEnds()
+    {
+        if (AppRuns && EndsByItself) Do(() => AppRuns = false);
+        HasConnection |= ConnectsMeanwhile;
+        return !AppRuns;
+    }
+
     public bool HasConnection { get; set; }
+
+    /// Somebody connects after the last look, just before the service stops.
+    public bool ConnectsAtTheEnd { get; set; }
+
+    /// Whether an update without a yes has ended one.
+    public bool HasLostConnection { get; private set; }
+
+    /// Whether nobody but administrators can send codes to the service, and whether it connects anybody.
+    public bool IsServiceClosed { get; set; }
+    public bool Connects { get; private set; } = true;
 
     /// Somebody connects while the app is closed.
     public bool ConnectsMeanwhile { get; set; }
@@ -191,11 +211,30 @@ internal sealed class FakeMachine : IMachine
         Need(IsServiceOurs, "another program is started as our service");
         if (files == null || !files.IsProtected || Members == null || files.Version == Broken) throw new InvalidOperationException("the service does not keep running");
         Folders[Place.Installed] = files with { HasState = true };
-        State = ServiceState.Running;
+        (State, Connects) = (ServiceState.Running, false);
     });
+
+    public void CloseService()
+    {
+        if (!IsServiceClosed) Do(() => IsServiceClosed = true);
+    }
+
+    public void AdmitConnections()
+    {
+        if (!isOff) Connects = true;
+    }
+
+    public bool StopIdleService()
+    {
+        HasConnection |= ConnectsAtTheEnd;
+        if (HasConnection) return false;
+        StopService();
+        return true;
+    }
 
     public void StopService() => Do(() =>
     {
+        (HasLostConnection, HasConnection) = (HasLostConnection || HasConnection, false);
         if (State == ServiceState.Running) State = ServiceState.Stopped;
     });
 

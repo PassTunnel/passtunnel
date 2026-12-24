@@ -49,6 +49,9 @@ internal sealed class StateDirectory
 {
     public string DirectoryPath { get; } = Path.Combine(AppContext.BaseDirectory, "state");
     public string OpenVpnLogPath => Path.Combine(DirectoryPath, "openvpn.log");
+
+    /// An installer on its way to PassTunnel.Setup, which looks for it here.
+    public string UpdatePath => Path.Combine(DirectoryPath, "update");
     public Journal Journal { get; }
 
     public StateDirectory()

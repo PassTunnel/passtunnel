@@ -60,7 +60,10 @@ internal static class Native
     public static extern bool ChangeServiceConfig2W(nint service, uint level, ref ServiceDescription description);
 
     [DllImport("advapi32", SetLastError = true)]
-    public static extern bool StartServiceW(nint service, uint count, nint arguments);
+    public static extern bool StartServiceW(nint service, uint count, [In, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] arguments);
+
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool SetServiceObjectSecurity(nint service, uint what, byte[] security);
 
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool ControlService(nint service, uint control, byte[] status);
@@ -159,6 +162,14 @@ internal static class Native
 
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool CreateProcessWithTokenW(nint token, uint logonFlags, string? application, [In, Out] char[] commandLine, uint flags,
+        nint environment, string? directory, ref StartupInfo startup, out ProcessInfo process);
+
+    /// Only for SYSTEM. The usual rights of the user, also when that is an administrator.
+    [DllImport("wtsapi32", SetLastError = true)]
+    public static extern bool WTSQueryUserToken(uint session, out nint token);
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateProcessAsUserW(nint token, string application, [In, Out] char[] commandLine, nint processSecurity, nint threadSecurity, bool inherits, uint flags,
         nint environment, string? directory, ref StartupInfo startup, out ProcessInfo process);
 
     /// The path is to be freed, also after an error.

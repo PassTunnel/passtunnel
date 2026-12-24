@@ -171,7 +171,7 @@ internal sealed class Quota(int perUser, int total)
 /// <param name="group">The one whose members may use the service.</param>
 /// <param name="clients">Windows sets no limit to the instances of a pipe, and each takes memory of the system. With this there is never more than
 /// one besides those that are counted.</param>
-internal sealed class PipeServer(SessionManager sessions, string name, string sddl, string group, Quota clients) : IDisposable
+internal sealed class PipeServer(SessionManager sessions, UpdateDesk updates, string name, string sddl, string group, Quota clients) : IDisposable
 {
     private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(5), Pause = TimeSpan.FromSeconds(5), LastReplies = TimeSpan.FromSeconds(1);
 
@@ -278,7 +278,7 @@ internal sealed class PipeServer(SessionManager sessions, string name, string sd
             try
             {
                 (var caller, request) = await Receive(pipe, stop);
-                reply = await sessions.Handle(caller, request);
+                reply = request.Op == "update" ? await updates.Handle(caller, request, pipe, stop) : await sessions.Handle(caller, request);
             }
             catch (RefusedException e) { reply = e.Reply; }
             finally { request?.Wipe(); }
