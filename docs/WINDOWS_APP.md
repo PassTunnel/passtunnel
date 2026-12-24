@@ -24,9 +24,9 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 ## Process model
 
 - One app for each user. A second start shows the window of the first and ends.
-- Closing the window keeps the app in the notification area. Quit there ends it, after a question if a connection is up, which then ends too.
+- Closing the window keeps the app in the notification area. Quit there ends it, after a question if any connection is up. It names them all, and they end too.
 - For an update that installs itself the app ends while its window is closed and nobody is connected, and comes back as the icon alone ([By itself](WINDOWS_INSTALLER.md#by-itself)).
-- If the app ends in another way, the connection stays. The next start finds it.
+- If the app ends in another way, the connections stay. The next start finds all of them.
 - A connection ends when its user signs out of Windows, or is removed from the group. Locking the screen or switching to another user does not end it.
 - "Start with Windows" is an entry of this user in the registry (`Run`), without a window at the start.
 
@@ -48,14 +48,14 @@ The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md))
 empty without profiles. Without `--json` the same is there for people.
 
 - **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
-- **`status`** asks the service once, and gives up after 10 seconds: `auto_reconnect`, `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
+- **`status`** asks the service once, about all connections, and gives up after 10 seconds. Any number of profiles can have the state `connected`: `auto_reconnect`, `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
 
 Only on Windows, because the service there remembers it:
 
 | Field | |
 |---|---|
 | `connect_milliseconds` | how long connecting took, from the moment the service began. Waiting for a fresh code is not in it |
-| `last_end` | how this user's last connection ended, with the profile it was: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
+| `last_end` | how the last connection of this profile ended: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
 
 While the app makes a [lost connection](#a-lost-connection) again, `state` is `disconnected`, or `connecting` once the service has begun a try, and there is more. `tries` and `next_try_at` are the Mac's:
 
@@ -76,9 +76,9 @@ service's fixed word for it here, not a sentence.
 | 0 | it worked, whether something is connected or not |
 | 1 | the profiles could not be read (`file_error`). Single files that are damaged are left out, with a word about it on stderr |
 | 2 | another command or option (`invalid_argument`) |
-| 5 | there is no service (`helper_not_installed`), or it does not run, does not answer, or refuses this user (`helper_unavailable`). Also if it has a connection of a profile that is not here: better no answer than a wrong "disconnected" |
+| 5 | there is no service (`helper_not_installed`), or it does not run, does not answer, or refuses this user (`helper_unavailable`). Also if one of its connections is of a profile that is not here: better no answer than a wrong "disconnected" |
 
-**The window and the command cannot disagree**: both ask the service which profile is connected and since when (`Live/TunnelStatus.cs`). The window asks every two seconds while
+**The window and the command cannot disagree**: both ask the service which profiles are connected and since when (`Live/TunnelStatus.cs`). The window asks every two seconds while
 connected. It also shows how long connecting took and, when nothing is connected, how the last connection ended.
 
 ### Updating
@@ -90,7 +90,7 @@ connected. It also shows how long connecting took and, when nothing is connected
   also beside `error` when GitHub does not answer.
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
 - **Windows asks nothing**, unless the service cannot do it. The app of this user closes for it when nothing is being typed there, and opens again.
-- **It ends a connection**, also one of another user of the PC, so it asks first. `--yes` answers that question and no other, for the connection that is there when the download is done. One that begins later does not end; the update stops. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
+- **It ends every connection**, also those of another user of the PC, so it asks first and says how many. `--yes` answers that question and no other, for the connections that are there when the download is done. One that begins later does not end; the update stops. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
 - Betas are included if the settings of the app say so. If they are turned off while a beta is downloaded, it is not installed: `cancelled`, with the exit code 4.
 
@@ -102,8 +102,9 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 |---|---|
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
-| `session.json` | for an app that starts again while connected: when the sign-in was sent, whether the user asked for the end, and how often in a row the connection did not hold. Which profile it is, the service says |
-| `reconnect.json` | while a lost connection is made again, and after that was given up: which profile, which try, when, why. For the command alone. The app deletes it at its start |
+| `session.json` | for an app that starts again while connected, for each connection: when the sign-in was sent, whether the user asked for the end, and how often in a row it did not hold. Which ones there are, the service says |
+| `networks.json` | the address, networks and DNS that the last connection of each profile had, for [the question about an overlap](#several-at-once). Gone with the profile, and when it gets another file |
+| `reconnect.json` | while lost connections are made again, and after that was given up: for each profile which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
 | `attempts.json` | which update did not work or was handed to the service, how often it failed or closed the app for nothing, and when it may be tried again |
@@ -173,8 +174,8 @@ Mac). The code format can still be chosen, except when the server has a field of
 - Connect then asks in a dialog in the window, also when it came from the notification area. Nothing is sent before everything is typed.
 - What was typed goes to the service like a saved value. It is for this one connect: not stored, not in the activity, a notification or "Copy details". Of a
   generated code the activity shows the first half, of a typed one nothing.
-- Cancel, Esc and closing the window end the question, and nothing has happened. If another connection would have to end first, it stays until all is typed.
-  If by then it is a third one, the app asks about that, and for the password or code once more.
+- Cancel, Esc and closing the window end the question, and nothing has happened. If another connection has to end first, it stays until all is typed.
+  If by then there is one more that [overlaps](#several-at-once), the app asks about that, and for the password or code once more.
 - After a refused sign-in nothing is tried again. "Try again" asks anew.
 - If a form is open in the window, a connect from the notification area only shows the window, so that the form is not lost.
 - The user name is always saved. The Mac can ask for that too.
@@ -203,9 +204,24 @@ A server takes each one-time code once, and some lock an account after a few tha
 This holds for one user of one PC. **Two Windows users with the same VPN secret** know nothing of each other, and neither do two PCs or a phone: each can
 send the same code once. The second is refused by the server, and its user has to wait for the next code.
 
+## Several at once
+
+Each profile connects, ends and is made again by itself, up to four at a time. The app looks up everything the service says by the profile, and ends a connection only by the name that the service gave it
+(`sessionId`): without the name it would end all of them.
+
+- **An overlap** is asked about before anything is sent, as on the Mac: what both tunnels would take, in a table, and Cancel, "Connect both" or "Switch to". Switch ends the connections that the question names, and no other.
+- What the connected one takes is what the service reports. What the new one will take is only known after its sign-in, so the app goes by its configuration and by what it had the last time (`networks.json`). A profile that was never
+  connected, and has nothing of it in its file, is connected without a question.
+- **Two that cannot be together** have no "Connect both": if both carry all traffic of the PC, or give it an address in the same network. The service decides that, after the sign-in, so its no comes with a sentence of its own.
+  A [lost connection](#a-lost-connection) is not tried again beside one that rules it out.
+- What overlaps is worked out by the library (`tunnel-overlaps/find`), with the rules of the Mac for its question.
+- The answer is for the connections in the question. If another one has come up by then, or one that was to stay cannot any more, the app asks again.
+- Switch in the notification area is for one profile. "Disconnect all" is there while more than one is connected.
+- The service says for each profile why its last connection ended, but OpenVPN's own word only for the end that came last of all.
+
 ## Connecting
 
-- One connection at a time. To connect another profile the app asks, and ends the first one before.
+
 - When a connection drops there is a notification, if the setting is on, and the reason on the profile's page. It has no buttons. A
   connection that the user ended is no drop. If the server or a route was lost within 150 seconds after this PC's network changed, the app says that the network changed.
   OpenVPN's own word for a lost server, such as `connection-reset`, is only in the service's log and reply and in "Copy details".
@@ -224,7 +240,7 @@ a profile that asks for its password or code: what was typed is not kept. The ru
 
 - Only a connection that was up is followed, and only if it got lost: the server or OpenVPN is gone, the address changed, something took away the routes, DNS or the filter, or the service ended or started
   again. Not if somebody ended it, the user signed out, or the server asked for a new sign-in.
-- Right before it sends anything, also after a wait for a code, a try asks the service once more. If another program has signed in for this user since the connection was lost, the app stops, whatever became of it.
+- Right before it sends anything, also after a wait for a code, a try asks the service once more. If another program has signed in with this profile since the connection was lost, the app stops, whatever became of it.
   It compares the last end the service knows with the one it knows itself, and not their times: a clock can be set back.
 - A try is followed by another only if the service says that **no sign-in was sent**. After one that was refused, after one that was sent and did not connect, and when nobody knows, the app stops and says so.
 - A connection that drops again within 2 minutes counts as a failed try. After the third in a row the app stops, because each of them is a sign-in.
@@ -237,10 +253,10 @@ From the moment Windows says that it sleeps until it says that it woke up, or th
 The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
 network with them, only move the time of the one next try. A try that waited for its code meanwhile sends nothing, does not count, and begins again after the same quiet time.
 
-**Each try begins with what the service has.** If this profile is connected, the app takes that connection. If there is another one, it stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,
+**Each try begins with what the service has.** If this profile is connected, the app takes that connection. Those of other profiles stay as they are; only if one of them [rules this one out](#several-at-once) the app stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,
 the app asks what the service has: it goes on with a connection of this profile, and otherwise stops and says that it does not know. Cancel ends only a connection of this profile.
 
-**The user's word ends it at once**, also a try that is running: Cancel, connecting anything, deleting the profile, turning the switch off, Quit. So does Windows when it ends the app, for a sign-out or an update. A connection that
+**The user's word ends it at once**, for the profile it is about, also a try that is running: Cancel, connecting it, deleting the profile, turning the switch off, Quit. So does Windows when it ends the app, for a sign-out or an update. A connection that
 the user wanted to end, and that the service did not confirm as ended, is not made again later.
 
 **After a restart of the app** no wait and no try goes on. A connection that is still up is followed as before, because the switch says so. `session.json` keeps what counts for that: whether the user asked for its
