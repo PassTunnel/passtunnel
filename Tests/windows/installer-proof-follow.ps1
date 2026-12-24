@@ -10,21 +10,39 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path $env:RUNNER_TEMP 'passtunnel-proof-background'
-$output, $errors, $ended, $state = 'output.txt', 'errors.txt', 'ended.txt', 'state.json' | ForEach-Object { Join-Path $folder $_ }
+$output, $errors, $ended, $state, $id = 'output.txt', 'errors.txt', 'ended.txt', 'state.json', 'process.txt' | ForEach-Object { Join-Path $folder $_ }
 
 if ($Begin) {
     $null = New-Item -ItemType Directory -Path $folder
     function Get-Quoted([string]$Text) { "'" + $Text.Replace("'", "''") + "'" }
     $words = foreach ($name in $Begin.Keys) { "-$name " + (Get-Quoted $Begin[$name]) }
     $proof, $end = (Get-Quoted (Join-Path $PSScriptRoot 'run-installer-proof.ps1')), (Get-Quoted $ended)
-    $script = Join-Path $folder 'run.ps1'
+    $run, $start, $shell = (Join-Path $folder 'run.ps1'), (Join-Path $folder 'start.ps1'), (Get-Process -Id $PID).Path
     @(
         "try { & $proof $words; `$end = 'passed' } catch { [string]`$_; `$end = 'failed' }"
         "[IO.File]::WriteAllText($end, `$end)"
-    ) | Set-Content -LiteralPath $script
-    $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$script`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError $errors
-    ConvertTo-Json @{ Process = $process.Id; Offset = 0 } | Set-Content -LiteralPath $state
-    "started as process $($process.Id)"
+    ) | Set-Content -LiteralPath $run
+    # Whatever a step starts itself is gone when the step ends. A task is not, but knows nothing of this environment. It is at the same desktop, with the same rights.
+    @(
+        "`$env:RUNNER_TEMP = $(Get-Quoted $env:RUNNER_TEMP)"
+        "`$env:PATH = $(Get-Quoted $env:PATH)"
+        "Set-Location -LiteralPath $(Get-Quoted (Get-Location).Path)"
+        "`$words = '-NoProfile', '-NonInteractive', '-File', '`"$run`"'"
+        "`$process = Start-Process -FilePath $(Get-Quoted $shell) -ArgumentList `$words -PassThru -WindowStyle Hidden -RedirectStandardOutput $(Get-Quoted $output) -RedirectStandardError $(Get-Quoted $errors)"
+        "[IO.File]::WriteAllText($(Get-Quoted $id), `$process.Id)"
+        '$process.WaitForExit()'
+    ) | Set-Content -LiteralPath $start
+    $action = New-ScheduledTaskAction -Execute $shell -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -File `"$start`""
+    # As urgent as a program that somebody starts: a task is less so.
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4
+    $null = Register-ScheduledTask -TaskName PassTunnelProof -Action $action -Settings $settings -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$env:USERNAME" -LogonType Interactive -RunLevel Highest)
+    Start-ScheduledTask -TaskName PassTunnelProof
+    for ($i = 0; $i -lt 60 -and !(Test-Path -LiteralPath $id); $i++) { Start-Sleep 1 }
+    if (!(Test-Path -LiteralPath $id)) { throw "It did not start: $((Get-ScheduledTaskInfo -TaskName PassTunnelProof).LastTaskResult)" }
+    Start-Sleep 1
+    $process = [int](Get-Content -LiteralPath $id -Raw)
+    ConvertTo-Json @{ Process = $process; Offset = 0 } | Set-Content -LiteralPath $state
+    "started as process $process"
     return
 }
 
