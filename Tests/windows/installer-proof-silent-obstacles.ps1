@@ -109,6 +109,40 @@ Step 'a program keeps a file open for good: the app closes for it four times, ea
     Stop-AppOf $seat
 }
 
+Step 'the setup of another installer goes on when that one is ended: the update leaves everything to it' {
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    $other, $setup = (Start-Process -FilePath (Get-Installer $BetaVersion) -ArgumentList '/S' -PassThru), $null
+    $null = $other.Handle
+    try {
+        for ($clock = [Diagnostics.Stopwatch]::StartNew(); !$setup; Start-Sleep -Milliseconds 5) {
+            if ($clock.Elapsed.TotalSeconds -gt 240) { throw "The setup did not begin. $(Get-SetupLogEnd)" }
+            if (!(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like "*Installing PassTunnel $BetaVersion*")) { continue }
+            $setup = Get-Process -Name PassTunnel.Setup -ErrorAction SilentlyContinue | Where-Object Path -eq "$setupDir\PassTunnel.Setup.exe"
+        }
+        Suspend-Program $setup
+        $other.Kill()
+        if (!$other.WaitForExit(10000)) { throw 'The other installer did not end.' }
+        if ($setup.HasExited) { throw 'The setup ended with its installer, so this shows nothing.' }
+        $files, $service = (Get-Item -LiteralPath $app).VersionInfo.FileVersion, (Get-Service PassTunnel).Status
+            $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $NewVersion) + '--background') 300
+        $null = Wait-Logged $skip 'The installer has started' 240
+        for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep 1
+            if ($setup.HasExited) { throw 'The setup of the other installer was ended.' }
+            if ((Get-LastUpdate) -notlike "$NewVersion - *") { throw "It did not wait: $(Get-LastUpdate). $(Get-SetupLogEnd)" }
+            if ((Get-Item -LiteralPath $app).VersionInfo.FileVersion -ne $files -or (Get-Service PassTunnel).Status -ne $service) { throw 'The files or the service have changed.' }
+        }
+    } finally { Resume-Program $setup }
+    if (!$setup.WaitForExit(120000)) { throw 'The setup of the other installer does not end.' }
+    Assert-Said (Get-Said $sent).said 'send_installer, update_started'
+    # What it has installed stays, and this one was not installed.
+    Wait-Update $NewVersion 1
+    Assert-Installed $BetaVersion
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
+}
+
 # Holds the setup after it has started the new service, and before it writes down that it is done. Until then it may have to go back.
 function Invoke-Held([scriptblock]$Body) {
     $skip, $old, $setup = @(Get-Content -LiteralPath $setupLog).Count, (Get-ServiceId), $null
@@ -140,6 +174,7 @@ function Assert-ConnectsAgain {
 }
 
 Step 'the new service ends before the setup is done, and Windows starts it again: it still connects nobody, and the setup goes back' {
+    Set-LastUpdateBack
     Invoke-Held {
         Assert-Refuses 10
         $id = Get-ServiceId

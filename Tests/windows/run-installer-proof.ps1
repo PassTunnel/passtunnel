@@ -302,7 +302,7 @@ function Assert-Installed([string]$Version) {
     }
     $shown = Get-ItemProperty $uninstallKey
     if ($shown.DisplayVersion -ne $Version -or (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Version -ne $Version) { throw "Windows shows $($shown.DisplayVersion)." }
-    foreach ($left in "$installDir.new", "$installDir.old") { if (Test-Path -LiteralPath $left) { throw "$left is left." } }
+    foreach ($left in "$installDir.new", "$installDir.old", "$installDir.undone") { if (Test-Path -LiteralPath $left) { throw "$left is left." } }
     $adapter = @(Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel')
     if ($adapter.Count -ne 1 -or $adapter[0].InterfaceDescription -notlike '*OpenVPN Data Channel Offload*') { throw "$($adapter.Count) adapters: $($adapter.InterfaceDescription)" }
     if (!(Test-Path -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PassTunnel.lnk'))) { throw 'There is no shortcut.' }
@@ -454,7 +454,7 @@ Attack $own 'file' {
 $works = $done.Count
 $done.Clear()
 while (!(Test-Path -LiteralPath $Stop)) {
-    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.setup", "$InstallDir.update") {
+    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.undone", "$InstallDir.setup", "$InstallDir.update") {
         if (![IO.Directory]::Exists($folder)) { continue }
         $seen[$folder] = $true
         Attack $folder @('PassTunnel.exe', 'PassTunnel.Service.exe', 'PassTunnel.Setup.exe', 'FILES.sha256', 'openvpn.exe', 'service.log', 'result.txt', 'lock', 'installer.exe')
@@ -777,11 +777,21 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         $attacker = Start-Script $alice 'attack.ps1' @($installDir, $setupLog)
         Start-Sleep 3
         Invoke-Installer $NewVersion 0
+        # And while it goes back. The folder that is deleted then is there only for an instant, so one of its files is open for a moment.
+        $job = Start-ThreadJob {
+            for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 1) {
+                try { $file = [IO.File]::Open("$using:installDir.undone\PassTunnel.exe", 'Open', 'Read', 'ReadWrite') } catch { continue }
+                Start-Sleep 4
+                $file.Dispose()
+                return
+            }
+        }
+        try { Invoke-Installer $BrokenVersion 30 } finally { $job | Stop-Job -PassThru | Remove-Job -Force }
         $null = New-Item -ItemType File -Path $stop
         $result = Wait-Output $attacker | ConvertFrom-Json
         if ($result.works -ne 7) { throw "In her own folder she could do $($result.works) of 7 things." }
         if (@($result.done).Count) { throw "She could: $($result.done -join ', ')" }
-        foreach ($folder in $installDir, "$installDir\state", "$installDir.new", "$installDir.old", $setupDir) { if ($folder -notin $result.seen) { throw "She was never in $folder." } }
+        foreach ($folder in $installDir, "$installDir\state", "$installDir.new", "$installDir.old", "$installDir.undone", $setupDir) { if ($folder -notin $result.seen) { throw "She was never in $folder." } }
         Assert-Installed $NewVersion
         "nothing written, renamed or deleted in $($result.seen -join ', ')"
     }

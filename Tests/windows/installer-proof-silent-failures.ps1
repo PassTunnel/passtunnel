@@ -19,16 +19,18 @@ function Assert-WentBack([int]$Skip, [string]$Version, [string]$To) {
 }
 
 # Has the beta installed, and ends the installer as soon as the new files are in the place of the old ones. With -AtStop already when it stops the service.
-# With -All also the program that waits for it. With -Lock another installer seems to be at work from that moment on, until that is disposed.
-function Invoke-CutOff([switch]$All, [switch]$AtStop, [switch]$Lock) {
-    $shared = [hashtable]::Synchronized(@{ Lock = $null })
+# With -All also the program that waits for it. With -Lock another installer seems to be at work from that moment on, until that is disposed. With -Hold a file of
+# the new version is open from then on, in the same way.
+function Invoke-CutOff([switch]$All, [switch]$AtStop, [switch]$Lock, [switch]$Hold, [string]$Version = $BetaVersion) {
+    $shared = [hashtable]::Synchronized(@{ Lock = $null; File = $null })
     $skip = @(Get-Content -LiteralPath $setupLog).Count
-    $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300
+    $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $Version) + '--background') 300
     $job = Start-ThreadJob {
         $folder, $all, $atStop, $shared = $using:installDir, $using:All, $using:AtStop, $using:shared
         for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 5) {
             if ($atStop) { if (!(@(Get-Content -LiteralPath $using:setupLog | Select-Object -Skip $using:skip) -like '*Stopping the service*')) { continue } }
             elseif (!(Test-Path -LiteralPath "$folder.old") -or !(Test-Path -LiteralPath "$folder\PassTunnel.exe")) { continue }
+            if ($using:Hold) { try { $shared.File = [IO.File]::Open("$folder\licenses\LICENSE.txt", 'Open', 'Read', 'ReadWrite') } catch { continue } }
             # The installer first: with it goes its lock.
             foreach ($name in 'installer', 'PassTunnel.Setup') {
                 foreach ($process in Get-Process -Name $name -ErrorAction SilentlyContinue) {
@@ -45,7 +47,7 @@ function Invoke-CutOff([switch]$All, [switch]$AtStop, [switch]$Lock) {
     }
     $ended = @($job | Wait-Job -Timeout 300 | Receive-Job)
     $job | Remove-Job -Force
-    $script:lock = $shared.Lock
+    $script:lock, $script:file = $shared.Lock, $shared.File
     if ("$ended" -notlike '*installer.exe*' -or "$ended" -like '*was not ended*') { throw "Ended: $($ended -join ', ')" }
     if ($Lock -and !$script:lock) { throw 'The lock of the installer was not free.' }
     # Without these, somebody is just going back.
@@ -189,4 +191,29 @@ Step 'the installer is ended between the two renames, when there is no installed
     $id = Connect-Seat $seat
     Assert-Tunnel $seat $id
     Disconnect-Seat $seat
+}
+Step 'the installer is ended in the middle, and a file of the new version stays open: that version stays whole and runs, and the next installer goes back' {
+    Stop-AppOf $seat
+    Set-LastUpdateBack
+    Publish-Update $NewVersion
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    $whole = { @(Get-ChildItem -LiteralPath $installDir -Recurse -File | Where-Object FullName -notlike "$installDir\state\*" | ForEach-Object FullName | Sort-Object) -join '|' }
+    try {
+        Invoke-CutOff -Hold -Version $NewVersion
+        $before = & $whole
+        $null = Wait-Logged $skip 'The last installation did not finish. Going back to the version before' 60
+        Wait-Failed $NewVersion
+        if ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record says that all is well.' }
+        if (!(Test-Path -LiteralPath "$installDir.old\PassTunnel.exe")) { throw 'The version before is gone.' }
+        if ((& $whole) -cne $before) { throw 'Files of the new version are gone.' }
+        if ((Get-Item -LiteralPath $app).VersionInfo.FileVersion -ne "$NewVersion.0") { throw 'It is not the new version.' }
+        # No installer is at work any more, so it connects.
+        $id = Connect-Seat $seat
+        Assert-Tunnel $seat $id
+        Disconnect-Seat $seat
+    } finally { if ($file) { $file.Dispose() } }
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    Invoke-Installer $NewVersion 0
+    $null = Wait-Logged $skip 'Going back to the version before' 1
+    Assert-Installed $NewVersion
 }
