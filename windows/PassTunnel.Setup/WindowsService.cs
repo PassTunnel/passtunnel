@@ -10,8 +10,8 @@ internal static class WindowsService
 {
     /// For CreateService it is the account without a name.
     private const string Account = "LocalSystem";
-    private const uint Connect = 0x1, Create = 0x2, QueryConfig = 0x1, ChangeConfig = 0x2, QueryStatus = 0x4, Start = 0x10, Stop = 0x20, UserDefinedControl = 0x100, Delete = 0x10000, WriteAccess = 0x40000;
-    private const uint IsStopped = 1, IsRunning = 4;
+    private const uint Connect = 0x1, Create = 0x2, QueryConfig = 0x1, ChangeConfig = 0x2, QueryStatus = 0x4, Start = 0x10, Stop = 0x20, Delete = 0x10000;
+    private const uint IsStopped = 1, IsStopping = 3, IsRunning = 4;
     private const int DoesNotExist = 1060, AlreadyRunning = 1056, NotActive = 1062, CannotAccept = 1061, SpecificError = 1066;
 
     public static ServiceState State
@@ -73,28 +73,12 @@ internal static class WindowsService
         }
     }
 
-    /// From now on only administrators can send it the codes of `ServiceControl`.
-    public static void Close()
-    {
-        const uint accessList = 0x4;
-        var list = new RawSecurityDescriptor(ServiceControl.Access);
-        var bytes = new byte[list.BinaryLength];
-        list.GetBinaryForm(bytes, 0);
-        using var service = Open(Setup.Name, WriteAccess) ?? throw new InvalidOperationException("the service is missing");
-        if (!Native.SetServiceObjectSecurity(service.Value, accessList, bytes)) throw Native.Failed("the access to the service");
-    }
-
-    /// It connects nobody before `Admit`. An older one does not know the word.
+    /// Also one that is just stopping.
     public static void Run()
     {
         using var service = Open(Setup.Name, Start | QueryStatus) ?? throw new InvalidOperationException("the service is missing");
-        if (!Native.StartServiceW(service.Value, 1, [ServiceControl.WaitForSetup]) && Marshal.GetLastPInvokeError() != AlreadyRunning) throw Native.Failed("the service");
         var clock = Stopwatch.StartNew();
-        while (service.Status.State is not (IsRunning or IsStopped))
-        {
-            if (clock.Elapsed > TimeSpan.FromSeconds(60)) throw new TimeoutException("the service does not start");
-            Thread.Sleep(200);
-        }
+        Starts(() => service.Status.State, () => Native.StartServiceW(service.Value, 0, 0) ? 0 : Marshal.GetLastPInvokeError(), () => clock.Elapsed, () => Thread.Sleep(200));
         // One that crashes would be started again by Windows, as another process.
         var process = service.Status.ProcessId;
         Thread.Sleep(2000);
@@ -103,28 +87,35 @@ internal static class WindowsService
         throw new InvalidOperationException("the service does not keep running, exit code " + (status.ExitCode == SpecificError ? $"{status.ExitCode}/{status.SpecificExitCode}" : status.ExitCode));
     }
 
-    /// An older service does not know it, and needs it not.
-    public static void Admit()
+    /// <param name="start">Returns Windows' error, or 0.</param>
+    internal static void Starts(Func<uint> state, Func<int> start, Func<TimeSpan> clock, Action pause)
     {
-        using var service = Open(Setup.Name, UserDefinedControl);
-        if (service != null) Native.ControlService(service.Value, ServiceControl.Admit, new byte[28]);
+        // Windows would only say that it runs already.
+        Wait(() => state() != IsStopping, "the service does not stop");
+        if (start() is not (0 or AlreadyRunning) and var error) throw Native.Failed("the service", error);
+        Wait(() => state() is IsRunning or IsStopped, "the service does not start");
+
+        void Wait(Func<bool> isOver, string otherwise)
+        {
+            for (var since = clock(); !isOver(); pause())
+                if (clock() - since > TimeSpan.FromSeconds(60)) throw new TimeoutException(otherwise);
+        }
     }
 
     /// It ends a connection first and takes back its routes and DNS.
-    /// <param name="keepFromConnecting">Null: a connection may end. Otherwise the service itself says whether there is one, in the same step in which it stops. This is for
-    /// an older one, which cannot: null when there is a connection, and until it is closed none begins.</param>
+    /// <param name="keepFromConnecting">Null: a connection may end. Otherwise it returns null when there is one, and until it is closed none begins.</param>
     /// <returns>False: there is a connection, and nothing has happened.</returns>
     public static bool Halt(Action<string> say, Func<IDisposable?>? keepFromConnecting = null)
     {
-        const uint synchronize = 0x100000, timeout = 0x102;
-        using var service = Open(Setup.Name, Stop | UserDefinedControl | QueryStatus);
+        const uint synchronize = 0x100000, timeout = 0x102, stop = 1;
+        using var service = Open(Setup.Name, Stop | QueryStatus);
         if (service == null) return true;
         var id = service.Status.ProcessId;
         var process = id == 0 ? 0 : Native.OpenProcess(synchronize, false, id);
         try
         {
             var clock = Stopwatch.StartNew();
-            if (!Stops(() => service.Status.State == IsStopped, code => Native.ControlService(service.Value, code, new byte[28]) ? 0 : Marshal.GetLastPInvokeError(), keepFromConnecting, say,
+            if (!Stops(() => service.Status.State == IsStopped, () => Native.ControlService(service.Value, stop, new byte[28]) ? 0 : Marshal.GetLastPInvokeError(), keepFromConnecting, say,
                 () => clock.Elapsed, () => Thread.Sleep(200))) return false;
             // Its files are in use until then.
             if (process != 0 && Native.WaitForSingleObject(process, 30_000) == timeout) throw new TimeoutException("the process of the service does not end");
@@ -133,37 +124,22 @@ internal static class WindowsService
         finally { if (process != 0) Native.CloseHandle(process); }
     }
 
-    /// <param name="send">Returns Windows' error, or 0.</param>
-    internal static bool Stops(Func<bool> isStopped, Func<uint, int> send, Func<IDisposable?>? keepFromConnecting, Action<string> say, Func<TimeSpan> clock, Action pause)
+    /// <param name="stop">Returns Windows' error, or 0.</param>
+    internal static bool Stops(Func<bool> isStopped, Func<int> stop, Func<IDisposable?>? keepFromConnecting, Action<string> say, Func<TimeSpan> clock, Action pause)
     {
-        const uint stop = 1, asks = ServiceControl.StopIfIdle;
-        var (code, isAccepted) = (keepFromConnecting == null ? stop : asks, false);
-        IDisposable? kept = null;
-        try
+        if (isStopped()) return true;
+        using var kept = keepFromConnecting?.Invoke();
+        if (keepFromConnecting != null)
         {
-            while (!isStopped())
-            {
-                // Once it has said yes, it stops by itself. The ordinary stop would end whatever there is.
-                if (!isAccepted)
-                {
-                    var error = send(code);
-                    if (code == asks && error is 0 or (int)ServiceControl.Busy or (int)ServiceControl.NotImplemented)
-                        say($"The code {asks} to the service: {error switch { 0 => "accepted, it stops", (int)ServiceControl.Busy => $"{error}, somebody is connected", _ => $"{error}, it does not know it" }}");
-                    if (error == 0) isAccepted = code == asks;
-                    else if (error is not (NotActive or CannotAccept))
-                    {
-                        if (code != asks || error is not ((int)ServiceControl.Busy or (int)ServiceControl.NotImplemented)) throw Native.Failed("the service", error);
-                        if (error == ServiceControl.Busy || (kept = keepFromConnecting!()) == null) return false;
-                        code = stop;
-                        continue;
-                    }
-                }
-                if (clock() > TimeSpan.FromSeconds(60)) throw new TimeoutException("the service does not stop");
-                pause();
-            }
-            return true;
+            say(kept == null ? "Somebody is connected or just connecting, so the service goes on" : "Nobody is connected, and nobody can connect until the service has stopped");
+            if (kept == null) return false;
         }
-        finally { kept?.Dispose(); }
+        for (; !isStopped(); pause())
+        {
+            if (stop() is not (0 or NotActive or CannotAccept) and var error) throw Native.Failed("the service", error);
+            if (clock() > TimeSpan.FromSeconds(60)) throw new TimeoutException("the service does not stop");
+        }
+        return true;
     }
 
     /// Windows only marks a service as deleted while anybody has it open.

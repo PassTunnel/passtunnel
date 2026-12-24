@@ -115,9 +115,14 @@ internal static class Update
         {
             File.Copy(Environment.ProcessPath!, Helper);
             using var helper = Run(Helper, $"finish-update {chosen}", isLed: true);
-            if (Lead(helper.StandardOutput, helper.StandardInput, UntilReady, UntilStarted)) return ExitCode.Ok;
-            // It reads what belongs to the person, and that can take for ever.
-            if (!helper.WaitForExit(TimeSpan.FromSeconds(5))) helper.Kill();
+            if (Lead(helper.StandardOutput, helper.StandardInput, UntilReady, UntilStarted, out var isTold)) return ExitCode.Ok;
+            if (!helper.WaitForExit(TimeSpan.FromSeconds(5)))
+            {
+                // Then its installer can run after all, and it alone goes back, starts the service and opens the app. It ends by itself.
+                if (isTold) return ExitCode.Failed;
+                // It reads what belongs to the person, and that can take for ever.
+                helper.Kill();
+            }
             var code = helper.WaitForExit(TimeSpan.FromSeconds(5)) ? (ExitCode)helper.ExitCode : ExitCode.Failed;
             Tidy();
             return code is ExitCode.Damaged or ExitCode.Newer or ExitCode.InUse ? code : ExitCode.Failed;
@@ -130,11 +135,14 @@ internal static class Update
     }
 
     /// The copy starts nothing without a word from here, and one that is too slow never gets it. After the word it starts the installer or ends.
+    /// <param name="isTold">Whether it has got the word. From then on nobody ends it.</param>
     /// <returns>Whether the installer runs.</returns>
-    public static bool Lead(TextReader copy, TextWriter orders, TimeSpan untilReady, TimeSpan untilStarted)
+    public static bool Lead(TextReader copy, TextWriter orders, TimeSpan untilReady, TimeSpan untilStarted, out bool isTold)
     {
+        isTold = false;
         var isReady = Task.Run(() => Says(Ready));
         if (!isReady.Wait(untilReady) || !isReady.Result) return false;
+        isTold = true;
         orders.WriteLine(Go);
         orders.Flush();
         var isStarted = Task.Run(() => Says(Started));
@@ -162,8 +170,10 @@ internal static class Update
         Write(chosen.Version, null);
         var ranBefore = machine.Service == ServiceState.Running;
         Process installer;
+        Offspring offspring;
         try
         {
+            offspring = new();
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
             // The app closes itself as soon as it hears that the installer runs.
             if (chosen.By is { } by && WindowsMachine.RunsAppIn(by.Session)) NoteApp();
@@ -178,7 +188,8 @@ internal static class Update
             throw;
         }
         say(Started);
-        using (installer) After(machine, chosen.Version, () => Wait(installer, chosen.By != null, say), ranBefore, code => Write(chosen.Version, code), OpenApp, () => Run(WindowsMachine.InstalledSetup, "tidy").Dispose());
+        using (offspring)
+        using (installer) After(machine, chosen.Version, () => Wait(installer, offspring, chosen.By != null, say), ranBefore, code => Write(chosen.Version, code), OpenApp, () => Run(WindowsMachine.InstalledSetup, "tidy").Dispose());
 
         void OpenApp()
         {
@@ -213,30 +224,35 @@ internal static class Update
     {
         var code = (int)ExitCode.Failed;
         Try("wait for the installer", () => code = wait());
-        var record = new Record();
-        Try("read what is installed", () =>
+        // Until everything is back. What another installer is doing is neither read nor changed.
+        IDisposable? alone = null;
+        Try("wait for another installer", () => alone = machine.KeepOthersOut());
+        using (alone)
         {
-            record = machine.Record;
-            // What counts is what is there now.
-            code = record.Version == version && !record.IsUnfinished ? 0 : code == 0 ? (int)ExitCode.Failed : code;
-        });
-        // The installer was ended in the middle, or did not find the way back.
-        if (record is { IsUnfinished: true, Version: not null }) Try("go back to the version before", () =>
-        {
-            using var alone = machine.KeepOthersOut();
-            // Another installer goes back by itself.
-            if (alone != null) new Setup(machine).GoBack();
-        });
-        Try("write down how it ended", () => write(code));
-        if (code != 0 && ranBefore) Try("start the service again", () =>
-        {
-            if (machine.Service != ServiceState.Stopped) return;
-            machine.StartService();
-            machine.AdmitConnections();
-        });
-        machine.Say(code == 0 ? $"The update to {version} is done" : $"The update to {version} ended with {code}");
-        Try("open the app again", openApp);
-        Try("tidy up", tidy);
+            if (alone == null) machine.Say("Another installer does not end, so the files and the service are left to it");
+            else
+            {
+                var record = new Record();
+                Try("read what is installed", () =>
+                {
+                    record = machine.Record;
+                    // What counts is what is there now.
+                    code = record.Version == version && !record.IsUnfinished ? 0 : code == 0 ? (int)ExitCode.Failed : code;
+                });
+                // The installer was ended in the middle, or did not find the way back.
+                if (record is { IsUnfinished: true, Version: not null }) Try("go back to the version before", () => new Setup(machine).GoBack());
+                // One that runs just goes on.
+                if (code != 0 && ranBefore) Try("start the service again", () =>
+                {
+                    if (machine.Service != ServiceState.Missing) machine.StartService();
+                });
+            }
+            Try("write down how it ended", () => write(code));
+            machine.Say(code == 0 ? $"The update to {version} is done" : $"The update to {version} ended with {code}");
+            Try("open the app again", openApp);
+            // It is a program of the installed files. Otherwise the next update does it.
+            if (alone != null) Try("tidy up", tidy);
+        }
 
         void Try(string what, Action action)
         {
@@ -245,14 +261,16 @@ internal static class Update
         }
     }
 
-    /// For the installer and the setup that it runs, which goes on alone when somebody ends the installer.
+    /// For the installer and the setup that it runs, which goes on alone when somebody ends the installer. That of another installer is none of ours.
     /// <param name="isSilent">Then it has a limit. Another one can show a message that somebody has to read, and until then nobody knows how it ended.</param>
     /// <returns>The exit code of the installer.</returns>
-    private static int Wait(Process installer, bool isSilent, Action<string> say)
+    private static int Wait(Process installer, Offspring offspring, bool isSilent, Action<string> say)
     {
         if (isSilent) End(installer);
         else installer.WaitForExit();
-        foreach (var setup in WindowsMachine.SetupsOfInstallers) using (setup) End(setup);
+        foreach (var setup in WindowsMachine.SetupsOfInstallers)
+            using (setup)
+                if (offspring.Has(setup)) End(setup);
         return installer.ExitCode;
 
         // One that hangs is ended wherever it is, and `After` goes back from there. Otherwise there would be no service and no app, and no other update.

@@ -9,7 +9,6 @@
     <ProjectReference Include="../PassTunnel.ServiceClient/PassTunnel.ServiceClient.csproj" />
     <Compile Include="../../Tests/windows/core-interface/PassTunnelCore.cs" Link="PassTunnelCore.cs" />
     <Compile Include="../Shared/AdapterDevice.cs" Link="AdapterDevice.cs" />
-    <Compile Include="../Shared/ServiceControl.cs" Link="ServiceControl.cs" />
     <InternalsVisibleTo Include="PassTunnel.Service.Tests" />
   </ItemGroup>
 </Project>

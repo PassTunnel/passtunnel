@@ -19,7 +19,7 @@ internal static class SetupChecks
         ("nobody loses a connection that begins in the last moment of an update", KeepsLastMoment),
         ("a silent update ends no app, and waits for one that ends by itself", Silent),
         ("a silent update after a power cut ends no app and no connection either", SilentAfterPowerCut),
-        ("going back ends no connection either, and the next installer finishes it", KeepsWhenGoingBack),
+        ("going back ends no connection either, also when nobody knows whether the service has stopped, and the next installer finishes it", KeepsWhenGoingBack),
         ("the service can connect after every installation, also one that went back", Admits),
         ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
@@ -129,7 +129,6 @@ internal static class SetupChecks
         machine.EndsByItself = true;
         Same(ExitCode.Ok, new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true), "with one that ends");
         Same((V2, false), (machine.Kept.Version, machine.HasLostConnection), "afterwards");
-        That(machine.IsServiceClosed, "others can send codes to the service");
         // The word alone does nothing.
         machine = Unpacked(Installed(), V2);
         machine.AppRuns = true;
@@ -168,10 +167,11 @@ internal static class SetupChecks
         good.AppRuns = false;
         new Setup(good).Install(V2, null, isUpdate: true, isSilent: true);
         var kept = 0;
+        foreach (var hangs in new[] { false, true })
         for (var at = 1; ; at++)
         {
             var machine = Unpacked(Installed(), V2);
-            (machine.AppRuns, machine.ConnectsWith) = (false, V2);
+            (machine.AppRuns, machine.ConnectsWith, machine.Hangs) = (false, V2, hangs);
             machine.FailsAt = machine.Changes + at;
             if (machine.FailsAt > good.Changes) break;
             var code = Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true));
@@ -183,7 +183,7 @@ internal static class SetupChecks
             Same(ExitCode.Ok, new Setup(Unpacked(machine, V2)).Install(V2, null, isUpdate: true, isSilent: true), $"change {at}: the next installer");
             Same((V2, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"change {at}: afterwards");
         }
-        That(kept > 0, "nothing failed after somebody had connected");
+        Same((true, 0), (kept > 0, kept % 2), "how many failed after somebody had connected");
     }
 
     private static void Admits()

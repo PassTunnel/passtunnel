@@ -14,7 +14,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/AdapterDevice.cs" Link="AdapterDevice.cs" />
-    <Compile Include="../Shared/ServiceControl.cs" Link="ServiceControl.cs" />
     <InternalsVisibleTo Include="PassTunnel.Setup.Checks" />
   </ItemGroup>
 </Project>

@@ -320,9 +320,6 @@ internal static class Native
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool ControlService(IntPtr service, uint control, out ServiceStatus status);
 
-    [DllImport("advapi32", SetLastError = true)]
-    public static extern bool QueryServiceObjectSecurity(IntPtr service, uint what, byte[] security, int size, out int needed);
-
     [DllImport("advapi32")]
     public static extern bool CloseServiceHandle(IntPtr handle);
 

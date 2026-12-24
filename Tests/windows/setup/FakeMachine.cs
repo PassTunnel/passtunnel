@@ -180,19 +180,29 @@ internal sealed class FakeMachine : IMachine
     /// Somebody connects after the last look, just before the service stops.
     public bool ConnectsAtTheEnd { get; set; }
 
-    /// The setup takes longer than the service waits for it, and somebody connects with this version.
+    /// The installer was ended and the setup goes on alone, so the service connects, and somebody does with this version.
     public ReleaseVersion? ConnectsWith { get; set; }
 
-    /// Another installer is at work.
+    /// Another installer is at work and does not end.
     public bool IsLocked { get; set; }
-    public IDisposable? KeepOthersOut() => IsLocked ? null : new MemoryStream();
+
+    /// This one keeps the others out.
+    public bool IsAlone { get; private set; }
+    public IDisposable? KeepOthersOut()
+    {
+        if (IsLocked) return null;
+        IsAlone = true;
+        return new Reservation(() => IsAlone = false);
+    }
+
+    /// The service of `ConnectsWith` neither stops nor says no.
+    public bool Hangs { get; set; }
 
     /// Whether an update without a yes has ended one.
     public bool HasLostConnection { get; private set; }
 
-    /// Whether nobody but administrators can send codes to the service, and whether it connects anybody.
-    public bool IsServiceClosed { get; set; }
-    public bool Connects { get; private set; } = true;
+    /// Whether the service connects anybody, also while an installer runs.
+    public bool Connects => State == ServiceState.Running && !IsStopping && !Kept.IsUnfinished;
 
     /// Somebody connects while the app is closed.
     public bool ConnectsMeanwhile { get; set; }
@@ -214,29 +224,29 @@ internal sealed class FakeMachine : IMachine
         State = ServiceState.Missing;
     });
 
-    public void StartService() => Do(() =>
+    public void StartService()
     {
+        if (State != ServiceState.Running || IsStopping) Start();
+    }
+
+    /// Windows does not say yet that it has stopped.
+    public bool IsStopping { get; set; }
+
+    private void Start() => Do(() =>
+    {
+        IsStopping = false;
         Need(State != ServiceState.Missing, "a missing service is started");
         var files = Folders.GetValueOrDefault(Place.Installed);
         Need(IsServiceOurs, "another program is started as our service");
         if (files == null || !files.IsProtected || Members == null || files.Version == Broken) throw new InvalidOperationException("the service does not keep running");
         Folders[Place.Installed] = files with { HasState = true };
-        (State, Connects) = (ServiceState.Running, false);
+        State = ServiceState.Running;
         HasConnection |= files.Version == ConnectsWith;
     });
 
-    public void CloseService()
-    {
-        if (!IsServiceClosed) Do(() => IsServiceClosed = true);
-    }
-
-    public void AdmitConnections()
-    {
-        if (!isOff) Connects = true;
-    }
-
     public bool StopIdleService()
     {
+        if (Hangs && State == ServiceState.Running && Folders[Place.Installed].Version == ConnectsWith) throw new TimeoutException("the service does not stop");
         HasConnection |= ConnectsAtTheEnd;
         if (HasConnection) return false;
         StopService();

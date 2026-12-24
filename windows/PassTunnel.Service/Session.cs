@@ -15,6 +15,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     private readonly TaskCompletionSource<Reply> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private OpenVpnControl? control;
+    private OpenVpnLog? log;
     private TunnelFilter? filter;
     private string? stopReason;
 
@@ -43,11 +44,17 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         ended.SetResult(end);
     }) { IsBackground = true }.Start();
 
-    /// The filter last: until everything else is undone, nothing gets around the tunnel.
-    private void CleanUp()
+    private void CleanUp() => CleanUp(state.Journal.Undo, () => filter?.Dispose(), () => log?.Close());
+
+    /// The filter after everything else that is undone: until then, nothing gets around the tunnel. Then the log, by which the setup sees that it is over.
+    internal static void CleanUp(Action undo, Action dropFilter, Action closeLog)
     {
-        try { state.Journal.Undo(); }
-        finally { filter?.Dispose(); }
+        try { undo(); }
+        finally
+        {
+            try { dropFilter(); }
+            finally { closeLog(); }
+        }
     }
 
     /// However a session ends, its reply has the first reason, and says whether the sign-in was sent.
@@ -81,14 +88,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
     private Reply Run()
     {
-        // Open from here to the end: by this the installer sees that somebody connects, also before openvpn.exe runs (`HasConnection` in PassTunnel.Setup).
-        var log = new OpenVpnLog(state.OpenVpnLogPath);
-        try { return Run(log); }
-        finally { log.Close(); }
-    }
-
-    private Reply Run(OpenVpnLog log)
-    {
+        // Open from here to the end of `CleanUp`: by this the setup sees that somebody connects, also before openvpn.exe runs (`KeepFromConnecting` in PassTunnel.Setup).
+        var log = this.log = OpenVpnLog.Open(state.OpenVpnLogPath);
         state.Journal.Undo();
         // The installer's own copy, which no other program updates or removes (docs/WINDOWS_INSTALLER.md).
         var openvpn = Path.Combine(AppContext.BaseDirectory, "openvpn", "openvpn.exe");

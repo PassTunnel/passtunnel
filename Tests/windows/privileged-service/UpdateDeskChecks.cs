@@ -30,7 +30,7 @@ internal static class UpdateDeskChecks
     {
         public string Folder { get; } = Path.Combine(Directory.CreateTempSubdirectory("passtunnel-desk-").FullName, "update");
         public Clock Clock { get; } = new();
-        public SessionManager Sessions { get; init; } = new(null!, (_, _, _) => throw new InvalidOperationException(), _ => "", () => new HashSet<string>());
+        public SessionManager Sessions { get; init; } = new(null!, (_, _, _) => throw new InvalidOperationException(), _ => "", () => new HashSet<string>(), () => false);
         public List<string> Runs { get; } = [];
         public Func<Task<int?>> Setup { get; set; } = () => Task.FromResult<int?>(0);
         public DateTimeOffset? Failed { get; set; }
@@ -183,48 +183,52 @@ internal static class UpdateDeskChecks
         File.WriteAllText(Path.Combine(world.Folder, UpdateDesk.Installer), "left by a power cut");
         world.Desk.Clear();
         Check("what a crash has left goes at the start", world.IsClean);
-        Check("nobody updates while the service stops", world.Sessions.CloseIfIdle() && world.Say(Update(), Installer) == "service_stopping");
-        world = new World();
-        world.Sessions.WaitForSetup();
-        Check("or while the setup is not done with it", world.Say(Update(), Installer) == UpdateCodes.Updating);
+        Check("nobody updates while the service stops", Stopping(world.Sessions) && world.Say(Update(), Installer) == "service_stopping");
+
+        static bool Stopping(SessionManager sessions)
+        {
+            sessions.Shutdown();
+            return true;
+        }
     }
 
-    /// The last look and the stop are one step. With tunnels that are made up.
+    /// With tunnels that are made up.
     public static void Run(PassTunnelCore core)
     {
         var connection = new OwnerChecks.World(core);
-        Check("the service does not stop for an update while somebody is connected", !connection.Manager.CloseIfIdle() && connection.Session!.Stopped == null);
         var world = new World { Sessions = connection.Manager };
-        Check("and takes none, from nobody", world.Say(Update(), Installer, OwnerChecks.Alice) == "already_connected" && world.Say(Update(), Installer, OwnerChecks.Bob) == "in_use" && world.Runs.Count == 0);
+        Check("the service takes no update while somebody is connected, from nobody", world.Say(Update(), Installer, OwnerChecks.Alice) == "already_connected" && world.Say(Update(), Installer, OwnerChecks.Bob) == "in_use" && world.Runs.Count == 0);
+        connection.IsBeingInstalled = true;
         connection.Ask(OwnerChecks.Alice, "disconnect");
-        Check("it does when the connection is over", connection.Manager.CloseIfIdle());
-        Check("and connects nobody from then on", connection.Connect(OwnerChecks.Alice).Result.Code == "service_stopping");
+        var before = connection.Session;
+        Check("while an installer is at work, nobody connects", connection.Connect(OwnerChecks.Alice).Result.Code == UpdateCodes.Updating && connection.Session == before);
+        connection.IsBeingInstalled = false;
+        var asked = connection.Connect(OwnerChecks.Alice);
+        Check("and at once when it is done, or was ended", connection.Session != before && connection.Ask(OwnerChecks.Alice, "status").Code == "connecting");
+        // The setup has the log when the session wants it.
+        connection.Session!.End(new(UpdateCodes.Updating));
+        Check("a connect that finds the log held says so", asked.Result.Code == UpdateCodes.Updating && connection.Session.Ended.Result.Code == UpdateCodes.Updating);
+        Check("and leaves nothing behind", connection.Ask(OwnerChecks.Alice, "status") is { Code: "disconnected", LastEnd.Reason: Reasons.Requested } && !connection.Connect(OwnerChecks.Alice).IsCompleted);
 
-        connection = new OwnerChecks.World(core, isUp: false);
-        Check("one that is only being made counts", !connection.Manager.CloseIfIdle() && connection.Session!.Stopped == null);
-
-        connection = new OwnerChecks.World(core);
-        connection.Ask(OwnerChecks.Alice, "disconnect");
-        connection.Manager.WaitForSetup();
-        Check("a service that the setup has just started connects nobody", connection.Connect(OwnerChecks.Alice).Result.Code == UpdateCodes.Updating);
-        connection.Manager.Admit();
-        _ = connection.Connect(OwnerChecks.Alice);
-        Check("until the setup says so", connection.Session is { Stopped: null } && connection.Ask(OwnerChecks.Alice, "status").Code == "connecting");
-
-        // Many who connect at the moment of the stop: each is either there, and keeps the service from stopping, or refused.
-        var torn = 0;
-        for (var i = 0; i < 200; i++)
+        foreach (var wrong in new[] { "", "undo", "filter" })
         {
-            var race = new OwnerChecks.World(core);
-            race.Ask(OwnerChecks.Alice, "disconnect");
-            var before = race.Session;
-            using var start = new Barrier(2);
-            var connects = Task.Run(() => { start.SignalAndWait(); _ = race.Connect(OwnerChecks.Bob); });
-            start.SignalAndWait();
-            var stops = race.Manager.CloseIfIdle();
-            connects.Wait();
-            if (stops == (race.Session != before)) torn++;
+            List<string> done = [];
+            void Step(string name)
+            {
+                done.Add(name);
+                if (name == wrong) throw new InvalidOperationException();
+            }
+            try { Session.CleanUp(() => Step("undo"), () => Step("filter"), () => Step("log")); }
+            catch (InvalidOperationException) { }
+            Check($"the log is closed at the very end{(wrong == "" ? "" : $", also when \"{wrong}\" fails")}", string.Join(' ', done) == "undo filter log");
         }
-        Check("a connect and the stop never both succeed", torn == 0);
+        // Other systems do not keep a program from writing to a file that another one has open.
+        if (!OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(Path.GetTempPath(), $"passtunnel-log-{Guid.NewGuid()}");
+        using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read)) Check("a log that the setup holds is no failure", Code(() => OpenVpnLog.Open(path)) == UpdateCodes.Updating);
+        OpenVpnLog.Open(path).Close();
+        OpenVpnLog.Open(path).Close();
+        Check("one that was closed can be opened again", true);
+        File.Delete(path);
     }
 }

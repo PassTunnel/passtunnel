@@ -60,10 +60,7 @@ internal static class Native
     public static extern bool ChangeServiceConfig2W(nint service, uint level, ref ServiceDescription description);
 
     [DllImport("advapi32", SetLastError = true)]
-    public static extern bool StartServiceW(nint service, uint count, [In, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] arguments);
-
-    [DllImport("advapi32", SetLastError = true)]
-    public static extern bool SetServiceObjectSecurity(nint service, uint what, byte[] security);
+    public static extern bool StartServiceW(nint service, uint count, nint arguments);
 
     [DllImport("advapi32", SetLastError = true)]
     public static extern bool ControlService(nint service, uint control, byte[] status);
@@ -144,6 +141,15 @@ internal static class Native
 
     [DllImport("kernel32")]
     public static extern bool CloseHandle(nint handle);
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint CreateJobObjectW(nint security, string? name);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool AssignProcessToJobObject(nint job, nint process);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool IsProcessInJob(nint process, nint job, out bool isIn);
 
     [DllImport("kernel32", SetLastError = true)]
     public static extern bool ProcessIdToSessionId(uint process, out uint session);
