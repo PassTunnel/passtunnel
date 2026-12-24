@@ -199,7 +199,7 @@ internal static class Frame
     /// It is deeper too: a list of sessions, each with its tunnel and the lists in that.
     private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip, MaxDepth = 6 };
 
-    public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, Json);
+    public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, value is Reply ? ReplyJson : Json);
 
     public static async Task Write<T>(Stream stream, T value, CancellationToken cancel)
     {
