@@ -337,8 +337,8 @@ function Get-MachineState {
         if ($entry.PSChildName -eq 'KslD' -and $entry.GetValue('ImagePath') -match '^system32\\drivers\\wd\\[^\\]+$') { return }
         # Defender updates itself at any time, with another path and other rights. Of its services, only that they are there.
         if ($entry.PSChildName -in 'MDCoreSvc', 'WdAiNisDrv', 'WdFilter', 'WdNisSvc', 'WinDefend') { return "service entry $($entry.PSChildName)" }
-        # Windows itself changes how this one starts.
-        $settings = foreach ($name in 'ImagePath', 'ObjectName', 'Type', 'Start') { if ($name -ne 'Start' -or $entry.PSChildName -ne 'TrustedInstaller') { "$name=$($entry.GetValue($name))" } }
+        # Windows itself changes how these two start: the second one does it by its own downloads.
+        $settings = foreach ($name in 'ImagePath', 'ObjectName', 'Type', 'Start') { if ($name -ne 'Start' -or $entry.PSChildName -notin 'TrustedInstaller', 'BITS') { "$name=$($entry.GetValue($name))" } }
         # Not even administrators may read it for each.
         $security = try { $entry.OpenSubKey('Security') } catch { }
         if ($security) { $settings += "access=$(Get-Digest ($security.GetValue('Security') -join ','))" }
