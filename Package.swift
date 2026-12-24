@@ -25,9 +25,9 @@ let package = Package(
     // Declared on every platform, so one Package.resolved (and Dependabot, which runs on Linux) covers them all.
     dependencies: [
         // App updates, in the app and in `passtunnel update`.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
         // CryptoKit's API on Linux (`crypto` above); Apple platforms use CryptoKit and never build it.
-        .package(url: "https://github.com/apple/swift-crypto", exact: "5.2.0")
+        .package(url: "https://github.com/apple/swift-crypto", exact: "5.4.0")
     ],
     targets: [
         // The OpenVPN config sanitizer and the openfortivpn config renderer: the only portable code the

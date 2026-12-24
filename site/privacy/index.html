@@ -41,7 +41,7 @@
       "url": "https://passtunnel.github.io/privacy/",
       "name": "Privacy policy",
       "description": "PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up, on the Mac and on Windows to GitHub to check for updates and, on the Mac when you ask, to Apple’s time server.",
-      "dateModified": "2026-12-23",
+      "dateModified": "2026-12-24",
       "inLanguage": "en",
       "isPartOf": {
         "@type": "WebSite",
@@ -131,7 +131,7 @@
       <p class="eyebrow">Privacy</p>
       <h1 id="doc-title">Privacy policy</h1>
       <p class="doc-lead">PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up, on the Mac and on Windows to GitHub to check for updates and, on the Mac when you ask, to Apple’s time server.</p>
-      <p class="doc-date">Last updated: <time datetime="2026-12-23">December 23, 2026</time></p>
+      <p class="doc-date">Last updated: <time datetime="2026-12-24">December 24, 2026</time></p>
     </header>
 
     <div class="card card-soft doc-summary">
@@ -161,7 +161,7 @@
 
     <section id="collected" aria-labelledby="collected-title">
       <h2 id="collected-title">Information collected</h2>
-      <p>None. The apps contain no analytics, advertising, tracking or crash-reporting code, and nothing you enter in them is sent to the project. There is nothing to sell or share, and nothing is.</p>
+      <p>None. The apps contain no analytics, advertising, tracking or crash-reporting code, and nothing you enter in them is sent to the project. There is nothing to sell or share, and nothing is. The project sees only how often GitHub’s files were downloaded (<a class="text-link" href="#project-sees">what that says</a>).</p>
     </section>
 
     <section id="device" aria-labelledby="device-title">
@@ -213,7 +213,7 @@
       <h3>Windows</h3>
       <ul>
         <li><strong>Your VPN servers.</strong> The OpenVPN that comes with PassTunnel connects to the servers in your profiles. Your user name, password, one-time code and client certificate are sent only there.</li>
-        <li><strong>Updates.</strong> The app asks GitHub (<code>api.github.com</code>) once a day which versions there are, and downloads an update from GitHub only when you click Update or run <code>passtunnel update</code>. The request names PassTunnel, and neither you nor your version. GitHub receives it like any other web request, under GitHub’s own privacy statement. You can turn the daily check off in the settings.</li>
+        <li><strong>Updates.</strong> The app asks GitHub (<code>api.github.com</code>) once a day which versions there are, reads the small signed file of the newest one, and downloads an update from GitHub only when you click Update or run <code>passtunnel update</code>. The requests name PassTunnel, and neither you nor your version. GitHub receives them like any other web request, under GitHub’s own privacy statement. You can turn the daily check off in the settings.</li>
       </ul>
 
       <h3>Android</h3>
@@ -221,6 +221,9 @@
 
       <h3>iPhone</h3>
       <p>The app makes no network connections. The VPN connection is made by the VPN app you already use; when you share a profile’s configuration with it, the configuration goes without your credentials.</p>
+
+      <h3 id="project-sees">What the project sees of this</h3>
+      <p>GitHub shows how often each file of a release was downloaded, to everybody. From the update feed for the Mac and the signed file for Windows the project can tell roughly how many computers look for updates on a day. It sees only that total: not who, where or which computer.</p>
     </section>
 
     <section id="permissions" aria-labelledby="permissions-title">

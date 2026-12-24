@@ -16,6 +16,7 @@ internal static class UpdateChecks
     [
         ("a newer version is shown, and its page is the project's", NewerShown),
         ("it asks once a day, also over restarts and when nobody answers", OnceADay),
+        ("the daily look also reads what the newest release has signed", DailyProof),
         ("it does not ask when that is turned off, unless the user does", TurnedOff),
         ("a clock that was set back does not stop it", ClockSetBack),
         ("what was found stays until it is installed", FoundStays),
@@ -128,6 +129,40 @@ internal static class UpdateChecks
             Same(2, world.Releases.Asked, "asked on the second day");
             Same(answer == null ? UpdateState.Failed : UpdateState.UpToDate, world.App.Settings.Update, "update");
         }
+    }
+
+    private static void DailyProof()
+    {
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        foreach (var (what, statement, installs) in new (string, byte[]?, bool)[]
+        {
+            ("signed", Signed("9.8.7", Installer), true), ("no answer", null, true), ("another key", Signed("9.8.7", Installer, other), false), ("another version", Signed("9.8.6", Installer), false)
+        })
+        {
+            var world = Offer();
+            if (statement == null) world.Releases.Assets.Remove(6);
+            else world.Releases.Assets[6] = statement;
+            world.Pass(120);
+            Same((true, installs, UpdateState.Available), (world.App.Settings.HasNewVersion, world.App.Settings.ShowsInstall, world.App.Settings.Update), what);
+            Same("6", string.Join(' ', world.Releases.Downloaded), $"{what}: downloads");
+        }
+
+        // Also when the newest is the installed one. Not when the user asks, and never more than once a day.
+        var newest = new World();
+        newest.Releases.Answer = Answer($"v{newest.Own}");
+        newest.Releases.Assets[6] = Signed(newest.Own.ToString(), Installer);
+        Check(newest);
+        Same(0, newest.Releases.Downloaded.Count, "downloads when the user asks");
+        for (var day = 1; day <= 2; day++)
+        {
+            newest.Time.Set(Start.AddSeconds(day * (Day + 120)));
+            newest.Pass(120);
+            Same((day, UpdateState.UpToDate), (newest.Releases.Downloaded.Count, newest.App.Settings.Update), $"day {day}");
+        }
+        newest.App.Settings.CheckForUpdates = false;
+        newest.Time.Set(Start.AddSeconds(5 * Day));
+        newest.Pass(120);
+        Same(2, newest.Releases.Downloaded.Count, "downloads when it is turned off");
     }
 
     private static void TurnedOff()
@@ -542,13 +577,15 @@ internal static class UpdateChecks
         Found(asked);
         Click(asked);
         asked.Releases.Answer = Answer("v9.8.8");
+        asked.Releases.Assets[6] = Signed("9.8.8", Installer);
         asked.Pass(120);
         asked.Time.Set(Start.AddSeconds(2 * Day));
         asked.Pass(1);
         Same("9.8.8", asked.App.Settings.NewVersion!.ToString(), "looked meanwhile");
         ((UpdateQuestion)asked.App.Dialog!).Update.Execute(null);
         asked.Loop.Settle();
-        Same((0, 0), (asked.Releases.Downloaded.Count, asked.Installer.Started.Count), "after the answer");
+        // Of the daily look, and not of the click.
+        Same(("6", 0), (string.Join(' ', asked.Releases.Downloaded), asked.Installer.Started.Count), "after the answer");
     }
 
     private static void ShownIsInstalled()
@@ -828,7 +865,8 @@ internal static class UpdateChecks
         world.Restart();
         world.Pass(120);
         That(world.App.Settings.HasNewVersion, "it was not found");
-        Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Started.Count), "downloads and starts without a click");
+        // The small file of each day, never the installer.
+        Same(("6 6", 0), (string.Join(' ', world.Releases.Downloaded), world.Installer.Started.Count), "downloads and starts without a click");
     }
 
     private static void InstallerEnds()

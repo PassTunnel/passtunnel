@@ -136,18 +136,32 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     /// Looks no further than this, so that no answer keeps it busy. All releases of years.
     private const int Pages = 5;
 
+    /// <param name="proves">Whether to read what the newest release has signed too, also when that is the installed one. GitHub counts these downloads,
+    /// so their number says how many copies look for updates, as that of the Mac's signed feed does.</param>
     /// <returns>Null when there is nothing newer.</returns>
     /// <exception cref="UpdateFailed">There is no answer, or none that makes sense.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
-    public async Task<Release?> Look(bool withBetas, CancellationToken cancel)
+    public async Task<Release?> Look(bool withBetas, CancellationToken cancel, bool proves = false)
     {
         for (var page = 1; page <= Pages; page++)
         {
             if (await releases.List(page, cancel) is not { } answer || !Release.TryRead(answer, withBetas, out var found, out var count)) throw new UpdateFailed(UpdateProblem.NoAnswer);
             // The first page is enough, unless it has only releases for others: the later ones are older.
-            if (found != null || count < IReleases.PerPage) return found?.Version > own ? found : null;
+            if (found == null && count == IReleases.PerPage) continue;
+            if (proves && found != null) found = await Prove(found, cancel);
+            return found?.Version > own ? found : null;
         }
         return null;
+    }
+
+    /// <returns>Without the statement when this copy could not install the release with it, for example because the key has changed. Then only its page is offered.</returns>
+    private async Task<Release> Prove(Release release, CancellationToken cancel)
+    {
+        if (key == null || release.Statement == null) return release;
+        using var text = new MemoryStream();
+        // Without an answer now, the click asks again.
+        if (!await releases.Download(release.Statement.Value, UpdateStatement.MaxBytes, text, _ => { }, cancel)) return release;
+        return UpdateStatement.Read(text.ToArray(), key)?.Version == release.Version ? release : release with { Statement = null };
     }
 
     /// Downloads the update, checks it and has it started.
