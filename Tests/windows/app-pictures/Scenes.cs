@@ -245,7 +245,7 @@ internal static class Scenes
             new(FailureKind.Dropped, true, "the server no longer answers"),
             string.Format(Texts.ActivityDropped, "the server no longer answers"))),
         new("12-error-unreadable", () => Profile(p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
-        new("12-error-conflict", () => Fail(new(FailureKind.Conflict, SignInSent: true, Reason: string.Format(Texts.ConflictAllTraffic, "Lab")))),
+        new("12-error-conflict", () => Fail(new(FailureKind.Conflict, SignInSent: true, Reason: string.Format(Texts.ConflictAllTraffic, "Lab")), Texts.ActivityFailed)),
         new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
             Texts.ActivityFailed)),
         .. Reconnecting(""),
@@ -299,7 +299,7 @@ internal static class Scenes
         {
             Several(2)(app);
             Reconnect(app.Profiles[1], new Connection.Reconnecting(12), 2);
-            app.Page = app.Settings;
+            app.OpenSettings.Execute(null);
             app.Dialog = new UpdateQuestion(app.Connections, app);
         }), Narrow),
         new("13-update-question-other", () => UpdateQuestion(count: 0)),

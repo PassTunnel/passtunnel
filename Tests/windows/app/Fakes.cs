@@ -241,8 +241,8 @@ internal sealed class FakeService : IService
         return end;
     }
 
-    /// The service says more of an end.
-    public void Tell(SessionEnd end) => ended[end.ProfileId] = end;
+    /// The service says more of the last end.
+    public void Tell(SessionEnd end) => last = last with { LastEnd = ended[end.ProfileId] = end };
 
     /// A task that never ends is a service that never answers. The usual one connects.
     public Func<Request, Task<Reply>> Connect { get; set; } = null!;
