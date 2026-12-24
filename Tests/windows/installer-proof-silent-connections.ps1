@@ -1,11 +1,12 @@
 # The part "silent-connections" (installer-proof-silent.ps1): nobody loses a connection, and another user of the PC notices nothing.
 
 $null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
-Add-LocalGroupMember -Name $groupName -Member $bob.Name
+# At the desktop of the runner: Windows Server lets no second one in by Remote Desktop beside that.
+Add-LocalGroupMember -Name $groupName -Member $env:USERNAME
 Publish-Update $BetaVersion
 Publish-Update $NewVersion
 $seat = Open-Seat $alice 'alice'
-$other = Open-Seat $bob 'bob'
+$other = Open-OwnSeat
 
 function Get-InstalledVersion { (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Version }
 
