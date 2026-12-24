@@ -36,6 +36,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly Updater updater;
     private Updates? updates;
     private Updating? updating;
+    private SilentUpdate? silent;
     private Preferences preferences;
     private bool isLoading, isChecking, isLeaving, wasChecked;
     private long lastCheck;
@@ -71,9 +72,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (settings.WaitForFreshCode, settings.NotifyOnDrop) = (preferences.WaitForFreshCode, preferences.NotifyOnDrop);
         (settings.ClearCodeIndex, settings.ThemeIndex) = (Preferences.ClearCodeChoices.ToList().IndexOf(preferences.ClearCodeSeconds), (int)preferences.Theme);
         (settings.CheckForUpdates, settings.GetsBetas) = (preferences.CheckForUpdates, preferences.GetsBetas(updater.Own));
+        settings.InstallsAutomatically = preferences.InstallsAutomatically;
+        if (updater.Installer.Updated is { } done) settings.LastUpdated = (done.Version, done.At.ToLocalTime());
         settings.StartWithWindows = desktop.StartsWithWindows;
         updates = new Updates(updater, files, time, settings);
-        updating = new Updating(app, updates, updater, desktop, time);
+        silent = new SilentUpdate(app, updates, updater, files, desktop, time, Leave);
+        updating = new Updating(app, updates, updater, silent, desktop, time, EndConnection, Leave);
         settings.PropertyChanged += (_, _) => SaveSettings();
         isLoading = false;
 
@@ -122,6 +126,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         reconnector.Tick();
         updates?.Tick();
         updating?.Tick();
+        silent?.Tick();
         if (app.Dialog is FormState edit) ShowCode(edit.Secret, edit.Profile);
         else if (app.Page is ReviewState review) ShowCode(review.Secret, null);
         if (app.Page is SetupState && time.GetElapsedTime(lastCheck) >= SetupPoll) CheckService();
@@ -175,7 +180,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var settings = app.Settings;
         var next = new Preferences(
             settings.WaitForFreshCode, settings.NotifyOnDrop, Preferences.ClearCodeChoices[Math.Clamp(settings.ClearCodeIndex, 0, Preferences.ClearCodeChoices.Count - 1)],
-            settings.Theme, settings.CheckForUpdates, settings.GetsBetas == preferences.GetsBetas(updater.Own) ? preferences.Betas : settings.GetsBetas);
+            settings.Theme, settings.CheckForUpdates, settings.GetsBetas == preferences.GetsBetas(updater.Own) ? preferences.Betas : settings.GetsBetas,
+            settings.InstallsAutomatically);
         if (next != preferences)
         {
             preferences = next;
@@ -651,6 +657,16 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public void InstallUpdate() => updating?.Start();
     public void CancelUpdate() => updating?.Cancel();
+
+    /// `passtunnel update` waits for this app to end.
+    public void LeaveForUpdate() => updating?.Follow();
+
+    /// The user has agreed to it.
+    private async Task EndConnection()
+    {
+        reconnector.End();
+        if (app.Active is { } profile) await connector.Stop(profile);
+    }
 
     public void OpenDateAndTime() => desktop.Open("ms-settings:dateandtime");
 

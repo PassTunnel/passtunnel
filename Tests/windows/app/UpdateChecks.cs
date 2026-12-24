@@ -43,22 +43,27 @@ internal static class UpdateChecks
         ("an update runs as long as its own programs do", LastRead),
         ("it asks before it ends a connection", AsksFirst),
         ("it asks about a connection that came up meanwhile, and waits for a form", AsksAgain),
-        ("nothing is installed without a click", NeverAlone),
+        ("with automatic updates turned off, nothing is downloaded or installed without a click", NeverAlone),
         ("an installer that ends without replacing the app is noticed", InstallerEnds),
+        ("a click gives the update to the service, and the app leaves when nobody types", ByService),
+        ("the user's own connection ends only when the service wants nothing else", ByServiceConnected),
+        ("Windows asks only when the service does not do it", FallsBack),
+        ("a failure after the app has gone is said when it is back", SaidAfterwards),
+        ("after an installation that was cut off the same version is offered again", AfterPowerCut),
         ("the folder of the download is one app's at a time, and is emptied", Folders)
     ];
 
-    private const double Day = 24 * 60 * 60;
+    internal const double Day = 24 * 60 * 60;
 
     /// One release, with everything in it that must not be used.
     private static string One(string tag, string? asset = null, string more = "", int id = 5) =>
         $$"""{"tag_name":"{{tag}}","html_url":"https://evil.example.com/","name":"evil",{{more}}"assets":[{"name":"PassTunnel.zip","id":1},{"name":"{{asset ?? $"PassTunnel-{tag.TrimStart('v')}-Windows-x64.exe"}}","id":{{id}},"browser_download_url":"https://evil.example.com/x.exe"},{"name":"PassTunnel-{{tag.TrimStart('v')}}-Windows-x64.update","id":{{id + 1}}}]}""";
 
-    private static string Answer(string tag, string? asset = null, string more = "") => $"[{One(tag, asset, more)}]";
+    internal static string Answer(string tag, string? asset = null, string more = "") => $"[{One(tag, asset, more)}]";
 
-    private static readonly byte[] Installer = RandomNumberGenerator.GetBytes(300_000);
+    internal static readonly byte[] Installer = RandomNumberGenerator.GetBytes(300_000);
 
-    private static byte[] Signed(string version, byte[] file, ECDsa? signer = null)
+    internal static byte[] Signed(string version, byte[] file, ECDsa? signer = null)
     {
         var text = $"PassTunnel update 1\nversion {version}\nplatform windows-x64\nfile PassTunnel-{version}-Windows-x64.exe\nsize {file.Length}\nsha256 {Convert.ToHexStringLower(SHA256.HashData(file))}\n";
         var signature = (signer ?? UpdateSigner).SignData(Encoding.ASCII.GetBytes(text), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
@@ -140,6 +145,7 @@ internal static class UpdateChecks
         })
         {
             var world = Offer();
+            world.App.Settings.InstallsAutomatically = false;
             if (statement == null) world.Releases.Assets.Remove(6);
             else world.Releases.Assets[6] = statement;
             world.Pass(120);
@@ -573,6 +579,7 @@ internal static class UpdateChecks
         }
         // It changes while the app asks about the connection.
         var asked = new World();
+        asked.App.Settings.InstallsAutomatically = false;
         asked.Connect(asked.Add());
         Found(asked);
         Click(asked);
@@ -859,14 +866,115 @@ internal static class UpdateChecks
     private static void NeverAlone()
     {
         var world = Offer();
+        world.App.Settings.InstallsAutomatically = false;
+        world.Desktop.IsWindowVisible = false;
         world.Pass(120);
         world.Time.Set(Start.AddSeconds(5 * Day));
         world.Pass(1);
         world.Restart();
+        That(!world.App.Settings.InstallsAutomatically, "the setting is lost");
+        world.Desktop.IsWindowVisible = false;
         world.Pass(120);
         That(world.App.Settings.HasNewVersion, "it was not found");
         // The small file of each day, never the installer.
         Same(("6 6", 0), (string.Join(' ', world.Releases.Downloaded), world.Installer.Started.Count), "downloads and starts without a click");
+    }
+
+    private static void Answers(World world, params string[] codes)
+    {
+        world.Installer.Replies.Clear();
+        foreach (var code in codes) world.Installer.Replies.Enqueue(code.Split(' ') is [var name, var detail] ? new(name, detail) : new(code));
+    }
+
+    private static void ByService()
+    {
+        var world = Found();
+        Answers(world, "update_started");
+        world.Installer.Works = new();
+        Click(world);
+        Same(UpdateStep.Starting, world.App.Settings.Step, "while the service checks it");
+        world.Installer.Works.SetResult();
+        world.Loop.Settle();
+        Same((UpdateStep.Installing, 0, 1), (world.App.Settings.Step, world.Installer.Started.Count, world.Installer.Handed.Count), "after a click");
+        var (statement, installer, inBackground) = world.Installer.Handed[0];
+        That(statement.SequenceEqual(world.Releases.Assets[6]) && installer.SequenceEqual(Installer) && !inBackground, "what the service got");
+        world.App.StartAccount();
+        world.Pass(5);
+        That(world.App.Dialog != null && !world.Desktop.HasExited, "a form is lost");
+        world.App.Dialog = null;
+        world.Pass(5);
+        That(world.Desktop.HasExited, "the app stays, and the setup waits for it");
+    }
+
+    private static void ByServiceConnected()
+    {
+        var world = new World();
+        world.Connect(world.Add());
+        Found(world);
+        Answers(world, "update_not_genuine");
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        Same((true, UpdateProblem.NotGenuine), (world.Find("Work").IsUp, world.App.Settings.Problem), "when the service refuses it for another reason");
+        Answers(world, "already_connected", "update_started");
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        Same((false, 2 + 1, UpdateStep.Installing), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.App.Settings.Step), "after a yes");
+        That(!world.Desktop.Notices.Any(notice => notice.Title.Contains("lost", StringComparison.OrdinalIgnoreCase)), "it says that a connection was lost");
+        // Nobody was asked: it was made in the last moment.
+        world = Found();
+        Answers(world, "already_connected");
+        Click(world);
+        Same((1, 1, false), (world.Installer.Handed.Count, world.Installer.Started.Count, world.Installer.Chosen!.Value.EndsConnection), "without a yes");
+    }
+
+    private static void FallsBack()
+    {
+        foreach (var (code, asks, problem) in new (string, bool, UpdateProblem?)[]
+        {
+            ("in_use", true, null), ("app_open", true, null), ("update_later", true, null), ("update_failed 1", true, null), ("service_stopping", true, null), ("not_a_member", true, null), ("bad_request", true, null),
+            ("update_not_genuine", false, UpdateProblem.NotGenuine), ("update_not_newer", false, UpdateProblem.NotGenuine), ("update_in_progress", false, UpdateProblem.Busy), ("updating", false, UpdateProblem.Busy)
+        })
+        {
+            var world = Found();
+            Answers(world, code);
+            Click(world);
+            Same((asks ? 1 : 0, problem, asks ? UpdateStep.Installing : UpdateStep.None), (world.Installer.Started.Count, world.App.Settings.Problem, world.App.Settings.Step), code);
+            world.Pass(5);
+            // The installer with a window closes it.
+            That(!world.Desktop.HasExited, $"{code}: the app leaves");
+        }
+    }
+
+    private static void SaidAfterwards()
+    {
+        foreach (var (code, problem) in new (int, UpdateProblem?)[] { (0, null), (27, UpdateProblem.Failed), (30, UpdateProblem.Failed) })
+        {
+            var world = Found();
+            Answers(world, "update_started");
+            Click(world);
+            world.Installer.Last = new(Newer, code, Start);
+            if (code == 0) world.Own = Newer;
+            world.Restart();
+            Same(problem, world.App.Settings.Problem, $"after {code}");
+            world.Restart();
+            Same(null, world.App.Settings.Problem, $"after {code}, and once more");
+        }
+    }
+
+    private static void AfterPowerCut()
+    {
+        var world = Offer();
+        world.Own = Newer;
+        world.Restart();
+        Check(world);
+        That(!world.App.Settings.HasNewVersion, "the installed version is offered");
+        world.Installer.Unfinished = new(1, 8, 0);
+        Check(world);
+        Same(Newer, world.App.Settings.NewVersion, "after a power cut");
+        Click(world);
+        Same(1, world.Installer.Started.Count, "started");
     }
 
     private static void InstallerEnds()
@@ -893,7 +1001,12 @@ internal static class UpdateChecks
             new UpdateFolder(root).Clear();
             That(File.Exists(Path.Combine(root, "update", "installer.exe")), "another app empties the folder");
         }
-        using (new UpdateFolder(root).Open()) That(!File.Exists(Path.Combine(root, "update", "installer.exe")), "what was there before is still there");
+        using (new UpdateFolder(root).Open())
+        {
+            using (var file = folder.Read(UpdateFolder.Installer)) That(file?.Length == 1, "what was there before is gone");
+            folder.Empty();
+            Same(null, folder.Read(UpdateFolder.Installer), "an emptied folder");
+        }
         folder.Clear();
         That(!Directory.Exists(Path.Combine(root, "update")), "the folder stays");
     }
