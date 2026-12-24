@@ -63,7 +63,9 @@ internal static class UpdateDeskChecks
                     Reply reply;
                     try { reply = await Desk.Handle(caller ?? Alice, request, server, default); }
                     catch (RefusedException e) { reply = e.Reply; }
-                    await Frame.Write(server, reply, default);
+                    // As the service does, too: this pipe has no room, so on Windows a write waits for the reader, and one that still sends itself does not read.
+                    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                    await Frame.Write(server, reply, limit.Token);
                 }
                 catch (Exception e) when (e is IOException or OperationCanceledException) { }
                 // As the service does, whatever the client still wants to send.
@@ -94,7 +96,8 @@ internal static class UpdateDeskChecks
             return string.Join(", ", said);
         }
 
-        public string Say(Request request, byte[]? send, Caller? caller = null) => Ask(request, send, caller).GetAwaiter().GetResult();
+        /// <exception cref="TimeoutException">Better than checks that stand still without a word.</exception>
+        public string Say(Request request, byte[]? send, Caller? caller = null) => Ask(request, send, caller).WaitAsync(TimeSpan.FromMinutes(1)).GetAwaiter().GetResult();
         public bool IsClean => !Directory.Exists(Folder);
     }
 
