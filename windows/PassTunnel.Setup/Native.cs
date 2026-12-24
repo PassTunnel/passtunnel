@@ -142,8 +142,23 @@ internal static class Native
     [DllImport("kernel32")]
     public static extern bool CloseHandle(nint handle);
 
+    /// JOBOBJECT_BASIC_LIMIT_INFORMATION
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JobLimits
+    {
+        public long TimeOfEach, TimeOfAll;
+        public uint Flags;
+        public nuint SmallestMemory, LargestMemory;
+        public uint Processes;
+        public nuint Processors;
+        public uint Priority, Scheduling;
+    }
+
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern nint CreateJobObjectW(nint security, string? name);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool SetInformationJobObject(nint job, int kind, in JobLimits limits, int size);
 
     [DllImport("kernel32", SetLastError = true)]
     public static extern bool AssignProcessToJobObject(nint job, nint process);

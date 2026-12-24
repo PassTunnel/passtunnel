@@ -131,7 +131,8 @@ internal static class Person
     /// <param name="sid">Nothing is started if somebody else is signed in there by now.</param>
     public static void StartIn(uint session, string sid, string path, string argument)
     {
-        const uint unicodeEnvironment = 0x400;
+        // The second: Windows refuses a program of another session in the job of `Offspring`. It counts for nothing without a job.
+        const uint unicodeEnvironment = 0x400, leavesJob = 0x1000000;
         if (!Native.WTSQueryUserToken(session, out var token)) throw Native.Failed("the user of the session");
         nint environment = 0, desktop = 0;
         try
@@ -141,7 +142,7 @@ internal static class Person
             if (!Native.CreateEnvironmentBlock(out environment, token, false)) throw Native.Failed("the environment of the user");
             desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
             var startup = new Native.StartupInfo { Size = Marshal.SizeOf<Native.StartupInfo>(), Desktop = desktop };
-            if (!Native.CreateProcessAsUserW(token, path, $"\"{path}\" {argument}\0".ToCharArray(), 0, 0, false, unicodeEnvironment, environment, Environment.SystemDirectory, ref startup, out var process))
+            if (!Native.CreateProcessAsUserW(token, path, $"\"{path}\" {argument}\0".ToCharArray(), 0, 0, false, unicodeEnvironment | leavesJob, environment, Environment.SystemDirectory, ref startup, out var process))
                 throw Native.Failed(Path.GetFileName(path));
             Native.CloseHandle(process.Thread);
             Native.CloseHandle(process.Process);
