@@ -35,7 +35,8 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
-| `Tests/windows/installer-proof-update.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
+| `Tests/windows/installer-proof-update.ps1`, `installer-proof-server.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
+| `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
 | `scripts/sign-windows-update.sh` | signs an installer for the app's updates |
 | `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
 
@@ -464,7 +465,8 @@ a release would have to do. As soon as one has the installer, the app tells its 
 dotnet run --project Tests/windows/setup
 ```
 
-The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Then, on a fresh runner:
+The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Two more come from a job of their own
+([From the first published beta](#from-the-first-published-beta)). All parts below run at the same time, each on a fresh runner. The first one:
 
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
 2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
@@ -504,11 +506,33 @@ names other ones.
 3. the app says that a changed download is not the update, and still offers the page. The command refuses it, one with another key, and a true older one under a new number
 4. betas are turned on in the app's window and "Update" is clicked: the beta is installed and the app is open again, with the same profiles and settings
    Then a connection that is only being prepared: Setup stops with 27. Another program with Setup's name is no update that runs
-5. the one that fails, while something keeps the way back from working: exit code 31, and the next installer, which refuses to install, brings the beta back. Then `passtunnel update` with the one that fails: `installing` as long as
-   its message is open, the beta still works, and `update --check` tells it
+5. the one that fails, while something keeps the way back from working: exit code 31, and the next installer, which refuses to install, brings the beta back. Then `passtunnel update` with the one that fails: the service does it without
+   a window, and `update --check` tells it. A second time the service refuses for an hour, so it goes by the question of Windows: `installing` as long as the installer's message is open, and the beta still works
 6. while connected, the command wants an answer and changes nothing without one. Setup without the word that a connection may end stops with 27, and the connection stays. When another user is connected, the command says so without a name. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
 7. the version that others get refuses what the test builds take
 8. every request had only the address, the host and the name `PassTunnel`; after uninstalling, the computer is as before
+
+### An update by itself
+
+Each on a runner of its own (`-Part`). Where somebody sees something, that is a standard user who is signed in by Remote Desktop from the runner's Linux, with a real desktop. A program in that Windows session (`app-start seat`)
+starts and clicks for the proof, and writes down every window that becomes visible, however shortly, and every `consent.exe`. The windows it does not count are those of Windows itself, by their programs; they are in
+`windows-*.log` too. If nobody can sign in, the part fails.
+
+| Part | |
+|---|---|
+| `silent` | first that the watch sees a window and a question of Windows. A request while the app is closed: the beta is installed and no app opened. Then the app as an icon finds, downloads and installs the next version by itself: no window and no question, the app is an icon again with the same user's rights, profile and settings are as before, `LastUpdate` and `Updated` are right, one download. Meanwhile another user's program tries to write, rename, delete and hold everything. The new version connects |
+| `silent-waits` | an open window, a minimized one, a closed one with a dialog in it, and "Install updates automatically" off: nothing for 160 seconds each, which is longer than the two minutes. Then it is installed, also after the app was started again, without a second download |
+| `silent-connections` | the user is connected, another user is, another user has the app open: nothing for 160 seconds each, and it is the same `openvpn.exe`, which still carries something. Then the update, of which the other user sees nothing. Somebody who connects while the setup waits keeps the connection (27). Up to four times somebody connects around the moment in which the service stops: whoever hears "connected" is connected, also after the update |
+| `silent-refused` | another key, a changed bit, a byte before the installer, too few bytes and then the end or silence, two at once, more than five in an hour, the installed version, an older one, no member, a restricted program, a connection of the user or of somebody else. Nothing is stopped or left. The codes 128 and 129 from ordinary users: access denied. From an administrator: 128 stops the service only without a connection. A service started with `--wait-for-setup` connects nobody until 129, or for two minutes |
+| `silent-failures` | the version that does not start: the old one runs again, with the app, and nothing is tried again, also after a restart of the service and of the app. The installer is ended after the files were exchanged: the service runs again, and the next installer goes back first. The program that waits for it is ended too, as when the power goes off: after a start of the service the same update finishes it |
+| `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question. Without the service there is one, and "No" changes nothing |
+
+### From the first published beta
+
+Its updater takes only what our real key has signed, and that key is in no proof. So this part, `published`, has two halves:
+
+1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it. Before, a code from an ordinary user reaches the service; afterwards access is denied
+2. the source of that tag as a test build, 0.8.0, installs the older version of this code by a click, in its own way. From there on it goes by itself, with nothing to see. Here the user is the runner's own administrator, because the old way needs one
 
 On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says
 little about a PC with x64, and nothing is installed.
@@ -516,8 +540,8 @@ little about a PC with x64, and nothing is installed.
 The installer, its hash, the source archive and the pictures are the workflow's artifacts.
 The version of the one to try is 0.9.2. To tell a new build from the one on a computer, start the workflow by hand with another
 X.Y.Z above 0.9.1: `gh workflow run windows-installer.yml --ref BRANCH -f version=0.9.4`.
-With X.Y.Z-beta.N, such as 0.9.4-beta.1, whoever installs it is offered the betas after it without a setting. Such a run leaves out the part
-"Update from the app and the command", which needs a stable version.
+With X.Y.Z-beta.N, such as 0.9.4-beta.1, whoever installs it is offered the betas after it without a setting. Such a run has only the first two parts
+and Windows 11: the updates need a stable version.
 
 If the job ends with "The hosted runner lost communication with the server", see [A lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner).
 
@@ -531,6 +555,8 @@ If the job ends with "The hosted runner lost communication with the server", see
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
 - **Updates were only tried against a server on the same computer**, not with a real release, and never with the real question of Windows: on the runner it is off, so the rights are there without it. So nobody has seen
   what happens when it is refused, or when the name of another administrator is typed.
+- Updates by themselves: a PC that sleeps or is shut down in the middle was only tried by ending the programs. A window of a program in session 0 cannot be seen by the proof; that would only show as an update that does not end.
+  Which windows are Windows' own is a list of programs, so a window that one of those showed for us would be missed, except a notification with our name. The step from the published beta with a signature of the real key was not tried.
 - If GitHub answers with an old list, or not at all, the app cannot know that there is something newer, and may offer an older true version that is newer than the installed one ([Finding one](#finding-one)). It says when it last asked.
 - Another user whose connection an update ends is only told by the message that the app closes, so not if the app does not run there. Somebody who connects in the last moment, after the installer has looked, is not asked either.
 - A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
