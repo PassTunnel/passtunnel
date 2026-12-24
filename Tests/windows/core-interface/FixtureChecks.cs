@@ -35,6 +35,7 @@ static class FixtureChecks
         ("ovpn-inliner.json", "strip_credentials", "config blocks"),
         ("ovpn-import.json", "review", "config files binary_files"),
         ("route-entries.json", "parse_list", "lines outside"),
+        ("tunnel-overlaps.json", "find", "config last other"),
         ("share-files.json", "decode", "file"),
         ("share-files.json", "encode", "profile files"),
         ("slugs.json", "make", "profile_name max_length"),

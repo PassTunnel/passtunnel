@@ -1,0 +1,539 @@
+{
+  "about": "What a profile that is about to connect and a tunnel that is up would both take on Windows: networks, DNS names, all traffic, and the network of their addresses.",
+  "find": [
+    {
+      "name": "nothing in common",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24",
+          "10.30.0.0/16"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": [
+          "lab.example.com"
+        ]
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "a profile that was never connected, with nothing in its config",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": null,
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "the narrower network of the two, from the last connection",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24",
+          "10.20.5.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [
+        "10.20.5.0/24"
+      ],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "a route of the config, also if the last connection did without it",
+      "config": "client\nremote vpn.example.com 1194\nroute 10.0.0.0 255.0.0.0\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [
+        "10.8.0.0/24",
+        "10.20.0.0/16"
+      ],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "a name below one of the other's",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": [
+          "git.corp.example.com",
+          "notcorp.example.com"
+        ]
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [],
+      "domains": [
+        "git.corp.example.com"
+      ],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "both ask their own servers for every name",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": []
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": true,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "some names beside every name do not collide",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "DNS as the server gave it the last time, not as in the config",
+      "config": "client\nremote vpn.example.com 1194\ndhcp-option DNS 10.9.0.1\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": []
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "the other one carries all traffic",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "0.0.0.0/0"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": []
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": true,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "this one carries all traffic, by its config",
+      "config": "client\nremote vpn.example.com 1194\nredirect-gateway def1\n",
+      "last": null,
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "both carry all traffic",
+      "config": "client\nremote vpn.example.com 1194\nredirect-gateway def1\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "0.0.0.0/0"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "0.0.0.0/0"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": []
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": true,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": true,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "the same network for the address",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.8.0.10",
+        "routes": [
+          "10.8.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [
+        "10.8.0.0/24"
+      ],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": "10.8.0.0/24",
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "the same network, which one with all traffic does not say",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.8.0.10",
+        "routes": [
+          "10.8.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "0.0.0.0/0"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": []
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": true,
+      "address_network": "10.8.0.0/24",
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "a wider network that has the other's address",
+      "config": "client\nremote vpn.example.com 1194\n",
+      "last": {
+        "address": "10.8.7.10",
+        "routes": [
+          "10.8.0.0/16"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [
+        "10.8.0.0/24"
+      ],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": "10.8.0.0/16",
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "IPv6 does not count",
+      "config": "client\nremote vpn.example.com 1194\nredirect-gateway ipv6 !ipv4\nroute-ipv6 2001:db8::/32\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    }
+  ]
+}
