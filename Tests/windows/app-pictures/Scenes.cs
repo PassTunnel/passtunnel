@@ -45,6 +45,19 @@ internal static class Scenes
             p.Activity = [.. ExampleData.ConnectedActivity(p, Now.AddSeconds(1)).Take(2)];
         }), Title: "Connecting"),
         new("05-connected", () => Profile(Connect), Title: "Connected"),
+        new("05-connected-two", () => App(Several(2)), Title: "Two connected"),
+        new("05-connected-two-narrow", () => App(Several(2)), Narrow),
+        new("05-connected-reconnecting", () => App(app =>
+        {
+            Several(2)(app);
+            Reconnect(app.Profiles[1], new Connection.Reconnecting(12), 2);
+            app.Selected = app.Profiles[1];
+        })),
+        new("05-connected-reconnecting-narrow", () => App(app =>
+        {
+            Several(2)(app);
+            Reconnect(app.Profiles[1], new Connection.Reconnecting(12), 2);
+        }), Narrow),
         new("05-connected-left-out", () => Profile(p => { Connect(p); LeaveOut(p); }), Height: 860),
         new("05-connected-100-percent", () => Profile(Connect), Scale: 1),
         new("05-connected-narrow", () => Profile(Connect), Narrow),
@@ -194,15 +207,19 @@ internal static class Scenes
         })),
         new("10-delete", () => Profile(p => p.Delete.Execute(null))),
         new("10-delete-connected", () => Profile(p => { Connect(p); p.Delete.Execute(null); }), Narrow),
-        new("11-switch", () => App(app =>
+        new("11-overlap", () => Overlap(ExampleData.Overlap), Title: "Before two that overlap"),
+        new("11-overlap-narrow", () => Overlap(ExampleData.Overlap), Narrow),
+        new("11-overlap-many", () => Overlap(other => ExampleData.Overlap(other) with
         {
-            Connect(app.Profiles[0]);
-            app.Selected = app.Profiles[1];
-            app.Connect(app.Profiles[1]);
-        })),
+            OtherTakesAllTraffic = true, Routes = [.. Enumerable.Range(1, 9).Select(i => $"10.20.{i}.0/24")], EveryName = true
+        }, 2), Narrow, 720),
+        new("11-overlap-long-names", () => Overlap(ExampleData.Overlap, 1, WithLongNames()), Narrow),
+        new("11-overlap-all-traffic", () => Overlap(other => new(other, [], [], TakesAllTraffic: true, OtherTakesAllTraffic: true))),
+        new("11-overlap-address", () => Overlap(other => new(other, ["10.8.0.0/24"], [], AddressNetwork: "10.8.0.0/24"), 2), Narrow),
         new("11-quit", () => Quit()),
-        new("11-quit-disconnecting", () => Quit(question => question.IsDisconnecting = true)),
-        new("11-quit-failed", () => Quit(question => question.HasFailed = true), Narrow),
+        new("11-quit-several", () => Quit(count: 3)),
+        new("11-quit-disconnecting", () => Quit((question, _) => question.IsDisconnecting = true)),
+        new("11-quit-failed", () => Quit((question, app) => question.StillUp = [app.Profiles[0]]), Narrow),
         new("12-error-sign-in-rejected", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected),
             Title: "Wrong sign-in"),
         new("12-error-sign-in-rejected-narrow", () => Fail(new(FailureKind.SignInRejected, true, "AUTH_FAILED", 26), Texts.ActivityRejected), Narrow),
@@ -276,12 +293,20 @@ internal static class Scenes
         new("13-settings-not-genuine-narrow", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), Narrow, After: ScrollToEnd),
         new("13-update-question", () => UpdateQuestion()),
         new("13-update-question-narrow", () => UpdateQuestion(), Narrow),
-        new("13-update-question-other", () => UpdateQuestion(isOther: true)),
+        new("13-update-question-several", () => UpdateQuestion(count: 2)),
+        new("13-update-question-other", () => UpdateQuestion(count: 0)),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
         new("13-setup-limited", () => Setup(ServiceState.Limited)),
         new("13-settings-limited", () => App(app => { app.Settings.Service = ServiceState.Limited; app.OpenSettings.Execute(null); }), Narrow),
         new("14-tray", () => Flyout(app => Connect(app.Profiles[0])), 408, 420, 2, false, "The flyout in the notification area"),
+        new("14-tray-two", () => Flyout(Several(2)), 408, 420, 2, false),
+        new("14-tray-three", () => Flyout(app =>
+        {
+            Several(3)(app);
+            Reconnect(app.Profiles[2], new Connection.Reconnecting(12), 2);
+        }), 408, 420, 2, false, "Several connections in the notification area"),
+        new("14-tray-three-up", () => Flyout(Several(3)), 408, 420, 2, false),
         new("14-tray-not-connected", () => Flyout(app => Failed(app.Profiles[1], new(FailureKind.Unreachable))), 408, 420, 2, false),
         new("14-tray-long-names", () =>
         {
@@ -536,19 +561,39 @@ internal static class Scenes
         app.OpenSettings.Execute(null);
     });
 
-    private static Control UpdateQuestion(bool isOther = false) => App(app =>
+    /// The first ones of the example are connected, each with networks of its own.
+    private static Action<AppState> Several(int count) => app =>
     {
-        if (!isOther) Connect(app.Profiles[0]);
+        for (var i = 0; i < count; i++)
+        {
+            var profile = app.Profiles[i];
+            Connect(profile);
+            if (i > 0) profile.Connection = profile.Up! with { Address = $"10.{40 + i}.0.6", Routes = [$"10.{40 + i}.0.0/24"], DnsServers = [], DnsDomains = [] };
+        }
+    };
+
+    private static Control Overlap(Func<ProfileState, Overlap> make, int count = 1, AppState? app = null)
+    {
+        app ??= ExampleData.App(Now);
+        Several(count)(app);
+        var profile = app.Selected = app.Profiles[count];
+        app.Dialog = new OverlapQuestion(profile, [.. app.Profiles.Take(count).Select(make)], Agreed.Nothing, app);
+        return Window(app);
+    }
+
+    private static Control UpdateQuestion(int count = 1) => App(app =>
+    {
+        Several(count)(app);
         (app.Settings.InstallsUpdates, app.Settings.NewVersion, app.Settings.Update, app.Settings.LastUpdateCheck) = (true, new(1, 9, 0), UpdateState.Available, Now);
         app.OpenSettings.Execute(null);
-        app.Dialog = new UpdateQuestion(isOther ? null : app.Profiles[0], app);
+        app.Dialog = new UpdateQuestion(app.Connections, app);
     });
 
-    private static Control Quit(Action<QuitQuestion>? change = null) => App(app =>
+    private static Control Quit(Action<QuitQuestion, AppState>? change = null, int count = 1) => App(app =>
     {
-        Connect(app.Profiles[0]);
-        var question = new QuitQuestion(app.Profiles[0], app, app.Actions);
-        change?.Invoke(question);
+        Several(count)(app);
+        var question = new QuitQuestion(app.Connections, app, app.Actions);
+        change?.Invoke(question, app);
         app.Dialog = question;
     });
 
