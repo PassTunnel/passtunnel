@@ -24,7 +24,7 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 ## Process model
 
 - One app for each user. A second start shows the window of the first and ends.
-- Closing the window keeps the app in the notification area. Quit there ends it, after a question if any connection is up. It names them all, and they end too.
+- Closing the window keeps the app in the notification area. Quit there ends it, after a question if any connection is up. It names them all, and they end too. If there is another one when the user answers, the app asks again.
 - For an update that installs itself the app ends while its window is closed and nobody is connected, and comes back as the icon alone ([By itself](WINDOWS_INSTALLER.md#by-itself)).
 - If the app ends in another way, the connections stay. The next start finds all of them.
 - A connection ends when its user signs out of Windows, or is removed from the group. Locking the screen or switching to another user does not end it.
@@ -90,7 +90,8 @@ connected. It also shows how long connecting took and, when nothing is connected
   also beside `error` when GitHub does not answer.
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
 - **Windows asks nothing**, unless the service cannot do it. The app of this user closes for it when nothing is being typed there, and opens again.
-- **It ends every connection**, also those of another user of the PC, so it asks first and says how many. `--yes` answers that question and no other, for the connections that are there when the download is done. One that begins later does not end; the update stops. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
+- **It ends all VPN connections on this PC**, also those of another user, so it asks first. `--yes` answers that question and no other. This user's own connections are compared by their names once more before anything ends: if one has begun since the download was done, it does not end, and the update stops.
+  Of another user nobody learns how many there are, or that there is one more. And once an administrator has agreed to the question of Windows, the setup ends whatever there is by then. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
 - Betas are included if the settings of the app say so. If they are turned off while a beta is downloaded, it is not installed: `cancelled`, with the exit code 4.
 
@@ -103,7 +104,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
 | `session.json` | for an app that starts again while connected, for each connection: when the sign-in was sent, whether the user asked for the end, and how often in a row it did not hold. Which ones there are, the service says |
-| `networks.json` | the address, networks and DNS that the last connection of each profile had, for [the question about an overlap](#several-at-once). Gone with the profile, and when it gets another file |
+| `networks.json` | the address, networks and DNS that the last connection of each profile had, for [the question about an overlap](#several-at-once). What was left out the last time, beside another VPN for example, is kept from before. Gone with the profile, and when it gets another file |
 | `reconnect.json` | while lost connections are made again, and after that was given up: for each profile which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
@@ -210,14 +211,16 @@ Each profile connects, ends and is made again by itself, up to four at a time. T
 (`sessionId`): without the name it would end all of them.
 
 - **An overlap** is asked about before anything is sent, as on the Mac: what both tunnels would take, in a table, and Cancel, "Connect both" or "Switch to". Switch ends the connections that the question names, and no other.
+- **A yes to an end is for one connection**, by its `sessionId`, not for the profile. If that one is gone, the end is done, and nothing else ends. Another one of the same profile, which a program has made meanwhile, is shown and not
+  [made again](#a-lost-connection). So a click on Connect also takes a connection that is there already as it is. Only Cancel stops whatever the app's own connect becomes.
 - What the connected one takes is what the service reports. What the new one will take is only known after its sign-in, so the app goes by its configuration and by what it had the last time (`networks.json`). A profile that was never
   connected, and has nothing of it in its file, is connected without a question.
-- **Two that cannot be together** have no "Connect both": if both carry all traffic of the PC, or give it an address in the same network. The service decides that, after the sign-in, so its no comes with a sentence of its own.
-  A [lost connection](#a-lost-connection) is not tried again beside one that rules it out.
+- **Two that cannot be together** have no "Connect both": if both carry all traffic of the PC, if one does and the other a large part of the internet (a route wider than /8), or if one gives the PC an address in a network that the other uses too. The service decides that, after the sign-in, so its
+  no comes with a sentence of its own that names the other VPN. The app knows the same rules, but not the VPN server that the other connection has found, nor what the new one will get if that is not what it had the last time.
+  A [lost connection](#a-lost-connection) is not tried again beside one that rules it out, by what the service says right before.
 - What overlaps is worked out by the library (`tunnel-overlaps/find`), with the rules of the Mac for its question.
 - The answer is for the connections in the question. If another one has come up by then, or one that was to stay cannot any more, the app asks again.
 - Switch in the notification area is for one profile. "Disconnect all" is there while more than one is connected.
-- The service says for each profile why its last connection ended, but OpenVPN's own word only for the end that came last of all.
 
 ## Connecting
 
