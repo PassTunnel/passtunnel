@@ -18,13 +18,14 @@ It is C#/.NET with Avalonia, and has two parts beside it:
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
   Somebody who is added can connect at once. Everything but connecting works without the service, too.
 
-The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, reads what the newest one has signed, and downloads one when the user clicks "Update"
+The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, reads what the newest one has signed, and downloads a newer one, by itself or when the user clicks "Update"
 ([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for that file and a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC.
 
 ## Process model
 
 - One app for each user. A second start shows the window of the first and ends.
 - Closing the window keeps the app in the notification area. Quit there ends it, after a question if a connection is up, which then ends too.
+- For an update that installs itself the app ends while its window is closed and nobody is connected, and comes back as the icon alone ([By itself](WINDOWS_INSTALLER.md#by-itself)).
 - If the app ends in another way, the connection stays. The next start finds it.
 - A connection ends when its user signs out of Windows, or is removed from the group. Locking the screen or switching to another user does not end it.
 - "Start with Windows" is an entry of this user in the registry (`Run`), without a window at the start.
@@ -88,6 +89,7 @@ connected. It also shows how long connecting took and, when nothing is connected
 - **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`,
   also beside `error` when GitHub does not answer.
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
+- **Windows asks nothing**, unless the service cannot do it. The app of this user closes for it when nothing is being typed there, and opens again.
 - **It ends a connection**, also one of another user of the PC, so it asks first. `--yes` answers that question and no other. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
 - Betas are included if the settings of the app say so. If they are turned off while a beta is downloaded, it is not installed: `cancelled`, with the exit code 4.
@@ -103,7 +105,8 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `session.json` | for an app that starts again while connected: when the sign-in was sent, whether the user asked for the end, and how often in a row the connection did not hold. Which profile it is, the service says |
 | `reconnect.json` | while a lost connection is made again, and after that was given up: which profile, which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
-| `update` | a folder with the download of an update, only while one is being installed |
+| `update` | a folder with the download of an update, until it is installed or not wanted any more |
+| `attempts.json` | which update did not work or was handed to the service, how often it failed, and when it may be tried again |
 | `updates.json` | when it was last asked whether there is a newer version, which, and whether it can be installed from the app |
 | `running` | open while the app runs, always empty |
 
