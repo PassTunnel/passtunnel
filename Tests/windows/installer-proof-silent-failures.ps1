@@ -85,7 +85,7 @@ Step 'the installer is ended in the middle: the service runs again, and the next
     if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
     Assert-Installed $OldVersion
 }
-Step 'everything is ended in the middle, as when the power goes off: after the next start of Windows the same update finishes it' {
+Step 'everything is ended in the middle, as when the power goes off: after the next start of Windows the app finishes it with the same version' {
     Set-LastUpdateBack
     Invoke-CutOff -All
     # What Windows does at its start: the service, and nothing else.
@@ -96,8 +96,16 @@ Step 'everything is ended in the middle, as when the power goes off: after the n
     $id = Connect-Seat $seat
     Assert-Tunnel $seat $id
     Disconnect-Seat $seat
-    Assert-Said (Invoke-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 0 300).said 'send_installer, update_started'
+    # The files are the new ones already, and the record says that they are not done. So the app takes the same version once more, by itself.
+    Set-Releases (New-Release $BetaVersion)
+    Start-Watch $seat
+    Start-App $seat '--background'
+    for ($i = 0; $i -lt 420 -and (Get-LastUpdate) -notmatch "^$([regex]::Escape($BetaVersion)) \d"; $i++) { Start-Sleep 1 }
     Wait-Update $BetaVersion 0
+    Assert-ByService $BetaVersion
+    Assert-InTray $seat
+    Assert-NothingSeen $seat 'the app finishes an update that was cut off'
+    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
     Assert-Installed $BetaVersion
     Assert-Updated $BetaVersion
 }

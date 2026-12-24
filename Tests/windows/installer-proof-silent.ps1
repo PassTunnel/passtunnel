@@ -157,7 +157,18 @@ function Assert-ServiceClosed($User) {
         if ($said -ne '5') { throw "The code $code from an ordinary user: error $said, not 5." }
     }
     if (!$service -or (Get-ServiceId) -ne $service) { throw 'The service does not run any more.' }
-    'the codes 128 and 129 from an ordinary user: access denied'
+    # It has read the list at its start, and would not listen to the setup either.
+    if (@(Get-Content -LiteralPath (Join-Path $installDir 'state\service.log')) -like '*others than administrators can send codes*') { throw "The service finds its own list too open: $(Get-ServiceRights)" }
+    'the codes 128 and 129 from an ordinary user: access denied, and the service finds its list closed'
+}
+
+# Of the setup: from here on it waits for `passtunnel` to end, and then stops the service.
+function Wait-SetupWaits([int]$Skip) {
+    for ($i = 0; $i -lt 900; $i++) {
+        if (@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip) -like '*Waiting until PassTunnel is closed*') { return }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "The setup did not get that far. $(Get-SetupLogEnd)"
 }
 
 # Has Windows ask an administrator, so that it is known what the watch would have seen. Nobody answers.

@@ -4,6 +4,32 @@ $null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
 Publish-Update $BetaVersion
 $seat = Open-Seat $alice 'alice'
 
+# First, because all that follows is built on it.
+Step 'the service says to the setup that somebody is connected, and does not stop' {
+    Assert-ServiceClosed $bob
+    $tunnel, $service = (Connect-Seat $seat), (Get-ServiceId)
+    # As Windows hands it on: 170 is ERROR_BUSY. 120 would be a service that does not know the code, or does not listen to it.
+    $said = & $appStart ask code 128
+    if ($said -ne '170') { throw "With a connection the code 128 gives $said, not 170." }
+    $null = Assert-Tunnel $seat $tunnel
+    if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
+    Disconnect-Seat $seat
+    # And in the setup itself: nobody is connected when it looks first, and somebody is when it wants to stop the service.
+    $hanging = Start-HangingCommand $alice
+    try {
+        $skip = @(Get-Content -LiteralPath $setupLog).Count
+        $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300
+        Wait-SetupWaits $skip
+        $tunnel = Connect-Seat $seat
+    } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
+    $null = Assert-Said (Get-Said $sent).said 'send_installer, update_started'
+    Wait-Update $BetaVersion 27
+    Assert-Tunnel $seat $tunnel
+    if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
+    Assert-Installed $OldVersion
+    Disconnect-Seat $seat
+    'the code 128 gives 170, and the setup ends with 27'
+}
 Step 'the watch sees a window, a question of Windows and nothing else' {
     Start-Watch $seat
     Start-Sleep 5

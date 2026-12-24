@@ -7,14 +7,6 @@ Publish-Update $NewVersion
 $seat = Open-Seat $alice 'alice'
 $other = Open-Seat $bob 'bob'
 
-# Of the setup: from here on it waits for `passtunnel` to end, and then stops the service.
-function Wait-SetupWaits([int]$Skip) {
-    for ($i = 0; $i -lt 900; $i++) {
-        if (@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip) -like '*Waiting until PassTunnel is closed*') { return }
-        Start-Sleep -Milliseconds 100
-    }
-    throw "The setup did not get that far. $(Get-SetupLogEnd)"
-}
 function Get-InstalledVersion { (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Version }
 
 Step 'it waits for a connection of the user and of another user, and for the app of another user' {
