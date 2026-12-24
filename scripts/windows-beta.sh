@@ -184,7 +184,7 @@ gh attestation verify $name-x64.exe --repo PassTunnel/passtunnel
 
 ### Updating and uninstalling
 
-- PassTunnel looks for a new version once a day and shows it in its settings. **Update** there installs it, and Windows asks for an administrator again. Nothing is installed without your click. The next beta comes the same way, unless you turn off **Get beta versions**.
+- PassTunnel looks for a new version once a day and installs it in the background, while its window is closed and nobody on the PC is connected. To do it at once, click **Update** in the settings. To do it only with a click, turn off **Install updates automatically**. The next beta comes the same way, unless you turn off **Get beta versions**.
 - To uninstall, open **Installed apps** (Windows 10: **Apps & features**) in the Windows settings. Your profiles stay unless you choose to delete them.
 
 The newest installer for Windows is always at <$PAGE>.
