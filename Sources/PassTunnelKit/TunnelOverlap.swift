@@ -42,7 +42,11 @@ public struct TunnelOverlap: Equatable, Sendable {
     /// Which of the two carries all traffic, if that meets something of the other.
     public var takesAllTraffic: Bool
     public var otherTakesAllTraffic: Bool
-    /// Set when both give this computer an address in the same network: that one.
+    /// Both carry all traffic, or one does and the other a large part of the internet. The service then refuses the second one
+    /// (`RoutePolicy`).
+    public var trafficConflict: Bool
+    /// Set when one gives this computer an address in a network that the other uses too: that network. The service then
+    /// refuses the second one (`AddressPolicy.CheckBeside`). It also does for a VPN server in it, which nobody knows here.
     public var addressNetwork: CIDR?
     public var dnsServers: [String]
     public var otherDNSServers: [String]
@@ -71,11 +75,36 @@ public struct TunnelOverlap: Equatable, Sendable {
         everyName = Self.takesEveryName(mine) && Self.takesEveryName(theirs)
         dnsServers = mine.dnsServers
         otherDNSServers = theirs.dnsServers
-        if let mine = last?.ownNetwork, let theirs = other.ownNetwork, let a = CIDR.host(last?.address ?? ""), let b = CIDR.host(other.address),
-            mine.contains(b) || theirs.contains(a)
-        {
-            addressNetwork = mine.prefixLength <= theirs.prefixLength ? mine : theirs
+        let (isFull, isOtherFull) = (Self.carriesAll(mine), Self.carriesAll(theirs))
+        trafficConflict =
+            isFull && (isOtherFull || theirs.ipv4Routes.contains(where: Self.isWide)) || isOtherFull && mine.ipv4Routes.contains(where: Self.isWide)
+        if let network = last?.ownNetwork, let otherNetwork = other.ownNetwork {
+            if network.overlaps(otherNetwork) {
+                addressNetwork = network.contains(otherNetwork) ? network : otherNetwork
+            } else if (theirs.ipv4Routes + theirs.dnsServers.compactMap { CIDR.host($0) }).contains(where: { network.contains($0) }) {
+                addressNetwork = network
+            }
         }
+    }
+
+    /// Addresses that never leave the computer or its own network: `Ipv4.Reserved` of the service.
+    private static let reserved = ["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"].compactMap { CIDR($0) }
+
+    /// A large part of the internet.
+    private static func isWide(_ route: CIDR) -> Bool {
+        route.prefixLength < 8 && !reserved.contains { $0.contains(route) }
+    }
+
+    /// Some servers push all addresses in many parts, or leave out those that never leave a network.
+    private static func carriesAll(_ claims: NetworkClaims) -> Bool {
+        if claims.fullTunnel { return true }
+        // In order, each has to begin where those before it end, or earlier.
+        var next: UInt64 = 0
+        for route in (claims.ipv4Routes + reserved).sorted() {
+            guard route.low <= next else { return false }
+            next = max(next, route.low + 1 << UInt64(32 - route.prefixLength))
+        }
+        return next > UInt64(UInt32.max)
     }
 
     private static func takesEveryName(_ claims: NetworkClaims) -> Bool { !claims.dnsServers.isEmpty && claims.dnsDomains.isEmpty }

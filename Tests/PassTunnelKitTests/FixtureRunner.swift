@@ -326,6 +326,7 @@ enum FixtureRunner {
             "routes": .array(overlap.routes.map { .string($0.description) }), "domains": .array(overlap.domains.map { .string($0) }),
             "every_name": .bool(overlap.everyName), "takes_all_traffic": .bool(overlap.takesAllTraffic),
             "other_takes_all_traffic": .bool(overlap.otherTakesAllTraffic),
+            "traffic_conflict": .bool(overlap.trafficConflict),
             "address_network": overlap.addressNetwork.map { .string($0.description) } ?? .null,
             "dns_servers": .array(overlap.dnsServers.map { .string($0) }),
             "other_dns_servers": .array(overlap.otherDNSServers.map { .string($0) })

@@ -261,6 +261,7 @@ enum Operations {
             "routes": .list(overlap.routes.map { .string($0.description) }), "domains": .list(overlap.domains.map { .string($0) }),
             "every_name": .bool(overlap.everyName), "takes_all_traffic": .bool(overlap.takesAllTraffic),
             "other_takes_all_traffic": .bool(overlap.otherTakesAllTraffic),
+            "traffic_conflict": .bool(overlap.trafficConflict),
             "address_network": .optional(overlap.addressNetwork?.description),
             "dns_servers": .list(overlap.dnsServers.map { .string($0) }),
             "other_dns_servers": .list(overlap.otherDNSServers.map { .string($0) })
