@@ -5,6 +5,7 @@
 #   silent-connections   a connection, another user, and who connects in the last moment. installer-proof-silent-connections.ps1
 #   silent-refused       what the service does not take. installer-proof-silent-refused.ps1
 #   silent-failures      a version that does not start, and one that is cut off in the middle. installer-proof-silent-failures.ps1
+#   silent-obstacles     the setting turned off in the last moment, a file that somebody keeps open, a connection before the way back. installer-proof-silent-obstacles.ps1
 #   silent-click         the button and the command, without a question of Windows. installer-proof-silent-click.ps1
 #   published            from the first published beta, which has the older updater. installer-proof-published.ps1
 
@@ -169,6 +170,16 @@ function Wait-SetupWaits([int]$Skip) {
         Start-Sleep -Milliseconds 100
     }
     throw "The setup did not get that far. $(Get-SetupLogEnd)"
+}
+
+# Of the setup, which runs on its own.
+function Wait-Logged([int]$Skip, [string]$Words, [int]$Seconds) {
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        $line = @(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip) -like "*$Words*" | Select-Object -Last 1
+        if ($line) { return $line }
+        Start-Sleep 1
+    }
+    throw "The setup does not say `"$Words`" in $Seconds s. $(Get-SetupLogEnd)"
 }
 
 # Has Windows ask an administrator, so that it is known what the watch would have seen. Nobody answers.

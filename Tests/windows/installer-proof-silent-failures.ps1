@@ -10,6 +10,17 @@ function Set-LastUpdateBack {
     Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' LastUpdate "$version $code $([DateTime]::UtcNow.AddMinutes(-61).ToString('yyyy-MM-ddTHH:mm:ssZ'))"
 }
 
+# By the program that waited for the installer, and by nobody else: none was started here.
+function Assert-WentBack([int]$Skip, [string]$Version, [string]$To) {
+    $null = Wait-Logged $Skip 'The last installation did not finish. Going back to the version before' 60
+    # It ends with this one.
+    for ($i = 0; $i -lt 120 -and ((Get-LastUpdate) -like '* - *' -or (Test-Path -LiteralPath $updateDir)); $i++) { Start-Sleep 1 }
+    if ((Get-LastUpdate) -notmatch "^$([regex]::Escape($Version)) (?!0 |- )-?\d+ ") { throw "Written down: $(Get-LastUpdate)" }
+    if (Test-Path -LiteralPath $updateDir) { throw "$updateDir is left." }
+    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
+    Assert-Installed $To
+}
+
 # Has the beta installed, and ends the installer as soon as the new files are in the place of the old ones. With -All also the program that waits for it.
 function Invoke-CutOff([switch]$All) {
     $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300
@@ -28,8 +39,11 @@ function Invoke-CutOff([switch]$All) {
     $ended = @($job | Wait-Job -Timeout 300 | Receive-Job)
     $job | Remove-Job -Force
     if ("$ended" -notlike '*installer.exe*' -or "$ended" -like '*was not ended*') { throw "Ended: $($ended -join ', ')" }
-    Start-Sleep 2
-    if (!(Test-Path -LiteralPath "$installDir.old") -or $null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was ended too early or too late to show anything.' }
+    # Otherwise somebody is just going back.
+    if ($All) {
+        Start-Sleep 2
+        if (!(Test-Path -LiteralPath "$installDir.old") -or $null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was ended too early or too late to show anything.' }
+    }
     $null = Get-Said $sent
     "ended after the files were exchanged: $($ended -join ', ')"
 }
@@ -65,25 +79,16 @@ Step 'the pause is there for everybody, and after a restart of the service too' 
     Assert-Waits 'the app was started again'
     Stop-AppOf $seat
 }
-Step 'the installer is ended in the middle: the service runs again, and the next installer goes back first' {
+Step 'the installer is ended in the middle: the version before is back by itself, without another installer' {
     Set-LastUpdateBack
     Start-Watch $seat
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
     Invoke-CutOff
-    # The program that waits for the installer sees to it.
-    for ($i = 0; $i -lt 120 -and ((Get-LastUpdate) -like '* - *' -or (Test-Path -LiteralPath $updateDir)); $i++) { Start-Sleep 1 }
-    if ((Get-LastUpdate) -notmatch "^$([regex]::Escape($BetaVersion)) (?!0 |- )-?\d+ ") { throw "Written down: $(Get-LastUpdate)" }
-    if ((Get-Service PassTunnel).Status -ne 'Running') { throw 'The service does not run.' }
-    # If the installer had started it already, it waits for its word, for two minutes.
-    for ($i = 0; $i -lt 28 -and (Invoke-SeatClient $seat @('connect', $profilePath)).code -ceq 'updating'; $i++) { Start-Sleep 5 }
-    Disconnect-Seat $seat
+    Assert-WentBack $skip $BetaVersion $OldVersion
     $id = Connect-Seat $seat
     Assert-Tunnel $seat $id
     Disconnect-Seat $seat
     Assert-NothingSeen $seat 'an installer that was ended'
-    $new = Get-NewLog { Invoke-Installer $OldVersion 0 }
-    if (!($new -like '*The last installation did not finish. Going back to the version before*')) { throw "The next installer did not go back: $($new -join ' | ')" }
-    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
-    Assert-Installed $OldVersion
 }
 Step 'everything is ended in the middle, as when the power goes off: after the next start of Windows the app finishes it with the same version' {
     Set-LastUpdateBack
@@ -108,4 +113,41 @@ Step 'everything is ended in the middle, as when the power goes off: after the n
     if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
     Assert-Installed $BetaVersion
     Assert-Updated $BetaVersion
+}
+Step 'the installer is ended between the two renames, when there is no installed folder: the version before is back by itself, with the app' {
+    Stop-AppOf $seat
+    Set-Releases (New-Release $NewVersion)
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    # Between the two is only an instant. So a file in the new folder is open, and the setup tries the second one again and again, for 15 seconds.
+    $job = Start-ThreadJob {
+        $folder, $held = $using:installDir, $null
+        try {
+            for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 600; Start-Sleep -Milliseconds 20) {
+                # The last one that the installer writes there.
+                if (!$held) { try { $held = [IO.File]::Open("$folder.new\Uninstall.exe", 'Open', 'Read', 'ReadWrite') } catch { continue } }
+                if (!(Test-Path -LiteralPath "$folder.old") -or (Test-Path -LiteralPath $folder)) { continue }
+                $ended = foreach ($process in Get-Process -Name installer, PassTunnel.Setup -ErrorAction SilentlyContinue) {
+                    $path = $process.Path
+                    if (!$path -or $path -eq "$folder.update\PassTunnel.Setup.exe") { continue }
+                    try { $process.Kill(); $path } catch { "$path was not ended: $($_.Exception.Message)" }
+                }
+                if (Test-Path -LiteralPath "$folder.new") { return $ended }
+                return 'The new folder was gone.'
+            }
+        } finally { if ($held) { $held.Dispose() } }
+    }
+    Start-Watch $seat
+    Start-App $seat '--background'
+    $old = (Get-App $seat)[0].ProcessId
+    try { $ended = @($job | Wait-Job -Timeout 630 | Receive-Job) } finally { $job | Remove-Job -Force }
+    if ("$ended" -notlike '*installer.exe*' -or "$ended" -notlike '*PassTunnel.Setup.exe*' -or "$ended" -like '*was not ended*') { throw "Ended: $($ended -join ', '). $(Get-SetupLogEnd)" }
+    # Nobody has moved it, so it is there until the next installer.
+    if (Test-Path -LiteralPath "$installDir.new") { "left until the next installer: $installDir.new"; Remove-Item -LiteralPath "$installDir.new" -Recurse -Force }
+    Assert-WentBack $skip $NewVersion $BetaVersion
+    Assert-InTray $seat
+    if ((Get-App $seat)[0].ProcessId -eq $old) { throw 'The app had not left, so this shows less than it says.' }
+    Assert-NothingSeen $seat 'an installer that was ended between the renames'
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
 }

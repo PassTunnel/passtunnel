@@ -29,6 +29,54 @@ Step 'the published beta itself, updated to this code' {
 }
 Remove-Rest
 
+# Its service does not know the question whether it is idle. So the setup keeps the log of the connection open while it stops the service, and nobody can begin one.
+# Without windows, as nobody is asked then, and with a command that hangs, so that the setup waits at a known place.
+foreach ($moment in 'before the service is asked', 'while the service is stopped') {
+    Step "somebody connects with the published beta ${moment}: no connection is lost" {
+        $code = Invoke-Program $original @('/S', "/USER=$($alice.Name)")
+        if ($code -ne 0) { throw "The published installer ended with $code. $(Get-SetupLogEnd)" }
+        $isBefore = $moment -like 'before*'
+        $go = Join-Path $shareDir "go-$([int]$isBefore)"
+        $skip = @(Get-Content -LiteralPath $setupLog).Count
+        $hanging = Start-HangingCommand $alice
+        try {
+            $connects = Start-As $alice $appStart @('ask', 'connect-again', $profilePath, $go, '150')
+            $installer = Start-Process -FilePath (Get-Installer $NextVersion) -ArgumentList '/S', '/UPDATE' -PassThru
+            $null = $installer.Handle
+            Wait-SetupWaits $skip
+            if ($isBefore) {
+                $null = New-Item -ItemType File -Path $go
+                for ($i = 0; $i -lt 300 -and !@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep -Milliseconds 100 }
+            } else {
+                # As soon as it is in the log.
+                $watch = Start-ThreadJob {
+                    for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 120; Start-Sleep -Milliseconds 2) {
+                        if (@(Get-Content -LiteralPath $using:setupLog | Select-Object -Skip $using:skip) -like '*120, it does not know it*') { $null = New-Item -ItemType File -Path $using:go; return 'said' }
+                    }
+                }
+            }
+        } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
+        if (!$isBefore) {
+            $said = $watch | Wait-Job -Timeout 130 | Receive-Job
+            $watch | Remove-Job -Force
+            if ($said -ne 'said') { throw "The setup did not say that the service does not know the code. $(Get-SetupLogEnd)" }
+        }
+        if (!$installer.WaitForExit(300000)) { $installer.Kill($true); throw 'The installer did not end.' }
+        $answers = (Wait-Output $connects 200) -replace '\s*\r?\n\s*', ', '
+        # It connects once and then stops, so a connection that is lost is not there now.
+        if ($answers -notmatch ': connected') { throw "It was never connected: $answers" }
+        $null = Get-Tunnel
+        $null = Wait-Logged $skip '120, it does not know it' 5
+        $expected = if ($isBefore) { @(27) } else { 0, 27 }
+        if ($installer.ExitCode -notin $expected) { throw "The update ended with $($installer.ExitCode). $(Get-SetupLogEnd)" }
+        Assert-Installed $(if ($installer.ExitCode) { $published } else { $NextVersion })
+        if (!$isBefore -and $installer.ExitCode) { $notShown.Add('a connect while the setup stops the service of the published beta: it came too early') }
+        $null = Invoke-Client $alice @('disconnect')
+        "the update ended with $($installer.ExitCode), and the one who connects heard: $answers"
+    }
+    Remove-Rest
+}
+
 $seat = Open-OwnSeat
 Step 'the updater of the published beta installs a version with the new one' {
     $null = Invoke-Installer $FromVersion 0 @("/USER=$env:USERNAME")

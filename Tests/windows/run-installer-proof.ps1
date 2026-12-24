@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory)] [string]$BrokenVersion,
     # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "update" installer-proof-update.ps1, and
     # the others are in installer-proof-silent.ps1.
-    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-click', 'published')] [string]$Part = 'main',
+    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published')] [string]$Part = 'main',
     # For the updates: a beta between the old and the new one, and where the old one and the beta look for updates.
     [string]$BetaVersion,
     [int]$UpdatePort,
@@ -544,7 +544,7 @@ try {
     $null = Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
     $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn openssl python3 iproute2 tcpdump >/dev/null'
     # Who sits in front of a screen comes by Remote Desktop.
-    if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-click') {
+    if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-obstacles', 'silent-click') {
         $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 400 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null'
     }
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))

@@ -28,7 +28,7 @@ on:
         required: false
         default: 0.9.2
       parts:
-        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-click published client"
+        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published client"
         type: string
         required: false
         default: all
@@ -142,6 +142,7 @@ jobs:
             [ordered]@{ name = 'An update waits for connections and others'; part = 'silent-connections'; evidence = 'windows-installer-proof-silent-connections' }
             [ordered]@{ name = 'What the service refuses to install'; part = 'silent-refused'; evidence = 'windows-installer-proof-silent-refused' }
             [ordered]@{ name = 'Updates that fail or are cut off'; part = 'silent-failures'; evidence = 'windows-installer-proof-silent-failures' }
+            [ordered]@{ name = 'Updates with something in their way'; part = 'silent-obstacles'; evidence = 'windows-installer-proof-silent-obstacles' }
             [ordered]@{ name = 'The button and the command without a question'; part = 'silent-click'; evidence = 'windows-installer-proof-silent-click' }
           )
           $names = @($all.part) + 'published', 'client'

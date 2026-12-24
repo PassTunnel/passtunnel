@@ -31,6 +31,29 @@ Step 'when the service does not run, Windows asks for an administrator, and "No"
     Assert-Installed $OldVersion
     "asked: $($seen.Count), the command ended with $($reply.code)"
 }
+Step 'somebody else is connected: without a yes nothing happens, and "No" to Windows changes nothing' {
+    Add-LocalGroupMember -Name $groupName -Member $bob.Name
+    Set-Releases (New-Release $NewVersion)
+    $null = Connect-User $bob
+    $tunnel, $service = (Get-Tunnel), (Get-ServiceId)
+    Start-Watch $seat
+    $reply = Get-Said (Send-Seat $seat 'run' $command @('update', '--json') 240)
+    if ($reply.code -ne 4 -or $reply.said -notmatch 'input_required') { throw "Without a yes it says $($reply.said)." }
+    Assert-NothingSeen $seat 'the command, while somebody else is connected'
+    # With one it is a matter for an administrator: the service ends nobody's connection for somebody else.
+    Start-Watch $seat
+    $sent = Send-Seat $seat 'run' $command @('update', '--yes', '--json') 240
+    Close-Question 120
+    $reply = Get-Said $sent
+    $seen = @(Stop-Watch $seat 'the command with a yes, while somebody else is connected' | Where-Object program -eq 'consent')
+    if ($reply.code -in 0, 10) { throw "It says $($reply.said)." }
+    if (!$seen.Count) { $notShown.Add('the question of Windows before the connection of somebody else ends') }
+    if ((Get-Tunnel) -ne $tunnel -or (Get-ServiceId) -ne $service) { throw 'The connection of the other user has ended.' }
+    if (Get-LastUpdate) { throw "An update was written down: $(Get-LastUpdate)" }
+    $null = Invoke-Client $bob @('disconnect')
+    for ($i = 0; $i -lt 30 -and @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep 1 }
+    Assert-Installed $OldVersion
+}
 Step 'one click in the window, and Windows asks nothing' {
     Set-Releases (New-Release $BetaVersion)
     Start-Watch $seat

@@ -24,6 +24,7 @@ Step 'the service says to the setup that somebody is connected, and does not sto
     } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
     $null = Assert-Said (Get-Said $sent).said 'send_installer, update_started'
     Wait-Update $BetaVersion 27
+    $null = Wait-Logged $skip '170, somebody is connected' 5
     Assert-Tunnel $seat $tunnel
     if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
     Assert-Installed $OldVersion
@@ -60,6 +61,7 @@ Step 'the app finds the next version, downloads it and has it installed, with no
     $before = @(Get-Mine)
     if ($before.Count -lt 2 -or "$before" -notmatch '"Betas":false') { throw 'There is no profile, or the choice was not saved.' }
     $asked = @(Get-Content -LiteralPath $requests).Count
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
     Set-Releases (New-Release $NewVersion)
     Start-App $seat '--background'
     Assert-InTray $seat
@@ -69,6 +71,7 @@ Step 'the app finds the next version, downloads it and has it installed, with no
     $attacker = Start-Script $bob 'attack.ps1' @($installDir, $setupLog)
     try { Wait-Silent $NewVersion 0 } finally { $null = New-Item -ItemType File -Path $stop }
     $result = Wait-Output $attacker | ConvertFrom-Json
+    $null = Wait-Logged $skip 'accepted, it stops' 5
     Assert-InTray $seat
     Start-Sleep 10
     Assert-NothingSeen $seat 'the app updates itself'
