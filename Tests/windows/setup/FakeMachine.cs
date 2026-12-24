@@ -40,6 +40,12 @@ internal sealed class FakeMachine : IMachine
     public List<string> Said { get; } = [];
     public Action<string>? Writes { get; set; }
 
+    /// Adapters with these names stay when they are deleted, and nothing else but their name and number is right.
+    public HashSet<string> StuckAdapters { get; } = [];
+
+    /// The adapter with this name is there, but making it ends with an error.
+    public string? HalfMade { get; set; }
+
     /// A version whose service does not start.
     public ReleaseVersion? Broken { get; set; }
     public string? DamageOfNew { get; set; }
@@ -326,12 +332,14 @@ internal sealed class FakeMachine : IMachine
         // Windows has one file for all: with another version it would change under the adapters of others.
         Need(!AdapterList.Any(adapter => DriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the driver of somebody else's adapter is replaced");
         Do(() => AdapterList.Add(new(id, name, true, true, driver.Name)));
+        if (name == HalfMade) throw new InvalidOperationException("no answer from the driver");
         return id;
     }
 
     public void DeleteAdapter(Guid id) => Do(() =>
     {
         Need(Exists(Place.Installed), "no program to delete an adapter with");
+        if (AdapterList.Any(adapter => adapter.Id == id && StuckAdapters.Contains(adapter.Name))) throw new InvalidOperationException("the device does not go");
         AdapterList.RemoveAll(adapter => adapter.Id == id);
     });
 

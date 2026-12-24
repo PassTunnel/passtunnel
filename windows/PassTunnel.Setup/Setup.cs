@@ -168,12 +168,13 @@ internal sealed class Setup(IMachine machine)
             // Lost its driver, for example.
             foreach (var gone in machine.Adapters.Where(adapter => DriverChoice.IsNamed(adapter, name)).Select(adapter => adapter.Id).Where(record.MoreAdapters.Contains).ToArray())
             {
-                machine.DeleteAdapter(gone);
-                machine.Record = record = record with { MoreAdapters = [.. record.MoreAdapters.Where(id => id != gone)] };
+                // Then it stays ours, and the next installer tries again.
+                if (Try($"remove the network adapter {name}, which does not work", () => machine.DeleteAdapter(gone)))
+                    machine.Record = record = record with { MoreAdapters = [.. record.MoreAdapters.Where(id => id != gone)] };
             }
-            if (machine.Adapters.Any(adapter => DriverChoice.IsNamed(adapter, name)))
+            if (machine.Adapters.FirstOrDefault(adapter => DriverChoice.IsNamed(adapter, name)) is { } there)
             {
-                machine.Say($"There is a network adapter named {name} that this installer has not made. PassTunnel works without it, with one connection less at the same time");
+                machine.Say($"There is a network adapter named {name} that {(record.Owns(there.Id) ? "does not work" : "this installer has not made")}. PassTunnel works without it, with one connection less at the same time");
                 continue;
             }
             if (DriverChoice.Replaced(machine) is { } other)
@@ -185,14 +186,15 @@ internal sealed class Setup(IMachine machine)
             machine.Record = record = record with { AddsAdapter = name };
             void Delete() { if (Named(name) is { } made) machine.DeleteAdapter(made.Id); }
             undo.Push(($"remove the network adapter {name}", Delete));
-            Guid? id = null;
+            Guid? id = null, left = null;
             try { id = machine.CreateAdapter(name); }
             catch (Exception e)
             {
                 machine.Say($"The network adapter {name} could not be added, so there are fewer connections at the same time: {e.Message}");
-                Delete();
+                // Nobody else would remove it.
+                if (!Try($"remove the network adapter {name}", Delete)) left = Named(name)?.Id;
             }
-            machine.Record = record = id is { } own ? record with { MoreAdapters = [.. record.MoreAdapters, own], NewAdapters = [.. record.NewAdapters, own], AddsAdapter = null } : record with { AddsAdapter = null };
+            machine.Record = record = (id ?? left) is { } own ? record with { MoreAdapters = [.. record.MoreAdapters, own], NewAdapters = [.. record.NewAdapters, own], AddsAdapter = null } : record with { AddsAdapter = null };
             // The next one would not work either.
             if (id == null) return;
         }

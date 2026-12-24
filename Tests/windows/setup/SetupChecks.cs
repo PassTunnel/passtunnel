@@ -53,6 +53,7 @@ internal static class SetupChecks
         ("uninstalling leaves the driver to others who use it", DriverStays),
         ("a group that was there before stays", GroupStays),
         ("an uninstall that fails at any point can be repeated", UninstallAnywhere),
+        ("an adapter that is broken and cannot be removed stops no update", StuckAdapter),
         ("an update from a version with one adapter makes the others, and going back takes them away", MoreAdapters),
         ("without all adapters PassTunnel is installed all the same, and what others have stays as it is", FewerAdapters)
     ];
@@ -824,6 +825,29 @@ internal static class SetupChecks
         Same(before, Settled(machine), "computer after going back");
         // What is left of an installation that was finished then says nothing.
         foreach (var name in new[] { "NewAdapters", "AddsAdapter" }) That(RecordValues.Read(value => value == name ? new[] { $"{FakeMachine.SomeAdapter:B}" } : null) is { NewAdapters: [], AddsAdapter: null }, name);
+    }
+
+    private static void StuckAdapter()
+    {
+        var machine = Installed();
+        var broken = machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel 3");
+        machine.AdapterList[machine.AdapterList.IndexOf(broken)] = broken with { IsThere = false, Driver = null };
+        machine.StuckAdapters.Add(broken.Name);
+        Same(ExitCode.Ok, Install(machine, V2), "exit code");
+        That(machine.Kept is { IsUnfinished: false } kept && kept.Version == V2 && kept.Owns(broken.Id) && kept.MoreAdapters.Count == 3, "it stays in the record, so that it can go later");
+        That(machine.Said.Any(line => line.Contains("PassTunnel 3 that does not work")), "what is said");
+        machine.StuckAdapters.Clear();
+        Same(ExitCode.Ok, Install(machine, V2), "the next time");
+        That(!machine.AdapterList.Any(adapter => adapter.Id == broken.Id) && machine.AdapterList.Count == 4 && machine.Kept.MoreAdapters.Count == 3, "then it is made anew");
+
+        // It cannot be made and leaves something behind.
+        machine = WithOneAdapter();
+        (machine.HalfMade, _) = ("PassTunnel 2", machine.StuckAdapters.Add("PassTunnel 2"));
+        Same(ExitCode.Ok, Install(machine, V2), "exit code of the other");
+        That(machine.AdapterList.Count == 2 && machine.Kept.Owns(machine.AdapterList[1].Id) && !machine.Kept.IsUnfinished, "the rest of it is in the record");
+        machine.StuckAdapters.Clear();
+        new Setup(machine).Uninstall(forgets: false);
+        Same(new FakeMachine().All, machine.All, "computer after the uninstall");
     }
 
     private static void FewerAdapters()
