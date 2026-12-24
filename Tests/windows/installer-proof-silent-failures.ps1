@@ -4,42 +4,57 @@ $null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
 Publish-Update $BetaVersion
 $seat = Open-Seat $alice 'alice'
 
+# Until the last one is written down as ended, whatever its code.
+function Wait-Failed([string]$Version) {
+    for ($i = 0; $i -lt 120 -and ((Get-LastUpdate) -like '* - *' -or (Test-Path -LiteralPath $updateDir)); $i++) { Start-Sleep 1 }
+    if ((Get-LastUpdate) -notmatch "^$([regex]::Escape($Version)) (?!0 |- )-?\d+ ") { throw "Written down: $(Get-LastUpdate). $(Get-SetupLogEnd)" }
+    if (Test-Path -LiteralPath $updateDir) { throw "$updateDir is left." }
+}
 # By the program that waited for the installer, and by nobody else: none was started here.
 function Assert-WentBack([int]$Skip, [string]$Version, [string]$To) {
     $null = Wait-Logged $Skip 'The last installation did not finish. Going back to the version before' 60
-    # It ends with this one.
-    for ($i = 0; $i -lt 120 -and ((Get-LastUpdate) -like '* - *' -or (Test-Path -LiteralPath $updateDir)); $i++) { Start-Sleep 1 }
-    if ((Get-LastUpdate) -notmatch "^$([regex]::Escape($Version)) (?!0 |- )-?\d+ ") { throw "Written down: $(Get-LastUpdate)" }
-    if (Test-Path -LiteralPath $updateDir) { throw "$updateDir is left." }
+    Wait-Failed $Version
     if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
     Assert-Installed $To
 }
 
-# Has the beta installed, and ends the installer as soon as the new files are in the place of the old ones. With -All also the program that waits for it.
-function Invoke-CutOff([switch]$All) {
+# Has the beta installed, and ends the installer as soon as the new files are in the place of the old ones. With -AtStop already when it stops the service.
+# With -All also the program that waits for it. With -Lock another installer seems to be at work from that moment on, until that is disposed.
+function Invoke-CutOff([switch]$All, [switch]$AtStop, [switch]$Lock) {
+    $shared = [hashtable]::Synchronized(@{ Lock = $null })
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
     $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300
     $job = Start-ThreadJob {
-        $folder, $all = $using:installDir, $using:All
+        $folder, $all, $atStop, $shared = $using:installDir, $using:All, $using:AtStop, $using:shared
         for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 5) {
-            if (!(Test-Path -LiteralPath "$folder.old") -or !(Test-Path -LiteralPath "$folder\PassTunnel.exe")) { continue }
-            $ended = foreach ($process in Get-Process -Name installer, PassTunnel.Setup -ErrorAction SilentlyContinue) {
-                $path = $process.Path
-                if (!$path -or (!$all -and $path -eq "$folder.update\PassTunnel.Setup.exe")) { continue }
-                try { $process.Kill(); $path } catch { "$path was not ended: $($_.Exception.Message)" }
+            if ($atStop) { if (!(@(Get-Content -LiteralPath $using:setupLog | Select-Object -Skip $using:skip) -like '*Stopping the service*')) { continue } }
+            elseif (!(Test-Path -LiteralPath "$folder.old") -or !(Test-Path -LiteralPath "$folder\PassTunnel.exe")) { continue }
+            # The installer first: with it goes its lock.
+            foreach ($name in 'installer', 'PassTunnel.Setup') {
+                foreach ($process in Get-Process -Name $name -ErrorAction SilentlyContinue) {
+                    $path = $process.Path
+                    if (!$path -or (!$all -and $path -eq "$folder.update\PassTunnel.Setup.exe")) { continue }
+                    try { $process.Kill(); $path } catch { "$path was not ended: $($_.Exception.Message)" }
+                }
+                for ($i = 0; $using:Lock -and !$shared.Lock -and $i -lt 1000; $i++) {
+                    try { $shared.Lock = [IO.File]::Open("$folder.setup\lock", 'OpenOrCreate', 'Write', 'None') } catch { Start-Sleep -Milliseconds 1 }
+                }
             }
-            return $ended
+            return
         }
     }
     $ended = @($job | Wait-Job -Timeout 300 | Receive-Job)
     $job | Remove-Job -Force
+    $script:lock = $shared.Lock
     if ("$ended" -notlike '*installer.exe*' -or "$ended" -like '*was not ended*') { throw "Ended: $($ended -join ', ')" }
-    # Otherwise somebody is just going back.
-    if ($All) {
+    if ($Lock -and !$script:lock) { throw 'The lock of the installer was not free.' }
+    # Without these, somebody is just going back.
+    if ($All -or $Lock) {
         Start-Sleep 2
         if (!(Test-Path -LiteralPath "$installDir.old") -or $null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was ended too early or too late to show anything.' }
     }
     $null = Get-Said $sent
-    "ended after the files were exchanged: $($ended -join ', ')"
+    "ended: $($ended -join ', ')"
 }
 
 Step 'a new version that does not start: the old one runs again, app included, and it is not tried again' {
@@ -83,6 +98,36 @@ Step 'the installer is ended in the middle: the version before is back by itself
     Assert-Tunnel $seat $id
     Disconnect-Seat $seat
     Assert-NothingSeen $seat 'an installer that was ended'
+}
+Step 'the installer is ended while it stops the service: the service comes back' {
+    Set-LastUpdateBack
+    Start-Watch $seat
+    Invoke-CutOff -AtStop
+    Wait-Failed $BetaVersion
+    Assert-Installed $OldVersion
+    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
+    Assert-NothingSeen $seat 'an installer that was ended while it stopped the service'
+}
+Step 'another installer is at work when this one was ended: nothing is touched until that one is done' {
+    Set-LastUpdateBack
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    Invoke-CutOff -Lock
+    try {
+        $state = (Get-Service PassTunnel).Status
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep 1
+            if ((Get-Service PassTunnel).Status -ne $state) { throw "The service was $state, and is $((Get-Service PassTunnel).Status)." }
+            if (!(Test-Path -LiteralPath "$installDir.old") -or (Get-LastUpdate) -notlike "$BetaVersion - *") { throw "It went on beside the other installer: $(Get-SetupLogEnd)" }
+        }
+    } finally { $lock.Dispose() }
+    Assert-WentBack $skip $BetaVersion $OldVersion
+    "the service stayed $state meanwhile"
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
 }
 Step 'everything is ended in the middle, as when the power goes off: after the next start of Windows the app finishes it with the same version' {
     Set-LastUpdateBack

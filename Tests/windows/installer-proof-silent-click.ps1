@@ -12,7 +12,7 @@ function Assert-OnlyOurs([string]$Title) {
     'no question of Windows, and no window but the app'
 }
 
-Step 'when the service does not run, Windows asks for an administrator, and "No" changes nothing' {
+Step 'when the service does not run, Windows asks for an administrator, and without an answer nothing changes' {
     Show-Question $seat
     Set-Releases (New-Release $NewVersion)
     Stop-ServiceAndWait PassTunnel
@@ -24,14 +24,15 @@ Step 'when the service does not run, Windows asks for an administrator, and "No"
         $reply = Get-Said $sent
         $seen = @(Stop-Watch $seat 'the command without the service' | Where-Object program -eq 'consent')
         if ($reply.code -in 0, 10) { throw "It says $($reply.said)." }
-        if ($seen.Count -and $reply.said -notmatch 'auth_cancelled') { throw "After `"No`" it says $($reply.said)." }
+        # The question is ended from outside, and Windows then tells the app another error than after "No".
+        if ($seen.Count -and $reply.said -notmatch 'auth_cancelled|update_failed') { throw "After the question it says $($reply.said)." }
         if (!$seen.Count) { $notShown.Add('the question of Windows when the service does not run') }
     } finally { Start-Service PassTunnel }
     if (Get-LastUpdate) { throw "An update was written down: $(Get-LastUpdate)" }
     Assert-Installed $OldVersion
     "asked: $($seen.Count), the command ended with $($reply.code)"
 }
-Step 'somebody else is connected: without a yes nothing happens, and "No" to Windows changes nothing' {
+Step 'somebody else is connected: without a yes nothing happens, nor without an answer to Windows' {
     Add-LocalGroupMember -Name $groupName -Member $bob.Name
     Set-Releases (New-Release $NewVersion)
     $null = Connect-User $bob

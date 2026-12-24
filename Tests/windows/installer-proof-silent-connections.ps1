@@ -12,11 +12,13 @@ function Get-InstalledVersion { (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').V
 
 Step 'it waits for a connection of the user and of another user, and for the app of another user' {
     Initialize-App $seat
-    $tunnel = Connect-Seat $seat
     Set-Releases (New-Release $BetaVersion)
     Start-Watch $other
     Start-Watch $seat
     Start-App $seat '--background'
+    # At its start the app ends a connection of its user that it has no profile for, and this one is not from the app.
+    Start-Sleep 10
+    $tunnel = Connect-Seat $seat
     Wait-Download $BetaVersion
     Assert-Waits 'the user is connected'
     Assert-Tunnel $seat $tunnel

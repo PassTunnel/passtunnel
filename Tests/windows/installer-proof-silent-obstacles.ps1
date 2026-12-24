@@ -57,7 +57,7 @@ Step 'the user turns it off while the service has the installer already: the app
     if (Test-Path -LiteralPath (Join-Path $download 'installer.exe')) { throw 'The download is still there.' }
     Stop-AppOf $seat
 }
-Step 'a program keeps a file open for good: the app closes for it seldom, and more and more so' {
+Step 'a program keeps a file open for good: the app closes for it four times, each after a longer pause, and then no more' {
     Start-App $seat
     Invoke-Window $seat 'switch', 'Install updates automatically', 'on'
     Invoke-Window $seat 'close'
@@ -72,7 +72,8 @@ Step 'a program keeps a file open for good: the app closes for it seldom, and mo
     try {
         Start-Watch $seat
         $leaves = 0
-        foreach ($minutes in 10, 60, 360) {
+        # After the last one it gives up, and the pause counts for nothing.
+        foreach ($minutes in 10, 60, 360, 0) {
             Start-App $seat '--background'
             $id, $service = (Get-App $seat)[0].ProcessId, (Get-ServiceId)
             Wait-Next $BetaVersion 25
@@ -81,18 +82,23 @@ Step 'a program keeps a file open for good: the app closes for it seldom, and mo
             if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
             $tries = Get-Attempts
             $pause = ([DateTimeOffset]$tries.NotBefore - [DateTimeOffset]::UtcNow).TotalMinutes
-            if ($tries.Leaves -ne ++$leaves -or $pause -gt $minutes -or $pause -lt $minutes - 3) { throw "After $leaves times: $($tries.Leaves), and a pause of $($pause.ToString('0')) minutes, not $minutes." }
+            if ($tries.Leaves -ne ++$leaves -or ($minutes -and ($pause -gt $minutes -or $pause -lt $minutes - 3))) { throw "After $leaves times: $($tries.Leaves), and a pause of $($pause.ToString('0')) minutes, not $minutes." }
             "after $leaves times it waits for $($pause.ToString('0')) minutes"
             # That it holds.
             if ($leaves -eq 1) { Assert-Waits 'the pause' 240 }
             Stop-AppOf $seat
             Set-PauseOver
         }
+        Start-App $seat '--background'
+        Assert-Waits 'after the fourth time' 240
+        Stop-AppOf $seat
         if ($holder.HasExited) { throw 'The program was ended.' }
     } finally {
         $null = New-Item -ItemType File -Force -Path $stop
         $null = Wait-Output $holder
     }
+    # As after a click, or with a newer version.
+    Remove-Item -LiteralPath $attempts
     Start-App $seat '--background'
     Wait-Next $BetaVersion 0
     Assert-InTray $seat
@@ -142,6 +148,7 @@ Step 'the new service ends before the setup is done, and Windows starts it again
         if ((Get-ServiceId) -in 0, $id) { throw 'Windows does not start it again.' }
         Start-Sleep 2
         Assert-Refuses 10
+        if (@(@(Get-Content -LiteralPath (Join-Path $installDir 'state\service.log')) -like '*an installer is at work, so nobody connects until it is done*').Count -lt 2) { throw 'The service does not say twice at its start that an installer is at work.' }
     }
     # The setup sees that it is not the one it has started.
     Wait-Update $NewVersion 30

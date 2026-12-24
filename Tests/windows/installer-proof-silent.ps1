@@ -207,7 +207,7 @@ function Assert-Holds([string]$Moment, $User, [scriptblock]$Begin, [scriptblock]
                 Start-Sleep 1
             }
         } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
-        $null = Wait-Logged $skip 'There is a VPN connection on this PC now' 8
+        $null = Wait-Logged $skip 'Somebody is connected or just connecting, so the service goes on' 8
         if ($Moment -ne 'ending' -and (Get-Tunnel) -ne $tunnel) { throw 'The connection has ended.' }
     } finally { Resume-Program $held }
     $null = & $End $sent
