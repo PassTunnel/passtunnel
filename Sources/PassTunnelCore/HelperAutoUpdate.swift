@@ -31,8 +31,9 @@ public struct HelperAutoUpdate: Equatable, Sendable {
         public var outdated: Bool?
         /// The helper is an earlier build than this copy's (`HelperBuild.Relation.older`).
         public var helperIsOlder: Bool
-        /// Active PassTunnel sessions on this Mac, from any user or process (see `HelperSessions`).
-        public var activeSessions: Int
+        /// Active PassTunnel sessions on this Mac, from any user or process (see `HelperSessions`). nil when they
+        /// could not be counted: somebody's connection may be running, so the update waits.
+        public var activeSessions: Int?
         /// An update (automatic or from Settings → Helper) is running.
         public var updating: Bool
         /// The app runs from /Applications. A copy elsewhere (a test build, a mounted disk image,
@@ -40,7 +41,7 @@ public struct HelperAutoUpdate: Equatable, Sendable {
         public var inApplicationsFolder: Bool
 
         public init(
-            status: HelperStatus, outdated: Bool?, helperIsOlder: Bool, activeSessions: Int, updating: Bool,
+            status: HelperStatus, outdated: Bool?, helperIsOlder: Bool, activeSessions: Int?, updating: Bool,
             inApplicationsFolder: Bool
         ) {
             self.status = status
@@ -74,7 +75,11 @@ public struct HelperAutoUpdate: Equatable, Sendable {
             waiting = false
             return .none
         }
-        if s.activeSessions > 0 {
+        guard let sessions = s.activeSessions else {
+            waiting = true
+            return .wait(notify: false)
+        }
+        if sessions > 0 {
             waiting = true
             let notify = !notified
             notified = true
@@ -180,20 +185,24 @@ public enum HelperSessions {
     }
 
     #if os(macOS)
-    /// Number of PassTunnel VPN tools running on this Mac right now.
-    public static func runningToolCount() -> Int {
-        toolPIDs(in: currentProcesses()).count
+    /// Active sessions on this Mac right now: those this app knows of (`tracked`) and the VPN tools running for
+    /// PassTunnel. nil when the processes cannot be listed and it knows of none, which does not mean there are none.
+    public static func activeSessions(tracked: Int, processes: [RunningProcess]? = Self.currentProcesses()) -> Int? {
+        guard let processes else { return tracked > 0 ? tracked : nil }
+        return tracked + toolPIDs(in: processes).count
     }
 
     /// Every process on the Mac (`sysctl KERN_PROC_ALL`, paths from `proc_pidpath`). macOS only, like
-    /// the helper updates it serves (the Linux daemon comes with its package).
-    public static func currentProcesses() -> [RunningProcess] {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+    /// the helper updates it serves (the Linux daemon comes with its package). nil when macOS does not tell.
+    public static func currentProcesses() -> [RunningProcess]? { processes([CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]) }
+
+    static func processes(_ query: [Int32]) -> [RunningProcess]? {
+        var mib = query
         var size = 0
-        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         size += size / 4  // processes started in between
         var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
-        guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0 else { return [] }
+        guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0, size > 0 else { return nil }
         let count = size / MemoryLayout<kinfo_proc>.stride
         return procs.prefix(count).map { kp in
             let pid = kp.kp_proc.p_pid

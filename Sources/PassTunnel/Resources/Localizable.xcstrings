@@ -13688,6 +13688,246 @@
           }
         }
       }
+    },
+    "Run “passtunnel update” without sudo. macOS asks for an administrator if one is needed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“passtunnel update” komutunu sudo olmadan çalıştırın. Gerekirse macOS bir yönetici ister."
+          }
+        }
+      }
+    },
+    "PassTunnel can be updated only in a session with a desktop, not over SSH. Nothing was changed. “passtunnel update --check” works here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel yalnızca masaüstü olan bir oturumda güncellenebilir, SSH üzerinden güncellenemez. Hiçbir şey değiştirilmedi. “passtunnel update --check” burada da çalışır."
+          }
+        }
+      }
+    },
+    "macOS has to ask for an administrator to replace PassTunnel, and --no-auth-prompt forbids that. Nothing was changed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ı değiştirmek için macOS’in bir yönetici istemesi gerekiyor, --no-auth-prompt ise buna izin vermiyor. Hiçbir şey değiştirilmedi."
+          }
+        }
+      }
+    },
+    "This copy of PassTunnel cannot update itself. Install PassTunnel.app and try again." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın bu kopyası kendini güncelleyemez. PassTunnel.app’i yükleyip yeniden deneyin."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ is available. Installed: %@." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %1$@ çıktı. Yüklü olan: %2$@."
+          }
+        }
+      }
+    },
+    "Run “passtunnel update” to install it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklemek için “passtunnel update” komutunu çalıştırın."
+          }
+        }
+      }
+    },
+    "Another “passtunnel update” is running." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka bir “passtunnel update” çalışıyor."
+          }
+        }
+      }
+    },
+    "PassTunnel closes if it is open. VPN connections stay up." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel açıksa kapanır. VPN bağlantıları kesilmez."
+          }
+        }
+      }
+    },
+    "Downloading…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İndiriliyor…"
+          }
+        }
+      }
+    },
+    "Checking the download…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İndirilen dosya denetleniyor…"
+          }
+        }
+      }
+    },
+    "macOS asks for an administrator to replace PassTunnel." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ı değiştirmek için macOS bir yönetici ister."
+          }
+        }
+      }
+    },
+    "Waiting for PassTunnel to close…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın kapanması bekleniyor…"
+          }
+        }
+      }
+    },
+    "PassTunnel was updated from %@ to %@." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %1$@ sürümünden %2$@ sürümüne güncellendi."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ is up to date." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ güncel."
+          }
+        }
+      }
+    },
+    "Look for a new version of PassTunnel and install it, as Check for Updates does in the app. --check only looks (exit code 8 when there is one)." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel’ın yeni sürümünü arar ve yükler; uygulamadaki Güncellemeleri Denetle gibi. --check yalnızca arar (yeni sürüm varsa çıkış kodu 8)."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ was not installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ yüklenmedi."
+          }
+        }
+      }
+    },
+    "The question of macOS was cancelled. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS’in sorusu iptal edildi. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "macOS could not ask for an administrator. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS yönetici isteyemedi. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "PassTunnel did not close. The update is installed as soon as you quit it." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel kapanmadı. Siz PassTunnel’dan çıkınca güncelleme yüklenecek."
+          }
+        }
+      }
+    },
+    "--yes answers the question whether a VPN connection may end. On the Mac an update ends none, so it asks nothing." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--yes, bir VPN bağlantısının kesilip kesilemeyeceği sorusunu yanıtlar. Mac’te güncelleme bağlantı kesmez, bu yüzden bir şey sormaz."
+          }
+        }
+      }
+    },
+    "With update: 8 there is a newer version, 9 it could not be looked for or installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "update ile: 8 yeni bir sürüm var, 9 aranamadı ya da yüklenemedi."
+          }
+        }
+      }
+    },
+    "The update did not go on, so the command stopped waiting. “passtunnel version” shows what is installed." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncelleme ilerlemedi, komut da beklemeyi bıraktı. Yüklü sürümü “passtunnel version” gösterir."
+          }
+        }
+      }
+    },
+    "The list of updates is not signed as it should be. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncelleme listesi olması gerektiği gibi imzalanmamış. PassTunnel güncellenmedi."
+          }
+        }
+      }
+    },
+    "PassTunnel %@ can only be installed by hand. PassTunnel was not updated." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PassTunnel %@ yalnızca elle yüklenebilir. PassTunnel güncellenmedi."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

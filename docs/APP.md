@@ -785,7 +785,7 @@ Four tabs (decision D-12): General, Shortcuts, Helper and Updates.
   an unsigned feed and check an archive before unpacking it. The app is not
   sandboxed, so Sparkle's installer launcher XPC service is off (`SUEnableInstallerLauncherService`
   false). The updater starts in `PassTunnelApp.init` only, so the CLI and the screenshot renderer
-  never start it; unbundled runs show the tab disabled. A scheduled update in the menu-bar-only state
+  never start it (`passtunnel update` has an updater of its own, see [CLI](#passtunnel-update)); unbundled runs show the tab disabled. A scheduled update in the menu-bar-only state
   switches to a regular app (Dock icon) without taking focus. Releases: docs/RELEASING.md.
 
 `Preferences` (Core) gets: `badgePalette` (string enum above), `appearance` (system/light/dark),
@@ -938,6 +938,7 @@ passtunnel diagnose [--check-clock]          installation, helper, VPN tools, ea
 passtunnel helper status|install|uninstall
 passtunnel mcp [--allow-connect]             MCP server on stdio (below)
 passtunnel completion zsh|bash|fish
+passtunnel update [--check] [--yes]          look for a new version and install it; --check only looks (below)
 passtunnel version
 passtunnel debug drop ID                     debug builds only: test hook, not in help or completion (see below)
 ```
@@ -967,7 +968,8 @@ Exit codes (`AutomationExit`, `AutomationErrorCode.exitCode`): 0 ok, 1 other err
 invalid argument, 3 not found or (`status ID`) not connected, 4 confirmation or input cancelled or
 not possible, 5 helper missing, unapproved, outdated or not answering (also `helper status`), 6
 connect failed (incl. server unreachable, host not found, other VPN, destination changed, credentials
-rejected or missing), 7 timeout, 130 interrupted. With `--json`, a failure prints
+rejected or missing), 7 timeout, 8 `update --check` found a newer version, 9 an update failed or cannot be
+installed from here, 130 interrupted. With `--json`, a failure prints
 `{"error":{"code","message"}}` on stdout (usage errors too, `CLICommand.requestsJSON`); a failed connect
 adds `failure` (`ConnectFailedError`, thrown by `AutomationService.connect` around the error with
 `ConnectionManager.failures[id]`). The human output adds the failure's facts after the message
@@ -1065,6 +1067,42 @@ installation in PassTunnel → Settings → Helper."), a refusal ("PassTunnel di
 open PassTunnel from the Applications folder, then try again.") or the deadline exits 1. Success is
 still decided by polling the helper, never by a reply: any local process can post one, so a forged
 reply only changes the message.
+
+### `passtunnel update`
+
+The command runs Sparkle itself, for its own app bundle and without windows (`CommandLineUpdater`, an `SPUUpdater` with
+its own `SPUUserDriver`, which is how Sparkle's `sparkle-cli` works). It does not ask the running app: so it works while the app is
+closed, needs no request that another program could send, and learns the result although the app is replaced. Feed, key,
+signed feed, check before unpacking and the refusal of an older version are Sparkle's, from the same Info.plist as in the app. No option or
+variable changes them, and a feed address in the stored settings, which Sparkle would prefer, is not used. `PassTunnelCLI` only knows the protocol `AppUpdating`; the app target gives it Sparkle. There is no MCP tool for it.
+
+- **App open:** Sparkle's installer asks it to quit, replaces it and opens it again. If it is still open after 60 s the command ends
+  with `timeout`, and the installer goes on waiting: the update is installed when the user quits the app. If the user quits the app
+  before the installer looks, the installer does not open it again, and the command does.
+- **The command always ends** (`UpdateWatch`): also when nothing is heard of Sparkle for 5 minutes, then with `update_failed`. Only
+  macOS's question for an administrator has no limit. The app on the disk decides what is reported.
+- **App closed:** it is replaced, then opened in the menu bar (`--background`), so that it brings the helper up to date.
+  `PASSTUNNEL_NO_APP=1` skips the opening here and above; until the app was open, commands that need the helper may then say `helper_outdated`.
+- **App open for another user of the Mac:** as with the app's own update, that copy runs on until it is opened again.
+- **VPN connections stay up**, as in the app's own update: the helper runs them and is replaced after the last one ended
+  ([RELEASING.md](RELEASING.md#after-an-update)). The command says so and has nothing to ask; `--yes` is there for Windows, where they end.
+- **No desktop** (SSH, a background session; `sessionHasGraphicAccess`): refused before anything is downloaded, because Sparkle's installer,
+  the app and the question of macOS need one. `sudo` is refused too. `--check` works in both.
+- **The user cannot replace the app** (another owner, a standard user): macOS asks for an administrator, as in the app.
+  With `--no-auth-prompt` the command refuses instead, before the download by Sparkle's own test, and again when Sparkle starts the
+  installer: `InstallerQuestions` has it launched without permission to ask. That sets a parameter of a private class of the pinned Sparkle;
+  a test fails if an update of Sparkle changes it, and the command then refuses `--no-auth-prompt`. A disk image or a translocated app is Sparkle's `update_unavailable`.
+- **Twice at once:** the second one ends with `update_in_progress` (`UpdateLock`, `.update.lock` in the support folder). An installer that
+  still waits from before is told to go on with the version it has; a newer one comes with the next `update`.
+- **Ctrl-C** while it downloads, unpacks or checks leaves the installed version. Once the app is asked to quit, the installer goes on
+  without the command: it replaces the app, or waits for it to quit.
+- **What only the user can decide** is refused: a version Sparkle would show with a link only, and a feed that was wrongly signed for
+  20 days, which Sparkle then shows all the same (for a lost key) and leaves to the user's click.
+- `--check` names the version that `update` installs (`CommandLineUpdater.newest`), also one the user skipped in the app; installing
+  clears the skip, like Check Now. The setting
+  for automatic checks is never written.
+
+To try all of it without a release: [RELEASING.md](RELEASING.md#trying-an-update).
 
 ### `passtunnel mcp`
 

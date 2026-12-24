@@ -8,7 +8,7 @@ The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`
 `HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
 For accounts, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
-On Windows there are only `list` and `status`, with fewer fields and two of their own ([WINDOWS_APP.md](WINDOWS_APP.md#command-line)).
+On Windows there are only `list`, `status` and `update`, with fewer fields and some of their own ([WINDOWS_APP.md](WINDOWS_APP.md#command-line)).
 
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
 Only `code --json` returns a one-time code in JSON. The MCP server has no such tool.
@@ -17,7 +17,7 @@ Only `code --json` returns a one-time code in JSON. The MCP server has no such t
 - [Options for scripts](#options-for-scripts)
 - [Exit codes](#exit-codes)
 - [Errors](#errors)
-- [Objects](#objects): [ProfileSummary](#profilesummary), [ProfileStatus](#profilestatus), [ConnectWarning](#connectwarning), [ConnectionFailure](#connectionfailure), [ClockOffset](#clockoffset), [HelperReport](#helperreport), [SecretStoreReport](#secretstorereport), [LogReport](#logreport), [RouteReport](#routereport), [ActivityEvent](#activityevent), [DiagnoseReport](#diagnosereport)
+- [Objects](#objects): [ProfileSummary](#profilesummary), [ProfileStatus](#profilestatus), [ConnectWarning](#connectwarning), [ConnectionFailure](#connectionfailure), [ClockOffset](#clockoffset), [HelperReport](#helperreport), [SecretStoreReport](#secretstorereport), [LogReport](#logreport), [RouteReport](#routereport), [ActivityEvent](#activityevent), [DiagnoseReport](#diagnosereport), [UpdateReport](#updatereport)
 - [Commands](#commands)
 
 ## Options for scripts
@@ -50,10 +50,14 @@ human confirmation, and a script cannot answer it.
 | 5 | The helper is not installed, not approved, outdated or not answering | `helper_not_installed`, `helper_outdated`, `helper_unavailable` |
 | 6 | Connection failed or a credential is missing | `connect_failed`, `server_unreachable`, `host_not_found`, `credentials_rejected`, `credentials_missing`, `other_vpn_active`, `destination_changed` |
 | 7 | Timeout | `timeout` |
+| 8 | `update --check`: there is a newer version | |
+| 9 | `update`: PassTunnel could not look for an update or install it | `update_failed`, `update_unavailable`, `update_in_progress` |
+| 10 | `update`, Windows only: the installer was started and goes on without the command | |
 | 130 | Interrupted (Ctrl-C) | |
 
 `status ID` exits 3 when the profile is not connected but still prints its status object.
 `helper status` exits 5 when the helper is not usable but still prints its `HelperReport`.
+`update --check` exits 8 when there is a newer version and prints its [UpdateReport](#updatereport).
 
 ## Errors
 
@@ -75,10 +79,10 @@ human confirmation, and a script cannot answer it.
 | `invalid_argument` | Bad command line, invalid profile id or value, no default profile and no id given, `secret` with an empty value, `connect` or `toggle` of an account, invalid `copy` field or unavailable user name or code mode |
 | `profile_not_found` | No such profile, or no profiles at all |
 | `not_connected` | The profile is not connected (test hooks) |
-| `input_required` | No terminal or `--no-input`, and the profile asks for a user name, password or code on every connect, or `rm` without `--yes`; `secret` with `--no-input` |
-| `cancelled` | You answered no (`rm`) |
-| `auth_cancelled` | The Touch ID / Mac password prompt was cancelled |
-| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave) |
+| `input_required` | No terminal or `--no-input`, and the profile asks for a user name, password or code on every connect, or `rm` without `--yes`, or `update` without `--yes` when it would end a connection; `secret` with `--no-input` |
+| `cancelled` | You answered no (`rm`, `update`) |
+| `auth_cancelled` | The Touch ID / Mac password prompt was cancelled; `update`: the system's question for administrator rights was answered no |
+| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave); `update` with `--no-auth-prompt` when the system would ask for administrator rights |
 | `helper_not_installed` | The privileged helper is not installed, needs approval in Login Items, or is missing from the app |
 | `helper_outdated` | The helper belongs to another PassTunnel version: `passtunnel helper install` |
 | `helper_unavailable` | The helper did not answer |
@@ -89,7 +93,10 @@ human confirmation, and a script cannot answer it.
 | `credentials_missing` | No saved password or TOTP secret |
 | `other_vpn_active` | Another VPN already routes all traffic (`connect --force` overrides) |
 | `destination_changed` | The server settings changed after you confirmed: connect again and confirm |
-| `timeout` | `--timeout` passed, or the VPN tool's own limit |
+| `timeout` | `--timeout` passed, or the VPN tool's own limit; `update`: PassTunnel did not close in time to be replaced |
+| `update_failed` | Looking for the update, downloading, checking or installing it failed (no network, a wrong signature, a lock file that cannot be opened). The installed version stays, unless `message` says that the command only stopped waiting |
+| `update_unavailable` | This copy cannot be updated from here: no desktop session, not an installed app, a disk image or another place that cannot be written, `sudo`, or the new version does not run on this system. Nothing was changed |
+| `update_in_progress` | PassTunnel is being updated already |
 | `config_invalid` | Missing or rejected OpenVPN configuration, missing FortiGate or Cisco AnyConnect server, unreadable file, a profile or share file of a VPN type that needs a newer PassTunnel, a Cisco AnyConnect profile on macOS older than 15.4 ("Cisco AnyConnect requires macOS 15.4 or later.") or on Linux without the distribution's openconnect 9.01 or later ("Cisco AnyConnect cannot be used here: openconnect 8.20 is too old: PassTunnel needs 9.01 or later. Update the openconnect package.") |
 | `file_error` | A file could not be read or written |
 | `keychain_error` | The secret store (the Keychain on the Mac; on Linux secret-service, systemd-creds or the passphrase-encrypted file) refused or cannot be used, or a protected secret cannot be decrypted; `message` says why |
@@ -662,6 +669,37 @@ Never a password and never a code digit: the file keeps at most the first three 
 for the app, and the CLI and the MCP server leave them out. New kinds of events may be added; skip
 the ones you do not know.
 
+### UpdateReport
+
+From `update` and `update --check`, on the Mac and on Windows with the same names and exit codes. Linux has no
+`update`.
+
+```json
+{
+  "ends_connections" : false,
+  "new_version" : "1.9.0",
+  "status" : "available",
+  "version" : "1.8.11"
+}
+```
+
+| Field | |
+|---|---|
+| `status` | `up_to_date`, `available` (only with `--check`), `installed`, or on Windows `installing` |
+| `version` | the version that was installed when the command started |
+| `new_version` | the version found, or now installed; absent when `up_to_date` |
+| `ends_connections` | whether installing it ends (`available`) or ended (`installed`) a VPN connection; absent when `up_to_date`. Always `false` on the Mac: the helper keeps the connections while the app is replaced |
+| `last_update` | Windows only, with `--check`: how the last installer that `update` or the app started ended: `version`, `at` (UTC), `status` (`installing`, `installed`, `failed`) and, once it ended, `exit_code` of the installer. Absent when there was none, or when a failed one no longer matters. It also stands beside `error` when `--check` gets no answer from GitHub, because that update may be why there is no network |
+
+Exit code: 0 for `up_to_date` and `installed`, 8 for `available`. Everything else is an [error](#errors):
+9 when it failed or cannot be done here, 4 when a question was answered no or could not be asked,
+7 when PassTunnel did not close. `--yes` answers the question about a connection that would end, never one that
+the system asks; on the Mac no connection ends, so there is no such question.
+
+On the Mac the command stays until the app is replaced, so `installed` is the result, read from the app on the
+disk. On Windows the command is one of the files that are replaced: it ends with `installing` (exit code 10), and
+the next `update --check` tells in `last_update` how that went.
+
 ## Commands
 
 ### Copying to the clipboard
@@ -706,6 +744,7 @@ only for accounts. `code` works for any profile using TOTP. The clipboard clears
 | `route TARGET` | [RouteReport](#routereport), also returned by `route_for` |
 | `diagnose [--check-clock]` | DiagnoseReport; `--check-clock` asks the time server too (exit 0 also when that fails: `clock_error`) |
 | `helper status` | HelperReport (exit 5 unless enabled, answering and current) |
+| `update [--check] [--yes]` | [UpdateReport](#updatereport) (exit 8 when `--check` finds a newer version) |
 | `version` | `{"version": "1.1.0", "build": "12", "app_path": "/Applications/PassTunnel.app", "helper_protocol_version": 6}` |
 
 `import` adds `skipped` to the ProfileSummary: the lines of an `.ovpn` that PassTunnel left out of the

@@ -48,6 +48,10 @@ internal static class SignInChecks
             // The client asks again after two seconds at most, and a server with this `hand-window` has another session id by then.
             Expect("a server whose first answers come late, with two session ids",
                 Connect(Password + Code, "hand-window 4", profileOptions: "server-poll-timeout 10", lateAnswers: TimeSpan.FromSeconds(3)), "connected", attempts: 1);
+            // A network that has just come back can fail once more. Then the sign-in either gets through or was certainly not sent, never something between.
+            foreach (var (after, code, attempts) in new[] { (1, "openvpn_exited", 0), (3, "connected", 1), (6, "connected", 1) })
+                Expect($"a network that is gone for 6 s from the server's packet {after} on", Connect(Password + Code,
+                    "hand-window 60", profileOptions: "server-poll-timeout 10\nhand-window 60", hole: (after, TimeSpan.FromSeconds(6))), code, attempts);
             // Several servers in one profile
             Expect("the first server is not there", Connect(Password + Code, servers: 2, behavior: "none"), "connected", attempts: 1);
             Expect("the first server takes the code and is gone", Connect(Password + Code, servers: 2, behavior: "dies"), "server_lost", attempts: 1);
@@ -63,6 +67,7 @@ internal static class SignInChecks
             Reported("a pushed redirect-gateway", Connect(Password + Code, "push \"redirect-gateway def1 bypass-dhcp\""), $"1; {route}; {dns}");
             Reported("a pushed redirect-gateway with block-local", Connect(Password + Code, "push \"redirect-gateway block-local\""), "block-local");
             Reported("pushed IPv6", Connect(Password + Code, "push \"route-ipv6 2000::/3\""), $"0; {route}; {dns} | route-ipv6 2000::/3");
+            Reported("a pushed route-delay", Connect(Password + Code, "push \"route-delay 0\"", profileOptions: "pull-filter accept \"\""), $"0; {route}; {dns}");
             Reported("route-nopull", Connect(Password + Code, profileOptions: "route-nopull"), $"0; ; {dns}");
             Reported("a pull filter of the profile", Connect(Password + Code, profileOptions: "pull-filter ignore \"route 10.99\""), $"0; ; {dns}");
             Reported("a pull filter that wants more than the service takes", Connect(Password + Code, "push \"route-metric 5\"", profileOptions: "pull-filter accept \"\""), $"0; {route}; {dns}");
@@ -111,7 +116,7 @@ internal static class SignInChecks
     private static Result Connect(
         string secret, string serverOptions = "", bool accept = true, bool oneTime = true, int seconds = 0, bool server = true,
         string profileOptions = "", string behavior = "", int servers = 1, Stop stop = Stop.Never,
-        TimeSpan lateAnswers = default)
+        TimeSpan lateAnswers = default, (int After, TimeSpan Length) hole = default)
     {
         // `behavior` is what the first server does with a sign-in (verify.sh). "none": it is not there.
         File.WriteAllText($"{folder}/behavior", behavior);
@@ -120,7 +125,7 @@ internal static class SignInChecks
         var port = FreePort();
         var secondPort = FreePort();
         using var second = servers == 2 ? StartServer(secondPort, serverOptions) : null;
-        using var relay = lateAnswers > default(TimeSpan) ? new LateRelay(port, lateAnswers) : null;
+        using var relay = lateAnswers > default(TimeSpan) || hole.After > 0 ? new LateRelay(port, lateAnswers, hole) : null;
         using var serverProcess = server && behavior != "none" ? StartServer(port, $"{serverOptions}\nsetenv first 1") : null;
         try
         {
@@ -173,20 +178,24 @@ internal static class SignInChecks
     }
 
     /// Between the client and the server. Keeps the server's answers for a time from the client's first packet on, and then lets
-    /// them out in their order.
+    /// them out in their order. Or loses all packets both ways for a time, from one of the server's packets on.
     private sealed class LateRelay : IDisposable
     {
         private readonly UdpClient front = new(new IPEndPoint(IPAddress.Loopback, 0)), back = new();
 
         public int Port => ((IPEndPoint)front.Client.LocalEndPoint!).Port;
 
-        public LateRelay(int server, TimeSpan delay)
+        public LateRelay(int server, TimeSpan delay, (int After, TimeSpan Length) hole)
         {
+            var answers = 0;
+            Stopwatch? lost = null;
+            bool IsLost() => lost != null && lost.Elapsed < hole.Length;
             back.Connect(IPAddress.Loopback, server);
             var first = new TaskCompletionSource<IPEndPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
             _ = Pass(async () =>
             {
                 var packet = await front.ReceiveAsync();
+                if (IsLost()) return;
                 await back.SendAsync(packet.Buffer);
                 first.TrySetResult(packet.RemoteEndPoint);
             });
@@ -195,7 +204,9 @@ internal static class SignInChecks
                 var client = await first.Task;
                 if (delay > default(TimeSpan)) await Task.Delay(delay);
                 delay = default;
-                await front.SendAsync((await back.ReceiveAsync()).Buffer, client);
+                var answer = (await back.ReceiveAsync()).Buffer;
+                if (++answers == hole.After) lost = Stopwatch.StartNew();
+                if (!IsLost()) await front.SendAsync(answer, client);
             });
         }
 

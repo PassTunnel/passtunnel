@@ -311,14 +311,14 @@ public sealed class EditState : FormState
     private readonly IAppActions actions;
     private string name, userName, password = "", file, fileText;
     private string? fileNote, problem;
-    private bool signsIn, asksPassword, asksCode;
+    private bool signsIn, asksPassword, asksCode, reconnects;
     private int formatIndex;
 
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
-        (asksPassword, asksCode) = (profile.AsksPassword, profile.AsksCode);
+        (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
         Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
@@ -355,6 +355,11 @@ public sealed class EditState : FormState
             Set(ref asksCode, value);
         }
     }
+
+    /// Without the user there is nobody to ask. What was chosen comes back when nothing is asked any more.
+    public bool CanReconnect => !signsIn || !asksPassword && !asksCode;
+    public bool Reconnects { get => reconnects && CanReconnect; set { if (CanReconnect) Set(ref reconnects, value); } }
+    public string ReconnectWhy => CanReconnect ? Texts.ReconnectWhy : Texts.ReconnectAsks;
     public string AskPasswordWhy => Texts.AskPasswordWhy + (HasSaved ? " " + Texts.AskPasswordRemoves : "");
     public string AskCodeWhy => Texts.AskCodeWhy + (Profile.HasCode ? " " + Texts.AskCodeRemoves : "");
 
@@ -420,7 +425,7 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
 {
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
     public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;
-    public bool IsActive => profile.IsActive;
+    public bool IsActive => profile.HoldsConnection;
     public Command Delete => new(() => { app.Dialog = null; actions.Delete(profile); });
     public override Command Close => new(() => app.Dialog = null);
 }
@@ -452,4 +457,20 @@ public sealed class QuitQuestion(ProfileState profile, AppState app, IAppActions
 
     public Command Quit => new(() => { if (CanQuit) actions.DisconnectAndQuit(this); });
     public override Command Close => new(() => app.Dialog = null);
+}
+
+/// Before an update ends a connection.
+/// <param name="profile">Null: another user of this PC is connected, and nobody is told who or with what.</param>
+public sealed class UpdateQuestion(ProfileState? profile, AppState app) : DialogState
+{
+    private readonly TaskCompletionSource<bool> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public override string Title => Texts.UpdateQuestion;
+    public string Text => profile == null ? Texts.UpdateQuestionOther : string.Format(Texts.UpdateQuestionText, profile.Name);
+
+    /// Also when the question is closed in any other way.
+    public Task<bool> Answer => answer.Task;
+    public Command Update => new(() => { answer.TrySetResult(true); app.Dialog = null; });
+    public override Command Close => new(() => app.Dialog = null);
+    public override void Forget() => answer.TrySetResult(false);
 }

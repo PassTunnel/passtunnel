@@ -9,12 +9,20 @@ $actual = (Get-FileHash -Path $installer -Algorithm SHA256).Hash
 if ($actual -ne $expected) {
   throw "Swift installer SHA-256 mismatch. Expected $expected, got $actual"
 }
-$process = Start-Process -FilePath $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru
-if ($process.ExitCode -ne 0) { throw "Swift installer failed with exit code $($process.ExitCode)" }
 $swiftRoot = Join-Path $env:LOCALAPPDATA 'Programs\Swift'
-$swift = Get-ChildItem -Path $swiftRoot -Filter swift.exe -File -Recurse -ErrorAction SilentlyContinue |
-  Where-Object FullName -Match '\\Toolchains\\6\.4\.1\+[^\\]+\\usr\\bin\\swift\.exe$' |
-  Select-Object -First 1
+$log = Join-Path $env:RUNNER_TEMP 'swift-install.log'
+# Now and then it ends with 0 and has left out the toolchain. Then it is taken away and installed once more.
+foreach ($try in 1, 2) {
+  $process = Start-Process -FilePath $installer -ArgumentList '/quiet', '/norestart', '/log', $log -Wait -PassThru
+  if ($process.ExitCode -ne 0) { throw "Swift installer failed with exit code $($process.ExitCode)" }
+  $swift = Get-ChildItem -Path $swiftRoot -Filter swift.exe -File -Recurse -ErrorAction SilentlyContinue |
+    Where-Object FullName -Match '\\Toolchains\\6\.4\.1\+[^\\]+\\usr\\bin\\swift\.exe$' |
+    Select-Object -First 1
+  if ($swift) { break }
+  Write-Output "::warning::Try $try to install Swift left out the toolchain."
+  Get-Content -Path $log -ErrorAction SilentlyContinue | Select-String -Pattern 'error|toolchain|bld\.' | Select-Object -Last 40 | Out-Host
+  if ($try -eq 1) { Start-Process -FilePath $installer -ArgumentList '/uninstall', '/quiet', '/norestart' -Wait }
+}
 if ($null -eq $swift) {
   $folders = Get-ChildItem -Path $swiftRoot -Directory -Recurse -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty FullName

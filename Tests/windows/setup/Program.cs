@@ -2,7 +2,7 @@ using PassTunnel.Setup.Checks;
 
 // PassTunnel.Setup.Checks [WORD]     only the checks with this word in their name
 var failed = 0;
-foreach (var (name, check) in SetupChecks.All.Concat(FileChecks.All).Where(check => args.Length == 0 || check.Item1.Contains(args[0])))
+foreach (var (name, check) in SetupChecks.All.Concat(FileChecks.All).Concat(UpdateChecks.All).Where(check => args.Length == 0 || check.Item1.Contains(args[0])))
 {
     try
     {

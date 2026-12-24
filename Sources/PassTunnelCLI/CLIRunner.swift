@@ -25,7 +25,7 @@ final class CLIRunner {
     var copyToClipboard: (String) throws -> Void = {
         try CLIClipboard.copyConcealed($0, clearingAfter: Preferences.load().clearClipboardAfter)
     }
-    private var json = false
+    private(set) var json = false
     private var managerStorage: ConnectionManager?
     private var automationStorage: AutomationService?
     private var bag: Set<AnyCancellable> = []
@@ -33,8 +33,14 @@ final class CLIRunner {
 
     /// Tells a running app that profiles changed; nothing in tests.
     private let announceChanges: () -> Void
-    private let appLauncher: MenuBarAppLauncher
+    let appLauncher: MenuBarAppLauncher
     private let routeLookup: RouteLookup
+    #if os(macOS)
+    /// `passtunnel update`: what replaces the app (nil: a build that has no updater), and what is known of this
+    /// process before it starts. Set by `PassTunnelCLI.run`, and in tests.
+    var updater: (@MainActor () -> AppUpdating?)?
+    var updateConditions: @MainActor () -> UpdateConditions = UpdateConditions.current
+    #endif
 
     /// `manager`, `macOS`, `helperInspector` and `announceChanges` are for tests: a manager over a fake helper, a macOS
     /// other than the one running, a helper report that asks no installed helper, no signal to the user's running app.
@@ -120,6 +126,10 @@ final class CLIRunner {
         case let .secretStore(_, json):
             return json
         #endif
+        #if os(macOS)
+        case let .update(_, _, json):
+            return json
+        #endif
         default:
             return false
         }
@@ -173,6 +183,9 @@ final class CLIRunner {
         case let .route(target, _): return try await route(target)
         case let .diagnose(checkClock, _): return try await diagnose(checkClock: checkClock)
         case let .helper(action, _): return try await helper(action)
+        #if os(macOS)
+        case let .update(check, _, _): return try await update(check: check)
+        #endif
         case let .mcp(allowConnect):
             return await MCPServer.runStdio(service: automation, allowConnect: allowConnect)
         #if DEBUG
@@ -1466,7 +1479,7 @@ final class CLIRunner {
 
     // MARK: output
 
-    private func printJSON<T: Encodable>(_ value: T) throws {
+    func printJSON<T: Encodable>(_ value: T) throws {
         let data = try AutomationJSON.encoder().encode(value)
         FileHandle.standardOutput.write(data + Data("\n".utf8))
     }

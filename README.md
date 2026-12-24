@@ -127,7 +127,7 @@ code layout is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Requires **macOS 13 Ventura or later** on a Mac with **Apple silicon**. Cisco AnyConnect and Palo Alto GlobalProtect profiles
 need **macOS 15.4 or later**; on an older macOS the rest of the app works as usual.
 
-**Windows:** not available yet. A Windows version is in development and coming soon.
+**Windows:** there is a beta for OpenVPN profiles, for Windows 11 and Windows 10 (version 1809 or later) on x64. [Download it and read what it needs](https://passtunnel.github.io/windows/). The rest of this section is about the Mac.
 
 ### Download
 
@@ -137,7 +137,7 @@ installed from the Applications folder. The app is signed with a Developer ID an
 Apple. What changed is in the
 [release notes](https://github.com/PassTunnel/passtunnel/releases/latest).
 
-PassTunnel keeps itself up to date (Settings → Updates); updates are signed and checked before
+PassTunnel keeps itself up to date (Settings → Updates, or `passtunnel update`); updates are signed and checked before
 they are installed. After an update, the helper is updated automatically as soon as no VPN
 connection is active (only when PassTunnel runs from the Applications folder).
 
@@ -426,6 +426,7 @@ passtunnel log work --activity                # what PassTunnel did: connecting,
 passtunnel helper status
 passtunnel route 203.0.113.10 --json           # the route, interface, and any matching VPN profile
 passtunnel diagnose --check-clock             # what would stop a connect; is the clock off?
+passtunnel update                             # install the newest version; --check only looks
 passtunnel completion zsh > ~/.zfunc/_passtunnel
 ```
 
@@ -438,7 +439,7 @@ passtunnel completion zsh > ~/.zfunc/_passtunnel
 `PASSTUNNEL_NO_INPUT=1`) and `--no-auth-prompt` (fail instead of showing Touch ID);
 `connect --wait --timeout 90` bounds the wait. Exit codes: `0` ok, `1` error, `2` usage, `3` not
 found or not connected, `4` confirmation cancelled or not possible, `5` helper missing or outdated,
-`6` connection failed, `7` timeout. The objects and codes are described in
+`6` connection failed, `7` timeout, `8` `update --check` found a newer version, `9` update failed. The objects and codes are described in
 [docs/CLI-JSON.md](docs/CLI-JSON.md).
 
 ```sh
@@ -592,8 +593,9 @@ share the `.ovpn` itself.
 <details>
 <summary><b>Does PassTunnel work on Windows?</b></summary>
 
-Not yet. A Windows version is in development and coming soon. Today PassTunnel runs on macOS 13 or
-later on Apple silicon.
+Yes, as a [beta](https://passtunnel.github.io/windows/). It connects OpenVPN profiles, fills in the one-time code and
+can reconnect after a drop, on Windows 11 and Windows 10 (version 1809 or later) with an x64 processor. FortiGate, Cisco
+AnyConnect, Palo Alto GlobalProtect, several VPNs at once and the MCP server are only in the Mac app for now.
 </details>
 
 <details>
@@ -833,11 +835,12 @@ ile oturum açılır, tarayıcıyla (SAML) oturum açma desteklenmez; GlobalProt
 bağlanırken o anki tek kullanımlık kodu ve parolanızı sizin yerinize gönderir. Telefondan kod bakıp
 yazmanız gerekmez.
 
-Dört VPN türü de `.p12`, `.pfx` veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kartlar,
+Mac’te dört VPN türü de `.p12`, `.pfx` veya PEM dosyasından istemci sertifikası kullanabilir. Akıllı kartlar,
 token’lar ve macOS Anahtar Zinciri’nden dışa aktarılamayan özel anahtarlar desteklenmez. Tünel
 kurulurken sertifikayı yeniden isteyen GlobalProtect ağ geçitleriyle bağlantı kurulamaz.
 
-**Windows:** henüz yok. Windows sürümü geliştiriliyor, yakında çıkacak.
+**Windows:** OpenVPN profilleri için bir beta var; x64 işlemcili Windows 11 ve Windows 10 (1809 ve sonrası) ile çalışır.
+[İndirin ve gerekenleri okuyun (İngilizce)](https://passtunnel.github.io/windows/). Buradaki diğer bilgiler Mac içindir.
 
 Kodun nasıl gönderileceğini profil başına seçebilirsiniz: parolanın sonuna veya başına eklenmiş,
 `parola:kod` gibi ayraçlı, kendi şablonunuzla ya da ayrı bir alan olarak. Ana pencere bir

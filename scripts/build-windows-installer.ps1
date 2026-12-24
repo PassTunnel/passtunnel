@@ -12,7 +12,7 @@
 # With -PackagesOnly it only gets the packages of our programs and checks them, which takes a minute.
 [CmdletBinding(DefaultParameterSetName = 'Installer')]
 param(
-    [Parameter(Mandatory)] [ValidatePattern('^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$')] [string]$Version,
+    [Parameter(Mandatory)] [ValidatePattern('^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-beta\.[1-9][0-9]{0,3})?$')] [string]$Version,
     # Both built with --static-swift-stdlib.
     [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$ServiceCore,
     [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$AppCore,
@@ -23,13 +23,19 @@ param(
     [Parameter(ParameterSetName = 'Installer')] [string]$SignWith,
     # For a test build that nobody else gets.
     [Parameter(ParameterSetName = 'Installer')] [switch]$NoSource,
+    # Only with -NoSource: another public key for the app's updates than windows/Shared/update-key.pem, and another server than GitHub to look for them.
+    [Parameter(ParameterSetName = 'Installer')] [string]$UpdateKey,
+    [Parameter(ParameterSetName = 'Installer')] [ValidatePattern('^http://127\.0\.0\.1:[0-9]+$')] [string]$UpdateServer,
     [Parameter(Mandatory, ParameterSetName = 'Packages')] [switch]$PackagesOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Whoever has the private half of another key could update the PCs of everybody.
+if (($UpdateKey -or $UpdateServer) -and !$NoSource) { throw '-UpdateKey and -UpdateServer are only for a test build, which -NoSource makes.' }
 if (!$PackagesOnly) {
+    if ($UpdateKey) { $UpdateKey = (Resolve-Path -LiteralPath $UpdateKey).Path }
     $ServiceCore = (Resolve-Path -LiteralPath $ServiceCore).Path
     $AppCore = (Resolve-Path -LiteralPath $AppCore).Path
     if ($SignWith) { $SignWith = (Resolve-Path -LiteralPath $SignWith).Path }
@@ -145,6 +151,9 @@ try {
         '-p:DisableTransitiveFrameworkReferenceDownloads=true',
         # News about a package must not stop a release. The other builds tell about it, as errors.
         '-p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904', "-p:RestorePackagesPath=$packages", '--artifacts-path', (Join-Path $build 'artifacts'), '--nologo')
+    # Always given, also the empty one: otherwise an environment variable with such a name would choose.
+    $updateKeyFile = if ($UpdateKey) { $UpdateKey } else { "$root/windows/Shared/update-key.pem" }
+    $settings += "-p:PassTunnelUpdateKey=$updateKeyFile", "-p:PassTunnelUpdateServer=$UpdateServer"
     $programs = 'PassTunnel.App', 'PassTunnel.Service', 'PassTunnel.Setup'
     foreach ($program in $programs) {
         $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
@@ -349,6 +358,19 @@ if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
     }
 }
 
+# Which updates the finished programs take, whatever the build was told: only those of this key, from GitHub.
+$latin = [Text.Encoding]::Latin1
+$expected = if (Test-Path -LiteralPath $updateKeyFile) { $latin.GetString([IO.File]::ReadAllBytes($updateKeyFile)).Trim() } else { '' }
+foreach ($name in 'PassTunnel.dll', 'PassTunnel.Setup.exe') {
+    Invoke-Part {
+        $content = $latin.GetString([IO.File]::ReadAllBytes((Join-Path $payload $name)))
+        $keys = @([regex]::Matches($content, '-----BEGIN PUBLIC KEY-----[A-Za-z0-9+/=\s]+-----END PUBLIC KEY-----') | ForEach-Object Value)
+        if (($keys -join '|') -cne $expected) { throw "$name has $($keys.Count) keys for updates, or another one than $updateKeyFile." }
+        # As the attribute has it: the length, the name, the length, the address.
+        $servers = @([regex]::Matches($content, "\x0CUpdateServer.(http[!-~]+)") | ForEach-Object { $_.Groups[1].Value })
+        if (($servers -join '|') -cne $(if ($name -eq 'PassTunnel.dll') { $UpdateServer } else { '' })) { throw "$name looks for updates at $($servers -join ', ')." }
+    }
+}
 Invoke-Part { & "$PSScriptRoot/assert-windows-x64.ps1" -Path $payload }
 Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payload 'PassTunnel.exe') }
 
@@ -367,7 +389,7 @@ $size = [int](($files | Measure-Object Length -Sum).Sum / 1024)
 Write-Host "$($files.Count) files, $size KiB"
 
 $installer = Join-Path $build "PassTunnel-$Version-Windows-x64.exe"
-$options = @('/V2', '/WX', "/DVERSION=$Version", "/DPAYLOAD=$payload", "/DOUTPUT=$installer", "/DICON=$root\windows\PassTunnel.App\Assets\PassTunnel.ico", "/DSIZE=$size")
+$options = @('/V2', '/WX', "/DVERSION=$Version", "/DNUMBERS=$($Version.Split('-')[0])", "/DPAYLOAD=$payload", "/DOUTPUT=$installer", "/DICON=$root\windows\PassTunnel.App\Assets\PassTunnel.ico", "/DSIZE=$size")
 # NSIS makes the uninstaller itself, and calls this for it.
 if ($SignWith) { $options += "/DSIGN=`"$((Get-Process -Id $PID).Path)`" -NoProfile -NonInteractive -File `"$SignWith`"" }
 Invoke-Part {

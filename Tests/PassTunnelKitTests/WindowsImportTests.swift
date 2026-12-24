@@ -24,10 +24,11 @@ final class WindowsImportTests: XCTestCase {
             --Register-DNS
             redirect-gateway def1 block-local
             cryptoapicert SUBJ:alice
+            route-delay 2
             """)
-        XCTAssertEqual(options.leftOut.map(\.line), [2, 9])
-        XCTAssertEqual(options.leftOut.map(\.name), ["block-outside-dns", "register-dns"])
-        XCTAssertEqual(options.withoutEffect, [2, 4, 5, 9], "the service follows a filter and DNS itself, so nothing is lost of them")
+        XCTAssertEqual(options.leftOut.map(\.line), [2, 9, 12])
+        XCTAssertEqual(options.leftOut.map(\.name), ["block-outside-dns", "register-dns", "route-delay"])
+        XCTAssertEqual(options.withoutEffect, [2, 4, 5, 9, 12], "the service follows a filter and DNS itself, so nothing is lost of them")
         XCTAssertEqual(options.refused.map(\.line), [10, 11])
         XCTAssertTrue(options.pullsOptions && options.ignoresPushedRoutes)
         XCTAssertEqual(options.dnsOptions, [["dhcp-option", "DNS", "10.8.0.1"]])

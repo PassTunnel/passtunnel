@@ -71,10 +71,11 @@
       <TextBlock Classes="note waiting" Margin="14,0,12,8" Text="{Binding DamagedText}" IsVisible="{Binding HasDamaged}" />
       <Button Classes="plain nav" Command="{Binding OpenSettings}" IsVisible="{Binding Settings.HasNewVersion}"
               AutomationProperties.Name="{Binding Settings.NewVersionText}">
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
           <c:Glyph Data="{StaticResource IconInfo}" />
-          <TextBlock Text="{Binding Settings.NewVersionText}" />
-        </StackPanel>
+          <!-- That of a beta is longer than the column. -->
+          <TextBlock Grid.Column="1" Text="{Binding Settings.NewVersionText}" TextWrapping="Wrap" />
+        </Grid>
       </Button>
       <Button Classes="plain nav" Classes.open="{Binding IsAddOpen}" Command="{Binding OpenAdd}"
               AutomationProperties.Name="{x:Static t:Texts.AddVpn}">

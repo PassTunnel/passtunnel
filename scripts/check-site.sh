@@ -18,7 +18,7 @@
 #     answer everything after </summary>, compared as plain text, in order),
 #   - has a canonical URL (an indexable page) that is not its own address, or has one but no structured
 #     data block, or is missing from sitemap.xml,
-#   - lacks the exact Content Security Policy meta tag below,
+#   - lacks the exact Content Security Policy meta tag below (windows/index.html may also ask GitHub's API),
 #   - links to, or loads src/srcset from, a local file (or a URL of this site) that does not exist,
 #     has an #anchor without a matching id in the page it points to, or links to a page in another
 #     language without hreflang set to that page's <html lang>,
@@ -37,6 +37,9 @@ SITE="$(cd "${1:-$ROOT/site}" && pwd)"
 
 # The policy every page carries. Changing it means changing it here, in every page and in the spec.
 CSP="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+# The one page that may ask another address, and only GitHub's API: the download for Windows (assets/windows.js).
+CONNECT_PAGE="$SITE/windows/index.html"
+CONNECT_CSP="${CSP/ base-uri/ connect-src https://api.github.com; base-uri}"
 # The site is served at this address (PassTunnel/passtunnel.github.io deploys it); absolute paths
 # below BASE_PATH (with a trailing slash; "/" is the root of the host) map to site/.
 SITE_URL="https://passtunnel.github.io/"
@@ -283,7 +286,9 @@ while IFS= read -r -d '' file; do
         fi
         if [[ "$tag" == meta && "$TAG_TEXT" =~ http-equiv=\"Content-Security-Policy\" ]]; then
             csp_count=$((csp_count + 1))
-            [[ "$TAG_TEXT" == *"content=\"$CSP\""* ]] || error "$file" "Content Security Policy changed: $TAG_TEXT"
+            expected="$CSP"
+            [[ "$file" != "$CONNECT_PAGE" ]] || expected="$CONNECT_CSP"
+            [[ "$TAG_TEXT" == *"content=\"$expected\""* ]] || error "$file" "Content Security Policy changed: $TAG_TEXT"
         fi
         if [[ "$tag" == img ]]; then
             for attr in alt width height; do

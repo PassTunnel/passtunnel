@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 
 namespace PassTunnel.Setup;
 
@@ -61,6 +62,40 @@ internal static class Person
     /// <returns>Its exit code.</returns>
     public static int Run(string path, string argument) => Launch(path, argument, waits: true);
 
+    /// Opens files in the folder for local data of that person, with that person's rights.
+    /// <param name="folder">Below that one, and then the folder in it.</param>
+    public static List<FileStream> Open(string folder, string inner, IReadOnlyList<string> names)
+    {
+        var token = ShellToken();
+        if (token == 0) throw new InvalidOperationException("nobody is signed in at a desktop here");
+        try
+        {
+            var localData = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091");
+            var error = Native.SHGetKnownFolderPath(localData, 0, token, out var path);
+            var root = Marshal.PtrToStringUni(path);
+            Marshal.FreeCoTaskMem(path);
+            if (error != 0 || root == null) throw Native.Failed("the folder of the person", error);
+            using var handle = new SafeAccessTokenHandle(token);
+            // Closed with `handle`.
+            token = 0;
+            return WindowsIdentity.RunImpersonated(handle, () =>
+            {
+                var files = new List<FileStream>();
+                try
+                {
+                    foreach (var name in names) files.Add(new(Path.Combine(root, folder, inner, name), FileMode.Open, FileAccess.Read, FileShare.Read));
+                    return files;
+                }
+                catch
+                {
+                    files.ForEach(file => file.Dispose());
+                    throw;
+                }
+            });
+        }
+        finally { if (token != 0) Native.CloseHandle(token); }
+    }
+
     private static int Launch(string path, string? argument, bool waits)
     {
         // A program keeps the folder it starts in busy.
@@ -102,7 +137,7 @@ internal static class Person
     /// Of the desktop's own process, which has the person's usual rights. 0: there is none.
     private static nint ShellToken()
     {
-        const uint queryLimited = 0x1000, duplicate = 0x2, query = 0x8, assignPrimary = 0x1, adjustDefault = 0x80, adjustSession = 0x100;
+        const uint queryLimited = 0x1000, duplicate = 0x2, impersonate = 0x4, query = 0x8, assignPrimary = 0x1, adjustDefault = 0x80, adjustSession = 0x100;
         const int impersonation = 2, primary = 1;
         var window = Native.GetShellWindow();
         if (window == 0) return 0;
@@ -116,7 +151,7 @@ internal static class Person
             if (!Native.OpenProcessToken(process, duplicate | query, out var token)) return 0;
             try
             {
-                return Native.DuplicateTokenEx(token, duplicate | query | assignPrimary | adjustDefault | adjustSession, 0, impersonation, primary, out var copy) ? copy : 0;
+                return Native.DuplicateTokenEx(token, duplicate | impersonate | query | assignPrimary | adjustDefault | adjustSession, 0, impersonation, primary, out var copy) ? copy : 0;
             }
             finally { Native.CloseHandle(token); }
         }

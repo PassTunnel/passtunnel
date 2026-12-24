@@ -4,13 +4,15 @@ using System.Runtime.InteropServices;
 using PassTunnel.App.Start;
 
 // PassTunnel.Installer.Windows install INSTALLER FOLDER [OPTION TEXT]     with an option for the installer, whose first page then has to show the text
+// PassTunnel.Installer.Windows retry INSTALLER FOLDER FILE     a program has files open: says no to another try, and in a second run writes FILE, which ends that
+// program, and says yes
 // PassTunnel.Installer.Windows uninstall UNINSTALLER FOLDER [--forget]
 // Clicks what a person would click. Puts pictures of the windows into the folder. Fails if a page does not come, or a message appears, and then ends
 // whatever it has started: an installer that is left waits for ever, and keeps the output of this program open for whoever reads it.
 // PassTunnel.Installer.Windows shell FILE
 // Is the desktop's process until the file is there, as Explorer is for the person who has signed in.
 if (args is ["shell", var end]) return Shell.Run(end);
-if (args is not ([("install" or "uninstall"), _, _] or ["install", _, _, _, _] or ["uninstall", _, _, "--forget"]))
+if (args is not ([("install" or "uninstall"), _, _] or ["install", _, _, _, _] or ["retry", _, _, _] or ["uninstall", _, _, "--forget"]))
 {
     Console.Error.WriteLine("Which installer or uninstaller, and which folder do the pictures go to?");
     return 2;
@@ -23,7 +25,26 @@ using var process = Process.Start(new ProcessStartInfo(program) { UseShellExecut
 var last = new Page(0, []);
 try
 {
-    if (args[0] == "install")
+    if (args[0] == "retry")
+    {
+        Press(WaitFor("Install PassTunnel", 60));
+        var message = WaitForMessage(Page.Cancel);
+        Save(message, "6-in-use");
+        message.Press(Page.Cancel);
+        var over = WaitForEnd();
+        Save(over, "7-not-installed");
+        over.Press(Page.Cancel);
+        if (!process.WaitForExit(30000)) throw new InvalidOperationException("the window does not close");
+        using var second = Process.Start(new ProcessStartInfo(program) { UseShellExecute = false })!;
+        Press(WaitFor("Install PassTunnel", 60));
+        message = WaitForMessage(Page.Retry);
+        File.WriteAllText(args[3], "");
+        message.Press(Page.Retry);
+        // Not the message that is just closing.
+        for (var clock = Stopwatch.StartNew(); Page.Find() is { IsInstaller: false } && clock.Elapsed.TotalSeconds < 10; Thread.Sleep(100)) { }
+        Press(WaitFor("Start PassTunnel", 100));
+    }
+    else if (args[0] == "install")
     {
         var page = WaitFor("Install PassTunnel", 60);
         if (args.Length == 5 && !page.Has(args[4])) throw new InvalidOperationException($"the first page does not show {args[4]}");
@@ -103,11 +124,39 @@ Page WaitFor(string text, int seconds)
     throw new InvalidOperationException($"no page with \"{text}\"");
 }
 
+// The one that names a program, with this button.
+Page WaitForMessage(int button)
+{
+    for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 100; Thread.Sleep(200))
+    {
+        if (Page.Find() is not { } page) continue;
+        last = page;
+        if (page.IsInstaller) continue;
+        if (page.Has("(process ") && page.CanPress(button)) return page;
+        throw new InvalidOperationException("it is another message");
+    }
+    throw new InvalidOperationException("no message");
+}
+
+// The window after a refusal, which can only be closed.
+Page WaitForEnd()
+{
+    for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 30; Thread.Sleep(200))
+    {
+        if (Page.Find() is not { IsInstaller: true } page) continue;
+        last = page;
+        if (page.Has("was not installed") && page.TextOfButton(Page.Cancel) == "Close" && page.CanPress(Page.Cancel)) return page;
+    }
+    throw new InvalidOperationException("the window does not say that it is over");
+}
+
 /// What a window of NSIS shows at a moment.
 internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
 {
     /// The numbers of NSIS for its buttons and the line at the bottom.
-    public const int Next = 1;
+    public const int Next = 1, Cancel = 2;
+    /// The one of a message.
+    public const int Retry = 4;
     private const int Branding = 1028;
     private const uint AbortIfHung = 2;
     private const uint GetText = 0xD, GetCheck = 0xF0, SetCheck = 0xF1, Command = 0x111;
@@ -118,6 +167,7 @@ internal sealed partial class Page(nint window, IReadOnlyList<string> texts)
     /// Not a message box, which is a dialog of Windows too.
     public bool IsInstaller => GetDlgItem(window, Branding) != 0;
     public bool Has(string text) => texts.Any(shown => shown.Contains(text, StringComparison.OrdinalIgnoreCase));
+    public string TextOfButton(int button) => TextOf(GetDlgItem(window, button));
     public bool CanPress(int button) => GetDlgItem(window, button) is var found and not 0 && IsWindowVisible(found) && IsWindowEnabled(found);
 
     /// Tells the window what its button tells it after a click. Not BM_CLICK, with which the button plays the mouse: Windows documents that this can

@@ -51,6 +51,10 @@ public sealed unsafe class TrayIcon : IDisposable
     public event Action? Clicked;
     public event Action? NoticeClicked;
 
+    // Windows tells every window that is not a message-only one.
+    public event Action? FallsAsleep;
+    public event Action? WokeUp;
+
     /// `icon` is an .ico file.
     public TrayIcon(byte[] icon, string tip)
     {
@@ -107,6 +111,7 @@ public sealed unsafe class TrayIcon : IDisposable
 
     private nint Handle(nint window, uint message, nint wide, nint @long)
     {
+        const uint powerBroadcast = 0x218, suspend = 0x4, resumeSuspend = 0x7, resumeAutomatic = 0x12;
         const uint select = 0x400, keySelect = 0x401, noticeClick = 0x405, contextMenu = 0x7B;
         if (message == Message)
         {
@@ -127,6 +132,15 @@ public sealed unsafe class TrayIcon : IDisposable
             }
             catch (Exception e) { Environment.FailFast(e.GetType().Name); }
             return 0;
+        }
+        if (message == powerBroadcast)
+        {
+            try
+            {
+                if (wide == suspend) FallsAsleep?.Invoke();
+                else if (wide is (nint)resumeSuspend or (nint)resumeAutomatic) WokeUp?.Invoke();
+            }
+            catch (Exception e) { Environment.FailFast(e.GetType().Name); }
         }
         if (message == taskbarCreated && message != 0) IsThere = Show();
         return DefWindowProcW(window, message, wide, @long);

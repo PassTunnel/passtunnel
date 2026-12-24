@@ -27,6 +27,9 @@ public sealed record StoredProfile(
     /// The user types it at each connect, and it is never stored.
     public bool AsksPassword => !IsAccount && (string?)Data["password_mode"] == "ask";
     public bool AsksCode => SignsIn && (string?)Data["otp_mode"] == "ask";
+
+    /// `autoReconnect` of the Mac. Only for a profile that asks for nothing: what the user typed is not kept for it.
+    public bool Reconnects => !IsAccount && !AsksPassword && !AsksCode && (bool?)Data["auto_reconnect"] == true;
     public string Delivery => (string?)Data["otp_delivery"] ?? "combined";
     public bool SendsCodeSeparately => Delivery == "separate";
     public string Template => (string?)Data["otp_template"] ?? "";
@@ -56,6 +59,9 @@ public sealed record ProfileChange
     /// What is asked at each connect is not kept, even if it is given here or was saved before.
     public bool? AsksPassword { get; init; }
     public bool? AsksCode { get; init; }
+
+    /// `StoredProfile.Reconnects`. A profile that asks for something never does.
+    public bool? Reconnects { get; init; }
 
     /// Of an account, which can be without one.
     public bool RemovesPassword { get; init; }
@@ -117,7 +123,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             [.. (file["left_out"]?.AsArray() ?? []).Select(line => new ProfileLine((int)line!["line"]!, (string)line["text"]!))]);
         if (profile.IsAccount != (profile.Config == null)) throw new InvalidDataException("a VPN without a configuration, or an account with one");
         // Everything is read from `Data` once here, where what is wrong with it is this file's damage, and not later in the middle of something.
-        _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Delivery, profile.Template);
+        _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Reconnects, profile.Delivery, profile.Template);
         library.Codes("00"u8.ToArray(), profile.Codes, DateTimeOffset.UnixEpoch);
         // Without this it would send the password alone, to a server that wants a code with it.
         if (profile.HasCodes && profile.CodeSecret == null) throw new InvalidDataException("no code secret");
@@ -176,6 +182,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         if (!old.IsAccount && !signsIn) profile = profile with { Password = null, CodeSecret = null };
         fields.Add(("password_mode", asksPassword ? "ask" : signsIn || old.IsAccount && profile.Password != null ? "keychain" : "none"));
         fields.Add(("otp_mode", asksCode ? "ask" : profile.CodeSecret != null ? "totp" : "none"));
+        if (!old.IsAccount) fields.Add(("auto_reconnect", (change.Reconnects ?? old.Reconnects) && !asksPassword && !asksCode ? "true" : "false"));
         profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
         var file = new JsonObject
         {

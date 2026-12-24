@@ -24,7 +24,7 @@ let package = Package(
     ],
     // Declared on every platform, so one Package.resolved (and Dependabot, which runs on Linux) covers them all.
     dependencies: [
-        // App updates. The `passtunnel` CLI never starts the updater.
+        // App updates, in the app and in `passtunnel update`.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
         // CryptoKit's API on Linux (`crypto` above); Apple platforms use CryptoKit and never build it.
         .package(url: "https://github.com/apple/swift-crypto", exact: "5.2.0")
@@ -60,7 +60,11 @@ let package = Package(
                 "PassTunnelCLI", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig",
                 "PassTunnelShared", crypto
             ]),
-        .testTarget(name: "PassTunnelEditorTests", dependencies: ["PassTunnel", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig"]),
+        .testTarget(
+            name: "PassTunnelEditorTests",
+            dependencies: [
+                "PassTunnel", "PassTunnelCore", "PassTunnelKit", "PassTunnelVPNConfig", .product(name: "Sparkle", package: "Sparkle")
+            ]),
         // The golden cases in fixtures/ (also read by the Android port), against PassTunnelKit alone.
         .testTarget(name: "PassTunnelKitTests", dependencies: ["PassTunnelKit", "PassTunnelVPNConfig"])
     ]

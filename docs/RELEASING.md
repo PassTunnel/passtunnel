@@ -269,6 +269,7 @@ maintainer's approval, and holds these secrets:
 | `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD` | the Developer ID Application certificate and its private key, as a base64 `.p12` and its password. Export only that one identity. |
 | `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | an App Store Connect API key with the Developer role (Users and Access → Integrations → Team Keys), for notarytool |
 | `SPARKLE_PRIVATE_KEY` | the Sparkle EdDSA private key, as `generate_keys -x` writes it |
+| `WINDOWS_UPDATE_KEY` | the private key for the app's updates on Windows, as PEM. The workflow for [betas for Windows](#betas-for-windows) uses it ([Signing updates for Windows](#signing-updates-for-windows)) |
 | `TAP_DEPLOY_KEY` | the private half of an ed25519 deploy key with write access on `TAP_REPO` |
 | `TAG_SIGNING_KEY` | the private half of the ed25519 key that signs release tags, in OpenSSH format without a passphrase. Its public half is `.github/allowed_signers` and a *signing* key of the maintainer's GitHub account; the workflow stops when the secret does not match that file ([Signed tags](#signed-tags)) |
 
@@ -610,17 +611,105 @@ script before they build (`swift package resolve`, which changes nothing that is
 
 ## Windows installer
 
-`scripts/build-windows-installer.ps1` builds it on Windows, and the workflow "Windows installer" tries it. A release does not have it yet
+`scripts/build-windows-installer.ps1` builds it on Windows, and the workflow "Windows installer" tries it. A stable release does not have it yet, only [betas](#betas-for-windows)
 ([WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md#publishing-it-with-a-release)). For that, `release.yml` would have to:
 
-1. have a job on `windows-2025` after **Plan**, which builds the two Swift libraries as that workflow does and runs the script with the planned version.
+1. have a job on `windows-2025` after **Plan**, for which `.github/workflows/windows-build.yml` can be called with the planned version, as the betas do.
    It needs Python, which that runner has, and no secret while the installer is unsigned. It takes about 15 minutes, before the approval is asked for;
 2. hand on the three files it makes: `PassTunnel-X.Y.Z-Windows-x64.exe`, `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt` and
    `PassTunnel-X.Y.Z-Windows-third-party-source.zip`. The last one is not optional: the GPL wants OpenVPN's source in the same place as the installer;
 3. have the job **Build and publish** wait for it, check the files against the hashes, attest them like the Mac's
    ([Checking the provenance](#checking-the-provenance)), and add one `--attach` for each to the call of `release.sh --publish-draft`. Later is too late: a
    published release cannot be changed;
-4. say in the notes that the installer is unsigned, and how to check its hash.
+4. sign the installer for the app's own updates and add that file too ([below](#signing-updates-for-windows));
+5. say in the notes that the installer is unsigned, and how to check its hash.
+
+A stable release then has, beside the Mac's files and in the same draft:
+
+| File | |
+|---|---|
+| `PassTunnel-X.Y.Z-Windows-x64.exe` | the installer |
+| `PassTunnel-X.Y.Z-Windows-x64.update` | what the app checks it with. Without it the app shows the version and its page, but cannot install it |
+| `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt` | for people who check by hand |
+| `PassTunnel-X.Y.Z-Windows-third-party-source.zip` | the source the GPL wants |
+
+The names must be exactly these: the app looks for the first two. A release without them, for the Mac alone, is fine: the app for Windows goes on offering the one before.
+
+### Signing updates for Windows
+
+```sh
+scripts/sign-windows-update.sh X.Y.Z PassTunnel-X.Y.Z-Windows-x64.exe windows/Shared/update-key.pem < PRIVATE_KEY
+```
+
+writes the `.update` file beside the installer. It needs bash, openssl and perl, which a Mac has, so it can run on the Mac in **Build and publish**, after the hashes were checked. The key comes from standard input. It fails if the key
+does not belong to the public one in the app, if the file does not say of itself that it is the installer of X.Y.Z, and if it is larger than the 512 MiB that the app takes. What a file says of itself, in its version
+resource, finds a mix-up and proves nothing about where the file comes from: that is what the hashes are for. Nor does the script see which public key is inside the installer. `scripts/test-sign-windows-update.sh` tries it with keys of its own. If the installer gets an Authenticode signature one day, that comes first, because it changes the file.
+
+**Once, by the owner**, before the first installer that is given to anybody. An installed version without the public key has to be updated by hand:
+
+1. On the Mac, make the pair outside the repository:
+
+   ```sh
+   (
+     set -e
+     umask 077
+     mkdir ~/.passtunnel-update-key
+     tmutil addexclusion ~/.passtunnel-update-key
+     openssl ecparam -name prime256v1 -genkey -noout -out ~/.passtunnel-update-key/private.pem
+     openssl ec -in ~/.passtunnel-update-key/private.pem -pubout -out ~/.passtunnel-update-key/public.pem
+     echo "The pair is ready"
+   )
+   ```
+
+   It stops at the first problem, so go on only after "The pair is ready". If the folder is there already, it stops before anything else, and a key in it stays as it is: look what it is before you delete it.
+   Not on the Desktop or in Documents: iCloud may copy these folders. `tmutil` keeps it out of Time Machine.
+2. Keep a copy of the private file offline, beside Sparkle's. **Without it, installed copies cannot update themselves any more**, and need one update by hand.
+3. Put it into the environment `release` as the secret `WINDOWS_UPDATE_KEY`: `gh secret set WINDOWS_UPDATE_KEY --env release --repo PassTunnel/passtunnel < ~/.passtunnel-update-key/private.pem`.
+4. Copy the public half into the repository (`cp ~/.passtunnel-update-key/public.pem windows/Shared/update-key.pem`) and merge it through a pull request.
+5. When the copy of step 2 can be read and the secret is there, delete the folder from the Mac (`rm -rf ~/.passtunnel-update-key`).
+
+**If the key has to change**, the installed copies still know only the old one. So exactly one version carries the new public key and is signed with the old private one:
+
+1. Keep the old public key: `git show origin/main:windows/Shared/update-key.pem > old-update-key.pem`. Make the new pair as above, and merge the new public key.
+2. Sign that one version with `scripts/sign-windows-update.sh X.Y.Z INSTALLER old-update-key.pem < OLD_PRIVATE_KEY`. With the new public key as the third word the script refuses, and rightly: no installed copy would take it.
+3. Then put the new private key into the environment. All later versions are signed with it. Whoever skipped that one version has to download by hand, which its notes and those of the next ones should say.
+
+If the old key has leaked, do this at once: until a copy has the new key, whoever has the old one can sign for it.
+
+**A release that must not be installed any more** needs a higher version. Taking it back does not end offers by an old answer ([Finding one](WINDOWS_INSTALLER.md#finding-one)).
+
+### Betas for Windows
+
+A beta for Windows is a GitHub release of its own, so that nothing changes for the Mac:
+
+- The tag is `vX.Y.Z-beta.N`, where X.Y.Z is the version it leads to and higher than the last stable one. `v1.9.0-beta.2` comes after `v1.9.0-beta.1` and before `v1.9.0`.
+- It is a **pre-release**, never "latest", and has the four files above, the proof of the build (`PassTunnel-X.Y.Z-beta.N-Windows.intoto.jsonl`) and nothing for the Mac: no disk image, zip or `appcast.xml`. The Homebrew tap and the MCP Registry stay as they are. `releases/latest` leaves pre-releases out, so
+  Sparkle and the download links do not see it.
+- `scripts/next-version.sh` counts only `vX.Y.Z` tags, so a beta changes no stable version.
+- `scripts/build-app.sh` without `--version` takes the number from the nearest tag. A build made by hand on a Mac right after a beta's tag is therefore called X.Y.Z. A release always gives the version.
+- The environment `release` is open to the branch `main` alone, so a beta is published only from there, and has what `main` has.
+- Apps for Windows with a stable version do not offer it, unless "Get beta versions" is on ([Updates](WINDOWS_INSTALLER.md#finding-one)).
+
+**To publish one**, start the workflow [`Windows beta`](../.github/workflows/windows-beta.yml) on `main`:
+
+1. Everything the beta should have is on `main`. A merge of `dev` with a `feat` or `fix` also makes a stable release for the Mac, as always. Wait until that is published, because the beta has to be higher.
+2. Choose the version: **one patch above the last stable release**, so `1.9.1-beta.1` after `1.9.0`, and then `-beta.2`. The next stable version is never below that. With `1.10.0-beta.1`, people who have the beta would
+   not be offered a stable `1.9.1`. The workflow refuses every other X.Y.Z and names the version it expects. Only a rehearsal takes any higher one.
+3. Actions → Windows beta → Run workflow → branch `main`, the version, and what is new. Or:
+   `gh workflow run windows-beta.yml --ref main -f version=1.9.1-beta.1 -f changes='- First beta'`.
+4. It checks the version and the public key, builds without any secret, and opens the installer on Windows 11. That takes up to an hour. Then approve it in the environment `release`.
+5. It compares the files with the hashes that the build has told, signs the installer for the app's updates, attests the files, pushes the signed tag, makes a draft, compares what GitHub has with what it sent, publishes
+   the pre-release, and compares the published files once more.
+
+People download it at <https://passtunnel.github.io/windows/>, which always leads to the newest installer for Windows ([WEBSITE.md](WEBSITE.md#windows-page)), or on the page of the release. GitHub has no such link of its own for pre-releases.
+
+**A rehearsal** (`-f rehearsal=true`, on any branch) does the same up to the notes, with a key that is made for the run and thrown away, and without the environment, secrets or rights to write. It also runs for pull requests that
+change the two workflows or the script. It does not try the last part, which needs GitHub: `scripts/test-windows-beta.sh` (CI job "Release scripts") does that with a made-up one.
+
+**When it fails** before "Publish the pre-release", nothing is published: fix the cause and start it again with the same version. After the tag was pushed, take the next number: a tag or release that is there, a draft too, is
+never changed. Delete a draft that is left by hand.
+
+A beta has not been through the [proof of the installer](WINDOWS_INSTALLER.md#checks): that ran for the pull requests that changed it. If in doubt, run "Windows installer" on `main` first.
 
 ## Verifying a release
 
@@ -698,6 +787,19 @@ comparing the SHA-256 digests.
 clean tree); `--skip-notarize` skips notarization and stapling for a quick look. Neither can be
 combined with `--publish`. Running the built app from `dist/` or `build/` never replaces the
 installed helper on its own: the automatic helper update only runs from `/Applications`.
+
+## Trying an update
+
+`passtunnel update` and the app's own update can be tried without a release, the installed app or the real key:
+
+1. Make a key with CryptoKit (`Curve25519.Signing.PrivateKey`, the base64 of its 32 bytes in a file), not with `generate_keys`, which
+   uses the login keychain.
+2. Build two copies of the app with another bundle identifier, two values of `CFBundleVersion`, the test key as
+   `SUPublicEDKey`, `http://127.0.0.1:PORT/appcast.xml` as `SUFeedURL` and `NSAllowsLocalNetworking`; sign them ad hoc.
+   Put a small program in as `CFBundleExecutable` beside `Contents/MacOS/PassTunnel`: macOS opens the app without the
+   variables below, and PassTunnel itself would then use the real profiles.
+3. Zip the newer one, sign the zip and then the appcast with `sign_update --ed-key-file`, and serve both with `python3 -m http.server`.
+4. Run `Contents/MacOS/PassTunnel update` of the older one with `PASSTUNNEL_HOME` and `PASSTUNNEL_KEYCHAIN_SERVICE` set.
 
 ## After an update
 

@@ -34,7 +34,7 @@ public sealed class App : Application
         var windows = new WindowsDesktop(window, flyout, () => desktop.Shutdown());
         var state = LiveActions.Start(new Surroundings(
             new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), Library!, new PipeService(ServiceManager.IsInstalled), windows, new WindowsClipboard(), TimeProvider.System,
-            new GitHubReleases()));
+            UpdateInstaller.OfThisBuild, new WindowsNetwork()));
         var actions = (LiveActions)state.Actions;
         window.DataContext = flyout.DataContext = state;
 
@@ -53,7 +53,9 @@ public sealed class App : Application
             tray.Change(TrayImage(state), tip);
         };
         desktop.Exit += (_, _) => tray.Dispose();
-        desktop.ShutdownRequested += (_, _) => actions.ClearCopied();
+        desktop.ShutdownRequested += (_, _) => actions.WindowsEnds();
+        tray.FallsAsleep += actions.FallsAsleep;
+        tray.WokeUp += actions.WokeUp;
 
         void ShowTheme() => RequestedThemeVariant = state.Settings.Theme switch
         {

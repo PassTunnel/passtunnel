@@ -170,8 +170,8 @@
   <data name="NoAccessAskWhy" xml:space="preserve"><value>They add you to the group once. After that you can connect at once.</value></data>
   <data name="DroppedRow" xml:space="preserve"><value>Connection dropped</value></data>
   <data name="DroppedLong" xml:space="preserve"><value>The connection dropped</value></data>
-  <data name="DroppedMessage" xml:space="preserve"><value>The connection ended without a reason from the service. PassTunnel does not reconnect by itself.</value></data>
-  <data name="DroppedReason" xml:space="preserve"><value>The connection ended: {0}. PassTunnel does not reconnect by itself.</value></data>
+  <data name="DroppedMessage" xml:space="preserve"><value>The connection ended without a reason from the service.</value></data>
+  <data name="DroppedReason" xml:space="preserve"><value>The connection ended: {0}.</value></data>
   <data name="UnreadableRow" xml:space="preserve"><value>Saved sign-in can’t be read</value></data>
   <data name="UnreadableLong" xml:space="preserve"><value>The saved sign-in can’t be read</value></data>
   <data name="UnreadableMessage" xml:space="preserve"><value>Windows could not decrypt what PassTunnel saved for this profile. This happens when the files come from another PC or user, or when an administrator has reset the Windows password.</value></data>
@@ -227,6 +227,7 @@
   <data name="Reason_connect_failed" xml:space="preserve"><value>OpenVPN could not connect</value></data>
   <data name="Reason_disconnected" xml:space="preserve"><value>The connection ended</value></data>
   <data name="Detail_server_lost" xml:space="preserve"><value>the server no longer answers</value><comment>These stand inside a sentence.</comment></data>
+  <data name="DetailNetworkChanged" xml:space="preserve"><value>the network of this PC changed</value></data>
   <data name="Detail_openvpn_exited" xml:space="preserve"><value>OpenVPN has ended</value></data>
   <data name="Detail_openvpn_not_started" xml:space="preserve"><value>OpenVPN did not start</value></data>
   <data name="Detail_requested" xml:space="preserve"><value>another program ended it</value></data>
@@ -418,6 +419,24 @@
   <data name="UpdateNone" xml:space="preserve"><value>PassTunnel is up to date</value></data>
   <data name="UpdateFailed" xml:space="preserve"><value>GitHub didn’t answer</value></data>
   <data name="UpdateAvailable" xml:space="preserve"><value>Version {0} is available</value></data>
+  <data name="UpdateInstall" xml:space="preserve"><value>Update</value></data>
+  <data name="UpdateDownloading" xml:space="preserve"><value>Downloading version {0}</value></data>
+  <data name="UpdateAsking" xml:space="preserve"><value>Windows asks for administrator rights</value></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>The installer is running. PassTunnel closes and opens again when it is done</value></data>
+  <data name="UpdateCut" xml:space="preserve"><value>The download did not finish. Nothing was changed. Check the internet connection and try again.</value></data>
+  <data name="UpdateNotGenuine" xml:space="preserve"><value>The download is not the update it should be, so it is not installed. Nothing was changed.</value></data>
+  <data name="UpdateNoRoom" xml:space="preserve"><value>There is not enough space on the disk for the update. Nothing was changed.</value></data>
+  <data name="UpdateDeclined" xml:space="preserve"><value>The update needs administrator rights, which were not given. Nothing was changed.</value></data>
+  <data name="UpdateNoDesktop" xml:space="preserve"><value>Windows cannot ask for administrator rights here. Nothing was changed.</value></data>
+  <data name="UpdateBusy" xml:space="preserve"><value>PassTunnel is being installed or updated already.</value></data>
+  <data name="UpdateNotFromHere" xml:space="preserve"><value>This version can only be installed from its page.</value></data>
+  <data name="UpdateNotInstalled" xml:space="preserve"><value>The update was not installed. The version you have still works.</value></data>
+  <data name="GetBetas" xml:space="preserve"><value>Get beta versions</value></data>
+  <data name="GetBetasWhy" xml:space="preserve"><value>New versions earlier, before they are ready for everybody</value></data>
+  <data name="UpdateQuestion" xml:space="preserve"><value>Update PassTunnel?</value></data>
+  <data name="UpdateQuestionText" xml:space="preserve"><value>{0} is connected. The update ends the connection.</value><comment>{0}: the name of a profile</comment></data>
+  <data name="UpdateQuestionOther" xml:space="preserve"><value>Another user of this PC is connected. The update ends that connection.</value></data>
+  <data name="UpdateAndDisconnect" xml:space="preserve"><value>Disconnect and update</value></data>
   <data name="OpenDownload" xml:space="preserve"><value>Open download page</value></data>
   <data name="ServiceNoAccess" xml:space="preserve"><value>No access</value></data>
   <data name="Licenses" xml:space="preserve"><value>Licenses</value></data>
@@ -465,4 +484,43 @@
   <data name="NoticeExpired" xml:space="preserve"><value>{0} disconnected</value></data>
   <data name="NoticeExpiredText" xml:space="preserve"><value>The server asked for a new code. Connect again to sign in with a fresh one.</value></data>
   <data name="NoticeFailed" xml:space="preserve"><value>Could not connect {0}</value></data>
+
+  <!-- Reconnecting. {0} and {1}: which try of how many. {2}: the seconds or the server -->
+  <data name="ReconnectRow" xml:space="preserve"><value>Reconnecting in {2} s · {0} of {1}</value></data>
+  <data name="ReconnectRowOffline" xml:space="preserve"><value>Waiting for a network</value></data>
+  <data name="ReconnectRowNow" xml:space="preserve"><value>Reconnecting · {0} of {1}</value></data>
+  <data name="ReconnectRowCode" xml:space="preserve"><value>Fresh code in {2} s · {0} of {1}</value></data>
+  <data name="ReconnectLong" xml:space="preserve"><value>Reconnecting in {2} s · try {0} of {1}</value></data>
+  <data name="ReconnectLongOffline" xml:space="preserve"><value>No network. PassTunnel reconnects when there is one</value></data>
+  <data name="ReconnectLongNow" xml:space="preserve"><value>Reconnecting to {2} · try {0} of {1}</value></data>
+  <data name="ReconnectLongCode" xml:space="preserve"><value>Reconnecting with a fresh code in {2} s · try {0} of {1}</value></data>
+  <data name="ReconnectSpoken" xml:space="preserve"><value>Reconnecting, try {0} of {1}</value></data>
+  <data name="ReconnectingTo" xml:space="preserve"><value>Reconnecting to {0}</value></data>
+  <data name="ReconnectByItself" xml:space="preserve"><value>Reconnect automatically if the link drops</value></data>
+  <data name="ReconnectWhy" xml:space="preserve"><value>Also after sleep or a change of network. PassTunnel stops as soon as the server refuses the sign-in.</value></data>
+  <data name="ReconnectAsks" xml:space="preserve"><value>Not possible while the password or the code is asked for each time.</value></data>
+  <data name="ReconnectOffer" xml:space="preserve"><value>PassTunnel can reconnect by itself</value></data>
+  <data name="ReconnectTurnOn" xml:space="preserve"><value>Turn it on</value></data>
+  <data name="StoppedTries" xml:space="preserve"><value>PassTunnel stopped reconnecting after {0} tries.</value></data>
+  <data name="StoppedRefused" xml:space="preserve"><value>The server rejected the sign-in. PassTunnel stopped, so your account won’t get locked.</value></data>
+  <data name="StoppedInDoubt" xml:space="preserve"><value>The sign-in was sent, but there was no connection. PassTunnel stopped, so your account won’t get locked.</value></data>
+  <data name="StoppedAskedAgain" xml:space="preserve"><value>The server asked for a new sign-in. PassTunnel leaves that to you, so your account won’t get locked.</value></data>
+  <data name="StoppedUnstable" xml:space="preserve"><value>It dropped again soon after each reconnect, so PassTunnel stopped.</value></data>
+  <data name="StoppedOther" xml:space="preserve"><value>Another connection is in use, so PassTunnel stopped reconnecting.</value></data>
+  <data name="StoppedNotLost" xml:space="preserve"><value>PassTunnel only reconnects when a connection was lost.</value></data>
+  <data name="StoppedNoUse" xml:space="preserve"><value>PassTunnel stopped reconnecting, because another try would not help.</value></data>
+  <data name="StoppedUnwanted" xml:space="preserve"><value>PassTunnel can’t tell whether you still want this connection, so it leaves that to you.</value></data>
+  <data name="StoppedCodes" xml:space="preserve"><value>PassTunnel can’t tell which codes were already sent, so it leaves the next sign-in to you.</value></data>
+  <data name="ReasonOtherConnection" xml:space="preserve"><value>Another connection of yours is up</value></data>
+  <data name="DroppedStays" xml:space="preserve"><value>PassTunnel does not reconnect by itself.</value></data>
+  <data name="ActivityReconnecting" xml:space="preserve"><value>Reconnecting in {0} s, try {1} of {2}</value></data>
+  <data name="ActivityNoNetwork" xml:space="preserve"><value>No network. Reconnecting when there is one</value></data>
+  <data name="ActivityNetwork" xml:space="preserve"><value>The network is there, or has changed</value></data>
+  <data name="ActivityWokeUp" xml:space="preserve"><value>This PC woke up</value></data>
+  <data name="ActivityReconnectEnded" xml:space="preserve"><value>Reconnecting was stopped</value></data>
+  <data name="TrayReconnecting" xml:space="preserve"><value>PassTunnel, reconnecting to {0}</value></data>
+  <data name="NoticeReconnectingCode" xml:space="preserve"><value>Reconnecting with a fresh code…</value></data>
+  <data name="NoticeReconnecting" xml:space="preserve"><value>Reconnecting…</value></data>
+  <data name="NoticeReconnectingOffline" xml:space="preserve"><value>PassTunnel reconnects when there is a network.</value></data>
+  <data name="NoticeNotReconnected" xml:space="preserve"><value>Could not reconnect {0}</value></data>
 </root>

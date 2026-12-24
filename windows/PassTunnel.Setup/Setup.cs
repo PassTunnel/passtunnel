@@ -1,3 +1,5 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup;
 
 internal enum ExitCode
@@ -6,7 +8,7 @@ internal enum ExitCode
 
     /// Installed, but nobody is in the group.
     NobodyMay = 11,
-    Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26,
+    Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26, Connected = 27,
 
     /// It failed, and everything is as it was.
     Undone = 30,
@@ -31,16 +33,22 @@ internal sealed class Setup(IMachine machine)
 
     private readonly Stack<(string What, Action Action)> undo = [];
 
+    /// The last step of going back. Null as long as the record has not changed.
+    private Action? restore;
+
     /// The files are in `Place.New` already.
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
     /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
+    /// <param name="isUpdate">The app has started it, and no window has asked anything: nobody gets into the group.</param>
+    /// <param name="endsConnection">With `isUpdate`: whether the person has agreed that a connection ends.</param>
     /// <returns>`Ok` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
-    public ExitCode Install(Version version, User? user, bool isNamed = false, bool isConfirmed = false)
+    public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false, bool isUpdate = false, bool endsConnection = false)
     {
         if (machine.Unsupported is { } reason) throw new SetupFailed(ExitCode.Unsupported, reason);
         NeedFree();
+        if (isUpdate && !endsConnection) NeedNoConnection();
         Recover();
         var before = machine.Record;
         if (before.Version > version)
@@ -54,8 +62,16 @@ internal sealed class Setup(IMachine machine)
         if (before.Version == null && machine is { Service: not ServiceState.Missing, IsServiceOurs: false })
             throw new SetupFailed(ExitCode.OtherService, $"There is a Windows service named {Name} that this installer has not made. PassTunnel needs this name for its own. Nothing was changed.");
 
-        try { return Change(version, user, isNamed, isConfirmed, before, driver); }
-        catch (Exception e)
+        try
+        {
+            machine.Protect(Place.New);
+            machine.Say("Closing PassTunnel");
+            machine.CloseApp();
+            // That took a while, and nothing is changed yet.
+            if (isUpdate && !endsConnection) NeedNoConnection();
+            return Change(version, isUpdate ? null : user, isNamed, isConfirmed, before, driver);
+        }
+        catch (Exception e) when (e is not SetupFailed || undo.Count > 0)
         {
             machine.Say($"Failed: {e.Message}");
             var isUndone = Undo();
@@ -66,11 +82,8 @@ internal sealed class Setup(IMachine machine)
     }
 
     /// Each undoing is noted before its change, because a change that fails can have happened in part.
-    private ExitCode Change(Version version, User? user, bool isNamed, bool isConfirmed, Record before, DriverPlan driver)
+    private ExitCode Change(ReleaseVersion version, User? user, bool isNamed, bool isConfirmed, Record before, DriverPlan driver)
     {
-        machine.Protect(Place.New);
-        machine.Say("Closing PassTunnel");
-        machine.CloseApp();
         var service = machine.Service;
         if (service == ServiceState.Running)
         {
@@ -80,10 +93,12 @@ internal sealed class Setup(IMachine machine)
         }
 
         machine.Say("Putting the files in place");
+        // Left by an installation that could not delete it. As soon as the record says "unfinished", what is there is the version before.
+        if (machine.Exists(Place.Old)) machine.Delete(Place.Old);
         var record = before with { IsUnfinished = true };
         // A newer driver stays, and is ours.
         Func<IEnumerable<Driver>> kept = () => [];
-        undo.Push(("restore the record", () => RestoreRecord(before with { Drivers = [.. before.Drivers, .. kept()] })));
+        restore = () => RestoreRecord(before with { Drivers = [.. before.Drivers, .. kept()] });
         machine.Record = record;
         if (machine.Exists(Place.Installed)) Move(Place.Installed, Place.Old);
         Move(Place.New, Place.Installed);
@@ -144,6 +159,13 @@ internal sealed class Setup(IMachine machine)
         throw new SetupFailed(ExitCode.InUse, $"Another program has files of PassTunnel open: {string.Join(", ", holders)}. Nothing was changed. Try again when it is done with them, or after a restart of the computer.");
     }
 
+    /// Of anybody on this computer. The service ends it when it stops.
+    private void NeedNoConnection()
+    {
+        if (machine.HasConnection)
+            throw new SetupFailed(ExitCode.Connected, "There is a VPN connection on this PC now, which the update would end. Nothing was changed. Start the update again: PassTunnel asks about it first.");
+    }
+
     private void RestoreRecord(Record before)
     {
         if (before.Version == null) machine.DeleteRecord();
@@ -164,7 +186,7 @@ internal sealed class Setup(IMachine machine)
         }
         if (user == null)
         {
-            if (!isChosen) machine.Say($"Nobody is signed in, so nobody was added to the group {Group}. Add each person who is to connect");
+            if (!isChosen) machine.Say($"Nobody is signed in, or this is an update, so nobody was added to the group {Group}. Add each person who is to connect");
         }
         else if (!machine.IsMember(user))
         {
@@ -189,8 +211,6 @@ internal sealed class Setup(IMachine machine)
 
     private void Move(Place from, Place to)
     {
-        // Left by an installation that could not delete it.
-        if (machine.Exists(to)) machine.Delete(to);
         undo.Push(("move the files back", () => { if (machine.Exists(to) && !machine.Exists(from)) machine.Move(to, from); }));
         machine.Move(from, to);
     }
@@ -247,6 +267,7 @@ internal sealed class Setup(IMachine machine)
         // An app that runs would write them again.
         var isClean = Try("close PassTunnel", machine.CloseApp);
         if (forgets) isClean &= Try("delete the profiles", machine.DeleteProfiles);
+        isClean &= Try("delete the files of an update", machine.DeleteUpdate);
         isClean &= RemoveAll(Complete(machine.Record), keepsFiles: !isClean);
         if (!isClean) throw new SetupFailed(ExitCode.Failed, "Something could not be removed. Restart the computer and uninstall PassTunnel again.");
         // Of an installer that was ended while it unpacked.
@@ -337,11 +358,13 @@ internal sealed class Setup(IMachine machine)
         if (machine.Drivers.Count == 0) Try("remove the rest of the driver", machine.DeleteDriverRest);
     }
 
+    /// If something of it fails, the record goes on saying that the installation is not finished. So the next installer goes back to the version
+    /// before, and does not take its files in `Place.Old` for a rest.
     private bool Undo()
     {
         var isUndone = true;
         while (undo.TryPop(out var step)) isUndone &= Try(step.What, step.Action);
-        return isUndone;
+        return isUndone && (restore == null || Try("restore the record", restore));
     }
 
     private bool Try(string what, Action action)

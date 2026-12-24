@@ -78,7 +78,6 @@ internal static class NetworkChecks
         LeftOut("the same past the VPN", "10.200.5.0 255.255.255.0 192.168.1.1", "another adapter has the route 10.200.0.0/16");
         LeftOut("another VPN's networks, which Windows lists without a next hop", "10.50.1.0 255.255.255.0", "this computer is in that network",
             [.. Home, Way(Other, "10.50.0.0/16")]);
-        LeftOut("the VPN server", "192.0.2.10 255.255.255.255", "the VPN server itself");
         LeftOut("loopback", "127.0.0.0 255.0.0.0", "not allowed");
         LeftOut("a loopback address", "127.0.0.1 255.255.255.255", "not allowed");
         LeftOut("multicast", "239.0.0.0 255.0.0.0", "not allowed");
@@ -89,6 +88,9 @@ internal static class NetworkChecks
         LeftOut("control characters", "10.98.0.0\u001B[2J 255.255.255.0", "10.98.0.0?[2J");
         LeftOut("a gateway elsewhere", "10.98.0.0 255.255.0.0 192.168.1.77", "unknown gateway");
         LeftOut("everything past the VPN", "0.0.0.0 0.0.0.0 192.168.1.1", "not allowed");
+        foreach (var gateway in new[] { "10.77.0.1", "192.168.1.1" })
+            Check($"nobody misses the VPN server's own route to {gateway}", Plan(Reported($"192.0.2.10 255.255.255.255 {gateway}", "10.99.0.0 255.255.0.0")) is
+                { LeftOut: [], NotNeeded: ["route 192.0.2.10/32 (the VPN server itself)"] } own && Shown(own) == "10.99.0.0/16");
         Check("two halves of another VPN's network do not get through either",
             Plan(Reported("172.16.0.0 255.248.0.0", "172.24.0.0 255.248.0.0"), [.. Home, Way(Other, "172.16.0.0/12", "10.200.0.1")]) is { Routes: [], LeftOut.Length: 2 });
         Check("a wider route is fine, the narrower one of the other adapter wins", Shown(Plan(Reported("192.168.0.0 255.255.0.0"))) == "192.168.0.0/16");
@@ -271,6 +273,9 @@ internal static class NetworkChecks
         var ipv6 = SetUp(Reported(), ["route-ipv6 2000::/3 fd00::1", "ifconfig-ipv6 fd00::2/64 fd00::1"]);
         Check("pushed IPv6 is left out, said and blocked", ipv6.LeftOut.Length == 2 && ipv6.Filters.Any(rule => rule.IsIpv6 && !rule.IsPermit) && ipv6.Filters.All(rule => rule.IsPermit || rule.IsIpv6));
         var much = SetUp(Reported([.. Enumerable.Range(0, 200).Select(i => $"192.168.1.{i} 255.255.255.255")]), []);
+        var twice = SetUp(Reported("192.0.2.10 255.255.255.255", "192.168.1.0 255.255.255.0", "192.0.2.10 255.255.255.255", "192.168.1.0 255.255.255.0"), []);
+        Check("the same is said once, and what nobody misses only in the log", twice.LeftOut is ["route 192.168.1.0/24 (this computer is in that network)"]
+            && twice.Log is ["left out: route 192.168.1.0/24 (this computer is in that network)", "not needed: route 192.0.2.10/32 (the VPN server itself)"]);
         Check("the list of what was left out is short", much.LeftOut.Length == 21 && much.LeftOut[^1] == "180 more");
     }
 
