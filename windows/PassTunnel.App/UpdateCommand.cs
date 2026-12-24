@@ -86,7 +86,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         {
             // Made while it downloaded.
             var now = await Connection();
-            if (now != null && !now.IsSame(ending) && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
+            if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
             // Last, because the question can stay open for long.
             if (found.Version.IsBeta && !withBetas())
             {
@@ -95,7 +95,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
             }
             ending = now;
             return now != null ? Consent.YesAndDisconnect : Consent.Yes;
-        }, async () => await Connection() is { } now && now.IsSame(ending), Disconnect, () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
+        }, async () => ending is { IsOwn: false } or { Session: not null } && await Connection() == ending, async () => ending?.Session is { } session && await Disconnect(session), () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
         if (started == Started.No) return stopped ?? Failed;
         if (started == Started.ByService) closeApp();
         if (isJson) Report("installing", found, ending != null, null);
@@ -104,11 +104,10 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     }
 
     /// If the service does not answer, it does not take the update either.
-    private async Task<bool> Disconnect()
+    private async Task<bool> Disconnect(string session)
     {
-        try { await service.Send(new Request("disconnect")); }
+        try { return (await service.Send(new Request("disconnect", SessionId: session))).Code != "not_connected"; }
         catch (ServiceFailure) { return false; }
-        return true;
     }
 
     /// <returns>Null when the user said yes.</returns>
@@ -120,25 +119,24 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     };
 
     /// A connection that the update would end.
-    /// <param name="Words">What the user has to know about it first.</param>
-    /// <param name="Since">Null while it is being made.</param>
-    private sealed record Ending(string Words, string? ProfileId = null, DateTimeOffset? Since = null)
+    /// <param name="Session">What the service calls it. Without that nobody can agree to its end.</param>
+    private sealed record Ending(bool IsOwn, string? Session = null)
     {
-        public bool IsSame(Ending? before) => before != null && Words == before.Words && ProfileId == before.ProfileId && (before.Since == null || Since == before.Since);
+        /// What the user has to know about it first.
+        public string Words => IsOwn ? "The update ends the VPN connection." : "Another user of this PC is connected. The update ends that connection.";
     }
 
     /// Null when there is none.
     private async Task<Ending?> Connection()
     {
-        const string own = "The update ends the VPN connection.", others = "Another user of this PC is connected. The update ends that connection.";
         try
         {
-            if (await TunnelStatus.Read(service, time).ConfigureAwait(false) is { Code: "connected" or "connecting" } there) return new(own, there.ProfileId, there.Since);
+            if (await TunnelStatus.Read(service, time).ConfigureAwait(false) is { Code: "connected" or "connecting" } there) return new(true, there.SessionId);
         }
         catch (ServiceFailure e) when (e.State is ServiceState.NotInstalled or ServiceState.NotRunning or ServiceState.NoAccess) { }
         // Better one question too many.
-        catch (Exception) { return new(own); }
-        return updater.Installer.HasConnection ? new(others) : null;
+        catch (Exception) { return new(true); }
+        return updater.Installer.HasConnection ? new(false) : null;
     }
 
     private int Tell(UpdateProblem problem, LastUpdate? last = null) => problem switch

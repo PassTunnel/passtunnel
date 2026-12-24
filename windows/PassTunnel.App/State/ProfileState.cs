@@ -97,14 +97,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         set
         {
             failure = value is Connection.Failed failed ? new FailureCard(failed.Failure, this, actions) : null;
-            var (held, before) = (HoldsConnection, Up);
             Set(ref connection, value);
-            if (HoldsConnection && (!held || before != null && Up is { } up && up.Since != before.Since)) Run = new();
         }
     }
-
-    /// Another one for each connection that this profile makes. Whoever agrees to the end of one means no later one.
-    public object Run { get; private set; } = new();
 
     // MARK: status
 

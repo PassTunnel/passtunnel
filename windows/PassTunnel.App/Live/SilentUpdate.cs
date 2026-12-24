@@ -21,7 +21,7 @@ public sealed class SilentUpdate
     /// So often it has to fail before the settings say so.
     private const int Many = 3;
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(5), Quiet = TimeSpan.FromMinutes(2), Asleep = TimeSpan.FromSeconds(30), BadMoment = TimeSpan.FromMinutes(10), NoAnswer = TimeSpan.FromHours(1);
-    private static readonly TimeSpan[] Pauses = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)], AfterLeaving = [BadMoment, .. Pauses];
+    private static readonly TimeSpan[] Pauses = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)], AfterLeaving = [BadMoment, TimeSpan.FromHours(1), TimeSpan.FromHours(6)];
 
     private readonly AppState app;
     private readonly Updates updates;
@@ -111,7 +111,10 @@ public sealed class SilentUpdate
 
     private bool IsPaused(ReleaseVersion version) =>
         // Longer than the longest pause: the clock was set back.
-        tries is { } last && last.Version == version.ToString() && last.NotBefore - time.GetUtcNow() is var left && left > TimeSpan.Zero && left <= Pauses[^1];
+        tries is { } last && last.Version == version.ToString() && (HasGivenUp || last.NotBefore - time.GetUtcNow() is var left && left > TimeSpan.Zero && left <= Pauses[^1]);
+
+    /// Whatever is in the way seems to stay, and each try would close the app again. Until there is another version, or a click.
+    private bool HasGivenUp => tries is { } last && last.Leaves > AfterLeaving.Length;
 
     private void Drop()
     {
@@ -158,11 +161,11 @@ public sealed class SilentUpdate
         finally { isAsking = false; }
     }
 
-    /// The service has it, and its setup waits until this app has ended.
+    /// The service has it, and its setup waits until this app has ended. A click starts anew.
     public void Started(ReleaseVersion version, bool isByUser)
     {
         hasHanded = true;
-        Keep(Of(version) with { IsRunning = true, IsByUser = isByUser });
+        Keep((isByUser ? new(version.ToString()) : Of(version)) with { IsRunning = true, IsByUser = isByUser });
     }
 
     /// Before the user's own update. What is downloaded already stays.
@@ -191,7 +194,7 @@ public sealed class SilentUpdate
     private Tries Of(ReleaseVersion version) =>
         tries?.Version == version.ToString() ? tries with { IsRunning = false, IsByUser = false, HasLeft = false } : new(version.ToString());
 
-    /// <param name="hasLeft">Then the icon was gone for a moment. If what is in the way stays, that must not happen every ten minutes.</param>
+    /// <param name="hasLeft">Then the icon was gone for a moment. If what is in the way stays, that must not happen every ten minutes, nor for ever.</param>
     private void Later(ReleaseVersion version, bool hasLeft = false)
     {
         var next = Of(version);
@@ -220,5 +223,5 @@ public sealed class SilentUpdate
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
     }
 
-    private void Show() => shown.CannotUpdateItself = tries is { Failures: >= Many };
+    private void Show() => shown.CannotUpdateItself = HasGivenUp || tries is { Failures: >= Many };
 }

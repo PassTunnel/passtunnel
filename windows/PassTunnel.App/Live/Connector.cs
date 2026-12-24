@@ -46,6 +46,9 @@ public sealed class Connector(
         /// The user wanted the end, also if the service did not confirm it at once.
         public bool IsUnwanted { get; set; }
 
+        /// The only session that may end. Null: whichever the service has.
+        public string? Meant { get; set; }
+
         /// It was so at some time, or this app does not know. Then its end is never followed by another connect.
         public bool WasUnwanted { get; set; }
 
@@ -204,11 +207,12 @@ public sealed class Connector(
 
     private static Failure OtherConnection => new(FailureKind.Other, Reason: Texts.ReasonOtherConnection + ".", Stopped: StopReason.OtherConnection);
 
-    /// True when it is over, false when the service did not confirm it: then the connection may still be up.
-    public Task<bool> Stop(ProfileState profile)
+    /// <param name="meant">`Reply.SessionId`, when no other connection may end.</param>
+    /// <returns>True when it is over, false when the service did not confirm it: then the connection may still be up.</returns>
+    public Task<bool> Stop(ProfileState profile, string? meant = null)
     {
         if (attempts.Find(attempt => attempt.Profile == profile) is not { } attempt) return Task.FromResult(true);
-        attempt.WasUnwanted = true;
+        (attempt.WasUnwanted, attempt.Meant) = (true, meant);
         // Before the service is asked: the app can end before there is an answer.
         if (attempt.HasRecord) Save(attempt);
         return attempt.RequestStop();
@@ -478,7 +482,7 @@ public sealed class Connector(
                 await Task.WhenAny(asking, Task.Delay(Retry, time));
                 continue;
             }
-            var end = await Ask(new Request("disconnect"), DisconnectLimit);
+            var end = await Ask(new Request("disconnect", SessionId: attempt.Meant), DisconnectLimit);
             // The service may still be looking at the profile. Then there is nothing to end yet.
             if (end.Reply?.Code is null or "not_connected") await Task.WhenAny(asking, Task.Delay(Retry, time));
             else await asking;
@@ -534,10 +538,11 @@ public sealed class Connector(
     /// Whether it is over.
     private async Task<bool> Disconnect(Attempt attempt)
     {
-        var answer = await Ask(new Request("disconnect"), DisconnectLimit);
-        // The reply is what ended the session, whatever that was. These are the ones that do not speak of its end.
+        var answer = await Ask(new Request("disconnect", SessionId: attempt.Meant), DisconnectLimit);
+        // The reply is what ended the session, whatever that was. These are the ones that do not speak of its end. The one that is meant can be gone and
+        // another one there.
         var isOver = answer.Reply is { } reply
-            ? reply.Code is not ("bad_request" or "unidentified_client" or "busy" or "connecting" or "connected")
+            ? reply.Code is not ("bad_request" or "unidentified_client" or "busy" or "connecting" or "connected") && (attempt.Meant == null || reply.Code != "not_connected")
             : answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled or ServiceState.NoAccess;
         if (isOver) return true;
         attempt.Profile.Log(time.GetLocalNow(), Texts.ActivityStillUp, Tone.Bad);

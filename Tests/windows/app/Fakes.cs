@@ -208,14 +208,20 @@ internal sealed class FakeService : IService
         var result = await (request.Op switch
         {
             "connect" => Connect(request),
-            "disconnect" => Disconnect(),
+            "disconnect" => request.SessionId is { } meant && meant != Named(await (AnswersStatus?.Invoke() ?? Task.FromResult(Status))).SessionId ? Task.FromResult(new Reply("not_connected")) : Disconnect(),
             _ => AnswersStatus?.Invoke() ?? Task.FromResult(Status)
         });
         if (request.Op == "connect" && result.Code == "connected")
             (current, since) = (request.ProfileId, time.GetUtcNow());
-        if (result.Code == "connected") result = result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since };
+        result = Named(result);
         // As it comes out of the pipe: what the service leaves out must not be missed.
         return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
+    }
+
+    private Reply Named(Reply reply)
+    {
+        if (reply.Code == "connected") reply = reply with { ProfileId = reply.ProfileId ?? current, Since = reply.Since ?? since };
+        return reply.Code is "connecting" or "connected" ? reply with { SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" } : reply;
     }
 
     public void Reset()

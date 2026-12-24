@@ -265,7 +265,7 @@ internal static class SilentUpdateChecks
             var world = Closed();
             Pass(world, 240);
             var tries = 1;
-            foreach (var minutes in new[] { 10, 60, 6 * 60, 24 * 60, 24 * 60 })
+            foreach (var minutes in new[] { 10, 60, 6 * 60 })
             {
                 Same((tries, true), (Tried(world), world.Desktop.HasExited), $"{code}: before {minutes} minutes");
                 world.Installer.Last = new(Newer, code, Start);
@@ -278,6 +278,17 @@ internal static class SilentUpdateChecks
                 tries++;
             }
             That(!world.App.Settings.ShowsCannotUpdate, $"{code}: counted as a failure");
+            // The fourth time is the last one.
+            world.Installer.Last = new(Newer, code, Start);
+            Restart(world);
+            world.Time.Set(world.Time.GetUtcNow().AddDays(9));
+            Pass(world, 400);
+            Same((4, false, true), (Tried(world), world.Desktop.HasExited, world.App.Settings.ShowsCannotUpdate), $"{code}: nine days later");
+            // A click starts anew.
+            Answers(world, "update_started");
+            world.App.Settings.Install.Execute(null);
+            Pass(world, 20);
+            Same((5, false), (Tried(world), world.App.Settings.ShowsCannotUpdate), $"{code}: after a click");
         }
     }
 
@@ -319,7 +330,7 @@ internal static class SilentUpdateChecks
         foreach (var text in new[]
         {
             "null", "{}", """{"IsRunning":true}""", """{"Version":null,"IsRunning":true}""", """{"Version":"x","IsRunning":true}""", """{"Version":"9.8.7","Failures":-7,"Leaves":-7}""",
-            """{"Version":"9.8.7","Failures":2147483647,"Leaves":2147483647}""", "{"
+            """{"Version":"9.8.7","Failures":2147483647,"Leaves":3}""", "{"
         })
         {
             var world = Closed("update_failed 30", "update_started");
