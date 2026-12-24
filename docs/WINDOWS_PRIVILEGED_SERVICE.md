@@ -325,6 +325,23 @@ tell when it sends the sign-in, and logs its first line about the encryption onl
 goes by the state `AUTH`, which comes with the server's very first packet: from there on it says "sent", also if the server was too
 slow or its certificate was refused. It says "not sent" only if OpenVPN has ended by itself without that state.
 
+### Updates
+
+With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
+newer than the installed one. What a hostile one could try:
+
+| | |
+|---|---|
+| name a file, a folder, a program or an argument | there is no field for it. The version and the hash come from the signed text, the session and the SID from the token |
+| a link, a file of somebody else, or an exchange between check and start | the service opens no file of a user: the bytes come through the pipe into `state\update`, which administrators alone can open. Setup copies them to `%ProgramFiles%\PassTunnel.update`, checks the copy, and starts it without closing it |
+| an older or changed version | refused before the first byte of the installer, and by Setup once more. After an installation that was cut off, it must not be older than the files that are there either |
+| end the connection or the app of somebody else | refused. Nothing in this way ends an app, or a connection of anybody |
+| fill the disk, or keep the service busy | only with a genuine statement that is newer; one upload at a time on the PC, as many bytes as were signed, 15 seconds without a byte or two minutes in all end it, and five in an hour for each user. The files are deleted at once, and when the service starts |
+| keep others from updating | for two minutes at a time, five times in an hour. Each can still have an administrator do it |
+| stop the service again and again with updates that fail | after one that failed there is an hour's pause for everybody, also after a restart of the service. Nobody is connected then |
+
+The program that installs is no part of the service and in no job, so it goes on when the service ends. It never waits for the service's answer.
+
 ### One side at a time
 
 The service sends OpenVPN a command only when OpenVPN has said that it waits for it. OpenVPN 2.7.10 on Windows reads before it

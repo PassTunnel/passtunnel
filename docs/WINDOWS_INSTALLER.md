@@ -259,6 +259,7 @@ the PATH of the computer, where other programs look for commands and DLLs. It is
 | 25 | another program has files of PassTunnel open. The log names it |
 | 26 | a service with the name `PassTunnel` that is not ours |
 | 27 | an update by the app would end a connection, and nobody has agreed to that ([One click](#one-click)) |
+| 28 | the app or `passtunnel` is open, and a silent update ends neither ([By itself](#by-itself)) |
 | 30 | it failed, and everything is as it was |
 | 31 | it failed, and something could not be undone. The log says what |
 
@@ -298,7 +299,7 @@ rest is, and the entry in "Installed apps" stays, so that it can be tried again.
 ## Updates
 
 Since issue #430 the app finds the updates that are meant for it and installs one with a click, and `passtunnel update` does the same with the same code (`Live/Updater.cs`).
-It never starts by itself.
+With "Install updates automatically", which is on at first, the app also does it [by itself](#by-itself), with nothing to see (issue #449).
 
 ### Finding one
 
@@ -363,6 +364,54 @@ signed, so no other true file of ours can be passed off as this version, and not
 Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can and still offers the page. How long the installer takes has no limit, because it can show a message that
 somebody has to read. Until that is closed, `update --check` says `installing`, as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
 "Cancel" and Ctrl+C work until Windows asks.
+
+### By itself
+
+Issue #449. No question of Windows, no window, no message. The service does what needs an administrator.
+
+**When.** The app downloads the update right after the daily look that has found it, checks it, and keeps it in `%LOCALAPPDATA%\PassTunnel\update`, across restarts too. It asks the service to install it as soon as all of this has held for two minutes:
+
+- "Check for updates automatically" and "Install updates automatically" are on
+- the app's window is closed (a minimized one is open), and there is no dialog and no profile that is just being added
+- nobody on this PC is connected or connecting, and this app is not waiting to reconnect
+- no app runs in the Windows session of anybody else
+- the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed
+
+**The request.** `{"op":"update","statement":"…","background":true}` on the pipe of the service, which knows the user as with [every request](WINDOWS_PRIVILEGED_SERVICE.md#updates). `statement` is the `.update` file. There is no path, no word for a command line and no way
+to ask for the end of a connection.
+
+1. The service checks the signature with the key it was built with, and that the version is newer than the installed one. It answers `send_installer`.
+2. The client writes the installer into the pipe: as many bytes as were signed, and nothing around them. So the service opens no file of a user.
+3. The service writes them to `state\update` in its own folder, which administrators alone can open, and compares the hash. Then it runs
+   `PassTunnel.Setup.exe update VERSION SHA256 --for SESSION SID [--background]`. Session and SID are those of the client's token.
+4. Setup does steps 4 to 6 of [One click](#one-click), with `state\update` in the place of the download, and `/S /UPDATE` for the installer. The second reply is `update_started`, and the app ends itself if it is still idle.
+
+| Reply | |
+|---|---|
+| `send_installer` | the first one. Everything else is the last |
+| `update_started` | the installer runs. How it ends is in `LastUpdate` |
+| `update_not_genuine`, `update_not_newer` | the signature or the file is wrong; the version is not newer |
+| `update_in_progress` | another update is at work |
+| `already_connected`, `in_use`, `service_stopping` | there is a connection of this user or of another one; the service ends |
+| `app_open` | the app is open in the Windows session of somebody else |
+| `update_later` | this user has sent 5 installers in an hour, or an update has failed less than an hour ago |
+| `update_failed` | Setup has not started it; the exit code is in `detail` |
+
+**A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
+
+**No connection is lost in the last moment.** Setup does not look and then stop the service. It sends the service's control code 128, "stop if nobody is connected". The service decides under the lock that a connect needs too: either there is a session, and it
+refuses with error 170 (exit code 27), or it takes no connect any more and stops. Nothing has to be taken back if Setup dies, because the service has really stopped then, and the program that waits for the installer starts it again. Every update without the word that a connection may end does it this way.
+Setup starts the new service with the argument `--wait-for-setup`. It then refuses each connect with `updating` until Setup sends the control code 129, or for two minutes, because Setup may still have to go back. A service that Windows starts has no such argument.
+
+**Afterwards** the app is opened again in the session it was open in, if the same user is still signed in there: with `--background` as the icon alone. If it was not open, nothing is opened.
+
+| Registry, `HKLM\SOFTWARE\PassTunnel` | |
+|---|---|
+| `LastUpdate` | `VERSION CODE TIME` of the last one that was started, with `-` for the code while it runs |
+| `Updated` | `VERSION TIME` of the last one that worked. The settings show it |
+
+**With a click or by `passtunnel update`** it goes the same way, without `background`, so Windows asks nothing there either. The user's own connection is ended first, with `disconnect`, after the question. If the service cannot be reached, or does not do it because of its state (somebody else is connected or has the app open, an update has
+just failed), the app asks Windows for an administrator as in step 3. A silent update never does that.
 
 ### Who could exchange the file
 

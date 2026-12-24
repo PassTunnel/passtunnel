@@ -10,6 +10,9 @@ internal enum ExitCode
     NobodyMay = 11,
     Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26, Connected = 27,
 
+    /// A copy of the app or the command is open, which a silent update does not end.
+    AppOpen = 28,
+
     /// It failed, and everything is as it was.
     Undone = 30,
 
