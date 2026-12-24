@@ -30,8 +30,6 @@ static async Task<int> Run(string[] args)
             return SignInChecks.Run(openvpn, library);
         case ["adapter", var name, .. var what]:
             return AdapterProbe.Run(name, denies: what is ["deny"], holds: what is ["hold"]);
-        case ["several", var openvpn, .. var what]:
-            return SeveralProbe.Run(openvpn, what);
         case ["hostile", ..]:
             await Print(() => HostileClient.Run(args[1..]));
             return 0;

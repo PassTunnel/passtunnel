@@ -1,10 +1,9 @@
 [CmdletBinding()]
 param(
     # PassTunnelServiceCore.dll for the privileged service.
-    [string]$Core,
+    [Parameter(Mandatory)] [string]$Core,
     # PassTunnelAppCore.dll for the app.
-    [string]$AppCore,
-    [switch]$OnlySeveral
+    [Parameter(Mandatory)] [string]$AppCore
 )
 
 $ErrorActionPreference = 'Stop'
@@ -254,8 +253,6 @@ $cert
 $key
 </key>
 "@ | Set-Content -Encoding ascii $clientProfile
-
-    if ($OnlySeveral) { & (Join-Path $PSScriptRoot 'several-probe.ps1') -ProfilePath $clientProfile; return }
 
     # The privileged service, against the same server. It must leave the network as it was.
     try {

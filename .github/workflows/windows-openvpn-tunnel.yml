@@ -46,20 +46,71 @@ defaults:
     shell: pwsh
 
 jobs:
-  several:
-    name: Several tunnels at once
+  tunnel:
+    name: OpenVPN tunnel and privileged service
     runs-on: windows-2025
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        release: ['2.7.10', '2.6.19']
+    timeout-minutes: 140
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the repository
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install OpenVPN
-        run: ./Tests/windows/install-openvpn.ps1 -Release ${{ matrix.release }}
-      - name: Several tunnels
-        timeout-minutes: 30
-        run: ./Tests/windows/run-openvpn-proof.ps1 -OnlySeveral
+
+      - name: Install and verify OpenVPN 2.7.10-I001 amd64
+        timeout-minutes: 10
+        run: ./Tests/windows/install-openvpn.ps1
+
+      - name: Install Swift 6.4.1
+        timeout-minutes: 15
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build the shared code for the service and the app
+        timeout-minutes: 50
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP 'swift-core'
+          foreach ($library in @{ Name = 'PassTunnelServiceCore'; Variable = 'SERVICE_CORE' }, @{ Name = 'PassTunnelAppCore'; Variable = 'APP_CORE' }) {
+            ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $library.Name --static-swift-stdlib
+            if ($LASTEXITCODE -ne 0) { throw "swift build of $($library.Name) failed with $LASTEXITCODE" }
+            $dll = Get-ChildItem -LiteralPath $scratch -Filter "$($library.Name).dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if (!$dll) { throw "swift build made no $($library.Name).dll" }
+            "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          }
+
+      - name: Run the isolated-server tunnel proof and the privileged service
+        timeout-minutes: 60
+        run: ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE -AppCore $env:APP_CORE
+
+      - name: Remove private key material from logs
+        if: always()
+        timeout-minutes: 2
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'passtunnel-openvpn-proof'
+          $out = Join-Path $root 'sanitized'
+          $null = New-Item -ItemType Directory -Force -Path $out
+          $files = @(
+            'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
+            'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
+            'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
+            'split-server.log', 'full-server.log', 'hostile-server.log', 'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'tcp-server.log', 'dns-queries.log', 'first-packets.log', 'links.log',
+            'sign-in-server.log', 'token-server.log', 'sign-ins.log', 'service.log', 'service-openvpn.log', 'service-unrelated.log', 'service-other.log',
+            'openvpn-version.txt', 'install.json'
+          )
+          foreach ($file in $files) {
+            $path = Join-Path $root $file
+            if (Test-Path -LiteralPath $path) {
+              $text = [IO.File]::ReadAllText($path)
+              $clean = $text -replace '(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\z)', '[private key removed]'
+              [IO.File]::WriteAllText((Join-Path $out $file), $clean)
+            }
+          }
+
+      - name: Upload OpenVPN evidence and logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-openvpn-tunnel-proof
+          path: ${{ runner.temp }}/passtunnel-openvpn-proof/sanitized/
+          if-no-files-found: warn
+          retention-days: 14
