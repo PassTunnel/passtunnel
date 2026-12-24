@@ -4,7 +4,7 @@ namespace PassTunnel.App.State;
 /// <param name="Routes">Networks of both, as `Domains`: the narrower one where one is in the other.</param>
 /// <param name="EveryName">Both have DNS servers for every name.</param>
 /// <param name="TakesAllTraffic">This profile does, and meets something of the other. `OtherTakesAllTraffic` the other way round.</param>
-/// <param name="TrafficConflict">Both carry all traffic, or one does and the other a large part of the internet.</param>
+/// <param name="TrafficConflict">One carries all traffic, and the other does too, or takes a large part of the internet, or has routes past its tunnel.</param>
 /// <param name="AddressNetwork">One has its address in it, and the other uses it too. Or null.</param>
 /// <param name="Held">Stands for the one connection of the other profile that is there now, as `IAppActions.HeldBy`.</param>
 public sealed record Overlap(

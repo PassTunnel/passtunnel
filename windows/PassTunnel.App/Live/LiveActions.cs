@@ -582,11 +582,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile)
     {
         var others = app.Connections.Where(other => other != profile).Select(other => (Other: other, Tunnel: TunnelOf(other))).Where(other => other.Tunnel != null).ToList();
-        return [.. Compare(profile, [.. others.Select(other => other.Tunnel!)]).Zip(others, (overlap, other) => overlap.With(other.Other, connector.HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
+        return [.. Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!))]).Zip(others, (overlap, other) => overlap.With(other.Other, connector.HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
     }
 
     /// What the profile would take that each of these tunnels has, in their order.
-    private IReadOnlyList<TunnelOverlap> Compare(ProfileState profile, IReadOnlyList<TunnelInfo> tunnels)
+    private IReadOnlyList<TunnelOverlap> Compare(ProfileState profile, IReadOnlyList<(string? Profile, TunnelInfo Tunnel)> tunnels)
     {
         if (tunnels.Count == 0 || store.Find(profile.Id) is not { IsAccount: false } stored) return [];
         byte[]? config = null;
@@ -594,11 +594,24 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             config = store.Config(stored);
             var last = networks.Find(profile.Id);
-            return [.. tunnels.Select(tunnel => library.Overlap(config, last, tunnel))];
+            return [.. tunnels.Select(other => Compare(config, last, other.Profile, other.Tunnel))];
         }
         // Nothing to ask about then. The connect says what is wrong with the profile.
         catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException or InvalidDataException or System.Text.Json.JsonException) { return []; }
         finally { SecretBytes.Wipe(config); }
+    }
+
+    private TunnelOverlap Compare(byte[] config, TunnelInfo? last, string? other, TunnelInfo tunnel)
+    {
+        // Its own lines say what goes past it. The service does not.
+        byte[]? otherConfig = null;
+        try
+        {
+            try { otherConfig = other != null && store.Find(other) is { IsAccount: false } stored ? store.Config(stored) : null; }
+            catch (Exception e) when (e is CryptographicException or InvalidDataException) { }
+            return library.Overlap(config, last, tunnel, otherConfig);
+        }
+        finally { SecretBytes.Wipe(otherConfig); }
     }
 
     /// What the connection of a profile has, or had the last time if it is not up now: one that is about to come up takes that again.
@@ -609,7 +622,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private Failure? Conflict(ProfileState profile, Reply reply)
     {
         var others = reply.Sessions!.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
-        foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => session.Tunnel!)]).Zip(others))
+        foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!))]).Zip(others))
         {
             var name = app.Profiles.FirstOrDefault(known => known.Id == other.ProfileId)?.Name;
             if (overlap.AddressNetwork != null) return Failures.SameNetwork(name);

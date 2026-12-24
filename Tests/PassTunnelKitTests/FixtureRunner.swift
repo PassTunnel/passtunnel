@@ -103,7 +103,7 @@ enum FixtureRunner {
             "parse_list": Group(inputs: ["lines", "outside"], run: routeEntries)
         ],
         "tunnel-overlaps.json": [
-            "find": Group(inputs: ["config", "last", "other"], run: findOverlap)
+            "find": Group(inputs: ["config", "last", "other", "other_config"], run: findOverlap)
         ],
         "share-files.json": [
             "decode": Group(inputs: ["file"], run: shareDecode),
@@ -321,7 +321,9 @@ enum FixtureRunner {
             return try decoder.decode(TunnelNetwork.self, from: value.data())
         }
         guard let other = try tunnel(c["other"]) else { throw FixtureError("other must be a tunnel") }
-        let overlap = TunnelOverlap(config: try str(c, "config"), last: try tunnel(c["last"]), other: other)
+        let otherConfig = c["other_config"] == nil ? nil : try str(c, "other_config")
+        let overlap = TunnelOverlap(
+            config: try str(c, "config"), last: try tunnel(c["last"]), other: other, otherConfig: otherConfig)
         return [
             "routes": .array(overlap.routes.map { .string($0.description) }), "domains": .array(overlap.domains.map { .string($0) }),
             "every_name": .bool(overlap.everyName), "takes_all_traffic": .bool(overlap.takesAllTraffic),

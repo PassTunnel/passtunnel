@@ -187,7 +187,7 @@
   <data name="InUseWaitWhy" xml:space="preserve"><value>Signing out of Windows doesn’t end their connection. An administrator can stop it.</value></data>
   <data name="ConflictRow" xml:space="preserve"><value>Can’t connect beside another VPN</value></data>
   <data name="ConflictLong" xml:space="preserve"><value>Can’t connect beside another VPN</value></data>
-  <data name="ConflictAllTraffic" xml:space="preserve"><value>This VPN and {0} both carry all traffic of this PC, or a large part of it. Only one connection can do that at a time.</value><comment>{0}: the name of a profile, or ConflictOther</comment></data>
+  <data name="ConflictAllTraffic" xml:space="preserve"><value>This VPN and {0} can’t be connected at the same time. One of them carries all traffic of this PC, and the other also takes all or a large part of it, or keeps some of it out of the VPN.</value><comment>{0}: the name of a profile, or ConflictOther</comment></data>
   <data name="ConflictAddress" xml:space="preserve"><value>This VPN gives this PC an address in a network that {0} uses too, so they can’t be connected at the same time.</value></data>
   <data name="ConflictOther" xml:space="preserve"><value>another of your connections</value></data>
   <data name="ConflictTooMany" xml:space="preserve"><value>This PC can have no more connections at the same time.</value></data>
@@ -396,7 +396,7 @@
   <data name="OverlapTitle" xml:space="preserve"><value>{0} overlaps with {1}</value></data>
   <data name="OverlapText" xml:space="preserve"><value>{0} sends some of the same traffic as {1} through its tunnel. With both on, that traffic can go through only one of the two.</value></data>
   <data name="OverlapTextMany" xml:space="preserve"><value>{0} send some of the same traffic as {1} through their tunnels. With all of them on, that traffic can go through only one of them.</value></data>
-  <data name="OverlapAllTraffic" xml:space="preserve"><value>{0} and {1} both carry all traffic of this PC, or a large part of it. Only one connection can do that at a time.</value></data>
+  <data name="OverlapAllTraffic" xml:space="preserve"><value>One of {0} and {1} carries all traffic of this PC, and the other also takes all or a large part of it, or keeps some of it out of the VPN.</value></data>
   <data name="OverlapAddress" xml:space="preserve"><value>{0} gives this PC an address in a network that {1} uses too ({2}), so they can’t be connected at the same time.</value></data>
   <data name="OverlapSent" xml:space="preserve"><value>Sent through the tunnel</value></data>
   <data name="OverlapEveryName" xml:space="preserve"><value>DNS · every name</value></data>

@@ -167,12 +167,14 @@ public sealed class Library(PassTunnelCore core)
         return Read("profile-json/save", Encoding.UTF8.GetBytes(request.ToJsonString()), reply => (JsonObject)JsonNode.Parse(reply)!["saved"]!.DeepClone());
     }
 
-    /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time.
-    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, TunnelInfo other)
+    /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time. `otherConfig` is null if it is not known.
+    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, TunnelInfo other, byte[]? otherConfig)
     {
         using var request = new SecretJson();
         request.Raw("{"u8).Text("config"u8, config).Raw(Encoding.UTF8.GetBytes(
-            $",\"last\":{JsonSerializer.Serialize(last, Json)},\"other\":{JsonSerializer.Serialize(other, Json)}}}"));
+            $",\"last\":{JsonSerializer.Serialize(last, Json)},\"other\":{JsonSerializer.Serialize(other, Json)}"));
+        if (otherConfig != null) request.Text("other_config"u8, otherConfig);
+        request.Raw("}"u8);
         return Read("tunnel-overlaps/find", request.Written, reply => JsonSerializer.Deserialize<TunnelOverlap>(reply, Json)!);
     }
 

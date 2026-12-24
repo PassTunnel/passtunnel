@@ -483,6 +483,22 @@ internal static class SeveralChecks
             Same(("None Up", "lab"), (States(work, lab), Has(world)), what);
         }
 
+        // The lines of a profile say what goes past its tunnel, whichever of the two is up.
+        foreach (var isUp in new[] { true, false })
+        {
+            const string past = Profile + "route 198.51.100.0 255.255.255.0 net_gateway\n";
+            var world = new World();
+            var (work, lab) = (world.Add(text: isUp ? past : Profile), world.Add("Lab", SecretOfLab, text: isUp ? Profile : past));
+            var (full, part) = (new TunnelInfo("10.8.0.6", ["0.0.0.0/0"], [], []), new TunnelInfo("10.9.0.6", ["10.9.0.0/24"], [], []));
+            (world.Service.Tunnels["work"], world.Service.Tunnels["lab"]) = isUp ? (part, full) : (full, part);
+            Up(world, lab);
+            world.Disconnect(lab);
+            world.Pass(31);
+            Up(world, work);
+            world.Connect(lab);
+            That(!Question(world).CanBoth && Question(world).Text.Contains("out of the VPN"), $"past the tunnel of the one that is up: {isUp}: {Question(world).Text}");
+        }
+
         // One that can stay and one that cannot: first the one, then the other.
         {
             var (world, work, lab, home) = Three();
@@ -574,7 +590,7 @@ internal static class SeveralChecks
 
     private static void Refused()
     {
-        foreach (var (code, part) in new[] { ("full_tunnel_conflict", "This VPN and Work both carry"), ("address_conflict", "a network that Work uses too"), ("too_many_connections", "no more connections") })
+        foreach (var (code, part) in new[] { ("full_tunnel_conflict", "This VPN and Work can’t be connected"), ("address_conflict", "a network that Work uses too"), ("too_many_connections", "no more connections") })
         {
             var (world, work, lab, _) = Three();
             Up(world, work);

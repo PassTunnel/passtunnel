@@ -148,7 +148,7 @@ enum Operations {
     }
     struct StripRequest: Decodable { let config: Config, blocks: [String]? }
     struct RoutesRequest: Decodable { let lines: [String], outside: Bool }
-    struct OverlapRequest: Decodable { let config: Config, last: TunnelNetwork?, other: TunnelNetwork }
+    struct OverlapRequest: Decodable { let config: Config, last: TunnelNetwork?, other: TunnelNetwork, otherConfig: Config? }
     struct ShareTextRequest: Decodable { let file: String }
     struct ShareRequest: Decodable { let profile: Profile, files: [String: String] }
     struct SlugRequest: Decodable { let profileName: String, maxLength: Int? }
@@ -256,7 +256,7 @@ enum Operations {
     }
 
     static func findOverlap(_ r: OverlapRequest) -> Reply {
-        let overlap = TunnelOverlap(config: r.config.text, last: r.last, other: r.other)
+        let overlap = TunnelOverlap(config: r.config.text, last: r.last, other: r.other, otherConfig: r.otherConfig?.text)
         return [
             "routes": .list(overlap.routes.map { .string($0.description) }), "domains": .list(overlap.domains.map { .string($0) }),
             "every_name": .bool(overlap.everyName), "takes_all_traffic": .bool(overlap.takesAllTraffic),
