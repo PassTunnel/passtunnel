@@ -4,12 +4,6 @@ $null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
 Publish-Update $BetaVersion
 $seat = Open-Seat $alice 'alice'
 
-# As if an hour had passed since the last one, for the service.
-function Set-LastUpdateBack {
-    $version, $code, $null = (Get-LastUpdate).Split(' ')
-    Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' LastUpdate "$version $code $([DateTime]::UtcNow.AddMinutes(-61).ToString('yyyy-MM-ddTHH:mm:ssZ'))"
-}
-
 # By the program that waited for the installer, and by nobody else: none was started here.
 function Assert-WentBack([int]$Skip, [string]$Version, [string]$To) {
     $null = Wait-Logged $Skip 'The last installation did not finish. Going back to the version before' 60

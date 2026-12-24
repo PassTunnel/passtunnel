@@ -18,11 +18,6 @@ function Assert-Untouched([string]$Version) {
     $null = Assert-Installed $Version
 }
 
-Step 'an ordinary user cannot send the service the codes of the setup' {
-    # Bob is no member, and alice is one.
-    Assert-ServiceClosed $bob
-    Assert-ServiceClosed $alice
-}
 Step 'who may not ask, and a signature that is not ours' {
     "no member: $(Assert-Said (Invoke-Ask $bob @('update', $statement, $installer)) 'not_a_member*')"
     "with fewer rights than its user: $(Assert-Said (Invoke-Ask $alice @('update', $statement, $installer, '--restricted')) 'restricted_client*')"
@@ -68,49 +63,11 @@ Step 'an older version' {
     "the same: $(Assert-Said (Invoke-Ask $carol (@('update') + (Get-Shared $BetaVersion))) 'update_not_newer')"
     Assert-Installed $BetaVersion
 }
-Step 'the codes from an administrator: a connection keeps the service from stopping' {
+Step 'while somebody is connected' {
     Connect-User $alice
     $tunnel, $id = (Get-Tunnel), (Get-ServiceId)
-    # ERROR_BUSY
-    $said = & $appStart ask code 128
-    if ($said -ne '170') { throw "With a connection the service says $said." }
-    Start-Sleep 3
+    "somebody else: $(Assert-Said (Invoke-Ask $carol @('update', $statement, $installer)) 'in_use*')"
+    "the one who is: $(Assert-Said (Invoke-Ask $alice @('update', $statement, $installer)) 'already_connected*')"
     if ((Get-Tunnel) -ne $tunnel -or (Get-ServiceId) -ne $id) { throw 'The connection or the service has ended.' }
-    "while somebody is connected: $(Assert-Said (Invoke-Ask $carol @('update', $statement, $installer)) 'in_use*')"
-    "for the one who is: $(Assert-Said (Invoke-Ask $alice @('update', $statement, $installer)) 'already_connected*')"
     $null = Invoke-Client $alice @('disconnect')
-    for ($i = 0; $i -lt 30 -and @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep 1 }
-    $said = & $appStart ask code 128
-    if ($said -ne '0') { throw "Without a connection the service says $said." }
-    (Get-Service PassTunnel).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-    'without one it stops'
-}
-Step 'a service that the setup has started connects nobody until it is told, or for two minutes' {
-    foreach ($isTold in $true, $false) {
-        & "$system32\sc.exe" start PassTunnel --wait-for-setup | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "The service did not start ($LASTEXITCODE)." }
-        (Get-Service PassTunnel).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep 3
-        Assert-Reply (Invoke-Client $alice @('connect', $profilePath)) 'updating'
-        if ($isTold) {
-            $said = & $appStart ask code 129
-            if ($said -ne '0') { throw "The code 129: $said." }
-            Start-Sleep 1
-            Connect-User $alice
-        } else {
-            do { Start-Sleep 5; $reply = Invoke-Client $alice @('connect', $profilePath) } while ($reply.code -ceq 'updating' -and $clock.Elapsed.TotalSeconds -lt 200)
-            Assert-Reply $reply 'connected' '10.77.0.2/24, *'
-            if ($clock.Elapsed.TotalSeconds -lt 100) { throw "It connected after $($clock.Elapsed.TotalSeconds.ToString('0')) s already." }
-            "not told: connected after $($clock.Elapsed.TotalSeconds.ToString('0')) s"
-        }
-        $null = Invoke-Client $alice @('disconnect')
-        Stop-ServiceAndWait PassTunnel
-    }
-    # As Windows does it, without a word.
-    Start-Service PassTunnel
-    Start-Sleep 3
-    Connect-User $alice
-    $null = Invoke-Client $alice @('disconnect')
-    'started by Windows: connected at once'
 }

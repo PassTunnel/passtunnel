@@ -15,8 +15,6 @@ namespace PassTunnel.App.Start;
 ///     of leaving when it has sent less than was signed. `--half`: stops in the middle until there is that file, and writes FILE.half then.
 /// `ask connect-again PROFILE GO SECONDS`
 ///     As soon as there is the file GO: connects, again and again, until it is connected. Prints each kind of answer with its time in milliseconds after GO.
-/// `ask code NUMBER`
-///     Sends the service that code, as `sc.exe control` does, and prints Windows' error, or 0.
 internal static class Ask
 {
     private const string Members = @"ProtectedPrefix\Administrators\PassTunnel", NewMembers = @"ProtectedPrefix\Administrators\PassTunnelNewMembers";
@@ -31,11 +29,8 @@ internal static class Ask
             case ["connect-again", var profile, var go, var seconds]:
                 ConnectAgain(File.ReadAllBytes(profile), go, TimeSpan.FromSeconds(int.Parse(seconds)));
                 return 0;
-            case ["code", var number]:
-                Console.WriteLine(Send(uint.Parse(number)));
-                return 0;
             default:
-                Console.Error.WriteLine("ask update|connect-again|code ...");
+                Console.Error.WriteLine("ask update|connect-again ...");
                 return 2;
         }
     }
@@ -189,21 +184,6 @@ internal static class Ask
         }
     }
 
-    private static int Send(uint code)
-    {
-        const uint connect = 0x1, userDefinedControl = 0x100;
-        var windows = OpenSCManagerW(null, null, connect);
-        if (windows == 0) return Marshal.GetLastPInvokeError();
-        try
-        {
-            var service = OpenServiceW(windows, "PassTunnel", userDefinedControl);
-            if (service == 0) return Marshal.GetLastPInvokeError();
-            try { return ControlService(service, code, new byte[28]) ? 0 : Marshal.GetLastPInvokeError(); }
-            finally { CloseServiceHandle(service); }
-        }
-        finally { CloseServiceHandle(windows); }
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct Group
     {
@@ -214,8 +194,4 @@ internal static class Ask
     [DllImport("advapi32", SetLastError = true)] private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
     [DllImport("advapi32", SetLastError = true)]
     private static extern bool CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, uint disabled, Group[]? disable, uint deleted, nint delete, uint restricted, Group[] restrict, out SafeAccessTokenHandle result);
-    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint OpenSCManagerW(string? computer, string? database, uint access);
-    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint OpenServiceW(nint windows, string name, uint access);
-    [DllImport("advapi32", SetLastError = true)] private static extern bool ControlService(nint service, uint code, byte[] status);
-    [DllImport("advapi32")] private static extern bool CloseServiceHandle(nint handle);
 }

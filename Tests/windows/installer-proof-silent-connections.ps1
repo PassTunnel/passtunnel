@@ -52,7 +52,6 @@ Step 'who connects while the setup waits keeps the connection' {
     } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
     Assert-Said (Get-Said $sent).said 'send_installer, update_started'
     Wait-Update $NewVersion 27
-    $null = Wait-Logged $skip '170, somebody is connected' 5
     Assert-Tunnel $other $tunnel
     if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
     Assert-Installed $BetaVersion

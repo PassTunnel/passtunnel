@@ -1,5 +1,5 @@
 # The part "silent-obstacles" (installer-proof-silent.ps1): the user turns it off while the service has the installer already, a file stays open for good, and
-# somebody is connected when the setup wants to go back.
+# the new service ends or the setup hangs before the setup is done.
 
 $null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
 Publish-Update $NewVersion
@@ -103,71 +103,58 @@ Step 'a program keeps a file open for good: the app closes for it seldom, and mo
     Stop-AppOf $seat
 }
 
-Add-Type -Namespace PassTunnelProof -Name Pause -MemberDefinition @'
-[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr process);
-[DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr process);
-'@
-
-# The setup hangs after it has started the new service, for longer than that waits. Then it cannot write down that it is done, and wants to go back.
-Step 'somebody is connected with the new version when the setup fails: that connection stays, and the next installer finishes' {
-    $record = 'HKLM:\SOFTWARE\PassTunnel'
-    $denied = [Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'SetValue, CreateSubKey', 'Deny')
-    $skip = @(Get-Content -LiteralPath $setupLog).Count
-    $old = Get-ServiceId
+# Holds the setup after it has started the new service, and before it writes down that it is done. Until then it may have to go back.
+function Invoke-Held([scriptblock]$Body) {
+    $skip, $old, $setup = @(Get-Content -LiteralPath $setupLog).Count, (Get-ServiceId), $null
     $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $NewVersion) + '--background') 300
-    $setup, $isDenied = $null, $false
     try {
         # It looks at the new service for two seconds before it goes on.
         for ($clock = [Diagnostics.Stopwatch]::StartNew(); !$setup; Start-Sleep -Milliseconds 20) {
             if ($clock.Elapsed.TotalSeconds -gt 240) { throw "The setup did not start the service. $(Get-SetupLogEnd)" }
-            if (!(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like '*Starting the service*')) { continue }
-            $service = Get-Service PassTunnel
-            if ($service.Status -ne 'Running') { continue }
+            if (!(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like '*Starting the service*') -or (Get-Service PassTunnel).Status -ne 'Running') { continue }
             $setup = Get-Process -Name PassTunnel.Setup | Where-Object Path -eq "$setupDir\PassTunnel.Setup.exe"
         }
         if (@($setup).Count -ne 1) { throw "There are $(@($setup).Count) setups." }
-        if ([PassTunnelProof.Pause]::NtSuspendProcess($setup.Handle)) { throw 'The setup could not be held.' }
-        if ($null -eq (Get-ItemProperty $record).Unfinished) { throw 'It was done already, so this shows nothing.' }
-        $new, $refused = (Get-ServiceId), 0
-        if ($new -eq $old) { throw 'It is still the old service.' }
-        for ($clock.Restart(); ; Start-Sleep 5) {
-            $reply = Invoke-SeatClient $seat @('connect', $profilePath)
-            if ($reply.code -cne 'updating') { break }
-            $refused++
-            if ($clock.Elapsed.TotalSeconds -gt 180) { throw 'The service still connects nobody after 3 minutes.' }
-        }
-        $null = Assert-Reply $reply 'connected' '10.77.0.2/24, *'
-        if ($refused -lt 10) { throw "Only $refused refusals: the new service did not wait for the setup." }
-        "connected after $refused refusals, $($clock.Elapsed.TotalSeconds.ToString('0')) s"
-        $tunnel = Get-Tunnel
-        $list = Get-Acl -LiteralPath $record
-        $list.AddAccessRule($denied)
-        Set-Acl -LiteralPath $record -AclObject $list
-        $isDenied = $true
-        $null = [PassTunnelProof.Pause]::NtResumeProcess($setup.Handle)
-        # Only for this one step: the program that waits for it is to write down how it ended.
-        for ($clock.Restart(); !(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like '*Failed: *'); Start-Sleep -Milliseconds 5) {
-            if ($clock.Elapsed.TotalSeconds -gt 60) { throw "The setup did not fail. $(Get-SetupLogEnd)" }
-        }
-    } finally {
-        if ($isDenied) {
-            $list = Get-Acl -LiteralPath $record
-            $null = $list.RemoveAccessRule($denied)
-            Set-Acl -LiteralPath $record -AclObject $list
-        }
-        if ($setup -and !$setup.HasExited) { $null = [PassTunnelProof.Pause]::NtResumeProcess($setup.Handle) }
-    }
+        Suspend-Program $setup
+        if ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was done already, so this shows nothing.' }
+        if ((Get-ServiceId) -eq $old) { throw 'It is still the old service.' }
+        & $Body
+    } finally { Resume-Program $setup }
     Assert-Said (Get-Said $sent).said 'send_installer, update_started'
-    Wait-Update $NewVersion 31
-    $null = Wait-Logged $skip 'somebody is connected with it, so the new version stays for now' 5
-    Assert-Tunnel $seat $tunnel
-    if ((Get-ServiceId) -ne $new) { throw 'The service was stopped.' }
-    if ((Get-ItemProperty $record).Unfinished -ne $BetaVersion) { throw "The record says: $((Get-ItemProperty $record).Unfinished)" }
-    Disconnect-Seat $seat
-    Invoke-Installer $NewVersion 0
-    Assert-Installed $NewVersion
-    if ($null -ne (Get-ItemProperty $record).Unfinished) { throw 'The record still says "unfinished".' }
+}
+function Assert-Refuses([int]$Seconds) {
+    for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt $Seconds; Start-Sleep 5) { $null = Assert-Reply (Invoke-SeatClient $seat @('connect', $profilePath)) 'updating' }
+    if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN runs.' }
+    "nobody can connect for $Seconds s"
+}
+function Assert-ConnectsAgain {
     $id = Connect-Seat $seat
     Assert-Tunnel $seat $id
     Disconnect-Seat $seat
+}
+
+Step 'the new service ends before the setup is done, and Windows starts it again: it still connects nobody, and the setup goes back' {
+    Invoke-Held {
+        Assert-Refuses 10
+        $id = Get-ServiceId
+        Stop-Process -Id $id -Force
+        for ($i = 0; $i -lt 60 -and ((Get-ServiceId) -in 0, $id -or (Get-Service PassTunnel).Status -ne 'Running'); $i++) { Start-Sleep 1 }
+        if ((Get-ServiceId) -in 0, $id) { throw 'Windows does not start it again.' }
+        Start-Sleep 2
+        Assert-Refuses 10
+    }
+    # The setup sees that it is not the one it has started.
+    Wait-Update $NewVersion 30
+    Assert-Installed $BetaVersion
+    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
+    Assert-ConnectsAgain
+}
+Step 'the setup hangs before it is done: nobody can connect until it is, and then at once' {
+    Set-LastUpdateBack
+    # Longer than any limit of the service for this.
+    Invoke-Held { Assert-Refuses 150 }
+    Wait-Update $NewVersion 0
+    Assert-ConnectsAgain
+    Assert-Installed $NewVersion
+    Assert-Updated $NewVersion
 }

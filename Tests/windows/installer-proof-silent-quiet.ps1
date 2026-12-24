@@ -5,31 +5,15 @@ Publish-Update $BetaVersion
 $seat = Open-Seat $alice 'alice'
 
 # First, because all that follows is built on it.
-Step 'the service says to the setup that somebody is connected, and does not stop' {
-    Assert-ServiceClosed $bob
-    $tunnel, $service = (Connect-Seat $seat), (Get-ServiceId)
-    # As Windows hands it on: 170 is ERROR_BUSY. 120 would be a service that does not know the code, or does not listen to it.
-    $said = & $appStart ask code 128
-    if ($said -ne '170') { throw "With a connection the code 128 gives $said, not 170." }
-    $null = Assert-Tunnel $seat $tunnel
-    if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
-    Disconnect-Seat $seat
-    # And in the setup itself: nobody is connected when it looks first, and somebody is when it wants to stop the service.
-    $hanging = Start-HangingCommand $alice
-    try {
-        $skip = @(Get-Content -LiteralPath $setupLog).Count
-        $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300
-        Wait-SetupWaits $skip
-        $tunnel = Connect-Seat $seat
-    } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
-    $null = Assert-Said (Get-Said $sent).said 'send_installer, update_started'
-    Wait-Update $BetaVersion 27
-    $null = Wait-Logged $skip '170, somebody is connected' 5
-    Assert-Tunnel $seat $tunnel
-    if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
-    Assert-Installed $OldVersion
-    Disconnect-Seat $seat
-    'the code 128 gives 170, and the setup ends with 27'
+foreach ($moment in 'up', 'being made', 'ending') {
+    Step "the service is not stopped when a connection is $moment in the last moment" {
+        Assert-Holds $moment $alice { Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300 } {
+            param($Sent)
+            $null = Assert-Said (Get-Said $Sent).said 'send_installer, update_started'
+            Wait-Update $BetaVersion 27
+        }
+        Assert-Installed $OldVersion
+    }
 }
 Step 'the watch sees a window, a question of Windows and nothing else' {
     Start-Watch $seat
@@ -61,7 +45,6 @@ Step 'the app finds the next version, downloads it and has it installed, with no
     $before = @(Get-Mine)
     if ($before.Count -lt 2 -or "$before" -notmatch '"Betas":false') { throw 'There is no profile, or the choice was not saved.' }
     $asked = @(Get-Content -LiteralPath $requests).Count
-    $skip = @(Get-Content -LiteralPath $setupLog).Count
     Set-Releases (New-Release $NewVersion)
     Start-App $seat '--background'
     Assert-InTray $seat
@@ -71,7 +54,6 @@ Step 'the app finds the next version, downloads it and has it installed, with no
     $attacker = Start-Script $bob 'attack.ps1' @($installDir, $setupLog)
     try { Wait-Silent $NewVersion 0 } finally { $null = New-Item -ItemType File -Path $stop }
     $result = Wait-Output $attacker | ConvertFrom-Json
-    $null = Wait-Logged $skip 'accepted, it stops' 5
     Assert-InTray $seat
     Start-Sleep 10
     Assert-NothingSeen $seat 'the app updates itself'
