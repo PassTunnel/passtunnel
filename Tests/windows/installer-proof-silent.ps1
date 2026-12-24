@@ -137,7 +137,9 @@ function Assert-Tunnel($Seat, [int]$Id) {
     throw 'The connection carries nothing any more.'
 }
 function Connect-Seat($Seat) {
-    $null = Assert-Reply (Invoke-SeatClient $Seat @('connect', $profilePath)) 'connected' '10.77.0.2/24, *'
+    $said = (Get-Said (Send-Seat $Seat 'run' $appStart @('ask', 'connect', $profilePath, 'proof') 90)).said
+    if ("$said" -notlike '{*') { throw "The client of $($Seat.Name) says: $said" }
+    $null = Assert-Reply (ConvertFrom-Json $said) 'connected' '10.77.0.2/24, *'
     $id = Get-Tunnel
     $null = Assert-Tunnel $Seat $id
     $id
