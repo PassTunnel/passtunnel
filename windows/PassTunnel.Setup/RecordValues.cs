@@ -17,6 +17,10 @@ internal static class RecordValues
             Version = installed.Version,
             IsUnfinished = installed.IsUnfinished,
             Adapter = Guid.TryParse(get("Adapter") as string, out var adapter) ? adapter : null,
+            MoreAdapters = ReadAdapters("MoreAdapters"),
+            // The rest of one that was finished says nothing.
+            NewAdapters = installed.IsUnfinished ? ReadAdapters("NewAdapters") : [],
+            AddsAdapter = installed.IsUnfinished ? get("AddsAdapter") as string : null,
             Drivers = ReadDrivers("Drivers"),
             AddsDriver = Version.TryParse(get("AddsDriver") as string, out var adds) ? adds : null,
             DriversBefore = ReadDrivers("DriversBefore"),
@@ -25,6 +29,7 @@ internal static class RecordValues
             MadeGroup = get("MadeGroup") is not null and not 0
         };
 
+        IReadOnlyList<Guid> ReadAdapters(string name) => [.. (get(name) as string[] ?? []).Select(text => Guid.TryParse(text, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty)];
         IReadOnlyList<Driver> ReadDrivers(string name) => [.. (get(name) as string[] ?? []).Select(ReadDriver).OfType<Driver>()];
     }
 
@@ -36,6 +41,11 @@ internal static class RecordValues
         if (record.IsUnfinished) put(Unfinished, record.Version?.ToString() ?? "");
         put("Version", record.Version?.ToString());
         put("Adapter", record.Adapter?.ToString("B"));
+        // One that is among the others and not here would stay when the version before comes back.
+        if (record.IsUnfinished) put("NewAdapters", Ids(record.NewAdapters));
+        put("MoreAdapters", Ids(record.MoreAdapters));
+        flush();
+        put("AddsAdapter", record.AddsAdapter);
         put("Drivers", Text(record.Drivers));
         // The second is useless without the first, not the other way round.
         put("DriversBefore", Text(record.DriversBefore));
@@ -45,9 +55,15 @@ internal static class RecordValues
         put("AddedPath", record.AddedPath ? 1 : null);
         put("MadeGroup", record.MadeGroup ? 1 : null);
         flush();
-        if (!record.IsUnfinished) put(Unfinished, null);
+        if (!record.IsUnfinished)
+        {
+            put(Unfinished, null);
+            flush();
+            put("NewAdapters", null);
+        }
         flush();
 
+        static string[]? Ids(IReadOnlyList<Guid> adapters) => adapters.Count == 0 ? null : [.. adapters.Select(id => id.ToString("B"))];
         static string[]? Text(IReadOnlyList<Driver> drivers) => drivers.Count == 0 ? null : [.. drivers.Select(driver => $"{driver.Name} {driver.Version}")];
     }
 

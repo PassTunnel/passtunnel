@@ -368,7 +368,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     // MARK: the service
 
-    /// The service runs one openvpn.exe for each. Before that it can prepare the adapter for some seconds, and has the connection's log open already.
+    /// The service runs one openvpn.exe for each. Before that it can prepare the adapter for some seconds, and has the log open already: one file for all connections, also those with a log of their own.
     public bool HasConnection
     {
         get
@@ -391,7 +391,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         catch (IOException e) { return e.HResult == SharingViolation; }
     }
 
-    /// As long as this is open, the service cannot begin a connection: it opens the log to write before anything else.
+    /// As long as this is open, the service cannot begin a connection, on no adapter: it opens this log to write before anything else.
     /// <returns>Null when there is one.</returns>
     private FileStream? KeepFromConnecting()
     {
@@ -481,9 +481,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     private static string AdapterTool => Path.Combine(FolderOf(Place.Installed), "openvpn", "tapctl.exe");
 
-    public Guid CreateAdapter()
+    public Guid CreateAdapter(string name)
     {
-        var output = Run(AdapterTool, ["create", "--name", Setup.Name, "--hwid", AdapterDevice.HardwareId]);
+        var output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]);
         return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
     }
 

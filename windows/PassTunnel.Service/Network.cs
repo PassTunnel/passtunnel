@@ -3,19 +3,19 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using PassTunnel.ServiceClient;
+using PassTunnel.Shared;
 
 namespace PassTunnel.Service;
 
 /// One of the adapters the installer creates for this service alone. OpenVPN is told to use exactly this one.
 internal sealed record TunnelAdapter(ulong Luid, Guid Id)
 {
-    /// As many as the installer makes. With fewer, fewer connections fit.
-    public const int Most = 4;
+    /// With fewer adapters, fewer connections fit.
+    public static int Most => AdapterDevice.Names.Count;
     private const string Driver = "OpenVPN Data Channel Offload";
     private static readonly IPNetwork LinkLocal = IPNetwork.Parse("169.254.0.0/16");
 
-    /// The first has the name it had when there was only one.
-    public static string NameOf(int number) => number == 1 ? "PassTunnel" : $"PassTunnel {number}";
+    public static string NameOf(int number) => AdapterDevice.Names[number - 1];
 
     /// The numbers of those that are there. First the ones nobody uses, also no other OpenVPN.
     public static int[] There()

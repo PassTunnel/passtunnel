@@ -127,8 +127,9 @@ internal sealed class Setup(IMachine machine)
             // Windows keeps the name of an adapter that is gone, and would not give it to a new one.
             if (record.Adapter is { } gone) machine.DeleteAdapter(gone);
             undo.Push(("remove the network adapter", () => { if (OwnAdapter is { } made) machine.DeleteAdapter(made.Id); }));
-            machine.Record = record = record with { Adapter = machine.CreateAdapter() };
+            machine.Record = record = record with { Adapter = machine.CreateAdapter(Name) };
         }
+        AddMoreAdapters(ref record);
         var result = JoinGroup(user, isNamed, isConfirmed, ref record);
 
         if (service == ServiceState.Missing)
@@ -148,13 +149,53 @@ internal sealed class Setup(IMachine machine)
         machine.StartService();
 
         AddPath(ref record);
-        machine.Record = record with { Version = version, IsUnfinished = false };
+        machine.Record = record with { Version = version, IsUnfinished = false, NewAdapters = [] };
         undo.Clear();
         // The next installer deletes it if this one cannot.
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
         if (result == ExitCode.NobodyMay) machine.Say(NobodyMay);
         return result;
+    }
+
+    /// One for each connection that can be up beside the first. PassTunnel works without them, only not with as many at once, so none is a reason to fail. The
+    /// next installer tries again.
+    private void AddMoreAdapters(ref Record record)
+    {
+        foreach (var name in AdapterDevice.Names.Skip(1))
+        {
+            if (DriverChoice.Working(machine, record, name) != null) continue;
+            // Lost its driver, for example.
+            foreach (var gone in machine.Adapters.Where(adapter => DriverChoice.IsNamed(adapter, name)).Select(adapter => adapter.Id).Where(record.MoreAdapters.Contains).ToArray())
+            {
+                machine.DeleteAdapter(gone);
+                machine.Record = record = record with { MoreAdapters = [.. record.MoreAdapters.Where(id => id != gone)] };
+            }
+            if (machine.Adapters.Any(adapter => DriverChoice.IsNamed(adapter, name)))
+            {
+                machine.Say($"There is a network adapter named {name} that this installer has not made. PassTunnel works without it, with one connection less at the same time");
+                continue;
+            }
+            if (DriverChoice.Replaced(machine) is { } other)
+            {
+                machine.Say($"No more network adapters, so there are fewer connections at the same time: they would change the OpenVPN driver ovpn-dco {other.Version} of another program");
+                return;
+            }
+            machine.Say($"Adding the network adapter {name}");
+            machine.Record = record = record with { AddsAdapter = name };
+            void Delete() { if (Named(name) is { } made) machine.DeleteAdapter(made.Id); }
+            undo.Push(($"remove the network adapter {name}", Delete));
+            Guid? id = null;
+            try { id = machine.CreateAdapter(name); }
+            catch (Exception e)
+            {
+                machine.Say($"The network adapter {name} could not be added, so there are fewer connections at the same time: {e.Message}");
+                Delete();
+            }
+            machine.Record = record = id is { } own ? record with { MoreAdapters = [.. record.MoreAdapters, own], NewAdapters = [.. record.NewAdapters, own], AddsAdapter = null } : record with { AddsAdapter = null };
+            // The next one would not work either.
+            if (id == null) return;
+        }
     }
 
     /// Before anything is changed. The app and the service are not meant: they are closed.
@@ -240,7 +281,9 @@ internal sealed class Setup(IMachine machine)
     }
 
     /// The one with our name. An installation only begins when no adapter of somebody else has it.
-    private Adapter? OwnAdapter => machine.Adapters.FirstOrDefault(adapter => adapter is { IsOpenVpn: true, Name: Name });
+    private Adapter? OwnAdapter => Named(Name);
+
+    private Adapter? Named(string name) => machine.Adapters.FirstOrDefault(adapter => adapter.IsOpenVpn && adapter.Name == name);
 
     /// What was added since the record was written: not what somebody else has added meanwhile, unless it is the very same.
     private IEnumerable<Driver> Added(Record adding) => machine.Drivers.Except(adding.DriversBefore).Where(driver => driver.Version == adding.AddsDriver);
@@ -302,7 +345,9 @@ internal sealed class Setup(IMachine machine)
                 throw;
             }
         }
-        machine.Record = record with { IsUnfinished = false };
+        // The version before would not remove them with the rest.
+        var stays = record.NewAdapters.Where(id => machine.Adapters.Any(adapter => adapter.Id == id) && !Try("remove a network adapter", () => machine.DeleteAdapter(id))).ToArray();
+        machine.Record = record with { IsUnfinished = false, MoreAdapters = [.. record.MoreAdapters.Where(id => !record.NewAdapters.Contains(id) || stays.Contains(id))], NewAdapters = [] };
         DeleteOld();
         if (machine.Service == ServiceState.Stopped) Try("start the service", machine.StartService);
     }
@@ -312,6 +357,12 @@ internal sealed class Setup(IMachine machine)
     {
         if (!record.IsUnfinished) return record;
         if (OwnAdapter is { } made) record = record with { Adapter = made.Id };
+        if (record.AddsAdapter is { } name)
+        {
+            // There was none with this name before.
+            if (Named(name) is { } more && !record.Owns(more.Id)) record = record with { MoreAdapters = [.. record.MoreAdapters, more.Id], NewAdapters = [.. record.NewAdapters.Union([more.Id])] };
+            record = record with { AddsAdapter = null };
+        }
         return record.AddsDriver == null ? record : record with { Drivers = [.. record.Drivers.Union(Added(record))], AddsDriver = null, DriversBefore = [] };
     }
 
@@ -345,10 +396,10 @@ internal sealed class Setup(IMachine machine)
             isClean &= Try("remove the service", machine.DeleteService);
         }
         isClean &= Try("remove the rules for names", machine.DeleteNameRules);
-        if (record.Adapter is { } adapter && machine.Adapters.Any(found => found.Id == adapter))
+        foreach (var adapter in machine.Adapters.Where(adapter => record.Owns(adapter.Id)).ToArray())
         {
-            machine.Say("Removing the network adapter");
-            isClean &= Try("remove the network adapter", () => machine.DeleteAdapter(adapter));
+            machine.Say($"Removing the network adapter {adapter.Name}");
+            isClean &= Try($"remove the network adapter {adapter.Name}", () => machine.DeleteAdapter(adapter.Id));
         }
         isClean &= RemoveDrivers(record);
         if (machine.HasGroup)
