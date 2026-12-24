@@ -500,7 +500,7 @@ The first part:
    through the installed service to the server in WSL. Start the installed app. `passtunnel` is found through the PATH and says the same, and nothing of it to another user
 3. update while connected, and while a `passtunnel` hangs: the connection ends, the network is as before, the profiles stay
 4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
-5. a silent update with a name, which adds nobody. An update while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.undone`, `.setup`
+5. a silent update with a name, which adds nobody. An update, and the way back after one that was ended in the middle, while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.undone`, `.setup`
    and `state`. Two installers at once. A file that a standard user's program has open: it is named and nothing changes, for the uninstaller too, with its exit code
 6. uninstall, again while a `passtunnel` hangs, and compare with before: the PATH, services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
    lists, rules for names, firewall and certificates

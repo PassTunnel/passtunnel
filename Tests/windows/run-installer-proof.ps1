@@ -779,16 +779,29 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         $attacker = Start-Script $alice 'attack.ps1' @($installDir, $setupLog)
         Start-Sleep 3
         Invoke-Installer $NewVersion 0
-        # And while it goes back. The folder that is deleted then is there only for an instant, so one of its files is open for a moment.
+        # And while one goes back that was ended after the files were exchanged. A failure that Setup undoes by itself never makes this folder.
+        $skip = @(Get-Content -LiteralPath $setupLog).Count
+        $process = Start-Process -FilePath (Get-Installer $NewVersion) -ArgumentList '/S' -PassThru
+        $null = $process.Handle
+        # From here on it looks at the service for two seconds.
+        for ($i = 0; $i -lt 6000 -and !(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like '*Starting the service*'); $i++) { Start-Sleep -Milliseconds 20 }
+        $process.Kill($true)
+        if (!$process.WaitForExit(10000)) { throw 'It did not end.' }
+        if (!(Test-Path -LiteralPath "$installDir.old") -or $null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was ended too early or too late to show anything.' }
+        # The folder that is deleted then is there only for an instant, so one of its files is open for a moment.
         $job = Start-ThreadJob {
             for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 1) {
                 try { $file = [IO.File]::Open("$using:installDir.undone\PassTunnel.exe", 'Open', 'Read', 'ReadWrite') } catch { continue }
                 Start-Sleep 4
                 $file.Dispose()
-                return
+                return 'held'
             }
         }
-        try { Invoke-Installer $BrokenVersion 30 } finally { $job | Stop-Job -PassThru | Remove-Job -Force }
+        try {
+            Invoke-Installer $NewVersion 0
+            $held = $job | Wait-Job -Timeout 10 | Receive-Job
+        } finally { $job | Stop-Job -PassThru | Remove-Job -Force }
+        if ($held -ne 'held') { throw "$installDir.undone was never there." }
         $null = New-Item -ItemType File -Path $stop
         $result = Wait-Output $attacker | ConvertFrom-Json
         if ($result.works -ne 7) { throw "In her own folder she could do $($result.works) of 7 things." }
