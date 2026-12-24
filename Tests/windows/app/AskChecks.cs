@@ -308,13 +308,7 @@ internal static class AskChecks
     private static void LostConnection()
     {
         var (world, work) = Ready(password: true, code: true);
-        var isFirst = true;
-        world.Service.Connect = _ =>
-        {
-            var reply = isFirst ? new Reply("already_connected") : world.Service.Status = FakeService.Connected;
-            isFirst = false;
-            return Task.FromResult(reply);
-        };
+        world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
         world.Connect(work);
         Answer(world, Typed, TypedCode);
         That(work.IsUp && world.App.Dialog == null, "it is not connected");
@@ -336,11 +330,11 @@ internal static class AskChecks
             review.Add.Execute(null);
             var work = world.Find("Work");
             var ending = new TaskCompletionSource<Reply>();
-            world.Service.AnswerConnect(new("already_connected"));
+            world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
             world.Service.Disconnect = () => ending.Task;
             world.Connect(work);
             if (work.Asks) Answer(world, Typed, TypedCode);
-            Same("connect disconnect", string.Join(' ', world.Service.Ops), "requests before the cancel");
+            Same("connect disconnect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests before the cancel");
             world.Actions.Disconnect(work);
             ending.SetResult(new("disconnected"));
             world.Loop.Settle();
@@ -353,16 +347,16 @@ internal static class AskChecks
 
     private static void OtherMeanwhile()
     {
-        var (world, work) = Ready(password: true, code: false);
-        var lab = world.Add("Lab", secret: null);
-        var office = world.Add("Office", secret: null);
+        var (world, work) = Ready(password: true, code: false, text: Overlapping);
+        var lab = world.Add("Lab", secret: null, text: Overlapping);
+        var office = world.Add("Office", secret: null, text: Overlapping);
         world.Connect(work);
         lab.IsSwitchedOn = true;
         world.Loop.Settle();
         That(lab.IsUp, "the other one does not connect");
         Answer(world, Typed);
-        That(lab.IsUp && world.App.Dialog is SwitchQuestion && world.Service.Connects.Count() == 1, "the other one was ended without a question");
-        ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+        That(lab.IsUp && world.App.Dialog is OverlapQuestion && world.Service.Connects.Count() == 1, "the other one was ended without a question");
+        ((OverlapQuestion)world.App.Dialog!).Switch.Execute(null);
         Answer(world, Typed);
         That(work.IsUp && !lab.IsActive, "it did not switch");
 
@@ -376,15 +370,15 @@ internal static class AskChecks
             world.Pass(31);
             That(first.IsUp, "the first one is not up");
             world.Connect(target);
-            if (target.Asks) ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+            if (target.Asks) ((OverlapQuestion)world.App.Dialog!).Switch.Execute(null);
             world.Disconnect(first);
             world.Actions.Connect(office);
             world.Loop.Settle();
             if (target.Asks) Answer(world, Typed);
-            else ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+            else ((OverlapQuestion)world.App.Dialog!).Switch.Execute(null);
             world.Loop.Settle();
-            That(office.IsUp && !target.IsActive && world.App.Dialog is SwitchQuestion, $"the third one was ended without a question, for {target.Name}");
-            ((SwitchQuestion)world.App.Dialog!).Close.Execute(null);
+            That(office.IsUp && !target.IsActive && world.App.Dialog is OverlapQuestion, $"the third one was ended without a question, for {target.Name}");
+            ((OverlapQuestion)world.App.Dialog!).Close.Execute(null);
         }
     }
 
@@ -527,17 +521,17 @@ internal static class AskChecks
 
     private static void Switches()
     {
-        var (world, work) = Ready(password: true, code: false);
+        var (world, work) = Ready(password: true, code: false, text: Overlapping);
         var lab = world.Add("Lab", secret: null);
         world.Connect(lab);
         world.Connect(work);
-        ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+        ((OverlapQuestion)world.App.Dialog!).Switch.Execute(null);
         world.Loop.Settle();
         That(Question(world).Profile == work && lab.IsUp, "the first one was ended before the answer");
         Question(world).Close.Execute(null);
         That(lab.IsUp, "a cancel ends the first one");
         world.Connect(work);
-        ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+        ((OverlapQuestion)world.App.Dialog!).Switch.Execute(null);
         Answer(world, Typed);
         That(work.IsUp && !lab.IsActive, "it did not switch");
     }

@@ -18,7 +18,7 @@ switch (args)
     case ["windows", .. var words]: return Run(WindowsChecks.All, words);
     case [var library, .. var words]:
         World.Library = new Library(new PassTunnelCore(Path.GetFullPath(library)));
-        try { return Run([.. CommandChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. ReconnectChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. SilentUpdateChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
+        try { return Run([.. CommandChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. ReconnectChecks.All, .. SeveralChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. SilentUpdateChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
         finally { Directory.Delete(World.Folder, recursive: true); }
     default:
         Console.Error.WriteLine("PassTunnel.App.Checks LIBRARY|windows [WORD]");
@@ -38,6 +38,7 @@ static int Run(IReadOnlyList<(string Name, Action Check)> checks, string[] words
         var thread = new Thread(() => { try { check(); } catch (Exception e) { error = e; } }) { IsBackground = true };
         thread.Start();
         if (!thread.Join(limit)) error = new CheckFailed($"it was not over after {limit.TotalSeconds} s");
+        if (Interlocked.Exchange(ref FakeService.NamelessEnds, 0) > 0) error ??= new CheckFailed("a disconnect did not say which connection it means");
         if (error == null) Console.WriteLine($"ok    {name} ({clock.ElapsedMilliseconds} ms)");
         else
         {

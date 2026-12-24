@@ -327,7 +327,7 @@ internal static class ReconnectChecks
         {
             new("disconnected", null, true, Reason: Reasons.Requested), new("disconnected", null, true, Reason: Reasons.SignedOut),
             new("disconnected", null, true, Reason: Reasons.NotAMember), new("disconnected", null, true, Reason: "something new"), new("internal_error", null, true),
-            new("sign_in_refused", null, true), new("not_connected"), new("route_conflict")
+            new("sign_in_refused", null, true), new("route_conflict")
         })
         {
             var (world, work) = Up();
@@ -530,8 +530,8 @@ internal static class ReconnectChecks
     private static void Found()
     {
         var (world, work) = Up();
-        // As version 0.9.6 wrote it.
-        var record = JsonNode.Parse(world.Files.Contents["session.json"])!.AsObject();
+        // As version 0.9.6 wrote it, when there was one.
+        var record = JsonNode.Parse(world.Files.Contents["session.json"])!.AsArray().Single()!.AsObject();
         record.Remove("IsUnwanted");
         record.Remove("Drops");
         Same("Profile Since SentAt", string.Join(' ', record.Select(field => field.Key)), "fields for 0.9.6");
@@ -626,18 +626,19 @@ internal static class ReconnectChecks
             Same(before, Connects(world), $"{what} while {phase}: connects");
         }
 
-        // Another profile takes its place, without a question: there is no connection that would end.
+        // Another profile that connects meanwhile changes nothing for it.
         foreach (var (phase, prepare) in Phases.Take(2))
         {
             var (world, work) = Up();
             var lab = world.Add("Lab", secret: null);
+            world.Service.Tunnels[lab.Id] = new("10.9.0.6", ["10.9.0.0/24"], [], []);
             prepare(world, work);
             world.Connect(lab);
-            That(lab.IsUp && !work.IsActive && !world.App.HasDialog, $"while {phase}: it does not switch");
+            That(lab.IsUp && work.IsActive && !world.App.HasDialog, $"while {phase}: it is {work.Connection}, and the other one {lab.Connection}");
             world.Network.State = FakeNetwork.Cable;
             world.Pass(3600);
-            That(lab.IsUp, "the other connection was ended");
-            Same(2, Connects(world), $"while {phase}: connects");
+            That(lab.IsUp && work.IsUp, $"while {phase}: it is {work.Connection}, and the other one {lab.Connection}");
+            Same(3, Connects(world), $"while {phase}: connects");
         }
     }
 
@@ -651,7 +652,7 @@ internal static class ReconnectChecks
             var reply = new TaskCompletionSource<Reply>();
             world.Service.Connect = request =>
             {
-                if (request.ProfileId != work.Id) return Task.FromResult(world.Service.Status = FakeService.Connected);
+                if (request.ProfileId != work.Id) return Task.FromResult(world.Service.Put(FakeService.Connected with { ProfileId = request.ProfileId }));
                 world.Service.Status = new("connecting", ProfileId: work.Id);
                 return reply.Task;
             };
@@ -663,7 +664,7 @@ internal static class ReconnectChecks
             };
             for (var i = 0; i < 60 && Connects(world) < 2; i++) world.Pass(0.25);
             That(work.Connection is Connection.Connecting && work.Reconnect != null, "no try is running");
-            if (isSwitch) world.Actions.Connect(lab);
+            if (isSwitch) world.Actions.Connect(lab, instead: [work]);
             else work.Act.Execute(null);
             world.Loop.Settle();
             world.Pass(1);
@@ -1010,7 +1011,7 @@ internal static class ReconnectChecks
     {
         var (world, work) = Up();
         Drop(world, work);
-        world.Service.Connect = _ => new TaskCompletionSource<Reply>().Task;
+        (world.Service.Connect, world.Service.BeginsLate) = (_ => new TaskCompletionSource<Reply>().Task, true);
         for (var i = 0; i < 60 && Connects(world) < 2; i++) world.Pass(0.25);
         world.Sleep(3600);
         world.Pass(3600);
@@ -1039,17 +1040,17 @@ internal static class ReconnectChecks
 
     private static void LeavesOthers()
     {
-        foreach (var isLate in new[] { false, true })
+        foreach (var code in new[] { null, "full_tunnel_conflict", "address_conflict", "too_many_connections" })
         {
             var (world, work) = Up();
             Drop(world, work);
-            var there = FakeService.Connected with { ProfileId = "other", Since = world.Time.GetUtcNow() };
-            if (!isLate) world.Service.Status = there;
-            else world.Service.Connect = _ => { world.Service.Status = there; return Task.FromResult(new Reply("already_connected")); };
+            world.Service.Put(FakeService.Connected with { ProfileId = "other", Since = world.Time.GetUtcNow() });
+            if (code != null) world.Service.AnswerConnect(new(code));
             world.Pass(3600);
-            Stopped(work, StopReason.OtherConnection);
-            Same(isLate ? 2 : 1, Connects(world), "connects");
-            That(!world.Service.Ops.Contains("disconnect"), "it ended a connection");
+            if (code == null) That(work.IsUp, $"it is {work.Connection}");
+            else Stopped(work, StopReason.OtherConnection, code);
+            Same(2, Connects(world), "connects");
+            That(world.Service.Of("other") != null && !world.Service.Ops.Contains("disconnect"), "it ended a connection");
         }
     }
 
@@ -1063,8 +1064,7 @@ internal static class ReconnectChecks
         ("up and ended, unnamed", (_, _) => new("disconnected", null, true, Reason: Reasons.Requested), StopReason.InDoubt),
         ("ended by the user", (world, work) => End(world, work, Reasons.Requested), StopReason.NotLost),
         ("another profile", (world, _) => new("disconnected", null, true, Reason: Reasons.Requested,
-            LastEnd: new("other", world.Time.GetUtcNow(), "disconnected", Reasons.Requested, 900, true)), StopReason.OtherConnection),
-        ("still connecting, unnamed", (_, _) => new("connecting"), StopReason.OtherConnection),
+            LastEnd: new("other", world.Time.GetUtcNow(), "disconnected", Reasons.Requested, 900, true)), null),
         // Nobody signed in.
         ("not sent", (world, work) => End(world, work, Reasons.OpenVpnExited, "connect_failed", wasUp: false, sent: false), null),
         ("not sent, unnamed", (_, _) => new("connect_failed", null, Reason: Reasons.OpenVpnExited), null)
@@ -1205,7 +1205,7 @@ internal static class ReconnectChecks
             else reply.SetResult(new("already_connected"));
             world.Pass(10);
             That(work.Connection is Connection.None, $"it is {work.Connection}");
-            That(!world.Service.Ops.Contains("disconnect"), "it ended a connection");
+            That(world.Service.Of("other") != null, "it ended a connection of another profile");
             Same(2, Connects(world), "connects");
         }
     }
@@ -1387,22 +1387,25 @@ internal static class ReconnectChecks
         var (world, work) = Up();
         Drop(world, work);
         That(CommandChecks.Json(world)[0]!["reconnect"] != null, "it is not said");
-        var record = ReconnectRecord.Load(world.Files)!;
+        var record = ReconnectRecord.Load(world.Files).Single();
+        void Save(ReconnectRecord one) => ReconnectRecord.Save(world.Files, [one]);
         // The number belongs to another program now, or to none.
         foreach (var dead in new[] { record with { Started = record.Started.AddMinutes(-3) }, record with { Process = int.MaxValue } })
         {
-            dead.Save(world.Files);
+            Save(dead);
             var row = CommandChecks.Json(world)[0]!;
             That(row["reconnect"] == null && row["next_try_at"] == null && row["tries"] == null, "an app that has ended reconnects");
             // Nor what it said when it gave up.
-            (dead with { Phase = ReconnectRecord.GaveUp, Stopped = "tries_used", StoppedAt = Start }).Save(world.Files);
+            Save(dead with { Phase = ReconnectRecord.GaveUp, Stopped = "tries_used", StoppedAt = Start });
             That(CommandChecks.Json(world)[0]!["reconnect"] == null, "an app that has ended has given up");
         }
-        // Another connection is what counts.
-        record.Save(world.Files);
+        // What the service has of the same profile counts more, and another connection nothing.
+        Save(record);
         world.Add("Other");
         world.Service.Status = FakeService.Connected with { ProfileId = "other", Since = Start };
-        That(CommandChecks.Json(world)[0]!["reconnect"] == null, "it is said beside another connection");
+        That(CommandChecks.Json(world)[0]!["reconnect"] != null, "it is not said beside another connection");
+        world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = Start });
+        That(CommandChecks.Json(world)[0]!["reconnect"] == null, "it is said of a connection that is up");
         world.Files.Contents["reconnect.json"] = [1, 2, 3];
         CommandChecks.Json(world);
     }

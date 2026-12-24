@@ -528,13 +528,13 @@ internal static class UpdateChecks
 
     // MARK: installing
 
-    private static void Click(World world)
+    internal static void Click(World world)
     {
         world.App.Settings.Install.Execute(null);
         world.Loop.Settle();
     }
 
-    private static World Found(World? world = null)
+    internal static World Found(World? world = null)
     {
         world = Offer(world);
         Check(world);
@@ -883,7 +883,7 @@ internal static class UpdateChecks
         Same(("6 6", 0), (string.Join(' ', world.Releases.Downloaded), world.Installer.Started.Count), "downloads and starts without a click");
     }
 
-    private static void Answers(World world, params string[] codes)
+    internal static void Answers(World world, params string[] codes)
     {
         world.Installer.Replies.Clear();
         foreach (var code in codes) world.Installer.Replies.Enqueue(code.Split(' ') is [var name, var detail] ? new(name, detail) : new(code));
@@ -973,11 +973,9 @@ internal static class UpdateChecks
         world.Installer.Meanwhile = () => world.Service.Status = FakeService.Connected with { ProfileId = "other", Since = Start.AddMinutes(9) };
         ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
         world.Loop.Settle();
-        var before = world.Service.Ops.Count(op => op == "disconnect");
         reply.SetException(new ServiceFailure(null, mayHaveSent: true));
         world.Pass(1);
-        var ends = world.Service.All.Where(asked => asked.Op == "disconnect").ToList();
-        Same((true, true, "connected"), (ends.Count > before, ends.All(asked => asked.Original.SessionId != null), world.Service.Status.Code), "after a reply that was lost");
+        That(world.Service.Of("other") != null, "a connection of another program was ended after a reply that was lost");
         // A service that does not say which one it is.
         world = new World();
         world.Connect(world.Add());

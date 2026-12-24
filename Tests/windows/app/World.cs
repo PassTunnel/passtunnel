@@ -40,6 +40,9 @@ internal sealed class World
         "-----END PRIVATE KEY-----\n" +
         "</key>\n";
 
+    /// Takes the network that `FakeService.Connected` has.
+    public const string Overlapping = Profile + "route 10.8.0.0 255.255.255.0\n";
+
     public Loop Loop { get; private set; } = new();
     public FakeTime Time { get; }
     public FakeService Service { get; }

@@ -26,12 +26,12 @@ internal static class UpdateCommandChecks
         ("command line: update takes no other words", Words)
     ];
 
-    private sealed record Said(int Exit, string Output, string Errors, List<string> Questions)
+    internal sealed record Said(int Exit, string Output, string Errors, List<string> Questions)
     {
         public JsonObject Json => JsonNode.Parse(Output)!.AsObject();
     }
 
-    private static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null, Action? whileAsked = null)
+    internal static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null, Action? whileAsked = null)
     {
         // There is no window, so nothing takes turns.
         SynchronizationContext.SetSynchronizationContext(null);

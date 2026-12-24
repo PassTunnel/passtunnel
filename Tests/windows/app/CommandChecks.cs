@@ -98,6 +98,7 @@ internal static class CommandChecks
             && (string?)row["last_end"]!["at"] == "2026-12-21T09:41:10Z"
             && (string?)row["last_end"]!["code"] == "connect_failed", "missing last end");
         That(Run(world, 0, "status").Contains(Reasons.Timeout), "missing reason");
+        world.Service.Status = new("disconnected");
         world.Service.Status = new("disconnected", LastEnd: new("gone", Start, "disconnected", Reasons.Requested, 777, true));
         That(Json(world)[0]!["last_end"] == null, "unrelated history");
 

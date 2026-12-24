@@ -57,7 +57,7 @@ internal static class SilentUpdateChecks
 
     /// The hash is worked out on another thread, while the folder is held. The clock of the world stands still for it, however slow this computer is, but not for ever:
     /// a check can also hold a download itself.
-    private static void Pass(World world, double seconds)
+    internal static void Pass(World world, double seconds)
     {
         var patience = TimeSpan.FromSeconds(2);
         for (var i = 0; i < seconds; i += 5)
