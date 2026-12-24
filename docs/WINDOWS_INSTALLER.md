@@ -207,7 +207,8 @@ to pick another.
 If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
 installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 6, the service may not start until the
 installer is run again, which first goes back to the old version. If only the installer was ended, [the program that waits for it](#by-itself) does it at once. An update does that too: the app offers it as soon as there is one, also the same version again if its files are there already, and it goes [by itself](#by-itself) if the service
-runs. Only if the power goes between the two renames of step 3 is there no installed folder, and nothing but the installer helps.
+runs. Only if the power goes between the two renames of step 3, or between the two of going back, is there no installed folder, and nothing but the installer helps.
+Going back only renames too: the new version becomes `.undone`, the old one takes its place, and only then `.undone` is deleted. If a file in use keeps the new version from being renamed, it stays whole and goes on, and the next installer goes back. What cannot be deleted then, the next installer deletes.
 
 From step 3 on the registry says `Unfinished`, with the version before. Taking that value away is the last thing an installation does, and one single step: until then the old folder is the version that counts, whatever number is
 written beside it. If the way back does not work either (exit code 31), the value and the old folder stay, and the next installer goes back first, also one that then installs nothing.
@@ -379,8 +380,8 @@ Issue #449. No question of Windows, no window, no message. The service does what
 - the app's window and its flyout are closed (a minimized window is open), and there is no dialog and no profile that is just being added
 - nobody on this PC is connected or connecting, and this app is not waiting to reconnect
 - no app runs in the Windows session of anybody else
-- the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed. If the app has closed for one and Setup then found a bad moment all the same (25, 27, 28), it is 10 minutes, 1 and 6 hours. After the
-  fourth time the app does not try that version by itself any more, so that something that stays in the way does not close and open the app again and again. A newer version or a click starts anew
+- the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed. If the app has closed for one and Setup then found a bad moment all the same (25, 27, 28), it is 10 minutes, 1 and 6 hours. After it
+  has closed for nothing four times, whatever the reasons were, the app does not try that version by itself any more, so that something that stays in the way does not close and open the app again and again. A newer version or a click starts anew
 
 The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row, or when it has given up, the settings say so in a quiet line, and nothing else does. The `.update` file of the daily look is used again and
 not downloaded a second time, so the number of its downloads means what it meant before. If the installer cannot be downloaded, it is tried again after an hour. The download is deleted when it is not wanted any more: one of the two settings is off, betas are off, or the
@@ -423,7 +424,7 @@ The file and the lock need no answer, work with the older version, and give user
 **Afterwards** the app is opened again in the session it was open in, if the same user is still signed in there: with `--after-update --background` as the icon alone. The first word keeps every
 window away, also when Windows does not take the icon at once (it is tried again every five seconds) or when the app runs already. If it was not open, nothing is opened.
 
-**The program that waits** for the installer does each of these on its own, so that one that fails keeps nothing from the others: go back, start the service, write down the result, open the app, tidy up. All of that is under the lock of the installer, so no other one begins in between. If another one is at work, it waits for that first, and after 30 minutes only opens the app. If the installer was ended after it began to exchange the files, it goes back to the
+**The program that waits** for the installer does each of these on its own, so that one that fails keeps nothing from the others: go back, start the service, write down the result, open the app, tidy up. All of that is under the lock of the installer, so no other one begins in between. If another one is at work, or a Setup that goes on without its installer, it waits for that first, and after 30 minutes only opens the app. If the installer was ended after it began to exchange the files, it goes back to the
 version before, as the next installer would, unless somebody is connected. A service that is just stopping is started again when it has stopped. An installer without windows has 30 minutes, far more than the limits of its steps together. After that it is ended, and the way back is the same. So no update blocks the next ones for ever. A Setup
 that goes on without its installer has the same limit, but only the one that this update has started: Windows keeps that in a job.
 The copy is one of the installed version. So the first update from 1.9.1-beta.1 still has the old one, which only waits, writes down the result and opens the app. Going back by itself begins with the update after that.
@@ -589,7 +590,7 @@ If the job ends with "The hosted runner lost communication with the server", see
 - Another user whose connection an update ends, after a yes, is only told by the message that the app closes, so not if the app does not run there. Without that yes no update ends a connection, also none that begins in the last moment.
 - An app that hangs, or a `passtunnel` that waits for an answer, keeps silent updates away as long as it runs. So does an app that is open in another Windows session.
 - A user who is not in the group `PassTunnel Users` gets no silent update from the own app. The button works, with the question of Windows.
-- A power cut between the two renames of [step 3](#installing) needs the installer by hand.
+- A power cut between the two renames of [step 3](#installing), or of going back, needs the installer by hand.
 - A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
 - The first installer by hand warns about a connection on its first page, whether there is one or not.
 - If the PC is shut down while the message of a failed update is open, `update --check` says only that it failed. The reason is in `setup.log`. Nobody has left that message open for longer than a minute in the proof.

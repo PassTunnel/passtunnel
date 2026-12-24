@@ -13,7 +13,7 @@ public sealed class SilentUpdate
     /// <param name="IsRunning">The service has taken it. How it ended, only the next app learns, unless this one could not leave.</param>
     /// <param name="IsByUser">The button did it, and the user wants to know.</param>
     /// <param name="HasLeft">The app has ended for it.</param>
-    /// <param name="Leaves">How often it has ended for nothing, because the setup came at a bad moment all the same.</param>
+    /// <param name="Leaves">How often it has ended for nothing, whatever the reason was.</param>
     private sealed record Tries(string Version, int Failures = 0, DateTimeOffset NotBefore = default, bool IsRunning = false, bool IsByUser = false, bool HasLeft = false, int Leaves = 0);
 
     private const string FileName = "attempts.json";
@@ -186,25 +186,28 @@ public sealed class SilentUpdate
         hasHanded = false;
         if (code == 0) Keep(null);
         else if (UpdateResult.IsOnlyLater(code)) Later(version, running.HasLeft);
-        else Failed(version);
+        else Failed(version, running.HasLeft);
         if (code != 0 && running.IsByUser) shown.Problem = UpdateProblem.Failed;
     }
 
     /// What is known of its tries, for the next one.
-    private Tries Of(ReleaseVersion version) =>
-        tries?.Version == version.ToString() ? tries with { IsRunning = false, IsByUser = false, HasLeft = false } : new(version.ToString());
+    /// <param name="hasLeft">The app has just ended for nothing.</param>
+    private Tries Of(ReleaseVersion version, bool hasLeft = false)
+    {
+        var known = tries?.Version == version.ToString() ? tries with { IsRunning = false, IsByUser = false, HasLeft = false } : new(version.ToString());
+        return hasLeft ? known with { Leaves = known.Leaves + 1 } : known;
+    }
 
     /// <param name="hasLeft">Then the icon was gone for a moment. If what is in the way stays, that must not happen every ten minutes, nor for ever.</param>
     private void Later(ReleaseVersion version, bool hasLeft = false)
     {
-        var next = Of(version);
-        if (hasLeft) next = next with { Leaves = next.Leaves + 1 };
+        var next = Of(version, hasLeft);
         Keep(next with { NotBefore = time.GetUtcNow() + (hasLeft ? Pause(AfterLeaving, next.Leaves) : BadMoment) });
     }
 
-    private void Failed(ReleaseVersion version)
+    private void Failed(ReleaseVersion version, bool hasLeft = false)
     {
-        var next = Of(version);
+        var next = Of(version, hasLeft);
         next = next with { Failures = next.Failures + 1 };
         Keep(next with { NotBefore = time.GetUtcNow() + Pause(Pauses, next.Failures) });
     }

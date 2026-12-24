@@ -281,14 +281,29 @@ internal sealed class Setup(IMachine machine)
         if (machine.Service == ServiceState.Running) StopService();
         if (machine.Exists(Place.Old))
         {
+            // Only by new names, which works as a whole or not at all: deleting can stop at a file in use, with half of them gone.
             if (machine.Exists(Place.Installed))
             {
-                machine.MoveState(Place.Installed, Place.Old);
-                machine.Delete(Place.Installed);
+                if (machine.Exists(Place.Undone)) machine.Delete(Place.Undone);
+                machine.Move(Place.Installed, Place.Undone);
             }
-            machine.Move(Place.Old, Place.Installed);
+            try
+            {
+                machine.MoveState(Place.Undone, Place.Old);
+                machine.Move(Place.Old, Place.Installed);
+            }
+            catch
+            {
+                if (machine.Exists(Place.Undone)) Try("put the new version back", () =>
+                {
+                    machine.MoveState(Place.Old, Place.Undone);
+                    machine.Move(Place.Undone, Place.Installed);
+                });
+                throw;
+            }
         }
         machine.Record = record with { IsUnfinished = false };
+        DeleteOld();
         if (machine.Service == ServiceState.Stopped) Try("start the service", machine.StartService);
     }
 
@@ -379,6 +394,7 @@ internal sealed class Setup(IMachine machine)
     private void DeleteOld()
     {
         if (machine.Exists(Place.Old)) Try("delete the old files", () => machine.Delete(Place.Old));
+        if (machine.Exists(Place.Undone)) Try("delete the files of a version that was undone", () => machine.Delete(Place.Undone));
     }
 
     private bool RemoveDrivers(Record record)

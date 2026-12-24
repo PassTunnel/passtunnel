@@ -26,6 +26,7 @@ internal static class UpdateChecks
         ("when the installer has ended, everything comes back, whatever goes wrong with one step", ComesBack),
         ("an installer that was ended in the middle leaves the version before, and it runs", EndedInTheMiddle),
         ("a service that is still stopping is started again", StillStopping),
+        ("another installer is waited for, also its setup when that goes on alone", WaitsForOthers),
         ("only what this update has started is ended", OnlyOurs),
         ("the service only stops while nobody is connected and nobody can connect, unless a connection may end", StopsOnce),
         ("a service that starts in the middle of an installation knows it, and not after a power cut", AtWork),
@@ -383,6 +384,28 @@ internal static class UpdateChecks
         Same("False TimeoutException", Run(0, 3), "one that does not end");
         Same("True TimeoutException", Run(0, 1, 2), "one that does not start");
         Same("True Win32Exception", Run(5, 1), "access denied");
+    }
+
+    private static void WaitsForOthers()
+    {
+        // In minutes: until when the installer has the lock, and until when its setup runs.
+        static (bool IsAlone, int Minutes, bool IsHeld) Run(int locked, int works)
+        {
+            var (now, isHeld) = (0, false);
+            IDisposable? Take()
+            {
+                if (now < locked) return null;
+                isHeld = true;
+                return new Reservation(() => isHeld = false);
+            }
+            var alone = WindowsMachine.Alone(Take, () => now < works, () => TimeSpan.FromMinutes(now), () => now++);
+            return (alone != null, now, isHeld);
+        }
+        Same((true, 0, true), Run(0, 0), "nobody else");
+        Same((true, 3, true), Run(3, 3), "an installer");
+        Same((true, 5, true), Run(3, 5), "its setup goes on");
+        Same((false, 30, false), Run(3, 99), "a setup that does not end");
+        Same((false, 30, false), Run(99, 99), "an installer that does not end");
     }
 
     private static void OnlyOurs()

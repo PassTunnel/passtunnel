@@ -342,7 +342,7 @@ public sealed class Connector(
                 // Nothing may be left that nobody knows of.
                 if (answer.Failure!.MayHaveSent)
                 {
-                    if (!attempt.IsAutomatic) await Ask(new Request("disconnect"), DisconnectLimit);
+                    if (!attempt.IsAutomatic) await Ask(new Request("disconnect", SessionId: attempt.Meant), DisconnectLimit);
                     else if (await FindOwn(attempt) is { } own) return await Follow(attempt, own);
                 }
                 // The app does not know a code that the user types next, so it cannot wait for another one.
