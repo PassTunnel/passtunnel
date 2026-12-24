@@ -20,10 +20,11 @@ namespace PassTunnel.ServiceClient;
 /// <param name="ProfileId">With <c>connect</c>: which profile it is. The service only gives it back, to the same user.</param>
 /// <param name="Statement">With <c>update</c>: the signed file about the installer (<c>UpdateStatement</c>). It has the version and the hash.</param>
 /// <param name="Background">With <c>update</c>: whether the app is opened again without its window.</param>
-/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, from the reply to <c>status</c>. Without it, whichever there is.</param>
+/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, from the reply to <c>status</c>. Without it, all of this user.</param>
+/// <param name="All">With <c>status</c>: every session of this user, in <c>Sessions</c> and <c>Ends</c>. Without it, the oldest alone.</param>
 public sealed record Request(
     string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
-    byte[]? Statement = null, bool? Background = null, string? SessionId = null)
+    byte[]? Statement = null, bool? Background = null, string? SessionId = null, bool? All = null)
 {
     public void Wipe()
     {
@@ -48,10 +49,13 @@ public sealed record Request(
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
 /// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
+/// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none.</param>
+/// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
-    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null);
+    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
+    Reply[]? Sessions = null, SessionEnd[]? Ends = null);
 
 /// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
@@ -192,13 +196,14 @@ internal static class Frame
     };
 
     /// A newer service may say more than this app knows. A request with something unknown in it is refused.
-    private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+    /// It is deeper too: a list of sessions, each with its tunnel and the lists in that.
+    private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip, MaxDepth = 6 };
 
     public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, Json);
 
     public static async Task Write<T>(Stream stream, T value, CancellationToken cancel)
     {
-        var body = JsonSerializer.SerializeToUtf8Bytes(value, Json);
+        var body = JsonSerializer.SerializeToUtf8Bytes(value, value is Reply ? ReplyJson : Json);
         var message = GC.AllocateArray<byte>(4 + body.Length, pinned: true);
         try
         {
