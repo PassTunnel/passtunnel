@@ -37,12 +37,14 @@ internal static class RecordValues
     /// <param name="flush">What was put is on the disk afterwards.</param>
     public static void Write(Record record, Action<string, object?> put, Action flush)
     {
+        // These say nothing without the next one, so what is left of the last time goes first. And one that is among the others and not here would stay when the
+        // version before comes back.
+        if (record.IsUnfinished) put("NewAdapters", Ids(record.NewAdapters));
+        flush();
         // Before the others when it is set, and after them when it is not.
         if (record.IsUnfinished) put(Unfinished, record.Version?.ToString() ?? "");
         put("Version", record.Version?.ToString());
         put("Adapter", record.Adapter?.ToString("B"));
-        // One that is among the others and not here would stay when the version before comes back.
-        if (record.IsUnfinished) put("NewAdapters", Ids(record.NewAdapters));
         put("MoreAdapters", Ids(record.MoreAdapters));
         flush();
         put("AddsAdapter", record.AddsAdapter);
@@ -55,12 +57,7 @@ internal static class RecordValues
         put("AddedPath", record.AddedPath ? 1 : null);
         put("MadeGroup", record.MadeGroup ? 1 : null);
         flush();
-        if (!record.IsUnfinished)
-        {
-            put(Unfinished, null);
-            flush();
-            put("NewAdapters", null);
-        }
+        if (!record.IsUnfinished) put(Unfinished, null);
         flush();
 
         static string[]? Ids(IReadOnlyList<Guid> adapters) => adapters.Count == 0 ? null : [.. adapters.Select(id => id.ToString("B"))];
