@@ -17,6 +17,10 @@ internal static class UpdateChecks
         ("a statement about another platform or file is refused, also with a true signature", Others),
         ("an installer that is not the signed one is refused, and nothing of it is left", OtherFile),
         ("another genuine installer than the chosen one is refused", OtherChoice),
+        ("after a power cut an update is taken that is newer than the version before and not older than the files", AfterPowerCut),
+        ("what the service says of who has asked is taken as it is, and nothing else", Askers),
+        ("an update from the service never gets the word that a connection may end, and has no window", FromService),
+        ("only administrators may send codes to the service", Codes),
         ("nobody can change the installer until it is over", Held),
         ("the copy gets the word to start only in time, and after it only the copy says how it went", Led),
         ("a hash is 64 small letters and digits", Hashes),
@@ -59,8 +63,9 @@ internal static class UpdateChecks
         $"{text}signature {Convert.ToBase64String((signer ?? Signer).SignData(Encoding.ASCII.GetBytes(text), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))}\n");
 
     /// <param name="chosen">Null: what the statement says, whoever has signed it.</param>
+    /// <param name="before">The last installation was cut off, and these files are there.</param>
     /// <returns>And how long the file is that is left.</returns>
-    private static (ExitCode Code, long Left) Take(byte[] statement, byte[]? file = null, ReleaseVersion? installed = null, string? key = null, Chosen? chosen = null)
+    private static (ExitCode Code, long Left) Take(byte[] statement, byte[]? file = null, ReleaseVersion? installed = null, string? key = null, Chosen? chosen = null, ReleaseVersion? before = null)
     {
         if (chosen == null)
         {
@@ -72,7 +77,7 @@ internal static class UpdateChecks
         long Left() => System.IO.File.Exists(path) ? new FileInfo(path).Length : 0;
         try
         {
-            using var kept = Update.Keep(Update.Check(new MemoryStream(statement), key ?? Key, installed ?? V1, chosen), new MemoryStream(file ?? File), path);
+            using var kept = Update.Keep(Update.Check(new MemoryStream(statement), key ?? Key, new(installed ?? V1, before != null), chosen, before), new MemoryStream(file ?? File), path);
             if (!System.IO.File.ReadAllBytes(path).SequenceEqual(file ?? File)) throw new CheckFailed("the copy is another file");
             return (ExitCode.Ok, Left());
         }
@@ -195,6 +200,53 @@ internal static class UpdateChecks
         Same($"1.9.0 {hash} --ends-connection", new Chosen(V2, hash, true).ToString(), "words with a connection");
     }
 
+    private static void AfterPowerCut()
+    {
+        ReleaseVersion next = new(1, 10, 0);
+        Same((ExitCode.Ok, File.Length), Take(Signed(Text()), before: V1), "with the old files");
+        Same((ExitCode.Ok, File.Length), Take(Signed(Text()), before: V2), "the same version again");
+        Same((ExitCode.Newer, 0), Take(Signed(Text()), before: next), "older than the files");
+        Same((ExitCode.Newer, 0), Take(Signed(Text("1.8.0")), before: V1), "the version before");
+        foreach (var (version, unfinished, expected) in new (object?, object?, InstalledVersion)[]
+        {
+            ("1.9.0", null, new(V2, false)), ("1.9.0", "1.8.0", new(V1, true)), ("1.9.0", "", new(null, true)), (null, null, new(null, false)), (7, null, new(null, false))
+        }) Same(expected, InstalledVersion.Read(name => name == "Version" ? version : name == "Unfinished" ? unfinished : null), $"{version} {unfinished}");
+        Same(false, new InstalledVersion(null, true).GivesWayTo(V2, V1), "a first installation that was cut off");
+    }
+
+    private const string Sid = "S-1-5-21-1-2-3-1001";
+
+    private static void Askers()
+    {
+        foreach (var by in new[] { new Asker(2, Sid, true), new Asker(0, "S-1-5-18", false) })
+        {
+            List<string> words = [.. $"update {new Chosen(V2, "hash", false, by)}".Split(' ')];
+            Same((true, by, "update 1.9.0 hash"), (Asker.Take(words, out var found), found!, string.Join(' ', words)), by.ToString());
+        }
+        List<string> none = ["update", "1.9.0", "hash"];
+        Same((true, null, 3), (Asker.Take(none, out var nobody), nobody, none.Count), "without it");
+        foreach (var wrong in new[] { "--for", "--for 2", $"--for {Sid}", $"--for -1 {Sid}", $"--for 99999999999 {Sid}", "--for 2 alice", "--for 2 S-1-5-", $"--for 2 {Sid}\n", $"--for 2 {Sid}\"", "--background" })
+            Same(false, Asker.Take(["update", .. wrong.Split(' ')], out _), wrong);
+    }
+
+    private static void FromService()
+    {
+        Same("/S /UPDATE", Update.Words(new(V2, "", true, new(2, Sid, true))), "from the service");
+        Same(("/UPDATE", "/UPDATE /ENDS"), (Update.Words(new(V2, "", false)), Update.Words(new(V2, "", true))), "after the question of Windows");
+    }
+
+    private static void Codes()
+    {
+        Same(true, ServiceControl.IsClosed(ServiceControl.Access), "ours");
+        foreach (var open in new[]
+        {
+            // What Windows gives every service.
+            "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)",
+            ServiceControl.Access + "(A;;CR;;;WD)", ServiceControl.Access + "(A;;GA;;;BU)", ServiceControl.Access + "(A;;0x100;;;IU)", ServiceControl.Access + $"(A;;WP;;;{Sid})",
+            ServiceControl.Access + "(A;;WD;;;IU)", ServiceControl.Access + "(OA;;CR;;;IU)", "D:", "D:NO_ACCESS_CONTROL", ""
+        }) Same(false, ServiceControl.IsClosed(open), open);
+    }
+
     private static void Held()
     {
         // Other systems do not keep a program from writing to a file that another one has open.
@@ -252,7 +304,7 @@ internal static class UpdateChecks
     {
         foreach (var (key, installed) in new (string?, ReleaseVersion?)[] { (null, V1), (Key, null) })
         {
-            try { Update.Check(new MemoryStream(Signed(Text())), key, installed, new(V2, Convert.ToHexStringLower(SHA256.HashData(File)), false)); }
+            try { Update.Check(new MemoryStream(Signed(Text())), key, new(installed, false), new(V2, Convert.ToHexStringLower(SHA256.HashData(File)), false)); }
             catch (SetupFailed e) when (e.Code == ExitCode.Failed) { continue; }
             throw new CheckFailed("it was taken");
         }

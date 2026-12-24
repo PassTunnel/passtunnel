@@ -11,9 +11,9 @@ internal static class OwnerChecks
 {
     private const uint AlicePlace = 2, BobPlace = 3;
     private const string Staff = "S-1-5-21-9-513";
-    private static readonly Caller Alice = new("S-1-5-21-1", AlicePlace, []), Bob = new("S-1-5-21-2", BobPlace, []);
+    internal static readonly Caller Alice = new("S-1-5-21-1", AlicePlace, []), Bob = new("S-1-5-21-2", BobPlace, []);
 
-    private sealed class FakeSession(string owner) : ISession
+    internal sealed class FakeSession(string owner) : ISession
     {
         private readonly TaskCompletionSource<Reply> connected = new(), ended = new();
         private Action<Reply>? onEnd;
@@ -42,7 +42,7 @@ internal static class OwnerChecks
     }
 
     /// A service with the tunnel Alice started, and who is signed in where.
-    private sealed class World
+    internal sealed class World
     {
         public Dictionary<uint, string?> SignedIn { get; } = new() { [0] = "", [AlicePlace] = @"PC\alice", [BobPlace] = @"PC\bob" };
         public HashSet<string>? Members { get; set; } = [Alice.User, Bob.User];

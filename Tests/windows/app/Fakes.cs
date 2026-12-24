@@ -290,6 +290,8 @@ internal sealed class FakeClipboard : IClipboard
 internal sealed class FakeDesktop : IDesktop
 {
     public bool IsWindowVisible { get; set; } = true;
+    public bool IsMinimized { get; set; }
+    public bool IsWindowOpen => IsWindowVisible || IsMinimized;
     public bool HasExited { get; private set; }
     public List<Notice> Notices { get; } = [];
     public List<string> Opened { get; } = [];
@@ -378,6 +380,33 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
     /// Set while Windows asks.
     public TaskCompletionSource? Asks { get; set; }
     public LastUpdate? Last { get; set; }
+    public LastUpdate? Updated { get; set; }
+    public ReleaseVersion? Unfinished { get; set; }
+    public bool IsOpenElsewhere { get; set; }
+
+    /// Of the service, one after the other, and the last one again and again. Null: it does not run.
+    public Queue<Reply?> Replies { get; } = new([null]);
+
+    /// How often `passtunnel update` has told the app to end.
+    public int Closed { get; set; }
+
+    /// Set while the service takes its time.
+    public TaskCompletionSource? Works { get; set; }
+
+    /// What the service has got: the statement, the installer, and whether the app comes back without its window.
+    public List<(byte[] Statement, byte[] Installer, bool InBackground)> Handed { get; } = [];
+
+    public async Task<Reply> Hand(byte[] statement, bool inBackground, Stream installer)
+    {
+        World.That(folder.IsHeld, "the folder is free while the service gets it");
+        if ((Replies.Count > 1 ? Replies.Dequeue() : Replies.Peek()) is not { } reply) throw new ServiceFailure(ServiceState.NotRunning, false);
+        using var file = new MemoryStream();
+        await installer.CopyToAsync(file);
+        Handed.Add((statement, file.ToArray(), inBackground));
+        if (Works is { } works) await works.Task;
+        if (reply.Code == UpdateCodes.Started) Last = new(World.Newer, null, World.Start);
+        return reply;
+    }
 
     /// The files that were there each time it was started.
     public List<Dictionary<string, byte[]>> Started { get; } = [];
@@ -428,7 +457,6 @@ internal sealed class FakeUpdateFolder : IUpdateFolder
     public IDisposable? Open()
     {
         if (IsHeld) return null;
-        Files.Clear();
         IsHeld = true;
         return new Held(this);
     }
@@ -437,6 +465,14 @@ internal sealed class FakeUpdateFolder : IUpdateFolder
     {
         World.That(IsHeld, "a file is written into a folder that others can use");
         return Error is { } code ? new Full(code) : new Kept(content => Files[name] = content);
+    }
+
+    public Stream? Read(string name) => Files.TryGetValue(name, out var content) ? new MemoryStream(content) : null;
+
+    public void Empty()
+    {
+        World.That(IsHeld, "the folder is emptied while others can use it");
+        Files.Clear();
     }
 
     public void Clear()

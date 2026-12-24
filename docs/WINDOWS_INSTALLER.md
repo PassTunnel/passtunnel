@@ -201,12 +201,13 @@ to pick another.
    minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
 3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
 4. Driver, adapter, group, service. Those that are there stay.
-5. Start the service, and see that it keeps running. Put the command on the PATH.
+5. Take the right to send the service codes of its own away from everybody but administrators ([why](WINDOWS_PRIVILEGED_SERVICE.md#updates)). Start the service, and see that it keeps running. Put the command on the PATH.
 6. Write down the version, and delete the old folder.
 
 If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
 installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 6, the service may not start until the
-installer is run again, which first goes back to the old version.
+installer is run again, which first goes back to the old version. An update does that too: the app offers it as soon as there is one, also the same version again if its files are there already, and it goes [by itself](#by-itself) if the service
+runs. Only if the power goes between the two renames of step 3 is there no installed folder, and nothing but the installer helps.
 
 From step 3 on the registry says `Unfinished`, with the version before. Taking that value away is the last thing an installation does, and one single step: until then the old folder is the version that counts, whatever number is
 written beside it. If the way back does not work either (exit code 31), the value and the old folder stay, and the next installer goes back first, also one that then installs nothing.
@@ -241,7 +242,7 @@ the PATH of the computer, where other programs look for commands and DLLs. It is
 - **Only our entry is touched.** The PATH is read and written as it is in the registry, with its variables, its kind (`REG_SZ` or `REG_EXPAND_SZ`) and its empty entries, and never goes through NSIS.
 - **An entry that was there before** stays, also after uninstalling. That ours is ours is written down before it is added, so it is also found after a power cut.
 - **No room.** Above 8191 characters the command line of Windows cannot work with the PATH any more. If ours would go beyond that, or the PATH is no text, it is not added, and the log says so. PassTunnel works without it.
-- **An update** leaves the entry where it is, and adds it again if it is gone. It ends a command that hangs, which would keep the old files in use.
+- **An update** leaves the entry where it is, and adds it again if it is gone. It ends a command that hangs, which would keep the old files in use. A silent update does not, and waits for another time.
 
 ### For administrators
 
@@ -352,7 +353,7 @@ signed, so no other true file of ours can be passed off as this version, and not
    run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
-3. **Windows asks for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
+3. **The service takes it**, and Windows asks nothing ([below](#by-itself)). Only if the service cannot be reached, or does not take it because of its state, does **Windows ask for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
    Before the download the app has looked once more. If there is another version now than the one that was clicked, it shows that one and waits for another click.
 4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads the download with the
    rights of the person at the desktop, so that a link there leads to nothing that person cannot read. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
@@ -362,9 +363,9 @@ signed, so no other true file of ours can be passed off as this version, and not
    If there is a connection of anybody now, or one is being prepared, and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
 6. **Afterwards** the app opens again if the installer has closed it, not if the user had, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
 
-Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can and still offers the page. How long the installer takes has no limit, because it can show a message that
+Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can, unless it was there before the click, and still offers the page. How long the installer takes has no limit, because it can show a message that
 somebody has to read. Until that is closed, `update --check` says `installing`, as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
-"Cancel" and Ctrl+C work until Windows asks.
+"Cancel" and Ctrl+C work until the service or Windows is asked.
 
 ### By itself
 
@@ -373,10 +374,14 @@ Issue #449. No question of Windows, no window, no message. The service does what
 **When.** The app downloads the update right after the daily look that has found it, checks it, and keeps it in `%LOCALAPPDATA%\PassTunnel\update`, across restarts too. It asks the service to install it as soon as all of this has held for two minutes:
 
 - "Check for updates automatically" and "Install updates automatically" are on
-- the app's window is closed (a minimized one is open), and there is no dialog and no profile that is just being added
+- the app's window and its flyout are closed (a minimized window is open), and there is no dialog and no profile that is just being added
 - nobody on this PC is connected or connecting, and this app is not waiting to reconnect
 - no app runs in the Windows session of anybody else
 - the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed
+
+The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row the settings say so in a quiet line, and nothing else does. The `.update` file of the daily look is used again and
+not downloaded a second time, so the number of its downloads means what it meant before. If the installer cannot be downloaded, it is tried again after an hour. The download is deleted when it is not wanted any more: one of the two settings is off, betas are off, or the
+newest release is another one. If a click comes during the download, the click has the last word.
 
 **The request.** `{"op":"update","statement":"…","background":true}` on the pipe of the service, which knows the user as with [every request](WINDOWS_PRIVILEGED_SERVICE.md#updates). `statement` is the `.update` file. There is no path, no word for a command line and no way
 to ask for the end of a connection.
@@ -403,6 +408,8 @@ to ask for the end of a connection.
 **No connection is lost in the last moment.** Setup does not look and then stop the service. It sends the service's control code 128, "stop if nobody is connected". The service decides under the lock that a connect needs too: either there is a session, and it
 refuses with error 170 (exit code 27), or it takes no connect any more and stops. Nothing has to be taken back if Setup dies, because the service has really stopped then, and the program that waits for the installer starts it again. Every update without the word that a connection may end does it this way.
 Setup starts the new service with the argument `--wait-for-setup`. It then refuses each connect with `updating` until Setup sends the control code 129, or for two minutes, because Setup may still have to go back. A service that Windows starts has no such argument.
+Only SYSTEM and administrators can send these codes. By default Windows lets everybody who is signed in do it, so Setup changes the access list of the service before it starts it, and the service takes no code if it finds another list
+([Updates](WINDOWS_PRIVILEGED_SERVICE.md#updates)). An older version works with that list too, so it stays when Setup goes back.
 
 **Afterwards** the app is opened again in the session it was open in, if the same user is still signed in there: with `--background` as the icon alone. If it was not open, nothing is opened.
 
@@ -411,7 +418,7 @@ Setup starts the new service with the argument `--wait-for-setup`. It then refus
 | `LastUpdate` | `VERSION CODE TIME` of the last one that was started, with `-` for the code while it runs |
 | `Updated` | `VERSION TIME` of the last one that worked. The settings show it |
 
-**With a click or by `passtunnel update`** it goes the same way, without `background`, so Windows asks nothing there either. The user's own connection is ended first, with `disconnect`, after the question. If the service cannot be reached, or does not do it because of its state (somebody else is connected or has the app open, an update has
+**With a click or by `passtunnel update`** it goes the same way, without `background`, so Windows asks nothing there either. If the service then says that the user is connected (`already_connected`) and the user has agreed to end that, the app ends it with `disconnect` and asks again. The setup still waits for the app and the command to end. So the app closes itself, after a form that is open, and the command tells the app to and ends. If the service cannot be reached, or does not do it because of its state (somebody else is connected or has the app open, an update has
 just failed), the app asks Windows for an administrator as in step 3. A silent update never does that.
 
 ### Who could exchange the file
@@ -420,7 +427,7 @@ just failed), the app asks Windows for an administrator as in step 3. A silent u
 |---|---|
 | GitHub, a proxy, somebody in between | cannot: the signature is not theirs. They can keep a new version from being seen |
 | another user of the PC | cannot: neither folder is open to that user |
-| another program of the same user | can change the download, which step 4 then refuses, also if it is another true version. It cannot change the copy, and nothing is started from the download |
+| another program of the same user | can change the download, which the service and step 4 then refuse, also if it is another true version. It can ask the service for a true newer version itself, and gets that and nothing else ([Updates](WINDOWS_PRIVILEGED_SERVICE.md#updates)). It cannot change the copy, and nothing is started from the download |
 | the same, against the question of Windows | can ask for administrator rights itself, at a moment when the user expects it, also for our Setup with a true newer version that the user has not seen. That is so without PassTunnel too. It can also change the running app, whose words then mean nothing, but not step 4 |
 | a program that already runs as administrator | everything. On an account with administrator rights, Windows itself does not call its question a boundary (<https://www.microsoft.com/en-us/msrc/windows-security-servicing-criteria>) |
 
@@ -558,7 +565,11 @@ If the job ends with "The hosted runner lost communication with the server", see
 - Updates by themselves: a PC that sleeps or is shut down in the middle was only tried by ending the programs. A window of a program in session 0 cannot be seen by the proof; that would only show as an update that does not end.
   Which windows are Windows' own is a list of programs, so a window that one of those showed for us would be missed, except a notification with our name. The step from the published beta with a signature of the real key was not tried.
 - If GitHub answers with an old list, or not at all, the app cannot know that there is something newer, and may offer an older true version that is newer than the installed one ([Finding one](#finding-one)). It says when it last asked.
-- Another user whose connection an update ends is only told by the message that the app closes, so not if the app does not run there. Somebody who connects in the last moment, after the installer has looked, is not asked either.
+- Another user whose connection an update ends, after a yes, is only told by the message that the app closes, so not if the app does not run there. Without that yes no update ends a connection, also none that begins in the last moment. With an older version installed
+  that does not know the control code 128, a moment between the last look and the stop is left.
+- An app that hangs, or a `passtunnel` that waits for an answer, keeps silent updates away as long as it runs. So does an app that is open in another Windows session.
+- A user who is not in the group `PassTunnel Users` gets no silent update from the own app. The button works, with the question of Windows.
+- A power cut between the two renames of [step 3](#installing) needs the installer by hand.
 - A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
 - The first installer by hand warns about a connection on its first page, whether there is one or not.
 - If the PC is shut down while the message of a failed update is open, `update --check` says only that it failed. The reason is in `setup.log`. Nobody has left that message open for longer than a minute in the proof.

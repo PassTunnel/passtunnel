@@ -10,19 +10,20 @@ namespace PassTunnel.App;
 /// `passtunnel update [--check] [--yes] [--json]`: the button "Update" for a command line, with the same `Updater`. Names, exit codes, errors and
 /// words are the Mac's (docs/CLI-JSON.md), and what it does meanwhile goes to the standard error there too. One thing differs: this program lies in the folder that the installer replaces, so it has to end before the installer
 /// is done. It says so with an exit code and a status of its own, and `update --check` tells afterwards how it went.
-internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask)
+internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask, Action closeApp)
 {
     public const string Usage = "passtunnel update [--check] [-y|--yes] [--json]";
 
-    private const int Ok = 0, Usages = 2, Refused = 4, Available = 8, Failed = 9, Started = 10, Interrupted = 130;
+    private const int Ok = 0, Usages = 2, Refused = 4, Available = 8, Failed = 9, IsStarted = 10, Interrupted = 130;
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     /// <param name="withBetas">Asked again before the installer starts: the user can turn them off in the app meanwhile.</param>
     /// <param name="ask">Shows a question and returns the answer, or null when there is nobody to ask.</param>
+    /// <param name="closeApp">Tells the app of this user to end, for which the installer of the service waits.</param>
     public static async Task<int> Run(string[] args, Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors,
-        Func<string, bool?> ask, CancellationToken cancel = default)
+        Func<string, bool?> ask, Action closeApp, CancellationToken cancel = default)
     {
-        var command = new UpdateCommand(updater, withBetas, service, time, output, errors, ask) { isJson = args.Contains("--json") };
+        var command = new UpdateCommand(updater, withBetas, service, time, output, errors, ask, closeApp) { isJson = args.Contains("--json") };
         var options = args[1..].Select(option => option == "-y" ? "--yes" : option).ToArray();
         if (options.Distinct().Count() != options.Length || options.Except(["--check", "--yes", "--json"]).Any())
             return command.Error(Usages, "invalid_argument", $"Usage: {Usage}");
@@ -36,7 +37,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     private async Task<int> Check(CancellationToken cancel)
     {
         // A failure is over when that version is here after all.
-        var last = updater.Installer.Last is { } known && (known.ExitCode is null or 0 || known.Version > updater.Own) ? known : null;
+        var last = updater.Installer.Last is { } known && (known.ExitCode is null or 0 || updater.IsNews(known.Version)) ? known : null;
         Release? found;
         try { found = await updater.Look(withBetas(), cancel); }
         catch (UpdateFailed e)
@@ -81,7 +82,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
 
         errors.WriteLine("Downloading…");
         int? stopped = null;
-        var isStarted = await updater.Install(found, _ => { }, async () =>
+        var started = await updater.Install(found, _ => { }, async () =>
         {
             // Made while it downloaded.
             var now = await Ending();
@@ -93,13 +94,20 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
                 return Consent.No;
             }
             ending = now;
-            errors.WriteLine("Windows asks for an administrator to replace PassTunnel.");
             return isAgreed || now != null ? Consent.YesAndDisconnect : Consent.Yes;
-        }, cancel);
-        if (!isStarted) return stopped ?? Failed;
+        }, Disconnect, () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
+        if (started == Started.No) return stopped ?? Failed;
+        if (started == Started.ByService) closeApp();
         if (isJson) Report("installing", found, ending != null, null);
         else output.WriteLine("The installer is running. It replaces this command too, so ask in a minute how it went: “passtunnel update --check”");
-        return Started;
+        return IsStarted;
+    }
+
+    /// If the service does not answer, it does not take the update either.
+    private async Task Disconnect()
+    {
+        try { await service.Send(new Request("disconnect")); }
+        catch (ServiceFailure) { }
     }
 
     /// <returns>Null when the user said yes.</returns>

@@ -299,6 +299,10 @@ Function .onInit
     StrCpy $IsUpdate 1
     SetAutoClose true
     StrCpy $Options " --update"
+    ${If} ${Silent}
+      ; The service has started it. No app is closed, and nobody is told anything.
+      StrCpy $Options "$Options --silent"
+    ${EndIf}
     ClearErrors
     ${GetOptions} $R0 "/ENDS" $R1
     ${IfNot} ${Errors}

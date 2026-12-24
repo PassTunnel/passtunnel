@@ -13,18 +13,24 @@ public sealed class Updating
     private readonly IDesktop desktop;
     private readonly TimeProvider time;
     private readonly SettingsState shown;
+    private readonly SilentUpdate silent;
+    private readonly Func<Task> disconnect;
+    private readonly Action leave;
     private CancellationTokenSource? cancel;
-    private bool isBeta;
+    private bool isBeta, waitsForApp;
 
     /// Stands for the connection of another user of this PC.
     private static readonly object Others = new();
     private long lastLook;
 
-    public Updating(AppState app, Updates updates, Updater updater, IDesktop desktop, TimeProvider time)
-    {
-        (this.app, this.updates, this.updater, this.desktop, this.time, shown) = (app, updates, updater, desktop, time, app.Settings);
-        updater.Clear();
-    }
+    /// <param name="disconnect">Ends the connection of this app.</param>
+    /// <param name="leave">Ends the app.</param>
+    public Updating(AppState app, Updates updates, Updater updater, SilentUpdate silent, IDesktop desktop, TimeProvider time, Func<Task> disconnect, Action leave) =>
+        (this.app, this.updates, this.updater, this.silent, this.desktop, this.time, this.disconnect, this.leave, shown) =
+            (app, updates, updater, silent, desktop, time, disconnect, leave, app.Settings);
+
+    /// Something is just being typed or answered.
+    private bool IsTyping => app.Dialog != null || app.Page is ReviewState;
 
     /// Several times a second.
     public void Tick()
@@ -33,12 +39,23 @@ public sealed class Updating
         if (isBeta && !shown.GetsBetas) Cancel();
         if (shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
         lastLook = time.GetTimestamp();
+        if (waitsForApp && !IsTyping && updater.Installer.Last is { ExitCode: null })
+        {
+            leave();
+            return;
+        }
         // An installer that got as far as closing the app also starts it again, so this one is still here because it ended before.
         if (updater.Installer.Last is { ExitCode: null }) return;
         (shown.Step, shown.Problem) = (UpdateStep.None, UpdateProblem.Failed);
     }
 
     public void Cancel() => cancel?.Cancel();
+
+    /// `passtunnel update` has handed one to the service, which waits for this app to end.
+    public void Follow()
+    {
+        if (shown.Step == UpdateStep.None) (shown.Step, shown.Problem, waitsForApp, lastLook) = (UpdateStep.Installing, null, true, 0);
+    }
 
     public async void Start()
     {
@@ -58,8 +75,12 @@ public sealed class Updating
         var progress = new Progress<double>(done => { if (cancel == stop && done - shown.Downloaded is >= 0.01 or < 0) shown.Downloaded = done; });
         try
         {
-            var isStarted = await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, stop.Token);
-            (shown.Step, lastLook) = (isStarted ? UpdateStep.Installing : UpdateStep.None, time.GetTimestamp());
+            await silent.Stop();
+            var started = await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, disconnect, () => shown.Step = UpdateStep.Asking, stop.Token);
+            waitsForApp = started == Started.ByService;
+            // An installer without windows says nothing when it fails, and this app is gone by then.
+            if (waitsForApp) silent.Started(release.Version, isByUser: true);
+            (shown.Step, lastLook) = (started == Started.No ? UpdateStep.None : UpdateStep.Installing, time.GetTimestamp());
         }
         catch (OperationCanceledException) { shown.Step = UpdateStep.None; }
         catch (UpdateFailed e) { (shown.Step, shown.Problem) = (UpdateStep.None, e.Problem); }
@@ -68,11 +89,11 @@ public sealed class Updating
         async Task<Consent> MayStart()
         {
             // The installer closes the app, and with it what is just being typed.
-            while (app.Dialog != null || app.Page is ReviewState) await Task.Delay(Moment, time, stop.Token);
+            while (IsTyping) await Task.Delay(Moment, time, stop.Token);
             // Made while it downloaded.
             var now = Connection;
             if (now != null && now != agreed && !await Ask(now) || isBeta && !shown.GetsBetas) return Consent.No;
-            shown.Step = UpdateStep.Asking;
+            shown.Step = UpdateStep.Starting;
             return now == null ? Consent.Yes : Consent.YesAndDisconnect;
         }
     }

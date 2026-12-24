@@ -28,6 +28,15 @@ public static class PipeClient
     /// <exception cref="IOException">The service hung up, for example because this user has too many connections open.</exception>
     public static Task<Reply> Send(Request request) => Send(request, TokenImpersonationLevel.Identification);
 
+    /// <summary>Hands the service an installer that it is to start as administrator. Throws as <see cref="Send(Request)"/>.</summary>
+    /// <param name="statement">The signed file about it.</param>
+    /// <param name="inBackground">Whether the app is opened again without its window.</param>
+    /// <param name="installer">Read only when the service wants it.</param>
+    /// <returns>One of <see cref="UpdateCodes"/>, or why this user may not ask.</returns>
+    public static Task<Reply> Update(byte[] statement, bool inBackground, Stream installer) =>
+        Send(new Request("update", Statement: statement, Background: inBackground ? true : null), () => OpenService(TokenImpersonationLevel.Identification),
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromMinutes(10), installer);
+
     internal static Task<Reply> Send(Request request, TokenImpersonationLevel level) =>
         Send(request, () => OpenService(level), new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(90));
 
@@ -47,7 +56,7 @@ public static class PipeClient
         catch (Win32Exception e) when (e.NativeErrorCode == notFound) { throw new RefusedException("no_pipe_for_new_members"); }
     }
 
-    private static async Task<Reply> Send(Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience)
+    private static async Task<Reply> Send(Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience, Stream? installer = null)
     {
         const int notConnected = 233;
         using var deadline = new CancellationTokenSource(patience);
@@ -60,6 +69,9 @@ public static class PipeClient
         if (!trusted.Equals(owner))
             throw new RefusedException("server_not_trusted", $"the pipe belongs to {owner}");
         await Frame.Write(pipe, request, deadline.Token);
+        var reply = await Frame.Read<Reply>(pipe, deadline.Token);
+        if (reply.Code != UpdateCodes.SendInstaller || installer == null) return reply;
+        await installer.CopyToAsync(pipe, 64 * 1024, deadline.Token);
         return await Frame.Read<Reply>(pipe, deadline.Token);
     }
 

@@ -1,7 +1,10 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using PassTunnel.CoreInterface;
 using PassTunnel.ServiceClient;
+using PassTunnel.Shared;
 
 namespace PassTunnel.Service;
 
@@ -25,6 +28,9 @@ internal static class ServiceHost
     private static IntPtr handle;
     private static volatile SessionManager? sessions;
 
+    /// Whether only administrators can send the codes of `ServiceControl`.
+    private static volatile bool obeysSetup;
+
     public static int Run()
     {
         if (Native.StartServiceCtrlDispatcherW([new() { Name = Name, Main = Main }, default])) return 0;
@@ -37,7 +43,7 @@ internal static class ServiceHost
         handle = Native.RegisterServiceCtrlHandlerExW(Name, Handler, IntPtr.Zero);
         SetStatus(StartPending);
         ExitCode exit;
-        try { exit = Serve(); }
+        try { exit = Serve(HasWord(count, arguments, ServiceControl.WaitForSetup)); }
         catch (Exception e)
         {
             Log.Write(e.ToString());
@@ -47,7 +53,30 @@ internal static class ServiceHost
         SetStatus(Stopped, exit);
     }
 
-    private static ExitCode Serve()
+    /// Of the texts that whoever starts a service can give it. Only administrators can.
+    private static bool HasWord(uint count, IntPtr arguments, string word) =>
+        Enumerable.Range(0, (int)count).Any(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(arguments, i * IntPtr.Size)) == word);
+
+    /// Asked once, before Windows can send any code: the setup has set the list before it starts the service.
+    private static bool IsClosed()
+    {
+        const uint connect = 0x1, readControl = 0x20000, accessList = 0x4;
+        IntPtr windows = 0, service = 0;
+        try
+        {
+            if ((windows = Native.OpenSCManagerW(null, null, connect)) == 0 || (service = Native.OpenServiceW(windows, Name, readControl)) == 0) return false;
+            var security = new byte[8192];
+            return Native.QueryServiceObjectSecurity(service, accessList, security, security.Length, out _)
+                && ServiceControl.IsClosed(new RawSecurityDescriptor(security, 0).GetSddlForm(AccessControlSections.Access));
+        }
+        finally
+        {
+            if (service != 0) Native.CloseServiceHandle(service);
+            if (windows != 0) Native.CloseServiceHandle(windows);
+        }
+    }
+
+    private static ExitCode Serve(bool waitsForSetup)
     {
         using (var self = WindowsIdentity.GetCurrent())
             if (!self.IsSystem) return ExitCode.NotSystem;
@@ -82,11 +111,17 @@ internal static class ServiceHost
         try { NameResolution.Windows.RemoveStrays(state.Journal.NameRules()); }
         catch (Exception e) { Log.Write(e.Message); }
 
-        var manager = sessions = new SessionManager(
+        obeysSetup = IsClosed();
+        if (!obeysSetup) Log.Write("others than administrators can send codes to the service, so it takes none");
+        var manager = new SessionManager(
             core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read);
-        var forMembers = new PipeServer(manager, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
+        if (waitsForSetup) manager.WaitForSetup();
+        sessions = manager;
+        var updates = UpdateDesk.OfThisComputer(manager, state);
+        updates.Clear();
+        var forMembers = new PipeServer(manager, updates, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
         // A share of its own: whoever is no member can open this one, and must take nothing from those who are.
-        var forNewMembers = new PipeServer(manager, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
+        var forNewMembers = new PipeServer(manager, updates, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
         try { forMembers.Start(); }
         catch (Win32Exception e)
         {
@@ -128,7 +163,7 @@ internal static class ServiceHost
 
     private static uint Control(uint control, uint type, IntPtr data, IntPtr context)
     {
-        const uint stop = 1, interrogate = 4, shutdown = 5, sessionChange = 14, notImplemented = 120;
+        const uint stop = 1, interrogate = 4, shutdown = 5, sessionChange = 14;
         if (control == interrogate) return 0;
         if (control == sessionChange)
         {
@@ -137,7 +172,16 @@ internal static class ServiceHost
                 ThreadPool.QueueUserWorkItem(_ => manager.SignedOut(place));
             return 0;
         }
-        if (control is not (stop or shutdown)) return notImplemented;
+        if (control is ServiceControl.StopIfIdle or ServiceControl.Admit && obeysSetup && sessions is { } asked)
+        {
+            if (control == ServiceControl.Admit)
+            {
+                ThreadPool.QueueUserWorkItem(_ => asked.Admit());
+                return 0;
+            }
+            if (!asked.CloseIfIdle()) return ServiceControl.Busy;
+        }
+        else if (control is not (stop or shutdown)) return ServiceControl.NotImplemented;
         SetStatus(StopPending);
         Stop.Cancel();
         return 0;

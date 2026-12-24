@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.AccessControl;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using PassTunnel.Shared;
 
@@ -8,24 +9,48 @@ namespace PassTunnel.Setup;
 
 /// What the person has said yes to, in the words of the app or of `passtunnel update`.
 /// <param name="EndsConnection">Whether that person also agreed that a VPN connection on this PC ends.</param>
-internal sealed record Chosen(ReleaseVersion Version, string Sha256, bool EndsConnection)
+/// <param name="By">Null: the person at the desktop, whom Windows has asked. Otherwise the service has the files from this one.</param>
+internal sealed record Chosen(ReleaseVersion Version, string Sha256, bool EndsConnection, Asker? By = null)
 {
     public const string Ends = "--ends-connection";
 
-    public override string ToString() => $"{Version} {Sha256}{(EndsConnection ? $" {Ends}" : "")}";
+    public override string ToString() => $"{Version} {Sha256}{(EndsConnection ? $" {Ends}" : "")}{(By == null ? "" : $" {By}")}";
+}
+
+/// Whoever has asked the service for an update, as Windows has told it: the Windows session and the user.
+/// <param name="InBackground">The app is opened again without its window.</param>
+internal sealed partial record Asker(int Session, string Sid, bool InBackground)
+{
+    public const string For = "--for", Background = "--background";
+
+    /// <summary>Takes its words out of the others.</summary>
+    /// <returns>False when they are not right.</returns>
+    public static bool Take(List<string> words, out Asker? asker)
+    {
+        asker = null;
+        var (isBackground, at) = (words.Remove(Background), words.IndexOf(For));
+        if (at < 0) return !isBackground;
+        if (at + 2 >= words.Count || !int.TryParse(words[at + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var session) || !IsSid().IsMatch(words[at + 2])) return false;
+        asker = new(session, words[at + 2], isBackground);
+        words.RemoveRange(at, 3);
+        return true;
+    }
+
+    public override string ToString() => $"{For} {Session} {Sid}{(InBackground ? $" {Background}" : "")}";
+
+    [GeneratedRegex(@"\AS-1-[0-9]{1,15}(-[0-9]{1,10}){1,15}\z")]
+    private static partial Regex IsSid();
 }
 
 /// An update that the app or `passtunnel update` has downloaded. They have checked it, but where it lies, every program of that person can change it.
 /// So here, with the rights of an administrator, it is checked again, and only the very file that was chosen is started.
 /// Three programs, one after the other, because each is in the way of the next:
-/// `update` is the installed one, for which Windows asks. It ends as soon as the installer runs, which replaces it.
+/// `update` is the installed one, for which Windows asks, or which the service starts. It ends as soon as the installer runs, which replaces it.
 /// `finish-update` is a copy of it in a folder where only administrators can write. It alone copies the installer there, checks the copy and starts
 /// it when the first one says so, without letting go of the file in between. Then it waits, writes down how it ended and opens the app again.
 /// `tidy` is the installed one again, perhaps the new one. It deletes the folder that the other two were in.
 internal static class Update
 {
-    private const string RecordKey = @"SOFTWARE\PassTunnel", LastUpdate = "LastUpdate";
-
     /// What the copy says, and the word it waits for in between.
     public const string Ready = "The installer is checked", Go = "start", Started = "The installer has started";
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Setup.Name + ".update");
@@ -35,15 +60,17 @@ internal static class Update
     private static readonly TimeSpan UntilReady = TimeSpan.FromMinutes(4);
 
     /// <param name="statement">From the person's folder, so it can be anything.</param>
+    /// <param name="installed">What the registry says.</param>
+    /// <param name="files">The version of this program, which is that of the installed files.</param>
     /// <exception cref="SetupFailed">It is not about the installer that was chosen, or that one must not be started.</exception>
-    public static UpdateStatement Check(Stream statement, string? key, ReleaseVersion? installed, Chosen chosen)
+    public static UpdateStatement Check(Stream statement, string? key, InstalledVersion installed, Chosen chosen, ReleaseVersion? files = null)
     {
         if (key == null) throw new SetupFailed(ExitCode.Failed, "This build has no key to check updates with.");
-        if (installed == null) throw new SetupFailed(ExitCode.Failed, "PassTunnel is not installed completely, so it cannot be updated. Run the installer again.");
+        if (installed.Version == null) throw new SetupFailed(ExitCode.Failed, "PassTunnel is not installed completely, so it cannot be updated. Run the installer again.");
         var text = new byte[UpdateStatement.MaxBytes + 1];
         var length = statement.ReadAtLeast(text, text.Length, throwOnEndOfStream: false);
         if (UpdateStatement.Read(text.AsSpan(0, length), key) is not { } about) throw new SetupFailed(ExitCode.Damaged, "The update has no valid signature.");
-        if (!(about.Version > installed)) throw new SetupFailed(ExitCode.Newer, $"The update is {about.Version}, which is not newer than the installed {installed}.");
+        if (!installed.GivesWayTo(about.Version, files)) throw new SetupFailed(ExitCode.Newer, $"The update is {about.Version}, which is not newer than the installed {(installed.IsUnfinished ? files : null) ?? installed.Version}.");
         // Also a genuine one: the person has seen another version.
         if (about.Version != chosen.Version || about.Sha256 != chosen.Sha256) throw new SetupFailed(ExitCode.Damaged, $"The update is not the {chosen.Version} that was chosen.");
         return about;
@@ -76,6 +103,8 @@ internal static class Update
     /// <returns>`Ok` when the installer runs. Otherwise nothing was started, and nothing will be.</returns>
     public static ExitCode Start(Chosen chosen)
     {
+        // The installer would wait for it in vain. Only its own user closes it.
+        if (chosen.By is { } by && WindowsMachine.RunsAppBeside(by.Session)) throw new SetupFailed(ExitCode.AppOpen, "PassTunnel is open in the Windows session of somebody else.");
         MakeFolder();
         try
         {
@@ -123,38 +152,61 @@ internal static class Update
         using var kept = Take();
         say(Ready);
         if (orders.ReadLine() != Go) throw new SetupFailed(ExitCode.Failed, "Nobody waits for this update any more, so its installer was not started.");
-        say($"Updating PassTunnel {installed.Version} to {chosen.Version}");
+        say($"Updating PassTunnel {installed.Version} to {chosen.Version}{(chosen.By is { } asked ? $", which {asked.Sid} has asked the service for" : "")}");
         Write(chosen.Version, null);
         var code = (int)ExitCode.Failed;
+        var ranBefore = WindowsService.State == ServiceState.Running;
         try
         {
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
-            var start = new ProcessStartInfo(Installer, chosen.EndsConnection ? "/UPDATE /ENDS" : "/UPDATE") { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+            // The app closes itself as soon as it hears that the installer runs.
+            if (chosen.By is { } by && WindowsMachine.RunsAppIn(by.Session)) NoteApp();
+            var start = new ProcessStartInfo(Installer, Words(chosen)) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
             // The usual one belongs to the person, whose programs could change what the installer puts there.
             (start.Environment["TEMP"], start.Environment["TMP"]) = (temporary, temporary);
             using var installer = Process.Start(start)!;
             say(Started);
-            // Without a limit: it can show a message that somebody has to read, and until then nobody knows how it ended.
+            // Without a limit: it can show a message that somebody has to read, and until then nobody knows how it ended. One without windows shows none, and each of its steps has a limit.
             installer.WaitForExit();
             // What counts is what is there now.
             var record = new WindowsMachine(say).Record;
             code = record.Version == chosen.Version && !record.IsUnfinished ? 0 : installer.ExitCode == 0 ? (int)ExitCode.Failed : installer.ExitCode;
         }
-        finally { Write(chosen.Version, (ExitCode)code); }
+        finally { Write(chosen.Version, code); }
+        // The installer can have been ended after it stopped the service.
+        try { if (code != 0 && ranBefore && WindowsService.State == ServiceState.Stopped) { WindowsService.Run(); WindowsService.Admit(); } }
+        catch (Exception e) { say($"The service could not be started again: {e.Message}"); }
         say(code == 0 ? $"The update to {chosen.Version} is done" : $"The update to {chosen.Version} ended with {code}");
-        try { if (File.Exists(AppMark) && !WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
+        try
+        {
+            if (!File.Exists(AppMark)) { }
+            else if (chosen.By is not { } by) { if (!WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
+            else if (!WindowsMachine.RunsAppIn(by.Session)) Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, by.InBackground ? Asker.Background : "");
+        }
         catch (Exception e) { say($"The app could not be opened again: {e.Message}"); }
         Run(WindowsMachine.InstalledSetup, "tidy").Dispose();
 
         FileStream Take()
         {
+            var files = InstalledVersion.Of(typeof(Update).Assembly);
+            if (chosen.By != null)
+            {
+                using var text = Staged("statement");
+                using var file = Staged("installer.exe");
+                return Keep(Check(text, UpdateKey.Built, new(installed.Version, installed.IsUnfinished), chosen, files), file, Installer);
+            }
             // With that person's rights, so that nothing is read here which that person cannot read.
             var (statement, installer) = Person.Open("PassTunnel", "update", ["statement", "installer.exe"]) is [var one, var two] ? (one, two) : throw new InvalidOperationException();
             using (statement)
             using (installer)
-                return Keep(Check(statement, UpdateKey.Built, installed.IsUnfinished ? null : installed.Version, chosen), installer, Installer);
+                return Keep(Check(statement, UpdateKey.Built, new(installed.Version, installed.IsUnfinished), chosen, files), installer, Installer);
         }
+
+        static FileStream Staged(string name) => new(Path.Combine(WindowsMachine.Staged, name), FileMode.Open, FileAccess.Read, FileShare.Read);
     }
+
+    /// For the installer. From the service without windows, which nobody would see, and never with the word that a connection may end.
+    internal static string Words(Chosen chosen) => chosen.By != null ? "/S /UPDATE" : chosen.EndsConnection ? "/UPDATE /ENDS" : "/UPDATE";
 
     /// The installer closes the app now. If the person had ended it before, it would not be opened again.
     public static void NoteApp()
@@ -187,11 +239,13 @@ internal static class Update
         new DirectoryInfo(Folder).Create(security);
     }
 
-    /// Everybody can read it there, and administrators alone can write. The app and the command read it (`UpdateInstaller.Last`).
-    private static void Write(ReleaseVersion version, ExitCode? code)
+    /// Everybody can read it there, and administrators alone can write. The app and the command read it (`UpdateInstaller`).
+    private static void Write(ReleaseVersion version, int? code)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(RecordKey, writable: true);
-        key?.SetValue(LastUpdate, string.Create(CultureInfo.InvariantCulture, $"{version} {(code is { } known ? (int)known : "-")} {DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}"));
+        using var key = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key, writable: true);
+        var now = string.Create(CultureInfo.InvariantCulture, $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}");
+        key?.SetValue(UpdateResult.Last, string.Create(CultureInfo.InvariantCulture, $"{version} {(code is { } known ? known : "-")} {now}"));
+        if (code == 0) key?.SetValue(UpdateResult.Done, $"{version} {now}");
     }
 
     private static Process Run(string program, string words, bool isLed = false) =>

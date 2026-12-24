@@ -32,6 +32,7 @@ internal static class PolicyChecks
             Sanitizer(core);
             NetworkChecks.Profile(core);
             OwnerChecks.Run(core);
+            UpdateDeskChecks.Run(core);
         }
         Arguments();
         SignIn();
@@ -42,6 +43,7 @@ internal static class PolicyChecks
         Adapter();
         NetworkChecks.Run();
         Pipe();
+        UpdateDeskChecks.Run();
         Files();
 
         // Sizes on 64-bit Windows, from the SDK headers.

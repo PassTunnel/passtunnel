@@ -72,12 +72,12 @@ public sealed class App : Application
         window.Activated += (_, _) => actions.CheckService();
         actions.CheckService();
 
-        showWindow = windows.ShowWindow;
+        (showWindow, leaveForUpdate) = (windows.ShowWindow, actions.LeaveForUpdate);
         // Without the icon there would be no way to the window.
         if (wantsWindow || !tray.IsThere || desktop.Args?.Contains(Program.InBackground) != true) windows.ShowWindow();
     }
 
-    private static volatile Action? showWindow;
+    private static volatile Action? showWindow, leaveForUpdate;
     private static volatile bool wantsWindow;
 
     /// The app was started again. Called on any thread, and perhaps before this one is ready: the dispatcher must not be touched then,
@@ -86,6 +86,12 @@ public sealed class App : Application
     {
         wantsWindow = true;
         if (showWindow is { } show) Dispatcher.UIThread.Post(show);
+    }
+
+    /// Called on any thread too. One that is not ready yet is not told: the installer gives up, and it is tried again.
+    public static void LeaveForUpdate()
+    {
+        if (leaveForUpdate is { } leave) Dispatcher.UIThread.Post(leave);
     }
 
     private static byte[] TrayImage(AppState state)

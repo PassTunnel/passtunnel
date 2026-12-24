@@ -95,6 +95,10 @@ internal interface IMachine
     /// For every user, who is asked or told first. Afterwards the app does not run. No other program is ended.
     void CloseApp();
 
+    /// Waits a while for the app and the command to end by themselves, of every user. Ends none and says nothing to anybody.
+    /// <returns>Whether none is left.</returns>
+    bool AppEnds();
+
     /// Whether anybody on this computer has a VPN connection of ours, or is just making one.
     bool HasConnection { get; }
 
@@ -106,11 +110,19 @@ internal interface IMachine
     void CreateService();
     void DeleteService();
 
-    /// Returns when it has kept running for a moment.
+    /// Lets nobody but administrators send it codes.
+    void CloseService();
+
+    /// Returns when it has kept running for a moment. It connects nobody before `AdmitConnections`.
     void StartService();
+    void AdmitConnections();
 
     /// Returns when its process is gone.
     void StopService();
+
+    /// The same if nobody has a connection, in one step: nobody can connect in between.
+    /// <returns>False when somebody has one. Then nothing has happened.</returns>
+    bool StopIdleService();
 
     IReadOnlyList<Driver> Drivers { get; }
 

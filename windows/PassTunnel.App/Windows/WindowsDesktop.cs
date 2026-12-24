@@ -16,6 +16,8 @@ internal sealed class WindowsDesktop(Window window, Window flyout, Action exit) 
 
     public bool IsWindowVisible => window is { IsVisible: true, WindowState: not WindowState.Minimized };
 
+    public bool IsWindowOpen => window.IsVisible || flyout.IsVisible;
+
     public void ShowWindow()
     {
         flyout.Hide();

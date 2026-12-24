@@ -126,6 +126,14 @@ internal static class DiskChecks
         Same("shown", first.StandardOutput.ReadLine(), "the first after the second");
         second.WaitForExit();
         first.WaitForExit();
+        // `passtunnel update` tells it to end, and does not show its window.
+        var (own, shows, ends) = (NewFolder(), 0, 0);
+        SingleInstance.LeaveForUpdate(own);
+        using (SingleInstance.Start(own, () => Interlocked.Increment(ref shows), () => Interlocked.Increment(ref ends)))
+        {
+            SingleInstance.LeaveForUpdate(own);
+            That(SpinWait.SpinUntil(() => ends == 1, 5000) && shows == 0, "it does not hear that it has to end");
+        }
         using var other = SingleInstance.Start(NewFolder(), () => { });
         using var another = SingleInstance.Start(NewFolder(), () => { });
         That(other != null && another != null, "another user cannot start it");

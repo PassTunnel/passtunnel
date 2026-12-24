@@ -39,19 +39,24 @@ internal sealed class Setup(IMachine machine)
     /// The last step of going back. Null as long as the record has not changed.
     private Action? restore;
 
+    /// Of an update. With the first no connection ends, with the second no app and no command either, and nobody is told anything.
+    private bool keepsConnection, isSilent;
+
     /// The files are in `Place.New` already.
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
     /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
     /// <param name="isUpdate">The app has started it, and no window has asked anything: nobody gets into the group.</param>
     /// <param name="endsConnection">With `isUpdate`: whether the person has agreed that a connection ends.</param>
+    /// <param name="isSilent">With `isUpdate`: nobody is there to be asked. Whoever has the app open keeps it.</param>
     /// <returns>`Ok` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
-    public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false, bool isUpdate = false, bool endsConnection = false)
+    public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false, bool isUpdate = false, bool endsConnection = false, bool isSilent = false)
     {
+        (keepsConnection, this.isSilent) = (isUpdate && !endsConnection, isUpdate && isSilent);
         if (machine.Unsupported is { } reason) throw new SetupFailed(ExitCode.Unsupported, reason);
         NeedFree();
-        if (isUpdate && !endsConnection) NeedNoConnection();
+        if (keepsConnection) NeedNoConnection();
         Recover();
         var before = machine.Record;
         if (before.Version > version)
@@ -68,10 +73,7 @@ internal sealed class Setup(IMachine machine)
         try
         {
             machine.Protect(Place.New);
-            machine.Say("Closing PassTunnel");
-            machine.CloseApp();
-            // That took a while, and nothing is changed yet.
-            if (isUpdate && !endsConnection) NeedNoConnection();
+            CloseApp();
             return Change(version, isUpdate ? null : user, isNamed, isConfirmed, before, driver);
         }
         catch (Exception e) when (e is not SetupFailed || undo.Count > 0)
@@ -91,8 +93,8 @@ internal sealed class Setup(IMachine machine)
         if (service == ServiceState.Running)
         {
             machine.Say("Stopping the service");
-            undo.Push(("start the service", machine.StartService));
-            machine.StopService();
+            undo.Push(("start the service", Restart));
+            StopService();
         }
 
         machine.Say("Putting the files in place");
@@ -141,6 +143,8 @@ internal sealed class Setup(IMachine machine)
             machine.Say("The service starts another program or as another account. Correcting it");
             machine.CorrectService();
         }
+        // Before it starts, because it looks then. Not undone: every version works with it.
+        machine.CloseService();
         machine.Say("Starting the service");
         undo.Push(("stop the service", machine.StopService));
         machine.StartService();
@@ -148,6 +152,7 @@ internal sealed class Setup(IMachine machine)
         AddPath(ref record);
         machine.Record = record with { Version = version, IsUnfinished = false };
         undo.Clear();
+        Try("let the service connect", machine.AdmitConnections);
         // The next installer deletes it if this one cannot.
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
@@ -165,8 +170,35 @@ internal sealed class Setup(IMachine machine)
     /// Of anybody on this computer. The service ends it when it stops.
     private void NeedNoConnection()
     {
-        if (machine.HasConnection)
-            throw new SetupFailed(ExitCode.Connected, "There is a VPN connection on this PC now, which the update would end. Nothing was changed. Start the update again: PassTunnel asks about it first.");
+        if (machine.HasConnection) throw Connected;
+    }
+
+    private static SetupFailed Connected =>
+        new(ExitCode.Connected, "There is a VPN connection on this PC now, which the update would end. Nothing was changed. Start the update again: PassTunnel asks about it first.");
+
+    /// Nothing is changed yet.
+    private void CloseApp()
+    {
+        machine.Say(isSilent ? "Waiting until PassTunnel is closed" : "Closing PassTunnel");
+        if (!isSilent) machine.CloseApp();
+        else if (!machine.AppEnds()) throw new SetupFailed(ExitCode.AppOpen, "PassTunnel is open on this PC. It is updated when it is closed.");
+    }
+
+    /// The first change of all, so nothing has to be undone when somebody has connected in the last moment.
+    private void StopService()
+    {
+        if (!keepsConnection) machine.StopService();
+        else if (!machine.StopIdleService())
+        {
+            undo.Clear();
+            throw Connected;
+        }
+    }
+
+    private void Restart()
+    {
+        machine.StartService();
+        machine.AdmitConnections();
     }
 
     private void RestoreRecord(Record before)
@@ -236,8 +268,8 @@ internal sealed class Setup(IMachine machine)
             return;
         }
         machine.Say("The last installation did not finish. Going back to the version before");
-        machine.CloseApp();
-        if (machine.Service == ServiceState.Running) machine.StopService();
+        CloseApp();
+        if (machine.Service == ServiceState.Running) StopService();
         if (machine.Exists(Place.Old))
         {
             if (machine.Exists(Place.Installed))
@@ -248,7 +280,7 @@ internal sealed class Setup(IMachine machine)
             machine.Move(Place.Old, Place.Installed);
         }
         machine.Record = record with { IsUnfinished = false };
-        if (machine.Service == ServiceState.Stopped) Try("start the service", machine.StartService);
+        if (machine.Service == ServiceState.Stopped) Try("start the service", Restart);
     }
 
     /// What was made in the moment before the power went off, and is not in the record yet.

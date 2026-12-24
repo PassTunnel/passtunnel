@@ -22,7 +22,7 @@ internal static class Program
             return;
         }
         WindowsDesktop.LetOthersComeToFront();
-        using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst);
+        using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst, App.LeaveForUpdate);
         if (instance == null) return;
         if (Load() is not { } library) return;
         App.Library = library;

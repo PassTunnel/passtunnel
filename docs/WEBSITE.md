@@ -161,7 +161,7 @@ available only to screen readers.
    [comparison page](#comparison-page), whose rules apply here too.
 7. **Install.** Two cards. Mac: what it needs, "Download for Mac", drag to Applications, release notes, Homebrew (the
    two commands, copyable). Windows: what it needs, "Download for Windows" (the Windows page), the warning about
-   the installer, the administrator's approval, updates from the app. Below them build from source (README). The
+   the installer, the administrator's approval, updates that install themselves. Below them build from source (README). The
    lead points to the user guide.
 8. **FAQ** (`<details>`), questions phrased the way people ask them and answers that each read
    correctly when quoted alone. First, open by default, "What is PassTunnel?": the definition (free,
