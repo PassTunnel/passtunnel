@@ -174,6 +174,10 @@ not installed. It never forces Windows to.
 
 The adapter `PassTunnel` is always our own, known by its GUID. An adapter with that name that is not ours stops the installation.
 
+**Three more adapters**, `PassTunnel 2`, `PassTunnel 3` and `PassTunnel 4`, are there so that [four profiles can be connected at once](WINDOWS_PRIVILEGED_SERVICE.md#several-connections). An update from a version with one adapter adds them. All that is said here about our adapter
+is true for each of them, with one difference: they are never a reason to stop. If a name belongs to somebody else, a new adapter would change the driver of others, or Windows makes none, `setup.log` says so, fewer profiles can be connected at once, and the next installer
+tries again. Each one is written down (`MoreAdapters`) as soon as it is there. Going back after an update that failed takes away those that it has made (`NewAdapters`), because the version before would not know them.
+
 ### .NET 10 and Visual C++ in the folder
 
 - **.NET** is in the folder (self-contained), one copy for app and service. Nobody has to install it, and no other program can change its version.
@@ -195,12 +199,12 @@ and Windows 11, x64. On a 32-bit Windows the file does not start, and Windows sa
 The folder is always `%ProgramFiles%\PassTunnel`. The service trusts only a folder that administrators alone can change, and a choice would make it easy
 to pick another.
 
-1. Look: no other program has an installed file open ([Files that are open](#files-that-are-open)), the files are complete, no newer version is installed, the driver, the service and the adapter's name are free or ours.
+1. Look: no other program has an installed file open ([Files that are open](#files-that-are-open)), the files are complete, no newer version is installed, the driver, the service and the first adapter's name are free or ours.
    Until here nothing is changed. A program that has a file open is named with its process number, and never ended.
 2. Close the app of every user. It is asked first, as Windows does it for an update. Windows cannot ask in another session, so the person there gets a message for half a
-   minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
+   minute. Only then an app that still runs is ended. Stop the service, which ends every connection and takes back their routes and DNS.
 3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
-4. Driver, adapter, group, service. Those that are there stay.
+4. Driver, adapters, group, service. Those that are there stay.
 5. Start the service, and see that it keeps running. Put the command on the PATH.
 6. Write down the version, and delete the old folder.
 
@@ -261,7 +265,7 @@ the PATH of the computer, where other programs look for commands and DLLs. It is
 | 24 | this Windows is too old or not x64 |
 | 25 | another program has files of PassTunnel open. The log names it |
 | 26 | a service with the name `PassTunnel` that is not ours |
-| 27 | an update by the app would end a connection, and nobody has agreed to that ([One click](#one-click)) |
+| 27 | an update by the app would end a connection, whichever of several, and nobody has agreed to that ([One click](#one-click)) |
 | 28 | the app or `passtunnel` is open, and a silent update ends neither ([By itself](#by-itself)) |
 | 30 | it failed, and everything is as it was |
 | 31 | it failed, and something could not be undone. The log says what |
@@ -288,7 +292,7 @@ Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
 
 ## Uninstalling
 
-It ends the app and a connection, and takes away the service, the rules for names, the adapter, the driver under the conditions above, the group if the
+It ends the app and all connections, and takes away the service, the rules for names, the adapters, the driver under the conditions above, the group if the
 installer made it, the entry in the PATH, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
 rest is, and the entry in "Installed apps" stays, so that it can be tried again. If another program has an installed file open, nothing is removed at all.
 
@@ -409,7 +413,7 @@ to ask for the end of a connection.
 
 **A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
 
-**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe`. If one of
+**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Each of several connections does so for itself, so the file is free only when none is left. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe`. If one of
 the two shows a connection, it stops with 27. Otherwise it keeps the file open and sends the ordinary stop, for which it waits a minute. Nobody can connect meanwhile: a connect that finds the file held is answered with `updating` and leaves nothing behind. `setup.log` says "Nobody is connected, and nobody can connect until the service has stopped"
 or "Somebody is connected or just connecting, so the service goes on". Every update without the word that a connection may end does it this way. The service of 1.9.1-beta.1 differs in two points. It answers `internal_error`. And it closes the file just before it undoes the tunnel. Setup can stop it in that moment, but then the connection is ending already, and the service
 undoes everything before it stops.
@@ -498,11 +502,11 @@ The first part:
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
 2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
    through the installed service to the server in WSL. Start the installed app. `passtunnel` is found through the PATH and says the same, and nothing of it to another user
-3. update while connected, and while a `passtunnel` hangs: the connection ends, the network is as before, the profiles stay
-4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
+3. update while connected with two profiles, and while a `passtunnel` hangs: both connections end, the network is as before, the profiles stay
+4. an update that fails while two are connected, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
 5. a silent update with a name, which adds nobody. An update, and the way back after one that was ended in the middle, while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.undone`, `.setup`
    and `state`. Two installers at once. A file that a standard user's program has open: it is named and nothing changes, for the uninstaller too, with its exit code
-6. uninstall, again while a `passtunnel` hangs, and compare with before: the PATH, services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
+6. uninstall, again with two connections and while a `passtunnel` hangs, and compare with before: the PATH, services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
    lists, rules for names, firewall and certificates
 7. install with the windows, with a picture of each, and uninstall the same way: the box for the profiles is off at first, and with a tick the profiles of
    that user go and not those of the others
@@ -515,7 +519,7 @@ In between it looks that nothing installed is a 32-bit program, ends an installe
 
 On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 
-1. install and connect as a standard user, without another driver package. The evidence has the driver of each adapter, the version that is loaded, the access lists, and who may open what
+1. install and connect as a standard user, also twice at once, without another driver package. The evidence has the driver of each adapter, the version that is loaded, the access lists, and who may open what
 2. an adapter that only administrators may open: the service gives it a list, and a standard user still may not open it. One that another program holds: it is in use, and gets none
 3. connect after every adapter was off and the driver unloaded; update; repair
 4. uninstall: the computer is as before, and the other OpenVPN can make an adapter
@@ -549,7 +553,7 @@ starts and clicks for the proof, and writes down every window that becomes visib
 |---|---|
 | `silent` | first that a connection that is up, being made or ending when the setup wants to stop the service keeps it from that (27). That the watch sees a window and a question of Windows. A request while the app is closed: the beta is installed and no app opened. Then the app as an icon finds, downloads and installs the next version by itself: no window and no question, the app is an icon again with the same user's rights, profile and settings are as before, `LastUpdate` and `Updated` are right, one download. Meanwhile another user's program tries to write, rename, delete and hold everything. The new version connects |
 | `silent-waits` | an open window, a minimized one, a closed one with a dialog in it, and "Install updates automatically" off: nothing for 160 seconds each, which is longer than the two minutes. Then it is installed, also after the app was started again, without a second download |
-| `silent-connections` | the user is connected, another user is, another user has the app open: nothing for 160 seconds each, and it is the same `openvpn.exe`, which still carries something. Then the update, of which the other user sees nothing. Somebody who connects while the setup waits keeps the connection (27). Up to four times somebody connects around the moment in which the service stops: whoever hears "connected" is connected, also after the update |
+| `silent-connections` | the user is connected, with two profiles and then with one of the two, another user is, another user has the app open: nothing for 160 seconds each, and it is the same `openvpn.exe`, which still carries something. Then the update, of which the other user sees nothing. Somebody who connects while the setup waits keeps the connection (27). Up to four times somebody connects around the moment in which the service stops: whoever hears "connected" is connected, also after the update |
 | `silent-refused` | another key, a changed bit, a byte before the installer, too few bytes and then the end or silence, two at once, more than five in an hour, the installed version, an older one, no member, a restricted program, a connection of the user or of somebody else. Nothing is stopped or left. |
 | `silent-failures` | the version that does not start: the old one runs again, with the app, and nothing is tried again, also after a restart of the service and of the app. The installer is ended after the files were exchanged, and in another try between the two renames, when there is no installed folder: the program that waits for it goes back, and the version before runs again, with the app, and without another installer. It is ended while it stops the service, too, and once another installer seems to be at work: then nothing is touched until that one is done. In another try a file of the new version stays open: that version stays whole and connects, and the next installer goes back. The program that waits for it is ended too, as when the power goes off: after a start of the service the app takes the same version again by itself, and it is done |
 | `silent-obstacles` | the user turns it off while the service has the installer already: the app stays, and nothing is installed (28). Another program keeps a file open for good (25): the app closes for it four times, with pauses of 10 minutes, one hour and six, which are not waited for but set back, and then no more; when the file is closed and it starts anew, it is installed. Another installer is ended while its setup goes on: the update leaves files and service to that one, which installs its version. The setup is held after it has started the new service: nobody can connect for 150 seconds, and at once when it is done; if the new service is ended then, the one that Windows starts connects nobody either, and the setup goes back |
@@ -560,9 +564,9 @@ starts and clicks for the proof, and writes down every window that becomes visib
 Its updater takes only what our real key has signed, and that key is in no proof. So this is in two parts, `published` and `published-updater`, which run beside each other. To choose `published` runs both. Their jobs follow the proof in small steps
 (`installer-proof-follow.ps1`), so that a [lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner) still tells how far it was:
 
-1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it.
+1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it, adds the other three adapters, and two profiles connect at once.
    Then again, while a connection is up, being made or ending, which keeps the service from being stopped (27), and while somebody connects as it is being stopped
-2. the source of that tag as a test build, 0.8.0, installs the older version of this code by a click, in its own way. From there on it goes by itself, with nothing to see. Here the user is the runner's own administrator, because the old way needs one
+2. the source of that tag as a test build, 0.8.0. An update that fails leaves it with its one adapter. Then it installs the older version of this code by a click, in its own way. From there on it goes by itself, with nothing to see. Here the user is the runner's own administrator, because the old way needs one
 
 On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says
 little about a PC with x64, and nothing is installed.
