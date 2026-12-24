@@ -61,6 +61,7 @@ internal static class OwnerChecks
         public bool AreSlow { get; set; }
         public SessionManager Manager { get; }
         public Action? WhileChecking { get; set; }
+        public Action? WhileListing { get; set; }
 
         /// An installer is at work.
         public bool IsBeingInstalled { get; set; }
@@ -71,7 +72,7 @@ internal static class OwnerChecks
             {
                 WhileChecking?.Invoke();
                 return Session = new FakeSession(owner, adapter) { IsSlow = AreSlow };
-            }, () => Adapters, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled);
+            }, () => { WhileListing?.Invoke(); return Adapters; }, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled);
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
@@ -202,9 +203,10 @@ internal static class OwnerChecks
         var id = all.Sessions![1].SessionId;
         Check("a disconnect for one ends that one", world.End(Alice, id) is { Code: "disconnected", ProfileId: "work", LastEnd.ProfileId: "work" } && first.Stopped == null && third.Stopped == null);
         Check("another user ends none", world.End(Bob, all.Sessions[0].SessionId).Code == "not_owner" && world.Ask(Bob, "disconnect").Code == "not_owner" && first.Stopped == null);
-        third.End(new Reply("disconnected", Reason: Reasons.ServerLost));
+        third.End(new Reply("disconnected", "ping-restart", Reason: Reasons.ServerLost));
         third.Ended.Wait();
         all = world.All(Alice);
+        Check("its detail is there for the app, and an older one does not get it", all.Ends![1].Detail == "ping-restart" && all.LastEnd is { ProfileId: "home", Detail: null } && all.Sessions!.All(session => session.LastEnd?.Detail == null));
         Check("each profile has an end of its own", Names(all) == "first" && all.Ends is [{ ProfileId: "work", Reason: Reasons.Requested }, { ProfileId: "home", Reason: Reasons.ServerLost }]);
         Check("and its adapter is free again", world.Up(Alice, "home").Adapter == 2 && world.Up(Alice, "work").Adapter == 4);
         world.Ask(Alice, "disconnect");
@@ -246,6 +248,19 @@ internal static class OwnerChecks
         Check("without any adapter the first session is there to say so", world.Session is { Adapter: 1 } && world.Connect(Alice, "work").Result.Code == ConnectCodes.TooMany);
         world = new World(core, before: world => world.Adapters = [1]);
         Check("with one adapter there is one", world.Connect(Alice, "work").Result.Code == ConnectCodes.TooMany);
+
+        // The second one comes while the config of the first is being checked, and is as far as that one.
+        world = new World(core);
+        var isSecond = false;
+        Task<Reply>? early = null;
+        world.WhileListing = () =>
+        {
+            if (isSecond) return;
+            isSecond = true;
+            early = world.Connect(Alice, "work");
+        };
+        var late = world.Connect(Alice, "work");
+        Check("one with the same profile that began a moment before is there already", !early!.IsCompleted && late.IsCompleted && late.Result.Code == ConnectCodes.AlreadyConnected && world.All(Alice).Sessions!.Length == 2);
 
         // Two at the same moment.
         world = new World(core);

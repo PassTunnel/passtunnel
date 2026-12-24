@@ -29,6 +29,31 @@ internal static class Ipv4
 
     /// Addresses that never leave the machine or its own network.
     public static bool IsReserved(IPNetwork network) => Reserved.Any(reserved => network.IsInside(reserved));
+
+    /// Those that mean something else in each network or nothing at all, from IANA's registry of special-purpose addresses.
+    private static readonly IPNetwork[] NotPublic =
+    [
+        .. Reserved, IPNetwork.Parse("10.0.0.0/8"), IPNetwork.Parse("100.64.0.0/10"), IPNetwork.Parse("172.16.0.0/12"), IPNetwork.Parse("192.0.0.0/24"), IPNetwork.Parse("192.0.2.0/24"),
+        IPNetwork.Parse("192.168.0.0/16"), IPNetwork.Parse("198.18.0.0/15"), IPNetwork.Parse("198.51.100.0/24"), IPNetwork.Parse("203.0.113.0/24")
+    ];
+
+    /// How many public addresses are in these networks, each counted once.
+    public static long PublicAddresses(IEnumerable<IPNetwork> networks) => Count(networks.Concat(NotPublic)) - Count(NotPublic);
+
+    private static long Count(IEnumerable<IPNetwork> networks)
+    {
+        var (count, end) = (0L, 0L);
+        // Two networks have nothing in common, or one is inside the other.
+        foreach (var network in networks.OrderBy(network => Bits(network.BaseAddress)).ThenBy(network => network.PrefixLength))
+        {
+            if (Bits(network.BaseAddress) < end) continue;
+            var size = 1L << 32 - network.PrefixLength;
+            (count, end) = (count + size, Bits(network.BaseAddress) + size);
+        }
+        return count;
+    }
+
+    public static bool Overlaps(this IPNetwork one, IPNetwork other) => one.IsInside(other) || other.IsInside(one);
 }
 
 /// A route of Windows. `NextHop` is 0.0.0.0 for a network the adapter is in itself.
@@ -43,7 +68,8 @@ internal sealed record ReportedRoutes(
     (string? Network, string? Netmask, string? Gateway)[] Routes, string[] Ipv6Routes);
 
 /// What to add. `Ways` are those of `Routes` that lead to VPN servers past the tunnel. `IsFull`: all IPv4 traffic goes into the tunnel. `NotNeeded` are the routes that nobody misses, for the log alone.
-internal sealed record RoutePlan(Route[] Routes, Route[] Ways, bool IsFull, bool BlocksIpv6, string[] LeftOut, string[] NotNeeded);
+/// `Lost` are networks that belong into the tunnel, but go past it, at least in part, because of a route of another connection.
+internal sealed record RoutePlan(Route[] Routes, Route[] Ways, bool IsFull, bool BlocksIpv6, string[] LeftOut, string[] NotNeeded, IPNetwork[] Lost);
 
 /// The rules for routes. As on the Mac, networks this computer is in stay local, and one route that cannot be used does not end
 /// the session: it is left out, and the reply says so. What would leave the VPN half-way ends it: the route to the server
@@ -60,6 +86,9 @@ internal static class RoutePolicy
     /// What a connection has, it keeps when another one comes: its networks, the way to its server and to its DNS servers. But of two networks of which one is
     /// inside the other, the narrower one is the exception to the wider one, as for Windows, whichever came first. So one that carries all traffic keeps what no
     /// other one has.
+    ///
+    /// A server can have routes past its tunnel too (`net_gateway`). Windows would take what they name out of every tunnel. So beside others only those are made that
+    /// take nothing from them. And where one is already, nothing is made that it would take something from.
     public static RoutePlan Plan(
         TunnelAddress tunnel, ulong adapter, ReportedRoutes reported, IReadOnlyCollection<Route> others, Route? toServer, IReadOnlyCollection<Neighbour>? neighbours = null)
     {
@@ -80,20 +109,24 @@ internal static class RoutePolicy
         if (isFull)
         {
             if (gateway == null) throw new RefusedException("route_not_allowed", "the server names no gateway in the tunnel's network");
-            if (neighbours.FirstOrDefault(other => other.IsFull || others.Any(route => route.Adapter == other.Adapter && IsWide(route.Prefix))) is { } full)
+            if (neighbours.FirstOrDefault(other => other.IsFull || PastTunnel(other).Any() || IsTooMuch(others.Where(route => route.Adapter == other.Adapter))) is { } full)
                 throw new RefusedException(ConnectCodes.FullTunnel, full.ProfileId);
             // A network of another adapter stays there. But one that has a large part of the internet, or all in parts, is a full tunnel too.
-            var ofOthers = others.Select(other => other.Prefix).Where(prefix => prefix.PrefixLength > 0 && !Ipv4.IsReserved(prefix)).ToArray();
-            foreach (var wide in ofOthers.Where(IsWide))
-                throw new RefusedException("route_conflict", $"another adapter has the route {wide}");
-            if (Covers([.. ofOthers, .. Ipv4.Reserved], IPNetwork.Parse("0.0.0.0/0")))
+            var ofOthers = others.Where(other => other.Prefix.PrefixLength > 0 && !Ipv4.IsReserved(other.Prefix)).ToArray();
+            // How much a neighbour may have is decided above.
+            foreach (var wide in ofOthers.Where(other => other.Prefix.PrefixLength < 8 && !IsNeighbours(other)))
+                throw new RefusedException("route_conflict", $"another adapter has the route {wide.Prefix}");
+            if (Covers([.. ofOthers.Select(other => other.Prefix), .. Ipv4.Reserved], IPNetwork.Parse("0.0.0.0/0")))
                 throw new RefusedException("route_conflict", "another adapter has routes for all traffic");
         }
-        else if (neighbours.FirstOrDefault(other => other.IsFull) is { } full
-            && networks.Where((network, i) => network is { } wide && IsWide(wide) && GoesToGateway(reported.Routes[i].Gateway)).Any())
-            throw new RefusedException(ConnectCodes.FullTunnel, full.ProfileId);
+
+        bool IsNeighbours(Route route) => neighbours.Any(other => other.Adapter == route.Adapter);
+        // Not those to a VPN server: that one has to be reached past the tunnels anyway.
+        IEnumerable<Route> PastTunnel(Neighbour other) => other.PastTunnel.Where(route =>
+            !(route.Prefix.PrefixLength == 32 && neighbours.Select(one => one.Server).Append(reported.Server?.Address).Contains(route.Prefix.BaseAddress)));
 
         var routes = new List<Route>();
+        var lost = new List<IPNetwork>();
         var (leftOut, notNeeded) = (new List<string>(), new List<string>());
         foreach (var (route, parsed) in reported.Routes.Zip(networks))
         {
@@ -103,7 +136,8 @@ internal static class RoutePolicy
                 continue;
             }
             var isThroughTunnel = GoesToGateway(route.Gateway);
-            var uplink = isThroughTunnel || reported.NetGateway == null || !reported.NetGateway.Equals(Ipv4.Parse(route.Gateway)) ? null
+            var isPastTunnel = !isThroughTunnel && reported.NetGateway is { } next && next.Equals(Ipv4.Parse(route.Gateway));
+            var uplink = !isPastTunnel ? null
                 : others.FirstOrDefault(other => other.Prefix.PrefixLength == 0 && other.NextHop.Equals(reported.NetGateway));
             // Windows never gets a default route from here: a full tunnel is the two halves, added below.
             if (isFull && isThroughTunnel && network.PrefixLength <= 1) { }
@@ -116,12 +150,24 @@ internal static class RoutePolicy
 
             string? WhyNot(IPNetwork network)
             {
+                if (isPastTunnel)
+                {
+                    // Whatever gateway OpenVPN has found: with a full tunnel that can be the tunnel's.
+                    if (neighbours.Any(other => other.IsFull)) return "past the tunnel of another VPN connection, which has all traffic";
+                    if (others.FirstOrDefault(other => IsNeighbours(other) && !Ipv4.IsReserved(other.Prefix) && other.Prefix.Overlaps(network)) is { } touched)
+                        return $"past the tunnel of another VPN connection, which has {touched.Prefix}";
+                    if (neighbours.SelectMany(other => other.DnsServers).FirstOrDefault(network.Contains) is { } server) return $"past the tunnel of another VPN connection, which has the DNS server {server}";
+                }
+                else if (isThroughTunnel && neighbours.SelectMany(PastTunnel).FirstOrDefault(other => other.Prefix.Overlaps(network)) is { } past)
+                {
+                    lost.Add(network);
+                    return $"another VPN connection has the route {past.Prefix} past its tunnel";
+                }
                 if (!isThroughTunnel && uplink == null) return "unknown gateway";
                 if (network.PrefixLength == 0 || isFull && network.PrefixLength == 1 || Ipv4.IsReserved(network)) return "not allowed";
                 // A wider route is fine: the more specific one of the other adapter wins. A default route is there to be narrowed.
                 var around = others.Where(other => other.Prefix.PrefixLength > 0 && network.IsInside(other.Prefix)).ToArray();
                 if (around.Any(other => other.IsOnLink)) return "this computer is in that network";
-                bool IsNeighbours(Route route) => neighbours.Any(other => other.Adapter == route.Adapter);
                 if (around.FirstOrDefault(other => !IsNeighbours(other) || other.Prefix == network) is { } has) return $"another {(IsNeighbours(has) ? "VPN connection" : "adapter")} has the route {has.Prefix}";
                 if (network.PrefixLength == 32 && neighbours.Any(other => network.BaseAddress.Equals(other.Server))) return "the server of another VPN connection";
                 // It is reached in another way now, and would be asked through this tunnel.
@@ -129,6 +175,10 @@ internal static class RoutePolicy
                     ? $"the DNS server {dns} of another VPN connection is in it" : null;
             }
         }
+
+        // What it does get counts here, as it does when the full tunnel is the second.
+        if (!isFull && IsTooMuch(routes.Where(route => route.Adapter == adapter)) && neighbours.FirstOrDefault(other => other.IsFull) is { } carrier)
+            throw new RefusedException(ConnectCodes.FullTunnel, carrier.ProfileId);
 
         // Last, so that everything else is in place when they take over.
         if (isFull) routes.AddRange(Halves.Select(half => new Route(adapter, half, gateway!)));
@@ -153,7 +203,7 @@ internal static class RoutePolicy
             // In this computer's own network the server is reached anyway, unless a route is narrower than that network.
             if (way.IsOnLink && way.Prefix.PrefixLength > longest && way.Prefix.PrefixLength < 32 || routes.Contains(own)) return;
             // One that is there already is not the service's, unless another connection has made it: then it is needed until both are over.
-            if (way.Prefix.PrefixLength == 32 && !neighbours.Any(other => other.Adapter == way.Adapter || other.Ways.Contains(own))) return;
+            if (way.Prefix.PrefixLength == 32 && !neighbours.Any(other => other.Adapter == way.Adapter || other.Ways.Contains(own) || other.PastTunnel.Contains(own))) return;
             routes.Insert(0, own);
             ways.Add(own);
         }
@@ -161,7 +211,7 @@ internal static class RoutePolicy
         // IPv6 is not carried yet. Where all of it was meant to go into the tunnel, it must not go around it.
         var ipv6 = reported.Ipv6Routes.Select(OpenVpnControl.Clean).ToArray();
         leftOut.AddRange(ipv6.Select(route => $"route {route} (IPv6)"));
-        return new RoutePlan([.. routes], [.. ways], isFull, isFull || reported.RedirectIpv6 || IsAllIpv6(ipv6), [.. leftOut], [.. notNeeded]);
+        return new RoutePlan([.. routes], [.. ways], isFull, isFull || reported.RedirectIpv6 || IsAllIpv6(ipv6), [.. leftOut], [.. notNeeded], [.. lost]);
     }
 
     /// Whether Windows will send to `address` through the tunnel: the longest prefix wins.
@@ -171,8 +221,8 @@ internal static class RoutePolicy
         return ways.Where(way => way.Prefix.Contains(address)).MaxBy(way => way.Prefix.PrefixLength)?.Adapter == adapter;
     }
 
-    /// A large part of the internet.
-    private static bool IsWide(IPNetwork network) => network.PrefixLength < 8 && !Ipv4.IsReserved(network);
+    /// More of the internet than a connection may have beside a full tunnel: as much as one /8, in however many routes.
+    private static bool IsTooMuch(IEnumerable<Route> routes) => Ipv4.PublicAddresses(routes.Select(route => route.Prefix)) > 1 << 24;
 
     private static IPNetwork? Network(string? address, string? netmask)
     {

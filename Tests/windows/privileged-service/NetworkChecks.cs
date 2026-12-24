@@ -237,7 +237,7 @@ internal static class NetworkChecks
         Check($"nor do short names go there, and the reply says so: {string.Join(" | ", search.LeftOut)}", OnAdapter(search) == "none" && Names(search) == Names(some)
             && search.LeftOut is ["search domain corp.example (only some names go to the VPN)", "search domain b.example (only some names go to the VPN)"]);
         Check("without split DNS it gets both", OnAdapter(SetUp(Reported(), [server, "dhcp-option DOMAIN corp.example"])) == "10.77.0.1 corp.example");
-        Check("in a full tunnel every name goes to it", Names(SetUp(full, domains)) == ". at 10.77.0.1");
+        Check("in a full tunnel every name goes to it", Names(SetUp(full, domains)) == ". corp.example .corp.example at 10.77.0.1");
         Check("with its search domains", SetUp(full, [.. domains, "dns search-domains corp.example"]) is { LeftOut: [] } every && OnAdapter(every) == "10.77.0.1 corp.example");
         Check("no server, no change", SetUp(Reported("10.99.0.0 255.255.0.0"), []).Changes is [RouteChange]);
         Check("a full tunnel without a server is filtered all the same", SetUp(full, []) is { IsFull: true, BlocksIpv6: true } alone && alone.Summary.Contains("no DNS server"));
@@ -282,11 +282,12 @@ internal static class NetworkChecks
     }
 
     /// What Windows does with the rules: of those that match, the highest weight decides, and without one the connection is allowed.
-    internal static bool Passes(FilterRule[] rules, string address, int port, ulong adapter)
+    internal static bool Passes(FilterRule[] rules, string address, int port, ulong adapter, bool isOpenVpn = false)
     {
         var remote = IPAddress.Parse(address);
         bool Matches(Condition condition) => condition.Field switch
         {
+            Field.OpenVpn => isOpenVpn,
             Field.IsLoopback => IPAddress.IsLoopback(remote),
             Field.Adapter => condition.Number == adapter,
             Field.RemotePort => condition.Number == (ulong)port,
@@ -313,14 +314,16 @@ internal static class NetworkChecks
         Check("except to find neighbours", Passes(full, "fe80::1", 0, Lan) && Passes(full, "ff02::1", 0, Lan) && Passes(full, "::1", 443, 9));
         Check("other IPv4 is left to the routes", Passes(full, "192.168.1.20", 445, Lan) && Passes(full, "198.51.100.7", 443, Tunnel));
         Check("a VPN server on port 53 stays reachable, and only there",
-            Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.10", 53, Lan)
-            && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.11", 53, Lan) && !Passes(full, "192.0.2.10", 53, Lan));
+            Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.10", 53, Lan, isOpenVpn: true)
+            && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.11", 53, Lan, isOpenVpn: true) && !Passes(full, "192.0.2.10", 53, Lan, isOpenVpn: true));
+        Check("for openvpn.exe alone", !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.10", 53, Lan));
         var ipv6Server = TunnelFilter.Rules(new FilterShare(Tunnel, new(IPAddress.Parse("2001:db8::9"), 1194), true, true));
-        Check("a VPN server with an IPv6 address, too", Passes(ipv6Server, "2001:db8::9", 1194, Lan) && !Passes(ipv6Server, "2001:db8::9", 443, Lan) && !Passes(ipv6Server, "2001:db8::a", 1194, Lan));
+        Check("a VPN server with an IPv6 address, too", Passes(ipv6Server, "2001:db8::9", 1194, Lan, true) && !Passes(ipv6Server, "2001:db8::9", 1194, Lan) && !Passes(ipv6Server, "2001:db8::9", 443, Lan, true)
+            && !Passes(ipv6Server, "2001:db8::a", 1194, Lan, true));
         Check("IPv4 from a socket for both kinds passes as other IPv4 does", Passes(full, "::ffff:198.51.100.7", 443, Tunnel) && Passes(full, "::ffff:192.168.1.20", 445, Lan)
             && Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "::ffff:198.51.100.7", 443, Lan));
         Check("and so does its DNS", !Passes(full, "::ffff:192.168.1.1", 53, Lan) && Passes(full, "::ffff:10.77.0.1", 53, Tunnel));
-        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "::ffff:192.0.2.10", 53, Lan));
+        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "::ffff:192.0.2.10", 53, Lan, isOpenVpn: true));
         Check("IPv6 alone leaves DNS as it is", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "192.168.1.1", 53, Lan) && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "2001:db8::1", 443, Lan));
     }
 

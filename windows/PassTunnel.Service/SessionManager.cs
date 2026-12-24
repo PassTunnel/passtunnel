@@ -78,7 +78,7 @@ internal sealed class SessionManager(
                     Reply[] own = [.. sessions.Where(session => session.Session.Owner == user).Select(session => For(user, session, session.Session.Status with { SessionId = session.Id }))];
                     var ended = ends.GetValueOrDefault(user);
                     var reply = own.FirstOrDefault() ?? ended.Last ?? new Reply("disconnected");
-                    return request.All == true ? reply with { Sessions = own, Ends = ended.OfProfiles ?? [] } : reply;
+                    return request.All == true ? Fit(reply with { Sessions = own, Ends = ended.OfProfiles ?? [] }) : reply;
                 }
             case "connect":
                 return await Connect(caller, request);
@@ -98,6 +98,26 @@ internal sealed class SessionManager(
             default:
                 return new Reply("bad_request");
         }
+    }
+
+    /// The words in it are the servers', and those of several can be too many for one message. Then what nobody misses goes first. The routes always stay.
+    internal static Reply Fit(Reply reply)
+    {
+        static string[]? Shorten(string[]? words) => words is { Length: > 1 } ? [words[0].Length > 100 ? words[0][..100] : words[0], $"{words.Length - 1} more"] : words;
+        Func<Reply, Reply>[] steps =
+        [
+            whole => whole with { Ends = [.. whole.Ends!.SkipLast(8).Select(end => end with { Detail = null }), .. whole.Ends!.TakeLast(8)] },
+            whole => whole with { Ends = [.. whole.Ends!.Select(end => end with { Detail = null })] },
+            // `Sessions` has it too.
+            whole => whole.Sessions!.Length == 0 ? whole : whole with { Detail = null, LeftOut = null, Tunnel = null },
+            whole => whole with { Detail = null, Sessions = [.. whole.Sessions!.Select(session => session with { Detail = null, LeftOut = Shorten(session.LeftOut) })] }
+        ];
+        foreach (var step in steps)
+        {
+            if (Frame.Fits(reply)) break;
+            reply = step(reply);
+        }
+        return reply;
     }
 
     /// Why an update cannot begin now, or null. The setup looks again before it stops the service.
@@ -201,7 +221,7 @@ internal sealed class SessionManager(
             if (session.ProfileId is { } id)
             {
                 session.End = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, session.Session.Status.ConnectMilliseconds, end.SignInSent);
-                known = [.. known.Where(other => other.ProfileId != id).Append(session.End).TakeLast(MaxEnds)];
+                known = [.. known.Where(other => other.ProfileId != id).Append(session.End with { Detail = end.Detail }).TakeLast(MaxEnds)];
             }
             ends[user] = (end with { LastEnd = session.End }, known);
         }

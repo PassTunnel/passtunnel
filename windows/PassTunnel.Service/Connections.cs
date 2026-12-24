@@ -27,14 +27,19 @@ internal interface IFilter : IDisposable
 /// What a session that comes up has to know of another one of the same user.
 /// <param name="Way">How Windows gets to `Server` now.</param>
 /// <param name="Names">Those it has a rule for, as in `NameRuleChange`.</param>
-/// <param name="Ways">The routes it has made past itself, most of them to VPN servers.</param>
+/// <param name="Ways">The routes to VPN servers that it has made past its tunnel.</param>
+/// <param name="PastTunnel">The other ones past it, which its server has asked for.</param>
 internal sealed record Neighbour(
     string? ProfileId, ulong Adapter, TunnelAddress? Address = null, IPAddress? Server = null, Route? Way = null, bool IsFull = false,
-    IPAddress[]? DnsServers = null, string[]? Names = null, Route[]? Ways = null)
+    IPAddress[]? DnsServers = null, string[]? Names = null, Route[]? Ways = null, Route[]? PastTunnel = null)
 {
     public IPAddress[] DnsServers { get; } = DnsServers ?? [];
     public string[] Names { get; } = Names ?? [];
     public Route[] Ways { get; } = Ways ?? [];
+    public Route[] PastTunnel { get; } = PastTunnel ?? [];
+
+    /// On whatever adapter.
+    public bool Has(Route route) => route.Adapter == Adapter || Ways.Contains(route) || PastTunnel.Contains(route);
 }
 
 /// What the sessions do to Windows' network. They run side by side, but each step in which one looks at the network, decides and changes it is done
@@ -210,7 +215,7 @@ internal sealed class Connections
                 server = reported ?? server;
                 var neighbours = Neighbours();
                 var routes = owner.windows.Routes().Where(route => route.Adapter != adapter!.Luid)
-                    .ToLookup(route => neighbours.Any(neighbour => neighbour.Adapter == route.Adapter || neighbour.Ways.Contains(route)));
+                    .ToLookup(route => neighbours.Any(neighbour => neighbour.Has(route)));
                 AddressPolicy.Check(assigned, routes[false].Select(route => route.Prefix), server?.Address);
                 AddressPolicy.CheckBeside(assigned, neighbours, [.. routes[true]]);
                 owner.windows.SetMtu(adapter!.Luid, mtu);
@@ -302,7 +307,7 @@ internal sealed class Connections
         private Neighbour AsNeighbour() => new(
             profileId, adapter!.Luid, address, server?.Address, WayTo(server?.Address), setup is { IsFull: true },
             [.. (setup?.Tunnel.DnsServers ?? []).Select(IPAddress.Parse)], changes.OfType<NameRuleChange>().SingleOrDefault()?.Names,
-            [.. changes.OfType<RouteChange>().Where(route => route.Adapter != adapter.Luid).Select(route => route.ToRoute())]);
+            [.. ways.Select(route => route.ToRoute())], [.. changes.OfType<RouteChange>().Where(route => route.Adapter != adapter.Luid && !ways.Contains(route)).Select(route => route.ToRoute())]);
 
         private Route? WayTo(IPAddress? to) => to is { AddressFamily: AddressFamily.InterNetwork } ? owner.windows.WayTo(to) : null;
     }

@@ -48,12 +48,12 @@ internal static class AddressPolicy
     }
 
     /// The same for the user's other connections, which are not in `routesOfOtherAdapters`. A wider network of one, or all traffic, is there to
-    /// be narrowed. Which of the two was first makes no difference.
+    /// be narrowed. Which of the two was first makes no difference. `routes` are all of theirs, also those past their tunnels.
     public static void CheckBeside(TunnelAddress tunnel, IReadOnlyCollection<Neighbour> neighbours, IReadOnlyCollection<Route> routes)
     {
         foreach (var other in neighbours)
             if (other.Address is { } address && (address.Network.IsInside(tunnel.Network) || tunnel.Network.IsInside(address.Network))
-                || routes.Any(route => route.Adapter == other.Adapter && route.Prefix.IsInside(tunnel.Network))
+                || routes.Any(route => other.Has(route) && route.Prefix.IsInside(tunnel.Network))
                 || other.DnsServers.Append(other.Server).Any(server => server is { AddressFamily: AddressFamily.InterNetwork } && tunnel.Network.Contains(server)))
             {
                 Log.Write($"{tunnel} is in the way of another connection");

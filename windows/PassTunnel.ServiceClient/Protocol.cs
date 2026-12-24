@@ -49,7 +49,7 @@ public sealed record Request(
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
 /// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
-/// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none.</param>
+/// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
 /// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
@@ -57,11 +57,12 @@ public sealed record Reply(
     long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
     Reply[]? Sessions = null, SessionEnd[]? Ends = null);
 
-/// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
+/// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
 /// <param name="SignInSent">As in the reply.</param>
+/// <param name="Detail">In <c>Ends</c> only, as in the reply that ended it. It can have words of the server in it, also ones that repeat the sign-in, so nobody may show it as it is.</param>
 public sealed record SessionEnd(
-    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false);
+    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false, string? Detail = null);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);
@@ -225,6 +226,8 @@ internal static class Frame
     private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip, MaxDepth = 6 };
 
     public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, value is Reply ? ReplyJson : Json);
+
+    public static bool Fits(Reply reply) => JsonSerializer.SerializeToUtf8Bytes(reply, ReplyJson).Length <= MaxBytes;
 
     public static async Task Write<T>(Stream stream, T value, CancellationToken cancel)
     {

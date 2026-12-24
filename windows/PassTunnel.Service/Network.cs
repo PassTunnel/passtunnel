@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using PassTunnel.ServiceClient;
 using PassTunnel.Shared;
 
@@ -17,10 +18,20 @@ internal sealed record TunnelAdapter(ulong Luid, Guid Id)
 
     public static string NameOf(int number) => AdapterDevice.Names[number - 1];
 
+    /// Its name alone says nothing: whoever may rename an adapter could put another one in its place.
+    internal static bool IsOurs(string id, string description, Func<string, object?> record) =>
+        description.StartsWith(Driver) && Guid.TryParse(id, out var adapter) && AdapterDevice.Recorded(record).Contains(adapter);
+
+    private static bool IsOurs(NetworkInterface adapter)
+    {
+        using var record = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key);
+        return IsOurs(adapter.Id, adapter.Description, name => record?.GetValue(name));
+    }
+
     /// The numbers of those that are there. First the ones nobody uses, also no other OpenVPN.
     public static int[] There()
     {
-        var adapters = NetworkInterface.GetAllNetworkInterfaces().Where(adapter => adapter.Description.StartsWith(Driver)).ToArray();
+        var adapters = NetworkInterface.GetAllNetworkInterfaces().Where(IsOurs).ToArray();
         return [.. Enumerable.Range(1, Most).Select(number => (Number: number, Adapter: adapters.FirstOrDefault(adapter => adapter.Name == NameOf(number))))
             .Where(one => one.Adapter != null).OrderBy(one => IsIdle(one.Adapter!) ? 0 : 1).Select(one => one.Number)];
     }
@@ -33,7 +44,7 @@ internal sealed record TunnelAdapter(ulong Luid, Guid Id)
         {
             var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(a => a.Name == name)
                 ?? throw new RefusedException("adapter_missing", name);
-            if (!adapter.Description.StartsWith(Driver)) throw new RefusedException("adapter_missing", adapter.Description);
+            if (!IsOurs(adapter)) throw new RefusedException("adapter_missing", $"{name} is not the installer's");
             if (IsIdle(adapter))
             {
                 var guid = Guid.Parse(adapter.Id);

@@ -93,10 +93,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         sign = state.Sign();
         var log = this.log = OpenVpnLog.Open(slot.LogPath);
         var connection = this.connection = state.Connections.Begin(slot, profileId);
-        // The installer's own copy, which no other program updates or removes (docs/WINDOWS_INSTALLER.md).
-        var openvpn = Path.Combine(AppContext.BaseDirectory, "openvpn", "openvpn.exe");
-        TrustedPath.Check(new DirectoryInfo(Path.GetDirectoryName(openvpn)!));
-        TrustedPath.Check(new FileInfo(openvpn));
+        TrustedPath.Check(new DirectoryInfo(Path.GetDirectoryName(OpenVpnArguments.Program)!));
+        TrustedPath.Check(new FileInfo(OpenVpnArguments.Program));
         var adapter = TunnelAdapter.FindIdle(slot.AdapterName);
         // Until openvpn.exe has the adapter.
         using var turn = state.Connections.WaitForDriver(stopRequested);
@@ -114,7 +112,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
         using var listener = new ManagementListener();
         using var process = new ChildProcess(
-            openvpn, OpenVpnArguments.For(config, slot.AdapterName, listener.Port, credentials != null));
+            OpenVpnArguments.Program, OpenVpnArguments.For(config, slot.AdapterName, listener.Port, credentials != null));
         Log.Write($"openvpn.exe {process.Id} started on \"{slot.AdapterName}\"");
         var pushed = new PushedOptions();
         var output = new LineReader(process.Output, line =>
