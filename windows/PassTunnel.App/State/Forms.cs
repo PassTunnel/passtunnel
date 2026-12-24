@@ -431,8 +431,11 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
 }
 
 /// Before the app ends with connections up.
-public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState app, IAppActions actions) : DialogState
+/// <param name="held">The connections that the question is about, by profile. No other one ends with a yes.</param>
+public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState app, IAppActions actions, IReadOnlyDictionary<ProfileState, object?>? held = null) : DialogState
 {
+    public IReadOnlyDictionary<ProfileState, object?> Held => held ?? profiles.ToDictionary(profile => profile, _ => (object?)null);
+
     private bool isDisconnecting;
     private IReadOnlyList<ProfileState> stillUp = [];
 
@@ -452,14 +455,22 @@ public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState 
 }
 
 /// Before an update ends connections.
-/// <param name="profiles">Empty: another user of this PC is connected, and nobody is told who or with what.</param>
+/// <param name="profiles">Those that are connected or about to be, or only wait for the next try. None: another user of this PC is connected, and nobody
+/// is told who or with what.</param>
 public sealed class UpdateQuestion(IReadOnlyList<ProfileState> profiles, AppState app) : DialogState
 {
+    private readonly IReadOnlyList<ProfileState> connected = [.. profiles.Where(profile => profile.HoldsConnection)], waiting = [.. profiles.Where(profile => !profile.HoldsConnection)];
+
     private readonly TaskCompletionSource<bool> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public override string Title => Texts.UpdateQuestion;
-    public string Text => profiles.Count == 0 ? Texts.UpdateQuestionOther
-        : string.Format(profiles.Count == 1 ? Texts.UpdateQuestionText : Texts.UpdateQuestionTextMany, Names.Join(profiles));
+
+    /// The setup ends whatever there is on this PC, so that is what is asked about.
+    public string Text => profiles.Count == 0 ? Texts.UpdateQuestionOther : string.Join(' ', new[]
+    {
+        connected.Count == 0 ? null : string.Format(connected.Count == 1 ? Texts.UpdateQuestionText : Texts.UpdateQuestionTextMany, Names.Join(connected)),
+        waiting.Count == 0 ? null : string.Format(Texts.UpdateQuestionWaiting, Names.Join(waiting))
+    }.Where(text => text != null));
 
     /// Also when the question is closed in any other way.
     public Task<bool> Answer => answer.Task;

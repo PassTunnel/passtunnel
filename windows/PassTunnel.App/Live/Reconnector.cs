@@ -312,8 +312,10 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         delay ??= mine.IsFresh || mine.Tries == 0 && IsWithin(wokeAt, JustAwake) ? AfterNetwork
             : mine.Tries < Delays.Length ? Delays[mine.Tries] : Later;
         mine.IsFresh = false;
-        seen = network.State;
-        mine.Due = seen is { IsOnline: true } ? Math.Max(From(delay.Value), quietUntil) : null;
+        var now = network.State;
+        // A change is for every profile, so `Observe` alone takes note of it.
+        seen ??= now;
+        mine.Due = now is { IsOnline: true } ? Math.Max(From(delay.Value), quietUntil) : null;
         Show(mine);
         mine.Profile.Log(
             time.GetLocalNow(), mine.Due is null ? Texts.ActivityNoNetwork : string.Format(Texts.ActivityReconnecting, Seconds(mine), mine.Tries + 1, MaxTries),

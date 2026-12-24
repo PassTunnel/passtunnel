@@ -53,10 +53,10 @@ public sealed record ReportCertificate(string Name, string? File);
 
 /// <summary>As `tunnel-overlaps` in fixtures/README.md.</summary>
 public sealed record TunnelOverlap(
-    string[] Routes, string[] Domains, bool EveryName, bool TakesAllTraffic, bool OtherTakesAllTraffic, string? AddressNetwork, string[] DnsServers, string[] OtherDnsServers)
+    string[] Routes, string[] Domains, bool EveryName, bool TakesAllTraffic, bool OtherTakesAllTraffic, bool TrafficConflict, string? AddressNetwork, string[] DnsServers, string[] OtherDnsServers)
 {
-    public Overlap With(ProfileState other) =>
-        new(other, Routes, Domains, EveryName, TakesAllTraffic, OtherTakesAllTraffic, AddressNetwork, DnsServers.FirstOrDefault(), OtherDnsServers.FirstOrDefault());
+    public Overlap With(ProfileState other, object? held) =>
+        new(other, Routes, Domains, EveryName, TakesAllTraffic, OtherTakesAllTraffic, TrafficConflict, AddressNetwork, DnsServers.FirstOrDefault(), OtherDnsServers.FirstOrDefault(), held);
 }
 
 /// The operations of PassTunnelAppCore.dll that the app uses (docs/WINDOWS_C_INTERFACE.md). All rules about profiles, codes and

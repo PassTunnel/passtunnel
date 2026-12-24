@@ -214,7 +214,7 @@ internal static class Scenes
             OtherTakesAllTraffic = true, Routes = [.. Enumerable.Range(1, 9).Select(i => $"10.20.{i}.0/24")], EveryName = true
         }, 2), Narrow, 720),
         new("11-overlap-long-names", () => Overlap(ExampleData.Overlap, 1, WithLongNames()), Narrow),
-        new("11-overlap-all-traffic", () => Overlap(other => new(other, [], [], TakesAllTraffic: true, OtherTakesAllTraffic: true))),
+        new("11-overlap-all-traffic", () => Overlap(other => new(other, [], [], TakesAllTraffic: true, OtherTakesAllTraffic: true, TrafficConflict: true))),
         new("11-overlap-address", () => Overlap(other => new(other, ["10.8.0.0/24"], [], AddressNetwork: "10.8.0.0/24"), 2), Narrow),
         new("11-quit", () => Quit()),
         new("11-quit-several", () => Quit(count: 3)),
@@ -245,6 +245,7 @@ internal static class Scenes
             new(FailureKind.Dropped, true, "the server no longer answers"),
             string.Format(Texts.ActivityDropped, "the server no longer answers"))),
         new("12-error-unreadable", () => Profile(p => p.Connection = new Connection.Failed(new(FailureKind.Unreadable)))),
+        new("12-error-conflict", () => Fail(new(FailureKind.Conflict, SignInSent: true, Reason: string.Format(Texts.ConflictAllTraffic, "Lab")))),
         new("12-error-other", () => Fail(new(FailureKind.Other, Reason: "The adapter “PassTunnel” is in use by another program."),
             Texts.ActivityFailed)),
         .. Reconnecting(""),
@@ -294,6 +295,13 @@ internal static class Scenes
         new("13-update-question", () => UpdateQuestion()),
         new("13-update-question-narrow", () => UpdateQuestion(), Narrow),
         new("13-update-question-several", () => UpdateQuestion(count: 2)),
+        new("13-update-question-waiting", () => App(app =>
+        {
+            Several(2)(app);
+            Reconnect(app.Profiles[1], new Connection.Reconnecting(12), 2);
+            app.Page = app.Settings;
+            app.Dialog = new UpdateQuestion(app.Connections, app);
+        }), Narrow),
         new("13-update-question-other", () => UpdateQuestion(count: 0)),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),

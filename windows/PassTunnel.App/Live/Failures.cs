@@ -10,14 +10,16 @@ public static class Failures
     private const string FullTunnelConflict = "full_tunnel_conflict", AddressConflict = "address_conflict", TooMany = "too_many_connections";
 
     /// For what the app knows before it asks the service.
-    public static Failure BothTakeAllTraffic(bool sent = false) => new(FailureKind.Conflict, sent, Texts.ConflictAllTraffic);
-    public static Failure SameNetwork(bool sent = false) => new(FailureKind.Conflict, sent, Texts.ConflictAddress);
+    /// <param name="other">The name of the profile that is in the way, if it is known.</param>
+    public static Failure BothTakeAllTraffic(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAllTraffic, other ?? Texts.ConflictOther));
+    public static Failure SameNetwork(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAddress, other ?? Texts.ConflictOther));
 
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
     /// <param name="hasMoved">This PC has got another network, or lost its own, shortly before.</param>
-    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false) =>
-        ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
+    /// <param name="other">The name of the profile whose connection is in the way, if the reply says which.</param>
+    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false, string? other = null) =>
+        ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved, other) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
 
     /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
     private static bool IsTemporary(Reply reply, bool sent, bool wasUp) => wasUp
@@ -32,7 +34,7 @@ public static class Failures
     /// It was up, and nobody ended it.
     internal static bool IsLost(SessionEnd end) => end is { Code: "disconnected", ConnectMilliseconds: not null } && IsLoss(end.Reason);
 
-    private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft, bool hasMoved)
+    private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft, bool hasMoved, string? other)
     {
         switch (reply.Code)
         {
@@ -42,8 +44,8 @@ public static class Failures
             case "config_not_allowed" when reply.Line is { } line:
                 return new(FailureKind.ProfileRefused, sent, line.Reason, Line: new ProfileLine(line.Number, line.Directive));
             case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply));
-            case FullTunnelConflict when !wasUp: return BothTakeAllTraffic(sent);
-            case AddressConflict when !wasUp: return SameNetwork(sent);
+            case FullTunnelConflict when !wasUp: return BothTakeAllTraffic(other, sent);
+            case AddressConflict when !wasUp: return SameNetwork(other, sent);
             case TooMany when !wasUp: return new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
             // Somebody else's session can only be there when this one is over.
             case "in_use" when !wasUp: return new(FailureKind.InUse, sent);

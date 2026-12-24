@@ -241,6 +241,9 @@ internal sealed class FakeService : IService
         return end;
     }
 
+    /// The service says more of an end.
+    public void Tell(SessionEnd end) => ended[end.ProfileId] = end;
+
     /// A task that never ends is a service that never answers. The usual one connects.
     public Func<Request, Task<Reply>> Connect { get; set; } = null!;
     public Func<Task<Reply>> Disconnect { get; set; } = null!;
@@ -307,6 +310,8 @@ internal sealed class FakeService : IService
         var reply = await (AnswersStatus?.Invoke() ?? Task.FromResult(Status));
         if (reply.Code is "not_a_member" or "busy" or "membership_unknown" or "restricted_client") return reply;
         var isThere = reply.Code is "connected" or "connecting";
+        // The real one says it also beside a connection.
+        if (isThere && AnswersStatus == null) reply = reply with { LastEnd = reply.LastEnd ?? last.LastEnd };
         if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
         if (!all || reply.Sessions != null) return reply;
         var ends = reply.LastEnd is { } end ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;

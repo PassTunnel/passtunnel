@@ -30,7 +30,7 @@ internal static class AskChecks
         ("with a typed password a code is still used only once", UsedOnce),
         ("a wait for a code with a typed password can be cancelled", CancelWait),
         ("a connection the app has lost costs no second question", LostConnection),
-        ("a cancel while a lost connection is ended sends nothing", CancelLost),
+        ("a cancel while a lost connection is found sends nothing and ends nothing", CancelLost),
         ("another connection that came up meanwhile is asked about", OtherMeanwhile),
         ("what was sent is not in what the server says of it", Echoed),
         ("version 0.9.2 does not take a profile that asks, and all others", OlderVersion),
@@ -312,7 +312,7 @@ internal static class AskChecks
         world.Connect(work);
         Answer(world, Typed, TypedCode);
         That(work.IsUp && world.App.Dialog == null, "it is not connected");
-        Same($"{Typed}{TypedCode} {Typed}{TypedCode}", string.Join(' ', world.Service.Connects.Select(asked => asked.Secret)), "sign-ins");
+        Same($"{Typed}{TypedCode}", string.Join(' ', world.Service.Connects.Select(asked => asked.Secret)), "sign-ins");
     }
 
     private static void CancelLost()
@@ -329,20 +329,21 @@ internal static class AskChecks
             if (!asksCode && hasSecret) review.Secret.Text = Secret;
             review.Add.Execute(null);
             var work = world.Find("Work");
-            var ending = new TaskCompletionSource<Reply>();
+            var looking = new TaskCompletionSource<Reply>();
             world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
-            world.Service.Disconnect = () => ending.Task;
+            world.Service.AnswersStatus = () => looking.Task;
             world.Connect(work);
             if (work.Asks) Answer(world, Typed, TypedCode);
-            Same("connect disconnect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests before the cancel");
+            Same("connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests before the cancel");
             world.Actions.Disconnect(work);
-            ending.SetResult(new("disconnected"));
+            world.Service.AnswersStatus = null;
+            looking.SetResult(world.Service.Status);
             world.Loop.Settle();
             world.Pass(60);
-            if (world.Service.Connects.Count() != 1 || work.Connection is not Connection.None)
+            if (world.Service.Connects.Count() != 1 || work.Connection is not Connection.None || world.Service.Of(work.Id) == null)
                 wrong.Add($"password asked: {asksPassword}, code asked: {asksCode}, secret: {hasSecret}, signs in: {work.SignsIn}");
         }
-        That(wrong.Count == 0, "sent after the cancel: " + string.Join("; ", wrong));
+        That(wrong.Count == 0, "sent or ended after the cancel: " + string.Join("; ", wrong));
     }
 
     private static void OtherMeanwhile()

@@ -1044,7 +1044,7 @@ internal static class ReconnectChecks
         {
             var (world, work) = Up();
             Drop(world, work);
-            world.Service.Put(FakeService.Connected with { ProfileId = "other", Since = world.Time.GetUtcNow() });
+            world.Service.Put(FakeService.Connected with { ProfileId = "other", Since = world.Time.GetUtcNow(), Tunnel = new("10.9.0.6", ["10.9.0.0/24"], [], []) });
             if (code != null) world.Service.AnswerConnect(new(code));
             world.Pass(3600);
             if (code == null) That(work.IsUp, $"it is {work.Connection}");
@@ -1062,6 +1062,7 @@ internal static class ReconnectChecks
         ("in doubt", (world, work) => End(world, work, Reasons.Timeout, "connect_failed", wasUp: false), StopReason.InDoubt),
         ("in doubt, unnamed", (_, _) => new("connect_failed", null, true, Reason: Reasons.Timeout), StopReason.InDoubt),
         ("up and ended, unnamed", (_, _) => new("disconnected", null, true, Reason: Reasons.Requested), StopReason.InDoubt),
+        ("up and lost", (world, work) => End(world, work, Reasons.ServerLost), StopReason.NotLost),
         ("ended by the user", (world, work) => End(world, work, Reasons.Requested), StopReason.NotLost),
         ("another profile", (world, _) => new("disconnected", null, true, Reason: Reasons.Requested,
             LastEnd: new("other", world.Time.GetUtcNow(), "disconnected", Reasons.Requested, 900, true)), null),

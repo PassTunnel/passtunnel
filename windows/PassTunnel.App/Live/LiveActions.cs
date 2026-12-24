@@ -482,7 +482,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         reconnector.End(profile);
         // While it may still be connected it stays, so that the user can try again.
-        if (!await connector.Stop(profile)) return;
+        if (!await connector.Stop(profile) || connector.Has(profile)) return;
         if (!Try(() => store.Delete(profile.Id)))
         {
             profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: Texts.CannotSave));
@@ -581,14 +581,20 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile)
     {
-        var others = app.Connections.Where(other => other != profile).ToList();
-        if (others.Count == 0 || store.Find(profile.Id) is not { IsAccount: false } stored) return [];
+        var others = app.Connections.Where(other => other != profile).Select(other => (Other: other, Tunnel: TunnelOf(other))).Where(other => other.Tunnel != null).ToList();
+        return [.. Compare(profile, [.. others.Select(other => other.Tunnel!)]).Zip(others, (overlap, other) => overlap.With(other.Other, connector.HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
+    }
+
+    /// What the profile would take that each of these tunnels has, in their order.
+    private IReadOnlyList<TunnelOverlap> Compare(ProfileState profile, IReadOnlyList<TunnelInfo> tunnels)
+    {
+        if (tunnels.Count == 0 || store.Find(profile.Id) is not { IsAccount: false } stored) return [];
         byte[]? config = null;
         try
         {
             config = store.Config(stored);
             var last = networks.Find(profile.Id);
-            return [.. others.Select(other => TunnelOf(other) is { } tunnel ? library.Overlap(config, last, tunnel).With(other) : null).OfType<Overlap>().Where(overlap => !overlap.IsEmpty)];
+            return [.. tunnels.Select(tunnel => library.Overlap(config, last, tunnel))];
         }
         // Nothing to ask about then. The connect says what is wrong with the profile.
         catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException or InvalidDataException or System.Text.Json.JsonException) { return []; }
@@ -599,10 +605,18 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private TunnelInfo? TunnelOf(ProfileState profile) => profile.Up is { Routes: { } routes, DnsServers: { } servers } up
         ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id);
 
-    /// For a try that nobody has clicked for: nobody can be asked either.
-    private Failure? Conflict(ProfileState profile) =>
-        OverlapsOf(profile).FirstOrDefault(overlap => overlap is { CanBoth: false, Other.IsUp: true }) is not { } overlap ? null
-        : overlap.AddressNetwork != null ? Failures.SameNetwork() : Failures.BothTakeAllTraffic();
+    /// For a connect that nobody can be asked about any more. From what the service has just said: another program can have connected too.
+    private Failure? Conflict(ProfileState profile, Reply reply)
+    {
+        var others = reply.Sessions!.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
+        foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => session.Tunnel!)]).Zip(others))
+        {
+            var name = app.Profiles.FirstOrDefault(known => known.Id == other.ProfileId)?.Name;
+            if (overlap.AddressNetwork != null) return Failures.SameNetwork(name);
+            if (overlap.TrafficConflict) return Failures.BothTakeAllTraffic(name);
+        }
+        return null;
+    }
 
     /// Whether the service can be used. Also finds a connection that was up before the app started.
     public async void CheckService()
@@ -672,6 +686,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.Postponed(ProfileState profile) => reconnector.Postponed(profile);
 
+    /// As one that is found at the start: it is shown and not made again.
+    void IConnectorEvents.Replaced(ProfileState profile) => reconnector.End(profile);
+
     void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp)
     {
         switch (reconnector.After(profile, failure, wasUp))
@@ -715,7 +732,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var meant = sessions.Where(session => session.Value != null).ToDictionary(session => session.Key, session => session.Value!);
         var stillUp = await connector.StopAll(meant.Keys, meant);
         // One of them can have ended by itself just before. That is as good, unless there is another one of that profile by now.
-        return stillUp.Count == 0 || (await connector.Check()).Reply?.Sessions is { } now && !stillUp.Any(profile => now.Any(session => session.ProfileId == profile.Id));
+        return stillUp.Count == 0 && !meant.Keys.Any(connector.Has);
     }
 
     /// What the service calls the connection of each profile. One of them can have ended and been made again since the app has looked.
@@ -739,29 +756,45 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public void Quit()
     {
         // A wait for the next try is nothing to ask about: there is no connection.
-        if (app.Connections.Where(profile => profile.HoldsConnection).ToList() is not { Count: > 0 } profiles)
-        {
-            Leave();
-            return;
-        }
-        app.Dialog = new QuitQuestion(profiles, app, this);
+        if (app.Connections.Any(profile => profile.HoldsConnection)) AskToQuit();
+        else Leave();
+    }
+
+    private void AskToQuit()
+    {
+        var profiles = app.Connections.Where(profile => profile.HoldsConnection).ToList();
+        app.Dialog = new QuitQuestion(profiles, app, this, profiles.ToDictionary(profile => profile, connector.HeldBy));
         desktop.ShowWindow();
     }
 
+    /// Whether there is a connection that the question did not name: one that has come since, also of the same profile.
+    private bool HasOther(QuitQuestion question) =>
+        app.Connections.Any(profile => profile.HoldsConnection && !(question.Held.TryGetValue(profile, out var held) && held == connector.HeldBy(profile)));
+
     public async void DisconnectAndQuit(QuitQuestion question)
     {
+        if (HasOther(question))
+        {
+            AskToQuit();
+            return;
+        }
         // The user has seen that it may stay connected.
         if (!question.HasFailed)
         {
             question.IsDisconnecting = true;
             // Also what was only about to be made again by itself.
             reconnector.CancelAll();
-            var stillUp = await connector.StopAll(app.Connections);
+            var stillUp = await connector.StopAll(question.Held.Keys);
             question.IsDisconnecting = false;
             // Cancelled in the meantime.
             if (app.Dialog != question) return;
             question.StillUp = stillUp;
             if (question.HasFailed) return;
+            if (HasOther(question))
+            {
+                AskToQuit();
+                return;
+            }
         }
         Leave();
     }

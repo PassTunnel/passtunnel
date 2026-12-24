@@ -107,7 +107,12 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     /// If the service does not answer, it does not take the update either.
     private async Task<bool> Disconnect(IReadOnlyList<string> sessions)
     {
-        try { return (await Task.WhenAll(sessions.Select(session => service.Send(new Request("disconnect", SessionId: session))))).Any(reply => reply.Code != "not_connected"); }
+        // One that has ended by itself is as good.
+        try
+        {
+            await Task.WhenAll(sessions.Select(session => service.Send(new Request("disconnect", SessionId: session))));
+            return true;
+        }
         catch (ServiceFailure) { return false; }
     }
 
@@ -127,7 +132,9 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         public bool Covers(Ending now) => IsOwn == now.IsOwn && (Sessions == null ? now.Sessions == null : now.Sessions?.Except(Sessions).Any() == false);
 
         /// What the user has to know about it first.
-        public string Words => IsOwn ? Sessions is { Count: > 1 } several ? $"The update ends {several.Count} VPN connections." : "The update ends the VPN connection." : "Another user of this PC is connected. The update ends that connection.";
+        public string Words => (IsOwn ? Sessions is { Count: > 1 } several ? $"You have {several.Count} VPN connections." : "You have a VPN connection." : "Another user of this PC is connected.")
+            // Also what others have: the setup stops the service.
+            + " The update ends all VPN connections on this PC.";
     }
 
     /// Null when there is none.

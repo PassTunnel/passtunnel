@@ -4,26 +4,28 @@ namespace PassTunnel.App.State;
 /// <param name="Routes">Networks of both, as `Domains`: the narrower one where one is in the other.</param>
 /// <param name="EveryName">Both have DNS servers for every name.</param>
 /// <param name="TakesAllTraffic">This profile does, and meets something of the other. `OtherTakesAllTraffic` the other way round.</param>
-/// <param name="AddressNetwork">Both have their address in it, or null.</param>
+/// <param name="TrafficConflict">Both carry all traffic, or one does and the other a large part of the internet.</param>
+/// <param name="AddressNetwork">One has its address in it, and the other uses it too. Or null.</param>
+/// <param name="Held">Stands for the one connection of the other profile that is there now, as `IAppActions.HeldBy`.</param>
 public sealed record Overlap(
     ProfileState Other, IReadOnlyList<string> Routes, IReadOnlyList<string> Domains, bool EveryName = false, bool TakesAllTraffic = false,
-    bool OtherTakesAllTraffic = false, string? AddressNetwork = null, string? DnsServer = null, string? OtherDnsServer = null)
+    bool OtherTakesAllTraffic = false, bool TrafficConflict = false, string? AddressNetwork = null, string? DnsServer = null, string? OtherDnsServer = null, object? Held = null)
 {
-    public bool BothTakeAllTraffic => TakesAllTraffic && OtherTakesAllTraffic;
-
     /// Otherwise the service refuses the second one.
-    public bool CanBoth => !BothTakeAllTraffic && AddressNetwork == null;
-    public bool IsEmpty => Routes.Count == 0 && Domains.Count == 0 && !EveryName && !TakesAllTraffic && !OtherTakesAllTraffic && AddressNetwork == null;
+    public bool CanBoth => !TrafficConflict && AddressNetwork == null;
+    public bool IsEmpty => Routes.Count == 0 && Domains.Count == 0 && !EveryName && !TakesAllTraffic && !OtherTakesAllTraffic && CanBoth;
 }
 
 /// What the user has answered so far for one connect.
-/// <param name="Instead">Connections that end for it. They stay until there is all that this one needs.</param>
+/// <param name="Instead">Connections that end for it. They stay until there is all that this one needs. If one is replaced by another of its profile
+/// meanwhile, nobody has agreed to the end of that.</param>
 /// <param name="Beside">Connections that overlap with it and stay.</param>
-public sealed record Agreed(IReadOnlyList<ProfileState> Instead, IReadOnlyList<ProfileState> Beside)
+public sealed record Agreed(IReadOnlyList<(ProfileState Other, object? Held)> Instead, IReadOnlyList<ProfileState> Beside)
 {
     public static readonly Agreed Nothing = new([], []);
 
-    public bool Covers(Overlap overlap) => Instead.Contains(overlap.Other) || overlap.CanBoth && Beside.Contains(overlap.Other);
+    public bool Covers(Overlap overlap) => Ends(overlap) || overlap.CanBoth && Beside.Contains(overlap.Other);
+    public bool Ends(Overlap overlap) => Instead.Contains((overlap.Other, overlap.Held));
 }
 
 /// One thing that both tunnels take: a network, a name, or all traffic.
@@ -66,13 +68,14 @@ public sealed class OverlapQuestion : DialogState
     private readonly AppState app;
     private readonly Agreed agreed;
     private readonly IReadOnlyList<ProfileState> others;
+    private readonly IReadOnlyList<Overlap> asked;
 
     /// <param name="overlaps">Those that the user has not answered yet.</param>
     public OverlapQuestion(ProfileState profile, IReadOnlyList<Overlap> overlaps, Agreed agreed, AppState app)
     {
         (this.profile, this.app, this.agreed) = (profile, app, agreed);
         CanBoth = overlaps.All(overlap => overlap.CanBoth);
-        var asked = CanBoth ? overlaps : [.. overlaps.Where(overlap => !overlap.CanBoth)];
+        asked = CanBoth ? overlaps : [.. overlaps.Where(overlap => !overlap.CanBoth)];
         others = [.. asked.Select(overlap => overlap.Other)];
         Tables = CanBoth ? [.. asked.Select(overlap => new OverlapTable(overlap, profile.Name, asked.Count > 1))] : [];
         var names = Names.Join(others);
@@ -92,7 +95,7 @@ public sealed class OverlapQuestion : DialogState
     public string SwitchText => string.Format(Texts.SwitchTo, profile.Name);
     public string BothText => others.Count == 1 ? Texts.ConnectBoth : Texts.ConnectAll;
 
-    public Command Switch => new(() => Answer(agreed with { Instead = [.. agreed.Instead, .. others] }));
+    public Command Switch => new(() => Answer(agreed with { Instead = [.. agreed.Instead, .. asked.Select(overlap => (overlap.Other, overlap.Held))] }));
     public Command Both => new(() => { if (CanBoth) Answer(agreed with { Beside = [.. agreed.Beside, .. others] }); });
     public override Command Close => new(() => app.Dialog = null);
 

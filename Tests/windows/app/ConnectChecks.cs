@@ -35,7 +35,7 @@ internal static class ConnectChecks
         ("a connect can be cancelled", CancelConnect),
         ("a connect that is cancelled too late is ended", CancelTooLate),
         ("a cancelled connect does not use up a code that was not sent", CancelNotSent),
-        ("a connection the app has lost is ended first", AlreadyConnected),
+        ("a connection the app has lost is taken as it is", AlreadyConnected),
         ("a service that never answers does not hold up the app", NeverAnswers),
         ("a disconnect that is not confirmed is said", DisconnectUnconfirmed),
         ("a service that goes away ends the connection", ServiceGone),
@@ -514,11 +514,12 @@ internal static class ConnectChecks
         world.Service.Put(FakeService.Connected with { ProfileId = "other", Since = Start });
         world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
         world.Connect(work);
-        That(work.IsUp, "it does not connect");
+        That(work is { IsUp: true, Up: { CodeSentAt: null } up } && up.Since == Start, "it is not shown");
         That(world.Service.Of("other") != null, "the connection of another profile was ended");
-        Same("connect disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
+        Same("connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
 
         (world, work) = Ready();
+        // It ends before the app has seen it.
         world.Service.AnswerConnect(new("already_connected"));
         world.Connect(work);
         world.Pass(60);

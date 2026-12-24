@@ -26,11 +26,11 @@ public sealed class Networks
 
     public TunnelInfo? Find(string profile) => known.GetValueOrDefault(profile);
 
-    /// <param name="isWhole">Whether it has all that the server wanted. Otherwise what it had before still counts: a route is left out because
+    /// <param name="isWhole">Whether it has all that the server wanted. Otherwise what it had before still counts: a route or a name is left out because
     /// of another connection, for example, and that is what the question is about.</param>
     public void Remember(string profile, TunnelInfo tunnel, bool isWhole)
     {
-        if (!isWhole && Find(profile) is { } before && !IsFull(tunnel)) tunnel = tunnel with { Routes = [.. tunnel.Routes.Union(before.Routes.Where(route => route != All))] };
+        if (!isWhole && Find(profile) is { } before) tunnel = Together(tunnel, before);
         if (Find(profile) is { } last && IsSame(last, tunnel)) return;
         known[profile] = tunnel;
         Save();
@@ -40,6 +40,15 @@ public sealed class Networks
     public void Forget(string profile)
     {
         if (known.Remove(profile)) Save();
+    }
+
+    private static TunnelInfo Together(TunnelInfo tunnel, TunnelInfo before)
+    {
+        if (!IsFull(tunnel)) tunnel = tunnel with { Routes = [.. tunnel.Routes.Union(before.Routes.Where(route => route != All))] };
+        if (before.DnsServers.Length == 0) return tunnel;
+        if (tunnel.DnsServers.Length == 0) return tunnel with { DnsServers = before.DnsServers, DnsDomains = before.DnsDomains };
+        // Without a domain it is for every name.
+        return tunnel with { DnsDomains = tunnel.DnsDomains.Length == 0 || before.DnsDomains.Length == 0 ? [] : [.. tunnel.DnsDomains.Union(before.DnsDomains)] };
     }
 
     private const string All = "0.0.0.0/0";

@@ -27,6 +27,15 @@ internal static class SeveralChecks
         ("several: one that comes up while the app looks is found at once", FoundLate),
         ("several: what overlaps is asked about, with what both take", Asked),
         ("several: what cannot be together has no third button", Impossible),
+        ("several: a yes is for the connection in the question, not for the next one", SwitchReplaced),
+        ("several: a disconnect that comes too late ends nothing else", LateDisconnect),
+        ("several: another connection of the profile is not shown as the one before", ShownAnew),
+        ("several: quitting asks again about what the question did not name", QuitsAgain),
+        ("several: a try goes by what the service has now", FreshReply),
+        ("several: the details of a drop have nothing of another connection", OwnDetails),
+        ("several: a network that comes back is news for each", NetworkForEach),
+        ("several: what is left out beside another connection is not forgotten", PartKept),
+        ("several: an update names what waits as what it is", UpdateWaiting),
         ("several: what has changed since the answer is asked about again", AsksAgain),
         ("several: without an overlap nobody is asked", NotAsked),
         ("several: a try that cannot work sends nothing", NoUselessTry),
@@ -453,7 +462,9 @@ internal static class SeveralChecks
         foreach (var (what, ofWork, ofLab, part) in new (string, TunnelInfo, TunnelInfo, string)[]
         {
             ("all traffic", new("10.8.0.6", ["0.0.0.0/0"], [], []), all, "all traffic"),
-            ("one network", new("10.9.0.7", ["10.9.0.0/24"], [], []), new("10.9.0.6", ["10.9.0.0/24"], [], []), "10.9.0.0/24")
+            ("one network", new("10.9.0.7", ["10.9.0.0/24"], [], []), new("10.9.0.6", ["10.9.0.0/24"], [], []), "10.9.0.0/24"),
+            ("a large part of the internet", new("10.8.0.6", ["0.0.0.0/0"], [], []), new("10.9.0.6", ["10.9.0.0/24", "64.0.0.0/3"], [], []), "large part"),
+            ("a route into the network", new("10.8.0.6", ["10.8.0.0/24", "10.20.0.0/24"], [], []), new("10.20.0.6", ["10.20.0.0/24"], [], []), "10.20.0.0/24")
         })
         {
             var (world, work, lab, _) = Three();
@@ -563,17 +574,24 @@ internal static class SeveralChecks
 
     private static void Refused()
     {
-        foreach (var (code, part) in new[] { ("full_tunnel_conflict", "all traffic"), ("address_conflict", "same network"), ("too_many_connections", "no more connections") })
+        foreach (var (code, part) in new[] { ("full_tunnel_conflict", "This VPN and Work both carry"), ("address_conflict", "a network that Work uses too"), ("too_many_connections", "no more connections") })
         {
             var (world, work, lab, _) = Three();
             Up(world, work);
-            world.Service.AnswerConnect(new(code));
+            world.Service.AnswerConnect(new(code, code == "too_many_connections" ? null : "work"));
             world.Connect(lab);
             Same("Up Failed", States(work, lab), code);
             That(lab.Failure!.Message.Contains(part) && !lab.Failure.IsError && !lab.Failure.CanCopyDetails, $"{code}: {lab.Failure.Message}");
             // The code was not sent.
             world.Service.Reset();
             Up(world, lab);
+        }
+        {
+            // Of a profile that is gone, or by a service that says something else.
+            var (world, _, lab, _) = Three();
+            world.Service.AnswerConnect(new("full_tunnel_conflict", "gone"));
+            world.Connect(lab);
+            That(lab.Failure!.Message.Contains("another of your connections") && !lab.Failure.Message.Contains("gone"), lab.Failure.Message);
         }
         {
             var (world, work, lab, home) = Three();
@@ -722,7 +740,7 @@ internal static class SeveralChecks
         Offered(three, "already_connected", "update_started");
         UpdateChecks.Click(world);
         var question = (UpdateQuestion)world.App.Dialog!;
-        Same("Work and Lab are connected. The update ends these connections.", question.Text, "the question");
+        Same("Work and Lab are connected. The update ends all VPN connections on this PC.", question.Text, "the question");
         question.Update.Execute(null);
         world.Loop.Settle();
         Same(("None None", "", 2), (States(work, lab), Has(world), world.Installer.Handed.Count), "after the yes");
@@ -758,7 +776,7 @@ internal static class SeveralChecks
         Up(world, three.Work, three.Lab);
         Offered(three, "already_connected", "update_started");
         var said = UpdateCommandChecks.Run(world, "", says: true);
-        Same((10, "The update ends 2 VPN connections. Continue? [y/N] ", ""), (said.Exit, said.Questions.Single(), Has(world)), "with a yes");
+        Same((10, "You have 2 VPN connections. The update ends all VPN connections on this PC. Continue? [y/N] ", ""), (said.Exit, said.Questions.Single(), Has(world)), "with a yes");
 
         three = Three();
         world = three.World;
@@ -767,6 +785,252 @@ internal static class SeveralChecks
         world.Installer.Meanwhile = () => world.Service.Put(FakeService.Connected with { ProfileId = "home", Since = Start });
         said = UpdateCommandChecks.Run(world, "--json", says: true);
         Same((9, "home", 0), (said.Exit, Has(world), world.Installer.Started.Count), "a third one that came after the yes");
+
+        // Both have ended by themselves since: that is as good.
+        three = Three();
+        world = three.World;
+        Up(world, three.Work, three.Lab);
+        Offered(three, "already_connected", "update_started");
+        world.Installer.Meanwhile = () => { world.Service.End("work"); world.Service.End("lab"); };
+        Same((10, 2), (UpdateCommandChecks.Run(world, "", says: true).Exit, world.Installer.Handed.Count), "ended since");
+    }
+
+    // MARK: one connection after another
+
+    /// The connection of the profile ends, and another program makes a new one before the app looks again.
+    private static Reply Replaced(World world, string id, TunnelInfo? tunnel = null, string code = "connected")
+    {
+        world.Service.End(id);
+        return world.Service.Put(FakeService.Connected with
+        {
+            Code = code, ProfileId = id, Since = code == "connected" ? world.Time.GetUtcNow().AddMilliseconds(1) : null, Tunnel = code == "connected" ? tunnel ?? world.Service.Tunnels[id] : null
+        });
+    }
+
+    private static IEnumerable<string?> Ended(World world) => world.Service.All.Where(asked => asked.Op == "disconnect").Select(asked => asked.Original.SessionId);
+
+    private static void SwitchReplaced()
+    {
+        foreach (var overlaps in new[] { true, false })
+        {
+            var (world, work, lab, _) = Overlapping();
+            world.Connect(lab);
+            var first = Question(world);
+            Replaced(world, "work", overlaps ? null : new("10.8.0.9", ["10.8.0.0/24"], [], []));
+            world.Pass(3);
+            That(work.IsUp, "the new one is not shown");
+            first.Switch.Execute(null);
+            world.Loop.Settle();
+            Same(0, Ended(world).Count() - 1, "disconnects after the answer");
+            if (!overlaps) Same("Up Up", States(work, lab), "nothing in common any more");
+            else
+            {
+                That(!lab.IsActive && Question(world) != first, "it does not ask about the new one");
+                Question(world).Switch.Execute(null);
+                world.Loop.Settle();
+                Same("None Up", States(work, lab), "after the second yes");
+            }
+        }
+
+        // The app has not seen the new one yet when the user answers: that one stays, and this one goes beside it only where the service would take it.
+        foreach (var isFull in new[] { true, false })
+        {
+            var (world, work, lab, _) = Overlapping(isFull ? new("10.9.0.6", ["0.0.0.0/0"], [], []) : null);
+            world.Connect(lab);
+            var connects = Connects(world, "lab");
+            Replaced(world, "work", isFull ? new("10.8.0.6", ["0.0.0.0/0"], [], []) : null);
+            Question(world).Switch.Execute(null);
+            world.Loop.Settle();
+            Same((isFull ? "Up Failed" : "Up Up", isFull ? 0 : 1), (States(work, lab), Connects(world, "lab") - connects), $"full: {isFull}");
+            if (isFull) That(lab.Failure!.Message.Contains("Work"), lab.Failure.Message);
+        }
+    }
+
+    private static void LateDisconnect()
+    {
+        var (world, work, lab, _) = Three(reconnects: true);
+        Up(world, work, lab);
+        world.Pass(600);
+        var name = world.Service.Of("work")!.SessionId;
+        var next = Replaced(world, "work", new("10.8.0.77", ["10.8.0.0/24"], [], []));
+        world.Disconnect(work);
+        Same(("Up Up", "10.8.0.77", name), (States(work, lab), work.Address, string.Join(' ', Ended(world))), "after the first");
+        world.Pass(10);
+        world.Disconnect(work);
+        Same(("None Up", $"{name} {next.SessionId}"), (States(work, lab), string.Join(' ', Ended(world))), "after the second");
+
+        // Right after the connect the app knows the time of the connection, but not its name.
+        Up(world, work);
+        Replaced(world, "work");
+        world.Disconnect(work);
+        Same(("Up", 2), (States(work), Ended(world).Count()), "one without a name");
+
+        // Nobody has said that the new one is to be made again.
+        world.Service.End("work");
+        world.Pass(120);
+        Same("Failed", States(work), "after its drop");
+
+        // The profile stays with a connection that nobody has agreed to end.
+        Up(world, work);
+        world.Pass(5);
+        Replaced(world, "work");
+        world.Actions.Delete(work);
+        world.Loop.Settle();
+        That(work.IsUp && world.App.Profiles.Contains(work), "it was deleted under a connection");
+    }
+
+    private static void ShownAnew()
+    {
+        var (world, work, lab, _) = Three(reconnects: true);
+        Up(world, work, lab);
+        world.Pass(600);
+        var next = Replaced(world, "work", code: "connecting");
+        world.Pass(3);
+        Same("Connecting Up", States(work, lab), "while the new one connects");
+        world.Service.End("work", Reasons.Timeout, "connect_failed", wasUp: false);
+        world.Pass(3);
+        Same(FailureKind.Unreachable, Failed(work).Kind, "it is taken for a connection that was up");
+
+        Up(world, work);
+        world.Pass(5);
+        Replaced(world, "work", new("10.8.0.77", ["10.8.0.0/24"], [], []));
+        world.Pass(3);
+        Same(("10.8.0.77", 0), (work.Address, Ended(world).Count()), "another address");
+    }
+
+    private static void QuitsAgain()
+    {
+        // One comes up by itself while the question is open.
+        var (world, work, lab, _) = Three(reconnects: true);
+        Up(world, work, lab);
+        world.Pass(600);
+        world.Service.End("lab");
+        Until(world, () => lab.Connection is Connection.Reconnecting, "the drop was not noticed", 5);
+        world.Actions.Quit();
+        var first = (QuitQuestion)world.App.Dialog!;
+        Until(world, () => lab.IsUp, "it is not up again");
+        first.Quit.Execute(null);
+        world.Loop.Settle();
+        That(!world.Desktop.HasExited && world.App.Dialog is QuitQuestion second && second != first && second.Text.Contains("Work and Lab"), "it does not ask again");
+        Same(("Up Up", 0), (States(work, lab), Ended(world).Count()), "before the second answer");
+        ((QuitQuestion)world.App.Dialog!).Quit.Execute(null);
+        world.Loop.Settle();
+        That(world.Desktop.HasExited && Has(world) == "", "after it");
+
+        // Another one of the same profile, that the app has not seen yet.
+        (world, work, _, _) = Three();
+        Up(world, work);
+        world.Pass(5);
+        world.Actions.Quit();
+        Replaced(world, "work");
+        ((QuitQuestion)world.App.Dialog!).Quit.Execute(null);
+        world.Loop.Settle();
+        That(!world.Desktop.HasExited && work.IsUp && Has(world) == "work" && world.App.Dialog is QuitQuestion { HasFailed: false }, "the new one was ended, or left without a word");
+    }
+
+    private static void FreshReply()
+    {
+        var (world, work, _, _) = Three(reconnects: true);
+        world.Service.Tunnels["work"] = new("10.8.0.6", ["0.0.0.0/0"], [], []);
+        Up(world, work);
+        world.Pass(600);
+        world.Service.End("work");
+        Until(world, () => work.Connection is Connection.Reconnecting, "the drop was not noticed", 5);
+        // Another program connects Lab. This app has not looked since.
+        world.Service.Put(FakeService.Connected with { ProfileId = "lab", Since = world.Time.GetUtcNow(), Tunnel = new("10.9.0.6", ["0.0.0.0/0"], [], []) });
+        world.Pass(120);
+        Same(1, Connects(world, "work"), "sign-ins");
+        That(Failed(work).Stopped == StopReason.OtherConnection && work.Failure!.Message.Contains("Lab"), $"{Failed(work).Stopped}: {work.Failure!.Message}");
+    }
+
+    private static void OwnDetails()
+    {
+        foreach (var isSaid in new[] { false, true })
+        {
+            var (world, work, lab, _) = Three();
+            Up(world, work, lab);
+            var end = world.Service.End("work");
+            if (isSaid) world.Service.Tell(end with { Detail = "connection-reset" });
+            world.Pass(3);
+            world.Actions.CopyDetails(work);
+            var text = world.Clipboard.Text!;
+            Same((isSaid, false), (text.Contains("connection-reset"), text.Contains("usable")), text);
+        }
+    }
+
+    private static void NetworkForEach()
+    {
+        var (world, work, lab, _) = Three(reconnects: true);
+        Up(world, work, lab);
+        world.Pass(600);
+        var reply = new TaskCompletionSource<Reply>();
+        world.Service.Connect = _ => reply.Task;
+        world.Service.End("lab");
+        Until(world, () => Connects(world, "lab") == 2, "no try");
+        world.Service.End("work");
+        Until(world, () => work.Connection is Connection.Reconnecting, "the drop was not noticed", 5);
+        world.Network.State = FakeNetwork.None;
+        world.Pass(1);
+        That(work.Connection is Connection.Reconnecting { Seconds: null }, "it does not wait for a network");
+        // It is back, and before the app looks, the try of the other one is over.
+        world.Network.State = FakeNetwork.Cable;
+        world.Service.Reset();
+        reply.SetResult(new("connect_failed", Reason: Reasons.OpenVpnExited));
+        world.Loop.Settle();
+        world.Pass(90);
+        Same("Up Up", States(work, lab), "after the network came back");
+    }
+
+    private static void PartKept()
+    {
+        var (world, work, lab, _) = Three();
+        world.Service.Tunnels["lab"] = new("10.9.0.6", ["10.9.0.0/24", "10.30.0.0/16"], ["10.9.0.1"], ["corp.example.com"]);
+        Up(world, lab);
+        world.Disconnect(lab);
+        world.Pass(31);
+        Up(world, work);
+        for (var i = 0; i < 2; i++)
+        {
+            world.Connect(lab);
+            Same("DNS · corp.example.com", Question(world).Tables.Single().Rows.Single().Label, $"question {i + 1}");
+            // Beside Work it gets none of that.
+            world.Service.Connect = request => Task.FromResult(world.Service.Put(FakeService.Connected with
+            {
+                ProfileId = "lab", Since = world.Time.GetUtcNow(), Tunnel = new("10.9.0.6", ["10.9.0.0/24", "10.30.0.0/16"], [], []),
+                LeftOut = ["DNS for corp.example.com (another VPN connection has a rule for it)"]
+            }));
+            Question(world).Both.Execute(null);
+            world.Loop.Settle();
+            That(lab.IsUp, "it is not up");
+            world.Disconnect(lab);
+            world.Pass(31);
+        }
+        // Alone it gets all there is by now, and that counts.
+        world.Disconnect(work);
+        world.Service.Reset();
+        world.Service.Connect = request => Task.FromResult(world.Service.Put(FakeService.Connected with
+        {
+            ProfileId = "lab", Since = world.Time.GetUtcNow(), Tunnel = new("10.9.0.6", ["10.9.0.0/24"], [], []), LeftOut = []
+        }));
+        Up(world, lab);
+        world.Disconnect(lab);
+        world.Pass(31);
+        world.Service.Reset();
+        Up(world, work, lab);
+    }
+
+    private static void UpdateWaiting()
+    {
+        var three = Three(reconnects: true);
+        var (world, work, lab, _) = three;
+        Up(world, work, lab);
+        world.Pass(600);
+        world.Network.State = FakeNetwork.None;
+        world.Service.End("lab");
+        Until(world, () => lab.Connection is Connection.Reconnecting, "the drop was not noticed", 5);
+        Offered(three, "already_connected", "update_started");
+        UpdateChecks.Click(world);
+        Same("Work is connected. The update ends all VPN connections on this PC. PassTunnel stops reconnecting to Lab.", ((UpdateQuestion)world.App.Dialog!).Text, "the question");
     }
 
     private static void UpdatesLater()
