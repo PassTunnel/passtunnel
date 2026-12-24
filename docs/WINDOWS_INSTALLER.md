@@ -307,6 +307,9 @@ The app asks GitHub once a day, and once more when betas were turned on or off. 
 - **What is asked.** One `GET https://api.github.com/repos/PassTunnel/passtunnel/releases?per_page=100&page=1`, with the name `PassTunnel` as the user agent, which GitHub asks for
   (<https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api>). Not `releases/latest`: that leaves out betas, and a release for the Mac alone would hide the installer in the one before.
   Only if all 100 releases of a page are for others does it ask for the next one, up to the fifth.
+- **The signed file.** The daily look also downloads the `.update` file of the newest release ([The proof of a download](#the-proof-of-a-download)), below 1 KB, also when that release is the installed one. If this copy
+  could not install the release with it, for example because the key has changed, the app offers only the page. "Check now" and `passtunnel update` do not do this. GitHub counts the downloads of each file, so the daily increase
+  says roughly how many PCs run the app with the setting on, as `appcast.xml` does for the Mac. Only this total can be seen. The request has nothing in it that tells one PC from another.
 - **What counts.** The highest version among the releases that have the installer for Windows. A release without one is passed over.
 - **Betas.** `vX.Y.Z-beta.N` is one, and is older than `vX.Y.Z`. "Get beta versions" in the settings is off for whoever has a stable version. Whoever has a beta gets the next one unless that was turned off, because
   nothing else would tell about it, and the stable version when it is there. Turning it off also ends the download of a beta, and an answer that was on its way is not used. A pre-release on GitHub without `-beta.N` in its tag is not shown to anybody.
