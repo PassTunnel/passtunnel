@@ -17,7 +17,7 @@ public static class Failures
         ? reply is { Code: "service_stopping" } || reply.Code == "disconnected" && IsLoss(reply.Reason)
             // A service that has just started and knows of no connection: the one before it ended without a word, and OpenVPN with it.
             || reply is { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
-        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
+        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "updating" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
 
     private static bool IsLoss(string? reason) => reason is
         Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost;

@@ -12,7 +12,10 @@ internal enum Place
     New,
 
     /// The version before, until the new one runs.
-    Old
+    Old,
+
+    /// The new one, on the way back to the version before, until that one is in its place.
+    Undone
 }
 
 internal enum ServiceState { Missing, Stopped, Running }
@@ -80,6 +83,10 @@ internal interface IMachine
     /// The service's folder with its logs, and with the journal of the changes it still has to undo. Nothing happens if there is none.
     void MoveState(Place from, Place to);
 
+    /// As long as it is held, no installer runs. Waits for one that is at work.
+    /// <returns>Null when that one does not end.</returns>
+    IDisposable? KeepOthersOut();
+
     /// What an update has left that was ended in the middle.
     void DeleteUpdate();
 
@@ -95,6 +102,10 @@ internal interface IMachine
     /// For every user, who is asked or told first. Afterwards the app does not run. No other program is ended.
     void CloseApp();
 
+    /// Waits a while for the app and the command to end by themselves, of every user. Ends none and says nothing to anybody.
+    /// <returns>Whether none is left.</returns>
+    bool AppEnds();
+
     /// Whether anybody on this computer has a VPN connection of ours, or is just making one.
     bool HasConnection { get; }
 
@@ -106,11 +117,15 @@ internal interface IMachine
     void CreateService();
     void DeleteService();
 
-    /// Returns when it has kept running for a moment.
+    /// Returns when it has kept running for a moment. While an installer runs and the record says "unfinished", it connects nobody.
     void StartService();
 
     /// Returns when its process is gone.
     void StopService();
+
+    /// The same if nobody has a connection, in one step: nobody can connect in between.
+    /// <returns>False when somebody has one. Then nothing has happened.</returns>
+    bool StopIdleService();
 
     IReadOnlyList<Driver> Drivers { get; }
 

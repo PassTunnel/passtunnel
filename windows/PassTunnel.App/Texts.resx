@@ -219,6 +219,7 @@
   <data name="Reason_dns_not_supported" xml:space="preserve"><value>The VPN’s DNS servers cannot be used by PassTunnel for Windows</value></data>
   <data name="Reason_dns_not_reachable" xml:space="preserve"><value>The VPN’s DNS servers are not reached through the VPN</value></data>
   <data name="Reason_cleanup_failed" xml:space="preserve"><value>Something of the last connection could not be removed. Restart this PC</value></data>
+  <data name="Reason_updating" xml:space="preserve"><value>PassTunnel is just being updated. Try again in a moment</value></data>
   <data name="Reason_busy" xml:space="preserve"><value>The service is still busy with another request. Try again in a moment</value></data>
   <data name="Reason_server_not_trusted" xml:space="preserve"><value>Another program has taken the place of the PassTunnel service. Nothing was sent. Tell your IT team</value></data>
   <data name="Reason_no_pipe_for_new_members" xml:space="preserve"><value>The PassTunnel service is running, but right now it only answers people who were in the group “PassTunnel Users” when they signed in to Windows. Try again in a moment. If you are in the group, signing out of Windows and in again helps too</value></data>
@@ -411,9 +412,13 @@
   <data name="ServiceLimited" xml:space="preserve"><value>Not ready</value></data>
   <data name="Updates" xml:space="preserve"><value>Updates</value></data>
   <data name="CheckForUpdates" xml:space="preserve"><value>Check for updates automatically</value></data>
-  <data name="CheckForUpdatesWhy" xml:space="preserve"><value>PassTunnel looks for new versions on GitHub once a day. It never installs one by itself.</value></data>
+  <data name="CheckForUpdatesWhy" xml:space="preserve"><value>PassTunnel looks for new versions on GitHub once a day.</value></data>
+  <data name="InstallUpdates" xml:space="preserve"><value>Install updates automatically</value></data>
+  <data name="InstallUpdatesWhy" xml:space="preserve"><value>In the background, while this window is closed and nobody on this PC is connected. A connection is never ended for it.</value></data>
   <data name="CheckNow" xml:space="preserve"><value>Check now</value></data>
   <data name="LastChecked" xml:space="preserve"><value>Last checked: {0}</value><comment>{0}: a date and a time, or “Never”</comment></data>
+  <data name="LastUpdated" xml:space="preserve"><value>Last updated: to {0}, {1}</value><comment>{0}: a version, {1}: a date and a time</comment></data>
+  <data name="CannotUpdateItself" xml:space="preserve"><value>PassTunnel could not update itself several times. You can update it here.</value></data>
   <data name="Never" xml:space="preserve"><value>Never</value></data>
   <data name="UpdateChecking" xml:space="preserve"><value>Checking for updates…</value></data>
   <data name="UpdateNone" xml:space="preserve"><value>PassTunnel is up to date</value></data>
@@ -421,6 +426,7 @@
   <data name="UpdateAvailable" xml:space="preserve"><value>Version {0} is available</value></data>
   <data name="UpdateInstall" xml:space="preserve"><value>Update</value></data>
   <data name="UpdateDownloading" xml:space="preserve"><value>Downloading version {0}</value></data>
+  <data name="UpdateStarting" xml:space="preserve"><value>Preparing version {0}</value></data>
   <data name="UpdateAsking" xml:space="preserve"><value>Windows asks for administrator rights</value></data>
   <data name="UpdateInstalling" xml:space="preserve"><value>The installer is running. PassTunnel closes and opens again when it is done</value></data>
   <data name="UpdateCut" xml:space="preserve"><value>The download did not finish. Nothing was changed. Check the internet connection and try again.</value></data>

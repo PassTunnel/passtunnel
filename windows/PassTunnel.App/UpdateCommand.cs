@@ -10,19 +10,20 @@ namespace PassTunnel.App;
 /// `passtunnel update [--check] [--yes] [--json]`: the button "Update" for a command line, with the same `Updater`. Names, exit codes, errors and
 /// words are the Mac's (docs/CLI-JSON.md), and what it does meanwhile goes to the standard error there too. One thing differs: this program lies in the folder that the installer replaces, so it has to end before the installer
 /// is done. It says so with an exit code and a status of its own, and `update --check` tells afterwards how it went.
-internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask)
+internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors, Func<string, bool?> ask, Action closeApp)
 {
     public const string Usage = "passtunnel update [--check] [-y|--yes] [--json]";
 
-    private const int Ok = 0, Usages = 2, Refused = 4, Available = 8, Failed = 9, Started = 10, Interrupted = 130;
+    private const int Ok = 0, Usages = 2, Refused = 4, Available = 8, Failed = 9, IsStarted = 10, Interrupted = 130;
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     /// <param name="withBetas">Asked again before the installer starts: the user can turn them off in the app meanwhile.</param>
     /// <param name="ask">Shows a question and returns the answer, or null when there is nobody to ask.</param>
+    /// <param name="closeApp">Tells the app of this user to end, for which the installer of the service waits.</param>
     public static async Task<int> Run(string[] args, Updater updater, Func<bool> withBetas, IService service, TimeProvider time, TextWriter output, TextWriter errors,
-        Func<string, bool?> ask, CancellationToken cancel = default)
+        Func<string, bool?> ask, Action closeApp, CancellationToken cancel = default)
     {
-        var command = new UpdateCommand(updater, withBetas, service, time, output, errors, ask) { isJson = args.Contains("--json") };
+        var command = new UpdateCommand(updater, withBetas, service, time, output, errors, ask, closeApp) { isJson = args.Contains("--json") };
         var options = args[1..].Select(option => option == "-y" ? "--yes" : option).ToArray();
         if (options.Distinct().Count() != options.Length || options.Except(["--check", "--yes", "--json"]).Any())
             return command.Error(Usages, "invalid_argument", $"Usage: {Usage}");
@@ -36,7 +37,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     private async Task<int> Check(CancellationToken cancel)
     {
         // A failure is over when that version is here after all.
-        var last = updater.Installer.Last is { } known && (known.ExitCode is null or 0 || known.Version > updater.Own) ? known : null;
+        var last = updater.Installer.Last is { } known && (known.ExitCode is null or 0 || updater.IsNews(known.Version)) ? known : null;
         Release? found;
         try { found = await updater.Look(withBetas(), cancel); }
         catch (UpdateFailed e)
@@ -45,7 +46,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
             if (!isJson) Tell(last);
             return Tell(e.Problem, last);
         }
-        var ends = found != null && await Ending() != null;
+        var ends = found != null && await Connection() != null;
         if (isJson) Report(found == null ? "up_to_date" : "available", found, ends, last);
         else
         {
@@ -75,16 +76,16 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         // Before the question, which would be for nothing.
         if (!updater.CanInstall || found.Statement == null) return Tell(UpdateProblem.NotFromHere);
         if (!updater.Installer.HasDesktop) return Tell(UpdateProblem.NoDesktop);
-        var ending = await Ending();
+        var ending = await Connection();
         if (ending != null && !isAgreed && Asked(ending) is { } refusal) return refusal;
         cancel.ThrowIfCancellationRequested();
 
         errors.WriteLine("Downloading…");
         int? stopped = null;
-        var isStarted = await updater.Install(found, _ => { }, async () =>
+        var started = await updater.Install(found, _ => { }, async () =>
         {
             // Made while it downloaded.
-            var now = await Ending();
+            var now = await Connection();
             if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
             // Last, because the question can stay open for long.
             if (found.Version.IsBeta && !withBetas())
@@ -93,35 +94,49 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
                 return Consent.No;
             }
             ending = now;
-            errors.WriteLine("Windows asks for an administrator to replace PassTunnel.");
-            return isAgreed || now != null ? Consent.YesAndDisconnect : Consent.Yes;
-        }, cancel);
-        if (!isStarted) return stopped ?? Failed;
+            return now != null ? Consent.YesAndDisconnect : Consent.Yes;
+        }, async () => ending is { IsOwn: false } or { Session: not null } && await Connection() == ending, async () => ending?.Session is { } session && await Disconnect(session), () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
+        if (started == Started.No) return stopped ?? Failed;
+        if (started == Started.ByService) closeApp();
         if (isJson) Report("installing", found, ending != null, null);
         else output.WriteLine("The installer is running. It replaces this command too, so ask in a minute how it went: “passtunnel update --check”");
-        return Started;
+        return IsStarted;
+    }
+
+    /// If the service does not answer, it does not take the update either.
+    private async Task<bool> Disconnect(string session)
+    {
+        try { return (await service.Send(new Request("disconnect", SessionId: session))).Code != "not_connected"; }
+        catch (ServiceFailure) { return false; }
     }
 
     /// <returns>Null when the user said yes.</returns>
-    private int? Asked(string ending) => ask($"{ending} Continue? [y/N] ") switch
+    private int? Asked(Ending ending) => ask($"{ending.Words} Continue? [y/N] ") switch
     {
         true => null,
         false => Error(Refused, "cancelled", "Cancelled. Nothing was changed."),
-        null => Error(Refused, "input_required", $"{ending} Add --yes if that is fine.")
+        null => Error(Refused, "input_required", $"{ending.Words} Add --yes if that is fine.")
     };
 
-    /// What the user has to know about a connection first, or null when there is none.
-    private async Task<string?> Ending()
+    /// A connection that the update would end.
+    /// <param name="Session">What the service calls it. Without that nobody can agree to its end.</param>
+    private sealed record Ending(bool IsOwn, string? Session = null)
     {
-        const string own = "The update ends the VPN connection.", others = "Another user of this PC is connected. The update ends that connection.";
+        /// What the user has to know about it first.
+        public string Words => IsOwn ? "The update ends the VPN connection." : "Another user of this PC is connected. The update ends that connection.";
+    }
+
+    /// Null when there is none.
+    private async Task<Ending?> Connection()
+    {
         try
         {
-            if ((await TunnelStatus.Read(service, time).ConfigureAwait(false)).Code is "connected" or "connecting") return own;
+            if (await TunnelStatus.Read(service, time).ConfigureAwait(false) is { Code: "connected" or "connecting" } there) return new(true, there.SessionId);
         }
         catch (ServiceFailure e) when (e.State is ServiceState.NotInstalled or ServiceState.NotRunning or ServiceState.NoAccess) { }
         // Better one question too many.
-        catch (Exception) { return own; }
-        return updater.Installer.HasConnection ? others : null;
+        catch (Exception) { return new(true); }
+        return updater.Installer.HasConnection ? new(false) : null;
     }
 
     private int Tell(UpdateProblem problem, LastUpdate? last = null) => problem switch

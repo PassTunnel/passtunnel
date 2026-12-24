@@ -303,12 +303,14 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `profileId` | with `connecting` and `connected`: what the app called the profile |
 | `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
+| `sessionId` | only in the reply to `status`, with `connecting` and `connected`: the name of this one connection. `disconnect` can carry it, and then ends no other: the answer is `not_connected`. Without it, `disconnect` ends whichever there is, as an older app expects |
 | `signInSent` | see below |
 
 | Code | |
 |---|---|
 | `not_a_member`, `membership_unknown`, `restricted_client` | this client may ask for nothing ([Who may ask](#who-may-ask)). Nothing was looked at |
 | `no_pipe_for_new_members` | from the client, not from the service: it runs, but its second pipe is missing. Nothing was sent |
+| `updating` | an installer is at work and may have to stop the service again. It ends with the installer |
 | `sign_in_refused` | the server refused, with its reason if it gave one |
 | `sign_in_expired` | the server asked for a new code, or no longer accepts its session token |
 | `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
@@ -324,6 +326,23 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 tell when it sends the sign-in, and logs its first line about the encryption only after the server's answer to it. So the service
 goes by the state `AUTH`, which comes with the server's very first packet: from there on it says "sent", also if the server was too
 slow or its certificate was refused. It says "not sent" only if OpenVPN has ended by itself without that state.
+
+### Updates
+
+With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
+newer than the installed one. What a hostile one could try:
+
+| | |
+|---|---|
+| name a file, a folder, a program or an argument | there is no field for it. The version and the hash come from the signed text, the session and the SID from the token |
+| a link, a file of somebody else, or an exchange between check and start | the service opens no file of a user: the bytes come through the pipe into `state\update`, which administrators alone can open. Setup copies them to `%ProgramFiles%\PassTunnel.update`, checks the copy, and starts it without closing it |
+| an older or changed version | refused before the first byte of the installer, and by Setup once more. After an installation that was cut off, it must not be older than the files that are there either |
+| end the connection or the app of somebody else | refused. Nothing in this way ends an app, or a connection of anybody |
+| fill the disk, or keep the service busy | only with a genuine statement that is newer; one upload at a time on the PC, as many bytes as were signed, 15 seconds without a byte or two minutes in all end it, and five in an hour for each user. The files are deleted at once, and when the service starts |
+| keep others from updating | for two minutes at a time, five times in an hour. Each can still have an administrator do it |
+| stop the service again and again with updates that fail | after one that failed there is an hour's pause for everybody, also after a restart of the service. Nobody is connected then |
+
+The program that installs is no part of the service and in no job, so it goes on when the service ends. It never waits for the service's answer.
 
 ### One side at a time
 

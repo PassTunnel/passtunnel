@@ -23,7 +23,12 @@ internal static class UpdateClicks
             return 2;
         }
         Directory.CreateDirectory(folder);
-        if (!Directory.Exists(Path.Combine(DiskFiles.DefaultRoot, "profiles"))) Example.Store(app, folder);
+        if (!Directory.Exists(Path.Combine(DiskFiles.DefaultRoot, "profiles")))
+        {
+            // In a program of its own: it loads a library of the installed files, which the installer would find in use.
+            using var store = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["store", app, folder]) { UseShellExecute = false })!;
+            store.WaitForExit();
+        }
         try
         {
             Go(app, folder, version, args[3]);
@@ -75,6 +80,8 @@ internal static class UpdateClicks
             return;
         }
 
+        using var self = Process.GetCurrentProcess();
+        var here = self.SessionId;
         var clock = Stopwatch.StartNew();
         if (!process.WaitForExit(TimeSpan.FromMinutes(4)))
         {
@@ -86,7 +93,7 @@ internal static class UpdateClicks
         while (next == null && clock.Elapsed < TimeSpan.FromMinutes(6))
         {
             Thread.Sleep(500);
-            next = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.Id != process.Id);
+            next = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.Id != process.Id && one.SessionId == here);
         }
         if (next == null) throw new InvalidOperationException("the app was not opened again");
         window = Window(next);
@@ -132,7 +139,7 @@ internal static class UpdateClicks
         return 1;
     }
 
-    private static nint Window(Process process)
+    internal static nint Window(Process process)
     {
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < TimeSpan.FromSeconds(60))
@@ -149,7 +156,7 @@ internal static class UpdateClicks
     private static AutomationElement? Find(AutomationElement page, ControlType type, string name) => page.FindFirst(TreeScope.Descendants,
         new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, type), new PropertyCondition(AutomationElement.NameProperty, name)));
 
-    private static AutomationElement Wait(AutomationElement page, ControlType type, string name, string what)
+    internal static AutomationElement Wait(AutomationElement page, ControlType type, string name, string what)
     {
         for (var i = 0; i < 240; i++)
         {
@@ -159,7 +166,7 @@ internal static class UpdateClicks
         throw new InvalidOperationException($"{what} did not come (\"{name}\"), but: {string.Join(" | ", WhatItSays(page))}");
     }
 
-    private static void Click(AutomationElement page, string name)
+    internal static void Click(AutomationElement page, string name)
     {
         var button = Wait(page, ControlType.Button, name, "a button");
         for (var i = 0; i < 40 && !button.Current.IsEnabled; i++) Thread.Sleep(250);

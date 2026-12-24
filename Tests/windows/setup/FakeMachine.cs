@@ -6,7 +6,7 @@ namespace PassTunnel.Setup.Checks;
 internal sealed class PowerCut : Exception;
 
 /// A folder below Program Files.
-internal sealed record Files(ReleaseVersion Version, bool HasState = false, bool IsProtected = true);
+internal sealed record Files(ReleaseVersion Version, bool HasState = false, bool IsProtected = true, bool IsWhole = true);
 
 /// A computer in memory, as strict as Windows where it matters: a folder in use cannot be moved, and nothing starts that is not complete.
 internal sealed class FakeMachine : IMachine
@@ -105,9 +105,12 @@ internal sealed class FakeMachine : IMachine
         Writes?.Invoke(text);
     }
 
+    /// The registry does not let itself be read.
+    public bool RecordFails { get; set; }
+
     public Record Record
     {
-        get => Kept;
+        get => RecordFails ? throw new InvalidOperationException("this fails") : Kept;
         set => RecordValues.Write(value, (name, content) =>
         {
             static string? Text(object? value) => value is string[] lines ? string.Join('|', lines) : value?.ToString();
@@ -131,11 +134,23 @@ internal sealed class FakeMachine : IMachine
         Folders.Remove(from);
     });
 
-    public void Delete(Place place) => Do(() =>
+    public void Delete(Place place)
     {
-        if (place == Place.Installed) NeedFree("the files are deleted");
-        Folders.Remove(place);
-    });
+        try
+        {
+            Do(() =>
+            {
+                if (place == Place.Installed) NeedFree("the files are deleted");
+                Folders.Remove(place);
+            });
+        }
+        // One file is in use, and the others are gone.
+        catch (InvalidOperationException) when (Exists(place))
+        {
+            Folders[place] = Folders[place] with { IsWhole = false };
+            throw;
+        }
+    }
 
     public void MoveState(Place from, Place to)
     {
@@ -162,7 +177,44 @@ internal sealed class FakeMachine : IMachine
         HasConnection |= ConnectsMeanwhile;
     }
 
+    /// The app and the command of a silent update do, another one may not.
+    public bool EndsByItself { get; set; }
+
+    public bool AppEnds()
+    {
+        if (AppRuns && EndsByItself) Do(() => AppRuns = false);
+        HasConnection |= ConnectsMeanwhile;
+        return !AppRuns;
+    }
+
     public bool HasConnection { get; set; }
+
+    /// Somebody connects after the last look, just before the service stops.
+    public bool ConnectsAtTheEnd { get; set; }
+
+    /// The installer was ended and the setup goes on alone, so the service connects, and somebody does with this version.
+    public ReleaseVersion? ConnectsWith { get; set; }
+
+    /// Another installer is at work and does not end.
+    public bool IsLocked { get; set; }
+
+    /// This one keeps the others out.
+    public bool IsAlone { get; private set; }
+    public IDisposable? KeepOthersOut()
+    {
+        if (IsLocked) return null;
+        IsAlone = true;
+        return new Reservation(() => IsAlone = false);
+    }
+
+    /// The service of `ConnectsWith` neither stops nor says no.
+    public bool Hangs { get; set; }
+
+    /// Whether an update without a yes has ended one.
+    public bool HasLostConnection { get; private set; }
+
+    /// Whether the service connects anybody, also while an installer runs.
+    public bool Connects => State == ServiceState.Running && !IsStopping && !Kept.IsUnfinished;
 
     /// Somebody connects while the app is closed.
     public bool ConnectsMeanwhile { get; set; }
@@ -184,18 +236,38 @@ internal sealed class FakeMachine : IMachine
         State = ServiceState.Missing;
     });
 
-    public void StartService() => Do(() =>
+    public void StartService()
     {
+        if (State != ServiceState.Running || IsStopping) Start();
+    }
+
+    /// Windows does not say yet that it has stopped.
+    public bool IsStopping { get; set; }
+
+    private void Start() => Do(() =>
+    {
+        IsStopping = false;
         Need(State != ServiceState.Missing, "a missing service is started");
         var files = Folders.GetValueOrDefault(Place.Installed);
         Need(IsServiceOurs, "another program is started as our service");
         if (files == null || !files.IsProtected || Members == null || files.Version == Broken) throw new InvalidOperationException("the service does not keep running");
         Folders[Place.Installed] = files with { HasState = true };
         State = ServiceState.Running;
+        HasConnection |= files.Version == ConnectsWith;
     });
+
+    public bool StopIdleService()
+    {
+        if (Hangs && State == ServiceState.Running && Folders[Place.Installed].Version == ConnectsWith) throw new TimeoutException("the service does not stop");
+        HasConnection |= ConnectsAtTheEnd;
+        if (HasConnection) return false;
+        StopService();
+        return true;
+    }
 
     public void StopService() => Do(() =>
     {
+        (HasLostConnection, HasConnection) = (HasLostConnection || HasConnection, false);
         if (State == ServiceState.Running) State = ServiceState.Stopped;
     });
 

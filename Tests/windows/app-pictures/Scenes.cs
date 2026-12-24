@@ -262,6 +262,14 @@ internal static class Scenes
         new("13-settings-install-narrow", () => Settings(settings => settings.GetsBetas = true, new(1, 9, 0, 2)), Narrow, After: ScrollToEnd),
         new("13-settings-downloading", () => Settings(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4)), After: ScrollToEnd),
         new("13-settings-downloading-narrow", () => Settings(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4)), Narrow, After: ScrollToEnd),
+        new("13-settings-updated", () => Settings(settings =>
+        {
+            (settings.NewVersion, settings.Update) = (null, UpdateState.UpToDate);
+            settings.LastUpdated = (new(1, 9, 0), Now.AddDays(-1));
+        }), Title: "Updates by itself", After: ScrollToEnd),
+        new("13-settings-cannot-update", () => Settings(settings => (settings.CannotUpdateItself, settings.LastUpdated) = (true, (new(1, 8, 0), Now.AddDays(-9)))), Narrow, After: ScrollToEnd),
+        new("13-settings-not-looking", () => Settings(settings => (settings.CheckForUpdates, settings.NewVersion, settings.Update) = (false, null, UpdateState.Unknown)), After: ScrollToEnd),
+        new("13-settings-starting", () => Settings(settings => settings.Step = UpdateStep.Starting), Narrow, After: ScrollToEnd),
         new("13-settings-asking", () => Settings(settings => settings.Step = UpdateStep.Asking), Narrow, After: ScrollToEnd),
         new("13-settings-installing", () => Settings(settings => settings.Step = UpdateStep.Installing), Narrow, After: ScrollToEnd),
         new("13-settings-not-genuine", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), After: ScrollToEnd),

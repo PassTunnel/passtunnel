@@ -18,8 +18,10 @@ internal static class UpdateCommandChecks
         ("command line: update says what is missing before it downloads", NotHere),
         ("command line: update asks before it ends a connection, and --yes answers", Asks),
         ("command line: update asks about a connection that came up meanwhile", AsksAgain),
+        ("command line: update ends the connection that was there, and no later one", OneYes),
         ("command line: update installs no beta when betas are turned off meanwhile", BetasOff),
         ("command line: update answers nothing that Windows asks", Declined),
+        ("command line: update gives it to the service, tells the app to end, and says nothing of Windows", ByService),
         ("command line: update can be interrupted", Interrupted),
         ("command line: update takes no other words", Words)
     ];
@@ -40,7 +42,7 @@ internal static class UpdateCommandChecks
             questions.Add(question);
             whileAsked?.Invoke();
             return says;
-        }, cancel).GetAwaiter().GetResult();
+        }, () => world.Installer.Closed++, cancel).GetAwaiter().GetResult();
         if (words.Contains("--json")) That(output.ToString().Trim().Split('\n').Length == 1, $"not one line of JSON: {output}{errors}");
         return new(exit, output.ToString(), errors.ToString(), questions);
     }
@@ -167,9 +169,9 @@ internal static class UpdateCommandChecks
         var alone = UpdateChecks.Offer();
         Run(alone, "");
         That(alone.Installer.Chosen is { Version: "9.8.7", EndsConnection: false }, "a connection may end that nobody was asked about");
-        // Whoever says yes beforehand means also one that comes up while Windows asks.
+        // Whoever says yes beforehand means what is there when it begins.
         Run(alone = UpdateChecks.Offer(), "--yes");
-        That(alone.Installer.Chosen is { EndsConnection: true }, "--yes does not count for later");
+        That(alone.Installer.Chosen is { EndsConnection: false }, "--yes counts for a later one");
         // Without a service there is no connection. One that does not say is asked about.
         foreach (var (state, asks) in new[] { ((ServiceState?)ServiceState.NotRunning, false), (ServiceState.NotInstalled, false), (null, true) })
         {
@@ -189,6 +191,22 @@ internal static class UpdateCommandChecks
             world.Service.AnswersStatus = () => Task.FromResult(asked++ == 0 ? new Reply("disconnected") : FakeService.Connected);
             var said = Run(world, "", says);
             Same((says ? 10 : 4, 1, says ? 1 : 0), (said.Exit, said.Questions.Count, world.Installer.Started.Count), "after the answer");
+        }
+    }
+
+    private static void OneYes()
+    {
+        var (first, second) = (FakeService.Connected with { ProfileId = "work", Since = Start }, FakeService.Connected with { ProfileId = "work", Since = Start.AddMinutes(1) });
+        foreach (var (what, later, ends) in new[] { ("the same", first, 1), ("a later one", second, 0), ("another profile", first with { ProfileId = "home" }, 0) })
+        {
+            var world = UpdateChecks.Offer();
+            world.Service.Status = first;
+            world.Service.AnswersStatus = () => Task.FromResult(world.Installer.Handed.Count == 0 ? first : later);
+            world.Installer.Replies.Clear();
+            world.Installer.Replies.Enqueue(new("already_connected"));
+            Error(Run(world, "--yes --json"), 9, "update_failed");
+            // Also after the end of the right one: then it is somebody else's.
+            Same((ends, ends + 1, 0), (world.Service.Status.Code == "connected" ? 0 : 1, world.Installer.Handed.Count, world.Installer.Started.Count), what);
         }
     }
 
@@ -221,6 +239,25 @@ internal static class UpdateCommandChecks
             world.Installer.Problem = problem;
             Error(Run(world, "--yes --json"), exit, code);
         }
+    }
+
+    private static void ByService()
+    {
+        var world = UpdateChecks.Offer();
+        world.Installer.Replies.Clear();
+        world.Installer.Replies.Enqueue(new("update_started"));
+        var said = Run(world, "");
+        Same((10, 1, 0, 1), (said.Exit, world.Installer.Handed.Count, world.Installer.Started.Count, world.Installer.Closed), "by the service");
+        That(!said.Errors.Contains("Windows asks"), "it speaks of a question that nobody asks");
+        said = Run(world = UpdateChecks.Offer(), "");
+        Same((10, 1, 0), (said.Exit, world.Installer.Started.Count, world.Installer.Closed), "without the service");
+        That(said.Errors.Contains("Windows asks"), "it does not speak of the question");
+        // Its own connection, after a yes.
+        world = Connected(UpdateChecks.Offer());
+        world.Installer.Replies.Clear();
+        world.Installer.Replies.Enqueue(new("already_connected"));
+        world.Installer.Replies.Enqueue(new("update_started"));
+        Same((10, true), (Run(world, "--yes").Exit, world.Service.Ops.Contains("disconnect")), "with a connection");
     }
 
     private static void Interrupted()

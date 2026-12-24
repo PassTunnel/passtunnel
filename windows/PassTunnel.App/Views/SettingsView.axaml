@@ -84,6 +84,17 @@
         </Grid>
       </Border>
       <Border Classes="card" Padding="16,10" MinHeight="60">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" IsEnabled="{Binding CheckForUpdates}">
+          <StackPanel VerticalAlignment="Center" Spacing="1">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.InstallUpdates}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.InstallUpdatesWhy}" />
+          </StackPanel>
+          <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                     Text="{Binding InstallsAutomatically, Converter={x:Static v:SettingsView.OnOff}}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding InstallsAutomatically}" AutomationProperties.Name="{x:Static t:Texts.InstallUpdates}" />
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="16,10" MinHeight="60">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
           <StackPanel VerticalAlignment="Center" Spacing="1">
             <TextBlock Classes="wrap" Text="{x:Static t:Texts.GetBetas}" />
@@ -99,6 +110,8 @@
           <StackPanel VerticalAlignment="Center" Spacing="1">
             <TextBlock Classes="wrap" Text="{Binding UpdateText}" AutomationProperties.LiveSetting="Polite" />
             <TextBlock Classes="note" Text="{Binding LastUpdateCheckText}" />
+            <TextBlock Classes="note" Text="{Binding LastUpdatedText}" IsVisible="{Binding WasUpdated}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.CannotUpdateItself}" IsVisible="{Binding ShowsCannotUpdate}" />
             <TextBlock Classes="note waiting" Text="{Binding ProblemText}" IsVisible="{Binding HasProblem}" AutomationProperties.LiveSetting="Polite" />
             <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.OpenDownload}" Command="{Binding OpenDownload}" HorizontalAlignment="Left"
                     IsVisible="{Binding HasNewVersion}" />

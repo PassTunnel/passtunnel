@@ -11,7 +11,7 @@ namespace PassTunnel.Setup;
 /// This computer. The places are fixed: nothing here comes from a user who is not an administrator.
 internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 {
-    private const string RecordKey = @"SOFTWARE\PassTunnel";
+    private const string RecordKey = InstalledVersion.Key;
     private const string State = "state";
     private static readonly string Programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     private static readonly string System32 = Environment.SystemDirectory;
@@ -22,11 +22,75 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// A folder that only administrators can even read. The installer makes it, runs this program in it and takes it away.
     public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
 
+    /// That program while an installer runs, which goes on when only the installer is ended.
+    public static List<Process> SetupsOfInstallers => ProcessesOf(Path.Combine(Path.GetDirectoryName(Result)!, "PassTunnel.Setup.exe"));
+
+    /// The lock of `OPEN_TOOLS` in PassTunnel.nsi.
+    public IDisposable? KeepOthersOut()
+    {
+        var folder = Path.GetDirectoryName(Result)!;
+        var clock = Stopwatch.StartNew();
+        return Alone(Take, () =>
+        {
+            var setups = SetupsOfInstallers;
+            foreach (var setup in setups) setup.Dispose();
+            return setups.Count > 0;
+        }, () => clock.Elapsed, () => Thread.Sleep(1000));
+
+        IDisposable? Take()
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) new DirectoryInfo(folder).Create(ForAdministrators);
+                return new Lock(new(Path.Combine(folder, InstalledVersion.Lock), FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose), folder);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    /// <param name="take">Null while an installer has the lock.</param>
+    /// <param name="hasSetup">Whether the setup of an installer runs. It goes on when only the installer is ended, and that one's lock is gone then.</param>
+    internal static IDisposable? Alone(Func<IDisposable?> take, Func<bool> hasSetup, Func<TimeSpan> clock, Action pause)
+    {
+        IDisposable? taken = null;
+        for (; (taken ??= take()) == null || hasSetup(); pause())
+        {
+            if (clock() < TimeSpan.FromMinutes(30)) continue;
+            taken?.Dispose();
+            return null;
+        }
+        return taken;
+    }
+
+    private sealed class Lock(FileStream file, string folder) : IDisposable
+    {
+        public void Dispose()
+        {
+            file.Dispose();
+            // What an installer that was ended has left there, the next one deletes.
+            try { Directory.Delete(folder); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// Nobody else can even read what is in a folder with it.
+    public static DirectorySecurity ForAdministrators
+    {
+        get
+        {
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+            return security;
+        }
+    }
+
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
+    /// Where the service puts an update that it has taken from a user. Administrators alone can open it.
+    public static string Staged => Path.Combine(FolderOf(Place.Installed), State, "update");
     public static string InstalledSetup => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe");
     private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
-    private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", _ => "" });
+    private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", Place.Undone => ".undone", _ => "" });
 
     public void Say(string text) => say(text);
 
@@ -227,15 +291,29 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    /// Where this runs, not in the session of somebody else.
+    /// Those of the silent update itself have a minute: the app ends when the installer has started, and `passtunnel update` too.
+    public bool AppEnds()
+    {
+        Person.ReachOthers();
+        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+        {
+            if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
+            if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
+        }
+    }
+
+    /// In the Windows session where this runs, not in that of somebody else.
     public static bool IsAppRunning
     {
         get
         {
             using var self = Process.GetCurrentProcess();
-            return ProcessesOf(App).Any(process => process.SessionId == self.SessionId);
+            return RunsAppIn(self.SessionId);
         }
     }
+
+    public static bool RunsAppIn(int session) => ProcessesOf(App).Any(process => process.SessionId == session);
+    public static bool RunsAppBeside(int session) => ProcessesOf(App).Any(process => process.SessionId != session);
 
     private static List<Process> ProcessesOf(string program) =>
         [.. Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program)).Where(process => program.Equals(PathOf((uint)process.Id), StringComparison.OrdinalIgnoreCase))];
@@ -300,16 +378,29 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
+    private const int SharingViolation = unchecked((int)0x80070020);
+
     /// Whether a program has it open to write. Whoever reads it does not count.
     private static bool IsWritten(string path)
     {
-        const int sharingViolation = unchecked((int)0x80070020);
         try
         {
             new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose();
             return false;
         }
-        catch (IOException e) { return e.HResult == sharingViolation; }
+        catch (IOException e) { return e.HResult == SharingViolation; }
+    }
+
+    /// As long as this is open, the service cannot begin a connection: it opens the log to write before anything else.
+    /// <returns>Null when there is one.</returns>
+    private FileStream? KeepFromConnecting()
+    {
+        FileStream log;
+        try { log = new FileStream(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read); }
+        catch (IOException e) when (e.HResult == SharingViolation) { return null; }
+        if (ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count == 0) return log;
+        log.Dispose();
+        return null;
     }
 
     private static string ServiceProgram => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Service.exe");
@@ -319,7 +410,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public void CreateService() => WindowsService.Add(ServiceProgram);
     public void DeleteService() => WindowsService.Remove(Setup.Name);
     public void StartService() => WindowsService.Run();
-    public void StopService() => WindowsService.Halt();
+    public void StopService() => WindowsService.Halt(say);
+    public bool StopIdleService() => WindowsService.Halt(say, KeepFromConnecting);
 
     // MARK: the driver
 

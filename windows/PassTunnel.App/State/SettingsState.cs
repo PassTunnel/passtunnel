@@ -12,8 +12,8 @@ public enum ServiceState { Ready, NotRunning, NotInstalled, NoAccess, Limited }
 public enum UpdateState { Unknown, Checking, UpToDate, Available, Failed }
 
 /// Where the installing of an update is.
-/// `Asking`: Windows asks for administrator rights. `Installing`: the installer runs, and will close this app.
-public enum UpdateStep { None, Downloading, Asking, Installing }
+/// `Starting`: the service checks it. `Asking`: Windows asks for administrator rights. `Installing`: the installer runs, and this app will close.
+public enum UpdateStep { None, Downloading, Starting, Asking, Installing }
 
 /// Why an update was not installed. Nothing has changed then.
 public enum UpdateProblem
@@ -39,7 +39,7 @@ public enum UpdateProblem
 
 public sealed class SettingsState(AppState app, IAppActions actions) : Observable
 {
-    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, checkForUpdates = true, getsBetas, installsUpdates;
+    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, checkForUpdates = true, installsAutomatically = true, cannotUpdateItself, getsBetas, installsUpdates;
     private ServiceState service;
     private int clearCodeIndex = 1, themeIndex;
     private UpdateState update;
@@ -48,6 +48,7 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
     private UpdateProblem? problem;
     private double downloaded;
     private DateTimeOffset? lastUpdateCheck;
+    private (ReleaseVersion Version, DateTimeOffset At)? lastUpdated;
 
     public bool StartWithWindows { get => startWithWindows; set => Set(ref startWithWindows, value); }
     public bool WaitForFreshCode { get => waitForFreshCode; set => Set(ref waitForFreshCode, value); }
@@ -80,6 +81,18 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
 
     public bool CheckForUpdates { get => checkForUpdates; set => Set(ref checkForUpdates, value); }
 
+    /// Counts only with `CheckForUpdates`.
+    public bool InstallsAutomatically { get => installsAutomatically; set => Set(ref installsAutomatically, value); }
+
+    /// It has tried several times.
+    public bool CannotUpdateItself { get => cannotUpdateItself; set => Set(ref cannotUpdateItself, value); }
+    public bool ShowsCannotUpdate => cannotUpdateItself && !HasProblem && checkForUpdates && installsAutomatically && step == UpdateStep.None;
+
+    /// Null: never, or by an older version, which did not note it.
+    public (ReleaseVersion Version, DateTimeOffset At)? LastUpdated { get => lastUpdated; set => Set(ref lastUpdated, value); }
+    public bool WasUpdated => lastUpdated != null;
+    public string? LastUpdatedText => lastUpdated is { } last ? string.Format(Texts.LastUpdated, last.Version, last.At.ToString("g")) : null;
+
     /// Off for whoever has a stable version, unless the user turns it on.
     public bool GetsBetas { get => getsBetas; set => Set(ref getsBetas, value); }
     public UpdateState Update { get => update; set => Set(ref update, value); }
@@ -101,6 +114,7 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
     public string UpdateText => step switch
     {
         UpdateStep.Downloading => string.Format(Texts.UpdateDownloading, newVersion),
+        UpdateStep.Starting => string.Format(Texts.UpdateStarting, newVersion),
         UpdateStep.Asking => Texts.UpdateAsking,
         UpdateStep.Installing => Texts.UpdateInstalling,
         _ => update switch

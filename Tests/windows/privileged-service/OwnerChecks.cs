@@ -11,9 +11,9 @@ internal static class OwnerChecks
 {
     private const uint AlicePlace = 2, BobPlace = 3;
     private const string Staff = "S-1-5-21-9-513";
-    private static readonly Caller Alice = new("S-1-5-21-1", AlicePlace, []), Bob = new("S-1-5-21-2", BobPlace, []);
+    internal static readonly Caller Alice = new("S-1-5-21-1", AlicePlace, []), Bob = new("S-1-5-21-2", BobPlace, []);
 
-    private sealed class FakeSession(string owner) : ISession
+    internal sealed class FakeSession(string owner) : ISession
     {
         private readonly TaskCompletionSource<Reply> connected = new(), ended = new();
         private Action<Reply>? onEnd;
@@ -30,7 +30,10 @@ internal static class OwnerChecks
         {
             if (Stopped != null) return;
             Stopped = reason;
-            var end = new Reply("disconnected", Reason: reason);
+            End(new Reply("disconnected", Reason: reason));
+        }
+
+        public void End(Reply end) =>
             // As the real one does: on a thread of its own.
             Task.Run(() =>
             {
@@ -38,11 +41,10 @@ internal static class OwnerChecks
                 connected.TrySetResult(end);
                 ended.SetResult(end);
             });
-        }
     }
 
     /// A service with the tunnel Alice started, and who is signed in where.
-    private sealed class World
+    internal sealed class World
     {
         public Dictionary<uint, string?> SignedIn { get; } = new() { [0] = "", [AlicePlace] = @"PC\alice", [BobPlace] = @"PC\bob" };
         public HashSet<string>? Members { get; set; } = [Alice.User, Bob.User];
@@ -50,13 +52,16 @@ internal static class OwnerChecks
         public SessionManager Manager { get; }
         public Action? WhileChecking { get; set; }
 
+        /// An installer is at work.
+        public bool IsBeingInstalled { get; set; }
+
         public World(PassTunnelCore core, bool isUp = true, Caller? by = null, Action<World>? before = null)
         {
             Manager = new(core, (owner, _, _) =>
             {
                 WhileChecking?.Invoke();
                 return Session = new FakeSession(owner);
-            }, place => SignedIn.GetValueOrDefault(place, ""), () => Members);
+            }, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled);
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
@@ -66,6 +71,7 @@ internal static class OwnerChecks
 
         /// As an app from before the service knew profiles.
         public Task<Reply> ConnectUnnamed(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n")));
+        public Reply End(Caller caller, string? session) => Manager.Handle(caller, new Request("disconnect", SessionId: session)).GetAwaiter().GetResult();
         public Reply Ask(Caller caller, string what) => Manager.Handle(caller, new Request(what)).GetAwaiter().GetResult();
     }
 
@@ -90,6 +96,18 @@ internal static class OwnerChecks
         world.Ask(Bob, "disconnect");
         Check("ending another session does not overwrite it", world.Ask(Alice, "status").LastEnd?.ProfileId == "first"
             && world.Ask(Bob, "status").LastEnd is { ProfileId: "second", ConnectMilliseconds: null });
+
+        var renewed = new World(core);
+        var first = renewed.Ask(Alice, "status").SessionId;
+        renewed.Ask(Alice, "disconnect");
+        _ = renewed.Connect(Alice);
+        var second = renewed.Ask(Alice, "status").SessionId;
+        renewed.Session!.ComeUp();
+        Check("each session has a name of its own, from its first moment to its end", first != null && second != null && first != second
+            && renewed.Ask(Alice, "status").SessionId == second && renewed.Connect(Alice).Result.SessionId == null);
+        Check("a disconnect for one that is over ends no later one", renewed.End(Alice, first).Code == "not_connected" && renewed.Session.Stopped == null
+            && renewed.End(Bob, second).Code == "not_owner" && renewed.Session.Stopped == null && renewed.End(Alice, second).Code == "disconnected");
+
         Check("a profile's name is short and has nothing but letters, digits and dashes", new[] { "", new string('a', 65), "Work", "a/b", "a\n", "é" }
             .All(id => world.Manager.Handle(Alice, new Request("connect", ProfileId: id)).Result.Code == "bad_request"));
 
@@ -98,7 +116,7 @@ internal static class OwnerChecks
         var old = world.ConnectUnnamed(Alice);
         world.Session!.ComeUp();
         Check("an older app gets only what it knows", new[] { old.Result, world.Ask(Alice, "status"), world.Ask(Alice, "disconnect"), world.Ask(Alice, "status") }
-            .All(reply => reply is { ProfileId: null, Since: null, ConnectMilliseconds: null, LastEnd: null }));
+            .All(reply => reply is { ProfileId: null, Since: null, ConnectMilliseconds: null, LastEnd: null, SessionId: null }));
 
         world = new World(core, isUp: false);
         world.Manager.SignedOut(AlicePlace);
@@ -127,7 +145,7 @@ internal static class OwnerChecks
         world = new World(core, by: Alice with { WindowsSession = 0 });
         world.Manager.CheckOwner();
         Check("so does one of a scheduled task, where nobody signs in", world.Session!.Stopped == null);
-        new SessionManager(core, (_, _, _) => throw new InvalidOperationException(), _ => "", () => null).CheckOwner();
+        new SessionManager(core, (_, _, _) => throw new InvalidOperationException(), _ => "", () => null, () => false).CheckOwner();
 
         Admission(core);
 

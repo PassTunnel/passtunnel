@@ -208,14 +208,20 @@ internal sealed class FakeService : IService
         var result = await (request.Op switch
         {
             "connect" => Connect(request),
-            "disconnect" => Disconnect(),
+            "disconnect" => request.SessionId is { } meant && meant != Named(await (AnswersStatus?.Invoke() ?? Task.FromResult(Status))).SessionId ? Task.FromResult(new Reply("not_connected")) : Disconnect(),
             _ => AnswersStatus?.Invoke() ?? Task.FromResult(Status)
         });
         if (request.Op == "connect" && result.Code == "connected")
             (current, since) = (request.ProfileId, time.GetUtcNow());
-        if (result.Code == "connected") result = result with { ProfileId = result.ProfileId ?? current, Since = result.Since ?? since };
+        result = Named(result);
         // As it comes out of the pipe: what the service leaves out must not be missed.
         return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
+    }
+
+    private Reply Named(Reply reply)
+    {
+        if (reply.Code == "connected") reply = reply with { ProfileId = reply.ProfileId ?? current, Since = reply.Since ?? since };
+        return reply.Code is "connecting" or "connected" ? reply with { SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" } : reply;
     }
 
     public void Reset()
@@ -290,6 +296,8 @@ internal sealed class FakeClipboard : IClipboard
 internal sealed class FakeDesktop : IDesktop
 {
     public bool IsWindowVisible { get; set; } = true;
+    public bool IsMinimized { get; set; }
+    public bool IsWindowOpen => IsWindowVisible || IsMinimized;
     public bool HasExited { get; private set; }
     public List<Notice> Notices { get; } = [];
     public List<string> Opened { get; } = [];
@@ -378,6 +386,39 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
     /// Set while Windows asks.
     public TaskCompletionSource? Asks { get; set; }
     public LastUpdate? Last { get; set; }
+    public LastUpdate? Updated { get; set; }
+    public ReleaseVersion? Unfinished { get; set; }
+    public bool IsOpenElsewhere { get; set; }
+
+    /// Of the service, one after the other, and the last one again and again. Null: it does not run.
+    public Queue<Reply?> Replies { get; } = new([null]);
+
+    /// How often `passtunnel update` has told the app to end.
+    public int Closed { get; set; }
+
+    /// What happens while the service has it, before it replies. Only once.
+    public Action? Meanwhile { get; set; }
+
+    /// Set while the service takes its time.
+    public TaskCompletionSource? Works { get; set; }
+
+    /// What the service has got: the statement, the installer, and whether the app comes back without its window.
+    public List<(byte[] Statement, byte[] Installer, bool InBackground)> Handed { get; } = [];
+
+    public async Task<Reply> Hand(byte[] statement, bool inBackground, Stream installer)
+    {
+        World.That(folder.IsHeld, "the folder is free while the service gets it");
+        if ((Replies.Count > 1 ? Replies.Dequeue() : Replies.Peek()) is not { } reply) throw new ServiceFailure(ServiceState.NotRunning, false);
+        using var file = new MemoryStream();
+        await installer.CopyToAsync(file);
+        Handed.Add((statement, file.ToArray(), inBackground));
+        var meanwhile = Meanwhile;
+        Meanwhile = null;
+        meanwhile?.Invoke();
+        if (Works is { } works) await works.Task;
+        if (reply.Code == UpdateCodes.Started) Last = new(World.Newer, null, World.Start);
+        return reply;
+    }
 
     /// The files that were there each time it was started.
     public List<Dictionary<string, byte[]>> Started { get; } = [];
@@ -428,7 +469,6 @@ internal sealed class FakeUpdateFolder : IUpdateFolder
     public IDisposable? Open()
     {
         if (IsHeld) return null;
-        Files.Clear();
         IsHeld = true;
         return new Held(this);
     }
@@ -437,6 +477,22 @@ internal sealed class FakeUpdateFolder : IUpdateFolder
     {
         World.That(IsHeld, "a file is written into a folder that others can use");
         return Error is { } code ? new Full(code) : new Kept(content => Files[name] = content);
+    }
+
+    /// Called after a file was opened.
+    public Action<string>? OnRead { get; set; }
+
+    public Stream? Read(string name)
+    {
+        var file = Files.TryGetValue(name, out var content) ? new MemoryStream(content) : null;
+        OnRead?.Invoke(name);
+        return file;
+    }
+
+    public void Empty()
+    {
+        World.That(IsHeld, "the folder is emptied while others can use it");
+        Files.Clear();
     }
 
     public void Clear()
