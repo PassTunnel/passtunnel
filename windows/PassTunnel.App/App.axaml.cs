@@ -102,7 +102,7 @@ public sealed class App : Application
 
     private static byte[] TrayImage(AppState state)
     {
-        using var file = AssetLoader.Open(new Uri($"avares://PassTunnel/Assets/{(state.Active?.IsUp == true ? "PassTunnel" : "NotConnected")}.ico"));
+        using var file = AssetLoader.Open(new Uri($"avares://PassTunnel/Assets/{(state.IsAnyUp ? "PassTunnel" : "NotConnected")}.ico"));
         using var copy = new MemoryStream();
         file.CopyTo(copy);
         return copy.ToArray();

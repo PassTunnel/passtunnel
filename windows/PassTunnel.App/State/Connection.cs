@@ -81,6 +81,8 @@ public enum FailureKind
     Unreadable,
     /// `in_use`
     InUse,
+    /// It cannot be beside another connection of this user.
+    Conflict,
     /// `config_not_allowed`
     ProfileRefused,
     /// Anything else, with its reason

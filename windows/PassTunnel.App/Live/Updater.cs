@@ -234,7 +234,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     /// <param name="progress">From 0 to 1, on any thread.</param>
     /// <param name="mayStart">Asked when everything is there. `No` ends it without a problem.</param>
     /// <param name="isAgreed">After `YesAndDisconnect`: whether what is connected now is still what the user has agreed to end.</param>
-    /// <param name="disconnect">Ends the one that the user has agreed to end, and no other. Only when the service wants nothing else. Returns whether it has.</param>
+    /// <param name="disconnect">Ends those that the user has agreed to end, and no other. Only when the service wants nothing else. Returns whether it has.</param>
     /// <param name="asks">The service does not do it, so Windows asks for an administrator now.</param>
     /// <exception cref="UpdateFailed">Nothing was started.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>

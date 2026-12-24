@@ -59,7 +59,7 @@ public sealed class SilentUpdate
     private bool IsWanted => shown is { CheckForUpdates: true, InstallsAutomatically: true } && updater.CanInstall;
 
     /// Nobody would notice that the app is gone for a moment.
-    private bool IsIdle => !desktop.IsWindowOpen && app is { Dialog: null, Page: not ReviewState, Active: null } && shown.Step == UpdateStep.None;
+    private bool IsIdle => !desktop.IsWindowOpen && app is { Dialog: null, Page: not ReviewState, Connections.Count: 0 } && shown.Step == UpdateStep.None;
 
     /// Several times a second.
     public void Tick()

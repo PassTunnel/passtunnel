@@ -5,11 +5,16 @@ namespace PassTunnel.App.Example;
 /// Answers every wish of the views at once and in memory. It reads no file, sends nothing and leaves the clipboard alone.
 public sealed class ExampleActions(AppState app) : IAppActions
 {
-    public void Connect(ProfileState profile, string? password = null, string? code = null)
+    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null)
     {
+        foreach (var other in instead ?? []) Disconnect(other);
         profile.Connection = ExampleData.Up(profile.Now);
         profile.Activity = ExampleData.ConnectedActivity(profile, profile.Now);
     }
+
+    /// "Lab" overlaps with "Work".
+    public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile) =>
+        profile.Name == "Lab" && app.Profiles.FirstOrDefault(other => other is { Name: "Work", IsActive: true }) is { } work ? [ExampleData.Overlap(work)] : [];
 
     public void Disconnect(ProfileState profile)
     {

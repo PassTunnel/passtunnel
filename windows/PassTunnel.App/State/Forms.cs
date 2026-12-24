@@ -430,43 +430,36 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
     public override Command Close => new(() => app.Dialog = null);
 }
 
-/// Before a second connection: there is one at a time.
-public sealed class SwitchQuestion(ProfileState from, ProfileState to, AppState app) : DialogState
+/// Before the app ends with connections up.
+public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState app, IAppActions actions) : DialogState
 {
-    public override string Title => string.Format(Texts.SwitchQuestion, to.Name);
-    public string Text => string.Format(Texts.SwitchText, from.Name);
-    public string SwitchText => string.Format(Texts.SwitchTo, to.Name);
-    public Command Switch => new(() => { app.Dialog = null; app.Connect(to, from); });
-    public override Command Close => new(() => app.Dialog = null);
-}
+    private bool isDisconnecting;
+    private IReadOnlyList<ProfileState> stillUp = [];
 
-/// Before the app ends with a connection up.
-public sealed class QuitQuestion(ProfileState profile, AppState app, IAppActions actions) : DialogState
-{
-    private bool isDisconnecting, hasFailed;
-
-    public ProfileState Profile => profile;
     public override string Title => Texts.QuitQuestion;
-    public string Text => hasFailed ? string.Format(Texts.QuitFailed, profile.Name) : string.Format(Texts.QuitText, profile.Name);
-    public string QuitText => isDisconnecting ? Texts.Disconnecting : hasFailed ? Texts.QuitAnyway : Texts.DisconnectAndQuit;
+    public string Text => HasFailed ? string.Format(stillUp.Count == 1 ? Texts.QuitFailed : Texts.QuitFailedMany, Names.Join(stillUp))
+        : string.Format(profiles.Count == 1 ? Texts.QuitText : Texts.QuitTextMany, Names.Join(profiles));
+    public string QuitText => isDisconnecting ? Texts.Disconnecting : HasFailed ? Texts.QuitAnyway : Texts.DisconnectAndQuit;
     public bool IsDisconnecting { get => isDisconnecting; set => Set(ref isDisconnecting, value); }
     public bool CanQuit => !isDisconnecting;
 
-    /// The service did not confirm the end of the connection. The user decides what then.
-    public bool HasFailed { get => hasFailed; set => Set(ref hasFailed, value); }
+    /// Those of which the service did not confirm the end. The user decides what then.
+    public IReadOnlyList<ProfileState> StillUp { get => stillUp; set => Set(ref stillUp, value); }
+    public bool HasFailed => stillUp.Count > 0;
 
     public Command Quit => new(() => { if (CanQuit) actions.DisconnectAndQuit(this); });
     public override Command Close => new(() => app.Dialog = null);
 }
 
-/// Before an update ends a connection.
-/// <param name="profile">Null: another user of this PC is connected, and nobody is told who or with what.</param>
-public sealed class UpdateQuestion(ProfileState? profile, AppState app) : DialogState
+/// Before an update ends connections.
+/// <param name="profiles">Empty: another user of this PC is connected, and nobody is told who or with what.</param>
+public sealed class UpdateQuestion(IReadOnlyList<ProfileState> profiles, AppState app) : DialogState
 {
     private readonly TaskCompletionSource<bool> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public override string Title => Texts.UpdateQuestion;
-    public string Text => profile == null ? Texts.UpdateQuestionOther : string.Format(Texts.UpdateQuestionText, profile.Name);
+    public string Text => profiles.Count == 0 ? Texts.UpdateQuestionOther
+        : string.Format(profiles.Count == 1 ? Texts.UpdateQuestionText : Texts.UpdateQuestionTextMany, Names.Join(profiles));
 
     /// Also when the question is closed in any other way.
     public Task<bool> Answer => answer.Task;

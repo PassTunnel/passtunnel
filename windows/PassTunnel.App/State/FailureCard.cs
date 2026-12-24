@@ -123,6 +123,13 @@ public sealed class FailureCard
                 CanCopyDetails = false;
                 IsError = false;
                 break;
+            case FailureKind.Conflict:
+                (Row, Long) = (Texts.ConflictRow, Texts.ConflictLong);
+                Message = failure.Reason + notSent;
+                Facts = [new(FactKind.Hint, Texts.ConflictDisconnect, profile.HasCode && failure.SignInSent ? Texts.ExpiredConnectWhy : null)];
+                CanCopyDetails = false;
+                IsError = false;
+                break;
             case FailureKind.ProfileRefused:
                 (Row, Long) = (Texts.RefusedRow, Texts.RefusedLong);
                 Message = Texts.RefusedMessage + notSent;

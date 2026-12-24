@@ -69,7 +69,7 @@ internal static class CommandLine
 
     /// <returns>The exit code, as on the Mac (docs/CLI-JSON.md).</returns>
     internal static async Task<int> Run(string[] args, Func<ProfileStore> open, IService service, TimeProvider time,
-        TextWriter output, TextWriter errors, Func<ReconnectRecord?>? reconnects = null)
+        TextWriter output, TextWriter errors, Func<IReadOnlyList<ReconnectRecord>>? reconnects = null)
     {
         var json = args.Contains("--json");
         int Error(int exit, string code, string message)
@@ -116,16 +116,15 @@ internal static class CommandLine
 
                 var rows = profiles.Select(p => (Profile: p, Status: TunnelStatus.For(p, reply), Reconnect: (ReconnectRecord?)null)).ToList();
                 // Better no answer than a wrong "disconnected": there is a connection, but of no profile that is here.
-                if (reply.Code is "connecting" or "connected"
-                    ? !rows.Any(row => row.Status.State == reply.Code)
+                if (reply.Sessions is { Length: > 0 } sessions
+                    ? !sessions.All(session => rows.Any(row => row.Profile.Id == session.ProfileId && row.Status.State == session.Code))
                     : reply.Code != "disconnected" && reply.LastEnd == null)
                     return Unavailable();
                 var now = time.GetUtcNow();
                 // The service knows of a connection better than the app's file, and a file of an app that has ended says nothing of what comes.
-                if (reconnects?.Invoke() is { } record && record.IsAlive && !rows.Any(row => row.Status.State == "connected")
-                    && rows.FindIndex(row => row.Profile.Id == record.Profile) is >= 0 and var at
-                    && !rows.Where((_, i) => i != at).Any(row => row.Status.State != "disconnected"))
-                    rows[at] = rows[at] with { Reconnect = record };
+                foreach (var record in reconnects?.Invoke() ?? [])
+                    if (record.IsAlive && rows.FindIndex(row => row.Profile.Id == record.Profile) is >= 0 and var at && rows[at].Status.State != "connected")
+                        rows[at] = rows[at] with { Reconnect = record };
                 if (json) output.WriteLine(JsonSerializer.Serialize(rows.Select(row => Report(row.Profile, row.Status, row.Reconnect, now)), Json));
                 else foreach (var (profile, status, reconnect) in rows) output.WriteLine(Describe(profile, status, reconnect, now));
             }

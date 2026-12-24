@@ -106,6 +106,7 @@
   <data name="ActivityRefused" xml:space="preserve"><value>The service refused the profile</value></data>
   <data name="ActivityNoService" xml:space="preserve"><value>The service did not answer</value></data>
   <data name="ActivityInUse" xml:space="preserve"><value>Not connected: another user is connected</value></data>
+  <data name="ActivityConflict" xml:space="preserve"><value>Not connected: another connection is in the way</value></data>
   <data name="ActivityAccess" xml:space="preserve"><value>The service refused this Windows user</value></data>
   <data name="ActivityDropped" xml:space="preserve"><value>The connection ended: {0}</value></data>
   <data name="ActivityFound" xml:space="preserve"><value>PassTunnel started again. This connection was still up</value></data>
@@ -180,9 +181,15 @@
   <data name="UnreadableAgainAccount" xml:space="preserve"><value>Enter the password and the code secret again, or remove them.</value></data>
   <data name="InUseRow" xml:space="preserve"><value>Another user is connected</value></data>
   <data name="InUseLong" xml:space="preserve"><value>Another user of this PC is connected</value></data>
-  <data name="InUseMessage" xml:space="preserve"><value>PassTunnel connects one VPN at a time, and another Windows user on this PC is using it.</value></data>
+  <data name="InUseMessage" xml:space="preserve"><value>Another Windows user on this PC is using PassTunnel, and only one user can be connected at a time.</value></data>
   <data name="InUseWait" xml:space="preserve"><value>They have to disconnect first</value></data>
   <data name="InUseWaitWhy" xml:space="preserve"><value>Signing out of Windows doesn’t end their connection. An administrator can stop it.</value></data>
+  <data name="ConflictRow" xml:space="preserve"><value>Can’t connect beside another VPN</value></data>
+  <data name="ConflictLong" xml:space="preserve"><value>Can’t connect beside another VPN</value></data>
+  <data name="ConflictAllTraffic" xml:space="preserve"><value>This VPN and another one that is connected both carry all traffic of this PC, or most of it. Only one can do that at a time.</value></data>
+  <data name="ConflictAddress" xml:space="preserve"><value>Another of your connections gives this PC an address in the same network, so both can’t be connected at the same time.</value></data>
+  <data name="ConflictTooMany" xml:space="preserve"><value>This PC can have no more connections at the same time.</value></data>
+  <data name="ConflictDisconnect" xml:space="preserve"><value>Disconnect the other one, then connect again</value></data>
   <data name="RefusedRow" xml:space="preserve"><value>Profile refused</value></data>
   <data name="RefusedLong" xml:space="preserve"><value>This profile can’t be connected</value></data>
   <data name="RefusedMessage" xml:space="preserve"><value>The PassTunnel service doesn’t allow this line of the profile.</value></data>
@@ -204,10 +211,10 @@
   <data name="Reason_credentials_not_allowed" xml:space="preserve"><value>The user name or the password cannot be sent to OpenVPN</value></data>
   <data name="Reason_untrusted_path" xml:space="preserve"><value>OpenVPN is not installed, or other users can change its files</value></data>
   <data name="Reason_openvpn_not_supported" xml:space="preserve"><value>PassTunnel cannot work with the installed version of OpenVPN. It needs OpenVPN 2.7</value></data>
-  <data name="Reason_adapter_missing" xml:space="preserve"><value>The network adapter “PassTunnel” is missing. Install PassTunnel again</value></data>
-  <data name="Reason_adapter_in_use" xml:space="preserve"><value>The network adapter “PassTunnel” is in use by another program</value></data>
+  <data name="Reason_adapter_missing" xml:space="preserve"><value>A network adapter of PassTunnel is missing. Install PassTunnel again</value></data>
+  <data name="Reason_adapter_in_use" xml:space="preserve"><value>A network adapter of PassTunnel is in use by another program</value></data>
   <data name="Reason_driver_not_supported" xml:space="preserve"><value>Another program has changed the OpenVPN driver on this PC to a version that PassTunnel cannot use yet</value></data>
-  <data name="Reason_adapter_not_usable" xml:space="preserve"><value>Windows does not let OpenVPN use the network adapter “PassTunnel”. Restart this PC. If that does not help, install PassTunnel again</value></data>
+  <data name="Reason_adapter_not_usable" xml:space="preserve"><value>Windows does not let OpenVPN use a network adapter of PassTunnel. Restart this PC. If that does not help, install PassTunnel again</value></data>
   <data name="Reason_address_not_allowed" xml:space="preserve"><value>The server gave an address that would disturb another network of this PC</value></data>
   <data name="Reason_mtu_not_allowed" xml:space="preserve"><value>The server gave a packet size that is not possible</value></data>
   <data name="Reason_topology_not_supported" xml:space="preserve"><value>The server uses a kind of network that PassTunnel for Windows does not support</value></data>
@@ -220,6 +227,7 @@
   <data name="Reason_dns_not_reachable" xml:space="preserve"><value>The VPN’s DNS servers are not reached through the VPN</value></data>
   <data name="Reason_cleanup_failed" xml:space="preserve"><value>Something of the last connection could not be removed. Restart this PC</value></data>
   <data name="Reason_updating" xml:space="preserve"><value>PassTunnel is just being updated. Try again in a moment</value></data>
+  <data name="Reason_already_connected" xml:space="preserve"><value>This profile is connected already</value></data>
   <data name="Reason_busy" xml:space="preserve"><value>The service is still busy with another request. Try again in a moment</value></data>
   <data name="Reason_server_not_trusted" xml:space="preserve"><value>Another program has taken the place of the PassTunnel service. Nothing was sent. Tell your IT team</value></data>
   <data name="Reason_no_pipe_for_new_members" xml:space="preserve"><value>The PassTunnel service is running, but right now it only answers people who were in the group “PassTunnel Users” when they signed in to Windows. Try again in a moment. If you are in the group, signing out of Windows and in again helps too</value></data>
@@ -380,13 +388,31 @@
   <data name="DeleteText" xml:space="preserve"><value>The profile, its configuration and its saved password and secret are removed. This cannot be undone.</value></data>
   <data name="DeleteAccountText" xml:space="preserve"><value>The account and its saved password and secret are removed. This cannot be undone.</value></data>
   <data name="DeleteConnected" xml:space="preserve"><value>It is connected now and will be disconnected.</value></data>
-  <data name="SwitchQuestion" xml:space="preserve"><value>Switch to {0}?</value></data>
-  <data name="SwitchText" xml:space="preserve"><value>{0} is connected. PassTunnel connects one VPN at a time, so it disconnects {0} first.</value></data>
+  <data name="SwitchQuestion" xml:space="preserve"><value>{0} can’t be connected together with {1}</value></data>
   <data name="SwitchTo" xml:space="preserve"><value>Switch to {0}</value></data>
+  <data name="SwitchHint" xml:space="preserve"><value>“Switch to {0}” disconnects {1} first.</value></data>
+  <data name="OverlapTitle" xml:space="preserve"><value>{0} overlaps with {1}</value></data>
+  <data name="OverlapText" xml:space="preserve"><value>{0} sends some of the same traffic as {1} through its tunnel. With both on, that traffic can go through only one of the two.</value></data>
+  <data name="OverlapTextMany" xml:space="preserve"><value>{0} send some of the same traffic as {1} through their tunnels. With all of them on, that traffic can go through only one of them.</value></data>
+  <data name="OverlapAllTraffic" xml:space="preserve"><value>{0} and {1} both send all traffic of this PC through their tunnel. Only one connection can do that at a time.</value></data>
+  <data name="OverlapAddress" xml:space="preserve"><value>{0} and {1} give this PC an address in the same network ({2}), so they can’t be connected at the same time.</value></data>
+  <data name="OverlapSent" xml:space="preserve"><value>Sent through the tunnel</value></data>
+  <data name="OverlapEveryName" xml:space="preserve"><value>DNS · every name</value></data>
+  <data name="OverlapName" xml:space="preserve"><value>DNS · {0}</value></data>
+  <data name="OverlapMore" xml:space="preserve"><value>and {0} more</value></data>
+  <data name="OverlapSpoken" xml:space="preserve"><value>{0}: {1}, {2}, overlap</value></data>
+  <data name="ConnectBoth" xml:space="preserve"><value>Connect both</value></data>
+  <data name="ConnectAll" xml:space="preserve"><value>Connect all</value></data>
+  <data name="Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="No" xml:space="preserve"><value>no</value></data>
+  <data name="ListSeparator" xml:space="preserve"><value>, </value></data>
+  <data name="ListLast" xml:space="preserve"><value>{0} and {1}</value></data>
   <data name="QuitQuestion" xml:space="preserve"><value>Quit PassTunnel?</value></data>
   <data name="QuitText" xml:space="preserve"><value>{0} is connected. Quitting disconnects it.</value></data>
+  <data name="QuitTextMany" xml:space="preserve"><value>{0} are connected. Quitting disconnects them.</value></data>
   <data name="DisconnectAndQuit" xml:space="preserve"><value>Disconnect and quit</value></data>
   <data name="QuitFailed" xml:space="preserve"><value>The service did not confirm that {0} is disconnected. It may stay connected when PassTunnel quits.</value></data>
+  <data name="QuitFailedMany" xml:space="preserve"><value>The service did not confirm that {0} are disconnected. They may stay connected when PassTunnel quits.</value></data>
   <data name="QuitAnyway" xml:space="preserve"><value>Quit anyway</value></data>
 
   <!-- Settings -->
@@ -441,6 +467,7 @@
   <data name="GetBetasWhy" xml:space="preserve"><value>New versions earlier, before they are ready for everybody</value></data>
   <data name="UpdateQuestion" xml:space="preserve"><value>Update PassTunnel?</value></data>
   <data name="UpdateQuestionText" xml:space="preserve"><value>{0} is connected. The update ends the connection.</value><comment>{0}: the name of a profile</comment></data>
+  <data name="UpdateQuestionTextMany" xml:space="preserve"><value>{0} are connected. The update ends these connections.</value></data>
   <data name="UpdateQuestionOther" xml:space="preserve"><value>Another user of this PC is connected. The update ends that connection.</value></data>
   <data name="UpdateAndDisconnect" xml:space="preserve"><value>Disconnect and update</value></data>
   <data name="OpenDownload" xml:space="preserve"><value>Open download page</value></data>
@@ -485,6 +512,11 @@
   <data name="TrayNotConnected" xml:space="preserve"><value>PassTunnel, not connected</value></data>
   <data name="NotConnected" xml:space="preserve"><value>Not connected</value></data>
   <data name="ConnectedTo" xml:space="preserve"><value>Connected to {0}</value></data>
+  <data name="CountConnected" xml:space="preserve"><value>{0} connected</value></data>
+  <data name="CountReconnecting" xml:space="preserve"><value>{0} reconnecting</value></data>
+  <data name="CountConnecting" xml:space="preserve"><value>{0} connecting</value></data>
+  <data name="CountDisconnecting" xml:space="preserve"><value>{0} disconnecting</value></data>
+  <data name="DisconnectAll" xml:space="preserve"><value>Disconnect all</value></data>
   <data name="NoticeDropped" xml:space="preserve"><value>{0} dropped</value></data>
   <data name="NoticeDroppedText" xml:space="preserve"><value>It will not reconnect automatically.</value></data>
   <data name="NoticeExpired" xml:space="preserve"><value>{0} disconnected</value></data>
@@ -512,12 +544,11 @@
   <data name="StoppedInDoubt" xml:space="preserve"><value>The sign-in was sent, but there was no connection. PassTunnel stopped, so your account won’t get locked.</value></data>
   <data name="StoppedAskedAgain" xml:space="preserve"><value>The server asked for a new sign-in. PassTunnel leaves that to you, so your account won’t get locked.</value></data>
   <data name="StoppedUnstable" xml:space="preserve"><value>It dropped again soon after each reconnect, so PassTunnel stopped.</value></data>
-  <data name="StoppedOther" xml:space="preserve"><value>Another connection is in use, so PassTunnel stopped reconnecting.</value></data>
+  <data name="StoppedOther" xml:space="preserve"><value>Another connection is in the way, so PassTunnel stopped reconnecting.</value></data>
   <data name="StoppedNotLost" xml:space="preserve"><value>PassTunnel only reconnects when a connection was lost.</value></data>
   <data name="StoppedNoUse" xml:space="preserve"><value>PassTunnel stopped reconnecting, because another try would not help.</value></data>
   <data name="StoppedUnwanted" xml:space="preserve"><value>PassTunnel can’t tell whether you still want this connection, so it leaves that to you.</value></data>
   <data name="StoppedCodes" xml:space="preserve"><value>PassTunnel can’t tell which codes were already sent, so it leaves the next sign-in to you.</value></data>
-  <data name="ReasonOtherConnection" xml:space="preserve"><value>Another connection of yours is up</value></data>
   <data name="DroppedStays" xml:space="preserve"><value>PassTunnel does not reconnect by itself.</value></data>
   <data name="ActivityReconnecting" xml:space="preserve"><value>Reconnecting in {0} s, try {1} of {2}</value></data>
   <data name="ActivityNoNetwork" xml:space="preserve"><value>No network. Reconnecting when there is one</value></data>
@@ -525,6 +556,8 @@
   <data name="ActivityWokeUp" xml:space="preserve"><value>This PC woke up</value></data>
   <data name="ActivityReconnectEnded" xml:space="preserve"><value>Reconnecting was stopped</value></data>
   <data name="TrayReconnecting" xml:space="preserve"><value>PassTunnel, reconnecting to {0}</value></data>
+  <data name="TrayBoth" xml:space="preserve"><value>PassTunnel, connected to {0}, reconnecting to {1}</value></data>
+  <data name="TrayMany" xml:space="preserve"><value>PassTunnel, {0}</value></data>
   <data name="NoticeReconnectingCode" xml:space="preserve"><value>Reconnecting with a fresh code…</value></data>
   <data name="NoticeReconnecting" xml:space="preserve"><value>Reconnecting…</value></data>
   <data name="NoticeReconnectingOffline" xml:space="preserve"><value>PassTunnel reconnects when there is a network.</value></data>

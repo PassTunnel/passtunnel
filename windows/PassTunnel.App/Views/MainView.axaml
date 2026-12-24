@@ -12,7 +12,7 @@
     <DataTemplate DataType="s:AccountState"><v:AccountDialog /></DataTemplate>
     <DataTemplate DataType="s:CredentialQuestion"><v:CredentialDialog /></DataTemplate>
     <DataTemplate DataType="s:DeleteQuestion"><v:DeleteDialog /></DataTemplate>
-    <DataTemplate DataType="s:SwitchQuestion"><v:SwitchDialog /></DataTemplate>
+    <DataTemplate DataType="s:OverlapQuestion"><v:OverlapDialog /></DataTemplate>
     <DataTemplate DataType="s:QuitQuestion"><v:QuitDialog /></DataTemplate>
     <DataTemplate DataType="s:UpdateQuestion"><v:UpdateDialog /></DataTemplate>
   </UserControl.DataTemplates>

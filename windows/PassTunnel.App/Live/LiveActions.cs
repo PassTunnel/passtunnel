@@ -28,6 +28,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly ProfileStore store;
     private readonly Connector connector;
     private readonly Reconnector reconnector;
+    private readonly Networks networks;
     private readonly CopiedCode copied;
     private readonly Dictionary<ProfileState, CodeMoment> codes = [];
 
@@ -51,10 +52,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         copied = new CopiedCode(clipboard, time);
         connector = new Connector(
             from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this,
-            () => reconnector!.HasMoved);
+            () => reconnector!.HasMoved, Conflict);
         reconnector = new Reconnector(connector, store, from.Network, files, time);
+        networks = new Networks(files);
         // Of an app that has ended. Nothing goes on by itself after a start.
-        reconnector.End();
+        ReconnectRecord.Delete(files);
     }
 
     /// The app with everything it had when it ended. `CheckService` is still to be called.
@@ -77,7 +79,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         settings.StartWithWindows = desktop.StartsWithWindows;
         updates = new Updates(updater, files, time, settings);
         silent = new SilentUpdate(app, updates, updater, files, desktop, time, Leave);
-        updating = new Updating(app, updates, updater, silent, desktop, time, SessionOf, EndConnection, Leave);
+        updating = new Updating(app, updates, updater, silent, desktop, time, Sessions, EndConnections, Leave);
         settings.PropertyChanged += (_, _) => SaveSettings();
         isLoading = false;
 
@@ -455,6 +457,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }));
         if (edit.Problem != null) return false;
         if (!stored!.Reconnects) reconnector.Cancel(profile);
+        // With another file it can be another VPN.
+        if (edit.Source != null) networks.Forget(profile.Id);
         Show(stored!, profile);
         return true;
     }
@@ -485,6 +489,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             return;
         }
         codes.Remove(profile);
+        networks.Forget(profile.Id);
         app.Remove(profile);
     }
 
@@ -560,12 +565,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: connecting
 
-    public void Connect(ProfileState profile, string? password = null, string? code = null)
+    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null)
     {
         if (isLeaving) return;
-        // Whichever profile it was about: there is one connection at a time.
-        reconnector.End();
-        connector.Connect(profile, password, code);
+        foreach (var other in instead ?? []) reconnector.End(other);
+        reconnector.End(profile);
+        connector.Connect(profile, password, code, instead);
     }
 
     public void Disconnect(ProfileState profile)
@@ -574,6 +579,31 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         _ = connector.Stop(profile);
     }
 
+    public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile)
+    {
+        var others = app.Connections.Where(other => other != profile).ToList();
+        if (others.Count == 0 || store.Find(profile.Id) is not { IsAccount: false } stored) return [];
+        byte[]? config = null;
+        try
+        {
+            config = store.Config(stored);
+            var last = networks.Find(profile.Id);
+            return [.. others.Select(other => TunnelOf(other) is { } tunnel ? library.Overlap(config, last, tunnel).With(other) : null).OfType<Overlap>().Where(overlap => !overlap.IsEmpty)];
+        }
+        // Nothing to ask about then. The connect says what is wrong with the profile.
+        catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException or InvalidDataException or System.Text.Json.JsonException) { return []; }
+        finally { SecretBytes.Wipe(config); }
+    }
+
+    /// What the connection of a profile has, or had the last time if it is not up now: one that is about to come up takes that again.
+    private TunnelInfo? TunnelOf(ProfileState profile) => profile.Up is { Routes: { } routes, DnsServers: { } servers } up
+        ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id);
+
+    /// For a try that nobody has clicked for: nobody can be asked either.
+    private Failure? Conflict(ProfileState profile) =>
+        OverlapsOf(profile).FirstOrDefault(overlap => overlap is { CanBoth: false, Other.IsUp: true }) is not { } overlap ? null
+        : overlap.AddressNetwork != null ? Failures.SameNetwork() : Failures.BothTakeAllTraffic();
+
     /// Whether the service can be used. Also finds a connection that was up before the app started.
     public async void CheckService()
     {
@@ -581,7 +611,17 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (isChecking, lastCheck) = (true, time.GetTimestamp());
         try
         {
-            var (state, reply) = await connector.Check();
+            // Something can begin or end while the service answers. Then the answer is an old one: a connection that is over must not be taken for one that
+            // is up.
+            int before;
+            ServiceState state;
+            Reply? reply;
+            do
+            {
+                before = connector.Changes;
+                (state, reply) = await connector.Check();
+            }
+            while (reply != null && before != connector.Changes);
             app.Settings.Service = state;
             if (state != ServiceState.Ready)
             {
@@ -591,36 +631,41 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             else
             {
                 if (app.Page is SetupState) app.ShowProfile();
-                if (reply!.Code is "connected" or "connecting" && !connector.IsBusy) Adopt(reply);
+                foreach (var session in reply!.Sessions!) Adopt(session);
             }
             wasChecked = true;
         }
         finally { isChecking = false; }
     }
 
-    private void Adopt(Reply reply)
+    private void Adopt(Reply session)
     {
-        reconnector.End();
-        if (app.Profiles.FirstOrDefault(p => store.Find(p.Id) is { } stored
-            && TunnelStatus.For(stored, reply).State != "disconnected") is { } profile)
-            reconnector.Adopted(profile, connector.Adopt(profile, reply));
-        else connector.Clear();
+        if (app.Profiles.FirstOrDefault(p => p.IsVpn && p.Id == session.ProfileId) is not { } profile)
+        {
+            if (session.SessionId is { } name) connector.Clear(name);
+        }
+        else if (!connector.Has(profile))
+        {
+            reconnector.End(profile);
+            reconnector.Adopted(profile, connector.Adopt(profile, session));
+        }
     }
 
     void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
 
-    /// The end that was told last, and whether the network had just changed when it was told first.
-    private (SessionEnd? End, bool HasMoved) ended;
+    /// The ends that were told last, and whether the network had just changed when each was told first.
+    private Dictionary<string, (SessionEnd End, bool HasMoved)> ended = [];
 
-    void IConnectorEvents.Ended(SessionEnd? last)
+    void IConnectorEvents.Ended(IReadOnlyCollection<SessionEnd> last)
     {
-        if (last != ended.End) ended = (last, reconnector.HasMoved);
+        ended = last.ToDictionary(end => end.ProfileId, end => ended.TryGetValue(end.ProfileId, out var before) && before.End == end ? before : (end, reconnector.HasMoved));
         foreach (var profile in app.Profiles)
-            profile.LastEnd = profile.IsVpn && profile.Id == last?.ProfileId ? Failures.Explain(last, ended.HasMoved) : null;
+            profile.LastEnd = profile.IsVpn && ended.TryGetValue(profile.Id, out var mine) ? Failures.Explain(mine.End, mine.HasMoved) : null;
     }
 
-    void IConnectorEvents.CameUp(ProfileState profile)
+    void IConnectorEvents.CameUp(ProfileState profile, TunnelInfo? tunnel)
     {
+        if (tunnel != null) networks.Remember(profile.Id, tunnel, isWhole: profile.NotSet.Count == 0);
         // After a drop nobody clicked. Then the setting alone decides, also while the window is hidden.
         if (reconnector.CameUp(profile) ? preferences.NotifyOnDrop : !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
     }
@@ -661,15 +706,22 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// `passtunnel update` waits for this app to end.
     public void LeaveForUpdate() => updating?.Follow();
 
-    /// The user has agreed to it.
-    private async Task<bool> EndConnection(string session)
+    /// The user has agreed to the end of these connections. Whatever has come since goes on.
+    private async Task<bool> EndConnections(IReadOnlyDictionary<ProfileState, string?> sessions)
     {
-        reconnector.End();
-        return app.Active is { } profile && await connector.Stop(profile, session);
+        foreach (var (profile, session) in sessions)
+            if (session == null) reconnector.Cancel(profile);
+            else reconnector.End(profile);
+        var meant = sessions.Where(session => session.Value != null).ToDictionary(session => session.Key, session => session.Value!);
+        var stillUp = await connector.StopAll(meant.Keys, meant);
+        // One of them can have ended by itself just before. That is as good, unless there is another one of that profile by now.
+        return stillUp.Count == 0 || (await connector.Check()).Reply?.Sessions is { } now && !stillUp.Any(profile => now.Any(session => session.ProfileId == profile.Id));
     }
 
-    /// `passtunnel` can have ended it and made another one since the app has looked.
-    private async Task<string?> SessionOf(ProfileState profile) => (await connector.Check()).Reply is { } reply && reply.ProfileId == profile.Id ? reply.SessionId : null;
+    /// What the service calls the connection of each profile. One of them can have ended and been made again since the app has looked.
+    private async Task<IReadOnlyDictionary<string, string>> Sessions() =>
+        (await connector.Check()).Reply?.Sessions?.Where(session => session is { ProfileId: not null, SessionId: not null })
+            .ToDictionary(session => session.ProfileId!, session => session.SessionId!) ?? [];
 
     public void OpenDateAndTime() => desktop.Open("ms-settings:dateandtime");
 
@@ -687,12 +739,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public void Quit()
     {
         // A wait for the next try is nothing to ask about: there is no connection.
-        if (app.Active is not { HoldsConnection: true } profile)
+        if (app.Connections.Where(profile => profile.HoldsConnection).ToList() is not { Count: > 0 } profiles)
         {
             Leave();
             return;
         }
-        app.Dialog = new QuitQuestion(profile, app, this);
+        app.Dialog = new QuitQuestion(profiles, app, this);
         desktop.ShowWindow();
     }
 
@@ -702,16 +754,14 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (!question.HasFailed)
         {
             question.IsDisconnecting = true;
-            reconnector.End();
-            var isOver = await connector.Stop(question.Profile);
+            // Also what was only about to be made again by itself.
+            reconnector.CancelAll();
+            var stillUp = await connector.StopAll(app.Connections);
             question.IsDisconnecting = false;
             // Cancelled in the meantime.
             if (app.Dialog != question) return;
-            if (!isOver)
-            {
-                question.HasFailed = true;
-                return;
-            }
+            question.StillUp = stillUp;
+            if (question.HasFailed) return;
         }
         Leave();
     }
@@ -730,7 +780,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         if (isLeaving) return;
         isLeaving = true;
-        reconnector.Cancel();
+        reconnector.CancelAll();
         await copied.ClearAtTheEnd();
         desktop.Exit();
     }

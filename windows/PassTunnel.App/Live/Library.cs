@@ -51,6 +51,14 @@ public sealed record WindowsLines(ReportLine[] LeftOut, ReportLine[] Refused, Re
 public sealed record ReportServer(string Host, string Port, bool Tcp);
 public sealed record ReportCertificate(string Name, string? File);
 
+/// <summary>As `tunnel-overlaps` in fixtures/README.md.</summary>
+public sealed record TunnelOverlap(
+    string[] Routes, string[] Domains, bool EveryName, bool TakesAllTraffic, bool OtherTakesAllTraffic, string? AddressNetwork, string[] DnsServers, string[] OtherDnsServers)
+{
+    public Overlap With(ProfileState other) =>
+        new(other, Routes, Domains, EveryName, TakesAllTraffic, OtherTakesAllTraffic, AddressNetwork, DnsServers.FirstOrDefault(), OtherDnsServers.FirstOrDefault());
+}
+
 /// The operations of PassTunnelAppCore.dll that the app uses (docs/WINDOWS_C_INTERFACE.md). All rules about profiles, codes and
 /// secrets are there and nowhere here.
 public sealed class Library(PassTunnelCore core)
@@ -157,6 +165,15 @@ public sealed class Library(PassTunnelCore core)
             ["set"] = new JsonArray([.. fields.Select(field => new JsonObject { ["key"] = field.Key, ["value"] = field.Value })])
         };
         return Read("profile-json/save", Encoding.UTF8.GetBytes(request.ToJsonString()), reply => (JsonObject)JsonNode.Parse(reply)!["saved"]!.DeepClone());
+    }
+
+    /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time.
+    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, TunnelInfo other)
+    {
+        using var request = new SecretJson();
+        request.Raw("{"u8).Text("config"u8, config).Raw(Encoding.UTF8.GetBytes(
+            $",\"last\":{JsonSerializer.Serialize(last, Json)},\"other\":{JsonSerializer.Serialize(other, Json)}}}"));
+        return Read("tunnel-overlaps/find", request.Written, reply => JsonSerializer.Deserialize<TunnelOverlap>(reply, Json)!);
     }
 
     public string Template(CodeFormat format) =>

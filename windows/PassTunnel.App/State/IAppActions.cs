@@ -4,9 +4,13 @@ namespace PassTunnel.App.State;
 public interface IAppActions
 {
     /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
-    void Connect(ProfileState profile, string? password = null, string? code = null);
+    /// <param name="instead">Connections that end first, and are over before this one begins.</param>
+    void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null);
 
-    /// Also ends a connect that is under way.
+    /// The connections, also those that come up, end or are made again, that would take something this profile takes too.
+    IReadOnlyList<Overlap> OverlapsOf(ProfileState profile);
+
+    /// Also ends a connect that is under way. Other connections stay.
     void Disconnect(ProfileState profile);
 
     /// Reads an .ovpn file and shows its review, or why it cannot be added.
@@ -54,7 +58,7 @@ public interface IAppActions
     /// Asks GitHub now. The settings show the answer.
     void CheckForUpdates();
 
-    /// Downloads the new version, checks it and starts its installer. Asks before it ends a connection. The settings show how it goes.
+    /// Downloads the new version, checks it and starts its installer. Asks before it ends connections. The settings show how it goes.
     void InstallUpdate();
 
     /// Only while it downloads.

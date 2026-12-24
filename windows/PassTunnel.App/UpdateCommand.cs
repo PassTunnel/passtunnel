@@ -86,7 +86,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         {
             // Made while it downloaded.
             var now = await Connection();
-            if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
+            if (now != null && ending?.Covers(now) != true && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
             // Last, because the question can stay open for long.
             if (found.Version.IsBeta && !withBetas())
             {
@@ -95,7 +95,8 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
             }
             ending = now;
             return now != null ? Consent.YesAndDisconnect : Consent.Yes;
-        }, async () => ending is { IsOwn: false } or { Session: not null } && await Connection() == ending, async () => ending?.Session is { } session && await Disconnect(session), () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
+        }, async () => ending is { IsOwn: false } or { Sessions: not null } && await Connection() is { } now && ending.Covers(now),
+            async () => ending?.Sessions is { } sessions && await Disconnect(sessions), () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
         if (started == Started.No) return stopped ?? Failed;
         if (started == Started.ByService) closeApp();
         if (isJson) Report("installing", found, ending != null, null);
@@ -104,9 +105,9 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     }
 
     /// If the service does not answer, it does not take the update either.
-    private async Task<bool> Disconnect(string session)
+    private async Task<bool> Disconnect(IReadOnlyList<string> sessions)
     {
-        try { return (await service.Send(new Request("disconnect", SessionId: session))).Code != "not_connected"; }
+        try { return (await Task.WhenAll(sessions.Select(session => service.Send(new Request("disconnect", SessionId: session))))).Any(reply => reply.Code != "not_connected"); }
         catch (ServiceFailure) { return false; }
     }
 
@@ -118,12 +119,15 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         null => Error(Refused, "input_required", $"{ending.Words} Add --yes if that is fine.")
     };
 
-    /// A connection that the update would end.
-    /// <param name="Session">What the service calls it. Without that nobody can agree to its end.</param>
-    private sealed record Ending(bool IsOwn, string? Session = null)
+    /// The connections that the update would end.
+    /// <param name="Sessions">What the service calls them. Without that nobody can agree to their end.</param>
+    private sealed record Ending(bool IsOwn, IReadOnlyList<string>? Sessions = null)
     {
+        /// Whether a yes to this one is a yes to `now` as well. It is when some have ended since, and not when there is another one.
+        public bool Covers(Ending now) => IsOwn == now.IsOwn && (Sessions == null ? now.Sessions == null : now.Sessions?.Except(Sessions).Any() == false);
+
         /// What the user has to know about it first.
-        public string Words => IsOwn ? "The update ends the VPN connection." : "Another user of this PC is connected. The update ends that connection.";
+        public string Words => IsOwn ? Sessions is { Count: > 1 } several ? $"The update ends {several.Count} VPN connections." : "The update ends the VPN connection." : "Another user of this PC is connected. The update ends that connection.";
     }
 
     /// Null when there is none.
@@ -131,7 +135,8 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     {
         try
         {
-            if (await TunnelStatus.Read(service, time).ConfigureAwait(false) is { Code: "connected" or "connecting" } there) return new(true, there.SessionId);
+            if ((await TunnelStatus.Read(service, time).ConfigureAwait(false)).Sessions is { Length: > 0 } there)
+                return new(true, there.All(session => session.SessionId != null) ? [.. there.Select(session => session.SessionId!)] : null);
         }
         catch (ServiceFailure e) when (e.State is ServiceState.NotInstalled or ServiceState.NotRunning or ServiceState.NoAccess) { }
         // Better one question too many.

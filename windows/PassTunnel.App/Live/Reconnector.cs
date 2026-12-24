@@ -13,13 +13,13 @@ public enum Followed
     GaveUp
 }
 
-/// Makes a lost connection again, for profiles that want it. One profile at a time, and only a connection that was up.
+/// Makes a lost connection again, for profiles that want it. Each profile by itself, and only a connection that was up.
 ///
 /// An account must not get locked by it. So a try is only followed by another when it is certain that no sign-in was sent: not after one that was
 /// refused, and not when nobody knows. All that happens meanwhile (a network that comes or changes, a PC that wakes up) only moves the time of the
 /// next try, so two reports of the same thing never make two tries. `Tick` alone starts one.
 ///
-/// What the user does has the last word: `End` and `Cancel`. After a restart of the app no wait and no try goes on. A connection that is still up is
+/// What the user does has the last word: `End` and `Cancel`. It only counts for the profile it is about. After a restart of the app no wait and no try goes on. A connection that is still up is
 /// followed as before (`SessionRecord`).
 public sealed class Reconnector(Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time)
 {
@@ -72,10 +72,10 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         public bool IsFresh { get; set; }
     }
 
-    private Round? round;
+    private readonly Dictionary<ProfileState, Round> rounds = [];
 
-    /// What the command can read at the moment.
-    private ReconnectRecord? noted;
+    /// What the command can read at the moment, for each profile.
+    private readonly Dictionary<string, ReconnectRecord> noted = [];
     private NetworkState? seen;
     private long? lastTick, wokeAt, endingAt, movedAt, asleepAt;
 
@@ -87,17 +87,17 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// The connection of `profile` ended with `failure`, or a try to make it again.
     public Followed After(ProfileState profile, Failure failure, bool wasUp)
     {
-        var last = round?.Profile == profile ? round : null;
+        var last = rounds.GetValueOrDefault(profile);
         if (!wasUp && last?.Phase != Phase.Trying) return Followed.No;
         if (store.Find(profile.Id) is not { Reconnects: true } || IsWithin(endingAt, Ending))
         {
-            End();
+            End(profile);
             return Followed.No;
         }
         if (wasUp)
         {
             var isShort = last is { Phase: Phase.Up } && time.GetElapsedTime(last.UpAt) < Short;
-            round = last = new Round(profile) { Tries = isShort ? last!.Tries : 0, Drops = isShort ? last!.Drops + 1 : 0 };
+            rounds[profile] = last = new Round(profile) { Tries = isShort ? last!.Tries : 0, Drops = isShort ? last!.Drops + 1 : 0 };
         }
         StopReason? stop = !failure.IsTemporary ? failure.Stopped ?? ReasonOf(failure, wasUp)
             : last!.Drops >= MaxShort ? StopReason.Unstable
@@ -115,7 +115,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     {
         FailureKind.SignInRejected => StopReason.Refused,
         FailureKind.SignInExpired => StopReason.AskedAgain,
-        FailureKind.InUse => StopReason.OtherConnection,
+        FailureKind.InUse or FailureKind.Conflict => StopReason.OtherConnection,
         _ when wasUp => StopReason.NotLost,
         _ => failure.SignInSent ? StopReason.InDoubt : StopReason.NoUse
     };
@@ -123,7 +123,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// The try has sent nothing (`MayBegin`), so it does not count.
     public void Postponed(ProfileState profile)
     {
-        if (round is not { Phase: Phase.Trying } mine || mine.Profile != profile)
+        if (rounds.GetValueOrDefault(profile) is not { Phase: Phase.Trying } mine)
         {
             profile.Connection = new Connection.None();
             return;
@@ -135,12 +135,13 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Whether it was this that made the connection.
     public bool CameUp(ProfileState profile)
     {
+        var mine = rounds.GetValueOrDefault(profile);
         // The app found it while it was still connecting.
-        if (round is { Phase: Phase.Up } found && found.Profile == profile) found.UpAt = time.GetTimestamp();
-        if (round is not { Phase: Phase.Trying } mine || mine.Profile != profile) return false;
+        if (mine is { Phase: Phase.Up }) mine.UpAt = time.GetTimestamp();
+        if (mine is not { Phase: Phase.Trying }) return false;
         (mine.Phase, mine.UpAt) = (Phase.Up, time.GetTimestamp());
         profile.Reconnect = null;
-        Forget();
+        Forget(profile);
         return true;
     }
 
@@ -148,41 +149,38 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// <param name="drops">As in `SessionRecord`. How long it is up already, only a clock could tell that can be set back, so that is counted from now.</param>
     public void Adopted(ProfileState profile, int? drops)
     {
-        if (drops is { } count) round = new Round(profile) { Phase = Phase.Up, Drops = count, UpAt = time.GetTimestamp() };
+        if (drops is { } count) rounds[profile] = new Round(profile) { Phase = Phase.Up, Drops = count, UpAt = time.GetTimestamp() };
     }
 
-    /// The user wants something else. A try that is running is the caller's to stop.
-    public void End()
-    {
-        var old = round;
-        round = null;
-        Forget();
-        if (old == null) return;
-        old.Profile.Reconnect = null;
-        if (old.Profile.Connection is not Connection.Reconnecting) return;
-        old.Profile.Connection = new Connection.None();
-        old.Profile.Log(time.GetLocalNow(), Texts.ActivityReconnectEnded);
-    }
-
+    /// The user wants something else with this profile. A try that is running is the caller's to stop.
     public void End(ProfileState profile)
     {
-        if (round?.Profile == profile) End();
+        Forget(profile);
+        if (!rounds.Remove(profile)) return;
+        profile.Reconnect = null;
+        if (profile.Connection is not Connection.Reconnecting) return;
+        profile.Connection = new Connection.None();
+        profile.Log(time.GetLocalNow(), Texts.ActivityReconnectEnded);
     }
 
     /// Ends it together with a try that is running. A connection that is up stays.
-    public void Cancel(ProfileState? profile = null)
+    public void Cancel(ProfileState profile)
     {
-        if (round is not { } mine || profile != null && mine.Profile != profile) return;
-        var isTrying = mine.Phase == Phase.Trying;
-        End();
-        if (isTrying) _ = connector.Stop(mine.Profile);
+        var isTrying = rounds.GetValueOrDefault(profile) is { Phase: Phase.Trying };
+        End(profile);
+        if (isTrying) _ = connector.Stop(profile);
+    }
+
+    public void CancelAll()
+    {
+        foreach (var profile in rounds.Keys.ToList()) Cancel(profile);
     }
 
     /// Windows signs the user out, restarts, or ends the app for an update.
     public void WindowsEnds()
     {
         endingAt = time.GetTimestamp();
-        Cancel();
+        CancelAll();
     }
 
     /// Windows is about to sleep: nothing begins that sleep would cut off, until Windows says that it woke up. The app can still run for a while, and
@@ -191,7 +189,8 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     {
         asleepAt = time.GetTimestamp();
         quietUntil = Math.Max(quietUntil, From(Asleep));
-        if (round is { Phase: Phase.Waiting, Due: { } due } mine) mine.Due = Math.Max(due, quietUntil);
+        foreach (var mine in rounds.Values)
+            if (mine is { Phase: Phase.Waiting, Due: { } due }) mine.Due = Math.Max(due, quietUntil);
     }
 
     /// Windows says so, or the clock of the app has stood still. Often both.
@@ -202,21 +201,32 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         wokeAt = time.GetTimestamp();
         quietUntil = From(AfterWaking);
         network.Refresh();
-        if (round is not { } mine || mine.Phase == Phase.Up) return;
-        mine.Profile.Log(time.GetLocalNow(), Texts.ActivityWokeUp);
-        StartOver(mine, AfterWaking);
+        foreach (var mine in rounds.Values.Where(round => round.Phase != Phase.Up).ToList())
+        {
+            mine.Profile.Log(time.GetLocalNow(), Texts.ActivityWokeUp);
+            StartOver(mine, AfterWaking);
+        }
     }
 
     /// Several times a second.
     public void Tick()
     {
         Observe();
-        if (round is { Phase: Phase.Up } up && time.GetElapsedTime(up.UpAt) >= Short)
+        // A try can end its round.
+        foreach (var mine in rounds.Values.ToList())
+            if (rounds.GetValueOrDefault(mine.Profile) == mine) Tick(mine);
+    }
+
+    private void Tick(Round mine)
+    {
+        if (mine.Phase == Phase.Up)
         {
-            round = null;
-            connector.Held(up.Profile);
+            if (time.GetElapsedTime(mine.UpAt) < Short) return;
+            rounds.Remove(mine.Profile);
+            connector.Held(mine.Profile);
+            return;
         }
-        if (round is { Phase: Phase.Waiting, Due: { } due } mine)
+        if (mine is { Phase: Phase.Waiting, Due: { } due })
         {
             if (time.GetTimestamp() < due) ShowSeconds(mine);
             else if (asleepAt == null) Try(mine);
@@ -226,7 +236,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
                 Show(mine);
             }
         }
-        if (round is { Phase: not Phase.Up } now) Note(now);
+        if (rounds.GetValueOrDefault(mine.Profile) is { Phase: not Phase.Up } now) Note(now);
     }
 
     /// Right before a try sends something. It can have waited for its code for minutes, and be faster than the next `Tick`.
@@ -257,7 +267,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         }
         else if (asleepAt is { } since && time.GetElapsedTime(since) > NoSleep) WokeUp();
         lastTick = time.GetTimestamp();
-        if (round == null && !connector.IsBusy)
+        if (rounds.Count == 0 && !connector.IsBusy)
         {
             // Nobody asks what changes meanwhile.
             seen = null;
@@ -267,17 +277,19 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         if (now == seen) return;
         if (seen != null) movedAt = time.GetTimestamp();
         seen = now;
-        if (round is not { } mine) return;
-        if (now is { IsOnline: true } && mine.Phase != Phase.Up)
+        foreach (var mine in rounds.Values.ToList())
         {
-            quietUntil = Math.Max(quietUntil, From(AfterNetwork));
-            mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
-            StartOver(mine, AfterNetwork);
-        }
-        else if (mine.Phase == Phase.Waiting)
-        {
-            mine.Due = null;
-            Show(mine);
+            if (now is { IsOnline: true } && mine.Phase != Phase.Up)
+            {
+                quietUntil = Math.Max(quietUntil, From(AfterNetwork));
+                mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
+                StartOver(mine, AfterNetwork);
+            }
+            else if (mine.Phase == Phase.Waiting)
+            {
+                mine.Due = null;
+                Show(mine);
+            }
         }
     }
 
@@ -331,15 +343,20 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
             NextTryAt = seconds is { } left ? time.GetUtcNow().AddSeconds(left) : null
         };
         // The seconds of a code are whole ones.
-        if (noted != null && noted with { NextTryAt = next.NextTryAt } == next && !((next.NextTryAt - noted.NextTryAt)?.Duration() >= TimeSpan.FromSeconds(2))) return;
-        noted = next;
-        next.Save(files);
+        if (noted.GetValueOrDefault(next.Profile) is { } last && last with { NextTryAt = next.NextTryAt } == next
+            && !((next.NextTryAt - last.NextTryAt)?.Duration() >= TimeSpan.FromSeconds(2))) return;
+        Note(next);
     }
 
-    private void Forget()
+    private void Note(ReconnectRecord record)
     {
-        noted = null;
-        ReconnectRecord.Delete(files);
+        noted[record.Profile] = record;
+        ReconnectRecord.Save(files, noted.Values);
+    }
+
+    private void Forget(ProfileState profile)
+    {
+        if (noted.Remove(profile.Id)) ReconnectRecord.Save(files, noted.Values);
     }
 
     private void ShowSeconds(Round mine)
@@ -350,28 +367,27 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
 
     private void Try(Round mine)
     {
-        // Something else has begun, which nobody told this one.
-        if (connector.IsBusy)
+        // Something else has begun with this profile, which nobody told this one.
+        if (connector.Has(mine.Profile))
         {
-            End();
+            End(mine.Profile);
             return;
         }
         mine.Phase = Phase.Trying;
         mine.Tries++;
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
-        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops)) End();
+        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops)) End(mine.Profile);
     }
 
     private void GiveUp(Round mine, Failure failure, StopReason reason)
     {
         var profile = mine.Profile;
-        round = null;
-        noted = null;
+        rounds.Remove(profile);
         profile.Reconnect = null;
         profile.Connection = new Connection.Failed(failure with { Stopped = reason });
         profile.Log(time.GetLocalNow(), FailureCard.WhyStopped(reason), Tone.Bad);
-        (ReconnectRecord.New(profile.Id, ReconnectRecord.GaveUp, mine.Tries, MaxTries) with { StoppedAt = time.GetUtcNow(), Stopped = WordOf(reason) }).Save(files);
+        Note(ReconnectRecord.New(profile.Id, ReconnectRecord.GaveUp, mine.Tries, MaxTries) with { StoppedAt = time.GetUtcNow(), Stopped = WordOf(reason) });
     }
 
     /// For `passtunnel status`. They stay as they are.
