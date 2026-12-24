@@ -22,13 +22,18 @@ internal interface ISession
 
 /// One tunnel for the whole machine. It belongs to the user who started it, and ends when that user signs out of Windows: otherwise the
 /// next user of the computer could neither end it nor connect. It also ends when that user may no longer use the service.
-/// `userOf` is `WindowsSession.UserOf`, and `members` is `Membership.Read`.
+/// `userOf` is `WindowsSession.UserOf`, `members` is `Membership.Read`, and `isBeingInstalled` is `UpdateDesk.IsBeingInstalled`.
 internal sealed class SessionManager(
-    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, ISession> make, Func<uint, string?> userOf, Func<IReadOnlySet<string>?> members)
+    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, ISession> make, Func<uint, string?> userOf, Func<IReadOnlySet<string>?> members,
+    Func<bool> isBeingInstalled)
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
-    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId);
+    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId)
+    {
+        /// So that whoever agrees to the end of one ends no later one.
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+    }
 
     /// The app's are at most 24 characters long.
     private const int MaxProfileId = 64;
@@ -62,7 +67,7 @@ internal sealed class SessionManager(
                 {
                     // Of somebody else's connection, not even that there is one. `connect` has to say it.
                     if (current == null || current.Session.Owner != user) return ends.GetValueOrDefault(user) ?? new Reply("disconnected");
-                    return For(user, current.ProfileId, current.Session.Status);
+                    return For(user, current.ProfileId, current.Session.Status with { SessionId = current.Id });
                 }
             case "connect":
                 return await Connect(caller, request);
@@ -72,6 +77,7 @@ internal sealed class SessionManager(
                 {
                     if (current == null) return new Reply("not_connected");
                     if (current.Session.Owner != user) return new Reply("not_owner");
+                    if (request.SessionId is { } meant && meant != current.Id) return new Reply("not_connected");
                     ending = current;
                 }
                 ending.Session.RequestStop(Reasons.Requested);
@@ -79,6 +85,12 @@ internal sealed class SessionManager(
             default:
                 return new Reply("bad_request");
         }
+    }
+
+    /// Why an update cannot begin now, or null. The setup looks again before it stops the service.
+    public Reply? ObstacleToUpdate(string user)
+    {
+        lock (gate) return Obstacle(user);
     }
 
     public void Shutdown()
@@ -143,6 +155,8 @@ internal sealed class SessionManager(
                     lock (gate)
                     {
                         current = null;
+                        // Nothing has begun.
+                        if (end.Code == UpdateCodes.Updating) return;
                         ends[user] = id == null ? end : end with
                         {
                             LastEnd = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, started.Status.ConnectMilliseconds, end.SignInSent)
@@ -170,7 +184,7 @@ internal sealed class SessionManager(
     /// refuse a reply that has them.
     private Reply For(string user, string? profileId, Reply reply)
     {
-        if (profileId == null) return reply with { Since = null, ConnectMilliseconds = null };
+        if (profileId == null) return reply with { Since = null, ConnectMilliseconds = null, SessionId = null };
         lock (gate) return reply with { ProfileId = profileId, LastEnd = ends.GetValueOrDefault(user)?.LastEnd };
     }
 
@@ -196,5 +210,7 @@ internal sealed class SessionManager(
     private Reply? Obstacle(string user) =>
         stopping ? new Reply("service_stopping")
         : current != null ? new Reply(current.Session.Owner == user ? "already_connected" : "in_use")
+        // It may have to go back, and for that stop the service again. Asked each time: it ends with the installer, however that ends.
+        : isBeingInstalled() ? new Reply(UpdateCodes.Updating)
         : null;
 }

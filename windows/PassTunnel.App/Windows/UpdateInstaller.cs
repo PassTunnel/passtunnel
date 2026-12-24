@@ -4,11 +4,12 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
 using PassTunnel.Shared;
 
 namespace PassTunnel.App.Windows;
 
-/// Has the installed PassTunnel.Setup do the rest as administrator. It lies where only administrators can change it, and it takes no path
+/// Hands an update to the service, or has the installed PassTunnel.Setup do the rest as administrator. It lies where only administrators can change it, and it takes no path
 /// from here: it looks for the two files itself and starts the installer only if it is the one with the version and the hash that it is told.
 internal sealed class UpdateInstaller : IUpdateInstaller
 {
@@ -50,9 +51,19 @@ internal sealed class UpdateInstaller : IUpdateInstaller
     /// One question too many is better than none.
     public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"), ifUnknown: true);
 
+    public bool IsOpenElsewhere
+    {
+        get
+        {
+            using var self = Process.GetCurrentProcess();
+            var session = self.SessionId;
+            return Runs(Path.Combine(Folder, "PassTunnel.exe"), ifUnknown: true, process => process.SessionId != session);
+        }
+    }
+
     /// Any program can have the same name, but not the same path: only administrators can write in these folders.
     /// <param name="ifUnknown">What a process with this name counts as when Windows does not say its path.</param>
-    private static unsafe bool Runs(string program, bool ifUnknown)
+    private static unsafe bool Runs(string program, bool ifUnknown, Func<Process, bool>? which = null)
     {
         // `C:` is `\Device\HarddiskVolume3`. A drive can have several names, each with a zero behind it, and the first one counts.
         var name = new char[1024];
@@ -60,7 +71,7 @@ internal sealed class UpdateInstaller : IUpdateInstaller
             if (QueryDosDeviceW(program[..2], buffer, (uint)name.Length) == 0) return ifUnknown;
         var whole = new string(name, 0, Array.IndexOf(name, '\0')) + program[2..];
         var found = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program));
-        try { return found.Any(process => PathOf(process.Id)?.Equals(whole, StringComparison.OrdinalIgnoreCase) ?? ifUnknown); }
+        try { return found.Any(process => which?.Invoke(process) != false && (PathOf(process.Id)?.Equals(whole, StringComparison.OrdinalIgnoreCase) ?? ifUnknown)); }
         finally { foreach (var process in found) process.Dispose(); }
     }
 
@@ -74,6 +85,12 @@ internal sealed class UpdateInstaller : IUpdateInstaller
             var question = new ProcessImageName { Process = process, Size = (ushort)(name.Length * sizeof(char)), Text = buffer };
             return NtQuerySystemInformation(processImageName, ref question, sizeof(ProcessImageName), out _) == 0 ? new(name, 0, question.Length / sizeof(char)) : null;
         }
+    }
+
+    public async Task<Reply> Hand(byte[] statement, bool inBackground, Stream installer)
+    {
+        try { return await Task.Run(() => PipeClient.Update(statement, inBackground, installer)); }
+        catch (Exception e) { throw PipeService.Explain(e, ServiceManager.IsInstalled); }
     }
 
     public Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection) => Task.Run(() =>
@@ -100,19 +117,23 @@ internal sealed class UpdateInstaller : IUpdateInstaller
         catch (InvalidOperationException) { return UpdateProblem.Failed; }
     });
 
-    public LastUpdate? Last
+    // The copy of the setup that waits for the installer, and the installer.
+    public LastUpdate? Last => Recorded(values => LastUpdate.Read(() => values(UpdateResult.Last) as string,
+        () => new[] { "PassTunnel.Setup.exe", "installer.exe" }.Any(program => Runs(Path.Combine(Folder + ".update", program), ifUnknown: false))));
+
+    public LastUpdate? Updated => Recorded(values => LastUpdate.ReadDone(values(UpdateResult.Done) as string));
+
+    /// Not while an installer is still at it.
+    public ReleaseVersion? Unfinished => Recorded(values => InstalledVersion.Read(values) is { IsUnfinished: true, Version: { } before } ? before : null) is { } version && Last is not { ExitCode: null } ? version : null;
+
+    private static T? Recorded<T>(Func<Func<string, object?>, T?> read) where T : class
     {
-        get
+        try
         {
-            try
-            {
-                using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\PassTunnel");
-                // The copy of the setup that waits for the installer, and the installer.
-                return LastUpdate.Read(() => key?.GetValue("LastUpdate") as string,
-                    () => new[] { "PassTunnel.Setup.exe", "installer.exe" }.Any(program => Runs(Path.Combine(Folder + ".update", program), ifUnknown: false)));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+            using var key = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key);
+            return key == null ? null : read(name => key.GetValue(name));
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
 
     /// SYSTEM_PROCESS_ID_INFORMATION, with its UNICODE_STRING.

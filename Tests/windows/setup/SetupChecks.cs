@@ -16,6 +16,12 @@ internal static class SetupChecks
         ("an update adds nobody but a user whose name was shown and confirmed", UpdateAddsNobody),
         ("an update by the app adds nobody at all, and says it when nobody is in the group", AppAddsNobody),
         ("an update by the app stops at a connection that nobody has agreed to end", StopsAtConnection),
+        ("nobody loses a connection that begins in the last moment of an update", KeepsLastMoment),
+        ("a silent update ends no app, and waits for one that ends by itself", Silent),
+        ("a silent update after a power cut ends no app and no connection either", SilentAfterPowerCut),
+        ("going back ends no connection either, also when nobody knows whether the service has stopped, and the next installer finishes it", KeepsWhenGoingBack),
+        ("going back leaves a whole version, whatever cannot be moved or deleted", WholeWhenGoingBack),
+        ("the service can connect after every installation, also one that went back", Admits),
         ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
         ("a program that has our files open is named before anything changes", Held),
@@ -59,6 +65,9 @@ internal static class SetupChecks
         if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new CheckFailed($"{what}: expected\n{expected}\nfound\n{actual}");
     }
 
+    /// An update to `V2` from `V1`, of which the power cut or somebody has made an end.
+    internal static IEnumerable<(string Name, FakeMachine Machine)> CutUpdates() => Cut().Where(cut => cut.Item2.Kept is { IsUnfinished: true, Version: not null });
+
     private static ExitCode Code(Action action)
     {
         try { action(); }
@@ -95,6 +104,122 @@ internal static class SetupChecks
         var other = Installed();
         other.HasConnection = true;
         Same(ExitCode.Ok, Install(other, V2), "by hand");
+    }
+
+    private static void KeepsLastMoment()
+    {
+        foreach (var isSilent in new[] { false, true })
+        {
+            var machine = Unpacked(Installed(), V2);
+            machine.Folders[Place.New] = machine.Folders[Place.New] with { IsProtected = true };
+            (machine.AppRuns, machine.ConnectsAtTheEnd) = (false, true);
+            var before = machine.All;
+            Same(ExitCode.Connected, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: isSilent)), "exit code");
+            Same((before, true, false), (machine.All, machine.HasConnection, machine.HasLostConnection), "the computer");
+        }
+    }
+
+    private static void Silent()
+    {
+        var machine = Unpacked(Installed(), V2);
+        machine.Folders[Place.New] = machine.Folders[Place.New] with { IsProtected = true };
+        machine.AppRuns = true;
+        var before = machine.All;
+        Same(ExitCode.AppOpen, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true)), "with an app that stays open");
+        Same((before, true, ServiceState.Running), (machine.All, machine.AppRuns, machine.State), "the computer");
+        machine.EndsByItself = true;
+        Same(ExitCode.Ok, new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true), "with one that ends");
+        Same((V2, false), (machine.Kept.Version, machine.HasLostConnection), "afterwards");
+        // The word alone does nothing.
+        machine = Unpacked(Installed(), V2);
+        machine.AppRuns = true;
+        Same(ExitCode.Ok, new Setup(machine).Install(V2, Alice, isSilent: true), "without /UPDATE");
+    }
+
+    private static void SilentAfterPowerCut()
+    {
+        var count = 0;
+        foreach (var (name, machine) in CutUpdates())
+        {
+            Unpacked(machine, V2);
+            // Windows starts it when it can.
+            if (machine.State == ServiceState.Stopped && machine.Exists(Place.Installed)) machine.State = ServiceState.Running;
+            var service = machine.State;
+            machine.AppRuns = true;
+            Same(ExitCode.AppOpen, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true)), $"{name}: with the app");
+            That(machine.AppRuns && machine.State == service, $"{name}: something was closed");
+            machine.AppRuns = false;
+            if (service == ServiceState.Running)
+            {
+                machine.ConnectsAtTheEnd = true;
+                Same(ExitCode.Connected, Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true)), $"{name}: with a connection");
+                (machine.ConnectsAtTheEnd, machine.HasConnection) = (false, false);
+                count++;
+            }
+            Same(ExitCode.Ok, new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true), $"{name}: at last");
+            Same((V2, false, false), (machine.Kept.Version, machine.Kept.IsUnfinished, machine.HasLostConnection), $"{name}: afterwards");
+        }
+        That(count > 0, "no power cut left a service that runs");
+    }
+
+    private static void KeepsWhenGoingBack()
+    {
+        var good = Unpacked(Installed(), V2);
+        good.AppRuns = false;
+        new Setup(good).Install(V2, null, isUpdate: true, isSilent: true);
+        var kept = 0;
+        foreach (var hangs in new[] { false, true })
+        for (var at = 1; ; at++)
+        {
+            var machine = Unpacked(Installed(), V2);
+            (machine.AppRuns, machine.ConnectsWith, machine.Hangs) = (false, V2, hangs);
+            machine.FailsAt = machine.Changes + at;
+            if (machine.FailsAt > good.Changes) break;
+            var code = Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true));
+            That(!machine.HasLostConnection, $"change {at}: a connection has ended");
+            if (code != ExitCode.NotUndone) continue;
+            kept++;
+            Same((true, true, ServiceState.Running, V2, V1), (machine.HasConnection, machine.Kept.IsUnfinished, machine.State, machine.Folders[Place.Installed].Version, machine.Folders[Place.Old].Version), $"change {at}: it stays");
+            (machine.HasConnection, machine.ConnectsWith, machine.FailsAt) = (false, null, 0);
+            Same(ExitCode.Ok, new Setup(Unpacked(machine, V2)).Install(V2, null, isUpdate: true, isSilent: true), $"change {at}: the next installer");
+            Same((V2, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"change {at}: afterwards");
+        }
+        Same((true, 0), (kept > 0, kept % 2), "how many failed after somebody had connected");
+    }
+
+    private static void WholeWhenGoingBack()
+    {
+        var (count, stayed) = (0, 0);
+        foreach (var at in Enumerable.Range(1, 12))
+        foreach (var (name, machine) in CutUpdates())
+        {
+            if (!machine.Exists(Place.Installed) || !machine.Exists(Place.Old)) continue;
+            machine.AppRuns = false;
+            machine.FailsAt = machine.Changes + at;
+            try { new Setup(machine).GoBack(); }
+            catch (InvalidOperationException) { stayed++; }
+            var files = machine.Folders.GetValueOrDefault(Place.Installed);
+            That(files is { IsWhole: true } && (files.Version == V1 || machine.Kept.IsUnfinished && machine.Exists(Place.Old)), $"{name}, change {at}: what is there\n{machine.All}");
+            machine.FailsAt = 0;
+            // As `Update.After` does.
+            if (!machine.Kept.IsUnfinished) machine.StartService();
+            // What is left is in nobody's way.
+            BackToV1(machine, $"{name}, change {at}");
+            count++;
+        }
+        That(count > 20 && stayed > 0, $"only {count} were tried, and {stayed} stayed");
+    }
+
+    private static void Admits()
+    {
+        var machine = Installed();
+        That(machine.Connects, "after the first");
+        machine.Broken = V2;
+        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "a version that does not start");
+        That(machine.State == ServiceState.Running && machine.Connects, "after going back");
+        machine.Broken = null;
+        Install(machine, V2);
+        That(machine.Connects, "after an update");
     }
 
     private static void LogFails()

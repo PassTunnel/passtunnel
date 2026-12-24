@@ -25,5 +25,5 @@ $null = $process.Handle
 if (!$process.WaitForExit(300000)) { $process.Kill($true); throw 'It did not end.' }
 Get-Content -LiteralPath $trace | Out-Host
 if ($process.ExitCode -ne 24 -or (Get-Last) -ne 'the helper ended with 24') { throw "Without windows it ended with $($process.ExitCode), not 24." }
-foreach ($left in 'PassTunnel', 'PassTunnel.new', 'PassTunnel.setup') { if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles $left)) { throw "$left is left." } }
+foreach ($left in 'PassTunnel', 'PassTunnel.new', 'PassTunnel.old', 'PassTunnel.undone', 'PassTunnel.setup') { if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles $left)) { throw "$left is left." } }
 Write-Host 'Without windows it says that this processor is not supported, and leaves nothing'

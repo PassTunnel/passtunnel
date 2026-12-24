@@ -10,6 +10,9 @@ internal enum ExitCode
     NobodyMay = 11,
     Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26, Connected = 27,
 
+    /// A copy of the app or the command is open, which a silent update does not end.
+    AppOpen = 28,
+
     /// It failed, and everything is as it was.
     Undone = 30,
 
@@ -36,19 +39,24 @@ internal sealed class Setup(IMachine machine)
     /// The last step of going back. Null as long as the record has not changed.
     private Action? restore;
 
+    /// Of an update. With the first no connection ends, with the second no app and no command either, and nobody is told anything.
+    private bool keepsConnection, isSilent;
+
     /// The files are in `Place.New` already.
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
     /// <param name="isConfirmed">Whether the installer's window has shown that name, and the administrator went on. Then the user gets into the group on an update too.</param>
     /// <param name="isUpdate">The app has started it, and no window has asked anything: nobody gets into the group.</param>
     /// <param name="endsConnection">With `isUpdate`: whether the person has agreed that a connection ends.</param>
+    /// <param name="isSilent">With `isUpdate`: nobody is there to be asked. Whoever has the app open keeps it.</param>
     /// <returns>`Ok` or `NobodyMay`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
-    public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false, bool isUpdate = false, bool endsConnection = false)
+    public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false, bool isUpdate = false, bool endsConnection = false, bool isSilent = false)
     {
+        (keepsConnection, this.isSilent) = (isUpdate && !endsConnection, isUpdate && isSilent);
         if (machine.Unsupported is { } reason) throw new SetupFailed(ExitCode.Unsupported, reason);
         NeedFree();
-        if (isUpdate && !endsConnection) NeedNoConnection();
+        if (keepsConnection) NeedNoConnection();
         Recover();
         var before = machine.Record;
         if (before.Version > version)
@@ -65,10 +73,7 @@ internal sealed class Setup(IMachine machine)
         try
         {
             machine.Protect(Place.New);
-            machine.Say("Closing PassTunnel");
-            machine.CloseApp();
-            // That took a while, and nothing is changed yet.
-            if (isUpdate && !endsConnection) NeedNoConnection();
+            CloseApp();
             return Change(version, isUpdate ? null : user, isNamed, isConfirmed, before, driver);
         }
         catch (Exception e) when (e is not SetupFailed || undo.Count > 0)
@@ -89,7 +94,7 @@ internal sealed class Setup(IMachine machine)
         {
             machine.Say("Stopping the service");
             undo.Push(("start the service", machine.StartService));
-            machine.StopService();
+            StopService();
         }
 
         machine.Say("Putting the files in place");
@@ -139,7 +144,7 @@ internal sealed class Setup(IMachine machine)
             machine.CorrectService();
         }
         machine.Say("Starting the service");
-        undo.Push(("stop the service", machine.StopService));
+        undo.Push(("stop the service", StopAgain));
         machine.StartService();
 
         AddPath(ref record);
@@ -162,8 +167,39 @@ internal sealed class Setup(IMachine machine)
     /// Of anybody on this computer. The service ends it when it stops.
     private void NeedNoConnection()
     {
-        if (machine.HasConnection)
-            throw new SetupFailed(ExitCode.Connected, "There is a VPN connection on this PC now, which the update would end. Nothing was changed. Start the update again: PassTunnel asks about it first.");
+        if (machine.HasConnection) throw Connected;
+    }
+
+    private static SetupFailed Connected =>
+        new(ExitCode.Connected, "There is a VPN connection on this PC now, which the update would end. Nothing was changed. Start the update again: PassTunnel asks about it first.");
+
+    /// Nothing is changed yet.
+    private void CloseApp()
+    {
+        machine.Say(isSilent ? "Waiting until PassTunnel is closed" : "Closing PassTunnel");
+        if (!isSilent) machine.CloseApp();
+        else if (!machine.AppEnds()) throw new SetupFailed(ExitCode.AppOpen, "PassTunnel is open on this PC. It is updated when it is closed.");
+    }
+
+    /// The first change of all, so nothing has to be undone when somebody has connected in the last moment.
+    private void StopService()
+    {
+        if (!keepsConnection) machine.StopService();
+        else if (!machine.StopIdleService())
+        {
+            undo.Clear();
+            throw Connected;
+        }
+    }
+
+    /// The new version, to go back. It connects nobody as long as the installer runs, but that one can have been ended. Then it stays, with all that
+    /// is under it, and the record goes on saying that this is not finished: the next installer goes on from there. So it is when nobody knows whether it has stopped.
+    private void StopAgain()
+    {
+        var rest = undo.Reverse().ToList();
+        undo.Clear();
+        if (!machine.StopIdleService()) throw new InvalidOperationException("somebody is connected with it, so the new version stays for now");
+        rest.ForEach(undo.Push);
     }
 
     private void RestoreRecord(Record before)
@@ -215,6 +251,14 @@ internal sealed class Setup(IMachine machine)
         machine.Move(from, to);
     }
 
+    /// The same without another installer, for one that was ended while an update waited for it. Ends no connection and no app.
+    /// <exception cref="SetupFailed">Not now. The next installer does it.</exception>
+    public void GoBack()
+    {
+        keepsConnection = isSilent = true;
+        Recover();
+    }
+
     /// After a computer that lost power, or an installer that was ended: back to the version before.
     private void Recover()
     {
@@ -233,18 +277,33 @@ internal sealed class Setup(IMachine machine)
             return;
         }
         machine.Say("The last installation did not finish. Going back to the version before");
-        machine.CloseApp();
-        if (machine.Service == ServiceState.Running) machine.StopService();
+        CloseApp();
+        if (machine.Service == ServiceState.Running) StopService();
         if (machine.Exists(Place.Old))
         {
+            // Only by new names, which works as a whole or not at all: deleting can stop at a file in use, with half of them gone.
             if (machine.Exists(Place.Installed))
             {
-                machine.MoveState(Place.Installed, Place.Old);
-                machine.Delete(Place.Installed);
+                if (machine.Exists(Place.Undone)) machine.Delete(Place.Undone);
+                machine.Move(Place.Installed, Place.Undone);
             }
-            machine.Move(Place.Old, Place.Installed);
+            try
+            {
+                machine.MoveState(Place.Undone, Place.Old);
+                machine.Move(Place.Old, Place.Installed);
+            }
+            catch
+            {
+                if (machine.Exists(Place.Undone)) Try("put the new version back", () =>
+                {
+                    machine.MoveState(Place.Old, Place.Undone);
+                    machine.Move(Place.Undone, Place.Installed);
+                });
+                throw;
+            }
         }
         machine.Record = record with { IsUnfinished = false };
+        DeleteOld();
         if (machine.Service == ServiceState.Stopped) Try("start the service", machine.StartService);
     }
 
@@ -335,6 +394,7 @@ internal sealed class Setup(IMachine machine)
     private void DeleteOld()
     {
         if (machine.Exists(Place.Old)) Try("delete the old files", () => machine.Delete(Place.Old));
+        if (machine.Exists(Place.Undone)) Try("delete the files of a version that was undone", () => machine.Delete(Place.Undone));
     }
 
     private bool RemoveDrivers(Record record)

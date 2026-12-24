@@ -3,14 +3,17 @@ using PassTunnel.Setup;
 using PassTunnel.Shared;
 
 // Called by the installer and the uninstaller (packaging/windows/PassTunnel.nsi), as administrator:
-//   install VERSION [--user NAME [--confirmed]] [--update [--ends-connection]]
+//   install VERSION [--user NAME [--confirmed]] [--update [--ends-connection] [--silent]]
 //                                                   the files are in %ProgramFiles%\PassTunnel.new. Confirmed: the installer's window has shown the name.
-//                                                   Update: it has asked nothing, so nobody gets into the group and no connection ends without the last word
+//                                                   Update: it has asked nothing, so nobody gets into the group and no connection ends without the word
+//                                                   for it. Silent: it has no window either, so no app is closed and nobody is told anything
 //   uninstall [--forget]                            with --forget also the profiles of the person who is signed in
 //   start                                           the app, as the person who is signed in
 //   name NAME                                       the user with this name, as Windows writes it
-// by the app and `passtunnel update`, for which Windows asks for an administrator, and then by itself (Update.cs):
+// by the app and `passtunnel update`, for which Windows asks for an administrator, or by the service, and then by itself (Update.cs):
 //   update VERSION SHA256 [--ends-connection]       what the person has chosen. The files are where the app has put them for the person who is signed in
+//   update VERSION SHA256 --for SESSION SID [--background]
+//                                                   by the service, which has the files from that user and has put them into its own folder
 //   finish-update, with the same words              reads one more from its input, without which it starts nothing
 //   tidy
 // and by itself, as that person:
@@ -20,7 +23,9 @@ using PassTunnel.Shared;
 var words = args.ToList();
 var user = Take("--user");
 var (forgets, isConfirmed) = (words.Remove("--forget"), words.Remove("--confirmed"));
-var (isUpdate, ends) = (words.Remove("--update"), words.Remove(Chosen.Ends));
+var (isUpdate, isSilent, ends) = (words.Remove("--update"), words.Remove("--silent"), words.Remove(Chosen.Ends));
+// The service has no word for the end of a connection.
+var isRight = Asker.Take(words, out var asker) && (asker == null || !ends && words is ["update" or "finish-update", ..]);
 var isForInstaller = words is ["install" or "uninstall" or "start" or "name", ..];
 var output = new Output(words is ["forget-mine"] ? null : Output.MakeLog());
 var code = Run();
@@ -30,6 +35,7 @@ ExitCode Run()
 {
     try
     {
+        if (!isRight) words.Clear();
         switch (words)
         {
             case ["install", var text] when ReleaseVersion.Parse(text) is { } version:
@@ -37,7 +43,7 @@ ExitCode Run()
                 var machine = new WindowsMachine(output.Say);
                 var person = user == null ? Person.SignedIn() : Person.Find(user);
                 if (user != null) output.Say($"{person!.Name} was named when the installer was started{(isConfirmed ? ", which was shown and confirmed" : ". There is no window to confirm it in")}");
-                var result = new Setup(machine).Install(version, person, isNamed: user != null, isConfirmed, isUpdate, ends);
+                var result = new Setup(machine).Install(version, person, isNamed: user != null, isConfirmed, isUpdate, ends, isSilent);
                 if (result == ExitCode.NobodyMay) Show(Setup.NobodyMay);
                 return result;
             case ["uninstall"]:
@@ -51,9 +57,9 @@ ExitCode Run()
                 Show(Person.Find(name).Name);
                 return ExitCode.Ok;
             case ["update", var text, var hash] when ReleaseVersion.Parse(text) is { } version && UpdateStatement.IsHash(hash):
-                return Update.Start(new(version, hash, ends));
+                return Update.Start(new(version, hash, ends, asker));
             case ["finish-update", var text, var hash] when ReleaseVersion.Parse(text) is { } version && UpdateStatement.IsHash(hash):
-                Update.Finish(new(version, hash, ends), output.Say, Console.In);
+                Update.Finish(new(version, hash, ends, asker), output.Say, Console.In);
                 return ExitCode.Ok;
             case ["tidy"]:
                 Update.Tidy();

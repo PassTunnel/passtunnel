@@ -118,6 +118,9 @@ public sealed class GitHubReleases(Uri? server = null) : IReleases
 /// <param name="Statement">Of the signature. Null when the release has none.</param>
 public sealed record Release(ReleaseVersion Version, long Installer, long? Statement)
 {
+    /// What the statement says, if it was read already and is right.
+    public byte[]? Proof { get; init; }
+
     /// Takes from the answer the numbers of versions and files. No address and no text.
     /// <param name="found">The newest, or null when there is none for Windows.</param>
     /// <param name="count">Of all releases on the page.</param>
@@ -165,12 +168,13 @@ public sealed record Release(ReleaseVersion Version, long Installer, long? State
     public static ReleaseVersion? OfTag(string? tag) => tag?.StartsWith('v') == true ? ReleaseVersion.Parse(tag[1..]) : null;
 }
 
-/// Asks once a day whether there is a newer version, and only says so. What the user does with it is in `Updating`.
+/// Asks once a day whether there is a newer version, and only says so. What becomes of it is in `Updating` and `SilentUpdate`.
 public sealed class Updates
 {
     /// <param name="Newer">The tag of the newer version that was there, so that it is still shown after a restart.</param>
     /// <param name="Installs">Whether this app could install it.</param>
-    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false);
+    /// <param name="Newest">The installed version, when an answer said that there is nothing newer.</param>
+    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false, string? Newest = null);
 
     private const string FileName = "updates.json";
     private static readonly TimeSpan Day = TimeSpan.FromDays(1), AfterStart = TimeSpan.FromMinutes(1);
@@ -193,9 +197,14 @@ public sealed class Updates
         if (seen == null) return;
         last = seen.At;
         shown.LastUpdateCheck = seen.At.ToLocalTime();
-        if (Release.OfTag(seen.Newer) is { } version && version > updater.Own && (withBetas || !version.IsBeta))
+        if (Release.OfTag(seen.Newer) is { } version && updater.IsNews(version) && (withBetas || !version.IsBeta))
             (shown.NewVersion, shown.InstallsUpdates, shown.Update) = (version, updater.CanInstall && seen.Installs, UpdateState.Available);
+        // What was downloaded before was taken back then.
+        else if (seen.Newest == updater.Own.ToString()) shown.Update = UpdateState.UpToDate;
     }
+
+    /// The newer version that the last daily look has found, with its proof. Not after a restart: the next look finds it again.
+    public Release? Proven { get; private set; }
 
     /// Several times a second. Not at once after the start, when Windows may just be connecting to the network.
     public void Tick()
@@ -254,6 +263,7 @@ public sealed class Updates
         }
         shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
         shown.NewVersion = found?.Version;
+        if (found?.Proof != null || found?.Version != Proven?.Version) Proven = found?.Proof != null ? found : null;
         shown.InstallsUpdates = updater.CanInstall && found is not { Statement: null };
         shown.Update = shown.HasNewVersion ? UpdateState.Available : UpdateState.UpToDate;
         Save();
@@ -263,7 +273,7 @@ public sealed class Updates
     private void Save()
     {
         if (last is not { } at) return;
-        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates);
+        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates, shown.Update == UpdateState.UpToDate ? updater.Own.ToString() : null);
         try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(seen)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
     }

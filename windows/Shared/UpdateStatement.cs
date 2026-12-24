@@ -37,7 +37,8 @@ public sealed record UpdateStatement(ReleaseVersion Version, string File, long S
     private static bool IsSigned(ReadOnlySpan<byte> content, string signature, string key)
     {
         var bytes = new byte[signature.Length];
-        if (!Convert.TryFromBase64String(signature, bytes, out var length)) return false;
+        // The last letter has bits that count for nothing. One text for one signature.
+        if (!Convert.TryFromBase64String(signature, bytes, out var length) || Convert.ToBase64String(bytes, 0, length) != signature) return false;
         try
         {
             using var signer = ECDsa.Create();

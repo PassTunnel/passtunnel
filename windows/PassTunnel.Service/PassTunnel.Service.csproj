@@ -3,6 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ChecksUpdates>true</ChecksUpdates>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PassTunnel.ServiceClient/PassTunnel.ServiceClient.csproj" />

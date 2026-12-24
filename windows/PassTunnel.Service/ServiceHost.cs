@@ -1,7 +1,10 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using PassTunnel.CoreInterface;
 using PassTunnel.ServiceClient;
+using PassTunnel.Shared;
 
 namespace PassTunnel.Service;
 
@@ -82,11 +85,15 @@ internal static class ServiceHost
         try { NameResolution.Windows.RemoveStrays(state.Journal.NameRules()); }
         catch (Exception e) { Log.Write(e.Message); }
 
-        var manager = sessions = new SessionManager(
-            core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read);
-        var forMembers = new PipeServer(manager, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
+        var manager = new SessionManager(
+            core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read, () => UpdateDesk.IsBeingInstalled);
+        if (UpdateDesk.IsBeingInstalled) Log.Write("an installer is at work, so nobody connects until it is done");
+        sessions = manager;
+        var updates = UpdateDesk.OfThisComputer(manager, state);
+        updates.Clear();
+        var forMembers = new PipeServer(manager, updates, PipeClient.PipeName, Pipe.SecurityForMembers(group.Value), group.Value, new(perUser: 8, total: 64));
         // A share of its own: whoever is no member can open this one, and must take nothing from those who are.
-        var forNewMembers = new PipeServer(manager, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
+        var forNewMembers = new PipeServer(manager, updates, PipeClient.NewMembersPipeName, Pipe.SecurityForNewMembers, group.Value, new(perUser: 4, total: 16));
         try { forMembers.Start(); }
         catch (Win32Exception e)
         {

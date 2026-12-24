@@ -6,6 +6,9 @@ namespace PassTunnel.App.Live;
 public interface IDesktop
 {
     bool IsWindowVisible { get; }
+
+    /// The window or the flyout, also when it is minimized: the user has not closed it.
+    bool IsWindowOpen { get; }
     void ShowWindow();
 
     /// Ends the app.

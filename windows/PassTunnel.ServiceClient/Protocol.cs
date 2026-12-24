@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace PassTunnel.ServiceClient;
 
-/// <summary>What the app asks the service: <c>status</c>, <c>connect</c> or <c>disconnect</c>.</summary>
+/// <summary>What the app asks the service: <c>status</c>, <c>connect</c>, <c>disconnect</c> or <c>update</c>.</summary>
 /// <param name="Config">The OpenVPN profile, for <c>connect</c>. Bytes, so that they can be wiped, as below.</param>
 /// <param name="Username">With <paramref name="Secret"/>, for a profile that signs in.</param>
 /// <param name="Secret">
@@ -18,8 +18,12 @@ namespace PassTunnel.ServiceClient;
 /// Without a code the service keeps the password for when the server asks again, usually after an hour.
 /// </param>
 /// <param name="ProfileId">With <c>connect</c>: which profile it is. The service only gives it back, to the same user.</param>
+/// <param name="Statement">With <c>update</c>: the signed file about the installer (<c>UpdateStatement</c>). It has the version and the hash.</param>
+/// <param name="Background">With <c>update</c>: whether the app is opened again without its window.</param>
+/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, from the reply to <c>status</c>. Without it, whichever there is.</param>
 public sealed record Request(
-    string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null)
+    string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
+    byte[]? Statement = null, bool? Background = null, string? SessionId = null)
 {
     public void Wipe()
     {
@@ -43,10 +47,11 @@ public sealed record Request(
 /// <param name="Since">With <c>connected</c>: when it came up.</param>
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
+/// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
-    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null);
+    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null);
 
 /// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
@@ -86,6 +91,37 @@ public static class Reasons
 
     /// <summary>Something else took away what the service had set.</summary>
     public const string RouteLost = "route_lost", DnsLost = "dns_lost", FilterLost = "filter_lost";
+}
+
+/// <summary>What <c>Reply.Code</c> can be for an <c>update</c>, besides those for everybody who asks and those of an obstacle to a connect.</summary>
+public static class UpdateCodes
+{
+    /// <summary>The statement is right. Now the client writes the installer, as many bytes as were signed and nothing around them, and gets a second reply.</summary>
+    public const string SendInstaller = "send_installer";
+
+    /// <summary>The installer runs. It replaces the app when no copy of it is open any more, so the app ends now.</summary>
+    public const string Started = "update_started";
+
+    /// <summary>The signature or the file is wrong.</summary>
+    public const string NotGenuine = "update_not_genuine";
+
+    /// <summary>Not newer than what is installed.</summary>
+    public const string NotNewer = "update_not_newer";
+
+    /// <summary>Another one is at work.</summary>
+    public const string InProgress = "update_in_progress";
+
+    /// <summary>The app is open in the Windows session of somebody else.</summary>
+    public const string AppOpen = "app_open";
+
+    /// <summary>This user has sent too many installers in the last hour, or an update has just failed.</summary>
+    public const string Later = "update_later";
+
+    /// <summary>The setup did not start it. The detail has its exit code.</summary>
+    public const string Failed = "update_failed";
+
+    /// <summary>With <c>connect</c>: the installer has just started the new service and is not done.</summary>
+    public const string Updating = "updating";
 }
 
 /// <summary>What a connection has, for the app to show.</summary>

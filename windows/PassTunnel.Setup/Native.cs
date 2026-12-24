@@ -142,6 +142,32 @@ internal static class Native
     [DllImport("kernel32")]
     public static extern bool CloseHandle(nint handle);
 
+    /// JOBOBJECT_EXTENDED_LIMIT_INFORMATION. Windows does not take every flag with the basic one.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JobLimits
+    {
+        public long TimeOfEach, TimeOfAll;
+        public uint Flags;
+        public nuint SmallestMemory, LargestMemory;
+        public uint Processes;
+        public nuint Processors;
+        public uint Priority, Scheduling;
+        public ulong Reads, Writes, Others, BytesRead, BytesWritten, OtherBytes;
+        public nuint MemoryOfEach, MemoryOfAll, MostMemoryOfEach, MostMemoryOfAll;
+    }
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint CreateJobObjectW(nint security, string? name);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool SetInformationJobObject(nint job, int kind, in JobLimits limits, int size);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool AssignProcessToJobObject(nint job, nint process);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool IsProcessInJob(nint process, nint job, out bool isIn);
+
     [DllImport("kernel32", SetLastError = true)]
     public static extern bool ProcessIdToSessionId(uint process, out uint session);
 
@@ -159,6 +185,14 @@ internal static class Native
 
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool CreateProcessWithTokenW(nint token, uint logonFlags, string? application, [In, Out] char[] commandLine, uint flags,
+        nint environment, string? directory, ref StartupInfo startup, out ProcessInfo process);
+
+    /// Only for SYSTEM. The usual rights of the user, also when that is an administrator.
+    [DllImport("wtsapi32", SetLastError = true)]
+    public static extern bool WTSQueryUserToken(uint session, out nint token);
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateProcessAsUserW(nint token, string application, [In, Out] char[] commandLine, nint processSecurity, nint threadSecurity, bool inherits, uint flags,
         nint environment, string? directory, ref StartupInfo startup, out ProcessInfo process);
 
     /// The path is to be freed, also after an error.

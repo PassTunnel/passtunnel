@@ -1,36 +1,10 @@
 # The part of run-installer-proof.ps1 for updates that the app and `passtunnel update` install (issue #430). It runs inside that script and uses its
-# functions. The old version and the beta are test builds: they look for updates at update-server.ps1 and take a key that was made for this run alone.
+# functions. What the service does by itself is in installer-proof-silent.ps1. The old version and the beta are test builds: they look for updates at update-server.ps1 and take a key that was made for this run alone.
 # The new version is what a release would have, and knows neither.
 
-$updateDir = "$installDir.update"
 $mine = Join-Path $env:LOCALAPPDATA 'PassTunnel'
 $download = Join-Path $mine 'update'
-$serverDir = (New-Item -ItemType Directory -Force -Path (Join-Path $proofRoot 'update-server')).FullName
-$requests = Join-Path $serverDir 'requests.log'
-$otherKey = Join-Path $Installers 'other-key'
-$tampered = Join-Path $serverDir 'tampered.exe'
-
-function Get-Statement([string]$Version, [string]$Folder = $Installers) { Join-Path $Folder "PassTunnel-$Version-Windows-x64.update" }
-
-# What the server says there is. First always a release for the Mac alone, the newest of all. What the app has seen before is forgotten.
-function Set-Releases([object[]]$Releases) {
-    Remove-Item -LiteralPath (Join-Path $mine 'updates.json') -ErrorAction SilentlyContinue
-    $files = @{}
-    $number = 100
-    $list = @(@{ tag_name = 'v0.98.0'; draft = $false; prerelease = $false; assets = @(@{ id = 1; name = 'PassTunnel-0.98.0.dmg' }) })
-    foreach ($release in $Releases) {
-        $assets = foreach ($pair in @("PassTunnel-$($release.Version)-Windows-x64.exe", $release.Installer), @("PassTunnel-$($release.Version)-Windows-x64.update", $release.Statement)) {
-            $files["$((++$number))"] = $pair[1]
-            @{ id = $number; name = $pair[0] }
-        }
-        $list += @{ tag_name = "v$($release.Version)"; draft = $false; prerelease = $release.Version -like '*-*'; assets = @($assets) }
-    }
-    ConvertTo-Json -Depth 5 -InputObject $files | Set-Content -LiteralPath (Join-Path $serverDir 'files.json')
-    ConvertTo-Json -Depth 5 -InputObject $list | Set-Content -LiteralPath (Join-Path $serverDir 'releases.json')
-}
-function New-Release([string]$Version, [string]$Installer = (Get-Installer $Version), [string]$Statement = (Get-Statement $Version)) {
-    @{ Version = $Version; Installer = $Installer; Statement = $Statement }
-}
+. "$PSScriptRoot/installer-proof-server.ps1"
 
 # The user of this script, who is at the desktop. Without anybody to answer a question.
 function Invoke-Update([string[]]$Words, [int]$Expected) {
@@ -56,7 +30,7 @@ function Invoke-Setup([string]$Installer, [string]$Statement, [string]$Chosen, [
 }
 
 function Connect-Here {
-    $line = & $client connect $profilePath | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
+    $line = & $appStart ask connect $profilePath proof | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
     Assert-Reply (ConvertFrom-Json $line) 'connected' '10.77.0.2/24, *'
 }
 
@@ -67,42 +41,9 @@ function Invoke-Clicks([string[]]$Arguments) {
 
 function Stop-App { Get-Process -Name PassTunnel -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { $null = $_.WaitForExit(10000) } }
 
-function Get-LastUpdate { "$((Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').LastUpdate)" }
-
-# After the command has ended: until the installer has, too.
-function Wait-Update([string]$Version, [int]$Expected) {
-    for ($i = 0; $i -lt 300; $i++) {
-        $last = Get-LastUpdate
-        if ($last -like "$Version *" -and $last -notlike "$Version - *" -and !(Test-Path -LiteralPath $updateDir)) { break }
-        Start-Sleep 1
-    }
-    if ($last -notlike "$Version $Expected *") { throw "The last update is `"$last`", expected $Version with $Expected. $(Get-SetupLogEnd)" }
-    if (Test-Path -LiteralPath $updateDir) { throw "$updateDir is left." }
-    "written down: $last"
-}
-
-function Assert-NothingLeft {
-    foreach ($left in $updateDir, $download) { if (Test-Path -LiteralPath $left) { throw "$left is left: $((Get-ChildItem -LiteralPath $left).Name)" } }
-}
-
-# The profiles, by their hashes, and what the user has chosen.
-function Get-Mine {
-    Get-ChildItem -LiteralPath (Join-Path $mine 'profiles') -Recurse -File | ForEach-Object { "$($_.Name) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
-    Get-Content -LiteralPath (Join-Path $mine 'settings.json') -Raw -ErrorAction SilentlyContinue
-}
-
 if (Test-Path -LiteralPath $mine) { throw 'This user has the app already.' }
-$bytes = [IO.File]::ReadAllBytes((Get-Installer $NewVersion))
-# One bit, far from the beginning, and the same size.
-$bytes[$bytes.Length - 100000] = $bytes[$bytes.Length - 100000] -bxor 1
-[IO.File]::WriteAllBytes($tampered, $bytes)
-Set-Releases @()
-$server = Start-Process -FilePath (Get-Process -Id $PID).Path -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$PSScriptRoot/update-server.ps1`"", '-Port', $UpdatePort, '-Folder', "`"$serverDir`"")
 try {
-    for ($i = 0; $i -lt 60; $i++) {
-        try { $null = Invoke-WebRequest "http://127.0.0.1:$UpdatePort/repos/PassTunnel/passtunnel/releases?per_page=100&page=1" -TimeoutSec 5; break } catch { Start-Sleep 1 }
-    }
-    Remove-Item -LiteralPath $requests
+    Start-UpdateServer
 
     Step 'a stable version is not offered a beta, nor a release for the Mac alone' {
         Invoke-Installer $OldVersion 0 @("/USER=$env:USERNAME")
@@ -174,6 +115,7 @@ try {
         $before = @(Get-Mine | Where-Object { $_ -notlike '{*' })
         Invoke-Clicks @("$installDir\PassTunnel.exe", $pictures, $BetaVersion, 'betas')
         Wait-Update $BetaVersion 0
+        Assert-ByService $BetaVersion
         Assert-Installed $BetaVersion
         if (!$before.Count -or ($before -join '|') -cne (@(Get-Mine | Where-Object { $_ -notlike '{*' }) -join '|')) { throw 'The profiles have changed.' }
         if ((Get-Content -LiteralPath (Join-Path $mine 'settings.json') -Raw) -notmatch '"Betas":true') { throw 'The choice of betas is gone.' }
@@ -253,6 +195,16 @@ try {
     }
     Step 'an update that fails leaves the version that was there, and the command tells it afterwards' {
         Set-Releases (New-Release $BrokenVersion)
+        # The service does it, without a window.
+        $said = Invoke-Update @('--json') 10
+        if ($said.status -cne 'installing' -or $said.new_version -cne $BrokenVersion) { throw "It says $said." }
+        Wait-Update $BrokenVersion 30
+        Assert-ByService $BrokenVersion
+        Assert-Installed $BetaVersion
+        $said = Invoke-Update @('--check', '--json') 8
+        if ($said.last_update.status -cne 'failed' -or $said.last_update.exit_code -ne 30) { throw "It says $($said.last_update)." }
+    }
+    Step 'after a failure the service does none for an hour, and the command asks Windows instead' {
         $said = Invoke-Update @('--json') 10
         if ($said.status -cne 'installing' -or $said.new_version -cne $BrokenVersion) { throw "It says $said." }
         # The installer's message is open now, or in a moment. Until somebody has read it, nobody says that the update has failed.
@@ -262,6 +214,7 @@ try {
         if ($said.last_update.status -cne 'installing' -or (Get-LastUpdate) -notlike "$BrokenVersion - *") { throw "With the message open it says $($said.last_update), written down: $(Get-LastUpdate)." }
         Invoke-Clicks @($pictures, 'message')
         Wait-Update $BrokenVersion 30
+        Assert-NotByService $BrokenVersion
         Assert-Installed $BetaVersion
         $said = Invoke-Update @('--check', '--json') 8
         if ($said.last_update.status -cne 'failed' -or $said.last_update.exit_code -ne 30) { throw "It says $($said.last_update)." }
@@ -342,8 +295,7 @@ try {
     }
 } finally {
     Stop-App
-    if (!$server.HasExited) { $server.Kill() }
-    if (Test-Path -LiteralPath $requests) { Copy-Item -LiteralPath $requests -Destination (Join-Path $results 'update-requests.log') }
+    Stop-UpdateServer
 }
 Remove-Rest
 if (Test-Path -LiteralPath $mine) { Remove-Item -LiteralPath $mine -Recurse -Force }

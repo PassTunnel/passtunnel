@@ -7,6 +7,10 @@ using PassTunnel.App.Start;
 
 // PassTunnel.App.Start update ...
 // Clicks through an update: `UpdateClicks`.
+// PassTunnel.App.Start seat|ask|window ...
+// For updates that install themselves: `Seat`, `Ask`, `WindowClicks`.
+// PassTunnel.App.Start store PATH-OF-PassTunnel.exe FOLDER
+// Adds a profile for this user. The folder is for what is written meanwhile.
 //
 // PassTunnel.App.Start PATH-OF-PassTunnel.exe FOLDER
 // Starts the app four times, with PassTunnelAppCore.dll beside it: for a user who has nothing yet, then with a stored profile, each with the
@@ -14,6 +18,14 @@ using PassTunnel.App.Start;
 // it should, logs an error or has a wrong title bar. A desktop that allows no picture is no failure.
 // The profile goes where the app of this user keeps its own, so this does not run for somebody who uses the app.
 if (args is ["update", ..]) return UpdateClicks.Run(args[1..]);
+if (args is ["seat", var seat]) return Seat.Run(seat);
+if (args is ["ask", ..]) return Ask.Run(args[1..]);
+if (args is ["window", ..]) return WindowClicks.Run(args[1..]);
+if (args is ["store", var installed, var temporary])
+{
+    Example.Store(installed, temporary);
+    return 0;
+}
 if (args.Length != 2)
 {
     Console.Error.WriteLine("Which app, and which folder do the pictures go to?");
