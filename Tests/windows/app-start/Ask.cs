@@ -72,8 +72,15 @@ internal static class Ask
                     if (stop < 0 || file.Position < stop) continue;
                     stop = -1;
                     File.WriteAllText($"{half}.half", "");
-                    // Less than the service waits for a byte.
-                    for (var i = 0; i < 100 && !File.Exists(half); i++) Thread.Sleep(100);
+                    // The first program of a user can take more than ten seconds to start. So a byte now and then, because the service waits only 15 s for one, and 2 minutes for all.
+                    for (var i = 1; i <= 900 && !File.Exists(half); i++)
+                    {
+                        Thread.Sleep(100);
+                        if (i % 50 != 0) continue;
+                        read = file.Read(buffer, 0, 1);
+                        pipe.Write(buffer, 0, read);
+                        left -= read;
+                    }
                 }
                 if (after != null) pipe.Write(System.Text.Encoding.UTF8.GetBytes(after));
                 clock.Restart();
