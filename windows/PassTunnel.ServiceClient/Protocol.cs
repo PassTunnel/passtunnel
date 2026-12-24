@@ -57,11 +57,12 @@ public sealed record Reply(
     long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
     Reply[]? Sessions = null, SessionEnd[]? Ends = null);
 
-/// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
+/// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
 /// <param name="SignInSent">As in the reply.</param>
+/// <param name="Detail">As in the reply that ended it. It can have words of the server in it, also ones that repeat the sign-in, so nobody may show it as it is.</param>
 public sealed record SessionEnd(
-    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false);
+    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false, string? Detail = null);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);
