@@ -124,7 +124,7 @@ Step 'the setup of another installer goes on when that one is ended: the update 
         if (!$other.WaitForExit(10000)) { throw 'The other installer did not end.' }
         if ($setup.HasExited) { throw 'The setup ended with its installer, so this shows nothing.' }
         $files, $service = (Get-Item -LiteralPath $app).VersionInfo.FileVersion, (Get-Service PassTunnel).Status
-            $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $NewVersion) + '--background') 300
+        $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $NewVersion) + '--background') 300
         $null = Wait-Logged $skip 'The installer has started' 240
         for ($i = 0; $i -lt 30; $i++) {
             Start-Sleep 1
