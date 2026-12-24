@@ -208,7 +208,7 @@ public sealed class Updates
         if (!shown.CheckForUpdates || time.GetElapsedTime(start) < AfterStart) return;
         // Also when the clock was set back, and the last time is far ahead.
         if (last is { } before && (time.GetUtcNow() - before).Duration() < Day) return;
-        Check();
+        Daily();
     }
 
     /// The user has just changed it. The last answer was to another question.
@@ -227,8 +227,10 @@ public sealed class Updates
 
     public async void Check() => await Look();
 
+    private async void Daily() => await Look(isDaily: true);
+
     /// <returns>What there is to install now. Null also when nobody answers, which the settings say.</returns>
-    public async Task<Release?> Look()
+    public async Task<Release?> Look(bool isDaily = false)
     {
         if (shown.Update == UpdateState.Checking) return null;
         shown.Update = UpdateState.Checking;
@@ -239,7 +241,7 @@ public sealed class Updates
         try
         {
             // Again if the user has changed that meanwhile: then the answer is not used.
-            do found = await updater.Look(withBetas = shown.GetsBetas, CancellationToken.None);
+            do found = await updater.Look(withBetas = shown.GetsBetas, CancellationToken.None, isDaily);
             while (withBetas != shown.GetsBetas);
         }
         catch (UpdateFailed)

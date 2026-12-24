@@ -18,8 +18,8 @@ It is C#/.NET with Avalonia, and has two parts beside it:
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
   Somebody who is added can connect at once. Everything but connecting works without the service, too.
 
-The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, and downloads one when the user clicks "Update"
-([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC.
+The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, reads what the newest one has signed, and downloads one when the user clicks "Update"
+([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for that file and a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC.
 
 ## Process model
 
