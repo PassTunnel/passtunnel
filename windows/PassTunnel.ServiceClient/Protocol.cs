@@ -20,9 +20,10 @@ namespace PassTunnel.ServiceClient;
 /// <param name="ProfileId">With <c>connect</c>: which profile it is. The service only gives it back, to the same user.</param>
 /// <param name="Statement">With <c>update</c>: the signed file about the installer (<c>UpdateStatement</c>). It has the version and the hash.</param>
 /// <param name="Background">With <c>update</c>: whether the app is opened again without its window.</param>
+/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, from the reply to <c>status</c>. Without it, whichever there is.</param>
 public sealed record Request(
     string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
-    byte[]? Statement = null, bool? Background = null)
+    byte[]? Statement = null, bool? Background = null, string? SessionId = null)
 {
     public void Wipe()
     {
@@ -46,10 +47,11 @@ public sealed record Request(
 /// <param name="Since">With <c>connected</c>: when it came up.</param>
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
+/// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
-    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null);
+    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null);
 
 /// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>

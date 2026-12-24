@@ -93,7 +93,7 @@ internal sealed class Setup(IMachine machine)
         if (service == ServiceState.Running)
         {
             machine.Say("Stopping the service");
-            undo.Push(("start the service", Restart));
+            undo.Push(("start the service", machine.StartService));
             StopService();
         }
 
@@ -143,8 +143,6 @@ internal sealed class Setup(IMachine machine)
             machine.Say("The service starts another program or as another account. Correcting it");
             machine.CorrectService();
         }
-        // Before it starts, because it looks then. Not undone: every version works with it.
-        machine.CloseService();
         machine.Say("Starting the service");
         undo.Push(("stop the service", StopAgain));
         machine.StartService();
@@ -152,7 +150,6 @@ internal sealed class Setup(IMachine machine)
         AddPath(ref record);
         machine.Record = record with { Version = version, IsUnfinished = false };
         undo.Clear();
-        Try("let the service connect", machine.AdmitConnections);
         // The next installer deletes it if this one cannot.
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
@@ -195,19 +192,14 @@ internal sealed class Setup(IMachine machine)
         }
     }
 
-    /// The new version, to go back. If the two minutes are over in which it connects nobody, somebody can be connected with it. Then it stays, with all that
-    /// is under it, and the record goes on saying that this is not finished: the next installer goes on from there.
+    /// The new version, to go back. It connects nobody as long as the installer runs, but that one can have been ended. Then it stays, with all that
+    /// is under it, and the record goes on saying that this is not finished: the next installer goes on from there. So it is when nobody knows whether it has stopped.
     private void StopAgain()
     {
-        if (machine.StopIdleService()) return;
+        var rest = undo.Reverse().ToList();
         undo.Clear();
-        throw new InvalidOperationException("somebody is connected with it, so the new version stays for now");
-    }
-
-    private void Restart()
-    {
-        machine.StartService();
-        machine.AdmitConnections();
+        if (!machine.StopIdleService()) throw new InvalidOperationException("somebody is connected with it, so the new version stays for now");
+        rest.ForEach(undo.Push);
     }
 
     private void RestoreRecord(Record before)
@@ -297,7 +289,7 @@ internal sealed class Setup(IMachine machine)
             machine.Move(Place.Old, Place.Installed);
         }
         machine.Record = record with { IsUnfinished = false };
-        if (machine.Service == ServiceState.Stopped) Try("start the service", Restart);
+        if (machine.Service == ServiceState.Stopped) Try("start the service", machine.StartService);
     }
 
     /// What was made in the moment before the power went off, and is not in the record yet.

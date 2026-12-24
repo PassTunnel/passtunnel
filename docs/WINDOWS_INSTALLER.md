@@ -201,7 +201,7 @@ to pick another.
    minute. Only then an app that still runs is ended. Stop the service, which ends a connection and takes back its routes and DNS.
 3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
 4. Driver, adapter, group, service. Those that are there stay.
-5. Take the right to send the service codes of its own away from everybody but administrators ([why](WINDOWS_PRIVILEGED_SERVICE.md#updates)). Start the service, and see that it keeps running. Put the command on the PATH.
+5. Start the service, and see that it keeps running. Put the command on the PATH.
 6. Write down the version, and delete the old folder.
 
 If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
@@ -351,7 +351,7 @@ signed, so no other true file of ours can be passed off as this version, and not
 
 1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, it says that too, and not who or with what: the service keeps that to itself, but Windows tells everybody which programs
    run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
-   A yes is for that one connection, by its profile and its start. If it is another one when it is about to end, nothing ends, and the update stops.
+   A yes is for that one connection, by the name that the service has given it (`sessionId`). `disconnect` carries that name, and the service compares it in the step that ends the connection. If it is another one by then, or the service has not said a name, nothing ends, and the update stops.
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
 3. **The service takes it**, and Windows asks nothing ([below](#by-itself)). Only if the service cannot be reached, or does not take it because of its state, does **Windows ask for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
@@ -359,8 +359,8 @@ signed, so no other true file of ours can be passed off as this version, and not
 4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads the download with the
    rights of the person at the desktop, so that a link there leads to nothing that person cannot read. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
    compared before a byte of it is written, copied, and the copy compared again. It is then started without closing the file in between, so nobody can change it. Whatever was in the folder before is deleted, never started.
-   The copy starts it only when the first Setup says so. That one waits 4 minutes at most, and then ends the copy without having said it. So what the app calls failed does not start later.
-   After the word the copy has a minute to start it. If that is not enough, the app calls it failed, and an installer that starts at the very end of that minute goes on by the rules below.
+   The copy starts it only when the first Setup says so. That one waits 4 minutes at most, and then ends the copy without having said it.
+   After the word nobody ends the copy, because it alone brings everything back. If it has not started the installer within a minute, the app calls it failed, but the installer can still start, and then goes on by the rules below.
 5. **The installer runs** from there with `/UPDATE`: a window with the progress and nothing to click, and the rules under [Installing](#installing), so that a failure brings the old version back. If it fails, it says why.
    If there is a connection of anybody now, or one is being prepared, and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
 6. **Afterwards** the app opens again if the installer has closed it, not if the user had, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
@@ -379,10 +379,10 @@ Issue #449. No question of Windows, no window, no message. The service does what
 - the app's window and its flyout are closed (a minimized window is open), and there is no dialog and no profile that is just being added
 - nobody on this PC is connected or connecting, and this app is not waiting to reconnect
 - no app runs in the Windows session of anybody else
-- the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed. If the app has closed for one and Setup then found a bad moment all the same (25, 27, 28), it is 10 minutes, 1, 6 and then 24 hours, so that
-  something that stays in the way does not close and open the app again and again
+- the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed. If the app has closed for one and Setup then found a bad moment all the same (25, 27, 28), it is 10 minutes, 1 and 6 hours. After the
+  fourth time the app does not try that version by itself any more, so that something that stays in the way does not close and open the app again and again. A newer version or a click starts anew
 
-The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row the settings say so in a quiet line, and nothing else does. The `.update` file of the daily look is used again and
+The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row, or when it has given up, the settings say so in a quiet line, and nothing else does. The `.update` file of the daily look is used again and
 not downloaded a second time, so the number of its downloads means what it meant before. If the installer cannot be downloaded, it is tried again after an hour. The download is deleted when it is not wanted any more: one of the two settings is off, betas are off, or the
 newest release is another one. If a click comes during the download, the click has the last word.
 
@@ -408,27 +408,32 @@ to ask for the end of a connection.
 
 **A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
 
-**No connection is lost in the last moment.** Setup does not look and then stop the service. It sends the service's control code 128, "stop if nobody is connected". The service decides under the lock that a connect needs too: either there is a session, and it
-refuses with error 170 (exit code 27), or it takes no connect any more and stops. Nothing has to be taken back if Setup dies, because the service has really stopped then, and the program that waits for the installer starts it again. After a yes Setup only waits, for a minute at most, and never sends the ordinary stop. `setup.log` has the answer: accepted, 170, or 120 from a service that does
-not know the code. For that one Setup keeps `openvpn.log` open while it looks and sends the ordinary stop. The service opens that file to write before it connects, so a connect fails until it has stopped. Every update without the word that a connection may end does it this way.
-Setup starts the new service with the argument `--wait-for-setup`. It then refuses each connect with `updating` until Setup sends the control code 129, or for two minutes, because Setup may still have to go back. A service that Windows starts has no such argument. If it finds that an installer is
-just exchanging the files, as after a crash in the middle, it waits in the same way: the record says `Unfinished`, and the installer has its lock open. After a power cut there is no lock, and nobody waits.
-If somebody is connected with the new version when Setup has to go back, it does not: it ends with 31, the new version goes on, and the next installer finishes the work.
-Only SYSTEM and administrators can send these codes. By default Windows lets everybody who is signed in do it, so Setup changes the access list of the service before it starts it, and the service takes no code if it finds another list
-([Updates](WINDOWS_PRIVILEGED_SERVICE.md#updates)). An older version works with that list too, so it stays when Setup goes back.
+**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe`. If one of
+the two shows a connection, it stops with 27. Otherwise it keeps the file open and sends the ordinary stop, for which it waits a minute. Nobody can connect meanwhile: a connect that finds the file held is answered with `updating` and leaves nothing behind. `setup.log` says "Nobody is connected, and nobody can connect until the service has stopped"
+or "Somebody is connected or just connecting, so the service goes on". Every update without the word that a connection may end does it this way. The service of 1.9.1-beta.1 differs in two points. It answers `internal_error`. And it closes the file just before it undoes the tunnel. Setup can stop it in that moment, but then the connection is ending already, and the service
+undoes everything before it stops.
+
+**While an installer runs, the new service connects nobody**, because Setup may still have to go back. It looks at each connect: if the record says `Unfinished` and the installer has its lock open, the answer is `updating`. The last step of the installation takes `Unfinished` away, and the lock goes with the installer, however that ends. So a service that Windows starts again after a crash
+knows it too, after a power cut nobody waits, and nothing refuses for ever. `service.log` says it at the start: "an installer is at work, so nobody connects until it is done". If only the installer is ended and its Setup goes on, the service can connect before Setup is done.
+If somebody is connected with the new version when Setup has to go back, it does not: it ends with 31, the new version goes on, and the next installer finishes the work. It is the same when the service does not confirm that it has stopped.
+
+**Why no control codes.** The first draft asked the service itself, with a control code of its own, and the handler returned 170 when somebody was connected. Measured on windows-2025 (run 51580333886): `ControlService` reported success although the handler had returned 170 and the service went on. So Setup could not tell a yes from a no, nor from a service that does not know the code.
+The file and the lock need no answer, work with the older version, and give users nothing that they could send to the service.
 
 **Afterwards** the app is opened again in the session it was open in, if the same user is still signed in there: with `--after-update --background` as the icon alone. The first word keeps every
 window away, also when Windows does not take the icon at once (it is tried again every five seconds) or when the app runs already. If it was not open, nothing is opened.
 
-**The program that waits** for the installer does each of these on its own, so that one that fails keeps nothing from the others: go back, write down the result, start the service, open the app, tidy up. If the installer was ended after it began to exchange the files, it goes back to the
-version before, as the next installer would, unless another one is at work or somebody is connected. An installer without windows has 30 minutes, far more than the limits of its steps together. After that it is ended, and the way back is the same. So no update blocks the next ones for ever.
+**The program that waits** for the installer does each of these on its own, so that one that fails keeps nothing from the others: go back, start the service, write down the result, open the app, tidy up. All of that is under the lock of the installer, so no other one begins in between. If another one is at work, it waits for that first, and after 30 minutes only opens the app. If the installer was ended after it began to exchange the files, it goes back to the
+version before, as the next installer would, unless somebody is connected. A service that is just stopping is started again when it has stopped. An installer without windows has 30 minutes, far more than the limits of its steps together. After that it is ended, and the way back is the same. So no update blocks the next ones for ever. A Setup
+that goes on without its installer has the same limit, but only the one that this update has started: Windows keeps that in a job.
+The copy is one of the installed version. So the first update from 1.9.1-beta.1 still has the old one, which only waits, writes down the result and opens the app. Going back by itself begins with the update after that.
 
 | Registry, `HKLM\SOFTWARE\PassTunnel` | |
 |---|---|
 | `LastUpdate` | `VERSION CODE TIME` of the last one that was started, with `-` for the code while it runs |
 | `Updated` | `VERSION TIME` of the last one that worked. The settings show it |
 
-**With a click or by `passtunnel update`** it goes the same way, without `background`, so Windows asks nothing there either. If the service then says that the user is connected (`already_connected`) and the user has agreed to end that, the app ends it with `disconnect` and asks again. That uses the yes up: whoever is connected then stays connected. The setup still waits for the app and the command to end. So the app closes itself, after a form that is open, and the command tells the app to and ends. If the service cannot be reached, or does not do it because of its state (somebody else is connected or has the app open, an update has
+**With a click or by `passtunnel update`** it goes the same way, without `background`, so Windows asks nothing there either. If the service then says that the user is connected (`already_connected`) and the user has agreed to end that, the app ends it with `disconnect` and asks again. That uses the yes up: whoever is connected then stays connected. The question of Windows cannot do that: Setup only gets the word that a connection may end, not which one. The app looks once more before it asks, but a connection that takes the place of the first while the question is open ends too, and so does any one of another user after a yes to that. The setup still waits for the app and the command to end. So the app closes itself, after a form that is open, and the command tells the app to and ends. If the service cannot be reached, or does not do it because of its state (somebody else is connected or has the app open, an update has
 just failed), the app asks Windows for an administrator as in step 3. A silent update never does that.
 
 ### Who could exchange the file

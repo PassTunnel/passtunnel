@@ -379,6 +379,18 @@ internal sealed partial class OpenVpnLog(string path)
     private readonly StreamWriter writer = new(path, append: false) { AutoFlush = true };
     private int length;
 
+    /// <exception cref="RefusedException">The setup has it open, and stops the service now.</exception>
+    public static OpenVpnLog Open(string path)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        try { return new(path); }
+        catch (IOException e) when (e.HResult == sharingViolation)
+        {
+            Log.Write("openvpn.log is held by the setup, so nobody connects now");
+            throw new RefusedException(UpdateCodes.Updating);
+        }
+    }
+
     /// What came with the server's refusal, or null without one. The management interface says it too, unless it broke off first.
     public string? Refusal { get; private set; }
 

@@ -80,8 +80,8 @@ internal interface IMachine
     /// The service's folder with its logs, and with the journal of the changes it still has to undo. Nothing happens if there is none.
     void MoveState(Place from, Place to);
 
-    /// Until it is closed, no installer and no uninstaller begins.
-    /// <returns>Null when one is at work.</returns>
+    /// As long as it is held, no installer runs. Waits for one that is at work.
+    /// <returns>Null when that one does not end.</returns>
     IDisposable? KeepOthersOut();
 
     /// What an update has left that was ended in the middle.
@@ -114,12 +114,8 @@ internal interface IMachine
     void CreateService();
     void DeleteService();
 
-    /// Lets nobody but administrators send it codes.
-    void CloseService();
-
-    /// Returns when it has kept running for a moment. It connects nobody before `AdmitConnections`.
+    /// Returns when it has kept running for a moment. While an installer runs and the record says "unfinished", it connects nobody.
     void StartService();
-    void AdmitConnections();
 
     /// Returns when its process is gone.
     void StopService();

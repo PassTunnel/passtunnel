@@ -418,7 +418,7 @@
   <data name="CheckNow" xml:space="preserve"><value>Check now</value></data>
   <data name="LastChecked" xml:space="preserve"><value>Last checked: {0}</value><comment>{0}: a date and a time, or “Never”</comment></data>
   <data name="LastUpdated" xml:space="preserve"><value>Last updated: to {0}, {1}</value><comment>{0}: a version, {1}: a date and a time</comment></data>
-  <data name="CannotUpdateItself" xml:space="preserve"><value>PassTunnel could not update itself several times and tries again later. You can also update it here.</value></data>
+  <data name="CannotUpdateItself" xml:space="preserve"><value>PassTunnel could not update itself several times. You can update it here.</value></data>
   <data name="Never" xml:space="preserve"><value>Never</value></data>
   <data name="UpdateChecking" xml:space="preserve"><value>Checking for updates…</value></data>
   <data name="UpdateNone" xml:space="preserve"><value>PassTunnel is up to date</value></data>

@@ -77,7 +77,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         settings.StartWithWindows = desktop.StartsWithWindows;
         updates = new Updates(updater, files, time, settings);
         silent = new SilentUpdate(app, updates, updater, files, desktop, time, Leave);
-        updating = new Updating(app, updates, updater, silent, desktop, time, IsStill, EndConnection, Leave);
+        updating = new Updating(app, updates, updater, silent, desktop, time, SessionOf, EndConnection, Leave);
         settings.PropertyChanged += (_, _) => SaveSettings();
         isLoading = false;
 
@@ -662,15 +662,14 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public void LeaveForUpdate() => updating?.Follow();
 
     /// The user has agreed to it.
-    private async Task<bool> EndConnection()
+    private async Task<bool> EndConnection(string session)
     {
         reconnector.End();
-        return app.Active is { } profile && await connector.Stop(profile);
+        return app.Active is { } profile && await connector.Stop(profile, session);
     }
 
-    /// `passtunnel` can have ended it and made another one since the app has looked. Without an answer it counts as the same.
-    private async Task<bool> IsStill(ProfileState profile) => (await connector.Check()).Reply is not { } reply
-        || reply.ProfileId == profile.Id && (reply.Since == null || profile.Up is not { } up || reply.Since == up.Since);
+    /// `passtunnel` can have ended it and made another one since the app has looked.
+    private async Task<string?> SessionOf(ProfileState profile) => (await connector.Check()).Reply is { } reply && reply.ProfileId == profile.Id ? reply.SessionId : null;
 
     public void OpenDateAndTime() => desktop.Open("ms-settings:dateandtime");
 

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.ServiceClient;
 using PassTunnel.Shared;
 using static PassTunnel.App.Checks.World;
 
@@ -957,9 +958,19 @@ internal static class UpdateChecks
         // The same profile, connected again.
         var world = Agreed(Again);
         Same((true, 1, 0, UpdateProblem.Failed), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "a later connection of the profile");
-        // Made by `passtunnel`, which the app has not seen yet.
+        // Made by `passtunnel` just before the service is told to end the first, which the app has not seen yet.
         world = Agreed(world => world.Service.AnswersStatus = () => Task.FromResult(FakeService.Connected with { ProfileId = "other", Since = Start.AddMinutes(9) }));
-        Same((0, 0, UpdateProblem.Failed), (world.Service.Ops.Count(op => op == "disconnect"), world.Installer.Started.Count, world.App.Settings.Problem), "a connection of another program");
+        Same((true, "connected", 0, UpdateProblem.Failed), (world.Service.Ops.Contains("disconnect"), world.Service.Status.Code, world.Installer.Started.Count, world.App.Settings.Problem), "a connection of another program");
+        // A service that does not say which one it is.
+        world = new World();
+        world.Connect(world.Add());
+        Found(world);
+        Answers(world, "already_connected");
+        world.Service.AnswersStatus = () => Task.FromException<Reply>(new ServiceFailure(null, mayHaveSent: true));
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        Same((false, 0, UpdateProblem.Failed), (world.Service.Ops.Contains("disconnect"), world.Installer.Started.Count, world.App.Settings.Problem), "without a name");
         // The service does not do it, and the setup must not get the word either.
         world = Agreed(Again, "update_later");
         That(world.Find("Work").IsUp && world.Installer.Chosen is { EndsConnection: false }, "the setup may end a later one");

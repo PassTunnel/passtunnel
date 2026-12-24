@@ -25,13 +25,33 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// That program while an installer runs, which goes on when only the installer is ended.
     public static List<Process> SetupsOfInstallers => ProcessesOf(Path.Combine(Path.GetDirectoryName(Result)!, "PassTunnel.Setup.exe"));
 
-    /// The lock of `OPEN_TOOLS` in PassTunnel.nsi. The next installer deletes the folder.
+    /// The lock of `OPEN_TOOLS` in PassTunnel.nsi.
     public IDisposable? KeepOthersOut()
     {
-        var folder = new DirectoryInfo(Path.GetDirectoryName(Result)!);
-        if (!folder.Exists) folder.Create(ForAdministrators);
-        try { return new FileStream(Path.Combine(folder.FullName, InstalledVersion.Lock), FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); }
-        catch (IOException) { return null; }
+        var folder = Path.GetDirectoryName(Result)!;
+        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(1000))
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) new DirectoryInfo(folder).Create(ForAdministrators);
+                return new Lock(new(Path.Combine(folder, InstalledVersion.Lock), FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose), folder);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (clock.Elapsed > TimeSpan.FromMinutes(30)) return null;
+            }
+        }
+    }
+
+    private sealed class Lock(FileStream file, string folder) : IDisposable
+    {
+        public void Dispose()
+        {
+            file.Dispose();
+            // What an installer that was ended has left there, the next one deletes.
+            try { Directory.Delete(folder); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     /// Nobody else can even read what is in a folder with it.
@@ -339,16 +359,17 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
+    private const int SharingViolation = unchecked((int)0x80070020);
+
     /// Whether a program has it open to write. Whoever reads it does not count.
     private static bool IsWritten(string path)
     {
-        const int sharingViolation = unchecked((int)0x80070020);
         try
         {
             new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose();
             return false;
         }
-        catch (IOException e) { return e.HResult == sharingViolation; }
+        catch (IOException e) { return e.HResult == SharingViolation; }
     }
 
     /// As long as this is open, the service cannot begin a connection: it opens the log to write before anything else.
@@ -357,7 +378,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     {
         FileStream log;
         try { log = new FileStream(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read); }
-        catch (IOException) { return null; }
+        catch (IOException e) when (e.HResult == SharingViolation) { return null; }
         if (ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count == 0) return log;
         log.Dispose();
         return null;
@@ -372,8 +393,6 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public void StartService() => WindowsService.Run();
     public void StopService() => WindowsService.Halt(say);
     public bool StopIdleService() => WindowsService.Halt(say, KeepFromConnecting);
-    public void CloseService() => WindowsService.Close();
-    public void AdmitConnections() => WindowsService.Admit();
 
     // MARK: the driver
 

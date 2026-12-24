@@ -200,12 +200,13 @@ internal static class UpdateCommandChecks
         foreach (var (what, later, ends) in new[] { ("the same", first, 1), ("a later one", second, 0), ("another profile", first with { ProfileId = "home" }, 0) })
         {
             var world = UpdateChecks.Offer();
+            world.Service.Status = first;
             world.Service.AnswersStatus = () => Task.FromResult(world.Installer.Handed.Count == 0 ? first : later);
             world.Installer.Replies.Clear();
             world.Installer.Replies.Enqueue(new("already_connected"));
             Error(Run(world, "--yes --json"), 9, "update_failed");
             // Also after the end of the right one: then it is somebody else's.
-            Same((ends, ends + 1, 0), (world.Service.Ops.Count(op => op == "disconnect"), world.Installer.Handed.Count, world.Installer.Started.Count), what);
+            Same((ends, ends + 1, 0), (world.Service.Status.Code == "connected" ? 0 : 1, world.Installer.Handed.Count, world.Installer.Started.Count), what);
         }
     }
 
