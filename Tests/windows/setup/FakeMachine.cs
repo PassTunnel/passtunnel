@@ -105,9 +105,12 @@ internal sealed class FakeMachine : IMachine
         Writes?.Invoke(text);
     }
 
+    /// The registry does not let itself be read.
+    public bool RecordFails { get; set; }
+
     public Record Record
     {
-        get => Kept;
+        get => RecordFails ? throw new InvalidOperationException("this fails") : Kept;
         set => RecordValues.Write(value, (name, content) =>
         {
             static string? Text(object? value) => value is string[] lines ? string.Join('|', lines) : value?.ToString();
@@ -177,6 +180,13 @@ internal sealed class FakeMachine : IMachine
     /// Somebody connects after the last look, just before the service stops.
     public bool ConnectsAtTheEnd { get; set; }
 
+    /// The setup takes longer than the service waits for it, and somebody connects with this version.
+    public ReleaseVersion? ConnectsWith { get; set; }
+
+    /// Another installer is at work.
+    public bool IsLocked { get; set; }
+    public IDisposable? KeepOthersOut() => IsLocked ? null : new MemoryStream();
+
     /// Whether an update without a yes has ended one.
     public bool HasLostConnection { get; private set; }
 
@@ -212,6 +222,7 @@ internal sealed class FakeMachine : IMachine
         if (files == null || !files.IsProtected || Members == null || files.Version == Broken) throw new InvalidOperationException("the service does not keep running");
         Folders[Place.Installed] = files with { HasState = true };
         (State, Connects) = (ServiceState.Running, false);
+        HasConnection |= files.Version == ConnectsWith;
     });
 
     public void CloseService()

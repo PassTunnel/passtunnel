@@ -146,7 +146,7 @@ internal sealed class Setup(IMachine machine)
         // Before it starts, because it looks then. Not undone: every version works with it.
         machine.CloseService();
         machine.Say("Starting the service");
-        undo.Push(("stop the service", machine.StopService));
+        undo.Push(("stop the service", StopAgain));
         machine.StartService();
 
         AddPath(ref record);
@@ -193,6 +193,15 @@ internal sealed class Setup(IMachine machine)
             undo.Clear();
             throw Connected;
         }
+    }
+
+    /// The new version, to go back. If the two minutes are over in which it connects nobody, somebody can be connected with it. Then it stays, with all that
+    /// is under it, and the record goes on saying that this is not finished: the next installer goes on from there.
+    private void StopAgain()
+    {
+        if (machine.StopIdleService()) return;
+        undo.Clear();
+        throw new InvalidOperationException("somebody is connected with it, so the new version stays for now");
     }
 
     private void Restart()
@@ -248,6 +257,14 @@ internal sealed class Setup(IMachine machine)
     {
         undo.Push(("move the files back", () => { if (machine.Exists(to) && !machine.Exists(from)) machine.Move(to, from); }));
         machine.Move(from, to);
+    }
+
+    /// The same without another installer, for one that was ended while an update waited for it. Ends no connection and no app.
+    /// <exception cref="SetupFailed">Not now. The next installer does it.</exception>
+    public void GoBack()
+    {
+        keepsConnection = isSilent = true;
+        Recover();
     }
 
     /// After a computer that lost power, or an installer that was ended: back to the version before.

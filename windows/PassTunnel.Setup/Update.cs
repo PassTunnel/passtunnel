@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Security.AccessControl;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using PassTunnel.Shared;
@@ -59,6 +58,12 @@ internal static class Update
     /// Until the installer is copied, 60 MB, and checked.
     private static readonly TimeSpan UntilReady = TimeSpan.FromMinutes(4);
 
+    /// From the word on. It has only to start a program that it holds ready.
+    private static readonly TimeSpan UntilStarted = TimeSpan.FromMinutes(1);
+
+    /// Of an installer without windows. Each of its steps has a limit, and together they need much less.
+    private static readonly TimeSpan UntilOver = TimeSpan.FromMinutes(30);
+
     /// <param name="statement">From the person's folder, so it can be anything.</param>
     /// <param name="installed">What the registry says.</param>
     /// <param name="files">The version of this program, which is that of the installed files.</param>
@@ -110,7 +115,7 @@ internal static class Update
         {
             File.Copy(Environment.ProcessPath!, Helper);
             using var helper = Run(Helper, $"finish-update {chosen}", isLed: true);
-            if (Lead(helper.StandardOutput, helper.StandardInput, UntilReady)) return ExitCode.Ok;
+            if (Lead(helper.StandardOutput, helper.StandardInput, UntilReady, UntilStarted)) return ExitCode.Ok;
             // It reads what belongs to the person, and that can take for ever.
             if (!helper.WaitForExit(TimeSpan.FromSeconds(5))) helper.Kill();
             var code = helper.WaitForExit(TimeSpan.FromSeconds(5)) ? (ExitCode)helper.ExitCode : ExitCode.Failed;
@@ -124,16 +129,16 @@ internal static class Update
         }
     }
 
-    /// The copy starts nothing without a word from here, and one that is too slow never gets it. After the word it starts the installer or ends, and
-    /// only that decides, however long it takes.
+    /// The copy starts nothing without a word from here, and one that is too slow never gets it. After the word it starts the installer or ends.
     /// <returns>Whether the installer runs.</returns>
-    public static bool Lead(TextReader copy, TextWriter orders, TimeSpan patience)
+    public static bool Lead(TextReader copy, TextWriter orders, TimeSpan untilReady, TimeSpan untilStarted)
     {
         var isReady = Task.Run(() => Says(Ready));
-        if (!isReady.Wait(patience) || !isReady.Result) return false;
+        if (!isReady.Wait(untilReady) || !isReady.Result) return false;
         orders.WriteLine(Go);
         orders.Flush();
-        return Says(Started);
+        var isStarted = Task.Run(() => Says(Started));
+        return isStarted.Wait(untilStarted) && isStarted.Result;
 
         bool Says(string word)
         {
@@ -148,14 +153,15 @@ internal static class Update
     /// <exception cref="SetupFailed">Nothing was started.</exception>
     public static void Finish(Chosen chosen, Action<string> say, TextReader orders)
     {
-        var installed = new WindowsMachine(say).Record;
+        var machine = new WindowsMachine(say);
+        var installed = machine.Record;
         using var kept = Take();
         say(Ready);
         if (orders.ReadLine() != Go) throw new SetupFailed(ExitCode.Failed, "Nobody waits for this update any more, so its installer was not started.");
         say($"Updating PassTunnel {installed.Version} to {chosen.Version}{(chosen.By is { } asked ? $", which {asked.Sid} has asked the service for" : "")}");
         Write(chosen.Version, null);
-        var code = (int)ExitCode.Failed;
-        var ranBefore = WindowsService.State == ServiceState.Running;
+        var ranBefore = machine.Service == ServiceState.Running;
+        Process installer;
         try
         {
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
@@ -164,27 +170,22 @@ internal static class Update
             var start = new ProcessStartInfo(Installer, Words(chosen)) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
             // The usual one belongs to the person, whose programs could change what the installer puts there.
             (start.Environment["TEMP"], start.Environment["TMP"]) = (temporary, temporary);
-            using var installer = Process.Start(start)!;
-            say(Started);
-            // Without a limit: it can show a message that somebody has to read, and until then nobody knows how it ended. One without windows shows none, and each of its steps has a limit.
-            installer.WaitForExit();
-            // What counts is what is there now.
-            var record = new WindowsMachine(say).Record;
-            code = record.Version == chosen.Version && !record.IsUnfinished ? 0 : installer.ExitCode == 0 ? (int)ExitCode.Failed : installer.ExitCode;
+            installer = Process.Start(start)!;
         }
-        finally { Write(chosen.Version, code); }
-        // The installer can have been ended after it stopped the service.
-        try { if (code != 0 && ranBefore && WindowsService.State == ServiceState.Stopped) { WindowsService.Run(); WindowsService.Admit(); } }
-        catch (Exception e) { say($"The service could not be started again: {e.Message}"); }
-        say(code == 0 ? $"The update to {chosen.Version} is done" : $"The update to {chosen.Version} ended with {code}");
-        try
+        catch
         {
-            if (!File.Exists(AppMark)) { }
-            else if (chosen.By is not { } by) { if (!WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
-            else if (!WindowsMachine.RunsAppIn(by.Session)) Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, by.InBackground ? Asker.Background : "");
+            Write(chosen.Version, (int)ExitCode.Failed);
+            throw;
         }
-        catch (Exception e) { say($"The app could not be opened again: {e.Message}"); }
-        Run(WindowsMachine.InstalledSetup, "tidy").Dispose();
+        say(Started);
+        using (installer) After(machine, chosen.Version, () => Wait(installer, chosen.By != null, say), ranBefore, code => Write(chosen.Version, code), OpenApp, () => Run(WindowsMachine.InstalledSetup, "tidy").Dispose());
+
+        void OpenApp()
+        {
+            if (!File.Exists(AppMark)) return;
+            if (chosen.By is not { } by) { if (!WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
+            else if (!WindowsMachine.RunsAppIn(by.Session)) Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, WordsForApp(by));
+        }
 
         FileStream Take()
         {
@@ -204,6 +205,68 @@ internal static class Update
 
         static FileStream Staged(string name) => new(Path.Combine(WindowsMachine.Staged, name), FileMode.Open, FileAccess.Read, FileShare.Read);
     }
+
+    /// Everything that comes once the installer runs. Each step on its own: whatever goes wrong with one, the service and the app come back.
+    /// <param name="wait">Until the installer has ended. Returns its exit code.</param>
+    /// <param name="ranBefore">The service.</param>
+    internal static void After(IMachine machine, ReleaseVersion version, Func<int> wait, bool ranBefore, Action<int> write, Action openApp, Action tidy)
+    {
+        var code = (int)ExitCode.Failed;
+        Try("wait for the installer", () => code = wait());
+        var record = new Record();
+        Try("read what is installed", () =>
+        {
+            record = machine.Record;
+            // What counts is what is there now.
+            code = record.Version == version && !record.IsUnfinished ? 0 : code == 0 ? (int)ExitCode.Failed : code;
+        });
+        // The installer was ended in the middle, or did not find the way back.
+        if (record is { IsUnfinished: true, Version: not null }) Try("go back to the version before", () =>
+        {
+            using var alone = machine.KeepOthersOut();
+            // Another installer goes back by itself.
+            if (alone != null) new Setup(machine).GoBack();
+        });
+        Try("write down how it ended", () => write(code));
+        if (code != 0 && ranBefore) Try("start the service again", () =>
+        {
+            if (machine.Service != ServiceState.Stopped) return;
+            machine.StartService();
+            machine.AdmitConnections();
+        });
+        machine.Say(code == 0 ? $"The update to {version} is done" : $"The update to {version} ended with {code}");
+        Try("open the app again", openApp);
+        Try("tidy up", tidy);
+
+        void Try(string what, Action action)
+        {
+            try { action(); }
+            catch (Exception e) { machine.Say($"Could not {what}: {e.Message}"); }
+        }
+    }
+
+    /// For the installer and the setup that it runs, which goes on alone when somebody ends the installer.
+    /// <param name="isSilent">Then it has a limit. Another one can show a message that somebody has to read, and until then nobody knows how it ended.</param>
+    /// <returns>The exit code of the installer.</returns>
+    private static int Wait(Process installer, bool isSilent, Action<string> say)
+    {
+        if (isSilent) End(installer);
+        else installer.WaitForExit();
+        foreach (var setup in WindowsMachine.SetupsOfInstallers) using (setup) End(setup);
+        return installer.ExitCode;
+
+        // One that hangs is ended wherever it is, and `After` goes back from there. Otherwise there would be no service and no app, and no other update.
+        void End(Process process)
+        {
+            if (process.WaitForExit(UntilOver)) return;
+            say("The installer does not end, so it is ended now");
+            process.Kill(entireProcessTree: true);
+            if (!process.WaitForExit(TimeSpan.FromSeconds(15))) throw new TimeoutException("it cannot be ended");
+        }
+    }
+
+    /// A silent update shows no window, not even where the app would usually open one for want of an icon.
+    internal static string WordsForApp(Asker by) => by.InBackground ? $"--after-update {Asker.Background}" : "";
 
     /// For the installer. From the service without windows, which nobody would see, and never with the word that a connection may end.
     internal static string Words(Chosen chosen) => chosen.By != null ? "/S /UPDATE" : chosen.EndsConnection ? "/UPDATE /ENDS" : "/UPDATE";
@@ -234,9 +297,7 @@ internal static class Update
             if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new SetupFailed(ExitCode.InUse, "PassTunnel is being updated already."); }
-        var security = new DirectorySecurity();
-        security.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-        new DirectoryInfo(Folder).Create(security);
+        new DirectoryInfo(Folder).Create(WindowsMachine.ForAdministrators);
     }
 
     /// Everybody can read it there, and administrators alone can write. The app and the command read it (`UpdateInstaller`).

@@ -12,6 +12,13 @@ public sealed record InstalledVersion(ReleaseVersion? Version, bool IsUnfinished
     /// Beside `Version`, while an installation is not finished: the version before, or no text when there was none.
     public const string Unfinished = "Unfinished";
 
+    /// An installer has this file open as long as it runs, and it is gone with it. In the folder beside the installed one, which administrators alone can open.
+    public const string Lock = "lock";
+
+    /// <summary>Whether an installer is just exchanging the files, and may still go back.</summary>
+    /// <param name="folder">The installed one.</param>
+    public static bool IsAtWork(Func<string, object?> get, string folder) => Read(get).IsUnfinished && File.Exists(Path.Combine(Path.TrimEndingDirectorySeparator(folder) + ".setup", Lock));
+
     /// <param name="get">Null for a value that is not there.</param>
     public static InstalledVersion Read(Func<string, object?> get)
     {

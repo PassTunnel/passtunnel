@@ -19,6 +19,7 @@ internal static class SetupChecks
         ("nobody loses a connection that begins in the last moment of an update", KeepsLastMoment),
         ("a silent update ends no app, and waits for one that ends by itself", Silent),
         ("a silent update after a power cut ends no app and no connection either", SilentAfterPowerCut),
+        ("going back ends no connection either, and the next installer finishes it", KeepsWhenGoingBack),
         ("the service can connect after every installation, also one that went back", Admits),
         ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
@@ -62,6 +63,9 @@ internal static class SetupChecks
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new CheckFailed($"{what}: expected\n{expected}\nfound\n{actual}");
     }
+
+    /// An update to `V2` from `V1`, of which the power cut or somebody has made an end.
+    internal static IEnumerable<(string Name, FakeMachine Machine)> CutUpdates() => Cut().Where(cut => cut.Item2.Kept is { IsUnfinished: true, Version: not null });
 
     private static ExitCode Code(Action action)
     {
@@ -135,7 +139,7 @@ internal static class SetupChecks
     private static void SilentAfterPowerCut()
     {
         var count = 0;
-        foreach (var (name, machine) in Cut().Where(cut => cut.Item2.Kept is { IsUnfinished: true, Version: not null }))
+        foreach (var (name, machine) in CutUpdates())
         {
             Unpacked(machine, V2);
             // Windows starts it when it can.
@@ -156,6 +160,30 @@ internal static class SetupChecks
             Same((V2, false, false), (machine.Kept.Version, machine.Kept.IsUnfinished, machine.HasLostConnection), $"{name}: afterwards");
         }
         That(count > 0, "no power cut left a service that runs");
+    }
+
+    private static void KeepsWhenGoingBack()
+    {
+        var good = Unpacked(Installed(), V2);
+        good.AppRuns = false;
+        new Setup(good).Install(V2, null, isUpdate: true, isSilent: true);
+        var kept = 0;
+        for (var at = 1; ; at++)
+        {
+            var machine = Unpacked(Installed(), V2);
+            (machine.AppRuns, machine.ConnectsWith) = (false, V2);
+            machine.FailsAt = machine.Changes + at;
+            if (machine.FailsAt > good.Changes) break;
+            var code = Code(() => new Setup(machine).Install(V2, null, isUpdate: true, isSilent: true));
+            That(!machine.HasLostConnection, $"change {at}: a connection has ended");
+            if (code != ExitCode.NotUndone) continue;
+            kept++;
+            Same((true, true, ServiceState.Running, V2, V1), (machine.HasConnection, machine.Kept.IsUnfinished, machine.State, machine.Folders[Place.Installed].Version, machine.Folders[Place.Old].Version), $"change {at}: it stays");
+            (machine.HasConnection, machine.ConnectsWith, machine.FailsAt) = (false, null, 0);
+            Same(ExitCode.Ok, new Setup(Unpacked(machine, V2)).Install(V2, null, isUpdate: true, isSilent: true), $"change {at}: the next installer");
+            Same((V2, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"change {at}: afterwards");
+        }
+        That(kept > 0, "nothing failed after somebody had connected");
     }
 
     private static void Admits()
