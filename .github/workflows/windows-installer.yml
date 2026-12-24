@@ -11,6 +11,11 @@
 # 6. Builds the source of the first published beta as a test build, and one with a version above it, and updates from both that build and the published installer.
 # 7. Opens the installer on Windows 11, which GitHub has only for ARM64 (Tests/windows/installer-start.ps1).
 #
+# Next to all that, the scripts are read by PowerShell's own parser, which takes seconds. No other job waits for it.
+#
+# A run that is started by hand can take a few parts only, and the installers of an earlier run instead of new ones: for changes to the proof alone.
+# Its summary says that nothing was built, and what has changed since then. It proves nothing about programs that have changed.
+#
 # The artifact "windows-installer" is what a release would have, with a version number that is only for trying.
 name: Windows installer
 
@@ -22,6 +27,15 @@ on:
         type: string
         required: false
         default: 0.9.2
+      parts:
+        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-click published client"
+        type: string
+        required: false
+        default: all
+      installers-from:
+        description: Build nothing, and take the installers of this earlier run of the same workflow (its number, from its address). Only for changes to the proof
+        type: string
+        required: false
   pull_request:
     branches: [dev]
     paths:
@@ -48,7 +62,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-installer-${{ github.ref }}
+  # One that was started by hand ends no other, so that parts can run side by side.
+  group: windows-installer-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
   cancel-in-progress: true
 
 defaults:
@@ -70,8 +85,103 @@ env:
   BROKEN_VERSION: 0.99.0
 
 jobs:
+  syntax:
+    name: Read the scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read every script of PowerShell
+        run: |
+          $files = @(git ls-files '*.ps1' '*.psm1')
+          if (!$files) { throw 'There are no scripts.' }
+          $wrong = 0
+          foreach ($file in $files) {
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile((Convert-Path -LiteralPath $file), [ref]$null, [ref]$errors)
+            foreach ($one in $errors) {
+              $wrong++
+              "::error file=$file,line=$($one.Extent.StartLineNumber),col=$($one.Extent.StartColumnNumber)::$($one.Message -replace '\r?\n', ' ')"
+            }
+          }
+          if ($wrong) { throw "$wrong errors in $($files.Count) scripts" }
+          "$($files.Count) scripts have no errors"
+
+  choose:
+    name: Choose the parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To ask what the earlier run was.
+      actions: read
+    outputs:
+      parts: ${{ steps.choose.outputs.parts }}
+      published: ${{ steps.choose.outputs.published }}
+      client: ${{ steps.choose.outputs.client }}
+      build: ${{ steps.choose.outputs.build }}
+      run: ${{ steps.choose.outputs.run }}
+    steps:
+      - name: Choose
+        id: choose
+        env:
+          # A pull request has none of these: it builds, and runs everything.
+          PARTS: ${{ inputs.parts || 'all' }}
+          FROM_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.installers-from || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $all = @(
+            [ordered]@{ name = 'Install, update and uninstall'; part = 'main'; evidence = 'windows-installer-proof' }
+            [ordered]@{ name = 'Beside an older OpenVPN driver'; part = 'older-driver'; evidence = 'windows-installer-proof-older-driver' }
+            [ordered]@{ name = 'Update from the app and the command'; part = 'update'; evidence = 'windows-installer-proof-update' }
+            [ordered]@{ name = 'An update with nothing to see'; part = 'silent'; evidence = 'windows-installer-proof-silent' }
+            [ordered]@{ name = 'An update waits for the user'; part = 'silent-waits'; evidence = 'windows-installer-proof-silent-waits' }
+            [ordered]@{ name = 'An update waits for connections and others'; part = 'silent-connections'; evidence = 'windows-installer-proof-silent-connections' }
+            [ordered]@{ name = 'What the service refuses to install'; part = 'silent-refused'; evidence = 'windows-installer-proof-silent-refused' }
+            [ordered]@{ name = 'Updates that fail or are cut off'; part = 'silent-failures'; evidence = 'windows-installer-proof-silent-failures' }
+            [ordered]@{ name = 'The button and the command without a question'; part = 'silent-click'; evidence = 'windows-installer-proof-silent-click' }
+          )
+          $names = @($all.part) + 'published', 'client'
+          $chosen = @(-split $env:PARTS)
+          if ($chosen -ccontains 'all') { $chosen = $names } elseif ($chosen -ccontains 'none') { $chosen = @() }
+          # What was typed is not printed.
+          if ($chosen | Where-Object { $names -cnotcontains $_ }) { throw "The parts are: all, none, $($names -join ', ')." }
+          if ($env:FROM_RUN) {
+            if ($env:FROM_RUN -cnotmatch '\A[1-9][0-9]{5,14}\z') { throw 'The earlier run is a number.' }
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:FROM_RUN" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'There is no such run.' }
+            if ($run.path -cnotlike '.github/workflows/windows-installer.yml*' -or $run.head_repository.full_name -cne $env:GITHUB_REPOSITORY) { throw 'That is a run of something else.' }
+            $since = gh api "repos/$env:GITHUB_REPOSITORY/compare/$($run.head_sha)...$env:GITHUB_SHA" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'It cannot be compared with this commit.' }
+            # Of what is in the installers.
+            $changed = @($since.files.filename | Where-Object { $_ -cmatch '^(windows|Sources|packaging|scripts)/|^(LICENSE|nuget\.config|Package\.(swift|resolved))$' })
+            $words = @(
+              '# Nothing was built'
+              "The installers are those of run [$env:FROM_RUN]($($run.html_url)), from commit $($run.head_sha). This run says something about the proof, and nothing about the programs of commit $env:GITHUB_SHA."
+              if ($changed) { "**The programs have changed since then ($($changed.Count) files), so this is not a proof of them:**"; ''; $changed | ForEach-Object { "- $_" } }
+              elseif ($since.status -cnotin 'ahead', 'identical') { '**That commit is not one before this one.**' }
+              else { 'The files of the programs are the same in both.' }
+            )
+            "::warning title=Nothing was built::The installers are those of run $env:FROM_RUN$($changed ? ', and the programs have changed since then' : '')."
+          } else { $words = @('The installers are built from this commit.') }
+          $words += '', "Parts: $(($chosen -join ', ') ? ($chosen -join ', ') : 'none')"
+          $words | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          $words
+          @(
+            "parts=$(ConvertTo-Json -Compress -InputObject @($all | Where-Object { $chosen -ccontains $_.part }))"
+            "published=$(($chosen -ccontains 'published') ? 'yes' : 'no')"
+            "client=$(($chosen -ccontains 'client') ? 'yes' : 'no')"
+            "build=$(($chosen -and !$env:FROM_RUN) ? 'yes' : 'no')"
+            "run=$env:FROM_RUN"
+          ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+
   build:
     name: Build the installer
+    needs: choose
+    if: needs.choose.outputs.build == 'yes'
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -209,7 +319,8 @@ jobs:
   # On its own, so that the other parts do not wait for it.
   build-published:
     name: Build the published beta for the proof
-    needs: build
+    needs: [choose, build]
+    if: needs.choose.outputs.published == 'yes' && !contains(inputs.version, '-')
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -283,40 +394,19 @@ jobs:
 
   proof:
     name: ${{ matrix.name }}
-    needs: build
+    needs: [choose, build]
+    # The build is left out when the installers are there already.
+    if: ${{ !cancelled() && needs.choose.outputs.parts != '[]' && (needs.build.result == 'success' || needs.choose.outputs.run) }}
+    permissions:
+      contents: read
+      # For the installers of an earlier run.
+      actions: read
     runs-on: windows-2025
     strategy:
       # A failure of one says nothing about the other.
       fail-fast: false
       matrix:
-        include:
-          - name: Install, update and uninstall
-            part: main
-            evidence: windows-installer-proof
-          - name: Beside an older OpenVPN driver
-            part: older-driver
-            evidence: windows-installer-proof-older-driver
-          - name: Update from the app and the command
-            part: update
-            evidence: windows-installer-proof-update
-          - name: An update with nothing to see
-            part: silent
-            evidence: windows-installer-proof-silent
-          - name: An update waits for the user
-            part: silent-waits
-            evidence: windows-installer-proof-silent-waits
-          - name: An update waits for connections and others
-            part: silent-connections
-            evidence: windows-installer-proof-silent-connections
-          - name: What the service refuses to install
-            part: silent-refused
-            evidence: windows-installer-proof-silent-refused
-          - name: Updates that fail or are cut off
-            part: silent-failures
-            evidence: windows-installer-proof-silent-failures
-          - name: The button and the command without a question
-            part: silent-click
-            evidence: windows-installer-proof-silent-click
+        include: ${{ fromJSON(needs.choose.outputs.parts) }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -329,12 +419,18 @@ jobs:
         with:
           name: windows-installer
           path: ${{ runner.temp }}/installers
+          run-id: ${{ needs.choose.outputs.run || github.run_id }}
+          # Without one it takes those of this run.
+          github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
       - name: Get the installers for the tests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-installer-tests
           path: ${{ runner.temp }}/installers
+          run-id: ${{ needs.choose.outputs.run || github.run_id }}
+          # Without one it takes those of this run.
+          github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
       - name: Install, connect, update and uninstall
         # The parts for updates need a stable version: they offer the one to try to an app that takes no betas.
@@ -356,8 +452,12 @@ jobs:
 
   proof-published:
     name: Update from the first published beta
-    needs: [build, build-published]
-    if: ${{ !contains(inputs.version, '-') }}
+    needs: [choose, build, build-published]
+    if: ${{ !cancelled() && needs.choose.outputs.published == 'yes' && !contains(inputs.version, '-') && (needs.build-published.result == 'success' || needs.choose.outputs.run) }}
+    permissions:
+      contents: read
+      # For the installers of an earlier run.
+      actions: read
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
@@ -370,18 +470,27 @@ jobs:
         with:
           name: windows-installer
           path: ${{ runner.temp }}/installers
+          run-id: ${{ needs.choose.outputs.run || github.run_id }}
+          # Without one it takes those of this run.
+          github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
       - name: Get the installers for the tests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-installer-tests
           path: ${{ runner.temp }}/installers
+          run-id: ${{ needs.choose.outputs.run || github.run_id }}
+          # Without one it takes those of this run.
+          github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
       - name: Get the ones for this part
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: installer-published
           path: ${{ runner.temp }}/installers
+          run-id: ${{ needs.choose.outputs.run || github.run_id }}
+          # Without one it takes those of this run.
+          github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
       - name: Install it and update
         timeout-minutes: 65
@@ -401,7 +510,12 @@ jobs:
 
   client:
     name: Open it on Windows 11
-    needs: build
+    needs: [choose, build]
+    if: ${{ !cancelled() && needs.choose.outputs.client == 'yes' && (needs.build.result == 'success' || needs.choose.outputs.run) }}
+    permissions:
+      contents: read
+      # For the installers of an earlier run.
+      actions: read
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
@@ -414,6 +528,9 @@ jobs:
         with:
           name: windows-installer
           path: ${{ runner.temp }}/installer
+          run-id: ${{ needs.choose.outputs.run || github.run_id }}
+          # Without one it takes those of this run.
+          github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
       - name: Open it
         run: ./Tests/windows/installer-start.ps1 -Installer "$env:RUNNER_TEMP/installer/PassTunnel-$env:NEW_VERSION-Windows-x64.exe"

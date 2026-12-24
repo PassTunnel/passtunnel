@@ -132,7 +132,8 @@ function Stop-Watch($Seat, [string]$Title) {
 }
 function Assert-NothingSeen($Seat, [string]$Title) {
     $seen = @(Stop-Watch $Seat $Title)
-    if ($seen.Count) { throw "$($Seat.Name) saw: $(($seen | ForEach-Object { "$($_.at) $($_.program) `"$($_.title)`" $($_.class) $($_.size) $($_.text)" }) -join '; ')" }
+    $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class) $($_.size) $($_.text)" }
+    if ($seen.Count) { throw "$($Seat.Name) saw: $($words -join '; ')" }
     "$($Seat.Name) saw no window and no question"
 }
 

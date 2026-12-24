@@ -7,7 +7,8 @@ $command = Join-Path $installDir 'bin\passtunnel.exe'
 # Our window may be there. Nothing else, and no question.
 function Assert-OnlyOurs([string]$Title) {
     $seen = @(Stop-Watch $seat $Title | Where-Object program -ne 'PassTunnel')
-    if ($seen.Count) { throw "She saw: $(($seen | ForEach-Object { "$($_.at) $($_.program) `"$($_.title)`" $($_.class)" }) -join '; ')" }
+    $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class)" }
+    if ($seen.Count) { throw "She saw: $($words -join '; ')" }
     'no question of Windows, and no window but the app'
 }
 

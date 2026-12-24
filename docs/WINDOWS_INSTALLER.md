@@ -473,7 +473,11 @@ dotnet run --project Tests/windows/setup
 ```
 
 The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Two more come from a job of their own
-([From the first published beta](#from-the-first-published-beta)). All parts below run at the same time, each on a fresh runner. The first one:
+([From the first published beta](#from-the-first-published-beta)). All parts below run at the same time, each on a fresh runner. A job beside them reads every script with PowerShell's own parser, in seconds.
+A run that is started by hand can take only some `parts`, or `none` for that job alone. With `installers-from` and the number of an earlier run it builds nothing and takes the installers of that one, which is for
+changes to the proof alone. Its summary says so, and which programs have changed since: such a run is no proof of them.
+
+The first part:
 
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
 2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
