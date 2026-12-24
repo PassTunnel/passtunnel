@@ -11,7 +11,7 @@
 # scripts/build-linux.sh.
 
 # swift:6.4.1-noble, the image of the Linux CI jobs, pinned by the digest of its multi-arch index.
-FROM swift:6.4.3-noble@sha256:2bc2056cd84d930f86b8a292858f7696b0e469e95d06cd74f4a542666dd32222 AS build
+FROM swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 AS build
 WORKDIR /src
 COPY . .
 RUN scripts/swift-retry.sh swift build -c release --static-swift-stdlib --product passtunnel \
