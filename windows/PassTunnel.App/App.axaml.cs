@@ -73,8 +73,14 @@ public sealed class App : Application
         actions.CheckService();
 
         (showWindow, leaveForUpdate) = (windows.ShowWindow, actions.LeaveForUpdate);
-        // Without the icon there would be no way to the window.
-        if (wantsWindow || !tray.IsThere || desktop.Args?.Contains(Program.InBackground) != true) windows.ShowWindow();
+        if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow)) windows.ShowWindow();
+        else if (!tray.IsThere)
+        {
+            // After an update the taskbar can be busy. Until the icon is there, a start by the user shows the window.
+            var again = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            again.Tick += (_, _) => { if (tray.TryShow()) again.Stop(); };
+            again.Start();
+        }
     }
 
     private static volatile Action? showWindow, leaveForUpdate;

@@ -14,20 +14,20 @@ public sealed class Updating
     private readonly TimeProvider time;
     private readonly SettingsState shown;
     private readonly SilentUpdate silent;
-    private readonly Func<Task> disconnect;
+    private readonly Func<ProfileState, Task<bool>> isStill;
+    private readonly Func<Task<bool>> disconnect;
     private readonly Action leave;
     private CancellationTokenSource? cancel;
     private bool isBeta, waitsForApp;
-
-    /// Stands for the connection of another user of this PC.
-    private static readonly object Others = new();
     private long lastLook;
 
-    /// <param name="disconnect">Ends the connection of this app.</param>
+    /// <param name="isStill">Whether the service has the connection that this profile shows.</param>
+    /// <param name="disconnect">Ends the connection of this app. Returns whether it has.</param>
     /// <param name="leave">Ends the app.</param>
-    public Updating(AppState app, Updates updates, Updater updater, SilentUpdate silent, IDesktop desktop, TimeProvider time, Func<Task> disconnect, Action leave) =>
-        (this.app, this.updates, this.updater, this.silent, this.desktop, this.time, this.disconnect, this.leave, shown) =
-            (app, updates, updater, silent, desktop, time, disconnect, leave, app.Settings);
+    public Updating(AppState app, Updates updates, Updater updater, SilentUpdate silent, IDesktop desktop, TimeProvider time, Func<ProfileState, Task<bool>> isStill,
+        Func<Task<bool>> disconnect, Action leave) =>
+        (this.app, this.updates, this.updater, this.silent, this.desktop, this.time, this.isStill, this.disconnect, this.leave, shown) =
+            (app, updates, updater, silent, desktop, time, isStill, disconnect, leave, app.Settings);
 
     /// Something is just being typed or answered.
     private bool IsTyping => app.Dialog != null || app.Page is ReviewState;
@@ -65,7 +65,7 @@ public sealed class Updating
         var offer = shown.NewVersion;
         // First of all, so that nobody waits for a download that is not wanted then.
         var agreed = Connection;
-        if (agreed != null && !await Ask(agreed)) return;
+        if (agreed != null && !await Ask(agreed.Profile)) return;
         // The list can be a day old, and a release can have been taken back. Another one is shown now, and needs another click.
         if (await updates.Look() is not { } release || release.Version != offer) return;
 
@@ -76,7 +76,7 @@ public sealed class Updating
         try
         {
             await silent.Stop();
-            var started = await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, disconnect, () => shown.Step = UpdateStep.Asking, stop.Token);
+            var started = await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, IsAgreed, disconnect, () => shown.Step = UpdateStep.Asking, stop.Token);
             waitsForApp = started == Started.ByService;
             // An installer without windows says nothing when it fails, and this app is gone by then.
             if (waitsForApp) silent.Started(release.Version, isByUser: true);
@@ -92,18 +92,25 @@ public sealed class Updating
             while (IsTyping) await Task.Delay(Moment, time, stop.Token);
             // Made while it downloaded.
             var now = Connection;
-            if (now != null && now != agreed && !await Ask(now) || isBeta && !shown.GetsBetas) return Consent.No;
+            if (now != null && now != agreed && !await Ask(now.Profile) || isBeta && !shown.GetsBetas) return Consent.No;
+            agreed = now;
             shown.Step = UpdateStep.Starting;
             return now == null ? Consent.Yes : Consent.YesAndDisconnect;
         }
+
+        async Task<bool> IsAgreed() => Connection == agreed && (agreed?.Profile is not { } profile || await isStill(profile));
     }
 
-    /// What the update would end: a profile, `Others`, or null for nothing.
-    private object? Connection => app.Active ?? (updater.Installer.HasConnection ? Others : null);
+    /// <param name="Profile">Null: of another user of this PC.</param>
+    /// <param name="Run">`ProfileState.Run`</param>
+    private sealed record Ending(ProfileState? Profile, object? Run);
 
-    private Task<bool> Ask(object connection)
+    /// What the update would end, or null for nothing.
+    private Ending? Connection => app.Active is { } profile ? new(profile, profile.Run) : updater.Installer.HasConnection ? new(null, null) : null;
+
+    private Task<bool> Ask(ProfileState? profile)
     {
-        var question = new UpdateQuestion(connection as ProfileState, app);
+        var question = new UpdateQuestion(profile, app);
         desktop.ShowWindow();
         app.Dialog = question;
         return question.Answer;

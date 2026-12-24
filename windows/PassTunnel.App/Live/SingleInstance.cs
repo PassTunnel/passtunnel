@@ -27,10 +27,10 @@ public sealed class SingleInstance : IDisposable
     internal static string PipeOf(string folder) =>
         "PassTunnel." + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(folder))))[..16];
 
-    /// Null when the app runs already. Then that one was told to show its window.
+    /// Null when the app runs already. Then that one was told to show its window, unless this one would show none either.
     /// <param name="onSecond">Called on any thread when the app is started again.</param>
     /// <param name="onUpdate">Called on any thread when an installer waits for the app to end.</param>
-    public static SingleInstance? Start(string folder, Action onSecond, Action? onUpdate = null)
+    public static SingleInstance? Start(string folder, Action onSecond, Action? onUpdate = null, bool isInBackground = false)
     {
         Directory.CreateDirectory(folder);
         var pipe = PipeOf(folder);
@@ -38,7 +38,7 @@ public sealed class SingleInstance : IDisposable
         try { file = new FileStream(Path.Combine(folder, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException)
         {
-            Tell(pipe, Show);
+            if (!isInBackground) Tell(pipe, Show);
             return null;
         }
         return new SingleInstance(file, pipe, onSecond, onUpdate);

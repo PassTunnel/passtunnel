@@ -70,11 +70,14 @@ public sealed unsafe class TrayIcon : IDisposable
             Size = (uint)Marshal.SizeOf<Data>(), Window = window, Id = 1, Callback = Message, Icon = Load(icon), Tip = Cut(tip, 127), Info = "",
             InfoTitle = "", Version = 4
         };
-        IsThere = Show();
+        TryShow();
     }
 
     /// False when there is no taskbar, or Windows did not take the icon.
     public bool IsThere { get; private set; }
+
+    /// Does nothing when it is there.
+    public bool TryShow() => IsThere = IsThere || Show();
 
     public void Change(byte[] icon, string tip)
     {

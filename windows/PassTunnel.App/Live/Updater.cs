@@ -233,11 +233,12 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     /// Downloads the update, if it is not there yet, checks it and has it started.
     /// <param name="progress">From 0 to 1, on any thread.</param>
     /// <param name="mayStart">Asked when everything is there. `No` ends it without a problem.</param>
-    /// <param name="disconnect">Ends the user's own connection. Only after `YesAndDisconnect`, and when the service wants nothing else.</param>
+    /// <param name="isAgreed">After `YesAndDisconnect`: whether what is connected now is still what the user has agreed to end.</param>
+    /// <param name="disconnect">Ends the user's own connection. Only when that is so and the service wants nothing else. Returns whether it has.</param>
     /// <param name="asks">The service does not do it, so Windows asks for an administrator now.</param>
     /// <exception cref="UpdateFailed">Nothing was started.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
-    public async Task<Started> Install(Release release, Action<double> progress, Func<Task<Consent>> mayStart, Func<Task> disconnect, Action asks, CancellationToken cancel)
+    public async Task<Started> Install(Release release, Action<double> progress, Func<Task<Consent>> mayStart, Func<Task<bool>> isAgreed, Func<Task<bool>> disconnect, Action asks, CancellationToken cancel)
     {
         if (!CanInstall || release.Statement == null) throw new UpdateFailed(UpdateProblem.NotFromHere);
         if (!installer.HasDesktop) throw new UpdateFailed(UpdateProblem.NoDesktop);
@@ -252,7 +253,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
             statement ??= await Load(release, progress, cancel);
             var consent = await mayStart();
             cancel.ThrowIfCancellationRequested();
-            return consent == Consent.No ? Started.No : await Start(statement, consent == Consent.YesAndDisconnect, disconnect, asks);
+            return consent == Consent.No ? Started.No : await Start(statement, consent == Consent.YesAndDisconnect, isAgreed, disconnect, asks);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Explain(e); }
         // By now the service or the setup has its own copy.
@@ -262,16 +263,20 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     private static UpdateFailed Explain(Exception e) => new(NoRoom.Contains(e.HResult) ? UpdateProblem.NoRoom : UpdateProblem.Failed);
 
     /// The service first, because then Windows asks nobody.
-    private async Task<Started> Start(UpdateStatement about, bool endsConnection, Func<Task> disconnect, Action asks)
+    private async Task<Started> Start(UpdateStatement about, bool endsConnection, Func<Task<bool>> isAgreed, Func<Task<bool>> disconnect, Action asks)
     {
         var reply = await Hand(about, inBackground: false);
-        if (endsConnection && reply?.Code == "already_connected")
+        if (reply?.Code == "already_connected" && endsConnection && await isAgreed() && await disconnect())
         {
-            await disconnect();
+            // The yes is used up.
+            endsConnection = false;
             reply = await Hand(about, inBackground: false);
         }
+        endsConnection = endsConnection && await isAgreed();
         switch (reply?.Code)
         {
+            // Of somebody whom nobody has asked. The setup would refuse it too, after a question of Windows.
+            case "already_connected" or "in_use" when !endsConnection: throw new UpdateFailed(UpdateProblem.Failed);
             case UpdateCodes.Started: return Started.ByService;
             case UpdateCodes.NotGenuine or UpdateCodes.NotNewer: throw new UpdateFailed(UpdateProblem.NotGenuine);
             case UpdateCodes.InProgress or UpdateCodes.Updating: throw new UpdateFailed(UpdateProblem.Busy);
@@ -284,6 +289,8 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     private async Task<Reply?> Hand(UpdateStatement about, bool inBackground)
     {
         if (ReadStatement() is not { } text) return null;
+        // Another one can have taken its place since it was checked, also a genuine one.
+        if (UpdateStatement.Read(text, key!) != about) return new(UpdateCodes.NotGenuine);
         await using var file = folder.Read(UpdateFolder.Installer);
         if (file == null) return null;
         try { return await installer.Hand(text, inBackground, file); }

@@ -46,7 +46,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
             if (!isJson) Tell(last);
             return Tell(e.Problem, last);
         }
-        var ends = found != null && await Ending() != null;
+        var ends = found != null && await Connection() != null;
         if (isJson) Report(found == null ? "up_to_date" : "available", found, ends, last);
         else
         {
@@ -76,7 +76,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         // Before the question, which would be for nothing.
         if (!updater.CanInstall || found.Statement == null) return Tell(UpdateProblem.NotFromHere);
         if (!updater.Installer.HasDesktop) return Tell(UpdateProblem.NoDesktop);
-        var ending = await Ending();
+        var ending = await Connection();
         if (ending != null && !isAgreed && Asked(ending) is { } refusal) return refusal;
         cancel.ThrowIfCancellationRequested();
 
@@ -85,8 +85,8 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         var started = await updater.Install(found, _ => { }, async () =>
         {
             // Made while it downloaded.
-            var now = await Ending();
-            if (now != null && now != ending && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
+            var now = await Connection();
+            if (now != null && !now.IsSame(ending) && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
             // Last, because the question can stay open for long.
             if (found.Version.IsBeta && !withBetas())
             {
@@ -94,8 +94,8 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
                 return Consent.No;
             }
             ending = now;
-            return isAgreed || now != null ? Consent.YesAndDisconnect : Consent.Yes;
-        }, Disconnect, () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
+            return now != null ? Consent.YesAndDisconnect : Consent.Yes;
+        }, async () => await Connection() is { } now && now.IsSame(ending), Disconnect, () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
         if (started == Started.No) return stopped ?? Failed;
         if (started == Started.ByService) closeApp();
         if (isJson) Report("installing", found, ending != null, null);
@@ -104,32 +104,41 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
     }
 
     /// If the service does not answer, it does not take the update either.
-    private async Task Disconnect()
+    private async Task<bool> Disconnect()
     {
         try { await service.Send(new Request("disconnect")); }
-        catch (ServiceFailure) { }
+        catch (ServiceFailure) { return false; }
+        return true;
     }
 
     /// <returns>Null when the user said yes.</returns>
-    private int? Asked(string ending) => ask($"{ending} Continue? [y/N] ") switch
+    private int? Asked(Ending ending) => ask($"{ending.Words} Continue? [y/N] ") switch
     {
         true => null,
         false => Error(Refused, "cancelled", "Cancelled. Nothing was changed."),
-        null => Error(Refused, "input_required", $"{ending} Add --yes if that is fine.")
+        null => Error(Refused, "input_required", $"{ending.Words} Add --yes if that is fine.")
     };
 
-    /// What the user has to know about a connection first, or null when there is none.
-    private async Task<string?> Ending()
+    /// A connection that the update would end.
+    /// <param name="Words">What the user has to know about it first.</param>
+    /// <param name="Since">Null while it is being made.</param>
+    private sealed record Ending(string Words, string? ProfileId = null, DateTimeOffset? Since = null)
+    {
+        public bool IsSame(Ending? before) => before != null && Words == before.Words && ProfileId == before.ProfileId && (before.Since == null || Since == before.Since);
+    }
+
+    /// Null when there is none.
+    private async Task<Ending?> Connection()
     {
         const string own = "The update ends the VPN connection.", others = "Another user of this PC is connected. The update ends that connection.";
         try
         {
-            if ((await TunnelStatus.Read(service, time).ConfigureAwait(false)).Code is "connected" or "connecting") return own;
+            if (await TunnelStatus.Read(service, time).ConfigureAwait(false) is { Code: "connected" or "connecting" } there) return new(own, there.ProfileId, there.Since);
         }
         catch (ServiceFailure e) when (e.State is ServiceState.NotInstalled or ServiceState.NotRunning or ServiceState.NoAccess) { }
         // Better one question too many.
-        catch (Exception) { return own; }
-        return updater.Installer.HasConnection ? others : null;
+        catch (Exception) { return new(own); }
+        return updater.Installer.HasConnection ? new(others) : null;
     }
 
     private int Tell(UpdateProblem problem, LastUpdate? last = null) => problem switch

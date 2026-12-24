@@ -173,7 +173,8 @@ public sealed class Updates
 {
     /// <param name="Newer">The tag of the newer version that was there, so that it is still shown after a restart.</param>
     /// <param name="Installs">Whether this app could install it.</param>
-    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false);
+    /// <param name="Newest">The installed version, when an answer said that there is nothing newer.</param>
+    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false, string? Newest = null);
 
     private const string FileName = "updates.json";
     private static readonly TimeSpan Day = TimeSpan.FromDays(1), AfterStart = TimeSpan.FromMinutes(1);
@@ -198,6 +199,8 @@ public sealed class Updates
         shown.LastUpdateCheck = seen.At.ToLocalTime();
         if (Release.OfTag(seen.Newer) is { } version && updater.IsNews(version) && (withBetas || !version.IsBeta))
             (shown.NewVersion, shown.InstallsUpdates, shown.Update) = (version, updater.CanInstall && seen.Installs, UpdateState.Available);
+        // What was downloaded before was taken back then.
+        else if (seen.Newest == updater.Own.ToString()) shown.Update = UpdateState.UpToDate;
     }
 
     /// The newer version that the last daily look has found, with its proof. Not after a restart: the next look finds it again.
@@ -270,7 +273,7 @@ public sealed class Updates
     private void Save()
     {
         if (last is not { } at) return;
-        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates);
+        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates, shown.Update == UpdateState.UpToDate ? updater.Own.ToString() : null);
         try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(seen)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
     }

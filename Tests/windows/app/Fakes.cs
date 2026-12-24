@@ -390,6 +390,9 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
     /// How often `passtunnel update` has told the app to end.
     public int Closed { get; set; }
 
+    /// What happens while the service has it, before it replies. Only once.
+    public Action? Meanwhile { get; set; }
+
     /// Set while the service takes its time.
     public TaskCompletionSource? Works { get; set; }
 
@@ -403,6 +406,9 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
         using var file = new MemoryStream();
         await installer.CopyToAsync(file);
         Handed.Add((statement, file.ToArray(), inBackground));
+        var meanwhile = Meanwhile;
+        Meanwhile = null;
+        meanwhile?.Invoke();
         if (Works is { } works) await works.Task;
         if (reply.Code == UpdateCodes.Started) Last = new(World.Newer, null, World.Start);
         return reply;
@@ -467,7 +473,15 @@ internal sealed class FakeUpdateFolder : IUpdateFolder
         return Error is { } code ? new Full(code) : new Kept(content => Files[name] = content);
     }
 
-    public Stream? Read(string name) => Files.TryGetValue(name, out var content) ? new MemoryStream(content) : null;
+    /// Called after a file was opened.
+    public Action<string>? OnRead { get; set; }
+
+    public Stream? Read(string name)
+    {
+        var file = Files.TryGetValue(name, out var content) ? new MemoryStream(content) : null;
+        OnRead?.Invoke(name);
+        return file;
+    }
 
     public void Empty()
     {
