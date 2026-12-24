@@ -19,6 +19,7 @@ Step 'the published beta itself, updated to this code' {
     Assert-Installed $NextVersion
     Assert-NothingInTheWay
     Connect-User $alice
+    Connect-Second $alice
     $null = Invoke-Client $alice @('disconnect')
     Assert-NothingInTheWay
     Invoke-Uninstaller

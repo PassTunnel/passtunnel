@@ -67,7 +67,7 @@ function Step([string]$Title, [scriptblock]$Body) {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         if (Test-Path -LiteralPath $setupLog) { Get-Content -LiteralPath $setupLog -Tail 25 | ForEach-Object { Write-Evidence "  setup.log: $_" } }
-        foreach ($name in 'service.log', 'openvpn.log') {
+        foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log') {
             $path = Join-Path $installDir "state\$name"
             if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
         }
@@ -176,6 +176,23 @@ function Connect-User($User) {
         Start-Sleep 1
     }
     throw 'No token through the tunnel.'
+}
+
+# Beside that one, to a server with another network.
+function Connect-Second($User) {
+    $reply = Invoke-Client $User @('connect-as', 'second', $secondProfile)
+    "connect second: $($reply.code) $($reply.reason)" | Add-Content -LiteralPath (Join-Path $results 'client.log')
+    Assert-Reply $reply 'connected' '10.81.0.2/24, *'
+    if (@(Get-Process -Name openvpn).Count -ne 2) { throw 'There are not two connections.' }
+    foreach ($place in @('10.99.0.1', '10.81.0.2'), @('10.77.0.1', '10.77.0.2')) {
+        for ($i = 1; $i -le 10; $i++) {
+            $body = Wait-Output (Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', "http://$($place[0]):18080/"))
+            if ($body -ceq "token=$token;source=$($place[1])") { break }
+            Start-Sleep 1
+        }
+        if ($i -gt 10) { throw "With two connections, no token from $($place[0])." }
+    }
+    'two connections, each with its token'
 }
 
 # What the user has, by the hashes. "running" is only there while the app runs.
@@ -307,6 +324,10 @@ function Assert-Installed([string]$Version) {
     foreach ($left in "$installDir.new", "$installDir.old", "$installDir.undone") { if (Test-Path -LiteralPath $left) { throw "$left is left." } }
     $adapter = @(Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel')
     if ($adapter.Count -ne 1 -or $adapter[0].InterfaceDescription -notlike '*OpenVPN Data Channel Offload*') { throw "$($adapter.Count) adapters: $($adapter.InterfaceDescription)" }
+    # One for each connection. The first versions could have one connection.
+    $names = @(Get-NetAdapter -IncludeHidden | Where-Object Name -like 'PassTunnel*' | Sort-Object Name).Name -join ', '
+    $expected = $Version -in $FromVersion, '1.9.1-beta.1' ? 'PassTunnel' : 'PassTunnel, PassTunnel 2, PassTunnel 3, PassTunnel 4'
+    if ($names -cne $expected) { throw "The adapters are $names." }
     if (!(Test-Path -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PassTunnel.lnk'))) { throw 'There is no shortcut.' }
     "$Version runs, adapter $($adapter[0].InterfaceGuid)"
 }
@@ -421,7 +442,7 @@ function Assert-NoTraceOfUs {
 }
 
 $ourAdapters = [System.Collections.Generic.List[string]]::new()
-function Register-Adapter { (Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel').InterfaceGuid | ForEach-Object { $ourAdapters.Add($_) } }
+function Register-Adapter { (Get-NetAdapter -IncludeHidden | Where-Object Name -like 'PassTunnel*' | Sort-Object Name).InterfaceGuid | ForEach-Object { $ourAdapters.Add($_) } }
 
 # What a program of a standard user tries, again and again until $Stop is there. Prints where it was and what it could do.
 $attack = @'
@@ -577,6 +598,8 @@ try {
     $text = "client`ndev tun`nproto udp4`nremote $serverAddress 11940`nnobind`npersist-key`npersist-tun`nremote-cert-tls server`ndata-ciphers AES-256-GCM:AES-128-GCM`nverb 4`n" +
         "<ca>`n$ca`n</ca>`n<cert>`n$cert`n</cert>`n<key>`n$key`n</key>`n"
     [IO.File]::WriteAllText($profilePath, $text)
+    $secondProfile = Join-Path $shareDir 'second.ovpn'
+    [IO.File]::WriteAllText($secondProfile, $text.Replace(' 11940', ' 11943'))
     # One that wants a sign-in, for the app.
     $appProfile = Join-Path $shareDir 'app.ovpn'
     [IO.File]::WriteAllText($appProfile, $text.Replace(' 11940', ' 11948') + "auth-user-pass`nsetenv opt block-outside-dns`n")
@@ -706,6 +729,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         $network = @(Get-NetworkState | Where-Object { $_ -notmatch ' 169\.254\.' })
         $adapter = $ourAdapters[0]
         Connect-User $alice
+        Connect-Second $alice
         if (!@(Compare-Object $network @(Get-NetworkState)).Count) { throw 'The snapshot does not show the tunnel.' }
         $hanging = Start-HangingCommand $alice
         Invoke-Installer $NewVersion 0
@@ -735,6 +759,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     }
     Step 'an update that fails while connected leaves the old version working' {
         Connect-User $alice
+        Connect-Second $alice
         Invoke-Installer $BrokenVersion 30
         Get-SetupLogEnd
         Assert-Installed $NewVersion
@@ -859,6 +884,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         if (!(Test-Path -LiteralPath $run)) { $null = New-Item -Path $run }
         $null = New-ItemProperty -LiteralPath $run -Name PassTunnel -Value "`"$installDir\PassTunnel.exe`" --background" -Force
         $null = Start-HangingCommand $alice
+        Connect-Second $alice
         Invoke-Uninstaller
         if ((Get-RawPath) -cne $originalPath) { throw 'The PATH is not as it was.' }
         Assert-Trace 0
@@ -1014,7 +1040,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
 } finally {
     # Each on its own, so that one failure does not keep the rest, above all the key of the test server, from being removed.
     foreach ($action in @(
-            { if ($profilePath -and (Test-Path -LiteralPath $profilePath)) { Remove-Item -LiteralPath $profilePath, $appProfile -ErrorAction SilentlyContinue } }
+            { if ($profilePath -and (Test-Path -LiteralPath $profilePath)) { Remove-Item -LiteralPath $profilePath, $secondProfile, $appProfile -ErrorAction SilentlyContinue } }
             { if ($early -and !$early.HasExited) { $early.Kill($true) } }
             { if (Test-Path -LiteralPath $setupLog) { Copy-Item -LiteralPath $setupLog -Destination (Join-Path $results 'setup.log') } }
             {
