@@ -15,6 +15,9 @@ again, and a person who was signed in before the installation connected at once 
 Windows 11 for ARM64 its first page opened, and a silent installation was refused with exit code 24. In run 51059139779 the first part passed again with the real 32-bit installer of 0.9.1 as the older version.
 Whether it starts on the PC of issue #408 is [open](#what-stays-open).
 
+**Four adapters** (issue #455): in run 51673916492 on 2026-12-24 an update from the published 1.9.1-beta.1 added the other three, and two profiles then connected at once. One that failed left the version before with its one adapter. An update and the uninstaller ended
+two connections and left the computer as before, and a silent update waited until the last of two was over. Beside ovpn-dco 1.3.3 all four adapters used that driver.
+
 **Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
 that to 0.9.2.
 
@@ -581,7 +584,7 @@ If the job ends with "The hosted runner lost communication with the server", see
 
 ## What stays open
 
-- **When a program takes the driver away by force**, PassTunnel gets a new adapter, but the old device stays in Windows without a driver, also after uninstalling. In run 51017279381 the installer did not find it any more: Windows
+- **When a program takes the driver away by force**, PassTunnel gets new adapters, but the old devices stay in Windows without a driver, also after uninstalling: all four in run 51673916492. In run 51017279381 the installer did not find it any more: Windows
   seems to delete the entry that names the device together with the driver. The step passed in run 51010414163 only because it did not look for such devices, and the device numbers there suggest the same. It does nothing
   as it is. If another program brings ovpn-dco later, Windows makes one more adapter of it ("Local Area Connection"). An administrator can remove it in the Device Manager.
 - The reason of the crash in issue #408, and whether the 64-bit installer starts on that PC.
