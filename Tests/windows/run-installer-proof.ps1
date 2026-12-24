@@ -9,11 +9,11 @@ param(
     [Parameter(Mandatory)] [string]$BrokenVersion,
     # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "update" installer-proof-update.ps1, and
     # the others are in installer-proof-silent.ps1.
-    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published')] [string]$Part = 'main',
+    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published', 'published-updater')] [string]$Part = 'main',
     # For the updates: a beta between the old and the new one, and where the old one and the beta look for updates.
     [string]$BetaVersion,
     [int]$UpdatePort,
-    # For "published": the source of the first published beta as a test build, older than the old one, and this code with a version above that beta.
+    # For "published" and "published-updater": the source of the first published beta as a test build, older than the old one, and this code with a version above that beta.
     [string]$FromVersion,
     [string]$NextVersion
 )

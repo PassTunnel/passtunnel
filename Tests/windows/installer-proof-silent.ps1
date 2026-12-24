@@ -7,13 +7,14 @@
 #   silent-failures      a version that does not start, and one that is cut off in the middle. installer-proof-silent-failures.ps1
 #   silent-obstacles     the setting turned off in the last moment, a file that somebody keeps open, a service that dies before the setup is done. installer-proof-silent-obstacles.ps1
 #   silent-click         the button and the command, without a question of Windows. installer-proof-silent-click.ps1
-#   published            from the first published beta, which has the older updater. installer-proof-published.ps1
+#   published            from the first published beta, by its installer. installer-proof-published.ps1
+#   published-updater    from the same source as a test build, by its own updater, which is the older one. installer-proof-published-updater.ps1
 
-$file = @{ silent = 'silent-quiet'; published = 'published' }[$Part] ?? $Part
+$file = @{ silent = 'silent-quiet'; published = 'published'; 'published-updater' = 'published-updater' }[$Part] ?? $Part
 $app = Join-Path $installDir 'PassTunnel.exe'
 $staged = Join-Path $installDir 'state\update'
-# Of the one whose app it is. For the administrator of the runner in the part "published" alone.
-$mine = if ($Part -eq 'published') { Join-Path $env:LOCALAPPDATA 'PassTunnel' } else { Join-Path (Split-Path $env:PUBLIC) "$($alice.Name)\AppData\Local\PassTunnel" }
+# Of the one whose app it is. For the administrator of the runner in the part "published-updater" alone.
+$mine = if ($Part -eq 'published-updater') { Join-Path $env:LOCALAPPDATA 'PassTunnel' } else { Join-Path (Split-Path $env:PUBLIC) "$($alice.Name)\AppData\Local\PassTunnel" }
 $download = Join-Path $mine 'update'
 # The app waits until all has held for two minutes, and looks every 5 seconds.
 $longerThanQuiet = 160

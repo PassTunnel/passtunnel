@@ -28,7 +28,7 @@ on:
         required: false
         default: 0.9.2
       parts:
-        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published client"
+        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published (both halves) client"
         type: string
         required: false
         default: all
@@ -452,7 +452,7 @@ jobs:
           retention-days: 14
 
   proof-published:
-    name: Update from the first published beta
+    name: ${{ matrix.name }}
     needs: [choose, build, build-published]
     if: ${{ !cancelled() && needs.choose.outputs.published == 'yes' && !contains(inputs.version, '-') && (needs.build-published.result == 'success' || needs.choose.outputs.run) }}
     permissions:
@@ -461,6 +461,12 @@ jobs:
       actions: read
     runs-on: windows-2025
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Update from the first published beta, part: published, first: the published beta itself }
+          - { name: The updater of the first published beta, part: published-updater, first: the updater of the published beta }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -493,18 +499,43 @@ jobs:
           # Without one it takes those of this run.
           github-token: ${{ needs.choose.outputs.run && github.token || '' }}
 
-      - name: Install it and update
-        timeout-minutes: 65
+      # In small steps, and what kind of machine it is before Linux starts: two were lost here, with all that they had to say.
+      - name: Say which machine it is
         run: |
-          ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" `
-            -OldVersion $env:OLD_VERSION -NewVersion $env:NEW_VERSION -BrokenVersion $env:BROKEN_VERSION `
-            -BetaVersion $env:BETA_VERSION -UpdatePort $env:UPDATE_PORT -FromVersion $env:FROM_VERSION -NextVersion $env:NEXT_VERSION -Part published
+          $machine = "$((Get-CimInstance Win32_Processor)[0].Name.Trim()), $([Environment]::ProcessorCount) processors, $([DateTime]::UtcNow.ToString('u'))"
+          $machine | Tee-Object -FilePath "$env:RUNNER_TEMP/machine.txt"
+
+      - name: Upload that
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-machine-${{ matrix.part }}
+          path: ${{ runner.temp }}/machine.txt
+          retention-days: 14
+
+      - name: Begin
+        run: |
+          ./Tests/windows/installer-proof-follow.ps1 -Begin @{
+            Installers = "$env:RUNNER_TEMP/installers"; OldVersion = $env:OLD_VERSION; NewVersion = $env:NEW_VERSION; BrokenVersion = $env:BROKEN_VERSION
+            BetaVersion = $env:BETA_VERSION; UpdatePort = $env:UPDATE_PORT; FromVersion = $env:FROM_VERSION; NextVersion = $env:NEXT_VERSION; Part = '${{ matrix.part }}'
+          }
+
+      - name: Start Linux
+        run: ./Tests/windows/installer-proof-follow.ps1 -Until 'Server ready on' -Minutes 15
+
+      - name: Look at the computer before
+        run: ./Tests/windows/installer-proof-follow.ps1 -Until 'BEGIN ' -Minutes 5
+
+      - name: Update it
+        run: ./Tests/windows/installer-proof-follow.ps1 -Until '(PASS|FAIL) ${{ matrix.first }}' -Minutes 20
+
+      - name: Do the rest
+        run: ./Tests/windows/installer-proof-follow.ps1 -Minutes 45
 
       - name: Upload the evidence and the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-installer-proof-published
+          name: windows-installer-proof-${{ matrix.part }}
           path: ${{ runner.temp }}/passtunnel-installer-proof/results/
           if-no-files-found: warn
           retention-days: 14

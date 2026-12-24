@@ -36,7 +36,7 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
 | `Tests/windows/installer-proof-update.ps1`, `installer-proof-server.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
-| `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
+| `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published*.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
 | `scripts/sign-windows-update.sh` | signs an installer for the app's updates |
 | `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
 
@@ -557,7 +557,8 @@ starts and clicks for the proof, and writes down every window that becomes visib
 
 ### From the first published beta
 
-Its updater takes only what our real key has signed, and that key is in no proof. So this part, `published`, has two halves:
+Its updater takes only what our real key has signed, and that key is in no proof. So this is in two parts, `published` and `published-updater`, which run beside each other. To choose `published` runs both. Their jobs follow the proof in small steps
+(`installer-proof-follow.ps1`), so that a [lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner) still tells how far it was:
 
 1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it.
    Then again, while a connection is up, being made or ending, which keeps the service from being stopped (27), and while somebody connects as it is being stopped
