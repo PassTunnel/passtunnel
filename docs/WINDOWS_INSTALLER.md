@@ -179,7 +179,8 @@ The adapter `PassTunnel` is always our own, known by its GUID. An adapter with t
 
 **Three more adapters**, `PassTunnel 2`, `PassTunnel 3` and `PassTunnel 4`, are there so that [four profiles can be connected at once](WINDOWS_PRIVILEGED_SERVICE.md#several-connections). An update from a version with one adapter adds them. All that is said here about our adapter
 is true for each of them, with one difference: they are never a reason to stop. If a name belongs to somebody else, a new adapter would change the driver of others, or Windows makes none, `setup.log` says so, fewer profiles can be connected at once, and the next installer
-tries again. Each one is written down (`MoreAdapters`) as soon as it is there. Going back after an update that failed takes away those that it has made (`NewAdapters`), because the version before would not know them.
+tries again. Each one is written down (`MoreAdapters`) as soon as it is there. Going back after an update that failed takes away those that it has made (`NewAdapters`), because the version before would not know them. The service uses only the adapters in this record.
+An extra adapter that does not work is deleted and made again. If Windows does not delete it, it stays in the record, the update goes on without it, and the next installer or the uninstaller tries again.
 
 ### .NET 10 and Visual C++ in the folder
 

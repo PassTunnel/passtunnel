@@ -1239,8 +1239,9 @@ The app for Windows is a beta. It connects OpenVPN profiles only, up to four at 
   check of the app's signature would add no real boundary.
 - **Several connections** belong to one user of the PC. Each has its own `openvpn.exe`, network adapter, log and record of
   what to undo. A server cannot take a network that another connection has, but it can take a narrower part of one, and
-  so can receive traffic that was meant for the other VPN. Only one connection can carry all traffic. DNS then goes through
-  the tunnels alone, and IPv6 is blocked. [Details](docs/WINDOWS_PRIVILEGED_SERVICE.md#several-connections).
+  so can receive traffic that was meant for the other VPN. It cannot send anything of another connection past the tunnels
+  (`net_gateway`), nor get the names that the other server calls its own. Only one connection can carry all traffic. Beside it,
+  the others get at most as many public addresses as one /8. DNS then goes through the tunnels alone, and IPv6 is blocked. [Details](docs/WINDOWS_PRIVILEGED_SERVICE.md#several-connections).
 - **Configurations** go through the same [sanitizer](#openvpn-configuration-sanitizer) in the service. Options that would
   change Windows outside the tunnel are left out, and of what the server pushes only a fixed list is accepted. The
   configuration and the password reach OpenVPN through a pipe and a local connection and are never on disk for it.

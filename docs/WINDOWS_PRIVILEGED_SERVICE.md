@@ -46,7 +46,7 @@ clients that never close their end while the service runs, stops or is killed, a
 - **Pipes.** There are two, for one and the same service. Their names are below `ProtectedPrefix\Administrators`, where only administrators can
   create pipes. Remote and anonymous clients are refused by the pipe itself. The client checks that SYSTEM owns the one it has opened before it sends
   anything, and lets the service learn who it is but not act as it.
-- **Adapters.** The installer creates four for this service, `PassTunnel`, `PassTunnel 2`, `PassTunnel 3` and `PassTunnel 4`, one for each session. The service makes none. If something else is using one, it is left
+- **Adapters.** The installer creates four for this service, `PassTunnel`, `PassTunnel 2`, `PassTunnel 3` and `PassTunnel 4`, one for each session. The service makes none, and takes only those in the installer's record, by their GUID: an adapter that merely has one of these names is not used. If something else is using one, it is left
   alone and the connect is refused. The service changes who may open it only if `openvpn.exe` could not ([Few rights](#few-rights-for-openvpn)).
 - **Address.** OpenVPN sets none (`ifconfig-noexec`, `route-noexec`, `script-security 0`). It reports the server's address
   and MTU, and the service sets them. The address must be private, its network between /16 and /30, and it may overlap
@@ -80,12 +80,22 @@ What two sessions both touch goes through one place, `Connections`. A session lo
   also the one of a version before that knew one connection, before anybody can connect.
 - **Networks.** What a session has, it keeps: a network that two VPNs have stays with the first, and `leftOut` of the second says so. If one is inside the other, the narrower one is the exception to the wider one, whichever came first, as Windows
   itself decides. The server and the DNS servers of another session never get into a tunnel by the route of a new one.
-- **Two addresses in one network** do not work, because Windows could not tell where a packet for it goes. The connect ends with `address_conflict`, also if the VPN's own network has the other one's server or DNS server in it.
-- **All traffic** can go to one VPN only. A second one, and one with a route wider than /8 beside it, ends with `full_tunnel_conflict`. Beside a VPN with all traffic, a split one keeps its networks and names, whichever came first.
+- **Two addresses in one network** do not work, because Windows could not tell where a packet for it goes. The connect ends with `address_conflict`, also if the VPN's own network has the other one's server, DNS server or any of its routes in it.
+- **All traffic** can go to one VPN only. A second one ends with `full_tunnel_conflict`. Beside a VPN with all traffic, a split one keeps its networks and names, whichever came first.
+- **Much of the internet** is nearly all traffic. Beside a VPN with all traffic, the routes of another one together may have at most as many public addresses as one /8 (16,777,216), each counted once. More ends with `full_tunnel_conflict`,
+  whichever came first. What counts are the routes that are set, not those in `leftOut`. Not public are 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24 and 224.0.0.0/3.
+- **Routes past the tunnel** (`net_gateway`). A server may want some networks to go outside its tunnel. Such a route lies on the adapter of the network the computer is in, and would take traffic out of any tunnel. So beside other sessions:
+  - it is left out if one of them has all traffic, or if it has an address in common with a network, a route or a DNS server of one of them;
+  - a VPN with all traffic does not come up beside a session that has such a route (`full_tunnel_conflict`). A route to the one address of a VPN server is no such route;
+  - a route into the tunnel is left out if it has an address in common with such a route of another session. A DNS server in it is left out too, or it would be asked outside the tunnel. If the VPN's own network has such a route in it, the connect ends with `address_conflict`.
+
+  Alone, a server decides itself what goes past its tunnel, as before.
 - **The way to a VPN server** can lead through the tunnel of another session, if that one has the server's network or all traffic. When that session ends, the service sets the way that Windows has without it. OpenVPN's packets then come from another address, and
   it is up to the server whether the session goes on. If not, it ends with `server_lost`.
 - **Names.** Each session has its own rule. A name that another session has, or that is below one, stays there. If two want every name, the first gets it. The second gets only the domains and search domains its server names.
-- **The filter** is one for all sessions. If one of them has all traffic, DNS is let through every tunnel of ours and nowhere else, and each VPN server stays reachable. An exchange of the rules is one step for Windows, without a moment without them.
+  A session that has every name keeps the domains and search domains that its server names as well: they are in its rule beside ".", so a later session gets neither them nor what is below them, and a wider name of a later one leaves them out. Beside such a session, a name without
+  a dot (`com`) is left out, except `corp`, `home`, `internal`, `intranet`, `lan`, `local` and `private`. If the session with such a name came first, it keeps it, and `leftOut` of the one with every name says so. Names such as `co.uk` are not recognized.
+- **The filter** is one for all sessions. If one of them has all traffic, DNS is let through every tunnel of ours and nowhere else, and each VPN server stays reachable for `openvpn.exe`. An exchange of the rules is one step for Windows, without a moment without them.
 - **The driver's name** (`\\.\ovpn-dco`, [below](#few-rights-for-openvpn)) can be opened by one program at a time, like an adapter. So the service looks at an adapter and starts `openvpn.exe` for one session after the other, 20 seconds at most.
 - **Setup and updates.** Each session has `openvpn.log` open to write from its first moment to its last, whichever log it writes. So [the installer](WINDOWS_INSTALLER.md#by-itself) sees with one look whether there is any, and no session can begin while it holds that file.
 
@@ -261,7 +271,7 @@ writing, so it could not be restored without the risk of losing such a change.
 
 When all traffic goes into the tunnel, `TunnelFilter` blocks two things on their way past it:
 
-- **DNS**: port 53 over UDP and TCP, except through the tunnel and those of the user's other sessions, to this computer itself, and to a VPN server that uses that port. This is
+- **DNS**: port 53 over UDP and TCP, except through the tunnel and those of the user's other sessions, to this computer itself, and from the service's own `openvpn.exe` to a VPN server that uses that port. This is
   what `block-outside-dns` does, but always, not only when a profile asks for it.
 - **IPv6**, which the service does not carry: all of it except to this computer, link-local addresses and multicast, without which Windows
   cannot find its neighbours. It is also blocked when a server only wants all IPv6 in the tunnel (`redirect-gateway ipv6`, or routes that together cover `2000::/3`).
@@ -311,8 +321,9 @@ With `connect` the app says which profile it is (`profileId`: up to 64 small let
 
 - **Each user hears only of their own.** While somebody else is connected, `status` says `disconnected`, and nothing of the other's connection, profile or past. Only `connect` has to say `in_use`, and the app then says that
   another user of this PC is connected.
-- **The last end** (`lastEnd`) is kept for each user until the service stops, and with `all` the last one of each profile (`ends`, 64 at most). They are short records in memory alone.
+- **The last end** (`lastEnd`) is kept for each user until the service stops, and with `all` the last one of each profile (`ends`, 64 at most), in memory alone. In `ends` each has the `detail` of the reply that ended it. It can have words of the server in it, so the app may not show it as it is.
 - **`status` with `all`** has every session of this user in `sessions`, the oldest first, each as the reply about that one. Without it the reply is about the oldest.
+  A message has 256 KiB at most. If servers have sent so much text that all of it does not fit, the oldest details in `ends` go first, then all of them, then what the reply itself says about the oldest session, and last the details and `leftOut` of the sessions, which is cut to its first entry. The routes and names in `tunnel` always stay.
 - **Another version.** The installer replaces app and service together, with the app closed. An app that sends no `profileId` is older than these fields and gets replies without them. The app skips what it does not know
   in a reply. The service refuses a request with something unknown in it, before it looks at anything.
 
@@ -338,15 +349,15 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `already_connected` | this profile is connected, or the request names no profile and the user has any session |
 | `too_many_connections` | each adapter has a session |
 | `in_use` | somebody else is connected |
-| `full_tunnel_conflict` | both VPNs carry all traffic, or one does and the other a large part of the internet. `detail` is the `profileId` of the other session and nothing else |
-| `address_conflict` | the VPN's own network overlaps that of another session, or has its server or DNS server in it. `detail` as above |
+| `full_tunnel_conflict` | both VPNs carry all traffic, or one does and the other has more public addresses than a /8 or routes past its tunnel ([Several connections](#several-connections)). `detail` is the `profileId` of the other session and nothing else |
+| `address_conflict` | the VPN's own network overlaps that of another session, or has its server, DNS server or a route in it. `detail` as above |
 | `updating` | an installer is at work and may have to stop the service again. It ends with the installer |
 | `sign_in_refused` | the server refused, with its reason if it gave one |
 | `sign_in_expired` | the server asked for a new code, or no longer accepts its session token |
 | `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
 | `credentials_missing` | the profile wants a sign-in and none was given |
 | `credentials_not_supported` | OpenVPN wants something else: the password of a key or of a proxy |
-| `adapter_missing` | there is none of our adapters, or it has no driver any more. Installing again makes them |
+| `adapter_missing` | there is none of the adapters in the installer's record, or it has no driver any more. Installing again makes them |
 | `adapter_in_use` | another program has the adapter open |
 | `driver_not_supported` | the adapter's driver, or the one that runs, is a version PassTunnel does not work with. Another program's installer can bring one at any time |
 | `adapter_not_usable` | Windows does not let `openvpn.exe` open the adapter, even after the service gave it an access list, or OpenVPN does not find the driver, even after the adapter was restarted |
