@@ -11,10 +11,10 @@ internal sealed class Offspring : IDisposable
 
     public Offspring()
     {
-        const int basicLimits = 2;
+        const int extendedLimits = 9;
         const uint mayLeave = 0x800;
         using var self = Process.GetCurrentProcess();
-        if (Native.SetInformationJobObject(job, basicLimits, new() { Flags = mayLeave }, Marshal.SizeOf<Native.JobLimits>()) && Native.AssignProcessToJobObject(job, self.Handle)) return;
+        if (Native.SetInformationJobObject(job, extendedLimits, new() { Flags = mayLeave }, Marshal.SizeOf<Native.JobLimits>()) && Native.AssignProcessToJobObject(job, self.Handle)) return;
         var error = Native.Failed("a job");
         Dispose();
         throw error;

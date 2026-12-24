@@ -142,7 +142,7 @@ internal static class Native
     [DllImport("kernel32")]
     public static extern bool CloseHandle(nint handle);
 
-    /// JOBOBJECT_BASIC_LIMIT_INFORMATION
+    /// JOBOBJECT_EXTENDED_LIMIT_INFORMATION. Windows does not take every flag with the basic one.
     [StructLayout(LayoutKind.Sequential)]
     public struct JobLimits
     {
@@ -152,6 +152,8 @@ internal static class Native
         public uint Processes;
         public nuint Processors;
         public uint Priority, Scheduling;
+        public ulong Reads, Writes, Others, BytesRead, BytesWritten, OtherBytes;
+        public nuint MemoryOfEach, MemoryOfAll, MostMemoryOfEach, MostMemoryOfAll;
     }
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
