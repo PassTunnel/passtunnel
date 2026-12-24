@@ -115,7 +115,8 @@ internal static class ServiceHost
         if (!obeysSetup) Log.Write("others than administrators can send codes to the service, so it takes none");
         var manager = new SessionManager(
             core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read);
-        if (waitsForSetup) manager.WaitForSetup();
+        // Windows starts one that has crashed without the word.
+        if (waitsForSetup || UpdateDesk.IsBeingInstalled) manager.WaitForSetup();
         sessions = manager;
         var updates = UpdateDesk.OfThisComputer(manager, state);
         updates.Clear();

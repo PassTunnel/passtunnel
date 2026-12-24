@@ -16,8 +16,14 @@ internal static class SilentUpdateChecks
         ("silent update: the download stays over a restart, and is not made again", Stays),
         ("silent update: what is not wanted any more is deleted", NotWanted),
         ("silent update: a file that was changed on the disk goes nowhere", Changed),
+        ("silent update: another genuine version that takes its place at the last moment goes nowhere", OtherChoice),
         ("silent update: Windows never asks, whatever the service says", NeverAsks),
         ("silent update: a bad moment is no failure, and is tried again after ten minutes", BadMoments),
+        ("silent update: an app that has closed for nothing waits longer each time", LeftForNothing),
+        ("silent update: the app stays when it is turned off or taken back while the service has it", TurnedOffLate),
+        ("silent update: what is written about the tries can be anything", OddTries),
+        ("silent update: what was taken back is gone after a restart too", TakenBackBefore),
+        ("silent update: an app that comes back after it opens no window", NoWindow),
         ("silent update: failures are tried again after 1, 6 and 24 hours, and said after three", Spacing),
         ("silent update: how it ended is known after a restart", AfterRestart),
         ("silent update: the app stays when the user is back", StaysOpen),
@@ -208,6 +214,19 @@ internal static class SilentUpdateChecks
         }
     }
 
+    private static void OtherChoice()
+    {
+        var world = Closed();
+        Pass(world, 90);
+        // After the installer was looked at.
+        world.UpdateFolder.OnRead = name =>
+        {
+            if (name == UpdateFolder.Installer) world.UpdateFolder.Files[UpdateFolder.Statement] = UpdateChecks.Signed("9.8.8", UpdateChecks.Installer);
+        };
+        Pass(world, 200);
+        Same((0, false, 0), (Tried(world), world.Desktop.HasExited, world.UpdateFolder.Files.Count), "what the service got");
+    }
+
     private static void NeverAsks()
     {
         foreach (var code in new[] { "in_use", "app_open", "update_later", "update_failed 1", "not_a_member", "bad_request", "update_not_genuine", "update_not_newer", "restricted_client", "anything" })
@@ -237,6 +256,105 @@ internal static class SilentUpdateChecks
             That(Tried(world) is >= 5 and <= 6, $"{code}: {Tried(world)} tries in an hour");
             That(!world.App.Settings.ShowsCannotUpdate, $"{code}: counted as a failure");
         }
+    }
+
+    private static void LeftForNothing()
+    {
+        foreach (var code in new[] { 25, 27, 28 })
+        {
+            var world = Closed();
+            Pass(world, 240);
+            var tries = 1;
+            foreach (var minutes in new[] { 10, 60, 6 * 60, 24 * 60, 24 * 60 })
+            {
+                Same((tries, true), (Tried(world), world.Desktop.HasExited), $"{code}: before {minutes} minutes");
+                world.Installer.Last = new(Newer, code, Start);
+                Restart(world);
+                Pass(world, 200);
+                world.Time.Set(world.Time.GetUtcNow().AddMinutes(minutes - 6));
+                Pass(world, 90);
+                Same(tries, Tried(world), $"{code}: too early for {minutes} minutes");
+                Pass(world, 400);
+                tries++;
+            }
+            That(!world.App.Settings.ShowsCannotUpdate, $"{code}: counted as a failure");
+        }
+    }
+
+    private static void TurnedOffLate()
+    {
+        foreach (var (what, change) in new (string, Action<World>)[]
+        {
+            ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
+            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); })
+        })
+        {
+            var world = Closed();
+            world.Installer.Works = new();
+            Pass(world, 240);
+            change(world);
+            world.Installer.Works.SetResult();
+            Pass(world, 60);
+            Same((1, false), (Tried(world), world.Desktop.HasExited), what);
+            // The setup has waited for nothing.
+            world.Installer.Last = new(Newer, 28, Start);
+            Pass(world, 1200);
+            Same((1, false, 0), (Tried(world), world.Desktop.HasExited, world.UpdateFolder.Files.Count), $"{what}, afterwards");
+        }
+        var beta = UpdateChecks.OfferBeta();
+        Answers(beta, "update_started");
+        beta.Desktop.IsWindowVisible = false;
+        beta.App.Settings.GetsBetas = true;
+        beta.Installer.Works = new();
+        Pass(beta, 300);
+        Same(1, Tried(beta), "a beta that is wanted");
+        beta.App.Settings.GetsBetas = false;
+        beta.Installer.Works.SetResult();
+        Pass(beta, 60);
+        That(!beta.Desktop.HasExited, "it leaves for a beta that is not wanted any more");
+    }
+
+    private static void OddTries()
+    {
+        foreach (var text in new[]
+        {
+            "null", "{}", """{"IsRunning":true}""", """{"Version":null,"IsRunning":true}""", """{"Version":"x","IsRunning":true}""", """{"Version":"9.8.7","Failures":-7,"Leaves":-7}""",
+            """{"Version":"9.8.7","Failures":2147483647,"Leaves":2147483647}""", "{"
+        })
+        {
+            var world = Closed("update_failed 30", "update_started");
+            world.Files.Write("attempts.json", System.Text.Encoding.UTF8.GetBytes(text));
+            Restart(world);
+            Pass(world, 240);
+            Same(1, Tried(world), text);
+            world.Time.Set(world.Time.GetUtcNow().AddHours(25));
+            Pass(world, 400);
+            Same((2, true), (Tried(world), world.Desktop.HasExited), $"{text}, after a failure");
+        }
+    }
+
+    private static void TakenBackBefore()
+    {
+        var world = UpdateChecks.Offer();
+        Answers(world, "update_started");
+        Pass(world, 90);
+        var files = world.UpdateFolder.Files.ToList();
+        world.Releases.Answer = "[]";
+        world.App.Settings.CheckNow.Execute(null);
+        world.Loop.Settle();
+        // The app ended before it could delete it.
+        Restart(world);
+        foreach (var (name, content) in files) world.UpdateFolder.Files[name] = content;
+        Restart(world);
+        Pass(world, 400);
+        Same((0, 0), (Tried(world), world.UpdateFolder.Files.Count), "tries and files");
+    }
+
+    private static void NoWindow()
+    {
+        string[] after = ["--after-update", "--background"], windows = ["--background"];
+        Same((false, false, true), (Program.OpensWindow(after, true, false), Program.OpensWindow(after, false, false), Program.OpensWindow(after, false, true)), "after an update");
+        Same((false, true, true), (Program.OpensWindow(windows, true, false), Program.OpensWindow(windows, false, false), Program.OpensWindow([], true, false)), "otherwise");
     }
 
     private static void Spacing()

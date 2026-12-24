@@ -11,6 +11,14 @@ internal static class Program
     /// Started by Windows: only the icon, no window.
     public const string InBackground = "--background";
 
+    /// Started by PassTunnel.Setup after a silent update, with the other word: no window whatever happens.
+    public const string AfterUpdate = "--after-update";
+
+    /// <param name="hasIcon">Without the icon there would be no way to the window.</param>
+    /// <param name="isAsked">The app was started again meanwhile, by the user.</param>
+    internal static bool OpensWindow(IReadOnlyList<string> args, bool hasIcon, bool isAsked) =>
+        isAsked || !args.Contains(AfterUpdate) && (!hasIcon || !args.Contains(InBackground));
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -22,9 +30,9 @@ internal static class Program
             return;
         }
         WindowsDesktop.LetOthersComeToFront();
-        using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst, App.LeaveForUpdate);
+        using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst, App.LeaveForUpdate, args.Contains(InBackground));
         if (instance == null) return;
-        if (Load() is not { } library) return;
+        if (Load(isQuiet: args.Contains(AfterUpdate)) is not { } library) return;
         App.Library = library;
         AppBuilder.Configure<App>().UseWin32().UseSkia().UseHarfBuzz().StartWithClassicDesktopLifetime(args);
     }
@@ -37,13 +45,13 @@ internal static class Program
     }
 
     /// Null when the installed files are not complete, which the user is told: nothing works without the library.
-    private static Library? Load()
+    private static Library? Load(bool isQuiet)
     {
         const uint isError = 0x10;
         try { return new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName))); }
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or InvalidOperationException)
         {
-            MessageBoxW(0, string.Format(Texts.NotComplete, Library.FileName), "PassTunnel", isError);
+            if (!isQuiet) MessageBoxW(0, string.Format(Texts.NotComplete, Library.FileName), "PassTunnel", isError);
             return null;
         }
     }

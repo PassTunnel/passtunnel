@@ -47,6 +47,8 @@ internal static class UpdateChecks
         ("an installer that ends without replacing the app is noticed", InstallerEnds),
         ("a click gives the update to the service, and the app leaves when nobody types", ByService),
         ("the user's own connection ends only when the service wants nothing else", ByServiceConnected),
+        ("a yes to the end of a connection is for that one and for no later one", OneYes),
+        ("that there is nothing newer is still known after a restart", NothingNewerStays),
         ("Windows asks only when the service does not do it", FallsBack),
         ("a failure after the app has gone is said when it is back", SaidAfterwards),
         ("after an installation that was cut off the same version is offered again", AfterPowerCut),
@@ -926,14 +928,75 @@ internal static class UpdateChecks
         world = Found();
         Answers(world, "already_connected");
         Click(world);
-        Same((1, 1, false), (world.Installer.Handed.Count, world.Installer.Started.Count, world.Installer.Chosen!.Value.EndsConnection), "without a yes");
+        Same((1, 0, UpdateProblem.Failed), (world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "without a yes");
+    }
+
+    private static void OneYes()
+    {
+        // The service says each time that this user is connected.
+        static World Agreed(Action<World> meanwhile, params string[] codes)
+        {
+            var world = new World();
+            world.Connect(world.Add());
+            Found(world);
+            Answers(world, codes.Length == 0 ? ["already_connected"] : codes);
+            world.Installer.Meanwhile = () => meanwhile(world);
+            Click(world);
+            ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+            world.Loop.Settle();
+            return world;
+        }
+        static void Again(World world)
+        {
+            world.Disconnect(world.Find("Work"));
+            world.Pass(5);
+            world.Connect(world.Find("Work"));
+            // Until there is a fresh code.
+            world.Pass(40);
+        }
+        // The same profile, connected again.
+        var world = Agreed(Again);
+        Same((true, 1, 0, UpdateProblem.Failed), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "a later connection of the profile");
+        // Made by `passtunnel`, which the app has not seen yet.
+        world = Agreed(world => world.Service.AnswersStatus = () => Task.FromResult(FakeService.Connected with { ProfileId = "other", Since = Start.AddMinutes(9) }));
+        Same((0, 0, UpdateProblem.Failed), (world.Service.Ops.Count(op => op == "disconnect"), world.Installer.Started.Count, world.App.Settings.Problem), "a connection of another program");
+        // The service does not do it, and the setup must not get the word either.
+        world = Agreed(Again, "update_later");
+        That(world.Find("Work").IsUp && world.Installer.Chosen is { EndsConnection: false }, "the setup may end a later one");
+        // After the one that was meant has ended, somebody connects again.
+        world = Agreed(world => world.Installer.Meanwhile = () =>
+        {
+            world.Connect(world.Find("Work"));
+            world.Pass(40);
+        });
+        Same((true, 2, 0, UpdateProblem.Failed), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "one that came after it");
+        Same(1, world.Service.Ops.Count(op => op == "disconnect"), "how many were ended");
+    }
+
+    private static void NothingNewerStays()
+    {
+        var world = new World();
+        world.Releases.Answer = "[]";
+        Check(world);
+        Same(UpdateState.UpToDate, world.App.Settings.Update, "after the answer");
+        world.Restart();
+        Same(UpdateState.UpToDate, world.App.Settings.Update, "after a restart");
+        // An answer about another version says nothing about this one.
+        world.Own = new(1, 7, 0);
+        world.Restart();
+        Same(UpdateState.Unknown, world.App.Settings.Update, "with another version");
+        world.Own = new(1, 8, 0);
+        world.Releases.Answer = null;
+        Check(world);
+        world.Restart();
+        Same(UpdateState.Unknown, world.App.Settings.Update, "without an answer");
     }
 
     private static void FallsBack()
     {
         foreach (var (code, asks, problem) in new (string, bool, UpdateProblem?)[]
         {
-            ("in_use", true, null), ("app_open", true, null), ("update_later", true, null), ("update_failed 1", true, null), ("service_stopping", true, null), ("not_a_member", true, null), ("bad_request", true, null),
+            ("in_use", false, UpdateProblem.Failed), ("already_connected", false, UpdateProblem.Failed), ("app_open", true, null), ("update_later", true, null), ("update_failed 1", true, null), ("service_stopping", true, null), ("not_a_member", true, null), ("bad_request", true, null),
             ("update_not_genuine", false, UpdateProblem.NotGenuine), ("update_not_newer", false, UpdateProblem.NotGenuine), ("update_in_progress", false, UpdateProblem.Busy), ("updating", false, UpdateProblem.Busy)
         })
         {

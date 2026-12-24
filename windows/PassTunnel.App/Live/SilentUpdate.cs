@@ -12,14 +12,16 @@ public sealed class SilentUpdate
     /// <param name="Failures">In a row, of this version. A bad moment is none.</param>
     /// <param name="IsRunning">The service has taken it. How it ended, only the next app learns, unless this one could not leave.</param>
     /// <param name="IsByUser">The button did it, and the user wants to know.</param>
-    private sealed record Tries(string Version, int Failures = 0, DateTimeOffset NotBefore = default, bool IsRunning = false, bool IsByUser = false);
+    /// <param name="HasLeft">The app has ended for it.</param>
+    /// <param name="Leaves">How often it has ended for nothing, because the setup came at a bad moment all the same.</param>
+    private sealed record Tries(string Version, int Failures = 0, DateTimeOffset NotBefore = default, bool IsRunning = false, bool IsByUser = false, bool HasLeft = false, int Leaves = 0);
 
     private const string FileName = "attempts.json";
 
     /// So often it has to fail before the settings say so.
     private const int Many = 3;
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(5), Quiet = TimeSpan.FromMinutes(2), Asleep = TimeSpan.FromSeconds(30), BadMoment = TimeSpan.FromMinutes(10), NoAnswer = TimeSpan.FromHours(1);
-    private static readonly TimeSpan[] Pauses = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)];
+    private static readonly TimeSpan[] Pauses = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)], AfterLeaving = [BadMoment, .. Pauses];
 
     private readonly AppState app;
     private readonly Updates updates;
@@ -46,6 +48,7 @@ public sealed class SilentUpdate
         (this.app, this.updates, this.updater, this.files, this.desktop, this.time, this.leave, shown) = (app, updates, updater, files, desktop, time, leave, app.Settings);
         try { tries = files.Read(FileName) is { } data ? JsonSerializer.Deserialize<Tries>(data) : null; }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { /* As if it had never tried. */ }
+        if (ReleaseVersion.Parse(tries?.Version ?? "") == null) tries = null;
         Settle();
         Show();
         kept = updater.Kept;
@@ -71,8 +74,10 @@ public sealed class SilentUpdate
         {
             if (!IsTime()) return;
             Settle();
-            // The setup waits a minute for it. Whoever has opened the window meanwhile keeps the app, and the setup gives up.
-            if (hasHanded && tries is { IsRunning: true, IsByUser: false } && IsIdle) leave();
+            // The setup waits a minute for it. Whoever has opened the window meanwhile, or does not want the update any more, keeps the app, and the setup gives up.
+            if (!hasHanded || tries is not { IsRunning: true, IsByUser: false } running || !IsIdle || !IsWanted || IsOutdated(ReleaseVersion.Parse(running.Version))) return;
+            Keep(running with { HasLeft = true });
+            leave();
             return;
         }
         if (kept != null && (!IsWanted || IsOutdated(kept.Version))) Drop();
@@ -157,7 +162,7 @@ public sealed class SilentUpdate
     public void Started(ReleaseVersion version, bool isByUser)
     {
         hasHanded = true;
-        Keep(new(version.ToString(), FailuresOf(version), IsRunning: true, IsByUser: isByUser));
+        Keep(Of(version) with { IsRunning = true, IsByUser = isByUser });
     }
 
     /// Before the user's own update. What is downloaded already stays.
@@ -177,20 +182,31 @@ public sealed class SilentUpdate
         var code = last?.Version == version ? last.ExitCode!.Value : 1;
         hasHanded = false;
         if (code == 0) Keep(null);
-        else if (UpdateResult.IsOnlyLater(code)) Later(version);
+        else if (UpdateResult.IsOnlyLater(code)) Later(version, running.HasLeft);
         else Failed(version);
         if (code != 0 && running.IsByUser) shown.Problem = UpdateProblem.Failed;
     }
 
-    private int FailuresOf(ReleaseVersion version) => tries?.Version == version.ToString() ? tries.Failures : 0;
+    /// What is known of its tries, for the next one.
+    private Tries Of(ReleaseVersion version) =>
+        tries?.Version == version.ToString() ? tries with { IsRunning = false, IsByUser = false, HasLeft = false } : new(version.ToString());
 
-    private void Later(ReleaseVersion version) => Keep(new(version.ToString(), FailuresOf(version), time.GetUtcNow() + BadMoment));
+    /// <param name="hasLeft">Then the icon was gone for a moment. If what is in the way stays, that must not happen every ten minutes.</param>
+    private void Later(ReleaseVersion version, bool hasLeft = false)
+    {
+        var next = Of(version);
+        if (hasLeft) next = next with { Leaves = next.Leaves + 1 };
+        Keep(next with { NotBefore = time.GetUtcNow() + (hasLeft ? Pause(AfterLeaving, next.Leaves) : BadMoment) });
+    }
 
     private void Failed(ReleaseVersion version)
     {
-        var failures = FailuresOf(version) + 1;
-        Keep(new(version.ToString(), failures, time.GetUtcNow() + Pauses[Math.Min(failures, Pauses.Length) - 1]));
+        var next = Of(version);
+        next = next with { Failures = next.Failures + 1 };
+        Keep(next with { NotBefore = time.GetUtcNow() + Pause(Pauses, next.Failures) });
     }
+
+    private static TimeSpan Pause(TimeSpan[] pauses, int count) => pauses[Math.Clamp(count, 1, pauses.Length) - 1];
 
     private void Keep(Tries? next)
     {

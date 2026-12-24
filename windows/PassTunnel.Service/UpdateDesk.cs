@@ -143,6 +143,9 @@ internal sealed class UpdateDesk(string? key, SessionManager sessions, string fo
         return values?.GetValue(name);
     }
 
+    /// After a power cut it is not: then nobody would have to wait.
+    public static bool IsBeingInstalled => InstalledVersion.IsAtWork(Value, AppContext.BaseDirectory);
+
     private static bool IsNewer(ReleaseVersion version) => InstalledVersion.Read(Value).GivesWayTo(version, InstalledVersion.Of(typeof(UpdateDesk).Assembly));
 
     /// Not one that only came at a bad moment, nor one that is at work: the setup notices that.

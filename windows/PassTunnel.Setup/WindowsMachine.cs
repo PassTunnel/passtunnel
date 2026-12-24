@@ -22,6 +22,29 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// A folder that only administrators can even read. The installer makes it, runs this program in it and takes it away.
     public static readonly string Result = Path.Combine(Programs, Setup.Name + ".setup", "result.txt");
 
+    /// That program while an installer runs, which goes on when only the installer is ended.
+    public static List<Process> SetupsOfInstallers => ProcessesOf(Path.Combine(Path.GetDirectoryName(Result)!, "PassTunnel.Setup.exe"));
+
+    /// The lock of `OPEN_TOOLS` in PassTunnel.nsi. The next installer deletes the folder.
+    public IDisposable? KeepOthersOut()
+    {
+        var folder = new DirectoryInfo(Path.GetDirectoryName(Result)!);
+        if (!folder.Exists) folder.Create(ForAdministrators);
+        try { return new FileStream(Path.Combine(folder.FullName, InstalledVersion.Lock), FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        catch (IOException) { return null; }
+    }
+
+    /// Nobody else can even read what is in a folder with it.
+    public static DirectorySecurity ForAdministrators
+    {
+        get
+        {
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+            return security;
+        }
+    }
+
     public static string App => Path.Combine(FolderOf(Place.Installed), "PassTunnel.exe");
     /// Where the service puts an update that it has taken from a user. Administrators alone can open it.
     public static string Staged => Path.Combine(FolderOf(Place.Installed), State, "update");
@@ -328,6 +351,18 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         catch (IOException e) { return e.HResult == sharingViolation; }
     }
 
+    /// As long as this is open, the service cannot begin a connection: it opens the log to write before anything else.
+    /// <returns>Null when there is one.</returns>
+    private FileStream? KeepFromConnecting()
+    {
+        FileStream log;
+        try { log = new FileStream(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read); }
+        catch (IOException) { return null; }
+        if (ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count == 0) return log;
+        log.Dispose();
+        return null;
+    }
+
     private static string ServiceProgram => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Service.exe");
     public ServiceState Service => WindowsService.State;
     public bool IsServiceOurs => WindowsService.Starts(ServiceProgram);
@@ -335,8 +370,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public void CreateService() => WindowsService.Add(ServiceProgram);
     public void DeleteService() => WindowsService.Remove(Setup.Name);
     public void StartService() => WindowsService.Run();
-    public void StopService() => WindowsService.Halt();
-    public bool StopIdleService() => WindowsService.Halt(() => HasConnection);
+    public void StopService() => WindowsService.Halt(say);
+    public bool StopIdleService() => WindowsService.Halt(say, KeepFromConnecting);
     public void CloseService() => WindowsService.Close();
     public void AdmitConnections() => WindowsService.Admit();
 

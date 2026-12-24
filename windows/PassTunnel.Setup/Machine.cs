@@ -80,6 +80,10 @@ internal interface IMachine
     /// The service's folder with its logs, and with the journal of the changes it still has to undo. Nothing happens if there is none.
     void MoveState(Place from, Place to);
 
+    /// Until it is closed, no installer and no uninstaller begins.
+    /// <returns>Null when one is at work.</returns>
+    IDisposable? KeepOthersOut();
+
     /// What an update has left that was ended in the middle.
     void DeleteUpdate();
 

@@ -23,6 +23,10 @@ internal static class UpdateChecks
         ("only administrators may send codes to the service", Codes),
         ("nobody can change the installer until it is over", Held),
         ("the copy gets the word to start only in time, and after it only the copy says how it went", Led),
+        ("when the installer has ended, everything comes back, whatever goes wrong with one step", ComesBack),
+        ("an installer that was ended in the middle leaves the version before, and it runs", EndedInTheMiddle),
+        ("the service stops once and by itself after it has said yes, and never by the ordinary code", StopsOnce),
+        ("a service that starts in the middle of an installation knows it, and not after a power cut", AtWork),
         ("a hash is 64 small letters and digits", Hashes),
         ("without a key, or with nothing installed, there is no update", NoKey),
         ("an update from a beta to the version leaves the record of the version", FromBeta)
@@ -232,6 +236,7 @@ internal static class UpdateChecks
     private static void FromService()
     {
         Same("/S /UPDATE", Update.Words(new(V2, "", true, new(2, Sid, true))), "from the service");
+        Same(("--after-update --background", ""), (Update.WordsForApp(new(2, Sid, true)), Update.WordsForApp(new(2, Sid, false))), "for the app");
         Same(("/UPDATE", "/UPDATE /ENDS"), (Update.Words(new(V2, "", false)), Update.Words(new(V2, "", true))), "after the question of Windows");
     }
 
@@ -267,7 +272,7 @@ internal static class UpdateChecks
     private static void Led()
     {
         // The copy says each line after so many milliseconds, and ends then.
-        static (bool Runs, bool HasWord) Lead(int patience, params (int After, string Line)[] lines)
+        static (bool Runs, bool HasWord) Lead(int patience, int start, params (int After, string Line)[] lines)
         {
             using var pipe = new System.IO.Pipes.AnonymousPipeServerStream(System.IO.Pipes.PipeDirection.Out);
             using var reader = new StreamReader(new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.In, pipe.ClientSafePipeHandle));
@@ -281,17 +286,144 @@ internal static class UpdateChecks
                     writer.WriteLine(line);
                 }
             });
-            var runs = Update.Lead(reader, orders, TimeSpan.FromMilliseconds(patience));
+            var runs = Update.Lead(reader, orders, TimeSpan.FromMilliseconds(patience), TimeSpan.FromMilliseconds(start));
             var word = orders.ToString();
             copy.Wait();
             Same(word, orders.ToString(), "a word that comes later");
             return (runs, word.Trim() == Update.Go);
         }
-        Same((true, true), Lead(5000, (0, "Updating"), (0, Update.Ready), (0, Update.Started)), "in time");
-        Same((false, false), Lead(200, (600, Update.Ready), (0, Update.Started)), "too late");
-        Same((true, true), Lead(1000, (0, Update.Ready), (2000, Update.Started)), "an installer that takes long to start");
-        Same((false, false), Lead(5000, (0, "The update has no valid signature.")), "refused");
-        Same((false, true), Lead(5000, (0, Update.Ready), (0, "Access is denied.")), "an installer that does not start");
+        Same((true, true), Lead(5000, 5000, (0, "Updating"), (0, Update.Ready), (0, Update.Started)), "in time");
+        Same((false, false), Lead(200, 5000, (600, Update.Ready), (0, Update.Started)), "too late");
+        Same((true, true), Lead(1000, 9000, (0, Update.Ready), (2000, Update.Started)), "an installer that takes long to start");
+        Same((false, true), Lead(5000, 300, (0, Update.Ready), (900, Update.Started)), "one that takes too long to start");
+        Same((false, false), Lead(5000, 5000, (0, "The update has no valid signature.")), "refused");
+        Same((false, true), Lead(5000, 5000, (0, Update.Ready), (0, "Access is denied.")), "an installer that does not start");
+    }
+
+    private static void ComesBack()
+    {
+        foreach (var wrong in new[] { "", "wait", "read", "write", "service", "app" })
+        {
+            var machine = new FakeMachine();
+            machine.Folders[Place.New] = new(V1, IsProtected: false);
+            new Setup(machine).Install(V1, new(@"PC\alice", Sid));
+            // The installer was ended after it stopped the service.
+            machine.State = ServiceState.Stopped;
+            List<string> done = [];
+            void Step(string name)
+            {
+                if (name == wrong) throw new InvalidOperationException("this fails");
+                done.Add(name);
+            }
+            if (wrong == "service") machine.FailsAt = machine.Changes + 1;
+            machine.RecordFails = wrong == "read";
+            Update.After(machine, V2, () => { Step("wait"); return -1; }, true, code => { Same(wrong == "wait" ? 1 : -1, code, $"{wrong}: exit code"); Step("write"); }, () => Step("app"), () => Step("tidy"));
+            Same(string.Join(' ', new[] { "wait", "write", "app", "tidy" }.Except([wrong])), string.Join(' ', done), $"with \"{wrong}\"");
+            Same((wrong == "service" ? ServiceState.Stopped : ServiceState.Running, wrong != "service"), (machine.State, machine.Connects && machine.State == ServiceState.Running), $"{wrong}: the service");
+            Same(wrong != "", machine.Said.Any(text => text.Contains("this fails")), $"{wrong}: the log");
+        }
+        // One that did not run before stays as it is, and so does one after an update that went well.
+        var still = new FakeMachine();
+        still.Folders[Place.New] = new(V2, IsProtected: false);
+        new Setup(still).Install(V2, null);
+        still.State = ServiceState.Stopped;
+        Update.After(still, V1, () => 27, false, code => Same(27, code, "exit code"), () => { }, () => { });
+        Update.After(still, V2, () => -1, true, code => Same(0, code, "what is there counts"), () => { }, () => { });
+        Update.After(still, V1, () => 0, false, code => Same(1, code, "a version that is not there"), () => { }, () => { });
+        Same(ServiceState.Stopped, still.State, "a service that did not run");
+    }
+
+    private static void EndedInTheMiddle()
+    {
+        var count = 0;
+        // Before the service runs again nobody can be connected, and then somebody can.
+        foreach (var isConnected in new[] { false, true })
+        foreach (var (name, machine) in SetupChecks.CutUpdates())
+        {
+            machine.AppRuns = false;
+            if (isConnected && !machine.Exists(Place.Installed)) continue;
+            if (isConnected) machine.State = ServiceState.Running;
+            machine.HasConnection = isConnected;
+            var written = 0;
+            Update.After(machine, V2, () => -1, true, code => written = code, () => { }, () => { });
+            Same((-1, ServiceState.Running, false), (written, machine.State, machine.HasLostConnection), $"{name}: the service");
+            Same((isConnected, isConnected), (machine.Kept.IsUnfinished, machine.HasConnection), $"{name}: going back\n{machine.All}");
+            if (isConnected) continue;
+            Same((V1, true), (machine.Folders[Place.Installed].Version, machine.Connects), $"{name}: afterwards");
+            count++;
+        }
+        That(count > 10, $"only {count} were cut");
+        // Another installer does it.
+        var (_, busy) = SetupChecks.CutUpdates().First(cut => cut.Machine.Exists(Place.Installed));
+        busy.IsLocked = true;
+        Update.After(busy, V2, () => -1, false, _ => { }, () => { }, () => { });
+        That(busy.Kept.IsUnfinished, "it goes back beside another installer");
+    }
+
+    private sealed class Reservation(Action onEnd) : IDisposable
+    {
+        public void Dispose() => onEnd();
+    }
+
+    private static void StopsOnce()
+    {
+        // What the service answers, one after the other, and after how many looks it has stopped.
+        static (string Sent, string Result, string Said) Run(int[] answers, int stopsAfter, bool? isFree = null, bool keeps = true)
+        {
+            var (looks, sent, said, isKept, seconds) = (0, new List<uint>(), "", false, 0);
+            IDisposable Keep()
+            {
+                isKept = true;
+                return new Reservation(() => isKept = false);
+            }
+            string result;
+            try
+            {
+                result = WindowsService.Stops(() => looks++ >= stopsAfter, code =>
+                {
+                    That(code != 1 || !keeps || isKept, "somebody can connect while it stops");
+                    sent.Add(code);
+                    return answers[Math.Min(sent.Count, answers.Length) - 1];
+                }, !keeps ? null : () => isFree switch
+                {
+                    true => Keep(),
+                    false => null,
+                    null => throw new CheckFailed("it does not believe the service")
+                }, text => said += text, () => TimeSpan.FromSeconds(seconds++), () => { }).ToString();
+            }
+            catch (Exception e) when (e is not CheckFailed) { result = e.GetType().Name; }
+            That(!isKept, "it keeps the service from connecting for ever");
+            return (string.Join(' ', sent), result, said);
+        }
+        Same(("128", "True"), Run([0], 5) is var (sent, result, said) && said.Contains("accepted") ? (sent, result) : default, "accepted");
+        Same(("128", "TimeoutException"), (Run([0], 9999).Sent, Run([0], 9999).Result), "accepted, and it hangs");
+        Same(("128", "False", true), Run([170], 5) is var busy ? (busy.Sent, busy.Result, busy.Said.Contains("170")) : default, "somebody is connected");
+        Same(("128 128", "True"), (Run([1061, 0], 5).Sent, Run([1061, 0], 5).Result), "one that is just starting");
+        Same(("128", "False", true), Run([120], 5, isFree: false) is var old ? (old.Sent, old.Result, old.Said.Contains("120")) : default, "an older one with a connection");
+        Same(("128 1", "True"), (Run([120, 0], 2, isFree: true).Sent, Run([120, 0], 2, isFree: true).Result), "an older one without a connection");
+        Same(("1", "True", ""), Run([0], 1, keeps: false), "when a connection may end");
+        Same(("128", "Win32Exception"), (Run([5], 5).Sent, Run([5], 5).Result), "access denied");
+    }
+
+    private static void AtWork()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-lock-").FullName;
+        try
+        {
+            var installed = Path.Combine(folder, "PassTunnel");
+            var tools = Directory.CreateDirectory(installed + ".setup").FullName;
+            bool Is(string? unfinished) => InstalledVersion.IsAtWork(name => name == "Unfinished" ? unfinished : "1.9.0", installed + Path.DirectorySeparatorChar);
+            Same(false, Is("1.8.0"), "after a power cut");
+            using (new FileStream(Path.Combine(tools, InstalledVersion.Lock), FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+                Same((true, false), (Is("1.8.0"), Is(null)), "with an installer, and with one that is done");
+            Same(false, Is("1.8.0"), "after it was ended");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static void That(bool isTrue, string what)
+    {
+        if (!isTrue) throw new CheckFailed(what);
     }
 
     private static void Hashes()
