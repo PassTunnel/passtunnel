@@ -1,21 +1,24 @@
 # The part "silent-connections" (installer-proof-silent.ps1): nobody loses a connection, and another user of the PC notices nothing.
 
 $null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
-Add-LocalGroupMember -Name $groupName -Member $bob.Name
+# At the desktop of the runner: Windows Server lets no second one in by Remote Desktop beside that.
+Add-LocalGroupMember -Name $groupName -Member $env:USERNAME
 Publish-Update $BetaVersion
 Publish-Update $NewVersion
 $seat = Open-Seat $alice 'alice'
-$other = Open-Seat $bob 'bob'
+$other = Open-OwnSeat
 
 function Get-InstalledVersion { (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Version }
 
 Step 'it waits for a connection of the user and of another user, and for the app of another user' {
     Initialize-App $seat
-    $tunnel = Connect-Seat $seat
     Set-Releases (New-Release $BetaVersion)
     Start-Watch $other
     Start-Watch $seat
     Start-App $seat '--background'
+    # At its start the app ends a connection of its user that it has no profile for, and this one is not from the app.
+    Start-Sleep 10
+    $tunnel = Connect-Seat $seat
     Wait-Download $BetaVersion
     Assert-Waits 'the user is connected'
     Assert-Tunnel $seat $tunnel

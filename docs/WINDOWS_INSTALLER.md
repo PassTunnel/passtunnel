@@ -36,7 +36,7 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
 | `Tests/windows/installer-proof-update.ps1`, `installer-proof-server.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
-| `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
+| `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published*.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
 | `scripts/sign-windows-update.sh` | signs an installer for the app's updates |
 | `Tests/windows/installer-start.ps1` | opens the installer on Windows 11 for ARM64 |
 
@@ -489,14 +489,18 @@ dotnet run --project Tests/windows/setup
 ```
 
 The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Two more come from a job of their own
-([From the first published beta](#from-the-first-published-beta)). All parts below run at the same time, each on a fresh runner. The first one:
+([From the first published beta](#from-the-first-published-beta)). All parts below run at the same time, each on a fresh runner. A job beside them reads every script with PowerShell's own parser, in seconds.
+A run that is started by hand can take only some `parts`, or `none` for that job alone. With `installers-from` and the number of an earlier run it builds nothing and takes the installers of that one, which is for
+changes to the proof alone. Its summary says so, and which programs have changed since: such a run is no proof of them.
+
+The first part:
 
 1. refuse groups and wrong names after `/USER=`, a service of somebody else with our name, and a first installation that fails: nothing is left each time
 2. install silently for a standard user. The app of that user, signed in since before, connects at once. After the next sign-in the user connects, too,
    through the installed service to the server in WSL. Start the installed app. `passtunnel` is found through the PATH and says the same, and nothing of it to another user
 3. update while connected, and while a `passtunnel` hangs: the connection ends, the network is as before, the profiles stay
 4. an update that fails, after which the old version still connects; an older version, which is refused; the same version again, which repairs files and service
-5. a silent update with a name, which adds nobody. An update while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.setup`
+5. a silent update with a name, which adds nobody. An update, and the way back after one that was ended in the middle, while a standard user's program tries to write, rename and delete in the installed folder, `.new`, `.old`, `.undone`, `.setup`
    and `state`. Two installers at once. A file that a standard user's program has open: it is named and nothing changes, for the uninstaller too, with its exit code
 6. uninstall, again while a `passtunnel` hangs, and compare with before: the PATH, services and their settings, drivers, adapters, groups and their members, folders, registry keys and values, access
    lists, rules for names, firewall and certificates
@@ -543,18 +547,21 @@ starts and clicks for the proof, and writes down every window that becomes visib
 
 | Part | |
 |---|---|
-| `silent` | first that the service answers 170 to the code 128 while somebody is connected, and that the setup then ends with 27. That the watch sees a window and a question of Windows. A request while the app is closed: the beta is installed and no app opened. Then the app as an icon finds, downloads and installs the next version by itself: no window and no question, the app is an icon again with the same user's rights, profile and settings are as before, `LastUpdate` and `Updated` are right, one download. Meanwhile another user's program tries to write, rename, delete and hold everything. The new version connects |
+| `silent` | first that a connection that is up, being made or ending when the setup wants to stop the service keeps it from that (27). That the watch sees a window and a question of Windows. A request while the app is closed: the beta is installed and no app opened. Then the app as an icon finds, downloads and installs the next version by itself: no window and no question, the app is an icon again with the same user's rights, profile and settings are as before, `LastUpdate` and `Updated` are right, one download. Meanwhile another user's program tries to write, rename, delete and hold everything. The new version connects |
 | `silent-waits` | an open window, a minimized one, a closed one with a dialog in it, and "Install updates automatically" off: nothing for 160 seconds each, which is longer than the two minutes. Then it is installed, also after the app was started again, without a second download |
 | `silent-connections` | the user is connected, another user is, another user has the app open: nothing for 160 seconds each, and it is the same `openvpn.exe`, which still carries something. Then the update, of which the other user sees nothing. Somebody who connects while the setup waits keeps the connection (27). Up to four times somebody connects around the moment in which the service stops: whoever hears "connected" is connected, also after the update |
-| `silent-refused` | another key, a changed bit, a byte before the installer, too few bytes and then the end or silence, two at once, more than five in an hour, the installed version, an older one, no member, a restricted program, a connection of the user or of somebody else. Nothing is stopped or left. The codes 128 and 129 from ordinary users: access denied, and the service does not say that its access list is too open. From an administrator: 128 stops the service only without a connection. A service started with `--wait-for-setup` connects nobody until 129, or for two minutes |
-| `silent-failures` | the version that does not start: the old one runs again, with the app, and nothing is tried again, also after a restart of the service and of the app. The installer is ended after the files were exchanged: the service runs again, and the next installer goes back first. The program that waits for it is ended too, as when the power goes off: after a start of the service the app takes the same version again by itself, and it is done |
-| `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question. Without the service there is one, and "No" changes nothing |
+| `silent-refused` | another key, a changed bit, a byte before the installer, too few bytes and then the end or silence, two at once, more than five in an hour, the installed version, an older one, no member, a restricted program, a connection of the user or of somebody else. Nothing is stopped or left. |
+| `silent-failures` | the version that does not start: the old one runs again, with the app, and nothing is tried again, also after a restart of the service and of the app. The installer is ended after the files were exchanged, and in another try between the two renames, when there is no installed folder: the program that waits for it goes back, and the version before runs again, with the app, and without another installer. It is ended while it stops the service, too, and once another installer seems to be at work: then nothing is touched until that one is done. In another try a file of the new version stays open: that version stays whole and connects, and the next installer goes back. The program that waits for it is ended too, as when the power goes off: after a start of the service the app takes the same version again by itself, and it is done |
+| `silent-obstacles` | the user turns it off while the service has the installer already: the app stays, and nothing is installed (28). Another program keeps a file open for good (25): the app closes for it four times, with pauses of 10 minutes, one hour and six, which are not waited for but set back, and then no more; when the file is closed and it starts anew, it is installed. Another installer is ended while its setup goes on: the update leaves files and service to that one, which installs its version. The setup is held after it has started the new service: nobody can connect for 150 seconds, and at once when it is done; if the new service is ended then, the one that Windows starts connects nobody either, and the setup goes back |
+| `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question. Without the service there is one, and without an answer nothing changes. While somebody else is connected, the command asks for a yes, and that connection stays |
 
 ### From the first published beta
 
-Its updater takes only what our real key has signed, and that key is in no proof. So this part, `published`, has two halves:
+Its updater takes only what our real key has signed, and that key is in no proof. So this is in two parts, `published` and `published-updater`, which run beside each other. To choose `published` runs both. Their jobs follow the proof in small steps
+(`installer-proof-follow.ps1`), so that a [lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner) still tells how far it was:
 
-1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it. Before, a code from an ordinary user reaches the service; afterwards access is denied
+1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it.
+   Then again, while a connection is up, being made or ending, which keeps the service from being stopped (27), and while somebody connects as it is being stopped
 2. the source of that tag as a test build, 0.8.0, installs the older version of this code by a click, in its own way. From there on it goes by itself, with nothing to see. Here the user is the runner's own administrator, because the old way needs one
 
 On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says

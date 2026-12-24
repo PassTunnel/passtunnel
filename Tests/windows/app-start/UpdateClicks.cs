@@ -23,7 +23,12 @@ internal static class UpdateClicks
             return 2;
         }
         Directory.CreateDirectory(folder);
-        if (!Directory.Exists(Path.Combine(DiskFiles.DefaultRoot, "profiles"))) Example.Store(app, folder);
+        if (!Directory.Exists(Path.Combine(DiskFiles.DefaultRoot, "profiles")))
+        {
+            // In a program of its own: it loads a library of the installed files, which the installer would find in use.
+            using var store = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["store", app, folder]) { UseShellExecute = false })!;
+            store.WaitForExit();
+        }
         try
         {
             Go(app, folder, version, args[3]);

@@ -42,11 +42,13 @@ function Wait-Seat($Seat) {
     throw "The seat of $($Seat.Name) did not get ready."
 }
 
+# One user at a time: with the runner's own desktop that makes two, and Windows Server lets no third one in without a licence.
 # The user must be in the groups already that the sign-in is to have.
 function Open-Seat($User, [string]$Name) {
-    if (!$remoteDesktop) { Open-RemoteDesktop }
+    if (!$remoteDesktop) { $null = Open-RemoteDesktop }
     $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-555').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
-    ([ADSI]"WinNT://$env:COMPUTERNAME/$members,group").Add("WinNT://$env:COMPUTERNAME/$($User.Name),user")
+    # Such a call has a result of its own, which would be one of this function.
+    $null = ([ADSI]"WinNT://$env:COMPUTERNAME/$members,group").Add("WinNT://$env:COMPUTERNAME/$($User.Name),user")
     $seat = [pscustomobject]@{ Name = $Name; User = $User; Folder = (New-SeatFolder $Name $User.Name); Session = $null; Task = "PassTunnelProofSeat-$Name"; Viewer = $null; Process = $null; Number = 0 }
     $seats.Add($seat)
     $here = @(Get-NetIPAddress -InterfaceIndex @(Find-NetRoute -RemoteIPAddress $serverAddress)[0].InterfaceIndex -AddressFamily IPv4)[0].IPAddress
@@ -73,7 +75,7 @@ function Open-Seat($User, [string]$Name) {
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries
     $null = Register-ScheduledTask -TaskName $seat.Task -Action $action -Settings $settings -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$($User.Name)" -LogonType Interactive)
     Start-ScheduledTask -TaskName $seat.Task
-    Wait-Seat $seat
+    $null = Wait-Seat $seat
     if ($seat.Session -ne $place) { throw "The seat of $Name is in session $($seat.Session), not $place." }
     # Windows shows a new user this and that. After that, what comes up is news.
     Start-Sleep 20
@@ -86,7 +88,7 @@ function Open-OwnSeat {
     $seat = [pscustomobject]@{ Name = 'administrator'; User = $null; Folder = (New-SeatFolder 'administrator' $env:USERNAME); Session = $null; Task = $null; Viewer = $null; Process = $null; Number = 0 }
     $seats.Add($seat)
     $seat.Process = Start-Process -FilePath $appStart -ArgumentList 'seat', "`"$($seat.Folder)`"" -PassThru -WindowStyle Hidden
-    Wait-Seat $seat
+    $null = Wait-Seat $seat
     $seat
 }
 
@@ -132,7 +134,8 @@ function Stop-Watch($Seat, [string]$Title) {
 }
 function Assert-NothingSeen($Seat, [string]$Title) {
     $seen = @(Stop-Watch $Seat $Title)
-    if ($seen.Count) { throw "$($Seat.Name) saw: $(($seen | ForEach-Object { "$($_.at) $($_.program) `"$($_.title)`" $($_.class) $($_.size) $($_.text)" }) -join '; ')" }
+    $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class) $($_.size) $($_.text)" }
+    if ($seen.Count) { throw "$($Seat.Name) saw: $($words -join '; ')" }
     "$($Seat.Name) saw no window and no question"
 }
 

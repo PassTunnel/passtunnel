@@ -9,11 +9,11 @@ param(
     [Parameter(Mandatory)] [string]$BrokenVersion,
     # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "update" installer-proof-update.ps1, and
     # the others are in installer-proof-silent.ps1.
-    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-click', 'published')] [string]$Part = 'main',
+    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published', 'published-updater')] [string]$Part = 'main',
     # For the updates: a beta between the old and the new one, and where the old one and the beta look for updates.
     [string]$BetaVersion,
     [int]$UpdatePort,
-    # For "published": the source of the first published beta as a test build, older than the old one, and this code with a version above that beta.
+    # For "published" and "published-updater": the source of the first published beta as a test build, older than the old one, and this code with a version above that beta.
     [string]$FromVersion,
     [string]$NextVersion
 )
@@ -58,6 +58,8 @@ function Write-Evidence([string]$Text) { "[$([DateTime]::UtcNow.ToString('HH:mm:
 
 function Step([string]$Title, [scriptblock]$Body) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    # So that a machine that goes silent has said where.
+    Write-Evidence "BEGIN $Title"
     try {
         $detail = (& $Body) -join '; '
         Write-Evidence "PASS ${Title}: $detail ($($clock.Elapsed.TotalSeconds.ToString('0')) s)"
@@ -302,7 +304,7 @@ function Assert-Installed([string]$Version) {
     }
     $shown = Get-ItemProperty $uninstallKey
     if ($shown.DisplayVersion -ne $Version -or (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Version -ne $Version) { throw "Windows shows $($shown.DisplayVersion)." }
-    foreach ($left in "$installDir.new", "$installDir.old") { if (Test-Path -LiteralPath $left) { throw "$left is left." } }
+    foreach ($left in "$installDir.new", "$installDir.old", "$installDir.undone") { if (Test-Path -LiteralPath $left) { throw "$left is left." } }
     $adapter = @(Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel')
     if ($adapter.Count -ne 1 -or $adapter[0].InterfaceDescription -notlike '*OpenVPN Data Channel Offload*') { throw "$($adapter.Count) adapters: $($adapter.InterfaceDescription)" }
     if (!(Test-Path -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PassTunnel.lnk'))) { throw 'There is no shortcut.' }
@@ -335,8 +337,8 @@ function Get-MachineState {
         if ($entry.PSChildName -eq 'KslD' -and $entry.GetValue('ImagePath') -match '^system32\\drivers\\wd\\[^\\]+$') { return }
         # Defender updates itself at any time, with another path and other rights. Of its services, only that they are there.
         if ($entry.PSChildName -in 'MDCoreSvc', 'WdAiNisDrv', 'WdFilter', 'WdNisSvc', 'WinDefend') { return "service entry $($entry.PSChildName)" }
-        # Windows itself changes how this one starts.
-        $settings = foreach ($name in 'ImagePath', 'ObjectName', 'Type', 'Start') { if ($name -ne 'Start' -or $entry.PSChildName -ne 'TrustedInstaller') { "$name=$($entry.GetValue($name))" } }
+        # Windows itself changes how these two start: the second one does it by its own downloads.
+        $settings = foreach ($name in 'ImagePath', 'ObjectName', 'Type', 'Start') { if ($name -ne 'Start' -or $entry.PSChildName -notin 'TrustedInstaller', 'BITS') { "$name=$($entry.GetValue($name))" } }
         # Not even administrators may read it for each.
         $security = try { $entry.OpenSubKey('Security') } catch { }
         if ($security) { $settings += "access=$(Get-Digest ($security.GetValue('Security') -join ','))" }
@@ -454,7 +456,7 @@ Attack $own 'file' {
 $works = $done.Count
 $done.Clear()
 while (!(Test-Path -LiteralPath $Stop)) {
-    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.setup", "$InstallDir.update") {
+    foreach ($folder in $InstallDir, "$InstallDir\openvpn", "$InstallDir\state", "$InstallDir.new", "$InstallDir.old", "$InstallDir.undone", "$InstallDir.setup", "$InstallDir.update") {
         if (![IO.Directory]::Exists($folder)) { continue }
         $seen[$folder] = $true
         Attack $folder @('PassTunnel.exe', 'PassTunnel.Service.exe', 'PassTunnel.Setup.exe', 'FILES.sha256', 'openvpn.exe', 'service.log', 'result.txt', 'lock', 'installer.exe')
@@ -544,7 +546,7 @@ try {
     $null = Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
     $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn openssl python3 iproute2 tcpdump >/dev/null'
     # Who sits in front of a screen comes by Remote Desktop.
-    if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-click') {
+    if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-obstacles', 'silent-click') {
         $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 400 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null'
     }
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))
@@ -777,11 +779,34 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
         $attacker = Start-Script $alice 'attack.ps1' @($installDir, $setupLog)
         Start-Sleep 3
         Invoke-Installer $NewVersion 0
+        # And while one goes back that was ended after the files were exchanged. A failure that Setup undoes by itself never makes this folder.
+        $skip = @(Get-Content -LiteralPath $setupLog).Count
+        $process = Start-Process -FilePath (Get-Installer $NewVersion) -ArgumentList '/S' -PassThru
+        $null = $process.Handle
+        # From here on it looks at the service for two seconds.
+        for ($i = 0; $i -lt 6000 -and !(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like '*Starting the service*'); $i++) { Start-Sleep -Milliseconds 20 }
+        $process.Kill($true)
+        if (!$process.WaitForExit(10000)) { throw 'It did not end.' }
+        if (!(Test-Path -LiteralPath "$installDir.old") -or $null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was ended too early or too late to show anything.' }
+        # The folder that is deleted then is there only for an instant, so one of its files is open for a moment.
+        $job = Start-ThreadJob {
+            for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 1) {
+                try { $file = [IO.File]::Open("$using:installDir.undone\PassTunnel.exe", 'Open', 'Read', 'ReadWrite') } catch { continue }
+                Start-Sleep 4
+                $file.Dispose()
+                return 'held'
+            }
+        }
+        try {
+            Invoke-Installer $NewVersion 0
+            $held = $job | Wait-Job -Timeout 10 | Receive-Job
+        } finally { $job | Stop-Job -PassThru | Remove-Job -Force }
+        if ($held -ne 'held') { throw "$installDir.undone was never there." }
         $null = New-Item -ItemType File -Path $stop
         $result = Wait-Output $attacker | ConvertFrom-Json
         if ($result.works -ne 7) { throw "In her own folder she could do $($result.works) of 7 things." }
         if (@($result.done).Count) { throw "She could: $($result.done -join ', ')" }
-        foreach ($folder in $installDir, "$installDir\state", "$installDir.new", "$installDir.old", $setupDir) { if ($folder -notin $result.seen) { throw "She was never in $folder." } }
+        foreach ($folder in $installDir, "$installDir\state", "$installDir.new", "$installDir.old", "$installDir.undone", $setupDir) { if ($folder -notin $result.seen) { throw "She was never in $folder." } }
         Assert-Installed $NewVersion
         "nothing written, renamed or deleted in $($result.seen -join ', ')"
     }

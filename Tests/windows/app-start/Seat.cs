@@ -69,8 +69,8 @@ internal static class Seat
                 return new(0, $"{process.Id}");
             }
             case "watch":
-                if (watch != null) throw new InvalidOperationException("there is a watch already");
-                watch = new();
+                // One can be left by a step that failed.
+                Interlocked.Exchange(ref watch, new())?.Stop();
                 return new(0, "watching");
             case "seen":
             {

@@ -30,7 +30,7 @@ function Invoke-Setup([string]$Installer, [string]$Statement, [string]$Chosen, [
 }
 
 function Connect-Here {
-    $line = & $client connect $profilePath | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
+    $line = & $appStart ask connect $profilePath proof | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
     Assert-Reply (ConvertFrom-Json $line) 'connected' '10.77.0.2/24, *'
 }
 

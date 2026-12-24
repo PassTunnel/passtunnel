@@ -5,14 +5,16 @@
 #   silent-connections   a connection, another user, and who connects in the last moment. installer-proof-silent-connections.ps1
 #   silent-refused       what the service does not take. installer-proof-silent-refused.ps1
 #   silent-failures      a version that does not start, and one that is cut off in the middle. installer-proof-silent-failures.ps1
+#   silent-obstacles     the setting turned off in the last moment, a file that somebody keeps open, a service that dies before the setup is done. installer-proof-silent-obstacles.ps1
 #   silent-click         the button and the command, without a question of Windows. installer-proof-silent-click.ps1
-#   published            from the first published beta, which has the older updater. installer-proof-published.ps1
+#   published            from the first published beta, by its installer. installer-proof-published.ps1
+#   published-updater    from the same source as a test build, by its own updater, which is the older one. installer-proof-published-updater.ps1
 
-$file = @{ silent = 'silent-quiet'; published = 'published' }[$Part] ?? $Part
+$file = @{ silent = 'silent-quiet'; published = 'published'; 'published-updater' = 'published-updater' }[$Part] ?? $Part
 $app = Join-Path $installDir 'PassTunnel.exe'
 $staged = Join-Path $installDir 'state\update'
-# Of the one whose app it is. For the administrator of the runner in the part "published" alone.
-$mine = if ($Part -eq 'published') { Join-Path $env:LOCALAPPDATA 'PassTunnel' } else { Join-Path (Split-Path $env:PUBLIC) "$($alice.Name)\AppData\Local\PassTunnel" }
+# Of the one whose app it is. For the administrator of the runner in the part "published-updater" alone.
+$mine = if ($Part -eq 'published-updater') { Join-Path $env:LOCALAPPDATA 'PassTunnel' } else { Join-Path (Split-Path $env:PUBLIC) "$($alice.Name)\AppData\Local\PassTunnel" }
 $download = Join-Path $mine 'update'
 # The app waits until all has held for two minutes, and looks every 5 seconds.
 $longerThanQuiet = 160
@@ -136,7 +138,9 @@ function Assert-Tunnel($Seat, [int]$Id) {
     throw 'The connection carries nothing any more.'
 }
 function Connect-Seat($Seat) {
-    $null = Assert-Reply (Invoke-SeatClient $Seat @('connect', $profilePath)) 'connected' '10.77.0.2/24, *'
+    $said = (Get-Said (Send-Seat $Seat 'run' $appStart @('ask', 'connect', $profilePath, 'proof') 90)).said
+    if ("$said" -notlike '{*') { throw "The client of $($Seat.Name) says: $said" }
+    $null = Assert-Reply (ConvertFrom-Json $said) 'connected' '10.77.0.2/24, *'
     $id = Get-Tunnel
     $null = Assert-Tunnel $Seat $id
     $id
@@ -147,21 +151,6 @@ function Disconnect-Seat($Seat) {
     if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'The connection does not end.' }
 }
 
-# The rights that Windows gives everybody who is signed in, and the codes with which the setup stops the service.
-function Get-ServiceRights { "$(& "$system32\sc.exe" sdshow PassTunnel)".Trim() }
-function Assert-ServiceClosed($User) {
-    if ((Get-ServiceRights) -match '\(A;[A-Z]*;(?:[A-Z]{2})*CR(?:[A-Z]{2})*;;;(IU|SU|WD|AU|BU)\)') { throw "Others than administrators may send codes: $(Get-ServiceRights)" }
-    $service = Get-ServiceId
-    foreach ($code in 128, 129) {
-        $said = Invoke-Ask $User @('code', "$code")
-        if ($said -ne '5') { throw "The code $code from an ordinary user: error $said, not 5." }
-    }
-    if (!$service -or (Get-ServiceId) -ne $service) { throw 'The service does not run any more.' }
-    # It has read the list at its start, and would not listen to the setup either.
-    if (@(Get-Content -LiteralPath (Join-Path $installDir 'state\service.log')) -like '*others than administrators can send codes*') { throw "The service finds its own list too open: $(Get-ServiceRights)" }
-    'the codes 128 and 129 from an ordinary user: access denied, and the service finds its list closed'
-}
-
 # Of the setup: from here on it waits for `passtunnel` to end, and then stops the service.
 function Wait-SetupWaits([int]$Skip) {
     for ($i = 0; $i -lt 900; $i++) {
@@ -169,6 +158,103 @@ function Wait-SetupWaits([int]$Skip) {
         Start-Sleep -Milliseconds 100
     }
     throw "The setup did not get that far. $(Get-SetupLogEnd)"
+}
+
+# Of the setup, which runs on its own.
+function Wait-Logged([int]$Skip, [string]$Words, [int]$Seconds) {
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        $line = @(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip) -like "*$Words*" | Select-Object -Last 1
+        if ($line) { return $line }
+        Start-Sleep 1
+    }
+    throw "The setup does not say `"$Words`" in $Seconds s. $(Get-SetupLogEnd)"
+}
+
+# As if an hour had passed since the last one, for the service.
+function Set-LastUpdateBack {
+    $version, $code, $null = (Get-LastUpdate).Split(' ')
+    Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' LastUpdate "$version $code $([DateTime]::UtcNow.AddMinutes(-61).ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+}
+
+Add-Type -Namespace PassTunnelProof -Name Pause -MemberDefinition @'
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr process);
+'@
+function Suspend-Program($Process) { if ([PassTunnelProof.Pause]::NtSuspendProcess($Process.Handle)) { throw "$($Process.Name) could not be held." } }
+function Resume-Program($Process) { if ($Process -and !$Process.HasExited) { $null = [PassTunnelProof.Pause]::NtResumeProcess($Process.Handle) } }
+
+# Before anything is installed. The addresses that Windows gives itself come and go.
+$network = @(Get-NetworkState | Where-Object { $_ -notmatch ' 169\.254\.' })
+# Without a connection nothing of one may be left, or it would take the network from this computer: routes, servers for names, rules for names, filters.
+function Assert-NothingInTheWay {
+    $ours = "$((Get-NetAdapter -Name PassTunnel -IncludeHidden -ErrorAction SilentlyContinue).ifIndex)"
+    # What Windows gives every adapter.
+    $except = if ($ours) { "^dns $ours |^(address|route) $ours (fe80|ff00::/8|224\.0\.0\.0/4|255\.255\.255\.255/32)| 169\.254\." } else { ' 169\.254\.' }
+    $null = Assert-Same $network { Get-NetworkState } 60 $except
+    $servers = @(Get-NetworkState) -match "^dns $ours \S+ (?!fec0)\S"
+    if ($ours -and $servers) { throw "The adapter still has servers for names: $servers" }
+    $rules = @(foreach ($place in 'SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig', 'SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig') { Get-ChildItem -LiteralPath "HKLM:\$place" -ErrorAction SilentlyContinue })
+    if ($rules) { throw "Rules for names are left: $($rules.Name)" }
+    $filters = Join-Path $proofRoot 'filters.xml'
+    # A process that was killed can take a moment to be gone.
+    for ($i = 0; $i -lt 10; $i++) {
+        $null = & "$system32\netsh.exe" wfp show filters "file=$filters"
+        if ($LASTEXITCODE -ne 0) { throw "netsh ended with $LASTEXITCODE." }
+        $count = @(Select-String -LiteralPath $filters -SimpleMatch '<name>PassTunnel</name>').Count
+        Remove-Item -LiteralPath $filters
+        if (!$count) { return 'the network is as before, without a filter' }
+        Start-Sleep 1
+    }
+    throw "$count filters of PassTunnel are left."
+}
+
+# The setup waits for a command that hangs. Meanwhile somebody's connection comes up, or is just being made, or is just ending, and only then the setup wants to
+# stop the service. It must end with 27 and leave all as it is. $Begin starts it, and $End waits for it.
+function Assert-Holds([string]$Moment, $User, [scriptblock]$Begin, [scriptblock]$End) {
+    $skip, $service, $last, $held = @(Get-Content -LiteralPath $setupLog).Count, (Get-ServiceId), $null, $null
+    $hanging = Start-HangingCommand $alice
+    try {
+        try {
+            $sent = & $Begin
+            Wait-SetupWaits $skip
+            if ($Moment -eq 'being made') {
+                # Nobody answers there.
+                $slow = Join-Path $shareDir 'slow.ovpn'
+                [IO.File]::WriteAllText($slow, [IO.File]::ReadAllText($profilePath).Replace(' 11940', ' 11949'))
+                $last = Start-As $User $client @('connect', $slow)
+                for ($i = 0; $i -lt 100 -and !@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep -Milliseconds 100 }
+            } else {
+                $null = Assert-Reply (Invoke-Client $User @('connect', $profilePath)) 'connected' '10.77.0.2/24, *'
+            }
+            $tunnel = Get-Tunnel
+            if ($Moment -eq 'ending') {
+                # The service waits 10 seconds for it.
+                $held = Get-Process -Id $tunnel
+                Suspend-Program $held
+                $last = Start-As $User $client @('disconnect')
+                Start-Sleep 1
+            }
+        } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
+        $null = Wait-Logged $skip 'Somebody is connected or just connecting, so the service goes on' 8
+        if ($Moment -ne 'ending' -and (Get-Tunnel) -ne $tunnel) { throw 'The connection has ended.' }
+    } finally { Resume-Program $held }
+    $null = & $End $sent
+    if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
+    if ($Moment -eq 'up') {
+        if ((Get-Tunnel) -ne $tunnel) { throw 'It is another connection than before.' }
+        $body = Wait-Output (Start-As $User "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '20', '--retry', '5', '--retry-all-errors', '--silent', 'http://10.77.0.1:18080/'))
+        if ($body -cne "token=$token;source=10.77.0.2") { throw 'The connection carries nothing any more.' }
+    }
+    if ($Moment -ne 'ending') { $null = Invoke-Client $User @('disconnect') }
+    $said = if ($last) { Wait-Output $last 120 }
+    if ($Moment -eq 'ending' -and "$said" -notmatch 'disconnected') { throw "Whoever disconnects hears: $said" }
+    for ($i = 0; $i -lt 30 -and @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep 1 }
+    if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'The connection does not end.' }
+    # Whoever comes next connects as usual.
+    Connect-User $User
+    $null = Invoke-Client $User @('disconnect')
+    $null = Assert-NothingInTheWay
+    "a connection that is ${Moment}: 27, and the service was not stopped"
 }
 
 # Has Windows ask an administrator, so that it is known what the watch would have seen. Nobody answers.
@@ -229,6 +315,7 @@ try {
     $log = Join-Path $installDir 'state\service.log'
     if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination (Join-Path $results 'service.log') }
 }
+Step 'after all of this nothing is left in the network' { if (Get-Process -Name openvpn -ErrorAction SilentlyContinue) { throw 'OpenVPN runs still.' }; Assert-NothingInTheWay }
 Step 'the uninstaller leaves nothing of the updates' {
     Invoke-Uninstaller
     if (Test-Path -LiteralPath $updateDir) { throw "$updateDir is left." }
