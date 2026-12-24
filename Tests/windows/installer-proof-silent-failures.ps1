@@ -37,7 +37,7 @@ function Invoke-CutOff([switch]$All, [switch]$AtStop, [switch]$Lock) {
                     try { $process.Kill(); $path } catch { "$path was not ended: $($_.Exception.Message)" }
                 }
                 for ($i = 0; $using:Lock -and !$shared.Lock -and $i -lt 1000; $i++) {
-                    try { $shared.Lock = [IO.File]::Open("$folder.setup\lock", 'OpenOrCreate', 'Write', 'None') } catch { Start-Sleep -Milliseconds 1 }
+                    try { $shared.Lock = [IO.FileStream]::new("$folder.setup\lock", 'OpenOrCreate', 'Write', 'None', 1, 'DeleteOnClose') } catch { Start-Sleep -Milliseconds 1 }
                 }
             }
             return
