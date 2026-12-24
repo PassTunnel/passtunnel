@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.Shared;
@@ -54,18 +55,28 @@ internal static class SilentUpdateChecks
         world.Desktop.IsWindowVisible = false;
     }
 
-    /// The hash is worked out on another thread, while the folder is held. Only then is it waited for: on Windows the shortest sleep is 16 ms, and these are thousands of rounds.
+    /// The hash is worked out on another thread, while the folder is held. The clock of the world stands still for it, however slow this computer is, but not for ever:
+    /// a check can also hold a download itself.
     private static void Pass(World world, double seconds)
     {
+        var patience = TimeSpan.FromSeconds(2);
         for (var i = 0; i < seconds; i += 5)
         {
             world.Pass(5);
-            if (!world.UpdateFolder.IsHeld) continue;
-            Thread.Sleep(2);
-            world.Loop.Settle();
+            Wait();
         }
         Thread.Sleep(30);
         world.Loop.Settle();
+        Wait();
+
+        void Wait()
+        {
+            for (var clock = Stopwatch.StartNew(); world.UpdateFolder.IsHeld && patience > TimeSpan.Zero; world.Loop.Settle())
+            {
+                Thread.Sleep(1);
+                if (clock.Elapsed > patience) patience = TimeSpan.Zero;
+            }
+        }
     }
 
     private static string Downloads(World world) => string.Join(' ', world.Releases.Downloaded);
