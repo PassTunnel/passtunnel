@@ -80,13 +80,11 @@ internal static class ServiceHost
         }
 
         // What a crashed service left. If it cannot be removed now, every connect tries again and is refused.
-        try { state.Journal.Undo(); }
-        catch (Exception e) { Log.Write(e.Message); }
-        try { NameResolution.Windows.RemoveStrays(state.Journal.NameRules()); }
-        catch (Exception e) { Log.Write(e.Message); }
+        state.Connections.UndoAll();
 
         var manager = new SessionManager(
-            core, (user, config, credentials) => new Session(user, config, credentials, state), WindowsSession.UserOf, Membership.Read, () => UpdateDesk.IsBeingInstalled);
+            core, (owner, config, credentials, adapter, profile) => new Session(owner, config, credentials, state, state.Connections.Slots[adapter - 1], profile),
+            TunnelAdapter.There, WindowsSession.UserOf, Membership.Read, () => UpdateDesk.IsBeingInstalled);
         if (UpdateDesk.IsBeingInstalled) Log.Write("an installer is at work, so nobody connects until it is done");
         sessions = manager;
         var updates = UpdateDesk.OfThisComputer(manager, state);
@@ -120,7 +118,7 @@ internal static class ServiceHost
         if (!Monitor.TryEnter(OwnerCheckRuns)) return;
         // An exception on a timer's thread would end the service.
         try { manager.CheckOwner(); }
-        catch (Exception e) { Log.Write($"owner of the session: {e.Message}"); }
+        catch (Exception e) { Log.Write($"owner of the sessions: {e.Message}"); }
         finally { Monitor.Exit(OwnerCheckRuns); }
     }
 

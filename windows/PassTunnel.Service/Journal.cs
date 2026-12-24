@@ -76,11 +76,13 @@ internal sealed class Journal(string path, INetwork network)
         if (IsEmpty) return;
         var changes = Read();
         string? problem = null;
-        foreach (var change in changes.Where(change => !notMade.Contains(change.Key)).Select(change => change.Value).Reverse())
+        var undone = new List<Line>();
+        foreach (var (number, change) in changes.Where(change => !notMade.Contains(change.Key)).Reverse())
         {
             try
             {
                 network.Undo(change);
+                undone.Add(new Line(number));
                 Log.Write($"undone: {Describe(change)}");
             }
             catch (Exception e)
@@ -90,10 +92,30 @@ internal sealed class Journal(string path, INetwork network)
                 problem ??= error;
             }
         }
-        if (problem != null) throw new RefusedException("cleanup_failed", problem);
+        if (problem != null)
+        {
+            // Not a second time: another session can have the same route by then.
+            Forget(undone);
+            throw new RefusedException("cleanup_failed", problem);
+        }
         File.Delete(path);
         written = 0;
         notMade.Clear();
+    }
+
+    /// One of them, before the others.
+    public void Undo(Change change)
+    {
+        var number = Read().Last(line => line.Value == change && !notMade.Contains(line.Key)).Key;
+        network.Undo(change);
+        Forget([new Line(number)]);
+    }
+
+    private void Forget(IReadOnlyCollection<Line> undone)
+    {
+        notMade.UnionWith(undone.Select(line => line.Number));
+        try { Append([.. undone]); }
+        catch (IOException e) { Log.Write($"the journal cannot be written: {e.Message}"); }
     }
 
     /// The keys of the name rules that are still to be undone.

@@ -6,21 +6,33 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
-/// The adapter the installer creates for this service alone. OpenVPN is told to use exactly this one.
+/// One of the adapters the installer creates for this service alone. OpenVPN is told to use exactly this one.
 internal sealed record TunnelAdapter(ulong Luid, Guid Id)
 {
-    public const string Name = "PassTunnel";
+    /// As many as the installer makes. With fewer, fewer connections fit.
+    public const int Most = 4;
     private const string Driver = "OpenVPN Data Channel Offload";
     private static readonly IPNetwork LinkLocal = IPNetwork.Parse("169.254.0.0/16");
 
+    /// The first has the name it had when there was only one.
+    public static string NameOf(int number) => number == 1 ? "PassTunnel" : $"PassTunnel {number}";
+
+    /// The numbers of those that are there. First the ones nobody uses, also no other OpenVPN.
+    public static int[] There()
+    {
+        var adapters = NetworkInterface.GetAllNetworkInterfaces().Where(adapter => adapter.Description.StartsWith(Driver)).ToArray();
+        return [.. Enumerable.Range(1, Most).Select(number => (Number: number, Adapter: adapters.FirstOrDefault(adapter => adapter.Name == NameOf(number))))
+            .Where(one => one.Adapter != null).OrderBy(one => IsIdle(one.Adapter!) ? 0 : 1).Select(one => one.Number)];
+    }
+
     /// Another OpenVPN looks for any free adapter and may have taken this one: then it is left alone. Our own
     /// last session may have ended a moment ago, so there is some patience.
-    public static TunnelAdapter FindIdle()
+    public static TunnelAdapter FindIdle(string name)
     {
         for (var attempt = 0; ; attempt++)
         {
-            var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(a => a.Name == Name)
-                ?? throw new RefusedException("adapter_missing", Name);
+            var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(a => a.Name == name)
+                ?? throw new RefusedException("adapter_missing", name);
             if (!adapter.Description.StartsWith(Driver)) throw new RefusedException("adapter_missing", adapter.Description);
             if (IsIdle(adapter))
             {
@@ -28,7 +40,7 @@ internal sealed record TunnelAdapter(ulong Luid, Guid Id)
                 Win32.Check(Native.ConvertInterfaceGuidToLuid(ref guid, out var luid));
                 return new TunnelAdapter(luid, guid);
             }
-            if (attempt == 20) throw new RefusedException("adapter_in_use", Name);
+            if (attempt == 20) throw new RefusedException("adapter_in_use", name);
             Thread.Sleep(250);
         }
     }
@@ -134,19 +146,18 @@ internal static class IpHelper
     }
 
     /// The IPv4 routes of all adapters.
-    public static List<Route> Routes()
+    public static List<Route> Routes() => [.. Rows().Select(ToRoute)];
+
+    private static List<Native.ForwardRow> Rows()
     {
         Win32.Check(Native.GetIpForwardTable2(Ipv4, out var table));
         try
         {
-            var routes = new List<Route>();
+            var rows = new List<Native.ForwardRow>();
             var count = Marshal.ReadInt32(table);
             for (var i = 0; i < count; i++)
-            {
-                var row = Marshal.PtrToStructure<Native.ForwardRow>(table + 8 + i * Marshal.SizeOf<Native.ForwardRow>());
-                routes.Add(ToRoute(row));
-            }
-            return routes;
+                rows.Add(Marshal.PtrToStructure<Native.ForwardRow>(table + 8 + i * Marshal.SizeOf<Native.ForwardRow>()));
+            return rows;
         }
         finally
         {
@@ -159,6 +170,20 @@ internal static class IpHelper
     {
         var destination = ToSockAddr(address);
         return Native.GetBestRoute2(IntPtr.Zero, 0, IntPtr.Zero, ref destination, 0, out var route, out _) == 0 ? ToRoute(route) : null;
+    }
+
+    /// The same without the routes of these adapters, for the moment in which one of them goes: the longest prefix wins, then the lowest metric.
+    public static Route? BestRoute(IPAddress address, IReadOnlySet<ulong> without)
+    {
+        var ways = new List<(Route Route, uint Metric)>();
+        foreach (var row in Rows())
+        {
+            var route = ToRoute(row);
+            if (without.Contains(route.Adapter) || !route.Prefix.Contains(address)) continue;
+            var adapter = new Native.InterfaceRow { Family = Ipv4, InterfaceLuid = route.Adapter };
+            if (Native.GetIpInterfaceEntry(ref adapter) == 0 && adapter.Connected != 0) ways.Add((route, row.Metric + adapter.Metric));
+        }
+        return ways.OrderByDescending(way => way.Route.Prefix.PrefixLength).ThenBy(way => way.Metric).FirstOrDefault().Route;
     }
 
     /// Not persistent: this function's routes are gone after a restart of Windows. False when the route exists.

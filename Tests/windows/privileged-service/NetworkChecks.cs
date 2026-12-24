@@ -44,7 +44,7 @@ internal static class NetworkChecks
             && Marshal.SizeOf<Native.FilterCondition>() == 40 && Marshal.SizeOf<Native.Filter>() == 200);
     }
 
-    private static Route Way(ulong adapter, string prefix, string nextHop = "0.0.0.0") => new(adapter, IPNetwork.Parse(prefix), IPAddress.Parse(nextHop));
+    internal static Route Way(ulong adapter, string prefix, string nextHop = "0.0.0.0") => new(adapter, IPNetwork.Parse(prefix), IPAddress.Parse(nextHop));
 
     private static ReportedRoutes Reported(params string[] routes) => new(
         Server, IPAddress.Parse("10.77.0.1"), IPAddress.Parse("192.168.1.1"), 0, false,
@@ -214,6 +214,8 @@ internal static class NetworkChecks
     private static TunnelSetup SetUp(ReportedRoutes reported, string[] pushed, CheckedConfig? config = null, Route[]? others = null, FakeRules? rules = null) => TunnelSetup.Make(
         Address, Adapter, config ?? new CheckedConfig([], ["1.2"]), reported, pushed, others ?? Home, Default, new NameResolution(rules ?? new FakeRules()));
 
+    private static FilterRule[] Filter(TunnelSetup setup) => TunnelFilter.Rules(new FilterShare(Tunnel, Server, setup.IsFull, setup.BlocksIpv6));
+
     private static void Setup()
     {
         static string Names(TunnelSetup setup) => setup.Changes.OfType<NameRuleChange>().SingleOrDefault() is { } rule ? $"{string.Join(" ", rule.Names)} at {rule.Servers}" : "none";
@@ -223,7 +225,7 @@ internal static class NetworkChecks
         var full = Reported() with { RedirectIpv4 = 1 };
         var split = SetUp(Reported("10.99.0.0 255.255.0.0"), [server]);
         Check("a server without domains gets every name, also in a split tunnel", Names(split) == ". at 10.77.0.1" && OnAdapter(split) == "10.77.0.1 ");
-        Check("a split tunnel has no filter", split.Filters.Length == 0);
+        Check("a split tunnel has no filter", Filter(split).Length == 0);
         static string Told(TunnelSetup setup) => $"{setup.Tunnel.Address}; {string.Join(" ", setup.Tunnel.Routes)}; {string.Join(" ", setup.Tunnel.DnsServers)}; {string.Join(" ", setup.Tunnel.DnsDomains)}";
         Check($"the reply has the address, the routes and the servers: {Told(split)}", Told(split) == "10.77.0.2; 10.77.0.0/24 10.99.0.0/16; 10.77.0.1; ");
         Check($"a full tunnel is one route, not its two halves: {Told(SetUp(full, [server]))}", Told(SetUp(full, [server])) == "10.77.0.2; 0.0.0.0/0; 10.77.0.1; ");
@@ -238,7 +240,7 @@ internal static class NetworkChecks
         Check("in a full tunnel every name goes to it", Names(SetUp(full, domains)) == ". at 10.77.0.1");
         Check("with its search domains", SetUp(full, [.. domains, "dns search-domains corp.example"]) is { LeftOut: [] } every && OnAdapter(every) == "10.77.0.1 corp.example");
         Check("no server, no change", SetUp(Reported("10.99.0.0 255.255.0.0"), []).Changes is [RouteChange]);
-        Check("a full tunnel without a server is filtered all the same", SetUp(full, []) is { Filters.Length: > 0 } alone && alone.Summary.Contains("no DNS server"));
+        Check("a full tunnel without a server is filtered all the same", SetUp(full, []) is { IsFull: true, BlocksIpv6: true } alone && alone.Summary.Contains("no DNS server"));
         Check("a server in the own network is not reached through a full tunnel", Code(() => SetUp(full, ["dhcp-option DNS 192.168.1.1"])) == "dns_not_reachable");
         var two = SetUp(full, ["dhcp-option DNS 192.168.1.1", server]);
         Check("another one is used", Names(two) == ". at 10.77.0.1" && two.LeftOut.Any(text => text.Contains("192.168.1.1")));
@@ -269,9 +271,9 @@ internal static class NetworkChecks
         Check("route-nopull drops the server's DNS and keeps the profile's", Names(SetUp(Reported(), [server], nothing)) == ". at 10.77.0.9");
         var filtered = new CheckedConfig([], ["1.2"]) { PullFilters = [new("ignore", "dhcp-option DNS 10.77.0.1"), new("ignore", "route-ipv6")] };
         var rest = SetUp(Reported(), [server, "dhcp-option DNS 10.77.0.3", "route-ipv6 ::/0"], filtered);
-        Check("the profile's pull filters count for DNS and IPv6", Names(rest) == ". at 10.77.0.3" && rest is { Filters: [], LeftOut: [] });
+        Check("the profile's pull filters count for DNS and IPv6", Names(rest) == ". at 10.77.0.3" && rest is { IsFull: false, BlocksIpv6: false, LeftOut: [] });
         var ipv6 = SetUp(Reported(), ["route-ipv6 2000::/3 fd00::1", "ifconfig-ipv6 fd00::2/64 fd00::1"]);
-        Check("pushed IPv6 is left out, said and blocked", ipv6.LeftOut.Length == 2 && ipv6.Filters.Any(rule => rule.IsIpv6 && !rule.IsPermit) && ipv6.Filters.All(rule => rule.IsPermit || rule.IsIpv6));
+        Check("pushed IPv6 is left out, said and blocked", ipv6.LeftOut.Length == 2 && Filter(ipv6).Any(rule => rule.IsIpv6 && !rule.IsPermit) && Filter(ipv6).All(rule => rule.IsPermit || rule.IsIpv6));
         var much = SetUp(Reported([.. Enumerable.Range(0, 200).Select(i => $"192.168.1.{i} 255.255.255.255")]), []);
         var twice = SetUp(Reported("192.0.2.10 255.255.255.255", "192.168.1.0 255.255.255.0", "192.0.2.10 255.255.255.255", "192.168.1.0 255.255.255.0"), []);
         Check("the same is said once, and what nobody misses only in the log", twice.LeftOut is ["route 192.168.1.0/24 (this computer is in that network)"]
@@ -280,7 +282,7 @@ internal static class NetworkChecks
     }
 
     /// What Windows does with the rules: of those that match, the highest weight decides, and without one the connection is allowed.
-    private static bool Passes(FilterRule[] rules, string address, int port, ulong adapter)
+    internal static bool Passes(FilterRule[] rules, string address, int port, ulong adapter)
     {
         var remote = IPAddress.Parse(address);
         bool Matches(Condition condition) => condition.Field switch
@@ -303,7 +305,7 @@ internal static class NetworkChecks
 
     private static void Filters()
     {
-        var full = TunnelFilter.Rules(Tunnel, Server, blocksDns: true, blocksIpv6: true);
+        var full = TunnelFilter.Rules(new FilterShare(Tunnel, Server, BlocksDns: true, BlocksIpv6: true));
         Check("DNS goes through the tunnel", Passes(full, "10.77.0.1", 53, Tunnel) && Passes(full, "198.51.100.7", 53, Tunnel));
         Check("and nowhere else", !Passes(full, "192.168.1.1", 53, Lan) && !Passes(full, "198.51.100.7", 53, Lan) && !Passes(full, "fe80::1", 53, Lan) && !Passes(full, "2001:db8::1", 53, Lan));
         Check("a resolver on this computer can be asked", Passes(full, "127.0.0.1", 53, 9) && Passes(full, "::1", 53, 9));
@@ -311,19 +313,19 @@ internal static class NetworkChecks
         Check("except to find neighbours", Passes(full, "fe80::1", 0, Lan) && Passes(full, "ff02::1", 0, Lan) && Passes(full, "::1", 443, 9));
         Check("other IPv4 is left to the routes", Passes(full, "192.168.1.20", 445, Lan) && Passes(full, "198.51.100.7", 443, Tunnel));
         Check("a VPN server on port 53 stays reachable, and only there",
-            Passes(TunnelFilter.Rules(Tunnel, new(Server.Address, 53), true, true), "192.0.2.10", 53, Lan)
-            && !Passes(TunnelFilter.Rules(Tunnel, new(Server.Address, 53), true, true), "192.0.2.11", 53, Lan) && !Passes(full, "192.0.2.10", 53, Lan));
-        var ipv6Server = TunnelFilter.Rules(Tunnel, new(IPAddress.Parse("2001:db8::9"), 1194), true, true);
+            Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.10", 53, Lan)
+            && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.11", 53, Lan) && !Passes(full, "192.0.2.10", 53, Lan));
+        var ipv6Server = TunnelFilter.Rules(new FilterShare(Tunnel, new(IPAddress.Parse("2001:db8::9"), 1194), true, true));
         Check("a VPN server with an IPv6 address, too", Passes(ipv6Server, "2001:db8::9", 1194, Lan) && !Passes(ipv6Server, "2001:db8::9", 443, Lan) && !Passes(ipv6Server, "2001:db8::a", 1194, Lan));
         Check("IPv4 from a socket for both kinds passes as other IPv4 does", Passes(full, "::ffff:198.51.100.7", 443, Tunnel) && Passes(full, "::ffff:192.168.1.20", 445, Lan)
-            && Passes(TunnelFilter.Rules(Tunnel, Server, false, true), "::ffff:198.51.100.7", 443, Lan));
+            && Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "::ffff:198.51.100.7", 443, Lan));
         Check("and so does its DNS", !Passes(full, "::ffff:192.168.1.1", 53, Lan) && Passes(full, "::ffff:10.77.0.1", 53, Tunnel));
-        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(Tunnel, new(Server.Address, 53), true, true), "::ffff:192.0.2.10", 53, Lan));
-        Check("IPv6 alone leaves DNS as it is", Passes(TunnelFilter.Rules(Tunnel, Server, false, true), "192.168.1.1", 53, Lan) && !Passes(TunnelFilter.Rules(Tunnel, Server, false, true), "2001:db8::1", 443, Lan));
+        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "::ffff:192.0.2.10", 53, Lan));
+        Check("IPv6 alone leaves DNS as it is", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "192.168.1.1", 53, Lan) && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "2001:db8::1", 443, Lan));
     }
 
     /// The rules in memory. What was done is in `Done`, in order.
-    private sealed class FakeRules : INameRules
+    internal sealed class FakeRules : INameRules
     {
         public Dictionary<string, string[]> Rules { get; } = [];
         public List<string> Done { get; } = [];
@@ -521,7 +523,17 @@ internal static class NetworkChecks
             Check("a change that fails ends the session", Throws<System.ComponentModel.Win32Exception>(() => journal.Make(To("10.1.0.0/16"), To("10.2.0.0/16"), To("10.3.0.0/16"))));
             Check("what cannot be undone keeps the journal, and the rest is undone", Code(journal.Undo) == "cleanup_failed" && File.Exists(path) && network.There.Count == 0);
             network.Fails = null;
-            Check("the next try finishes it", Code(new Journal(path, network).Undo) == "ok" && !File.Exists(path));
+            var before = network.Done.Count;
+            Check("the next try finishes it, and undoes nothing a second time", Code(new Journal(path, network).Undo) == "ok" && !File.Exists(path) && !network.Done.Skip(before).Contains("-10.1.0.0/16"));
+
+            network = new FakeNetwork(path);
+            journal = new Journal(path, network);
+            journal.Make(address, To("10.1.0.0/16"), To("10.2.0.0/16"));
+            journal.Undo(To("10.1.0.0/16"));
+            journal.Make(To("10.3.0.0/16"));
+            Check("one alone can be undone, and is not undone again", network.There.Count == 3 && network.Done.Count(done => done == "-10.1.0.0/16") == 1);
+            new Journal(path, network).Undo();
+            Check("nor after a crash", network.There.Count == 0 && network.Done.Count(done => done == "-10.1.0.0/16") == 1);
 
             network = new FakeNetwork(path) { Foreign = { "10.2.0.0/16" } };
             journal = new Journal(path, network);

@@ -20,33 +20,42 @@ internal interface ISession
     void Start(Action<Reply> onEnd);
 }
 
-/// One tunnel for the whole machine. It belongs to the user who started it, and ends when that user signs out of Windows: otherwise the
-/// next user of the computer could neither end it nor connect. It also ends when that user may no longer use the service.
-/// `userOf` is `WindowsSession.UserOf`, `members` is `Membership.Read`, and `isBeingInstalled` is `UpdateDesk.IsBeingInstalled`.
+/// The tunnels of the machine, as many as there are adapters for. All belong to the one user who started the first, and end when that user signs out of
+/// Windows: otherwise the next user of the computer could neither end them nor connect. They also end when that user may no longer use the service.
+/// `adapters` is `TunnelAdapter.There`, `userOf` is `WindowsSession.UserOf`, `members` is `Membership.Read`, and `isBeingInstalled` is
+/// `UpdateDesk.IsBeingInstalled`. `make` gets the owner, the number of the adapter and the profile besides what comes from the request.
 internal sealed class SessionManager(
-    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, ISession> make, Func<uint, string?> userOf, Func<IReadOnlySet<string>?> members,
-    Func<bool> isBeingInstalled)
+    PassTunnelCore core, Func<string, CheckedConfig, Credentials?, int, string?, ISession> make, Func<int[]> adapters, Func<uint, string?> userOf,
+    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled)
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
-    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId)
+    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId, int Adapter)
     {
         /// So that whoever agrees to the end of one ends no later one.
         public string Id { get; } = Guid.NewGuid().ToString("N");
+
+        /// Its own, once it is over: another one can end at the same time.
+        public SessionEnd? End { get; set; }
     }
 
     /// The app's are at most 24 characters long.
     private const int MaxProfileId = 64;
 
+    /// Of each user. A program can make up as many profiles as it likes.
+    internal const int MaxEnds = 64;
+
     private readonly object gate = new();
 
-    /// One config at a time for each user: checking one costs processor time.
-    private readonly Quota checks = new(perUser: 1, total: 8);
-    private Current? current;
+    /// Checking a config costs processor time. As many at once for each user as can connect at once.
+    private readonly Quota checks = new(perUser: TunnelAdapter.Most, total: 2 * TunnelAdapter.Most);
+
+    /// The oldest first.
+    private readonly List<Current> sessions = [];
     private bool stopping;
 
-    /// How the last session of each user ended, for that user alone. One short reply each, until the service stops.
-    private readonly Dictionary<string, Reply> ends = [];
+    /// How the last session of each user ended, and the last one of each profile, for that user alone. Short replies, until the service stops.
+    private readonly Dictionary<string, (Reply Last, SessionEnd[] OfProfiles)> ends = [];
 
     /// Before every request, whatever it asks for.
     /// <exception cref="RefusedException">This client may ask for nothing, or Windows does not say whether it may.</exception>
@@ -66,22 +75,26 @@ internal sealed class SessionManager(
                 lock (gate)
                 {
                     // Of somebody else's connection, not even that there is one. `connect` has to say it.
-                    if (current == null || current.Session.Owner != user) return ends.GetValueOrDefault(user) ?? new Reply("disconnected");
-                    return For(user, current.ProfileId, current.Session.Status with { SessionId = current.Id });
+                    Reply[] own = [.. sessions.Where(session => session.Session.Owner == user).Select(session => For(user, session, session.Session.Status with { SessionId = session.Id }))];
+                    var ended = ends.GetValueOrDefault(user);
+                    var reply = own.FirstOrDefault() ?? ended.Last ?? new Reply("disconnected");
+                    return request.All == true ? reply with { Sessions = own, Ends = ended.OfProfiles ?? [] } : reply;
                 }
             case "connect":
                 return await Connect(caller, request);
             case "disconnect":
-                Current ending;
+                Current[] ending;
                 lock (gate)
                 {
-                    if (current == null) return new Reply("not_connected");
-                    if (current.Session.Owner != user) return new Reply("not_owner");
-                    if (request.SessionId is { } meant && meant != current.Id) return new Reply("not_connected");
-                    ending = current;
+                    if (sessions.Count == 0) return new Reply("not_connected");
+                    ending = [.. sessions.Where(session => session.Session.Owner == user)];
+                    if (ending.Length == 0) return new Reply("not_owner");
+                    if (request.SessionId is { } meant) ending = [.. ending.Where(session => session.Id == meant)];
+                    if (ending.Length == 0) return new Reply("not_connected");
                 }
-                ending.Session.RequestStop(Reasons.Requested);
-                return For(user, ending.ProfileId, await ending.Session.Ended);
+                foreach (var session in ending) session.Session.RequestStop(Reasons.Requested);
+                await Task.WhenAll(ending.Select(session => session.Session.Ended));
+                return For(user, ending[0], await ending[0].Session.Ended);
             default:
                 return new Reply("bad_request");
         }
@@ -90,38 +103,42 @@ internal sealed class SessionManager(
     /// Why an update cannot begin now, or null. The setup looks again before it stops the service.
     public Reply? ObstacleToUpdate(string user)
     {
-        lock (gate) return Obstacle(user);
+        lock (gate) return Obstacle(user, null);
     }
 
     public void Shutdown()
     {
-        ISession? session;
+        Current[] ending;
         lock (gate)
         {
             stopping = true;
-            session = current?.Session;
+            ending = [.. sessions];
         }
-        session?.RequestStop(Reasons.Requested);
-        session?.Ended.Wait();
+        foreach (var session in ending) session.Session.RequestStop(Reasons.Requested);
+        Task.WaitAll([.. ending.Select(session => session.Session.Ended)]);
     }
 
     /// Windows says that somebody has signed out of a session.
     public void SignedOut(uint place)
     {
         lock (gate)
-            if (current?.Owner.WindowsSession == place) current.Session.RequestStop(Reasons.SignedOut);
+            foreach (var session in sessions.Where(session => session.Owner.WindowsSession == place)) session.Session.RequestStop(Reasons.SignedOut);
     }
 
     /// For what nobody tells the service: a sign-out that came before the session was there, for example, and an owner who was removed from the
-    /// group. Called every few seconds. If Windows does not say, the session goes on.
+    /// group. Called every few seconds. If Windows does not say, the sessions go on.
     public void CheckOwner()
     {
-        Current? seen;
-        lock (gate) seen = current;
-        if (seen == null) return;
-        if (seen.SignedIn != null && userOf(seen.Owner.WindowsSession) is { } user && user != seen.SignedIn) seen.Session.RequestStop(Reasons.SignedOut);
-        // The owner cannot end it any more either.
-        else if (members() is { } now && !Membership.Has(now, seen.Owner)) seen.Session.RequestStop(Reasons.NotAMember);
+        Current[] seen;
+        lock (gate) seen = [.. sessions];
+        if (seen.Length == 0) return;
+        var now = new Lazy<IReadOnlySet<string>?>(members);
+        foreach (var session in seen)
+        {
+            if (session.SignedIn != null && userOf(session.Owner.WindowsSession) is { } user && user != session.SignedIn) session.Session.RequestStop(Reasons.SignedOut);
+            // The owner cannot end it any more either.
+            else if (now.Value is { } those && !Membership.Has(those, session.Owner)) session.Session.RequestStop(Reasons.NotAMember);
+        }
     }
 
     private async Task<Reply> Connect(Caller caller, Request request)
@@ -135,35 +152,27 @@ internal sealed class SessionManager(
         var signedIn = userOf(caller.WindowsSession);
         // Before the config is checked, which is the expensive part.
         lock (gate)
-            if (Obstacle(user) is { } obstacle) return obstacle;
+            if (Obstacle(user, id) is { } obstacle) return obstacle;
+        // Windows takes its time to list them.
+        var there = adapters();
+        lock (gate)
+            if (FreeOf(there) == null) return new Reply(ConnectCodes.TooMany);
         if (!checks.TryTake(user)) return new Reply("busy");
         CheckedConfig config;
         Credentials? credentials;
         try { (config, credentials) = Prepare(request, () => ConfigPolicy.Check(core, request.Config ?? [])); }
         finally { checks.Return(user); }
 
-        ISession? session = null;
+        Current? session = null;
         try
         {
             lock (gate)
             {
-                if (Obstacle(user) is { } obstacle) return obstacle;
-                var started = make(user, config, credentials);
-                started.Start(end =>
-                {
-                    Log.Write($"session ended: {end}");
-                    lock (gate)
-                    {
-                        current = null;
-                        // Nothing has begun.
-                        if (end.Code == UpdateCodes.Updating) return;
-                        ends[user] = id == null ? end : end with
-                        {
-                            LastEnd = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, started.Status.ConnectMilliseconds, end.SignInSent)
-                        };
-                    }
-                });
-                current = new Current(started, caller, signedIn, id);
+                if (Obstacle(user, id) is { } obstacle) return obstacle;
+                if (FreeOf(there) is not { } adapter) return new Reply(ConnectCodes.TooMany);
+                var started = new Current(make(user, config, credentials, adapter, id), caller, signedIn, id, adapter);
+                started.Session.Start(end => Ended(user, started, end));
+                sessions.Add(started);
                 session = started;
             }
         }
@@ -177,15 +186,40 @@ internal sealed class SessionManager(
             }
         }
         Log.Write($"session started for {user}");
-        return For(user, id, await session.Connected);
+        return For(user, session, await session.Session.Connected);
+    }
+
+    private void Ended(string user, Current session, Reply end)
+    {
+        Log.Write($"session ended: {end}");
+        lock (gate)
+        {
+            sessions.Remove(session);
+            // Nothing has begun.
+            if (end.Code == UpdateCodes.Updating) return;
+            var known = ends.GetValueOrDefault(user).OfProfiles ?? [];
+            if (session.ProfileId is { } id)
+            {
+                session.End = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, session.Session.Status.ConnectMilliseconds, end.SignInSent);
+                known = [.. known.Where(other => other.ProfileId != id).Append(session.End).TakeLast(MaxEnds)];
+            }
+            ends[user] = (end with { LastEnd = session.End }, known);
+        }
+    }
+
+    /// The number of the first adapter that no session has. Without any adapter, the first session says that it is missing.
+    private int? FreeOf(int[] there)
+    {
+        if (there.Length == 0 && sessions.Count == 0) return 1;
+        return there.Where(number => sessions.All(session => session.Adapter != number)).Select(number => (int?)number).FirstOrDefault();
     }
 
     /// With which profile it is and how this user's last session ended. An app that does not name the profile is older than these fields, and would
     /// refuse a reply that has them.
-    private Reply For(string user, string? profileId, Reply reply)
+    private Reply For(string user, Current session, Reply reply)
     {
-        if (profileId == null) return reply with { Since = null, ConnectMilliseconds = null, SessionId = null };
-        lock (gate) return reply with { ProfileId = profileId, LastEnd = ends.GetValueOrDefault(user)?.LastEnd };
+        if (session.ProfileId == null) return reply with { Since = null, ConnectMilliseconds = null, SessionId = null };
+        lock (gate) return reply with { ProfileId = session.ProfileId, LastEnd = session.End ?? ends.GetValueOrDefault(user).Last?.LastEnd };
     }
 
     /// Takes what a session needs out of the request and wipes the request, which would otherwise live until the session is
@@ -207,9 +241,11 @@ internal sealed class SessionManager(
         }
     }
 
-    private Reply? Obstacle(string user) =>
+    /// <param name="profile">What is to be connected, or null: then any session is in the way.</param>
+    private Reply? Obstacle(string user, string? profile) =>
         stopping ? new Reply("service_stopping")
-        : current != null ? new Reply(current.Session.Owner == user ? "already_connected" : "in_use")
+        : sessions.Any(session => session.Session.Owner != user) ? new Reply(ConnectCodes.InUse)
+        : sessions.Any(session => profile == null || session.ProfileId == profile) ? new Reply(ConnectCodes.AlreadyConnected)
         // It may have to go back, and for that stop the service again. Asked each time: it ends with the installer, however that ends.
         : isBeingInstalled() ? new Reply(UpdateCodes.Updating)
         : null;

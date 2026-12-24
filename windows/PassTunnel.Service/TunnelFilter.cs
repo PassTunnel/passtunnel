@@ -14,35 +14,44 @@ internal sealed record Condition(Field Field, ulong Number = 0, IPAddress? Addre
 /// All conditions have to be met. Of the rules that match, the one with the highest weight decides.
 internal sealed record FilterRule(bool IsIpv6, int Weight, bool IsPermit, params Condition[] Conditions);
 
+/// What one session adds to the filter. `Server` is null as long as OpenVPN has not named it.
+internal sealed record FilterShare(ulong Adapter, IPEndPoint? Server, bool BlocksDns, bool BlocksIpv6);
+
 /// Keeps DNS and IPv6 from going around a tunnel that takes all traffic, in place of OpenVPN's `block-outside-dns`.
+///
+/// There is one for all sessions, because a rule that blocks something for one session does so for the others too.
 ///
 /// The filters belong to a dynamic session of the Windows Filtering Platform: Windows removes them when the session is closed or its
 /// process ends, however that happens, so they need no journal and cannot outlive the service. Nothing persistent is changed, neither
 /// the rules of Windows Firewall nor any adapter. Adding a filter makes Windows ask the filters again about connections that exist.
-internal sealed class TunnelFilter : IDisposable
+internal sealed class TunnelFilter : IFilter
 {
     private const string Name = "PassTunnel";
     public static readonly Guid Sublayer = new("6f1d6a5e-5d0c-4c1b-9a53-2f1c0b7f4e11");
 
     private IntPtr engine;
+    private ulong[] filters = [];
 
-    /// With `blocksDns`, port 53 is reachable through the tunnel alone. The VPN server stays reachable, whatever its port and
-    /// address, and so do programs on this computer.
+    /// None if no session blocks anything. With one that blocks DNS, port 53 is reachable through the tunnels alone, those of the other sessions too. The
+    /// VPN servers stay reachable, whatever their port and address, and so do programs on this computer.
     ///
     /// Many programs, .NET's among them, use one socket for both kinds of addresses. Windows may ask the IPv6 filters about it even when
     /// it goes to an IPv4 address, which is ::ffff:a.b.c.d then. So these filters let IPv4 through as those for IPv4 do.
-    public static FilterRule[] Rules(ulong adapter, IPEndPoint? server, bool blocksDns, bool blocksIpv6)
+    public static FilterRule[] Rules(params IReadOnlyCollection<FilterShare> shares)
     {
         const ulong dns = 53;
+        var (blocksDns, blocksIpv6) = (shares.Any(share => share.BlocksDns), shares.Any(share => share.BlocksIpv6));
+        if (!blocksDns && !blocksIpv6) return [];
         var rules = new List<FilterRule>();
         foreach (var isIpv6 in new[] { false, true })
         {
             rules.Add(new(isIpv6, 5, true, new Condition(Field.IsLoopback)));
-            if (server != null && (isIpv6 || server.AddressFamily == AddressFamily.InterNetwork))
-                rules.Add(new(isIpv6, 4, true,
-                    new Condition(Field.RemoteAddress, Address: isIpv6 ? server.Address.MapToIPv6() : server.Address), new Condition(Field.RemotePort, (ulong)server.Port)));
+            foreach (var server in shares.Select(share => share.Server).OfType<IPEndPoint>().Distinct())
+                if (isIpv6 || server.AddressFamily == AddressFamily.InterNetwork)
+                    rules.Add(new(isIpv6, 4, true,
+                        new Condition(Field.RemoteAddress, Address: isIpv6 ? server.Address.MapToIPv6() : server.Address), new Condition(Field.RemotePort, (ulong)server.Port)));
             if (!blocksDns) continue;
-            rules.Add(new(isIpv6, 3, true, new Condition(Field.RemotePort, dns), new Condition(Field.Adapter, adapter)));
+            foreach (var share in shares) rules.Add(new(isIpv6, 3, true, new Condition(Field.RemotePort, dns), new Condition(Field.Adapter, share.Adapter)));
             rules.Add(new(isIpv6, 2, false, new Condition(Field.RemotePort, dns)));
         }
         if (blocksIpv6)
@@ -64,17 +73,45 @@ internal sealed class TunnelFilter : IDisposable
         {
             var session = new Native.FilterSession { Name = name, Flags = dynamicSession, TransactionWait = 5000 };
             Win32.Check(Native.FwpmEngineOpen0(IntPtr.Zero, windowsAuthentication, IntPtr.Zero, ref session, out engine));
-            // All or nothing.
-            Win32.Check(Native.FwpmTransactionBegin0(engine, 0));
-            var sublayer = new Native.FilterSublayer { Key = Sublayer, Name = name, Weight = 0x100 };
-            Win32.Check(Native.FwpmSubLayerAdd0(engine, ref sublayer, IntPtr.Zero));
-            foreach (var rule in rules) Add(rule, name);
-            Win32.Check(Native.FwpmTransactionCommit0(engine));
+            Change(() =>
+            {
+                var sublayer = new Native.FilterSublayer { Key = Sublayer, Name = name, Weight = 0x100 };
+                Win32.Check(Native.FwpmSubLayerAdd0(engine, ref sublayer, IntPtr.Zero));
+            }, rules);
         }
         catch
         {
             Dispose();
             throw;
+        }
+        finally { Marshal.FreeHGlobal(name); }
+    }
+
+    public void Replace(FilterRule[] rules) => Change(() =>
+    {
+        foreach (var filter in filters) Win32.Check(Native.FwpmFilterDeleteById0(engine, filter));
+    }, rules);
+
+    /// All or nothing: Windows goes by the old filters until all of the new ones are there.
+    private void Change(Action first, FilterRule[] rules)
+    {
+        var name = Marshal.StringToHGlobalUni(Name);
+        try
+        {
+            Win32.Check(Native.FwpmTransactionBegin0(engine, 0));
+            try
+            {
+                first();
+                ulong[] added = [.. rules.Select(rule => Add(rule, name))];
+                Win32.Check(Native.FwpmTransactionCommit0(engine));
+                filters = added;
+            }
+            catch
+            {
+                // Nothing to end when it was the commit that failed.
+                Native.FwpmTransactionAbort0(engine);
+                throw;
+            }
         }
         finally { Marshal.FreeHGlobal(name); }
     }
@@ -97,7 +134,7 @@ internal sealed class TunnelFilter : IDisposable
         engine = IntPtr.Zero;
     }
 
-    private unsafe void Add(FilterRule rule, IntPtr name)
+    private unsafe ulong Add(FilterRule rule, IntPtr name)
     {
         // FWP_DATA_TYPE, FWP_MATCH_TYPE and FWP_ACTION_TYPE
         const uint uint8 = 1, uint16 = 2, uint32 = 3, uint64 = 4, ipv6WithPrefix = 0x101;
@@ -133,7 +170,8 @@ internal sealed class TunnelFilter : IDisposable
             ConditionCount = rule.Conditions.Length, Conditions = rule.Conditions.Length == 0 ? IntPtr.Zero : (IntPtr)conditions,
             Action = rule.IsPermit ? permit : block
         };
-        Win32.Check(Native.FwpmFilterAdd0(engine, ref filter, IntPtr.Zero, out _));
+        Win32.Check(Native.FwpmFilterAdd0(engine, ref filter, IntPtr.Zero, out var id));
+        return id;
     }
 
     // fwpmu.h

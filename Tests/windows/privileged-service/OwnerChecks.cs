@@ -13,24 +13,28 @@ internal static class OwnerChecks
     private const string Staff = "S-1-5-21-9-513";
     internal static readonly Caller Alice = new("S-1-5-21-1", AlicePlace, []), Bob = new("S-1-5-21-2", BobPlace, []);
 
-    internal sealed class FakeSession(string owner) : ISession
+    internal sealed class FakeSession(string owner, int adapter = 1) : ISession
     {
         private readonly TaskCompletionSource<Reply> connected = new(), ended = new();
         private Action<Reply>? onEnd;
 
         public string Owner => owner;
+        public int Adapter => adapter;
         public Reply Status => connected.Task.IsCompleted ? connected.Task.Result : new("connecting");
         public Task<Reply> Connected => connected.Task;
         public Task<Reply> Ended => ended.Task;
         public string? Stopped { get; private set; }
         public void Start(Action<Reply> end) => onEnd = end;
+
+        /// As the real one: its own cleanup takes a moment.
+        public bool IsSlow { get; init; }
         public void ComeUp() => connected.TrySetResult(new("connected", Since: DateTimeOffset.UtcNow, ConnectMilliseconds: 125));
 
         public void RequestStop(string reason)
         {
             if (Stopped != null) return;
             Stopped = reason;
-            End(new Reply("disconnected", Reason: reason));
+            if (!IsSlow) End(new Reply("disconnected", Reason: reason));
         }
 
         public void End(Reply end) =>
@@ -48,7 +52,13 @@ internal static class OwnerChecks
     {
         public Dictionary<uint, string?> SignedIn { get; } = new() { [0] = "", [AlicePlace] = @"PC\alice", [BobPlace] = @"PC\bob" };
         public HashSet<string>? Members { get; set; } = [Alice.User, Bob.User];
+
+        /// The last one that was started.
         public FakeSession? Session { get; private set; }
+
+        /// The adapters, those that nobody uses first.
+        public int[] Adapters { get; set; } = [1, 2, 3, 4];
+        public bool AreSlow { get; set; }
         public SessionManager Manager { get; }
         public Action? WhileChecking { get; set; }
 
@@ -57,21 +67,31 @@ internal static class OwnerChecks
 
         public World(PassTunnelCore core, bool isUp = true, Caller? by = null, Action<World>? before = null)
         {
-            Manager = new(core, (owner, _, _) =>
+            Manager = new(core, (owner, _, _, adapter, _) =>
             {
                 WhileChecking?.Invoke();
-                return Session = new FakeSession(owner);
-            }, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled);
+                return Session = new FakeSession(owner, adapter) { IsSlow = AreSlow };
+            }, () => Adapters, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled);
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
         }
 
-        public Task<Reply> Connect(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n"), ProfileId: caller == Alice ? "first" : "second"));
+        public Task<Reply> Connect(Caller caller) => Connect(caller, caller == Alice ? "first" : "second");
+        public Task<Reply> Connect(Caller caller, string profile) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n"), ProfileId: profile));
+
+        /// One more that is up.
+        public FakeSession Up(Caller caller, string profile)
+        {
+            _ = Connect(caller, profile);
+            Session!.ComeUp();
+            return Session;
+        }
 
         /// As an app from before the service knew profiles.
         public Task<Reply> ConnectUnnamed(Caller caller) => Manager.Handle(caller, new Request("connect", Encoding.UTF8.GetBytes("client\ndev tun\nremote vpn.example.com 1194\n")));
         public Reply End(Caller caller, string? session) => Manager.Handle(caller, new Request("disconnect", SessionId: session)).GetAwaiter().GetResult();
+        public Reply All(Caller caller) => Manager.Handle(caller, new Request("status", All: true)).GetAwaiter().GetResult();
         public Reply Ask(Caller caller, string what) => Manager.Handle(caller, new Request(what)).GetAwaiter().GetResult();
     }
 
@@ -145,8 +165,9 @@ internal static class OwnerChecks
         world = new World(core, by: Alice with { WindowsSession = 0 });
         world.Manager.CheckOwner();
         Check("so does one of a scheduled task, where nobody signs in", world.Session!.Stopped == null);
-        new SessionManager(core, (_, _, _) => throw new InvalidOperationException(), _ => "", () => null, () => false).CheckOwner();
+        new SessionManager(core, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => null, () => false).CheckOwner();
 
+        Several(core);
         Admission(core);
 
         var notification = Marshal.AllocHGlobal(8);
@@ -159,6 +180,87 @@ internal static class OwnerChecks
                 WindowsSession.SignedOutOf((uint)type, notification) == (type == 6 ? AlicePlace : null)));
         }
         finally { Marshal.FreeHGlobal(notification); }
+    }
+
+    /// Of one user, each with an adapter and an end of its own.
+    private static void Several(PassTunnelCore core)
+    {
+        static string Names(Reply reply) => string.Join(' ', reply.Sessions!.Select(session => session.ProfileId));
+        var world = new World(core) { Adapters = [2, 1, 4] };
+        var first = world.Session!;
+        var second = world.Up(Alice, "work");
+        var third = world.Up(Alice, "home");
+        Check($"each gets an adapter that no other one has, the idle ones first: {first.Adapter} {second.Adapter} {third.Adapter}", (first.Adapter, second.Adapter, third.Adapter) == (1, 2, 4));
+        Check("no more than there are adapters", world.Connect(Alice, "other").Result.Code == ConnectCodes.TooMany && world.Session == third);
+        Check("one with the same profile is there already, and an older app hears that about any", world.Connect(Alice, "work").Result.Code == "already_connected"
+            && world.ConnectUnnamed(Alice).Result.Code == "already_connected");
+        Check("another user hears only that the computer is in use", world.Connect(Bob).Result == new Reply("in_use") && world.All(Bob) is { Code: "disconnected", Sessions: [], Ends: [] });
+        var all = world.All(Alice);
+        Check("status names all, the oldest first", Names(all) == "first work home" && all.Ends is [] && all.Sessions!.Select(session => session.SessionId).Distinct().Count() == 3);
+        Check("and besides says what it says without the word", all with { Sessions = null, Ends = null } == world.Ask(Alice, "status") && all is { ProfileId: "first", Code: "connected" });
+
+        var id = all.Sessions![1].SessionId;
+        Check("a disconnect for one ends that one", world.End(Alice, id) is { Code: "disconnected", ProfileId: "work", LastEnd.ProfileId: "work" } && first.Stopped == null && third.Stopped == null);
+        Check("another user ends none", world.End(Bob, all.Sessions[0].SessionId).Code == "not_owner" && world.Ask(Bob, "disconnect").Code == "not_owner" && first.Stopped == null);
+        third.End(new Reply("disconnected", Reason: Reasons.ServerLost));
+        third.Ended.Wait();
+        all = world.All(Alice);
+        Check("each profile has an end of its own", Names(all) == "first" && all.Ends is [{ ProfileId: "work", Reason: Reasons.Requested }, { ProfileId: "home", Reason: Reasons.ServerLost }]);
+        Check("and its adapter is free again", world.Up(Alice, "home").Adapter == 2 && world.Up(Alice, "work").Adapter == 4);
+        world.Ask(Alice, "disconnect");
+        Check("a disconnect without a name ends all, and waits for all", world.All(Alice) is { Sessions: [], Ends.Length: 3 } && first.Stopped == Reasons.Requested);
+        Check("then the next user can connect", !world.Connect(Bob).IsCompleted);
+
+        world = new World(core) { AreSlow = true };
+        first = world.Session!;
+        second = world.Up(Alice, "work");
+        var ending = world.Manager.Handle(Alice, new Request("disconnect"));
+        Check("a disconnect of all asks all at once", first.Stopped != null && second.Stopped != null && !ending.IsCompleted);
+        Check("as long as one is ending nobody else connects", first.Ended.Wait(5000) && world.Connect(Bob).Result.Code == "in_use" && world.Manager.ObstacleToUpdate(Bob.User)?.Code == "in_use"
+            && world.Manager.ObstacleToUpdate(Alice.User)?.Code == "already_connected");
+        Check("nor does the same profile", world.Connect(Alice, "work").Result.Code == "already_connected");
+        second.End(new Reply("disconnected", Reason: Reasons.Requested));
+        ending.Wait();
+        Check("no update begins before the last is over", world.Manager.ObstacleToUpdate(Alice.User) == null);
+
+        foreach (var (what, end, reason) in new (string, Action<World>, string)[]
+        {
+            ("a sign-out", world => world.Manager.SignedOut(AlicePlace), Reasons.SignedOut), ("the end of the service", world => world.Manager.Shutdown(), Reasons.Requested),
+            ("a sign-out that was missed", world => { world.SignedIn[AlicePlace] = ""; world.Manager.CheckOwner(); }, Reasons.SignedOut),
+            ("a user who was removed", world => { world.Members!.Remove(Alice.User); world.Manager.CheckOwner(); }, Reasons.NotAMember)
+        })
+        {
+            world = new World(core);
+            first = world.Session!;
+            second = world.Up(Alice, "work");
+            end(world);
+            Check($"{what} ends all", first.Stopped == reason && second.Stopped == reason);
+        }
+        world = new World(core, by: Alice with { WindowsSession = 7 });
+        first = world.Session!;
+        second = world.Up(Alice, "work");
+        world.Manager.SignedOut(AlicePlace);
+        Check("a sign-out from one of two places ends only what was started there", first.Stopped == null && second.Stopped == Reasons.SignedOut);
+
+        world = new World(core, before: world => world.Adapters = []);
+        Check("without any adapter the first session is there to say so", world.Session is { Adapter: 1 } && world.Connect(Alice, "work").Result.Code == ConnectCodes.TooMany);
+        world = new World(core, before: world => world.Adapters = [1]);
+        Check("with one adapter there is one", world.Connect(Alice, "work").Result.Code == ConnectCodes.TooMany);
+
+        // Two at the same moment.
+        world = new World(core);
+        world.WhileChecking = () => Thread.Sleep(20);
+        var both = Task.WhenAll(Enumerable.Range(0, 3).Select(i => Task.Run(() => { _ = world.Connect(Alice, $"p{i}"); })));
+        both.Wait();
+        Check("several at the same moment get one adapter each", world.All(Alice).Sessions!.Length == 4);
+
+        world = new World(core);
+        for (var i = 0; i < SessionManager.MaxEnds + 5; i++)
+        {
+            world.Up(Alice, $"p{i}").End(new Reply("disconnected", Reason: Reasons.ServerLost));
+            world.Session!.Ended.Wait();
+        }
+        Check("a program that makes up profiles fills no memory", world.All(Alice).Ends is { Length: SessionManager.MaxEnds } last && last[^1].ProfileId == $"p{SessionManager.MaxEnds + 4}");
     }
 
     /// Who may ask for something, and what becomes of the tunnel of somebody who no longer may.
