@@ -39,6 +39,9 @@ $users = [System.Collections.Generic.List[object]]::new()
 $problems = [System.Collections.Generic.List[string]]::new()
 $unrelated = $null
 $adapterCreated = $false
+# With one adapter there is one connection. The others are there only for the steps with several.
+$moreAdapters = 'PassTunnel 2', 'PassTunnel 3', 'PassTunnel 4'
+$moreCreated = [System.Collections.Generic.List[string]]::new()
 $oldDnsServers = [ordered]@{}
 $testRoute = $null
 $testAddress = $null
@@ -56,9 +59,9 @@ $removeNameRules = "Get-ChildItem -LiteralPath '$nameRules', '$policyRules' -Err
 
 # What the service and OpenVPN said last, so that the evidence alone explains a failure.
 function Write-LogTail {
-    foreach ($name in 'service.log', 'openvpn.log') {
+    foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log', 'openvpn-3.log', 'openvpn-4.log') {
         $path = Join-Path $stateDir $name
-        if (!(Test-Path -LiteralPath $path)) { Write-Evidence "  no $name"; continue }
+        if (!(Test-Path -LiteralPath $path)) { if ($name -notlike 'openvpn-*') { Write-Evidence "  no $name" }; continue }
         try { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
         catch { Write-Evidence "  ${name}: $($_.Exception.Message)" }
     }
@@ -338,7 +341,9 @@ function Get-ServiceOpenVpn {
 
 # Everything but what Windows itself does to the unused tunnel adapter: its status and 169.254 address.
 function Get-ComparableState {
-    @(Get-NetworkSnapshot | Where-Object { $_ -notmatch "^(adapter $adapterIndex |(address|route) $adapterIndex 169\.254\.)" })
+    $own = @(Get-NetAdapter -Name (@($adapterName) + $moreCreated) -ErrorAction SilentlyContinue).ifIndex -join '|'
+    if (!$own) { $own = $adapterIndex }
+    @(Get-NetworkSnapshot | Where-Object { $_ -notmatch "^(adapter ($own) |(address|route) ($own) 169\.254\.)" })
 }
 
 # A new adapter needs a moment until Windows has given it its addresses.
@@ -364,9 +369,11 @@ function Wait-Clean {
 }
 
 function Save-ServiceLogs {
-    $source = Join-Path $stateDir 'openvpn.log'
-    if (Test-Path -LiteralPath $source) {
-        Add-Content -LiteralPath (Join-Path $proofRoot 'service-openvpn.log') -Value (Get-Content -LiteralPath $source)
+    foreach ($name in 'openvpn.log', 'openvpn-2.log', 'openvpn-3.log', 'openvpn-4.log') {
+        $source = Join-Path $stateDir $name
+        if (Test-Path -LiteralPath $source) {
+            Add-Content -LiteralPath (Join-Path $proofRoot 'service-openvpn.log') -Value (@("== $name") + @(Get-Content -LiteralPath $source))
+        }
     }
     $source = Join-Path $stateDir 'service.log'
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $proofRoot 'service.log') -Force }
@@ -504,7 +511,8 @@ function Assert-AllUndone {
 # first with the service, whose next start cleans up, then by removing the adapter with all its routes.
 $fullTunnelSeconds = 60
 function Invoke-WithFullTunnel([scriptblock]$Body) {
-    $command = "Start-Sleep $fullTunnelSeconds; Stop-Process -Name PassTunnel.Service -Force; Start-Sleep 15; & '$openvpnBin\tapctl.exe' delete $adapterName; $removeNameRules"
+    $command = "Start-Sleep $fullTunnelSeconds; Stop-Process -Name PassTunnel.Service -Force; Start-Sleep 15; " +
+        "foreach (`$name in '$((@($adapterName) + $moreCreated) -join "', '")') { & '$openvpnBin\tapctl.exe' delete `$name }; $removeNameRules"
     $watchdog = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -NonInteractive -Command `"$command`"" -PassThru -WindowStyle Hidden
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try { & $Body } finally {
@@ -526,6 +534,71 @@ function Assert-FullTunnel {
     if ($default -cne $defaultRoutes) { throw "The default routes were $defaultRoutes and are $default." }
     Assert-Name "$(New-Label).proof.example" '198.51.100.7' 'full'
     Assert-Name "$(New-Label).corp.example" '198.51.100.7' 'full'
+}
+
+# Several connections of alice, each with a name for its profile, as the app does it.
+
+$started = @{}
+function Connect-Named([string]$Id, [string]$Detail = '*') {
+    $before = @(Get-ServiceOpenVpn).ProcessId
+    $reply = Invoke-Client $alice @('connect-as', $Id, (Join-Path $profileDir "$Id.ovpn"))
+    Save-ServiceLogs
+    "${Id}: $(Assert-Reply $reply 'connected' $Detail)"
+    if ($reply.profileId -cne $Id) { throw "The reply is about '$($reply.profileId)', not '$Id'." }
+    $new = @(@(Get-ServiceOpenVpn).ProcessId | Where-Object { $_ -notin $before })
+    if ($new.Count -ne 1) { throw "$Id has $($new.Count) new openvpn.exe." }
+    $started[$Id] = $new[0]
+    foreach ($item in $reply.leftOut) { "left out: $item" }
+}
+
+function Get-Sessions { @((Invoke-Client $alice @('sessions')).sessions) }
+
+# Exactly these, the oldest first, and each still with the process it began with.
+function Assert-Sessions([string[]]$Expected) {
+    $there = Get-Sessions
+    $said = @($there | ForEach-Object { "$($_.profileId) $($_.code)" }) -join ', '
+    if ($said -cne (@($Expected | ForEach-Object { "$_ connected" }) -join ', ')) { throw "The sessions are '$said', expected '$($Expected -join ', ')'." }
+    $running = @(Get-ServiceOpenVpn).ProcessId
+    if ($running.Count -ne $Expected.Count) { throw "There are $($running.Count) openvpn.exe for $($Expected.Count) sessions." }
+    foreach ($id in $Expected) { if ($started[$id] -notin $running) { throw "$id has another openvpn.exe than before." } }
+    "there: $($Expected -join ', ')"
+}
+
+function Disconnect-Named([string]$Id) {
+    $session = Get-Sessions | Where-Object profileId -ceq $Id
+    if (!$session) { throw "$Id is not connected." }
+    "${Id}: $(Assert-Reply (Invoke-Client $alice @('end', $session.sessionId)) 'disconnected' 'requested')"
+}
+
+function Wait-End([string]$Id, [string]$Reason, [int]$Seconds) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (@(Get-Sessions | Where-Object profileId -ceq $Id).Count) {
+        if ($clock.Elapsed.TotalSeconds -gt $Seconds) { throw "$Id is still there after $Seconds s." }
+        Start-Sleep -Milliseconds 300
+    }
+    $end = @((Invoke-Client $alice @('sessions')).ends | Where-Object profileId -ceq $Id)
+    if ($end.Count -ne 1 -or $end[0].reason -cne $Reason) { throw "The end of $Id is '$($end.reason)', not '$Reason'." }
+    "$Id ended after $($clock.Elapsed.TotalSeconds.ToString('0.0')) s: $Reason"
+}
+
+# Each of them carries traffic, at the first try.
+function Assert-Several([string[]]$Ids) {
+    Assert-Sessions $Ids
+    foreach ($id in $Ids) {
+        switch -CaseSensitive ($id) {
+            'valid' { $null = Assert-Traffic $alice }
+            'narrow' { $null = Assert-Traffic $alice '10.85.0' }
+            'split' { $null = Assert-Traffic $alice '10.81.0' '10.99.0.1'; Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'split' }
+            'hostile' { Assert-Name "$(New-Label).proof.example" '192.0.2.98' 'hostile' }
+            'full' { $null = Assert-Traffic $alice '10.82.0' '198.51.100.7'; Assert-Name "$(New-Label).proof.example" '198.51.100.7' 'full' }
+        }
+    }
+    "each works: $($Ids -join ', ')"
+}
+
+function Disconnect-All {
+    $null = Invoke-Client $alice @('disconnect')
+    Assert-AllUndone
 }
 
 # The sign-in server (wsl-server.sh) writes down every sign-in it gets, without the secret.
@@ -571,7 +644,7 @@ function Assert-NoTrace([string[]]$Secrets) {
         foreach ($value in $wanted) { if ($text.Text.Contains($value)) { throw "A secret is in: $($text.Name)." } }
     }
     $names = @($files.Name | Sort-Object)
-    $unexpected = @($names | Where-Object { $_ -notin 'journal.json', 'openvpn.log', 'service.log' })
+    $unexpected = @($names | Where-Object { $_ -notmatch '^(journal(-[2-4])?\.json|openvpn(-[2-4])?\.log|service\.log)$' })
     if ($unexpected.Count) { throw "Unexpected files: $($unexpected -join ', ')." }
     "no secret on $($texts.Count - $files.Count) command lines and in $($names -join ', ')"
 }
@@ -690,7 +763,8 @@ try {
     # The servers that push routes and DNS. 10.90.0.1 is reached through a gateway, as a VPN server on the internet is.
     $serverAddress = [regex]::Match($validText, '(?m)^remote (\S+) 11940$').Groups[1].Value
     foreach ($server in @{ Name = 'split'; Port = 11943 }, @{ Name = 'full'; Port = 11944 }, @{ Name = 'hostile'; Port = 11945 },
-                        @{ Name = 'loopback-dns'; Port = 11946 }, @{ Name = 'narrow'; Port = 11947; Address = '10.90.0.1' }) {
+                        @{ Name = 'loopback-dns'; Port = 11946 }, @{ Name = 'narrow'; Port = 11947; Address = '10.90.0.1' },
+                        @{ Name = 'overlap'; Port = 11950 }, @{ Name = 'second-full'; Port = 11951 }) {
         $address = $server.Address ?? $serverAddress
         [IO.File]::WriteAllText((Join-Path $profileDir "$($server.Name).ovpn"), ($validText -replace '(?m)^remote .*$', "remote $address $($server.Port)"))
     }
@@ -1627,6 +1701,188 @@ try {
             Assert-Reply (Invoke-Client $alice @('status')) 'disconnected' $loss.Reason
         }
     }
+    # Several connections. The other adapters go again afterwards.
+    Step 'with one adapter there is one connection' {
+        Connect-Named 'split' $splitDetail
+        Assert-Reply (Invoke-Client $alice @('connect-as', 'valid', $validProfile)) 'too_many_connections'
+        Assert-Several 'split'
+        Disconnect-All
+    }
+    try {
+        Step 'an adapter for each of four connections' {
+            foreach ($name in $moreAdapters) {
+                Invoke-Tool "$openvpnBin\tapctl.exe" create --name $name --hwid ovpn-dco
+                $moreCreated.Add($name)
+            }
+            $script:oldBaseline = $baseline
+            $script:baseline = Get-SettledState
+        }
+        Step 'four connections at once, and no fifth' {
+            Connect-Named 'valid'
+            Connect-Named 'split' $splitDetail
+            Connect-Named 'narrow'
+            Assert-Several 'valid', 'split', 'narrow'
+            # It wants every name, and a network that another one has already.
+            $said = Connect-Named 'hostile'
+            $said
+            if (!@($said | Where-Object { $_ -like 'left out: *10.99.0.0/24*' }).Count) { throw 'The reply does not say that the network of the other one was left out.' }
+            Assert-Several 'valid', 'split', 'narrow', 'hostile'
+            Assert-Reply (Invoke-Client $alice @('connect-as', 'fifth', $validProfile)) 'too_many_connections'
+            Assert-Reply (Invoke-Client $alice @('connect-as', 'split', $splitProfile)) 'already_connected'
+            Assert-Reply (Invoke-Client $alice @('connect', $validProfile)) 'already_connected'
+            Assert-Reply (Invoke-Client $bob @('connect-as', 'valid', $validProfile)) 'in_use'
+            Assert-Reply (Invoke-Client $bob @('disconnect')) 'not_owner'
+            $of = Invoke-Client $bob @('sessions')
+            if ($of.code -cne 'disconnected' -or @($of.sessions).Count) { throw 'Another user hears of the sessions.' }
+            Assert-NoTrace @($password)
+            Assert-Several 'valid', 'split', 'narrow', 'hostile'
+            Disconnect-All
+        }
+        Step 'one ends, is killed or loses its server, and the others go on' {
+            $null = Connect-Named 'valid'
+            $null = Connect-Named 'split' $splitDetail
+            $null = Connect-Named 'narrow'
+            Disconnect-Named 'split'
+            Assert-Several 'valid', 'narrow'
+            Assert-Name "$(New-Label).corp.example" '192.0.2.99' 'decoy'
+            $null = Connect-Named 'split' $splitDetail
+            Assert-Several 'valid', 'narrow', 'split'
+
+            Invoke-Tool "$system32\taskkill.exe" /F /PID $started['narrow']
+            Wait-End 'narrow' 'openvpn_exited' 15
+            Assert-Several 'valid', 'split'
+
+            Invoke-Linux pkill -STOP -f 'openvpn --config server.conf'
+            try {
+                Wait-End 'valid' 'server_lost' 60
+                Assert-Several 'split'
+            } finally { Invoke-Linux pkill -CONT -f 'openvpn --config server.conf' }
+            # A route of one that is lost ends that one.
+            $null = Connect-Named 'narrow'
+            Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -Confirm:$false
+            Wait-End 'split' 'route_lost' 15
+            Assert-Several 'narrow'
+            Disconnect-All
+        }
+        Step 'several start at the same moment, and one starts while another ends' {
+            $all = 'valid', 'split', 'narrow'
+            $clients = foreach ($id in $all) { Start-As $alice $exe @('connect-as', $id, (Join-Path $profileDir "$id.ovpn")) }
+            foreach ($client in $clients) { $null = Assert-Reply (ConvertFrom-Json (Wait-Output $client)) 'connected' }
+            Save-ServiceLogs
+            $ids = @(Get-Sessions).profileId
+            if ((@($ids | Sort-Object) -join ' ') -cne 'narrow split valid') { throw "There are: $($ids -join ', ')." }
+            $null = Assert-Traffic $alice
+            $null = Assert-Traffic $alice '10.85.0'
+            $null = Assert-Traffic $alice '10.81.0' '10.99.0.1'
+            foreach ($round in 1..4) {
+                $ending, $starting = $round % 2 ? ('split', 'hostile') : ('hostile', 'split')
+                $session = (Get-Sessions | Where-Object profileId -ceq $ending).sessionId
+                $start = Start-As $alice $exe @('connect-as', $starting, (Join-Path $profileDir "$starting.ovpn"))
+                Start-Sleep -Milliseconds (300 * $round)
+                $null = Assert-Reply (Invoke-Client $alice @('end', $session)) 'disconnected' 'requested'
+                $null = Assert-Reply (ConvertFrom-Json (Wait-Output $start)) 'connected'
+                $null = Assert-Traffic $alice
+                $null = Assert-Traffic $alice '10.85.0'
+            }
+            'three at once, then four rounds'
+            Disconnect-All
+        }
+        Step 'two that give this computer an address in the same network' {
+            foreach ($pair in @('valid', 'overlap'), @('overlap', 'valid')) {
+                $null = Connect-Named $pair[0]
+                $reply = Invoke-Client $alice @('connect-as', $pair[1], (Join-Path $profileDir "$($pair[1]).ovpn"))
+                "$($pair[1]) after $($pair[0]): $(Assert-Reply $reply 'address_conflict' $pair[0])"
+                Assert-Several $pair[0]
+                $null = Disconnect-All
+            }
+        }
+        Step 'openvpn.exe of two and the service are gone, as after a restart of Windows' {
+            Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= ''
+            try {
+                $null = Connect-Named 'split' $splitDetail
+                $null = Connect-Named 'narrow'
+                Invoke-Tool "$system32\taskkill.exe" /F /PID (Get-ServiceEntry).ProcessId
+                $null = Wait-Service Stopped
+                for ($i = 0; $i -lt 50 -and @(Get-ServiceOpenVpn).Count; $i++) { Start-Sleep -Milliseconds 200 }
+                if (@(Get-ServiceOpenVpn).Count) { throw 'An openvpn.exe has outlived the service.' }
+                $journals = @(Get-ChildItem -LiteralPath $stateDir -Filter 'journal*.json' | Sort-Object Name).Name -join ', '
+                if ($journals -cne 'journal-2.json, journal.json' -and $journals -cne 'journal.json, journal-2.json') { throw "The journals are '$journals'." }
+                if (!@(Compare-Object $baseline (Get-ComparableState)).Count) { throw 'Nothing was left, so this shows nothing.' }
+                Start-OurService
+                Assert-AllUndone
+                if (@(Get-ChildItem -LiteralPath $stateDir -Filter 'journal*.json').Count) { throw 'A journal is still there.' }
+            } finally {
+                Invoke-Tool "$system32\sc.exe" failure $serviceName reset= 0 actions= restart/1000
+                if ((Get-ServiceEntry).State -ne 'Running') { Start-OurService }
+            }
+            $null = Connect-Named 'split' $splitDetail
+            $null = Connect-Named 'valid'
+            $old = (Get-ServiceEntry).ProcessId
+            Invoke-Tool "$system32\taskkill.exe" /F /PID $old
+            Assert-AllUndone
+            $null = Wait-Service Running $old
+            "killed with two, and started again by Windows"
+        }
+        Step 'all traffic in one, after a split one' {
+            $null = Connect-Named 'split' $splitDetail
+            Invoke-WithFullTunnel {
+                Connect-Named 'full'
+                Assert-Several 'split', 'full'
+                $before = @(Get-DnsQueries).Count
+                if (Test-DnsServer $serverAddress) { throw 'A program can ask the DNS server of another adapter.' }
+                if (Test-DnsServer $oldServer $uplinkAddress) { throw "A program can ask the runner's DNS server past the tunnel." }
+                $seen = @(Get-DnsQueries | Select-Object -Skip $before | Where-Object { $_.StartsWith('decoy ') -and $_ -like '*.example *' })
+                if ($seen.Count) { throw "Questions left elsewhere: $($seen -join ', ')." }
+                if ((Get-PlainPage '[fd77:77::1]:18082') -notin 'curl exit 7', 'curl exit 28') { throw 'IPv6 goes around the tunnel.' }
+                Disconnect-Named 'split'
+                Assert-Several 'full'
+                if ((Get-PlainPage '[fd77:77::1]:18082') -notin 'curl exit 7', 'curl exit 28') { throw 'IPv6 goes around the tunnel after the end of the other one.' }
+            }
+            Assert-AllUndone
+        }
+        Step 'all traffic in one, before a split one, and no second one with all traffic' {
+            Invoke-WithFullTunnel {
+                $null = Connect-Named 'full'
+                Connect-Named 'split' $splitDetail
+                Assert-Several 'full', 'split'
+                "the other one: $(Assert-Reply (Invoke-Client $alice @('connect-as', 'second-full', (Join-Path $profileDir 'second-full.ovpn'))) 'full_tunnel_conflict' 'full')"
+                Assert-Several 'full', 'split'
+                Disconnect-Named 'full'
+                Assert-Several 'split'
+                Assert-NoFilter
+                if ((Get-PlainPage '[fd77:77::1]:18082') -cne 'plain') { throw 'IPv6 is still blocked.' }
+                Assert-Name "$(New-Label).proof.example" '192.0.2.99' 'decoy'
+            }
+            Assert-AllUndone
+        }
+        Step 'the server of one is reached through the tunnel of another, which then ends' {
+            Invoke-WithFullTunnel {
+                $null = Connect-Named 'full'
+                Remove-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -PolicyStore ActiveStore -Confirm:$false
+                try {
+                    $null = Connect-Named 'narrow'
+                    $way = @(Get-NetRoute -DestinationPrefix '10.90.0.1/32')
+                    if ($way.Count -ne 1 -or $way[0].InterfaceIndex -eq $wslIndex) { throw 'The way to the server does not lead through the other tunnel.' }
+                    Assert-Several 'full', 'narrow'
+                } finally { $null = New-NetRoute -DestinationPrefix $testRoute -InterfaceIndex $wslIndex -NextHop $serverAddress -PolicyStore ActiveStore }
+                Disconnect-Named 'full'
+                $way = @(Get-NetRoute -DestinationPrefix '10.90.0.1/32')
+                if ($way.Count -ne 1 -or $way[0].InterfaceIndex -ne $wslIndex) { throw 'The way to the server is not the one without the tunnel.' }
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                do { try { $said = Assert-Several 'narrow' } catch { $said = $null; $why = $_.Exception.Message } } while (!$said -and $clock.Elapsed.TotalSeconds -lt 25)
+                if (!$said) { throw "It does not go on: $why" }
+                "goes on after $($clock.Elapsed.TotalSeconds.ToString('0.0')) s"
+            }
+            Assert-AllUndone
+        }
+    } finally {
+        $null = Invoke-Client $alice @('disconnect')
+        foreach ($name in @($moreCreated)) {
+            Invoke-Tool "$openvpnBin\tapctl.exe" delete $name
+            $null = $moreCreated.Remove($name)
+        }
+        if ($oldBaseline) { $baseline = Get-SettledState }
+    }
     Step 'a name another program has a rule for stays there' {
         $script:ruleCreated = Add-NameRule $nameRules '.corp.example'
         $clean = $baseline
@@ -1775,6 +2031,7 @@ try {
         }
         { foreach ($user in $users) { $computer.Delete('User', $user.Name) } }
         { if (Get-CimInstance Win32_Group -Filter "LocalAccount=TRUE AND Name='$groupName'") { $computer.Delete('Group', $groupName) } }
+        { foreach ($name in @($moreCreated)) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $name } }
         { if ($adapterCreated) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $adapterName } }
         {
             foreach ($path in $profileDir, $unrelatedProfile, $otherProfile, $plantedElsewhere, $junctionTarget, $installDir, $toolDir) {

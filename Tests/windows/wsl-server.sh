@@ -164,6 +164,14 @@ script-security 2
 auth-user-pass-verify $root/verify.sh via-file
 tmp-dir $root
 EOF2
+# For two connections that do not go together: a network inside that of the first server, and a second one that wants all traffic.
+pushing_server overlap 11950 tun10 10.77.0.128 <<'EOF2'
+route 10.97.0.0 255.255.255.0
+EOF2
+sed -i 's/^server .*/server 10.77.0.128 255.255.255.128/' overlap-server.conf
+pushing_server second-full 11951 tun11 10.88.0.0 <<'EOF2'
+redirect-gateway def1
+EOF2
 touch dns-queries first-packets links
 # When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
 # down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`; `links` shows it). What comes in still arrives, but
@@ -313,7 +321,7 @@ for thread in threads:
     ready.acquire()
 (root / 'ready').touch()
 PY
-tcpdump -i any -nn -tttt -l 'udp portrange 11940-11948 or tcp port 11949 or port 53 or portrange 18080-18082 or arp' > "$root/packets.log" 2>&1 &
+tcpdump -i any -nn -tttt -l 'udp portrange 11940-11951 or tcp port 11949 or port 53 or portrange 18080-18082 or arp' > "$root/packets.log" 2>&1 &
 capture=$!
 trap 'kill "$capture" 2>/dev/null || true' EXIT
 openvpn --config server.conf &
@@ -324,7 +332,7 @@ openvpn --config token-server.conf &
 token_server=$!
 servers=("$server" "$sign_in_server" "$token_server")
 logs=(openvpn.log sign-in-server.log token-server.log)
-for name in split full hostile loopback-dns narrow app tcp; do
+for name in split full hostile loopback-dns narrow app tcp overlap second-full; do
     openvpn --config "$name-server.conf" &
     servers+=("$!")
     logs+=("$name-server.log")
