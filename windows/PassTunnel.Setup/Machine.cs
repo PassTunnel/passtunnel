@@ -12,7 +12,10 @@ internal enum Place
     New,
 
     /// The version before, until the new one runs.
-    Old
+    Old,
+
+    /// The new one, on the way back to the version before, until that one is in its place.
+    Undone
 }
 
 internal enum ServiceState { Missing, Stopped, Running }

@@ -6,7 +6,7 @@ namespace PassTunnel.Setup.Checks;
 internal sealed class PowerCut : Exception;
 
 /// A folder below Program Files.
-internal sealed record Files(ReleaseVersion Version, bool HasState = false, bool IsProtected = true);
+internal sealed record Files(ReleaseVersion Version, bool HasState = false, bool IsProtected = true, bool IsWhole = true);
 
 /// A computer in memory, as strict as Windows where it matters: a folder in use cannot be moved, and nothing starts that is not complete.
 internal sealed class FakeMachine : IMachine
@@ -134,11 +134,23 @@ internal sealed class FakeMachine : IMachine
         Folders.Remove(from);
     });
 
-    public void Delete(Place place) => Do(() =>
+    public void Delete(Place place)
     {
-        if (place == Place.Installed) NeedFree("the files are deleted");
-        Folders.Remove(place);
-    });
+        try
+        {
+            Do(() =>
+            {
+                if (place == Place.Installed) NeedFree("the files are deleted");
+                Folders.Remove(place);
+            });
+        }
+        // One file is in use, and the others are gone.
+        catch (InvalidOperationException) when (Exists(place))
+        {
+            Folders[place] = Folders[place] with { IsWhole = false };
+            throw;
+        }
+    }
 
     public void MoveState(Place from, Place to)
     {

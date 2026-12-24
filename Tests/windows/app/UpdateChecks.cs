@@ -961,6 +961,23 @@ internal static class UpdateChecks
         // Made by `passtunnel` just before the service is told to end the first, which the app has not seen yet.
         world = Agreed(world => world.Service.AnswersStatus = () => Task.FromResult(FakeService.Connected with { ProfileId = "other", Since = Start.AddMinutes(9) }));
         Same((true, "connected", 0, UpdateProblem.Failed), (world.Service.Ops.Contains("disconnect"), world.Service.Status.Code, world.Installer.Started.Count, world.App.Settings.Problem), "a connection of another program");
+        // The same while the first is still being made, and the reply to its connect is lost.
+        world = new World();
+        var reply = new TaskCompletionSource<Reply>();
+        var work = world.Add();
+        (world.Service.Connect, world.Service.Status) = (_ => reply.Task, new("connecting", ProfileId: work.Id));
+        world.Connect(work);
+        Found(world);
+        Answers(world, "already_connected");
+        Click(world);
+        world.Installer.Meanwhile = () => world.Service.Status = FakeService.Connected with { ProfileId = "other", Since = Start.AddMinutes(9) };
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        var before = world.Service.Ops.Count(op => op == "disconnect");
+        reply.SetException(new ServiceFailure(null, mayHaveSent: true));
+        world.Pass(1);
+        var ends = world.Service.All.Where(asked => asked.Op == "disconnect").ToList();
+        Same((true, true, "connected"), (ends.Count > before, ends.All(asked => asked.Original.SessionId != null), world.Service.Status.Code), "after a reply that was lost");
         // A service that does not say which one it is.
         world = new World();
         world.Connect(world.Add());

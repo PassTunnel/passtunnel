@@ -20,6 +20,7 @@ internal static class SetupChecks
         ("a silent update ends no app, and waits for one that ends by itself", Silent),
         ("a silent update after a power cut ends no app and no connection either", SilentAfterPowerCut),
         ("going back ends no connection either, also when nobody knows whether the service has stopped, and the next installer finishes it", KeepsWhenGoingBack),
+        ("going back leaves a whole version, whatever cannot be moved or deleted", WholeWhenGoingBack),
         ("the service can connect after every installation, also one that went back", Admits),
         ("a log that cannot be written keeps nothing from going back", LogFails),
         ("a group without anybody Windows knows is said, on an update too", NobodyInGroup),
@@ -184,6 +185,29 @@ internal static class SetupChecks
             Same((V2, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"change {at}: afterwards");
         }
         Same((true, 0), (kept > 0, kept % 2), "how many failed after somebody had connected");
+    }
+
+    private static void WholeWhenGoingBack()
+    {
+        var (count, stayed) = (0, 0);
+        foreach (var at in Enumerable.Range(1, 12))
+        foreach (var (name, machine) in CutUpdates())
+        {
+            if (!machine.Exists(Place.Installed) || !machine.Exists(Place.Old)) continue;
+            machine.AppRuns = false;
+            machine.FailsAt = machine.Changes + at;
+            try { new Setup(machine).GoBack(); }
+            catch (InvalidOperationException) { stayed++; }
+            var files = machine.Folders.GetValueOrDefault(Place.Installed);
+            That(files is { IsWhole: true } && (files.Version == V1 || machine.Kept.IsUnfinished && machine.Exists(Place.Old)), $"{name}, change {at}: what is there\n{machine.All}");
+            machine.FailsAt = 0;
+            // As `Update.After` does.
+            if (!machine.Kept.IsUnfinished) machine.StartService();
+            // What is left is in nobody's way.
+            BackToV1(machine, $"{name}, change {at}");
+            count++;
+        }
+        That(count > 20 && stayed > 0, $"only {count} were tried, and {stayed} stayed");
     }
 
     private static void Admits()

@@ -54,12 +54,13 @@ internal static class SilentUpdateChecks
         world.Desktop.IsWindowVisible = false;
     }
 
-    /// The hash is worked out on another thread.
+    /// The hash is worked out on another thread, while the folder is held. Only then is it waited for: on Windows the shortest sleep is 16 ms, and these are thousands of rounds.
     private static void Pass(World world, double seconds)
     {
         for (var i = 0; i < seconds; i += 5)
         {
             world.Pass(5);
+            if (!world.UpdateFolder.IsHeld) continue;
             Thread.Sleep(2);
             world.Loop.Settle();
         }
@@ -260,12 +261,13 @@ internal static class SilentUpdateChecks
 
     private static void LeftForNothing()
     {
-        foreach (var code in new[] { 25, 27, 28 })
+        foreach (var code in new[] { 25, 27, 28, 30 })
         {
             var world = Closed();
             Pass(world, 240);
             var tries = 1;
-            foreach (var minutes in new[] { 10, 60, 6 * 60 })
+            // A real failure has its own pauses, and closes the app as well.
+            foreach (var minutes in code == 30 ? [60, 6 * 60, 24 * 60] : new[] { 10, 60, 6 * 60 })
             {
                 Same((tries, true), (Tried(world), world.Desktop.HasExited), $"{code}: before {minutes} minutes");
                 world.Installer.Last = new(Newer, code, Start);
@@ -277,7 +279,7 @@ internal static class SilentUpdateChecks
                 Pass(world, 400);
                 tries++;
             }
-            That(!world.App.Settings.ShowsCannotUpdate, $"{code}: counted as a failure");
+            Same(code == 30, world.App.Settings.ShowsCannotUpdate, $"{code}: counted as a failure");
             // The fourth time is the last one.
             world.Installer.Last = new(Newer, code, Start);
             Restart(world);

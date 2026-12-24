@@ -29,18 +29,37 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public IDisposable? KeepOthersOut()
     {
         var folder = Path.GetDirectoryName(Result)!;
-        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(1000))
+        var clock = Stopwatch.StartNew();
+        return Alone(Take, () =>
+        {
+            var setups = SetupsOfInstallers;
+            foreach (var setup in setups) setup.Dispose();
+            return setups.Count > 0;
+        }, () => clock.Elapsed, () => Thread.Sleep(1000));
+
+        IDisposable? Take()
         {
             try
             {
                 if (!Directory.Exists(folder)) new DirectoryInfo(folder).Create(ForAdministrators);
                 return new Lock(new(Path.Combine(folder, InstalledVersion.Lock), FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose), folder);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                if (clock.Elapsed > TimeSpan.FromMinutes(30)) return null;
-            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         }
+    }
+
+    /// <param name="take">Null while an installer has the lock.</param>
+    /// <param name="hasSetup">Whether the setup of an installer runs. It goes on when only the installer is ended, and that one's lock is gone then.</param>
+    internal static IDisposable? Alone(Func<IDisposable?> take, Func<bool> hasSetup, Func<TimeSpan> clock, Action pause)
+    {
+        IDisposable? taken = null;
+        for (; (taken ??= take()) == null || hasSetup(); pause())
+        {
+            if (clock() < TimeSpan.FromMinutes(30)) continue;
+            taken?.Dispose();
+            return null;
+        }
+        return taken;
     }
 
     private sealed class Lock(FileStream file, string folder) : IDisposable
@@ -71,7 +90,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public static string InstalledSetup => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe");
     private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
-    private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", _ => "" });
+    private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", Place.Undone => ".undone", _ => "" });
 
     public void Say(string text) => say(text);
 
