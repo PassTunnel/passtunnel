@@ -548,7 +548,7 @@ service's and OpenVPN's logs.
   with the VPN's search domain. The server had answered the first question with an error. Whether Windows goes on after "no such name" is not known.
 - Where every name goes to the VPN, the one for a proxy (`wpad`) does too, so the server can name a proxy for web traffic.
 - With `resolve-domains` in a full tunnel, every name goes to the VPN's server, except those of the user's other sessions. If that server knows only its own domains, others do not resolve.
-- A DNS server of a split tunnel that no route covers is asked past the tunnel. The reply says so, and nothing is blocked. Beside a session with all traffic the question goes into that tunnel.
+- A DNS server of a split tunnel that no route covers is asked past the tunnel. The reply says so, and nothing is blocked. Beside a session with all traffic the question goes into that tunnel, and to a server in a network this computer is in it is blocked.
 - A hostile server of one session can take a narrower part of another session's network, as it can take any network. The app asks before it connects two VPNs whose networks overlapped when they were last connected.
 - While a session goes on to the next server of its profile, `openvpn.exe` may open the driver's name just when the service looks at it for another session. That connect can then fail, and works at the next try.
 - Another VPN that takes all traffic with a plain default route is not recognised as a conflict. One that uses two
