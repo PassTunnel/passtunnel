@@ -3,10 +3,11 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
-/// Everything a session sets besides the address: decided in one place, before anything is changed.
-internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, string Summary, string[] LeftOut, TunnelInfo Tunnel)
+/// Everything a session sets besides the address: decided in one place, before anything is changed. `LeftOut` is what the user can miss. `Log` has
+/// all that was not set.
+internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, string Summary, string[] LeftOut, TunnelInfo Tunnel, string[] Log)
 {
-    private const int MaxLeftOut = 20;
+    private const int MaxLeftOut = 20, MaxLogged = 50;
 
     /// `others` and `toServer` are as for `RoutePolicy.Plan`, `pushed` is what `PushedOptions` found.
     public static TunnelSetup Make(
@@ -75,10 +76,14 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
             }
         }
 
+        // A server can send the same thing twice.
+        leftOut = [.. leftOut.Distinct()];
+        string[] log = [.. leftOut.Select(text => $"left out: {text}"), .. plan.NotNeeded.Distinct().Select(text => $"not needed: {text}")];
+        if (log.Length > MaxLogged) log = [.. log.Take(MaxLogged), $"{log.Length - MaxLogged} more"];
         if (leftOut.Count > MaxLeftOut) leftOut = [.. leftOut.Take(MaxLeftOut), $"{leftOut.Count - MaxLeftOut} more"];
         return new TunnelSetup(
             [.. changes],
             plan.IsFull || plan.BlocksIpv6 ? TunnelFilter.Rules(adapter.Luid, reported.Server, plan.IsFull, plan.BlocksIpv6) : [],
-            summary, [.. leftOut], info);
+            summary, [.. leftOut], info, log);
     }
 }

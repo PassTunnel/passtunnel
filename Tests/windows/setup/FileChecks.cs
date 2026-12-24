@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.Shared;
@@ -11,14 +12,46 @@ internal static class FileChecks
         ("a driver file is recognized by its hardware", DriverFiles),
         ("a device is only an adapter's if Windows says so", Devices),
         ("the list of files finds what is missing, different or too many", Lists),
-        ("a version has three numbers and nothing else", Versions),
+        ("a version has three numbers, or is a beta of one, and nothing else", Versions),
         ("a user's name with quotes, line ends or what is not seen is refused", UserNames),
-        ("a line of the log stays one line", OneLine)
+        ("a line of the log stays one line", OneLine),
+        ("a program that had a file open is looked for again, however long the first look took", SecondLook),
+        ("a process that has ended has no file open", Ended)
     ];
 
     private static void Same<T>(T expected, T actual, string what)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new CheckFailed($"{what}: expected {expected}, found {actual}");
+    }
+
+    private static void SecondLook()
+    {
+        foreach (var (seconds, holding, looks, found) in new[] { (60, 1, 2, 0), (60, 9, 2, 1), (1, 3, 4, 0), (1, 99, 11, 1), (1, 0, 1, 0) })
+        {
+            var (time, count) = (0, 0);
+            var programs = WindowsMachine.Settled(() =>
+            {
+                time += seconds;
+                return ++count <= holding ? ["backup.exe (process 7)"] : [];
+            }, () => TimeSpan.FromSeconds(time), () => { });
+            Same((looks, found), (count, programs.Count), $"looks of {seconds} s, {holding} of them with a program");
+        }
+    }
+
+    private static void Ended()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var self = Process.GetCurrentProcess();
+        var own = WindowsMachine.NumberOf(self)!.Value;
+        Same(true, WindowsMachine.Runs(own), "this one runs");
+        Same(false, WindowsMachine.Runs(own with { StartLow = own.StartLow ^ 1 }), "an earlier one with its number runs");
+        // Its handle is open here, so Windows still knows the number.
+        using var other = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+        var number = WindowsMachine.NumberOf(other)!.Value;
+        Same(true, WindowsMachine.Runs(number), "the other one runs");
+        other.Kill();
+        other.WaitForExit();
+        Same(false, WindowsMachine.Runs(number), "it runs after its end");
     }
 
     private static Version? VersionOf(string inf) => DriverFile.Read("oem1.inf", inf)?.Version;
@@ -120,8 +153,8 @@ internal static class FileChecks
 
     private static void Versions()
     {
-        foreach (var text in new[] { "1.8.11", "0.0.1", "10.20.30" }) Same(text, VersionText.Parse(text)?.ToString(), "version");
+        foreach (var text in new[] { "1.8.11", "0.0.1", "10.20.30" }) Same(text, ReleaseVersion.Parse(text)?.ToString(), "version");
         foreach (var text in new[] { "", "1", "1.2", "1.2.3.4", "v1.2.3", "1.2.3\n", " 1.2.3", "01.2.3", "1.2.-3", "1.2.3-beta", "123456.0.0", "١.٢.٣" })
-            Same(null, VersionText.Parse(text), $"\"{text}\"");
+            Same(null, ReleaseVersion.Parse(text), $"\"{text}\"");
     }
 }

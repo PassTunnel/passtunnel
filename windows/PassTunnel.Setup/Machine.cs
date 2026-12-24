@@ -1,3 +1,5 @@
+using PassTunnel.Shared;
+
 namespace PassTunnel.Setup;
 
 /// The three places of a version, side by side below Program Files, so that one takes the place of another by a new name.
@@ -37,7 +39,7 @@ internal sealed record User(string Name, string Sid);
 internal sealed record Record
 {
     /// Null: nothing is installed, or the first installation was cut off.
-    public Version? Version { get; init; }
+    public ReleaseVersion? Version { get; init; }
 
     /// From before the folders change until the new version runs. If it is found at the start, somebody pulled the plug.
     public bool IsUnfinished { get; init; }
@@ -78,6 +80,9 @@ internal interface IMachine
     /// The service's folder with its logs, and with the journal of the changes it still has to undo. Nothing happens if there is none.
     void MoveState(Place from, Place to);
 
+    /// What an update has left that was ended in the middle.
+    void DeleteUpdate();
+
     /// Why the files are not those of the build, or null.
     string? Damage(Place place);
 
@@ -89,6 +94,9 @@ internal interface IMachine
 
     /// For every user, who is asked or told first. Afterwards the app does not run. No other program is ended.
     void CloseApp();
+
+    /// Whether anybody on this computer has a VPN connection of ours, or is just making one.
+    bool HasConnection { get; }
 
     ServiceState Service { get; }
 

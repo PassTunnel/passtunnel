@@ -1,13 +1,15 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.Shared;
 using static PassTunnel.App.Checks.World;
 
 namespace PassTunnel.App.Checks;
 
-/// Whether there is a newer version: when the app asks, what it believes, and what it sends.
+/// Whether there is a newer version, and how it gets installed: when the app asks, what it believes, what it sends, and what it starts.
 internal static class UpdateChecks
 {
     public static IReadOnlyList<(string, Action)> All { get; } =
@@ -18,13 +20,66 @@ internal static class UpdateChecks
         ("a clock that was set back does not stop it", ClockSetBack),
         ("what was found stays until it is installed", FoundStays),
         ("an answer that was tampered with is not believed", Tampered),
-        ("the request says nothing about the user, and follows no redirect", Request)
+        ("a release for the Mac alone hides no installer for Windows", MacReleases),
+        ("a beta is only shown to whoever has one or wants it", Betas),
+        ("turning betas off holds for an answer and a download that are on their way", BetasOffMeanwhile),
+        ("many releases for others hide none for Windows, and it does not look for ever", Pages),
+        ("a list can be cancelled, and one that comes drop by drop has an end", ListEnds),
+        ("the request says nothing about the user, and follows no redirect", Request),
+        ("a download follows one redirect, to GitHub's storage", Redirects),
+        ("a download that is cut, too long or refused is none", Cut),
+        ("one click downloads, checks and starts the update", Clicked),
+        ("another version than the clicked one is shown first, and needs a click of its own", OnlyWhatWasClicked),
+        ("the version that is shown is the one that is being installed", ShownIsInstalled),
+        ("without a valid signature nothing is started", NotSigned),
+        ("a signed older version is no update", Downgrade),
+        ("another file than the signed one is not started", OtherFile),
+        ("what goes wrong is said, and the page is still there", Problems),
+        ("a build or a release without a signature only has the page", OnlyPage),
+        ("a download can be cancelled, and goes on in the background", Cancelled),
+        ("the setup is told what was chosen, and whether a connection may end", ToldWhat),
+        ("it asks before it ends the connection of another user, and says no more than that", AsksForOthers),
+        ("an update runs as long as its own programs do", LastRead),
+        ("it asks before it ends a connection", AsksFirst),
+        ("it asks about a connection that came up meanwhile, and waits for a form", AsksAgain),
+        ("nothing is installed without a click", NeverAlone),
+        ("an installer that ends without replacing the app is noticed", InstallerEnds),
+        ("the folder of the download is one app's at a time, and is emptied", Folders)
     ];
 
     private const double Day = 24 * 60 * 60;
 
-    private static string Answer(string tag, string? asset = null, string more = "") =>
-        $$"""{"tag_name":"{{tag}}","html_url":"https://evil.example.com/","name":"evil",{{more}}"assets":[{"name":"PassTunnel.zip"},{"name":"{{asset ?? $"PassTunnel-{tag.TrimStart('v')}-Windows-x64.exe"}}","browser_download_url":"https://evil.example.com/x.exe"}]}""";
+    /// One release, with everything in it that must not be used.
+    private static string One(string tag, string? asset = null, string more = "", int id = 5) =>
+        $$"""{"tag_name":"{{tag}}","html_url":"https://evil.example.com/","name":"evil",{{more}}"assets":[{"name":"PassTunnel.zip","id":1},{"name":"{{asset ?? $"PassTunnel-{tag.TrimStart('v')}-Windows-x64.exe"}}","id":{{id}},"browser_download_url":"https://evil.example.com/x.exe"},{"name":"PassTunnel-{{tag.TrimStart('v')}}-Windows-x64.update","id":{{id + 1}}}]}""";
+
+    private static string Answer(string tag, string? asset = null, string more = "") => $"[{One(tag, asset, more)}]";
+
+    private static readonly byte[] Installer = RandomNumberGenerator.GetBytes(300_000);
+
+    private static byte[] Signed(string version, byte[] file, ECDsa? signer = null)
+    {
+        var text = $"PassTunnel update 1\nversion {version}\nplatform windows-x64\nfile PassTunnel-{version}-Windows-x64.exe\nsize {file.Length}\nsha256 {Convert.ToHexStringLower(SHA256.HashData(file))}\n";
+        var signature = (signer ?? UpdateSigner).SignData(Encoding.ASCII.GetBytes(text), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        return Encoding.ASCII.GetBytes($"{text}signature {Convert.ToBase64String(signature)}\n");
+    }
+
+    /// GitHub has `Newer`, signed as it should be.
+    internal static World Offer(World? world = null)
+    {
+        world ??= new World();
+        world.Releases.Answer = Answer($"v{Newer}");
+        (world.Releases.Assets[5], world.Releases.Assets[6]) = (Installer, Signed(Newer.ToString(), Installer));
+        return world;
+    }
+
+    internal static World OfferBeta()
+    {
+        var world = Offer();
+        world.Releases.Answer = Answer("v9.9.0-beta.2", more: "\"prerelease\":true,");
+        world.Releases.Assets[6] = Signed("9.9.0-beta.2", Installer);
+        return world;
+    }
 
     private static void Check(World world)
     {
@@ -39,12 +94,12 @@ internal static class UpdateChecks
         That(!settings.HasNewVersion && settings.LastUpdateCheckText.Contains(Texts.Never), "it knows something already");
         world.Releases.Answer = Answer("v9.8.7");
         Check(world);
-        Same((UpdateState.Available, new Version(9, 8, 7)), (settings.Update, settings.NewVersion), "update");
+        Same((UpdateState.Available, Newer), (settings.Update, settings.NewVersion), "update");
         That(settings.UpdateText.Contains("9.8.7") && settings.LastUpdateCheck == Start, "what it says");
         settings.OpenDownload.Execute(null);
         Same("https://github.com/PassTunnel/passtunnel/releases/tag/v9.8.7", world.Desktop.Opened.Single(), "page");
 
-        foreach (var (tag, asset) in new[] { ($"v{settings.AppVersion}", (string?)null), ("v0.0.1", null), ("v9.8.8", "PassTunnel-9.8.8.zip") })
+        foreach (var (tag, asset) in new[] { ($"v{world.Own}", (string?)null), ("v0.0.1", null), ("v9.8.8", "PassTunnel-9.8.8.zip") })
         {
             world.Releases.Answer = Answer(tag, asset);
             Check(world);
@@ -114,7 +169,7 @@ internal static class UpdateChecks
         var world = new World { Releases = { Answer = Answer("v9.8.7") } };
         Check(world);
         world.Restart();
-        Same((UpdateState.Available, new Version(9, 8, 7)), (world.App.Settings.Update, world.App.Settings.NewVersion), "after a restart");
+        Same((UpdateState.Available, Newer, true), (world.App.Settings.Update, world.App.Settings.NewVersion, world.App.Settings.ShowsInstall), "after a restart");
         world.Releases.Answer = null;
         Check(world);
         Same((UpdateState.Failed, true), (world.App.Settings.Update, world.App.Settings.HasNewVersion), "without an answer");
@@ -136,9 +191,7 @@ internal static class UpdateChecks
         var world = new World();
         foreach (var answer in new[]
         {
-            "", "null", "[]", "\"v9.8.7\"", "{", "{}", "<html>", new string('[', 5000), """{"tag_name":9,"assets":[]}""", """{"tag_name":"v9.8.7"}""", """{"tag_name":"v9.8.7","assets":{}}""",
-            """{"tag_name":"\ud800","assets":[]}""", Answer("9.8.7"), Answer("v9.8"), Answer("v9.8.7.6"), Answer("v9.8.7-beta"), Answer("V9.8.7"), Answer("v9.8.7\\n"), Answer(" v9.8.7"), Answer("v٩.8.7"),
-            Answer("v9.8.7/../../../../evil"), Answer("v9.8.7?x=1"), Answer("v999999.0.0"), Answer("v09.8.7"), Answer("https://evil.example.com")
+            "", "null", "\"v9.8.7\"", "{", "{}", "<html>", "[1]", "[null]", "[[]]", new string('[', 5000), One("v9.8.7"), """[{"tag_name":"\ud800","assets":[]}]"""
         })
         {
             world.Releases.Answer = answer;
@@ -147,8 +200,11 @@ internal static class UpdateChecks
         }
         foreach (var answer in new[]
         {
+            "[]", "[{}]", """[{"tag_name":9,"assets":[]}]""", """[{"tag_name":"v9.8.7"}]""", """[{"tag_name":"v9.8.7","assets":{}}]""", Answer("9.8.7"), Answer("v9.8"), Answer("v9.8.7.6"), Answer("v9.8.7-beta"), Answer("V9.8.7"), Answer("v9.8.7\\n"), Answer(" v9.8.7"), Answer("v٩.8.7"),
+            Answer("v9.8.7/../../../../evil"), Answer("v9.8.7?x=1"), Answer("v999999.0.0"), Answer("v09.8.7"), Answer("https://evil.example.com"),
             Answer("v9.8.7", "PassTunnel-9.8.6-Windows-x64.exe"), Answer("v9.8.7", more: "\"draft\":true,"), Answer("v9.8.7", more: "\"prerelease\":true,"),
-            """{"tag_name":"v9.8.7","assets":[1,null,{},{"name":2},{"name":"evil.exe"}]}"""
+            """[{"tag_name":"v9.8.7","assets":[1,null,{},{"name":2},{"name":"evil.exe"}]}]""",
+            """[{"tag_name":"v9.8.7","assets":[{"name":"PassTunnel-9.8.7-Windows-x64.exe","id":"5/../evil"}]}]""", """[{"tag_name":"v9.8.7","assets":[{"name":"PassTunnel-9.8.7-Windows-x64.exe","id":-1}]}]"""
         })
         {
             world.Releases.Answer = answer;
@@ -158,43 +214,649 @@ internal static class UpdateChecks
         That(world.Desktop.Opened.Count == 0, "a page was opened");
     }
 
-    private static void Request()
+    private static void MacReleases()
     {
-        var (request, answer) = Ask("HTTP/1.1 200 OK\r\nSet-Cookie: id=1\r\nContent-Length: 2\r\n\r\n{}");
-        Same("{}", Encoding.UTF8.GetString(answer!), "answer");
-        var lines = request.TrimEnd().Split("\r\n");
-        Same("GET /latest HTTP/1.1", lines[0], "request");
-        Same("Accept: application/vnd.github+json, Host: *, User-Agent: PassTunnel",
-            string.Join(", ", lines[1..].Order(StringComparer.Ordinal).Select(line => line.StartsWith("Host: ") ? "Host: *" : line)), "headers");
-
-        Same(null, Ask("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/\r\nContent-Length: 2\r\n\r\n{}").Answer, "a redirect");
-        Same(null, Ask("HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}").Answer, "no release");
-        Same(null, Ask($"HTTP/1.1 200 OK\r\nContent-Length: {5 * 1024 * 1024}\r\n\r\n{{}}").Answer, "an answer that is too long");
-        Same(null, Ask("nonsense\r\n\r\n").Answer, "nonsense");
-        Same(null, new GitHubReleases(new Uri("http://127.0.0.1:9/")).Latest().GetAwaiter().GetResult(), "nobody there");
+        var world = new World();
+        world.Releases.Answer = $"[{One("v9.9.1", "PassTunnel-9.9.1.zip")},{One("v9.9.0", "PassTunnel-9.9.0.zip")},{One("v9.8.7")},{One("v9.8.6")}]";
+        Check(world);
+        Same(Newer, world.App.Settings.NewVersion, "the newest for Windows");
+        // The order is GitHub's, and is not believed.
+        world.Releases.Answer = $"[{One("v9.8.6")},{One("v9.8.7")},{One("v9.7.0")}]";
+        Check(world);
+        Same(Newer, world.App.Settings.NewVersion, "the newest of three");
     }
 
-    /// A server on this computer that answers once.
-    private static (string Request, byte[]? Answer) Ask(string response)
+    private static void Betas()
+    {
+        const string beta = "\"prerelease\":true,";
+        var list = $"[{One("v9.9.0-beta.2", more: beta)},{One("v9.9.0-beta.1", more: beta)},{One("v9.8.7")}]";
+        var world = new World { Releases = { Answer = list } };
+        That(!world.App.Settings.GetsBetas, "betas are on for a stable version");
+        Check(world);
+        Same(Newer, world.App.Settings.NewVersion, "with a stable version");
+        // The user wants them. It asks again without waiting for the next day.
+        world.Pass(61);
+        var asked = world.Releases.Asked;
+        world.App.Settings.GetsBetas = true;
+        world.Pass(1);
+        Same((asked + 1, new ReleaseVersion(9, 9, 0, 2)), (world.Releases.Asked, world.App.Settings.NewVersion!), "with betas");
+        world.Restart();
+        That(world.App.Settings.GetsBetas && world.App.Settings.NewVersion is { IsBeta: true }, "the setting is lost");
+        world.App.Settings.GetsBetas = false;
+        world.Pass(1);
+        That(!world.App.Settings.HasNewVersion, "a beta stays although it is not wanted");
+        world.Restart();
+        That(!world.App.Settings.GetsBetas && !world.App.Settings.HasNewVersion, "a beta is back after a restart");
+
+        // Whoever has a beta hears of the next, and of the version itself.
+        world = new World { Own = new(9, 9, 0, 1), Releases = { Answer = list } };
+        world.Restart();
+        That(world.App.Settings.GetsBetas, "betas are off for a beta");
+        Check(world);
+        Same(new ReleaseVersion(9, 9, 0, 2), world.App.Settings.NewVersion, "with a beta");
+        world.Releases.Answer = $"[{One("v9.9.0")},{list[1..]}";
+        Check(world);
+        Same(new ReleaseVersion(9, 9, 0), world.App.Settings.NewVersion, "the version after its betas");
+        // Not chosen, only taken from the version.
+        world.Own = new(9, 9, 0);
+        world.App.Settings.NotifyOnDrop = false;
+        world.Restart();
+        That(!world.App.Settings.GetsBetas, "betas stay on after the beta");
+    }
+
+    private static void BetasOffMeanwhile()
+    {
+        const string beta = "\"prerelease\":true,";
+        var list = $"[{One("v9.9.0-beta.2", more: beta)},{One("v9.8.7")}]";
+        // While the list is on its way, once with the button "Check now" and once with "Update".
+        foreach (var installs in new[] { false, true })
+        {
+            var world = Offer();
+            var settings = world.App.Settings;
+            settings.GetsBetas = true;
+            world.Releases.Answer = list;
+            if (installs) Check(world);
+            var waits = world.Releases.Waits = new();
+            if (installs) settings.Install.Execute(null);
+            else settings.CheckNow.Execute(null);
+            world.Loop.Settle();
+            settings.GetsBetas = false;
+            world.Pass(1);
+            world.Releases.Waits = null;
+            waits.SetResult(Encoding.UTF8.GetBytes(list));
+            world.Loop.Settle();
+            Same((UpdateState.Available, Newer), (settings.Update, settings.NewVersion), "the version for everybody");
+            // Whoever has clicked has seen the beta.
+            Same(0, world.Installer.Started.Count, "started");
+            Click(world);
+            Same("9.8.7", world.Installer.Chosen?.Version, "after another click");
+        }
+        // And nobody answers.
+        var silent = Offer();
+        silent.App.Settings.GetsBetas = true;
+        silent.Releases.Answer = list;
+        Check(silent);
+        That(silent.App.Settings.NewVersion is { IsBeta: true }, "no beta");
+        var none = silent.Releases.Waits = new();
+        silent.App.Settings.CheckNow.Execute(null);
+        silent.App.Settings.GetsBetas = false;
+        none.SetResult(null);
+        silent.Loop.Settle();
+        Same((UpdateState.Failed, false), (silent.App.Settings.Update, silent.App.Settings.HasNewVersion), "a beta without an answer");
+        // While the beta itself is.
+        var second = OfferBeta();
+        second.App.Settings.GetsBetas = true;
+        Check(second);
+        second.Releases.Holds = new();
+        Click(second);
+        Same(UpdateStep.Downloading, second.App.Settings.Step, "the beta");
+        second.App.Settings.GetsBetas = false;
+        second.Pass(1);
+        Same((UpdateStep.None, 0, 0), (second.App.Settings.Step, second.UpdateFolder.Files.Count, second.Installer.Started.Count), "after betas were turned off");
+    }
+
+    private static void Pages()
+    {
+        string Others(int from) => string.Join(',', Enumerable.Range(from, 100).Select(number => One($"v9.9.{number}", $"PassTunnel-9.9.{number}.zip")));
+        var world = new World { Releases = { Answer = $"[{Others(0)}]" } };
+        world.Releases.MorePages.Add(Answer("v9.8.7"));
+        Check(world);
+        Same((Newer, 2), (world.App.Settings.NewVersion, world.Releases.Asked), "on the second page");
+        world.Releases.MorePages.Clear();
+        for (var page = 1; page < 50; page++) world.Releases.MorePages.Add($"[{Others(page * 100)}]");
+        Check(world);
+        Same((UpdateState.UpToDate, 7), (world.App.Settings.Update, world.Releases.Asked), "pages without an end");
+        // The usual case is one request.
+        world.Releases.Answer = Answer("v9.8.7");
+        Check(world);
+        Same(8, world.Releases.Asked, "requests for a short list");
+    }
+
+    private static void ListEnds()
+    {
+        using var stop = new CancellationTokenSource(200);
+        try
+        {
+            Serve(server => new GitHubReleases(server).List(1, stop.Token), "");
+            throw new CheckFailed("it cannot be stopped");
+        }
+        catch (OperationCanceledException) { }
+        // Each byte is in time, but all of them would take minutes.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var drops = "HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n\r\n" + new string(' ', 2000);
+        Same(null, Serve(server => new GitHubReleases(server) { LongestAnswer = TimeSpan.FromSeconds(1) }.List(1, CancellationToken.None), isSlow: true, drops).Answer, "drop by drop");
+        That(clock.Elapsed < TimeSpan.FromSeconds(20), "it waits for every drop");
+        Same(false, Serve(server => new GitHubReleases(server) { LongestFile = TimeSpan.FromSeconds(1) }.Download(7, 50_000_000, new MemoryStream(), _ => { }, CancellationToken.None), isSlow: true, drops).Answer, "a file");
+    }
+
+    private static void Request()
+    {
+        var (requests, answer) = Serve(server => new GitHubReleases(server).List(1, CancellationToken.None), "HTTP/1.1 200 OK\r\nSet-Cookie: id=1\r\nContent-Length: 2\r\n\r\n[]");
+        Same("[]", Encoding.UTF8.GetString(answer!), "answer");
+        var lines = requests.Single().TrimEnd().Split("\r\n");
+        Same("GET /repos/PassTunnel/passtunnel/releases?per_page=100&page=1 HTTP/1.1", lines[0], "request");
+        Same("Accept: application/vnd.github+json, Host: *, User-Agent: PassTunnel", Headers(requests.Single()), "headers");
+        Same("https://api.github.com/repos/PassTunnel/passtunnel/releases", GitHubReleases.Address, "address");
+
+        foreach (var (what, response) in new[]
+        {
+            ("a redirect", "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 2\r\n\r\n[]"), ("no release", "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n[]"),
+            ("too many requests", "HTTP/1.1 403 rate limit exceeded\r\nContent-Length: 2\r\n\r\n[]"), ("a proxy that wants a password", "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 2\r\n\r\n[]"),
+            ("nonsense", "nonsense\r\n\r\n"), ("an answer that is cut", "HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n["),
+            ("an answer that is too long", $"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{new string(' ', 5 * 1024 * 1024)}")
+        })
+        {
+            (requests, answer) = Serve(server => new GitHubReleases(server).List(1, CancellationToken.None), response);
+            Same((null, 1), (answer, requests.Count), what);
+        }
+        Same(null, new GitHubReleases(new Uri("http://127.0.0.1:9/")).List(1, CancellationToken.None).GetAwaiter().GetResult(), "nobody there");
+    }
+
+    private static string Headers(string request) => string.Join(", ", request.TrimEnd().Split("\r\n")[1..].Order(StringComparer.Ordinal)
+        .Select(line => line.StartsWith("Host: ") ? "Host: *" : line));
+
+    private static (List<string> Requests, bool IsWhole, string Text) Download(long limit, params string[] responses)
+    {
+        var target = new MemoryStream();
+        var (requests, isWhole) = Serve(server => new GitHubReleases(server).Download(7, limit, target, _ => { }, CancellationToken.None), responses);
+        return (requests, isWhole, Encoding.UTF8.GetString(target.ToArray()));
+    }
+
+    private const string File3 = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+
+    private static void Redirects()
+    {
+        var (requests, isWhole, text) = Download(3, "HTTP/1.1 302 Found\r\nLocation: /storage?sig=1\r\nContent-Length: 0\r\n\r\n", File3);
+        Same((true, "abc"), (isWhole, text), "a download");
+        Same("GET /repos/PassTunnel/passtunnel/releases/assets/7 HTTP/1.1", requests[0].Split("\r\n")[0], "first request");
+        Same("GET /storage?sig=1 HTTP/1.1", requests[1].Split("\r\n")[0], "second request");
+        foreach (var request in requests) Same("Accept: application/octet-stream, Host: *, User-Agent: PassTunnel", Headers(request), "headers");
+        Same((true, "abc"), (Download(3, File3).IsWhole, Download(3, File3).Text), "without a redirect");
+        foreach (var other in new[] { "http://127.0.0.1:9/x", "https://evil.example.com/", "file:///etc/hosts", "" })
+            Same((false, 1), (Download(3, $"HTTP/1.1 302 Found\r\nLocation: {other}\r\nContent-Length: 0\r\n\r\n", File3) is var one ? one.IsWhole : true, one.Requests.Count), $"to \"{other}\"");
+        Same(false, Download(3, "HTTP/1.1 302 Found\r\nLocation: /a\r\nContent-Length: 0\r\n\r\n", "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n", File3).IsWhole, "twice");
+
+        That(GitHubReleases.MayFollow(null, new("https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=2")), "GitHub's storage is refused");
+        foreach (var other in new[]
+        {
+            "http://release-assets.githubusercontent.com/", "https://release-assets.githubusercontent.com:444/", "https://evil.example.com/", "https://evilgithubusercontent.com/",
+            "https://release-assets.githubusercontent.com.evil.example.com/", "https://a@release-assets.githubusercontent.com/", "https://evil.example.com/.githubusercontent.com", "file://a.githubusercontent.com/x"
+        }) That(!GitHubReleases.MayFollow(null, new(other)), $"it follows to {other}");
+        That(!GitHubReleases.MayFollow(null, new("/other", UriKind.Relative)), "it follows to nowhere");
+    }
+
+    private static void Cut()
+    {
+        Same(false, Download(9, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc").IsWhole, "cut");
+        Same(false, Download(2, File3).IsWhole, "too long");
+        Same(false, Download(2, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc").IsWhole, "too long without saying so");
+        Same(false, Download(9, "HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\n\r\nabc").IsWhole, "not there");
+        // What the disk says is not mistaken for the network.
+        try
+        {
+            Serve(server => new GitHubReleases(server).Download(7, 9, new MemoryStream(new byte[1]), _ => { }, CancellationToken.None), File3);
+            throw new CheckFailed("a full disk is not told");
+        }
+        catch (NotSupportedException) { /* What a MemoryStream says that cannot grow. */ }
+        using var stop = new CancellationTokenSource(200);
+        try
+        {
+            Serve(server => new GitHubReleases(server).Download(7, 9, new MemoryStream(), _ => { }, stop.Token), "");
+            throw new CheckFailed("it cannot be stopped");
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// A server on this computer that gives one of the responses to each request, the last one again and again. An empty one never comes.
+    private static (List<string> Requests, T Answer) Serve<T>(Func<Uri, Task<T>> ask, params string[] responses) => Serve(ask, isSlow: false, responses);
+
+    /// <param name="isSlow">What comes after the headers comes byte by byte.</param>
+    private static (List<string> Requests, T Answer) Serve<T>(Func<Uri, Task<T>> ask, bool isSlow, params string[] responses)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var request = Task.Run(async () =>
+        var requests = new List<string>();
+        _ = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
-            var stream = client.GetStream();
-            var buffer = new byte[64 * 1024];
-            var length = 0;
-            while (!Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n"))
+            while (true)
             {
-                var read = await stream.ReadAsync(buffer.AsMemory(length));
-                if (read == 0) break;
-                length += read;
+                var client = await listener.AcceptTcpClientAsync();
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        var stream = client.GetStream();
+                        while (true)
+                        {
+                            var buffer = new byte[64 * 1024];
+                            var length = 0;
+                            while (!Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n"))
+                            {
+                                var read = await stream.ReadAsync(buffer.AsMemory(length));
+                                if (read == 0) return;
+                                length += read;
+                            }
+                            string response;
+                            lock (requests)
+                            {
+                                requests.Add(Encoding.ASCII.GetString(buffer, 0, length));
+                                response = responses[Math.Min(requests.Count, responses.Length) - 1];
+                            }
+                            if (response == "") await Task.Delay(Timeout.Infinite);
+                            var bytes = Encoding.ASCII.GetBytes(response);
+                            var atOnce = isSlow ? response.IndexOf("\r\n\r\n") + 4 : bytes.Length;
+                            await stream.WriteAsync(bytes.AsMemory(0, atOnce));
+                            for (var at = atOnce; at < bytes.Length; at++)
+                            {
+                                await Task.Delay(50);
+                                await stream.WriteAsync(bytes.AsMemory(at, 1));
+                            }
+                            // Another connection for the next request, and the end of a body without a length.
+                            return;
+                        }
+                    }
+                });
             }
-            await stream.WriteAsync(Encoding.ASCII.GetBytes(response));
-            return Encoding.ASCII.GetString(buffer, 0, length);
         });
-        var answer = new GitHubReleases(new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/latest")).Latest().GetAwaiter().GetResult();
-        return (request.GetAwaiter().GetResult(), answer);
+        var answer = ask(new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/")).GetAwaiter().GetResult();
+        lock (requests) return ([.. requests], answer);
+    }
+
+    // MARK: installing
+
+    private static void Click(World world)
+    {
+        world.App.Settings.Install.Execute(null);
+        world.Loop.Settle();
+    }
+
+    private static World Found(World? world = null)
+    {
+        world = Offer(world);
+        Check(world);
+        That(world.App.Settings.ShowsInstall && !world.App.Settings.ShowsCheck, "there is no button to update");
+        return world;
+    }
+
+    private static void Refused(World world, UpdateProblem problem, string what, bool wasStarted = false)
+    {
+        var settings = world.App.Settings;
+        Same((UpdateStep.None, problem, true), (settings.Step, settings.Problem, settings.HasNewVersion), what);
+        That(settings.HasProblem && settings.ProblemText!.Length > 10 && settings.ShowsInstall && settings.CanCheckForUpdates, $"{what}: it does not go on");
+        Same(wasStarted ? 1 : 0, world.Installer.Started.Count, $"{what}: started");
+        That(world.UpdateFolder.Files.Count == 0 && !world.UpdateFolder.IsHeld, $"{what}: something is left in the folder");
+        settings.OpenDownload.Execute(null);
+        Same("https://github.com/PassTunnel/passtunnel/releases/tag/v9.8.7", world.Desktop.Opened.Last(), $"{what}: page");
+    }
+
+    private static void Clicked()
+    {
+        var world = Found();
+        Click(world);
+        Same((UpdateStep.Installing, null), (world.App.Settings.Step, world.App.Settings.Problem), "step");
+        var files = world.Installer.Started.Single();
+        That(files[UpdateFolder.Installer].SequenceEqual(Installer) && files[UpdateFolder.Statement].SequenceEqual(world.Releases.Assets[6]) && files.Count == 2, "other files");
+        // The list anew, then the small file, then the large one.
+        Same((2, "6 5"), (world.Releases.Asked, string.Join(' ', world.Releases.Downloaded)), "requests");
+        That(!world.App.Settings.CanCheckForUpdates && !world.Desktop.HasExited, "it can be clicked again, or the app has ended itself");
+        Click(world);
+        Same(1, world.Installer.Started.Count, "started");
+    }
+
+    private static void OnlyWhatWasClicked()
+    {
+        foreach (var other in new[] { "9.8.6", "9.8.8" })
+        {
+            var world = Found();
+            world.Releases.Answer = Answer($"v{other}");
+            world.Releases.Assets[6] = Signed(other, Installer);
+            Click(world);
+            Same((other, UpdateStep.None, 0, 0), (world.App.Settings.NewVersion!.ToString(), world.App.Settings.Step, world.Releases.Downloaded.Count, world.Installer.Started.Count), "the first click");
+            That(world.App.Settings.ShowsInstall && world.App.Settings.UpdateText.Contains(other), "it is not shown");
+            Click(world);
+            Same(other, world.Installer.Chosen?.Version, "the second click");
+        }
+        // It changes while the app asks about the connection.
+        var asked = new World();
+        asked.Connect(asked.Add());
+        Found(asked);
+        Click(asked);
+        asked.Releases.Answer = Answer("v9.8.8");
+        asked.Pass(120);
+        asked.Time.Set(Start.AddSeconds(2 * Day));
+        asked.Pass(1);
+        Same("9.8.8", asked.App.Settings.NewVersion!.ToString(), "looked meanwhile");
+        ((UpdateQuestion)asked.App.Dialog!).Update.Execute(null);
+        asked.Loop.Settle();
+        Same((0, 0), (asked.Releases.Downloaded.Count, asked.Installer.Started.Count), "after the answer");
+    }
+
+    private static void ShownIsInstalled()
+    {
+        var world = Found();
+        world.Pass(61);
+        world.Releases.Holds = new();
+        Click(world);
+        var asked = world.Releases.Asked;
+        world.Releases.Answer = $"[{One("v9.9.0-beta.2", more: "\"prerelease\":true,")},{One("v9.9.0")}]";
+        world.App.Settings.GetsBetas = true;
+        world.Time.Set(Start.AddSeconds(2 * Day));
+        world.Pass(5);
+        Same((UpdateStep.Downloading, Newer, asked), (world.App.Settings.Step, world.App.Settings.NewVersion, world.Releases.Asked), "while it downloads");
+        world.App.Settings.CancelInstall.Execute(null);
+        world.Pass(5);
+        Same((UpdateStep.None, new ReleaseVersion(9, 9, 0)), (world.App.Settings.Step, world.App.Settings.NewVersion!), "afterwards");
+    }
+
+    private static void NotSigned()
+    {
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        foreach (var (what, statement) in new (string, byte[])[]
+        {
+            ("another key", Signed("9.8.7", Installer, other)), ("nothing", []), ("a page of a proxy", "<html>Sign in</html>"u8.ToArray()), ("another version", Signed("9.8.8", Installer)),
+            ("too long", new byte[UpdateStatement.MaxBytes + 1])
+        })
+        {
+            var world = Found();
+            world.Releases.Assets[6] = statement;
+            Click(world);
+            Refused(world, what == "too long" ? UpdateProblem.NoAnswer : UpdateProblem.NotGenuine, what);
+            Same("6", string.Join(' ', world.Releases.Downloaded), "downloads");
+        }
+    }
+
+    private static void Downgrade()
+    {
+        // The list says 9.8.7, but the files are those of the version before, with their true signature.
+        var world = Found();
+        world.Releases.Assets[6] = Signed("1.7.0", Installer);
+        Click(world);
+        Refused(world, UpdateProblem.NotGenuine, "an older version");
+        // The app does not get as far with a list that has only old ones.
+        world.Releases.Answer = Answer("v1.7.0");
+        Click(world);
+        Same((UpdateState.UpToDate, false, 0), (world.App.Settings.Update, world.App.Settings.HasNewVersion, world.Installer.Started.Count), "a list with an old one");
+    }
+
+    private static void OtherFile()
+    {
+        var changed = Installer.ToArray();
+        changed[^1] ^= 1;
+        foreach (var (what, file, problem) in new (string, byte[], UpdateProblem)[]
+        {
+            ("one byte changed", changed, UpdateProblem.NotGenuine), ("cut", Installer[..^1], UpdateProblem.NoAnswer), ("too long", [.. Installer, 0], UpdateProblem.NotGenuine),
+            ("without an end", new byte[5_000_000], UpdateProblem.NotGenuine), ("empty", [], UpdateProblem.NoAnswer)
+        })
+        {
+            var world = Found();
+            world.Releases.Assets[5] = file;
+            Click(world);
+            Refused(world, problem, what);
+        }
+    }
+
+    private static void Problems()
+    {
+        var world = Found();
+        world.Releases.Assets.Remove(5);
+        Click(world);
+        Refused(world, UpdateProblem.NoAnswer, "no answer for the file");
+        // The next try takes the words away.
+        world = Offer(world);
+        world.Installer.HasDesktop = false;
+        Click(world);
+        Refused(world, UpdateProblem.NoDesktop, "no desktop");
+
+        foreach (var (code, problem) in new[] { (0x80070070, UpdateProblem.NoRoom), (0x80070027, UpdateProblem.NoRoom), (0x80070020, UpdateProblem.Failed) })
+        {
+            world = Found();
+            world.UpdateFolder.Error = unchecked((int)code);
+            Click(world);
+            Refused(world, problem, $"the disk says {code:x}");
+        }
+        foreach (var problem in new[] { UpdateProblem.Declined, UpdateProblem.Failed, UpdateProblem.NotGenuine, UpdateProblem.Busy })
+        {
+            world = Found();
+            world.Installer.Problem = problem;
+            Click(world);
+            Refused(world, problem, "after Windows' question", wasStarted: true);
+        }
+        world = Found();
+        world.UpdateFolder.IsHeld = true;
+        Click(world);
+        Same((UpdateStep.None, UpdateProblem.Busy, 0), (world.App.Settings.Step, world.App.Settings.Problem, world.Releases.Downloaded.Count), "another one downloads");
+        world = Found();
+        world.Installer.Last = new(Newer, null, Start);
+        Click(world);
+        Refused(world, UpdateProblem.Busy, "an installer runs");
+        world.App.Settings.CheckNow.Execute(null);
+        That(!world.App.Settings.HasProblem, "the words stay after another question");
+
+        // Nobody answers when the list is asked for again.
+        world = Found();
+        world.Releases.Answer = null;
+        Click(world);
+        Same((UpdateState.Failed, UpdateStep.None, true, 0), (world.App.Settings.Update, world.App.Settings.Step, world.App.Settings.HasNewVersion, world.Releases.Downloaded.Count), "no list");
+        foreach (var problem in Enum.GetValues<UpdateProblem>())
+        {
+            world.App.Settings.Problem = problem;
+            That(world.App.Settings.ProblemText!.EndsWith('.'), $"no words for {problem}");
+        }
+    }
+
+    private static void OnlyPage()
+    {
+        foreach (var isInstalled in new[] { true, false })
+        {
+            var world = Offer();
+            if (isInstalled) world.UpdateKey = null;
+            else world.Installer.IsInstalled = false;
+            world.Restart();
+            Check(world);
+            That(world.App.Settings is { HasNewVersion: true, ShowsInstall: false, ShowsCheck: true }, "there is a button to update");
+            Click(world);
+            Refuses(world);
+        }
+        var unsigned = Offer();
+        unsigned.Releases.Answer = unsigned.Releases.Answer!.Replace(".update", ".other");
+        Check(unsigned);
+        That(unsigned.App.Settings is { HasNewVersion: true, ShowsInstall: false, ShowsCheck: true }, "a release without a signature has a button to update");
+        Click(unsigned);
+        Refuses(unsigned);
+        unsigned.Restart();
+        That(unsigned.App.Settings is { HasNewVersion: true, ShowsInstall: false, ShowsCheck: true }, "it has the button after a restart");
+        // The next one has it again.
+        Check(Offer(unsigned));
+        That(unsigned.App.Settings.ShowsInstall, "there is no button any more");
+
+        static void Refuses(World world) =>
+            Same((UpdateProblem.NotFromHere, 0, 0), (world.App.Settings.Problem, world.Releases.Downloaded.Count, world.Installer.Started.Count), "a click that cannot be");
+    }
+
+    private static void Cancelled()
+    {
+        var world = Found();
+        world.Releases.Holds = new();
+        Click(world);
+        var settings = world.App.Settings;
+        Same((UpdateStep.Downloading, true, true, false, false), (settings.Step, settings.Downloaded is > 0.4 and < 0.6, settings.IsDownloading, settings.ShowsInstall, settings.ShowsCheck), "while it downloads");
+        world.Pass(5);
+        settings.CancelInstall.Execute(null);
+        world.Loop.Settle();
+        Same((UpdateStep.None, null, 0, 0), (settings.Step, settings.Problem, world.UpdateFolder.Files.Count, world.Installer.Started.Count), "after it was cancelled");
+        That(!world.UpdateFolder.IsHeld && settings.ShowsInstall, "it cannot be tried again");
+        world.Releases.Holds = null;
+        Click(world);
+        Same(UpdateStep.Installing, settings.Step, "the second try");
+        settings.CancelInstall.Execute(null);
+        Same(UpdateStep.Installing, settings.Step, "cancelled too late");
+    }
+
+    private static void AsksFirst()
+    {
+        var world = new World();
+        world.Connect(world.Add());
+        Found(world);
+        Click(world);
+        var question = world.App.Dialog as UpdateQuestion ?? throw new CheckFailed("it does not ask");
+        That(question.Text.Contains("Work") && world.Releases.Downloaded.Count == 0, "the question");
+        question.Close.Execute(null);
+        world.Loop.Settle();
+        Same((0, 0, UpdateStep.None, true), (world.Releases.Downloaded.Count, world.Installer.Started.Count, world.App.Settings.Step, world.Find("Work").IsUp), "after a no");
+
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        // The installer ends the connection, when it is sure that there is something to install.
+        Same((1, UpdateStep.Installing, true, false), (world.Installer.Started.Count, world.App.Settings.Step, world.Find("Work").IsUp, world.App.HasDialog), "after a yes");
+    }
+
+    private static void ToldWhat()
+    {
+        var world = Found();
+        Click(world);
+        Same(("9.8.7", Convert.ToHexStringLower(SHA256.HashData(Installer)), false), world.Installer.Chosen!.Value, "without a connection");
+        world = new World();
+        world.Connect(world.Add());
+        Found(world);
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        That(world.Installer.Chosen is { EndsConnection: true }, "a connection may end");
+        // It ended by itself while the update was loaded. Whoever connects now was not meant.
+        world = new World();
+        var profile = world.Add();
+        world.Connect(profile);
+        Found(world);
+        world.Releases.Holds = new();
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        world.Find("Work").Act.Execute(null);
+        world.Loop.Settle();
+        That(!world.Find("Work").IsUp, "it is still connected");
+        world.Releases.Holds.SetResult(true);
+        world.Loop.Settle();
+        That(world.Installer.Chosen is { EndsConnection: false }, "a yes stays for a later connection");
+    }
+
+    private static void AsksForOthers()
+    {
+        var world = Found();
+        world.Installer.HasConnection = true;
+        Click(world);
+        var question = world.App.Dialog as UpdateQuestion ?? throw new CheckFailed("it does not ask");
+        That(question.Text == Texts.UpdateQuestionOther && world.Releases.Downloaded.Count == 0, "the question");
+        question.Close.Execute(null);
+        world.Loop.Settle();
+        Same((0, UpdateStep.None), (world.Installer.Started.Count, world.App.Settings.Step), "after a no");
+        Click(world);
+        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
+        world.Loop.Settle();
+        That(world.Installer.Chosen is { EndsConnection: true }, "after a yes");
+    }
+
+    private static void LastRead()
+    {
+        LastUpdate? Read(string? text, bool runs = true) => LastUpdate.Read(() => text, () => runs);
+        var began = $"9.8.7 - {Start.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}";
+        Same(new LastUpdate(Newer, null, Start), Read(began), "while it works");
+        Same(new LastUpdate(Newer, 1, Start), Read(began, runs: false), "without a process");
+        Same(new LastUpdate(Newer, 27, Start), Read(began.Replace('-', '#').Replace(" # ", " 27 ").Replace('#', '-')), "its end");
+        var record = began;
+        Same(new LastUpdate(Newer, 27, Start), LastUpdate.Read(() => record, () =>
+        {
+            record = record.Replace(" - ", " 27 ");
+            return false;
+        }), "an end that comes between the two looks");
+        foreach (var text in new[] { null, "", "9.8.7", "9.8 0 2026-12-23T10:00:00Z", "9.8.7 0 yesterday", began + " more" }) Same(null, Read(text), $"\"{text}\"");
+    }
+
+    private static void AsksAgain()
+    {
+        foreach (var says in new[] { true, false })
+        {
+            var world = new World();
+            var profile = world.Add();
+            Found(world);
+            world.Releases.Holds = new();
+            Click(world);
+            world.Desktop.IsWindowVisible = false;
+            world.Connect(profile);
+            world.App.StartEdit(profile);
+            var edit = world.App.Dialog;
+            world.Releases.Holds.SetResult(true);
+            world.Loop.Settle();
+            world.Pass(5);
+            That(world.App.Dialog == edit && world.Installer.Started.Count == 0, "a form is lost");
+            world.App.Dialog = null;
+            world.Pass(1);
+            var question = world.App.Dialog as UpdateQuestion ?? throw new CheckFailed("it does not ask about the new connection");
+            That(world.Desktop.IsWindowVisible, "nobody sees the question");
+            (says ? question.Update : question.Close).Execute(null);
+            world.Loop.Settle();
+            Same((says ? 1 : 0, says ? UpdateStep.Installing : UpdateStep.None), (world.Installer.Started.Count, world.App.Settings.Step), "after the answer");
+        }
+    }
+
+    private static void NeverAlone()
+    {
+        var world = Offer();
+        world.Pass(120);
+        world.Time.Set(Start.AddSeconds(5 * Day));
+        world.Pass(1);
+        world.Restart();
+        world.Pass(120);
+        That(world.App.Settings.HasNewVersion, "it was not found");
+        Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Started.Count), "downloads and starts without a click");
+    }
+
+    private static void InstallerEnds()
+    {
+        var world = Found();
+        Click(world);
+        world.Pass(20);
+        Same(UpdateStep.Installing, world.App.Settings.Step, "while it works");
+        world.Installer.Last = new(Newer, 25, Start);
+        world.Pass(2);
+        Refused(world, UpdateProblem.Failed, "after it has ended", wasStarted: true);
+    }
+
+    private static void Folders()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(World.Folder, "update-root")).FullName;
+        var folder = new UpdateFolder(root);
+        folder.Clear();
+        That(!Directory.Exists(Path.Combine(root, "update")), "it makes a folder to empty it");
+        using (var held = folder.Open())
+        {
+            using (var file = folder.Create(UpdateFolder.Installer)) file.Write("x"u8);
+            Same(null, new UpdateFolder(root).Open(), "a second one");
+            new UpdateFolder(root).Clear();
+            That(File.Exists(Path.Combine(root, "update", "installer.exe")), "another app empties the folder");
+        }
+        using (new UpdateFolder(root).Open()) That(!File.Exists(Path.Combine(root, "update", "installer.exe")), "what was there before is still there");
+        folder.Clear();
+        That(!Directory.Exists(Path.Combine(root, "update")), "the folder stays");
     }
 }

@@ -391,7 +391,7 @@ internal static class ConnectChecks
         world.Pass(900);
         Same(1, world.Service.Connects.Count(), "connects");
         Same(FailureKind.Dropped, Failed(work).Kind, "failure");
-        Same("the server no longer answers: ping-exit", Failed(work).Reason, "the reason");
+        Same(("the server no longer answers", "ping-exit"), (Failed(work).Reason, Failed(work).Word), "the reason, and OpenVPN's word");
 
         (world, work) = Ready();
         world.Connect(work);
@@ -641,6 +641,7 @@ internal static class ConnectChecks
             (new("sign_in_expired", null, true), true, FailureKind.SignInExpired, null),
             (new("sign_in_unavailable", null, true), true, FailureKind.Other, "could not check"),
             (new("connect_failed", Reason: Reasons.Timeout), false, FailureKind.Unreachable, "60 s"),
+            (new("connect_failed", "signing in", Reason: Reasons.Timeout), true, FailureKind.Unreachable, "60 s"),
             (new("connect_failed", "ping-restart", Reason: Reasons.ServerLost), true, FailureKind.Unreachable, "ping-restart"),
             (new("connect_failed", "server_poll", Reason: Reasons.OpenVpnExited), false, FailureKind.Unreachable, "server_poll"),
             // It had the sign-in, so a server did answer.

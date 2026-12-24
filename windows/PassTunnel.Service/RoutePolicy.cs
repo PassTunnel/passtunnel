@@ -42,8 +42,8 @@ internal sealed record ReportedRoutes(
     IPEndPoint? Server, IPAddress? VpnGateway, IPAddress? NetGateway, int RedirectIpv4, bool RedirectIpv6,
     (string? Network, string? Netmask, string? Gateway)[] Routes, string[] Ipv6Routes);
 
-/// What to add. `IsFull`: all IPv4 traffic goes into the tunnel.
-internal sealed record RoutePlan(Route[] Routes, bool IsFull, bool BlocksIpv6, string[] LeftOut);
+/// What to add. `IsFull`: all IPv4 traffic goes into the tunnel. `NotNeeded` are the routes that nobody misses, for the log alone.
+internal sealed record RoutePlan(Route[] Routes, bool IsFull, bool BlocksIpv6, string[] LeftOut, string[] NotNeeded);
 
 /// The rules for routes. As on the Mac, networks this computer is in stay local, and one route that cannot be used does not end
 /// the session: it is left out, and the reply says so. What would leave the VPN half-way ends it: the route to the server
@@ -81,7 +81,7 @@ internal static class RoutePolicy
         }
 
         var routes = new List<Route>();
-        var leftOut = new List<string>();
+        var (leftOut, notNeeded) = (new List<string>(), new List<string>());
         foreach (var (route, parsed) in reported.Routes.Zip(networks))
         {
             if (parsed is not { } network)
@@ -95,6 +95,8 @@ internal static class RoutePolicy
             // Windows never gets a default route from here: a full tunnel is the two halves, added below.
             if (isFull && isThroughTunnel && network.PrefixLength <= 1) { }
             else if (isThroughTunnel && network.IsInside(tunnel.Network)) { /* Comes with the address. */ }
+            // It must not go into the tunnel, and the way to it is seen to below.
+            else if (network.PrefixLength == 32 && network.BaseAddress.Equals(reported.Server?.Address)) notNeeded.Add($"route {network} (the VPN server itself)");
             else if (WhyNot(network) is { } reason) leftOut.Add($"route {network} ({reason})");
             else if (routes.All(added => added.Prefix != network))
                 routes.Add(isThroughTunnel ? new Route(adapter, network, gateway!) : new Route(uplink!.Adapter, network, uplink.NextHop));
@@ -103,7 +105,6 @@ internal static class RoutePolicy
             {
                 if (!isThroughTunnel && uplink == null) return "unknown gateway";
                 if (network.PrefixLength == 0 || isFull && network.PrefixLength == 1 || Ipv4.IsReserved(network)) return "not allowed";
-                if (network.PrefixLength == 32 && network.BaseAddress.Equals(reported.Server?.Address)) return "the VPN server itself";
                 // A wider route is fine: the more specific one of the other adapter wins. A default route is there to be narrowed.
                 var around = others.Where(other => other.Prefix.PrefixLength > 0 && network.IsInside(other.Prefix)).ToArray();
                 if (around.Any(other => other.IsOnLink)) return "this computer is in that network";
@@ -126,7 +127,7 @@ internal static class RoutePolicy
         // IPv6 is not carried yet. Where all of it was meant to go into the tunnel, it must not go around it.
         var ipv6 = reported.Ipv6Routes.Select(OpenVpnControl.Clean).ToArray();
         leftOut.AddRange(ipv6.Select(route => $"route {route} (IPv6)"));
-        return new RoutePlan([.. routes], isFull, isFull || reported.RedirectIpv6 || IsAllIpv6(ipv6), [.. leftOut]);
+        return new RoutePlan([.. routes], isFull, isFull || reported.RedirectIpv6 || IsAllIpv6(ipv6), [.. leftOut], [.. notNeeded]);
     }
 
     /// Whether Windows will send to `address` through the tunnel: the longest prefix wins.

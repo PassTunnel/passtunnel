@@ -99,10 +99,16 @@ public sealed class AppState : Observable
     {
         { IsUp: true } profile => string.Format(Texts.ConnectedTo, profile.Name),
         { IsDisconnecting: true } => Texts.Disconnecting,
+        { Reconnect: not null } profile => string.Format(Texts.ReconnectingTo, profile.Name),
         { } => Texts.Connecting,
         null => Texts.NotConnected
     };
-    public string TrayTip => Active is { IsUp: true } profile ? string.Format(Texts.TrayConnected, profile.Name) : Texts.TrayNotConnected;
+    public string TrayTip => Active switch
+    {
+        { IsUp: true } profile => string.Format(Texts.TrayConnected, profile.Name),
+        { Reconnect: not null, IsDisconnecting: false } profile => string.Format(Texts.TrayReconnecting, profile.Name),
+        _ => Texts.TrayNotConnected
+    };
 
     public Command OpenAdd => new(StartAdd);
     public Command OpenSettings => new(() => Page = Settings);
@@ -132,7 +138,7 @@ public sealed class AppState : Observable
     public void Connect(ProfileState profile, ProfileState? agreed, (string? Password, string? Code)? typed = null)
     {
         if (profile.IsAccount) return;
-        if (profiles.Find(other => other is { IsActive: true, CanAct: true } && other != profile && other != agreed) is { } active)
+        if (profiles.Find(other => other is { HoldsConnection: true, CanAct: true } && other != profile && other != agreed) is { } active)
             Ask(new SwitchQuestion(active, profile, this));
         else if (profile.Asks && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
         else

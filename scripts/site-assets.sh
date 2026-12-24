@@ -1,7 +1,8 @@
 #!/bin/bash
 # Regenerates every image of the website in site/assets/img/ (see docs/WEBSITE.md, "Images").
 #
-#   scripts/site-assets.sh
+#   scripts/site-assets.sh             everything
+#   scripts/site-assets.sh --windows   only the screenshots of the Windows app and the social image
 #
 # Builds the app and runs its offscreen renderer (PASSTUNNEL_RENDER, at backing scale 4) with sample
 # profiles, a temporary support folder and a throwaway Keychain service: nothing is shown on screen,
@@ -11,9 +12,12 @@
 # touch icon come from Resources/AppIcon.icns, and the 1200x630 social image is scripts/site/og.html
 # rendered with headless Google Chrome.
 #
+# The screenshots of the Windows app come from Tests/windows/app-pictures, which draws its real views
+# with sample profiles and runs on a Mac too.
+#
 # It also writes the images the README shows to docs/images/ (the 2x screenshots as PNG).
 #
-# Needs macOS with Xcode, cwebp (brew install webp) and Google Chrome (or CHROME=/path/to/chrome).
+# Needs macOS with Xcode, the .NET SDK, cwebp (brew install webp) and Google Chrome (or CHROME=/path/to/chrome).
 # After a run, check that the width and height attributes and the srcset width descriptors in
 # site/index.html still match the sizes printed at the end.
 set -euo pipefail
@@ -22,24 +26,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/site/assets/img"
 CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 
+[[ $# -eq 0 || ( $# -eq 1 && "$1" == --windows ) ]] || { echo "usage: $0 [--windows]" >&2; exit 2; }
+ONLY_WINDOWS="${1:-}"
+
 die() { echo "error: $*" >&2; exit 1; }
 
 [[ "$(uname -s)" == Darwin ]] || die "this script needs macOS (it runs the app's renderer)"
 command -v cwebp >/dev/null || die "cwebp is missing (brew install webp)"
+command -v dotnet >/dev/null || die "the .NET SDK is missing (it draws the Windows app)"
 command -v sips >/dev/null || die "sips is missing"
 [[ -x "$CHROME" ]] || die "Google Chrome not found at $CHROME (set CHROME=...)"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-
-echo "==> Building the app"
-cd "$ROOT"
-swift build --product PassTunnel >/dev/null
-BIN="$(swift build --show-bin-path)/PassTunnel"
-
-echo "==> Rendering (offscreen, sample data only)"
-RENDER="$TMP/render"
-PASSTUNNEL_RENDER_SCALE=4 PASSTUNNEL_RENDER="$RENDER" "$BIN" >/dev/null
 
 width() { sips -g pixelWidth "$1" | awk '/pixelWidth/ { print $2 }'; }
 height() { sips -g pixelHeight "$1" | awk '/pixelHeight/ { print $2 }'; }
@@ -50,7 +49,7 @@ same_size() {
         die "$(basename "$1") and $(basename "$2") differ in size"
 }
 
-rm -rf "$OUT"
+[[ -n "$ONLY_WINDOWS" ]] || rm -rf "$OUT"
 mkdir -p "$OUT"
 
 # webp SOURCE NAME WIDTH: NAME.webp at WIDTH px (1x) and NAME@2x.webp at twice that, lossless.
@@ -82,6 +81,18 @@ themed() {
     shot "$1-dark.png" "$2-dark" "$3" "${4:-0}"
 }
 
+command -v dwebp >/dev/null || die "dwebp is missing (brew install webp)"
+
+if [[ -z "$ONLY_WINDOWS" ]]; then
+echo "==> Building the app"
+cd "$ROOT"
+swift build --product PassTunnel >/dev/null
+BIN="$(swift build --show-bin-path)/PassTunnel"
+
+echo "==> Rendering (offscreen, sample data only)"
+RENDER="$TMP/render"
+PASSTUNNEL_RENDER_SCALE=4 PASSTUNNEL_RENDER="$RENDER" "$BIN" >/dev/null
+
 echo "==> Converting screenshots"
 themed "$RENDER/main-split-hero" hero 640                       # hero: a narrow split window (800 pt), two tunnels
 themed "$RENDER/main-split" main 640                            # README: the split window, six tunnels (not on the page)
@@ -94,7 +105,6 @@ themed "$RENDER/first-run" first-run 520                        # first run: imp
 themed "$RENDER/settings-general" settings-general 400 190
 
 echo "==> README images (docs/images/, the 2x screenshots as PNG)"
-command -v dwebp >/dev/null || die "dwebp is missing (brew install webp)"
 README_OUT="$ROOT/docs/images"
 rm -rf "$README_OUT"
 mkdir -p "$README_OUT"
@@ -116,6 +126,26 @@ for size in 28 32 72; do
 done
 sips -z 64 64 "$TMP/icon.png" --out "$OUT/favicon.png" >/dev/null
 sips -z 180 180 "$TMP/icon.png" --out "$OUT/apple-touch-icon.png" >/dev/null
+fi
+
+# windows SOURCE_BASE NAME WIDTH [X Y W H]: the light and the dark picture of the Windows app, cut to X Y W H first.
+windows() {
+    local theme crop=()
+    (( $# < 7 )) || crop=(-crop "$4" "$5" "$6" "$7")
+    same_size "$WINDOWS/$1-light.png" "$WINDOWS/$1-dark.png"
+    for theme in light dark; do
+        cwebp -quiet -lossless -z 9 -exact -metadata none ${crop[@]+"${crop[@]}"} "$WINDOWS/$1-$theme.png" -o "$TMP/cut.webp"
+        dwebp -quiet "$TMP/cut.webp" -o "$TMP/$2-$theme.png"
+        shot "$TMP/$2-$theme.png" "$2-$theme" "$3"
+    done
+}
+
+echo "==> The Windows app (offscreen, sample data only)"
+WINDOWS="$TMP/windows"
+LC_ALL=en_US.UTF-8 dotnet run --project "$ROOT/Tests/windows/app-pictures" -- "$WINDOWS" >/dev/null
+windows 05-connected win-main 720                               # hero: a connected profile
+windows 19-reconnect-waiting win-reconnect 640                  # after a lost connection
+windows 14-tray win-tray 360 48 108 720 624                     # the panel in the notification area, without the desktop around it
 
 echo "==> Social preview image (headless Chrome)"
 "$CHROME" --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check \

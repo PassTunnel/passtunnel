@@ -1,0 +1,84 @@
+# Builds the installer for Windows as others get it (docs/WINDOWS_INSTALLER.md), without any secret. Other workflows call it: windows-beta.yml now, and
+# release.yml when a stable release has the installer. It makes the artifact "windows-release" with the three files of
+# scripts/build-windows-installer.ps1, and tells their hashes as an output, so that whoever signs and publishes them can compare: an artifact can be
+# replaced, and the output of a job that has ended cannot.
+name: Windows build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: X.Y.Z or X.Y.Z-beta.N
+        type: string
+        required: true
+    outputs:
+      hashes:
+        description: One line "SHA-256  name" for each file
+        value: ${{ jobs.build.outputs.hashes }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: Build the installer
+    runs-on: windows-2025
+    timeout-minutes: 120
+    outputs:
+      hashes: ${{ steps.hashes.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # First, because it takes a minute and the rest much longer. It also checks the version.
+      - name: Check the hashes of all packages
+        timeout-minutes: 10
+        run: ./scripts/build-windows-installer.ps1 -Version $env:VERSION -PackagesOnly -Work "$env:RUNNER_TEMP/installer-work"
+
+      - name: Install Swift 6.4.1
+        timeout-minutes: 15
+        run: ./scripts/install-swift-windows.ps1
+
+      # As in windows-installer.yml.
+      - name: Build the shared code for the service and the app
+        timeout-minutes: 50
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP 'swift-core'
+          foreach ($library in @{ Name = 'PassTunnelServiceCore'; Variable = 'SERVICE_CORE' }, @{ Name = 'PassTunnelAppCore'; Variable = 'APP_CORE' }) {
+            ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $library.Name --static-swift-stdlib
+            if ($LASTEXITCODE -ne 0) { throw "swift build of $($library.Name) failed with $LASTEXITCODE" }
+            $dll = Get-ChildItem -LiteralPath $scratch -Filter "$($library.Name).dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if (!$dll) { throw "swift build made no $($library.Name).dll" }
+            "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          }
+
+      # The script looks into the finished programs: they must have the key windows/Shared/update-key.pem and no other, and ask GitHub alone.
+      - name: Build the installer
+        timeout-minutes: 20
+        run: |
+          ./scripts/build-windows-installer.ps1 -Version $env:VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE `
+            -Output "$env:RUNNER_TEMP/installer" -Work "$env:RUNNER_TEMP/installer-work"
+
+      - name: Tell the hashes
+        id: hashes
+        run: |
+          $lines = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/installer" -File | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
+          $lines
+          @('hashes<<END-OF-HASHES') + $lines + 'END-OF-HASHES' | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+
+      - name: Upload the files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/installer/
+          if-no-files-found: error
+          retention-days: 14

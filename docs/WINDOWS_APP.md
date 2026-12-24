@@ -1,6 +1,6 @@
 # PassTunnel app for Windows
 
-What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It is not shipped yet.
+What the app in `windows/PassTunnel.App` stores, how it connects, and what it cannot do yet (issue #396). It ships as a beta.
 Its installer is in [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md). [APP.md](APP.md) is the spec for the Mac. Here is what is different, or decided anew for Windows.
 
 | Folder | |
@@ -18,8 +18,8 @@ It is C#/.NET with Avalonia, and has two parts beside it:
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
   Somebody who is added can connect at once. Everything but connecting works without the service, too.
 
-The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on
-([Updates](WINDOWS_INSTALLER.md#updates)). It installs nothing. Everything else goes through the service's pipe, which is on this PC.
+The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, and downloads one when the user clicks "Update"
+([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC.
 
 ## Process model
 
@@ -37,16 +37,17 @@ so it is there in every terminal that is opened afterwards.
 ```text
 passtunnel list   [--json]
 passtunnel status [--json]
+passtunnel update [--check] [-y|--yes] [--json]
 ```
 
-It only reads. It starts no app, does not touch one that runs, and decrypts nothing: no password, code, secret, key or configuration is in what it prints,
+`list` and `status` only read. They start no app, do not touch one that runs, and decrypt nothing: no password, code, secret, key or configuration is in what they print,
 and neither are the words of a server, which can say anything.
 
 The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md)), with fewer fields, because the app for Windows can do less. It is a list in the order of the sidebar,
 empty without profiles. Without `--json` the same is there for people.
 
-- **`list`** needs no service: `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
-- **`status`** asks the service once, and gives up after 10 seconds: `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
+- **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+- **`status`** asks the service once, and gives up after 10 seconds: `auto_reconnect`, `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
 
 Only on Windows, because the service there remembers it:
 
@@ -54,6 +55,17 @@ Only on Windows, because the service there remembers it:
 |---|---|
 | `connect_milliseconds` | how long connecting took, from the moment the service began. Waiting for a fresh code is not in it |
 | `last_end` | how this user's last connection ended, with the profile it was: `at`, the service's `code` and `reason` ([the list](WINDOWS_PRIVILEGED_SERVICE.md#sign-in)), and `connect_milliseconds` if it had come up. Gone when the service starts again |
+
+While the app makes a [lost connection](#a-lost-connection) again, `state` is `disconnected`, or `connecting` once the service has begun a try, and there is more. `tries` and `next_try_at` are the Mac's:
+
+| Field | |
+|---|---|
+| `tries` | how many have failed. From zero again when the network is another one or the PC woke up |
+| `next_try_at` | when the next one begins, or when the code comes that a try waits for. Not there while one runs or without a network |
+| `reconnect` | only on Windows: the `phase` (`waiting`, also for a code, `no_network`, `connecting` or `stopped`), and `attempt` and `of`: which try of how many |
+
+After the app has given up, `reconnect` stays with the phase `stopped`, `stopped_at` and `reason`, until the next connect: `tries_used`, `sign_in_refused`, `sign_in_in_doubt`, `sign_in_expired`,
+`unstable`, `in_use`, `not_lost`, `no_use`, `unwanted` or `codes_in_doubt`. This comes from the app and not from the service, so the command only believes it while that app runs, and never against the service.
 
 If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
 service's fixed word for it here, not a sentence.
@@ -68,6 +80,18 @@ service's fixed word for it here, not a sentence.
 **The window and the command cannot disagree**: both ask the service which profile is connected and since when (`Live/TunnelStatus.cs`). The window asks every two seconds while
 connected. It also shows how long connecting took and, when nothing is connected, how the last connection ended.
 
+### Updating
+
+`passtunnel update` does what the button "Update" in the settings does, with the same checks ([Updates](WINDOWS_INSTALLER.md#updates)). Its JSON, errors and exit codes are the Mac's
+([UpdateReport](CLI-JSON.md#updatereport)). What is different here:
+
+- **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`,
+  also beside `error` when GitHub does not answer.
+  Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
+- **It ends a connection**, also one of another user of the PC, so it asks first. `--yes` answers that question and no other. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
+- **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
+- Betas are included if the settings of the app say so. If they are turned off while a beta is downloaded, it is not installed: `cancelled`, with the exit code 4.
+
 ## What it stores
 
 Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs with a roaming profile:
@@ -76,9 +100,11 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 |---|---|
 | `profiles\<id>.json` | one profile or account, with the fields of the Mac app's `profile.json` in it. The config, with its private key, the password and the code secret are encrypted. Name, server, user name and settings are not |
 | `used-codes` | which codes were sent, encrypted |
-| `session.json` | when the sign-in was sent, for an app that starts again while connected. Which profile it is, the service says |
+| `session.json` | for an app that starts again while connected: when the sign-in was sent, whether the user asked for the end, and how often in a row the connection did not hold. Which profile it is, the service says |
+| `reconnect.json` | while a lost connection is made again, and after that was given up: which profile, which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
-| `updates.json` | when it was last asked whether there is a newer version, and which |
+| `update` | a folder with the download of an update, only while one is being installed |
+| `updates.json` | when it was last asked whether there is a newer version, which, and whether it can be installed from the app |
 | `running` | open while the app runs, always empty |
 
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another
@@ -87,6 +113,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 - **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
 - Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account, and a profile that asks for something, as damaged and leaves it alone. Such a
   profile has `"version": 2` for that: 0.9.2 would send its password without the code. All other files keep version 1.
+- "Reconnect automatically" is the Mac's field `auto_reconnect` in the profile. A file without it is off. 0.9.5 and older read files with it, keep it and do nothing with it, so they stay at version 1.
 - **A damaged profile** is left as it is, and named in the sidebar. The others work. It counts as damage too if a profile with codes has no
   code secret, because the app would send the password alone.
 - If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again. A code
@@ -166,8 +193,8 @@ A server takes each one-time code once, and some lock an account after a few tha
 - This belongs to the code secret and not to the profile, because two profiles for one account have the same codes.
 - It also belongs to the period. A secret has other codes with another one, so after a wrong period was put right nobody waits for a code that was never sent.
 - Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
-  code up to that moment counts as used, and that is stored too.
-- After a sign-in was refused, nothing is tried again by itself.
+  code up to that moment counts as used, and that is stored too. The clock may have been ahead before, so for three days no code is sent without the user.
+- After a sign-in was refused, nothing is tried again by itself. That also holds for a [lost connection](#a-lost-connection).
 - All this is for codes that the app makes. One that the user types is sent as it is, as on the Mac: the app does not know when it ends.
 
 This holds for one user of one PC. **Two Windows users with the same VPN secret** know nothing of each other, and neither do two PCs or a phone: each can
@@ -177,11 +204,56 @@ send the same code once. The second is refused by the server, and its user has t
 
 - One connection at a time. To connect another profile the app asks, and ends the first one before.
 - When a connection drops there is a notification, if the setting is on, and the reason on the profile's page. It has no buttons. A
-  connection that the user ended is no drop.
+  connection that the user ended is no drop. If the server or a route was lost within 150 seconds after this PC's network changed, the app says that the network changed.
+  OpenVPN's own word for a lost server, such as `connection-reset`, is only in the service's log and reply and in "Copy details".
+  The line about the end has the service's time, because the app can learn of it much later, when the PC wakes up.
 - Address, routes and DNS come from the service's reply. So does the line of a profile that the service refuses.
 - What a server says when it refuses is shown as it is, except when the password, the code or both together are in it, also in Base64, hex or the usual
   escapes. Then its words are left out everywhere. They are left out as well when it refuses after the connection was up, because the app no longer knows what it sent.
 - "Copy details" is for the user's IT team. It has the server and the reason, but no user name, not even inside the server's own words.
+
+## A lost connection
+
+"Reconnect automatically if the link drops" in the editor makes a lost connection again without the user. It is off for every profile at first, also for those that were there before. It is not possible for
+a profile that asks for its password or code: what was typed is not kept. The rules are in `Live/Reconnector.cs`.
+
+**No account may get locked by it.** That comes before everything else:
+
+- Only a connection that was up is followed, and only if it got lost: the server or OpenVPN is gone, the address changed, something took away the routes, DNS or the filter, or the service ended or started
+  again. Not if somebody ended it, the user signed out, or the server asked for a new sign-in.
+- Right before it sends anything, also after a wait for a code, a try asks the service once more. If another program has signed in for this user since the connection was lost, the app stops, whatever became of it.
+  It compares the last end the service knows with the one it knows itself, and not their times: a clock can be set back.
+- A try is followed by another only if the service says that **no sign-in was sent**. After one that was refused, after one that was sent and did not connect, and when nobody knows, the app stops and says so.
+- A connection that drops again within 2 minutes counts as a failed try. After the third in a row the app stops, because each of them is a sign-in.
+- The codes go the usual way: each is written down before it is sent and never sent again. A try waits for the next code if this one was used, or has 5 seconds or less left, whatever the setting says.
+  A code with a period of 5 seconds or less always has so few, so there it is sent if it was not used. While nobody knows [which codes were used](#a-code-is-used-once), the app stops.
+
+**When:** after 5, 15 and 45 seconds, then every 30, ten tries in all. Without a network (no adapter with a gateway, apart from the VPN's own) it waits, for as long as it takes, and tries nothing. A network that comes or changes
+begins the count again, with a try after 2 quiet seconds. So does waking up, with a try 30 seconds later at the earliest: a laptop with Wi-Fi was measured to find names again after 42 seconds, and a PC can wake up for a moment only.
+From the moment Windows says that it sleeps until it says that it woke up, or the app ran on for 5 minutes, nothing begins, because a try that sleep cuts off can have sent its sign-in.
+The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
+network with them, only move the time of the one next try. A try that waited for its code meanwhile sends nothing, does not count, and begins again after the same quiet time.
+
+**Each try begins with what the service has.** If this profile is connected, the app takes that connection. If there is another one, it stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,
+the app asks what the service has: it goes on with a connection of this profile, and otherwise stops and says that it does not know. Cancel ends only a connection of this profile.
+
+**The user's word ends it at once**, also a try that is running: Cancel, connecting anything, deleting the profile, turning the switch off, Quit. So does Windows when it ends the app, for a sign-out or an update. A connection that
+the user wanted to end, and that the service did not confirm as ended, is not made again later.
+
+**After a restart of the app** no wait and no try goes on. A connection that is still up is followed as before, because the switch says so. `session.json` keeps what counts for that: whether the user asked for its
+end, and how often in a row it did not hold. A connection that the file does not know is shown and not followed.
+
+The page, the list, the notification area and `passtunnel status` show which try it is, when it comes, and why the app gave up. "Notify when a connection drops" also covers "reconnecting", "connected" and "could not reconnect", whether the window is
+visible or not.
+
+What is different from the Mac (decision D-7 in [ARCHITECTURE.md](ARCHITECTURE.md)):
+
+| Mac | Windows |
+|---|---|
+| tries again after some failures even if the sign-in was sent | never |
+| three tries, up to ten if the server does not answer | one count of ten, because only tries without a sign-in are repeated at all |
+| no limit for a connection that comes up and drops again and again | stops after the third |
+| needs `unattended` | the same thing: neither password nor code is asked |
 
 ## Clipboard
 
@@ -192,7 +264,8 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 ## What it cannot do yet
 
 - FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect. It has OpenVPN and codes only.
-- **Reconnect by itself**, after a drop, after sleep or at the start. The user has to connect again.
+- Connect by itself at the start. A lost connection it can [make again](#a-lost-connection).
+- Make a connection again when the server asks for a new sign-in. The service's answer does not tell a server that only wants a new code from one that has refused the old session.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
 - Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
@@ -204,7 +277,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 |---|---|
 | `Tests/windows/app` with the library | the logic, with a made-up clock, service and clipboard. Runs on a Mac too |
 | the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance |
-| the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. A user outside the group, and one whose service is stopped, get the right page |
+| the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. Then it loses the connection and makes it again: `openvpn.exe` is killed, a route is taken away, the server goes silent, the process is held for 40 seconds, which is the closest a runner comes to sleep, and at the end the PC gets another gateway while the app waits. Each sign-in has a code of its own, and after Cancel none follows. A user outside the group, and one whose service is stopped, get the right page |
 | `Tests/windows/app-pictures` | every view in light and dark, with example data, and what can be dropped on them |
 | `Tests/windows/app-start` | the real window, for a new user and with a stored profile, in light and dark |
 
@@ -215,4 +288,4 @@ dotnet run --project Tests/windows/app-pictures -- FOLDER
 ```
 
 The rest runs on GitHub: `whole` in the workflow "Windows OpenVPN tunnel", because it needs a server, and everything else in "Windows".
-**None of the checks that need Windows has run yet** with the app as it is described here.
+**Not tried:** a real sleep, a real change from Wi-Fi to cable, and Windows ending the app for a sign-out or an update while it reconnects.

@@ -58,6 +58,14 @@
           <Label Target="FormatField" Content="{x:Static t:Texts.CodeFormat}" Padding="0" />
           <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeFormat}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
         </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.ReconnectByItself}" />
+            <TextBlock Classes="note" Text="{Binding ReconnectWhy}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Reconnects}" IsEnabled="{Binding CanReconnect}"
+                        AutomationProperties.Name="{x:Static t:Texts.ReconnectByItself}" AutomationProperties.HelpText="{Binding ReconnectWhy}" />
+        </Grid>
         <TextBlock Classes="note" Text="{x:Static t:Texts.EditConnected}" IsVisible="{Binding IsActive}" />
       </StackPanel>
     </ScrollViewer>

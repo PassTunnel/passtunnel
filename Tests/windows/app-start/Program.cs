@@ -4,21 +4,21 @@ using Microsoft.Win32;
 using PassTunnel.App;
 using PassTunnel.App.Live;
 using PassTunnel.App.Start;
-using PassTunnel.App.State;
-using PassTunnel.App.Windows;
-using PassTunnel.CoreInterface;
 
+// PassTunnel.App.Start update ...
+// Clicks through an update: `UpdateClicks`.
+//
 // PassTunnel.App.Start PATH-OF-PassTunnel.exe FOLDER
 // Starts the app four times, with PassTunnelAppCore.dll beside it: for a user who has nothing yet, then with a stored profile, each with the
 // light and the dark apps of Windows. Puts pictures of its window into the folder. Fails if the app ends by itself, shows no window or not what
 // it should, logs an error or has a wrong title bar. A desktop that allows no picture is no failure.
 // The profile goes where the app of this user keeps its own, so this does not run for somebody who uses the app.
+if (args is ["update", ..]) return UpdateClicks.Run(args[1..]);
 if (args.Length != 2)
 {
     Console.Error.WriteLine("Which app, and which folder do the pictures go to?");
     return 2;
 }
-const string ProfileName = "Acme";
 const string themeKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", themeName = "AppsUseLightTheme";
 var (app, folder) = (Path.GetFullPath(args[0]), Path.GetFullPath(args[1]));
 Directory.CreateDirectory(folder);
@@ -34,7 +34,7 @@ try
 {
     foreach (var what in new[] { "empty", "profile" })
     {
-        if (what == "profile") StoreProfile();
+        if (what == "profile") Example.Store(app, folder);
         foreach (var theme in new[] { "light", "dark" })
         {
             Registry.SetValue(themeKey, themeName, theme == "light" ? 1 : 0, RegistryValueKind.DWord);
@@ -49,36 +49,12 @@ finally
 }
 return isFine ? 0 : 1;
 
-// As the app does it when a user adds a profile: read by the library, encrypted for this user.
-void StoreProfile()
-{
-    var library = new Library(new PassTunnelCore(Path.Combine(Path.GetDirectoryName(app)!, Library.FileName)));
-    using var report = library.Review("""
-        client
-        dev tun
-        remote vpn.example.com 1194 udp
-        auth-user-pass
-        remote-cert-tls server
-        block-outside-dns
-        <ca>
-        -----BEGIN CERTIFICATE-----
-        AAAA
-        -----END CERTIFICATE-----
-        </ca>
-        """u8.ToArray(), folder);
-    using var key = library.ReadSecret("JBSWY3DPEHPK3PXP");
-    new ProfileStore(new DiskFiles(data), new Dpapi(), library).Add(new ProfileChange
-    {
-        Name = ProfileName, UserName = "alice", Format = CodeFormat.Append, Report = report, FileName = "acme.ovpn", Password = "example", CodeKey = key
-    });
-}
-
 // The page behind the entry of the sidebar, because the first one can be about the service, which a runner does not have.
 void Open(string what, AutomationElement window)
 {
     var isProfile = what == "profile";
     var entries = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, isProfile ? ControlType.ListItem : ControlType.Button)).Cast<AutomationElement>().ToList();
-    var name = isProfile ? ProfileName : Texts.AddVpn;
+    var name = isProfile ? Example.Name : Texts.AddVpn;
     if (entries.FirstOrDefault(entry => entry.Current.Name.StartsWith(name)) is not { } found) throw new InvalidOperationException($"no \"{name}\" in the sidebar");
     if (isProfile) ((SelectionItemPattern)found.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
     else ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
