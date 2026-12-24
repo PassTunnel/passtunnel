@@ -19,8 +19,10 @@ Step 'the published beta itself, updated to this code' {
     $code = Invoke-Program (Get-Installer $NextVersion) @('/UPDATE')
     if ($code -ne 0) { throw "The update ended with $code. $(Get-SetupLogEnd)" }
     Assert-Installed $NextVersion
+    Assert-NothingInTheWay
     Connect-User $alice
     $null = Invoke-Client $alice @('disconnect')
+    Assert-NothingInTheWay
     Invoke-Uninstaller
 }
 Remove-Rest
@@ -79,6 +81,7 @@ Step 'somebody connects with the published beta while its service is stopped: no
     Assert-Installed $(if ($code) { $published } else { $NextVersion })
     if ($code) { $notShown.Add('a connect while the setup stops the service of the published beta: it came too early') }
     $null = Invoke-Client $alice @('disconnect')
+    $null = Assert-NothingInTheWay
     "the update ended with $code, and the one who connects heard: $answers"
 }
 Remove-Rest

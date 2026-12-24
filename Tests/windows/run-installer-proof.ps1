@@ -58,6 +58,8 @@ function Write-Evidence([string]$Text) { "[$([DateTime]::UtcNow.ToString('HH:mm:
 
 function Step([string]$Title, [scriptblock]$Body) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    # So that a machine that goes silent has said where.
+    Write-Evidence "BEGIN $Title"
     try {
         $detail = (& $Body) -join '; '
         Write-Evidence "PASS ${Title}: $detail ($($clock.Elapsed.TotalSeconds.ToString('0')) s)"

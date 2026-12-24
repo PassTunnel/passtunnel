@@ -180,6 +180,31 @@ Add-Type -Namespace PassTunnelProof -Name Pause -MemberDefinition @'
 function Suspend-Program($Process) { if ([PassTunnelProof.Pause]::NtSuspendProcess($Process.Handle)) { throw "$($Process.Name) could not be held." } }
 function Resume-Program($Process) { if ($Process -and !$Process.HasExited) { $null = [PassTunnelProof.Pause]::NtResumeProcess($Process.Handle) } }
 
+# Before anything is installed. The addresses that Windows gives itself come and go.
+$network = @(Get-NetworkState | Where-Object { $_ -notmatch ' 169\.254\.' })
+# Without a connection nothing of one may be left, or it would take the network from this computer: routes, servers for names, rules for names, filters.
+function Assert-NothingInTheWay {
+    $ours = "$((Get-NetAdapter -Name PassTunnel -IncludeHidden -ErrorAction SilentlyContinue).ifIndex)"
+    # What Windows gives every adapter.
+    $except = if ($ours) { "^dns $ours |^(address|route) $ours (fe80|ff00::/8|224\.0\.0\.0/4|255\.255\.255\.255/32)| 169\.254\." } else { ' 169\.254\.' }
+    $null = Assert-Same $network { Get-NetworkState } 60 $except
+    $servers = @(Get-NetworkState) -match "^dns $ours \S+ (?!fec0)\S"
+    if ($ours -and $servers) { throw "The adapter still has servers for names: $servers" }
+    $rules = @(foreach ($place in 'SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig', 'SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig') { Get-ChildItem -LiteralPath "HKLM:\$place" -ErrorAction SilentlyContinue })
+    if ($rules) { throw "Rules for names are left: $($rules.Name)" }
+    $filters = Join-Path $proofRoot 'filters.xml'
+    # A process that was killed can take a moment to be gone.
+    for ($i = 0; $i -lt 10; $i++) {
+        $null = & "$system32\netsh.exe" wfp show filters "file=$filters"
+        if ($LASTEXITCODE -ne 0) { throw "netsh ended with $LASTEXITCODE." }
+        $count = @(Select-String -LiteralPath $filters -SimpleMatch '<name>PassTunnel</name>').Count
+        Remove-Item -LiteralPath $filters
+        if (!$count) { return 'the network is as before, without a filter' }
+        Start-Sleep 1
+    }
+    throw "$count filters of PassTunnel are left."
+}
+
 # The setup waits for a command that hangs. Meanwhile somebody's connection comes up, or is just being made, or is just ending, and only then the setup wants to
 # stop the service. It must end with 27 and leave all as it is. $Begin starts it, and $End waits for it.
 function Assert-Holds([string]$Moment, $User, [scriptblock]$Begin, [scriptblock]$End) {
@@ -225,6 +250,7 @@ function Assert-Holds([string]$Moment, $User, [scriptblock]$Begin, [scriptblock]
     # Whoever comes next connects as usual.
     Connect-User $User
     $null = Invoke-Client $User @('disconnect')
+    $null = Assert-NothingInTheWay
     "a connection that is ${Moment}: 27, and the service was not stopped"
 }
 
@@ -286,6 +312,7 @@ try {
     $log = Join-Path $installDir 'state\service.log'
     if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination (Join-Path $results 'service.log') }
 }
+Step 'after all of this nothing is left in the network' { if (Get-Process -Name openvpn -ErrorAction SilentlyContinue) { throw 'OpenVPN runs still.' }; Assert-NothingInTheWay }
 Step 'the uninstaller leaves nothing of the updates' {
     Invoke-Uninstaller
     if (Test-Path -LiteralPath $updateDir) { throw "$updateDir is left." }
