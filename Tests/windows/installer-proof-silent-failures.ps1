@@ -18,6 +18,11 @@ function Assert-WentBack([int]$Skip, [string]$Version, [string]$To) {
     Assert-Installed $To
 }
 
+# Nobody has moved the new files, so they are there until the next installer.
+function Remove-New {
+    if (Test-Path -LiteralPath "$installDir.new") { "left until the next installer: $installDir.new"; Remove-Item -LiteralPath "$installDir.new" -Recurse -Force }
+}
+
 # Has the beta installed, and ends the installer as soon as the new files are in the place of the old ones. With -AtStop already when it stops the service.
 # With -All also the program that waits for it. With -Lock another installer seems to be at work from that moment on, until that is disposed. With -Hold a file of
 # the new version is open from then on, in the same way.
@@ -106,6 +111,7 @@ Step 'the installer is ended while it stops the service: the service comes back'
     Start-Watch $seat
     Invoke-CutOff -AtStop
     Wait-Failed $BetaVersion
+    Remove-New
     Assert-Installed $OldVersion
     if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
     $id = Connect-Seat $seat
@@ -182,8 +188,7 @@ Step 'the installer is ended between the two renames, when there is no installed
     $old = (Get-App $seat)[0].ProcessId
     try { $ended = @($job | Wait-Job -Timeout 630 | Receive-Job) } finally { $job | Remove-Job -Force }
     if ("$ended" -notlike '*installer.exe*' -or "$ended" -notlike '*PassTunnel.Setup.exe*' -or "$ended" -like '*was not ended*') { throw "Ended: $($ended -join ', '). $(Get-SetupLogEnd)" }
-    # Nobody has moved it, so it is there until the next installer.
-    if (Test-Path -LiteralPath "$installDir.new") { "left until the next installer: $installDir.new"; Remove-Item -LiteralPath "$installDir.new" -Recurse -Force }
+    Remove-New
     Assert-WentBack $skip $NewVersion $BetaVersion
     Assert-InTray $seat
     if ((Get-App $seat)[0].ProcessId -eq $old) { throw 'The app had not left, so this shows less than it says.' }

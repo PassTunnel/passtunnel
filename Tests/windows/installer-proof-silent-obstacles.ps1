@@ -155,6 +155,8 @@ function Invoke-Held([scriptblock]$Body) {
             $setup = Get-Process -Name PassTunnel.Setup | Where-Object Path -eq "$setupDir\PassTunnel.Setup.exe"
         }
         if (@($setup).Count -ne 1) { throw "There are $(@($setup).Count) setups." }
+        # It looks every 200 ms whether the service runs, and notes its process then. That has to be over.
+        Start-Sleep -Milliseconds 800
         Suspend-Program $setup
         if ($null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was done already, so this shows nothing.' }
         if ((Get-ServiceId) -eq $old) { throw 'It is still the old service.' }
