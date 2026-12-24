@@ -364,6 +364,13 @@ internal static class SeveralChecks
         world.End("home");
         world.End("work");
 
+        // It has no route for its own DNS server, and asks it where Windows finds it.
+        world.Connect(Work with { Dns = "192.0.2.53", Domains = null });
+        setup = world.Connect(Home with { Routes = ["10.98.0.0/16", "192.0.2.32/27"] });
+        Check($"nor one that takes a DNS server outside its tunnel from the first: {string.Join(" | ", setup.LeftOut)}", setup.LeftOut is ["route 192.0.2.32/27 (the DNS server 192.0.2.53 of another VPN connection is in it)"] && world.Computer.To("192.0.2.53") == Lan);
+        world.End("home");
+        world.End("work");
+
         // As of another program: with that one the user has nothing to choose from.
         world.Computer.Table.Add(NetworkChecks.Way(2, "10.82.0.0/16", "10.200.0.1"));
         world.Connect(Work);
