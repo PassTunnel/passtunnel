@@ -1,0 +1,103 @@
+# The part "silent-failures" (installer-proof-silent.ps1): a version that does not start, and an installation that somebody ends in the middle.
+
+$null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
+Publish-Update $BetaVersion
+$seat = Open-Seat $alice 'alice'
+
+# As if an hour had passed since the last one, for the service.
+function Set-LastUpdateBack {
+    $version, $code, $null = (Get-LastUpdate).Split(' ')
+    Set-ItemProperty 'HKLM:\SOFTWARE\PassTunnel' LastUpdate "$version $code $([DateTime]::UtcNow.AddMinutes(-61).ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+}
+
+# Has the beta installed, and ends the installer as soon as the new files are in the place of the old ones. With -All also the program that waits for it.
+function Invoke-CutOff([switch]$All) {
+    $sent = Send-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 300
+    $job = Start-ThreadJob {
+        $folder, $all = $using:installDir, $using:All
+        for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 240; Start-Sleep -Milliseconds 5) {
+            if (!(Test-Path -LiteralPath "$folder.old") -or !(Test-Path -LiteralPath "$folder\PassTunnel.exe")) { continue }
+            $ended = foreach ($process in Get-Process -Name installer, PassTunnel.Setup -ErrorAction SilentlyContinue) {
+                $path = $process.Path
+                if (!$path -or (!$all -and $path -eq "$folder.update\PassTunnel.Setup.exe")) { continue }
+                try { $process.Kill(); $path } catch { "$path was not ended: $($_.Exception.Message)" }
+            }
+            return $ended
+        }
+    }
+    $ended = @($job | Wait-Job -Timeout 300 | Receive-Job)
+    $job | Remove-Job -Force
+    if ("$ended" -notlike '*installer.exe*' -or "$ended" -like '*was not ended*') { throw "Ended: $($ended -join ', ')" }
+    Start-Sleep 2
+    if (!(Test-Path -LiteralPath "$installDir.old") -or $null -eq (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'It was ended too early or too late to show anything.' }
+    $null = Get-Said $sent
+    "ended after the files were exchanged: $($ended -join ', ')"
+}
+
+Step 'a new version that does not start: the old one runs again, app included, and it is not tried again' {
+    Initialize-App $seat
+    $before = @(Get-Mine)
+    Set-Releases (New-Release $BrokenVersion)
+    Start-Watch $seat
+    Start-App $seat '--background'
+    Wait-Silent $BrokenVersion 30
+    Assert-Installed $OldVersion
+    Assert-InTray $seat
+    if ((Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Updated) { throw 'It is written down as one that worked.' }
+    if (($before -join '|') -cne (@(Get-Mine) -join '|')) { throw 'The profiles or the settings have changed.' }
+    $last = Get-LastUpdate
+    # The app has it still, and looks every 5 seconds.
+    Assert-Waits 'one that has failed' 240
+    if ((Get-LastUpdate) -cne $last) { throw 'It was tried again.' }
+    Assert-NothingSeen $seat 'an update that fails'
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
+    Stop-AppOf $seat
+}
+Step 'the pause is there for everybody, and after a restart of the service too' {
+    Assert-Said (Invoke-Ask $alice (@('update') + (Get-Shared $BetaVersion))) 'update_later'
+    Stop-ServiceAndWait PassTunnel
+    Start-Service PassTunnel
+    Start-Sleep 3
+    Assert-Said (Invoke-Ask $alice (@('update') + (Get-Shared $BetaVersion))) 'update_later'
+    Start-App $seat '--background'
+    Assert-Waits 'the app was started again'
+    Stop-AppOf $seat
+}
+Step 'the installer is ended in the middle: the service runs again, and the next installer goes back first' {
+    Set-LastUpdateBack
+    Start-Watch $seat
+    Invoke-CutOff
+    # The program that waits for the installer sees to it.
+    for ($i = 0; $i -lt 120 -and ((Get-LastUpdate) -like '* - *' -or (Test-Path -LiteralPath $updateDir)); $i++) { Start-Sleep 1 }
+    if ((Get-LastUpdate) -notmatch "^$([regex]::Escape($BetaVersion)) (?!0 |- )-?\d+ ") { throw "Written down: $(Get-LastUpdate)" }
+    if ((Get-Service PassTunnel).Status -ne 'Running') { throw 'The service does not run.' }
+    # If the installer had started it already, it waits for its word, for two minutes.
+    for ($i = 0; $i -lt 28 -and (Invoke-SeatClient $seat @('connect', $profilePath)).code -ceq 'updating'; $i++) { Start-Sleep 5 }
+    Disconnect-Seat $seat
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
+    Assert-NothingSeen $seat 'an installer that was ended'
+    $new = Get-NewLog { Invoke-Installer $OldVersion 0 }
+    if (!($new -like '*The last installation did not finish. Going back to the version before*')) { throw "The next installer did not go back: $($new -join ' | ')" }
+    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').Unfinished) { throw 'The record still says "unfinished".' }
+    Assert-Installed $OldVersion
+}
+Step 'everything is ended in the middle, as when the power goes off: after the next start of Windows the same update finishes it' {
+    Set-LastUpdateBack
+    Invoke-CutOff -All
+    # What Windows does at its start: the service, and nothing else.
+    if ((Get-Service PassTunnel).Status -ne 'Stopped') { Stop-ServiceAndWait PassTunnel }
+    Start-Service PassTunnel
+    Start-Sleep 3
+    if ((Get-LastUpdate) -notlike "$BetaVersion - *") { throw "Written down: $(Get-LastUpdate)" }
+    $id = Connect-Seat $seat
+    Assert-Tunnel $seat $id
+    Disconnect-Seat $seat
+    Assert-Said (Invoke-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $BetaVersion) + '--background') 0 300).said 'send_installer, update_started'
+    Wait-Update $BetaVersion 0
+    Assert-Installed $BetaVersion
+    Assert-Updated $BetaVersion
+}

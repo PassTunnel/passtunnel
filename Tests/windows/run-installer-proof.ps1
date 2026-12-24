@@ -7,11 +7,15 @@ param(
     [Parameter(Mandatory)] [string]$OldVersion,
     [Parameter(Mandatory)] [string]$NewVersion,
     [Parameter(Mandatory)] [string]$BrokenVersion,
-    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, and "update" installer-proof-update.ps1.
-    [ValidateSet('main', 'older-driver', 'update')] [string]$Part = 'main',
-    # For "update": a beta between the old and the new one, and where the old one and the beta look for updates.
+    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "update" installer-proof-update.ps1, and
+    # the others are in installer-proof-silent.ps1.
+    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-click', 'published')] [string]$Part = 'main',
+    # For the updates: a beta between the old and the new one, and where the old one and the beta look for updates.
     [string]$BetaVersion,
-    [int]$UpdatePort
+    [int]$UpdatePort,
+    # For "published": the source of the first published beta as a test build, older than the old one, and this code with a version above that beta.
+    [string]$FromVersion,
+    [string]$NextVersion
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -516,7 +520,7 @@ function Remove-StandIn {
 try {
     # ---------------------------------------------------------------- what the tests need
 
-    foreach ($version in @($OldVersion, $NewVersion, $BrokenVersion) + @(if ($BetaVersion) { $BetaVersion })) {
+    foreach ($version in @($OldVersion, $NewVersion, $BrokenVersion) + @($BetaVersion, $FromVersion, $NextVersion | Where-Object { $_ })) {
         $expected = (Get-Content -LiteralPath (Join-Path $Installers "PassTunnel-$version-Windows-SHA256SUMS.txt") | Where-Object { $_ -like '*-x64.exe' }).Split(' ')[0]
         if ((Get-FileHash -LiteralPath (Get-Installer $version)).Hash -ne $expected) { throw "The installer of $version has another hash." }
     }
@@ -539,6 +543,10 @@ try {
     $imported = $true
     $null = Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
     $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn openssl python3 iproute2 tcpdump >/dev/null'
+    # Who sits in front of a screen comes by Remote Desktop.
+    if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-click') {
+        $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 400 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null'
+    }
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))
     [IO.File]::WriteAllText((Join-Path $proofRoot 'wsl-server.sh'), $shell.Replace("`r`n", "`n"))
     $serverProcess = Start-Process wsl.exe -WorkingDirectory $proofRoot -ArgumentList "-d $distro -u root --exec /bin/bash ./wsl-server.sh" -PassThru -RedirectStandardOutput (Join-Path $proofRoot 'session.log') -RedirectStandardError (Join-Path $proofRoot 'server.log.err')
@@ -597,6 +605,10 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
     }
     if ($Part -eq 'update') {
         . "$PSScriptRoot/installer-proof-update.ps1"
+        return
+    }
+    if ($Part -ne 'main') {
+        . "$PSScriptRoot/installer-proof-silent.ps1"
         return
     }
 
