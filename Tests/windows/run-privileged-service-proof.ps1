@@ -42,6 +42,8 @@ $adapterCreated = $false
 # With one adapter there is one connection. The others are there only for the steps with several.
 $moreAdapters = 'PassTunnel 2', 'PassTunnel 3', 'PassTunnel 4'
 $moreCreated = [System.Collections.Generic.List[string]]::new()
+$recordKey = 'HKLM:\SOFTWARE\PassTunnel'
+$recordMade = $false
 $oldDnsServers = [ordered]@{}
 $testRoute = $null
 $testAddress = $null
@@ -392,14 +394,23 @@ function Connect-Alice([string]$Path = $validProfile, [string]$Detail = '10.77.0
     foreach ($item in $reply.leftOut) { "left out: $item" }
 }
 
+# As the installer writes it. The service takes no other adapter, whatever its name.
+function Set-AdapterRecord([string[]]$More = @()) {
+    if (!$recordMade -and (Test-Path -LiteralPath $recordKey)) { throw "$recordKey is there already." }
+    $script:recordMade = $true
+    $null = New-Item -Path $recordKey -Force
+    $null = New-ItemProperty -LiteralPath $recordKey -Name Adapter -PropertyType String -Value (Get-NetAdapter -Name $adapterName).InterfaceGuid
+    if ($More) { $null = New-ItemProperty -LiteralPath $recordKey -Name MoreAdapters -PropertyType MultiString -Value @($More | ForEach-Object { (Get-NetAdapter -Name $_).InterfaceGuid }) }
+}
+
 # Routes, DNS and the filter. Every name is used once, so that no answer comes from a cache.
 
 function New-Label { "n$([Random]::Shared.Next(1000000, 10000000))" }
 
 # One question for an address, straight to a server, without Windows' DNS client. With `$From`, by the adapter that has this address.
-function Test-DnsServer([string]$Server, [string]$From = '0.0.0.0') {
+function Test-DnsServer([string]$Server, [string]$From = '0.0.0.0', [string]$Label = (New-Label)) {
     $query = [Collections.Generic.List[byte]]::new([byte[]](0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-    foreach ($label in "$(New-Label).proof.example".Split('.')) {
+    foreach ($label in "$Label.proof.example".Split('.')) {
         $query.Add([byte]$label.Length)
         $query.AddRange([Text.Encoding]::ASCII.GetBytes($label))
     }
@@ -412,6 +423,27 @@ function Test-DnsServer([string]$Server, [string]$From = '0.0.0.0') {
         $null = $socket.Send($query.ToArray())
         return $socket.Receive([byte[]]::new(4096)) -gt 12
     } catch [Net.Sockets.SocketException] { return $false } finally { $socket.Dispose() }
+}
+
+# Whether a question to port 53 of an address in WSL gets there, answered or not.
+function Test-Arrival([string]$Server) {
+    $label = New-Label
+    $null = Test-DnsServer $Server -Label $label
+    for ($i = 0; $i -lt 4; $i++) {
+        if ((Invoke-Linux /bin/bash -c "grep -c $label $linuxRoot/packets.log || true") -ne '0') { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    $false
+}
+
+# Which programs Windows has kept from a port 53, as its filters know them.
+function Get-Blocked {
+    $file = Join-Path $proofRoot 'service-events.xml'
+    try {
+        Invoke-Tool "$system32\netsh.exe" wfp show netevents "file=$file" remoteport=53 timewindow=60
+        $programs = ([xml](Get-Content -LiteralPath $file -Raw)).SelectNodes('//item[contains(type, "DROP")]/header/appId/asString').InnerText | ForEach-Object { $_.Replace('.', '') }
+        @($programs | Group-Object | ForEach-Object { "$($_.Count) times $($_.Name)" }) -join ', '
+    } catch { "not known: $($_.Exception.Message)" } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
 }
 
 function Test-DnsServerByTcp([string]$Server, [string]$From) {
@@ -590,6 +622,8 @@ function Assert-Several([string[]]$Ids) {
             'narrow' { $null = Assert-Traffic $alice '10.85.0' }
             'split' { $null = Assert-Traffic $alice '10.81.0' '10.99.0.1'; Assert-Name "$(New-Label).corp.example" '10.99.0.1' 'split' }
             'hostile' { Assert-Name "$(New-Label).proof.example" '192.0.2.98' 'hostile' }
+            'greedy' { Assert-Name "$(New-Label).greedy.proof.example" '192.0.2.98' 'greedy' }
+            'much' { }
             'full' { $null = Assert-Traffic $alice '10.82.0' '198.51.100.7'; Assert-Name "$(New-Label).proof.example" '198.51.100.7' 'full' }
         }
     }
@@ -704,6 +738,7 @@ try {
 
     Invoke-Tool "$openvpnBin\tapctl.exe" create --name $adapterName --hwid ovpn-dco
     $adapterCreated = $true
+    Set-AdapterRecord
     $adapterIndex = (Get-NetAdapter -Name $adapterName).ifIndex
     $group = $computer.Create('Group', $groupName)
     $group.SetInfo()
@@ -764,7 +799,8 @@ try {
     $serverAddress = [regex]::Match($validText, '(?m)^remote (\S+) 11940$').Groups[1].Value
     foreach ($server in @{ Name = 'split'; Port = 11943 }, @{ Name = 'full'; Port = 11944 }, @{ Name = 'hostile'; Port = 11945 },
                         @{ Name = 'loopback-dns'; Port = 11946 }, @{ Name = 'narrow'; Port = 11947; Address = '10.90.0.1' },
-                        @{ Name = 'overlap'; Port = 11950 }, @{ Name = 'second-full'; Port = 11951 }) {
+                        @{ Name = 'overlap'; Port = 11950 }, @{ Name = 'second-full'; Port = 11951 },
+                        @{ Name = 'greedy'; Port = 53; Address = '10.90.0.1' }, @{ Name = 'much'; Port = 11952 }, @{ Name = 'trap'; Port = 53 }) {
         $address = $server.Address ?? $serverAddress
         [IO.File]::WriteAllText((Join-Path $profileDir "$($server.Name).ovpn"), ($validText -replace '(?m)^remote .*$', "remote $address $($server.Port)"))
     }
@@ -1679,6 +1715,7 @@ try {
             if (!$adapterCreated) {
                 Invoke-Tool "$openvpnBin\tapctl.exe" create --name $adapterName --hwid ovpn-dco
                 $script:adapterCreated = $true
+                Set-AdapterRecord
                 $script:adapterIndex = (Get-NetAdapter -Name $adapterName).ifIndex
                 $script:baseline = Get-SettledState
             }
@@ -1714,6 +1751,11 @@ try {
                 Invoke-Tool "$openvpnBin\tapctl.exe" create --name $name --hwid ovpn-dco
                 $moreCreated.Add($name)
             }
+            # Of somebody else, as far as the service knows.
+            $null = Connect-Named 'split' $splitDetail
+            "not in the record: $(Assert-Reply (Invoke-Client $alice @('connect-as', 'valid', $validProfile)) 'too_many_connections')"
+            $null = Disconnect-All
+            Set-AdapterRecord $moreAdapters
             $script:oldBaseline = $baseline
             $script:baseline = Get-SettledState
         }
@@ -1855,6 +1897,72 @@ try {
             }
             Assert-AllUndone
         }
+        Step 'a server that wants what another connection has, beside one with all traffic' {
+            Invoke-WithFullTunnel {
+                $null = Connect-Named 'full'
+                try { $said = Connect-Named 'greedy' } catch { throw "$($_.Exception.Message) Windows has blocked: $(Get-Blocked)" }
+                $said
+                foreach ($left in 'route 198.51.100.0/24 (past the tunnel *all traffic)', 'route 10.99.0.0/24 (past the tunnel *all traffic)', 'DNS for corp.example (another VPN connection *', 'DNS for example (more than one *') {
+                    if (!@($said | Where-Object { $_ -like "left out: $left" }).Count) { throw "The reply does not say: $left" }
+                }
+                Assert-Several 'full', 'greedy'
+                Assert-Name "$(New-Label).corp.example" '198.51.100.7' 'full'
+                # Its server is on port 53 of an address that no tunnel has.
+                if (Test-Arrival '10.90.0.1') { throw 'Another program reaches port 53 of the VPN server past the tunnel.' }
+                "nobody else reaches it; Windows has blocked: $(Get-Blocked)"
+            }
+            Assert-AllUndone
+        }
+        Step 'the same the other way round, and beside a split one' {
+            Invoke-WithFullTunnel {
+                $null = Connect-Named 'greedy'
+                if (!(Test-Arrival '10.90.0.1')) { throw 'Without a full tunnel the question does not arrive either, so the step before shows nothing.' }
+                "all traffic after it: $(Assert-Reply (Invoke-Client $alice @('connect-as', 'full', $fullProfile)) 'full_tunnel_conflict' 'greedy')"
+                Assert-NoFilter
+                $said = Connect-Named 'split'
+                $said
+                if (!@($said | Where-Object { $_ -like 'left out: route 10.99.0.0/24 (another VPN connection has the route 10.99.0.0/24 past its tunnel)' }).Count) { throw 'The reply does not say that its network goes past the other tunnel.' }
+                $null = Disconnect-All
+                $null = Connect-Named 'split' $splitDetail
+                $said = Connect-Named 'greedy'
+                $said
+                if (!@($said | Where-Object { $_ -like 'left out: route 10.99.0.0/24 (past the tunnel *10.99.0.0/24)' }).Count) { throw 'The reply does not say that the route past the tunnel was left out.' }
+                Assert-Several 'split', 'greedy'
+            }
+            Assert-AllUndone
+        }
+        Step 'too much of the internet beside one with all traffic, in both orders' {
+            Invoke-WithFullTunnel {
+                foreach ($pair in @('full', 'much'), @('much', 'full')) {
+                    $null = Connect-Named $pair[0]
+                    "$($pair[1]) after $($pair[0]): $(Assert-Reply (Invoke-Client $alice @('connect-as', $pair[1], (Join-Path $profileDir "$($pair[1]).ovpn"))) 'full_tunnel_conflict' $pair[0])"
+                    Assert-Sessions $pair[0]
+                    $null = Disconnect-All
+                }
+            }
+            Assert-AllUndone
+        }
+        Step 'a profile with a DNS server as its VPN server opens no way to that one' {
+            Invoke-WithFullTunnel {
+                $null = Connect-Named 'full'
+                $count = { [int](Invoke-Linux /bin/bash -c "grep -c '> $serverAddress\.53: ' $linuxRoot/packets.log || true") }
+                $before = & $count
+                if (Test-DnsServer $serverAddress) { throw 'It is reached before the other one begins.' }
+                if ((& $count) -ne $before) { throw 'A question to it has left.' }
+                $client = Start-As $alice $exe @('connect-as', 'trap', (Join-Path $profileDir 'trap.ovpn'))
+                for ($i = 0; $i -lt 40 -and (& $count) -eq $before; $i++) { Start-Sleep -Milliseconds 250 }
+                if ((& $count) -eq $before) { throw "openvpn.exe does not reach it either, so this shows nothing. Windows has blocked: $(Get-Blocked)" }
+                foreach ($i in 1..3) { if (Test-DnsServer $serverAddress) { throw 'A program can ask the DNS server past the tunnel while the other one tries to connect.' } }
+                if (Test-DnsServerByTcp $serverAddress $uplinkAddress) { throw 'By TCP it can.' }
+                $trap = Get-Sessions | Where-Object profileId -ceq 'trap'
+                if ($trap.code -cne 'connecting') { throw "The other one is '$($trap.code)', not connecting." }
+                $null = Assert-Reply (Invoke-Client $alice @('end', $trap.sessionId)) 'disconnected' 'requested'
+                $null = Wait-Output $client
+                "openvpn.exe alone sent $((& $count) - $before) packets there"
+                Assert-Several 'full'
+            }
+            Assert-AllUndone
+        }
         Step 'the server of one is reached through the tunnel of another, which then ends' {
             Invoke-WithFullTunnel {
                 $null = Connect-Named 'full'
@@ -1881,6 +1989,7 @@ try {
             Invoke-Tool "$openvpnBin\tapctl.exe" delete $name
             $null = $moreCreated.Remove($name)
         }
+        Set-AdapterRecord
         # Windows takes a moment to delete them, and then cannot list the adapters: "a registry key that has been marked for deletion" (run 51675064820).
         for ($i = 0; $i -lt 30; $i++) {
             try { if (!@(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object Name -in $moreAdapters).Count) { break } } catch { Write-Evidence "service: the adapters are not deleted yet: $($_.Exception.Message)" }
@@ -2038,6 +2147,7 @@ try {
         { if (Get-CimInstance Win32_Group -Filter "LocalAccount=TRUE AND Name='$groupName'") { $computer.Delete('Group', $groupName) } }
         { foreach ($name in @($moreCreated)) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $name } }
         { if ($adapterCreated) { Invoke-Tool "$openvpnBin\tapctl.exe" delete $adapterName } }
+        { if ($recordMade) { Remove-Item -LiteralPath $recordKey -Recurse } }
         {
             foreach ($path in $profileDir, $unrelatedProfile, $otherProfile, $plantedElsewhere, $junctionTarget, $installDir, $toolDir) {
                 if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
