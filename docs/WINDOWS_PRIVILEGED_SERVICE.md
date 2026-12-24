@@ -303,13 +303,14 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `profileId` | with `connecting` and `connected`: what the app called the profile |
 | `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
+| `sessionId` | only in the reply to `status`, with `connecting` and `connected`: the name of this one connection. `disconnect` can carry it, and then ends no other: the answer is `not_connected`. Without it, `disconnect` ends whichever there is, as an older app expects |
 | `signInSent` | see below |
 
 | Code | |
 |---|---|
 | `not_a_member`, `membership_unknown`, `restricted_client` | this client may ask for nothing ([Who may ask](#who-may-ask)). Nothing was looked at |
 | `no_pipe_for_new_members` | from the client, not from the service: it runs, but its second pipe is missing. Nothing was sent |
-| `updating` | the installer has just started this service and may have to stop it again. It ends after seconds, two minutes at most |
+| `updating` | an installer is at work and may have to stop the service again. It ends with the installer |
 | `sign_in_refused` | the server refused, with its reason if it gave one |
 | `sign_in_expired` | the server asked for a new code, or no longer accepts its session token |
 | `sign_in_unavailable` | the server could not check the sign-in now (`AUTH_FAILED,TEMP`) |
@@ -339,7 +340,6 @@ newer than the installed one. What a hostile one could try:
 | end the connection or the app of somebody else | refused. Nothing in this way ends an app, or a connection of anybody |
 | fill the disk, or keep the service busy | only with a genuine statement that is newer; one upload at a time on the PC, as many bytes as were signed, 15 seconds without a byte or two minutes in all end it, and five in an hour for each user. The files are deleted at once, and when the service starts |
 | keep others from updating | for two minutes at a time, five times in an hour. Each can still have an administrator do it |
-| send the service the control codes of the setup: 128, "stop if nobody is connected", or 129, "connect again" | Windows refuses. By default a service lets everybody who is signed in, and every other service, send such codes (`SERVICE_USER_DEFINED_CONTROL`, <https://learn.microsoft.com/en-us/windows/win32/services/service-security-and-access-rights>). Setup takes that right away before it starts the service (`ServiceControl.Access`), and the service looks at its own access list at the start: if anybody but SYSTEM and administrators could send them, it takes neither, and writes that into its log. Setup then looks for a connection itself, and keeps new ones from beginning while it stops the service, as with an older version |
 | stop the service again and again with updates that fail | after one that failed there is an hour's pause for everybody, also after a restart of the service. Nobody is connected then |
 
 The program that installs is no part of the service and in no job, so it goes on when the service ends. It never waits for the service's answer.
