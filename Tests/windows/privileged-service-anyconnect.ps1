@@ -10,6 +10,14 @@ $password = Invoke-Linux cat "$linuxRoot/password"
 $moreProfiles = 'valid', 'split', 'full'
 $cookies = [System.Collections.Generic.List[string]]::new()
 
+# As for the other adapters, and one more thing that Windows does to this one: after the first full tunnel its own route for broadcasts (255.255.255.255) is gone.
+# The service never touches it, as its log shows, and nothing needs it on an adapter without a session.
+function Get-ComparableState {
+    $own = @(Get-NetAdapter -Name (@($adapterName) + $moreCreated) -ErrorAction SilentlyContinue).ifIndex -join '|'
+    @(Get-NetworkSnapshot | Where-Object { $_ -notmatch "^(adapter ($own) |(address|route) ($own) 169\.254\.|route $tapIndex 255\.255\.255\.255/32 )" })
+}
+function Get-Broadcast { [bool](Get-NetRoute -InterfaceIndex $tapIndex -DestinationPrefix '255.255.255.255/32' -ErrorAction SilentlyContinue) ? 'there' : 'gone' }
+
 function Get-ConnectProgram { @(Get-Process -Name 'passtunnel-connect' -ErrorAction SilentlyContinue) }
 
 # Both kinds of programs are gone, and the network is as before.
@@ -274,9 +282,11 @@ Step 'ocserv, split DNS: only its names' {
 foreach ($way in @{ Address = $serverAddress; Text = 'in the network of this computer' }, @{ Address = '10.90.0.1'; Text = 'behind a gateway' }) {
     Step "ocserv, a full tunnel to a server $($way.Text)" {
         $cookie = Get-Cookie $servers['ac-full'] $way.Address
+        "route for broadcasts: $(Get-Broadcast)"
         Invoke-WithFullTunnel {
             $reply = Connect-AnyConnect 'ac-full' $servers['ac-full'] $cookie $way.Address
             Assert-Reply $reply 'connected'
+            "with the tunnel: $(Get-Broadcast)"
             Assert-Told $reply '10.72.0.*; 0.0.0.0/0; 10.72.1.53; ; 203.0.113.0/24'
             Assert-Behind $reply '198.51.100.8'
             Assert-Name "$(New-Label).proof.example" '198.51.100.8' 'ac-full'
@@ -286,6 +296,7 @@ foreach ($way in @{ Address = $serverAddress; Text = 'in the network of this com
             "IPv6 past the tunnel: $page"
         }
         Wait-AllClean
+        "after it: $(Get-Broadcast)"
         Assert-AllUndone
         if ((Get-PlainPage '[fd77:77::1]:18082') -cne 'plain') { throw 'The page over IPv6 is not there without a tunnel either, so this shows nothing.' }
     }
@@ -364,9 +375,16 @@ Step 'the server ends it: the app hears that, and the session is worth nothing a
     "$($end.reason) after $($clock.Elapsed.TotalSeconds.ToString('0.0')) s$($end.server ? ", the server said: $($end.server.message)" : '')"
     Wait-AllClean
 }
-Step 'a session that the server does not know' {
+Step 'a session that is over: the server does not know it any more' {
+    $cookie = Get-Cookie 4431
+    $null = Assert-Reply (Connect-AnyConnect 'ac-split' 4431 $cookie) 'connected'
+    $null = Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+    Wait-AllClean
+    Assert-End (Connect-AnyConnect 'ac-split' 4431 $cookie) 'connect_failed' 'session_refused*' $true
+    # One that never was a session of this server. It says something else then.
     $reply = Connect-AnyConnect 'ac-split' 4431 ('webvpn=' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).Replace('+', 'a').Replace('/', 'b'))
-    Assert-End $reply 'connect_failed' 'session_refused*' $true
+    if ($reply.code -cne 'connect_failed' -or $reply.reason -cnotin 'session_refused', 'server_refused' -or !$reply.signInSent) { throw "It says $($reply.code) $($reply.reason)." }
+    "$($reply.reason): $($reply.server.message)"
     Wait-AllClean
 }
 Step 'another key than at the sign-in: the cookie is not sent, and still works' {
