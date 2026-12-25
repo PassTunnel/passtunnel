@@ -232,7 +232,7 @@ public sealed class Library(PassTunnelCore core)
     {
         foreach (var format in Enum.GetValues<CodeFormat>())
             if (format != CodeFormat.Custom && Template(format) == template) return format;
-        try { return Read("codes/validate_template", Request(new { Template = template }), reply => (bool)JsonNode.Parse(reply)!["valid"]!) ? CodeFormat.Custom : CodeFormat.Append; }
+        try { return Read("codes/validate_template", Request(new { Template = template }), _ => CodeFormat.Custom); }
         catch (RefusedInput) { return CodeFormat.Append; }
     }
 

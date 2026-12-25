@@ -1381,18 +1381,18 @@ internal static class AnyConnectChecks
     private static void TooEarly()
     {
         // Without `started`, and with one of another program.
-        foreach (var contract in new int?[] { null, 2 })
+        foreach (var (contract, reason) in new (int?, string)[] { (null, Texts.ReasonProgramBroken), (2, Texts.ReasonProgramVersion) })
         {
             var (world, office) = Ready();
             world.SignIns.Instead = program =>
             {
                 program.Say(new { @event = "question", what = "code", message = "Code?" });
-                program.SignedIn();
+                program.Say(new { @event = "signed_in", host = "vpn.example.com", port = 8443, address = "203.0.113.7", pin = FakeSignIn.Pin, cookie = FakeSignIn.Cookie });
                 if (contract is { } other) program.Say(new { @event = "started", contract = other });
                 program.Exit();
             };
             world.Connect(office);
-            Same((FailureKind.Other, false), (Failed(office).Kind, Failed(office).SignInSent), "the end");
+            Same((FailureKind.Other, false, reason + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).Reason), "the end");
             That(!world.Service.Connects.Any() && !world.Files.Contents.ContainsKey("used-codes") && world.SignIns.Last is { Lines.Count: 0, Codes.Count: 0 }, "a session or a code of nobody");
             That(!office.Activity.Any(entry => entry.Text == Texts.ActivityAsked), "the question counts");
         }
@@ -1535,8 +1535,16 @@ internal static class AnyConnectChecks
         Save(world, form);
         Same((MacFormat, "combined"), ((string?)Data(world)["otp_template"], (string?)Data(world)["otp_delivery"]), "chosen again");
         // One that nobody can use is as the library uses it.
-        Put(world, "otp_template", "");
-        Same(CodeFormat.Append, world.Find("Office").Format, "an empty one");
+        foreach (var wrong in new[] { "", "{password}", "code" })
+        {
+            Put(world, "otp_template", wrong);
+            office = world.Find("Office");
+            Same((CodeFormat.Append, 5), (office.Format, Edit(world, office).Formats.Count), $"“{wrong}”");
+            world.App.Dialog = null;
+        }
+        world.Connect(office);
+        world.Pass(31);
+        That(office.IsUp && world.SignIns.Last["password"]!.StartsWith(Password) && world.SignIns.Last["password"]!.Length == Password.Length + 6, $"a wrong one: {office.Connection}");
     }
 
     private static void CustomFormatOfOpenVpn()
