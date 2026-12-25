@@ -81,7 +81,7 @@ static struct {
 } seen;
 
 static struct {
-	bool is_up, is_reconnecting, has_udp;
+	bool is_up, is_reconnecting, has_udp, opens_adapter;
 	char *settings;
 	const char *detail, *limit;
 	uint64_t bytes;
@@ -496,10 +496,8 @@ static void notice(int level, const char *format, const char *text)
 		/* The message or the error of a form without fields. */
 		keep_words(text);
 
-	/* Without %s there is nothing of the server in it. */
-	if (level == PRG_ERR && !strstr(format, "%s"))
-		snprintf(seen.problem, sizeof(seen.problem), "%.*s", (int)strcspn(text, "\r\n"), text);
-	else if (level == PRG_ERR && (after(format, "SSL connection failure: ") || after(format, "Failed to read from TLS/DTLS socket: ")))
+	/* Without %s there is nothing of the server in it, and before there is a connection, or while the adapter is opened, there cannot be. */
+	if (level == PRG_ERR && (!strstr(format, "%s") || !seen.is_encrypted || tunnel.opens_adapter))
 		snprintf(seen.problem, sizeof(seen.problem), "%.*s", (int)strcspn(text, "\r\n"), text);
 }
 
@@ -972,6 +970,7 @@ static void set_up(void *data)
 	const struct oc_vpn_option *options;
 	struct text line;
 	char *banner;
+	bool has_failed;
 	int mtu;
 
 	(void)data;
@@ -985,7 +984,10 @@ static void set_up(void *data)
 		refuse_adapter();
 		return;
 	}
-	if (openconnect_setup_tun_device(vpn, NULL, input.values[ADAPTER])) {
+	tunnel.opens_adapter = true;
+	has_failed = openconnect_setup_tun_device(vpn, NULL, input.values[ADAPTER]) != 0;
+	tunnel.opens_adapter = false;
+	if (has_failed) {
 		static char problem[sizeof(seen.problem)];
 		memcpy(problem, seen.problem, sizeof(problem));
 		tunnel.detail = problem;

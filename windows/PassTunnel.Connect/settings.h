@@ -1,5 +1,9 @@
 /* What the server wants of the network, checked and written in one form. */
 #pragma once
+#ifdef _WIN32
+/* openconnect.h does not say itself that it needs this one. */
+#include <winsock2.h>
+#endif
 #include "openconnect.h"
 #include "text.h"
 
