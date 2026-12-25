@@ -5,6 +5,10 @@ name: Windows AnyConnect tunnel
 
 on:
   workflow_dispatch:
+  # Only until this workflow is on dev: before that, nobody can start it by hand.
+  push:
+    branches: [feat/458-anyconnect-service]
+    paths: [.github/workflows/windows-anyconnect-tunnel.yml, Tests/windows/**, windows/**, scripts/**]
   pull_request:
     branches: [dev]
     paths:
