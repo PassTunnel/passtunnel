@@ -440,7 +440,7 @@ function Test-Arrival([string]$Server) {
 function Get-Blocked {
     $file = Join-Path $proofRoot 'service-events.xml'
     try {
-        Invoke-Tool "$system32\netsh.exe" wfp show netevents "file=$file" remoteport=53 timewindow=60
+        Invoke-Tool "$system32\netsh.exe" wfp show netevents "file=$file" remoteport=53
         $programs = ([xml](Get-Content -LiteralPath $file -Raw)).SelectNodes('//item[contains(type, "DROP")]/header/appId/asString').InnerText | ForEach-Object { $_.Replace('.', '') }
         @($programs | Group-Object | ForEach-Object { "$($_.Count) times $($_.Name)" }) -join ', '
     } catch { "not known: $($_.Exception.Message)" } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
@@ -1751,13 +1751,13 @@ try {
                 Invoke-Tool "$openvpnBin\tapctl.exe" create --name $name --hwid ovpn-dco
                 $moreCreated.Add($name)
             }
+            $script:oldBaseline = $baseline
+            $script:baseline = Get-SettledState
             # Of somebody else, as far as the service knows.
             $null = Connect-Named 'split' $splitDetail
             "not in the record: $(Assert-Reply (Invoke-Client $alice @('connect-as', 'valid', $validProfile)) 'too_many_connections')"
             $null = Disconnect-All
             Set-AdapterRecord $moreAdapters
-            $script:oldBaseline = $baseline
-            $script:baseline = Get-SettledState
         }
         Step 'four connections at once, and no fifth' {
             Connect-Named 'valid'
