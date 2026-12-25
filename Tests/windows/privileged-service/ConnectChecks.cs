@@ -251,9 +251,25 @@ internal static class ConnectChecks
     {
         var own = Guid.NewGuid();
         (string, string, string)[] all = [($"{Guid.NewGuid():B}", "TAP-Windows Adapter V9", "PassTunnel TAP"), ($"{own:B}".ToUpperInvariant(), "TAP-Windows Adapter V9 #2", "renamed"), ("no", "TAP-Windows Adapter V9", "PassTunnel TAP")];
-        Check("the adapter is that of the record, whatever it is called", TapAdapter.Find(all, $"{own:B}") == "renamed");
-        foreach (var record in new object?[] { null, "", 5, "PassTunnel TAP", $"{Guid.NewGuid():B}", $"{Guid.Empty:B}" }) Check($"none without it: {record}", Code(() => TapAdapter.Find(all, record)) == ConnectCodes.AdapterMissing);
-        Check("nor with another driver", Code(() => TapAdapter.Find([($"{own:B}", "Wintun Userspace Tunnel", "PassTunnel TAP")], $"{own:B}")) == ConnectCodes.AdapterMissing);
+        Check("the adapter is that of the record, whatever it is called", TapAdapter.Find(all, Record($"{own:B}")) == "renamed");
+        foreach (var record in new object?[] { null, "", 5, "PassTunnel TAP", $"{Guid.NewGuid():B}", $"{Guid.Empty:B}" }) Check($"none without it: {record}", Why(all, Record(record)) == "adapter_missing not_added");
+        Check("nor with another driver", Why([($"{own:B}", "Wintun Userspace Tunnel", "PassTunnel TAP")], Record($"{own:B}")) == "adapter_missing not_added");
+        // The broken one can still be in the record.
+        foreach (var tap in new[] { $"{own:B}", null })
+        {
+            Check($"another program's driver is in the way: {tap != null}", Why(all, Record(tap, "other_driver")) == "adapter_missing other_driver");
+            foreach (var problem in new object[] { "not_added", "Other_Driver", "", "newer", 5 }) Check($"no adapter, by the installer's word {problem}: {tap != null}", Why(all, Record(tap, problem)) == "adapter_missing not_added");
+        }
+
+        Check("the status has the same words, and none if there is an adapter in the record", TapAdapter.Problem(Record($"{own:B}")) == null && TapAdapter.Problem(Record(null)) == "not_added" && TapAdapter.Problem(Record("PassTunnel TAP")) == "not_added"
+            && TapAdapter.Problem(Record($"{own:B}", "other_driver")) == "other_driver" && TapAdapter.Problem(Record($"{own:B}", "newer")) == "not_added");
+
+        static Func<string, object?> Record(object? tap, object? problem = null) => name => name switch { "TapAdapter" => tap, "TapProblem" => problem, _ => throw new InvalidOperationException(name) };
+        static string Why((string, string, string)[] all, Func<string, object?> record)
+        {
+            try { return TapAdapter.Find(all, record); }
+            catch (RefusedException e) { return $"{e.Reply.Code} {e.Reply.Reason}"; }
+        }
     }
 
     /// A program with a behavior of its own instead of a process.
@@ -599,8 +615,8 @@ internal static class ConnectChecks
         var ends = Enumerable.Range(0, SessionManager.MaxEnds).Select(i => new SessionEnd($"{i}".PadLeft(64, 'a'), DateTimeOffset.UtcNow, "sign_in_unavailable", Reasons.OpenVpnNotStarted, long.MaxValue, true, new string('<', 8192), new string('a', 32),
             new(new string('<', 255), "session", Pin))).ToArray();
         var connect = One(DnsPolicy.MaxNames + DnsPolicy.MaxSearch, routes, 3);
-        var cut = SessionManager.Fit(connect with { LastEnd = ends[0] with { Detail = null, Server = null }, Sessions = [connect, One(16, null, 8), One(16, null, 8), One(16, null, 8)], Ends = ends });
-        Check($"the longest status with one of AnyConnect fits into a message: {Frame.ToJson(cut).Length}", Frame.Fits(cut) && cut.Sessions!.All(session => session.Tunnel!.Routes.Length == routes.Length) && cut.Ends!.All(end => end.Server!.Pin == Pin));
+        var cut = SessionManager.Fit(connect with { LastEnd = ends[0] with { Detail = null, Server = null }, Sessions = [connect, One(16, null, 8), One(16, null, 8), One(16, null, 8)], Ends = ends, AnyConnectProblem = Reasons.OtherDriver });
+        Check($"the longest status with one of AnyConnect fits into a message: {Frame.ToJson(cut).Length}", Frame.Fits(cut) && cut.Sessions!.All(session => session.Tunnel!.Routes.Length == routes.Length) && cut.Ends!.All(end => end.Server!.Pin == Pin) && cut.AnyConnectProblem != null);
     }
 
     /// Whom it belongs to, and how many there are.
@@ -613,6 +629,11 @@ internal static class ConnectChecks
         static Reply Soon(Task<Reply> reply) => reply.Wait(5000) ? reply.Result : new Reply("let in");
         var first = world.Session!;
         var id = new string('c', 32);
+        Check("the status says nothing of an adapter that is there", world.All(alice).AnyConnectProblem == null);
+        world.ConnectProblem = Reasons.OtherDriver;
+        Check("why there is none is in the full status, for everybody who may ask, and in no other reply",
+            world.All(alice).AnyConnectProblem == Reasons.OtherDriver && world.All(bob).AnyConnectProblem == Reasons.OtherDriver && Soon(world.Manager.Handle(alice, new Request("status"))).AnyConnectProblem == null);
+        world.ConnectProblem = null;
         var connecting = Connect(alice, "acme", id);
         var tunnel = world.Session!;
         Check("it goes beside one of OpenVPN", tunnel != first && !connecting.IsCompleted && world.Target is { Host: "vpn.example.com", Server.Port: 443 });

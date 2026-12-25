@@ -348,6 +348,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
 | `sessionId` | with `connecting` and `connected`, in the reply to the `connect` that made the session however it went, and in each of `ends`: the name of this one connection. `disconnect` can carry it, and then ends no other: the answer is `not_connected`. Without it, `disconnect` ends all sessions of this user |
 | `sessions`, `ends` | only with `all`: see above |
+| `anyConnectProblem` | only with `all`: why the installer has left no adapter for AnyConnect, `other_driver` or `not_added` as [below](#cisco-anyconnect), so that nobody signs in for nothing. It comes from the installer's record alone. An adapter that has gone since is only noticed by `connect` |
 | `signInSent` | see below |
 
 | Code | |
@@ -425,7 +426,8 @@ and the filter itself. The app has signed in before, as the user. All that is sa
 
 - **The program is trusted no more than the server.** It reads what the server sends, so a flaw in it is the server's to use. The service takes its words only in the form of the contract: `started` first, `up` once, every field with its type and within its limits,
   at most 128 KiB for a line. Anything else ends the session with `program_failed`. Events and fields that the service does not know are ignored. What `up` says then goes through the same rules as what an OpenVPN server pushes.
-- **The adapter** is `PassTunnel TAP`, one of the driver tap-windows6, because the library of the program cannot use one of ovpn-dco. The installer writes its GUID down (`TapAdapter`), and the service takes no other. The driver itself would let everybody open it. The installer closes it for all
+- **The adapter** is `PassTunnel TAP`, one of the driver tap-windows6, because the library of the program cannot use one of ovpn-dco. The installer writes its GUID down (`TapAdapter`), and the service takes no other. If the installer could not make one, or a broken one would not go,
+  `TapProblem` in its record says why, and counts more than the GUID. The driver itself would let everybody open it. The installer closes it for all
   but SYSTEM and administrators, and before each session the service lets LOCAL SERVICE read and write as well. That list goes when the device starts again. If somebody else has the adapter open, the connect ends with `adapter_in_use`.
 - **The address** is set alone, as a /32, with no network around it. It must be private like OpenVPN's. The network that the server takes its addresses from is a route like the others: if this computer is in it, it is left out, and the rest works.
 - **The routes** have no next hop. `include` goes into the tunnel, and so do the network of the address and the DNS servers of a split tunnel. `exclude` goes past it, to the default gateway of the computer, with the rules for [routes past the tunnel](#several-connections); a network in

@@ -68,11 +68,12 @@ public sealed record AnyConnectSession(string Host, int Port, string Address, st
 /// <param name="Server">AnyConnect, with <c>connect_failed</c> and <c>disconnected</c>: what the server has to do with it. Null if nothing.</param>
 /// <param name="Reconnecting">AnyConnect, with <c>connected</c>: true while the connection to the server is broken and the same session is tried again, for 90 seconds at most. Routes and DNS stay meanwhile.</param>
 /// <param name="Expires">AnyConnect, with <c>connected</c>: when the server ends the session, if it has said so.</param>
+/// <param name="AnyConnectProblem">With <c>status</c> and <c>All</c>: why the installer has left no adapter for AnyConnect, <see cref="Reasons.OtherDriver"/> or <see cref="Reasons.NotAdded"/>, so that nobody signs in for nothing. Null if it has left one. Whether that one is still there, only <c>connect</c> finds out.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
     long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
-    Reply[]? Sessions = null, SessionEnd[]? Ends = null, ServerEnd? Server = null, bool? Reconnecting = null, DateTimeOffset? Expires = null);
+    Reply[]? Sessions = null, SessionEnd[]? Ends = null, ServerEnd? Server = null, bool? Reconnecting = null, DateTimeOffset? Expires = null, string? AnyConnectProblem = null);
 
 /// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
@@ -183,7 +184,7 @@ public static class Reasons
     /// <summary>The program for the tunnel has ended without a reason, or says what it must not. The detail is for the log.</summary>
     public const string ProgramFailed = "program_failed";
 
-    // With `adapter_missing` of AnyConnect.
+    // With `adapter_missing` of AnyConnect, and in `AnyConnectProblem`.
 
     /// <summary>The installer has made none, because it would have changed the adapters of another program, or the driver which that program has brought is too old. Bring that program and its driver up to date, and then install again.</summary>
     public const string OtherDriver = "other_driver";

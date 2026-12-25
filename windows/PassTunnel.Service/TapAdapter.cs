@@ -20,7 +20,7 @@ internal static class TapAdapter
     {
         for (var attempt = 0; ; attempt++)
         {
-            var adapter = Find(NetworkInterface.GetAllNetworkInterfaces().Select(found => (found.Id, found.Description, found)), TunnelAdapter.Recorded(AdapterDevice.TapRecord));
+            var adapter = Find(NetworkInterface.GetAllNetworkInterfaces().Select(found => (found.Id, found.Description, found)), TunnelAdapter.Recorded);
             if (TunnelAdapter.IsIdle(adapter))
             {
                 var id = Guid.Parse(adapter.Id);
@@ -33,14 +33,26 @@ internal static class TapAdapter
         }
     }
 
+    private static RefusedException Missing(string detail, string reason = Reasons.NotAdded) => new(ConnectCodes.AdapterMissing, detail, reason: reason);
+
+    /// Why the installer has left none, by its record alone, or null. Asked again and again, so it does not look for the adapter.
+    /// <param name="record">A value of the installer's record.</param>
+    internal static string? Problem(Func<string, object?> record) =>
+        // The word first, because a broken adapter that the installer could not remove is still in its record. One that is newer than this service means that installing again is all there is to try.
+        record(AdapterDevice.TapProblem) is { } problem ? problem is AdapterDevice.OtherTapDriver ? Reasons.OtherDriver : Reasons.NotAdded
+        : Recorded(record) == null ? Reasons.NotAdded : null;
+
+    private static Guid? Recorded(Func<string, object?> record) => Guid.TryParse(record(AdapterDevice.TapRecord) as string, out var own) && own != Guid.Empty ? own : null;
+
     /// The one in the installer's record, whatever others are called.
-    internal static T Find<T>(IEnumerable<(string Id, string Description, T Adapter)> all, object? recorded)
+    internal static T Find<T>(IEnumerable<(string Id, string Description, T Adapter)> all, Func<string, object?> record)
     {
-        if (!Guid.TryParse(recorded as string, out var own) || own == Guid.Empty) throw new RefusedException(ConnectCodes.AdapterMissing, Name);
+        if (Problem(record) is { } problem) throw Missing(Name, problem);
+        var own = Recorded(record);
         foreach (var (id, description, adapter) in all)
             if (Guid.TryParse(id, out var found) && found == own)
-                return description.StartsWith(Driver) ? adapter : throw new RefusedException(ConnectCodes.AdapterMissing, $"{Name} has another driver");
-        throw new RefusedException(ConnectCodes.AdapterMissing, Name);
+                return description.StartsWith(Driver) ? adapter : throw Missing($"{Name} has another driver");
+        throw Missing(Name);
     }
 
     /// Only this driver has such a name.
@@ -63,7 +75,7 @@ internal static class TapAdapter
                     if (!Native.SetKernelObjectSecurity(device, accessList, descriptor)) throw new RefusedException("adapter_not_usable", $"Windows error {Marshal.GetLastPInvokeError()}");
                     return;
                 }
-                if (error is fileNotFound or pathNotFound) throw new RefusedException(ConnectCodes.AdapterMissing, $"{Name}: its driver does not run");
+                if (error is fileNotFound or pathNotFound) throw Missing($"{Name}: its driver does not run");
                 if (attempt == 8)
                 {
                     Log.Write($"{Name} cannot be opened: error {error}");
