@@ -40,6 +40,12 @@ internal sealed class FakeMachine : IMachine
     public List<string> Said { get; } = [];
     public Action<string>? Writes { get; set; }
 
+    /// Adapters with these names stay when they are deleted, and nothing else but their name and number is right.
+    public HashSet<string> StuckAdapters { get; } = [];
+
+    /// The adapter with this name is there, but making it ends with an error.
+    public string? HalfMade { get; set; }
+
     /// A version whose service does not start.
     public ReleaseVersion? Broken { get; set; }
     public string? DamageOfNew { get; set; }
@@ -73,7 +79,14 @@ internal sealed class FakeMachine : IMachine
             .Concat(AdapterList.Select(adapter => adapter.ToString()).Order())
             .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}, update {HasUpdateFolder}")
             .Append($"path {path} {Kept.AddedPath} {Kept.PathWasMissing}")
-            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
+            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} more {string.Join(' ', Kept.MoreAdapters.Order())} new {string.Join(' ', Kept.NewAdapters)} {Kept.AddsAdapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
+
+    /// As a version from when there was only one connection has left it.
+    public void HaveOneAdapter()
+    {
+        AdapterList.RemoveAll(adapter => Kept.MoreAdapters.Contains(adapter.Id));
+        values.Remove("MoreAdapters");
+    }
 
     public void PowerOn() => (isOff, CutAt, FailsAt) = (false, 0, 0);
 
@@ -310,21 +323,23 @@ internal sealed class FakeMachine : IMachine
 
     public IReadOnlyList<Adapter> Adapters => [.. AdapterList];
 
-    public Guid CreateAdapter()
+    public Guid CreateAdapter(string name)
     {
         Need(Exists(Place.Installed), "no program to make an adapter with");
         Need(DriverList.Count > 0, "an adapter without a driver");
-        Need(AdapterList.All(adapter => adapter.Name != "PassTunnel"), "the name of the adapter is taken");
+        Need(AdapterList.All(adapter => adapter.Name != name), "the name of the adapter is taken");
         var (id, driver) = (Guid.NewGuid(), DriverChoice.Best(DriverList)!);
         // Windows has one file for all: with another version it would change under the adapters of others.
         Need(!AdapterList.Any(adapter => DriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the driver of somebody else's adapter is replaced");
-        Do(() => AdapterList.Add(new(id, "PassTunnel", true, true, driver.Name)));
+        Do(() => AdapterList.Add(new(id, name, true, true, driver.Name)));
+        if (name == HalfMade) throw new InvalidOperationException("no answer from the driver");
         return id;
     }
 
     public void DeleteAdapter(Guid id) => Do(() =>
     {
         Need(Exists(Place.Installed), "no program to delete an adapter with");
+        if (AdapterList.Any(adapter => adapter.Id == id && StuckAdapters.Contains(adapter.Name))) throw new InvalidOperationException("the device does not go");
         AdapterList.RemoveAll(adapter => adapter.Id == id);
     });
 

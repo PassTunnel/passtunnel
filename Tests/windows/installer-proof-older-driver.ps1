@@ -28,7 +28,7 @@ function Get-DcoAdapters {
     }
 }
 function Get-Ours { Get-DcoAdapters | Where-Object Name -eq 'PassTunnel' }
-function Get-Theirs { Get-DcoAdapters | Where-Object Name -ne 'PassTunnel' | ForEach-Object { "$($_.Name) $($_.Id) $($_.Instance) $($_.Inf) $($_.Version) list=$($_.List)" } }
+function Get-Theirs { Get-DcoAdapters | Where-Object Name -notlike 'PassTunnel*' | ForEach-Object { "$($_.Name) $($_.Id) $($_.Instance) $($_.Inf) $($_.Version) list=$($_.List)" } }
 
 # The devices made for ovpn-dco that have no driver, which are in no other list.
 function Get-BareDevices {
@@ -105,6 +105,11 @@ Step 'installed beside OpenVPN 2.6, and connected for a standard user' {
     Connect-Once
     $ours = Get-Ours
     if ($ours.Inf -ne $package[0].Name) { throw "Our adapter has $($ours.Inf)." }
+    if (@(Get-DcoAdapters | Where-Object { $_.Name -like 'PassTunnel*' -and $_.Inf -eq $package[0].Name }).Count -ne 4) { throw 'Not all of ours have the driver that was there.' }
+    Connect-User $alice
+    Connect-Second $alice
+    $null = Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+    Start-Sleep 2
     if (@(Get-Packages).Count -ne 1) { throw 'A driver package was added.' }
     $probe = Get-Probe 'PassTunnel'
     if ($probe.loaded -ne '1.3.3') { throw "The driver $($probe.loaded) is loaded." }
@@ -285,7 +290,7 @@ Step 'OpenVPN 2.6 comes after PassTunnel, which still connects, and its package 
     Connect-Once
     Invoke-Installer $NewVersion 0
     Connect-Once
-    $isNeeded = @(Get-DcoAdapters | Where-Object { $_.Name -ne 'PassTunnel' -and $_.Version -like $shipped }).Count -gt 0
+    $isNeeded = @(Get-DcoAdapters | Where-Object { $_.Name -notlike 'PassTunnel*' -and $_.Version -like $shipped }).Count -gt 0
     Invoke-UninstallerCopy 0
     Show-Driver 'PassTunnel uninstalled'
     # The same the other way round: what is left for their adapter if ours was the first. Told, not judged.

@@ -52,7 +52,10 @@ internal static class SetupChecks
         ("the profiles go when the person asks for it", Forgotten),
         ("uninstalling leaves the driver to others who use it", DriverStays),
         ("a group that was there before stays", GroupStays),
-        ("an uninstall that fails at any point can be repeated", UninstallAnywhere)
+        ("an uninstall that fails at any point can be repeated", UninstallAnywhere),
+        ("an adapter that is broken and cannot be removed stops no update", StuckAdapter),
+        ("an update from a version with one adapter makes the others, and going back takes them away", MoreAdapters),
+        ("without all adapters PassTunnel is installed all the same, and what others have stays as it is", FewerAdapters)
     ];
 
     private static void That(bool isTrue, string what)
@@ -325,7 +328,9 @@ internal static class SetupChecks
         Same(ServiceState.Running, machine.State, "service");
         Same(new Files(V1, HasState: true), machine.Folders.Single().Value, "files");
         Same(Alice.Name, machine.Members!.Single(), "members");
-        Same(machine.AdapterList.Single().Id, machine.Kept.Adapter, "adapter in the record");
+        Same("PassTunnel, PassTunnel 2, PassTunnel 3, PassTunnel 4", string.Join(", ", machine.AdapterList.Select(adapter => adapter.Name)), "adapters");
+        That(machine.AdapterList[0].Id == machine.Kept.Adapter && machine.AdapterList.Skip(1).Select(adapter => adapter.Id).SequenceEqual(machine.Kept.MoreAdapters), "adapters in the record");
+        That(machine.Kept is { NewAdapters: [], AddsAdapter: null }, "the record is not finished");
         Same(machine.DriverList.Single(), machine.Kept.Drivers.Single(), "driver in the record");
         That(machine.Kept is { IsUnfinished: false, MadeGroup: true } && machine.Kept.Version == V1, "the record is not complete");
     }
@@ -333,10 +338,10 @@ internal static class SetupChecks
     private static void Updated()
     {
         var machine = Installed();
-        var (adapter, driver) = (machine.AdapterList.Single(), machine.DriverList.Single());
+        var (adapters, driver) = (string.Join(", ", machine.AdapterList), machine.DriverList.Single());
         Same(ExitCode.Ok, Install(machine, V2), "result");
         Same(new Files(V2, HasState: true), machine.Folders.Single().Value, "files");
-        Same((adapter, driver, ServiceState.Running), (machine.AdapterList.Single(), machine.DriverList.Single(), machine.State), "adapter, driver and service");
+        Same((adapters, driver, ServiceState.Running), (string.Join(", ", machine.AdapterList), machine.DriverList.Single(), machine.State), "adapter, driver and service");
         That(machine.Kept.Version == V2 && machine.HasStartEntry && machine.HasProfiles && !machine.AppRuns, "record, start entry, profiles, app");
     }
 
@@ -441,6 +446,7 @@ internal static class SetupChecks
     [
         ("new", () => new()),
         ("installed", Installed),
+        ("with one adapter", WithOneAdapter),
         ("stopped", () => { var machine = Installed(); machine.State = ServiceState.Stopped; return machine; }),
         ("with OpenVPN", () => { var machine = new FakeMachine { HasOpenVpn = true, HasDriverRest = true }; machine.DriverList.Add(new("oem3.inf", new(2, 8, 10, 0))); return machine; }),
         ("with an older OpenVPN", () => WithOthers(new(1, 3, 3, 0), out _)),
@@ -455,7 +461,7 @@ internal static class SetupChecks
             var first = good.Changes;
             Install(good, V2);
             // The last change is that the old files are deleted, and may fail.
-            var last = name is "installed" or "stopped" ? good.Changes - 1 : good.Changes;
+            var last = name is "installed" or "stopped" or "with one adapter" ? good.Changes - 1 : good.Changes;
             That(last - first > 5, "hardly anything happened");
             for (var step = 0; step < 2 * (last - first); step++)
             {
@@ -464,11 +470,19 @@ internal static class SetupChecks
                 var before = machine.All;
                 (machine.FailsAt, machine.FailsAfter) = (at, isAfter);
                 var where = $"{name}, {(isAfter ? "after" : "before")} change {at - first}";
-                Same(ExitCode.Undone, Code(() => Install(machine, V2)), $"{where}, exit code");
-                Same(before, Settled(machine), $"{where}, computer");
+                var code = Code(() => Install(machine, V2));
+                // An adapter less is no reason to fail.
+                if (code == ExitCode.Ok && machine.Said.Any(line => line.Contains("could not be added")))
+                    That(machine.AdapterList.Count(adapter => adapter.Name.StartsWith("PassTunnel")) is >= 1 and < 4 && machine.AdapterList.All(adapter => adapter.Id == FakeMachine.SomeAdapter || machine.Kept.Owns(adapter.Id)), $"{where}: adapters");
+                else
+                {
+                    Same(ExitCode.Undone, code, $"{where}, exit code");
+                    Same(before, Settled(machine), $"{where}, computer");
+                }
                 // And then it works.
                 machine.FailsAt = 0;
                 Install(machine, V2);
+                Same(4, machine.AdapterList.Count(adapter => adapter.Name.StartsWith("PassTunnel")), $"{where}: adapters afterwards");
                 That(machine.State == ServiceState.Running && machine.Kept.Version == V2, $"{where}: no installation afterwards");
             }
         }
@@ -488,7 +502,7 @@ internal static class SetupChecks
         // The new one does not start. Then each step back fails once.
         FakeMachine Broken()
         {
-            var machine = Installed();
+            var machine = WithOneAdapter();
             machine.Broken = V2;
             return machine;
         }
@@ -506,6 +520,7 @@ internal static class SetupChecks
             Same((ExitCode.NotUndone, true), (code, machine.Kept.IsUnfinished), $"{where}: exit code and record");
             said.AddRange(machine.Said.Where(line => line.StartsWith("Could not")));
             BackToV1(machine, where);
+            Same((1, 0), (machine.AdapterList.Count, machine.Kept.MoreAdapters.Count), $"{where}: adapters");
         }
         foreach (var what in new[] { "start the service", "move the files back", "restore the record" }) That(said.Any(line => line.StartsWith($"Could not {what}")), $"it was not tried, or not said: {what}");
     }
@@ -554,6 +569,7 @@ internal static class SetupChecks
             Same((ServiceState.Running, V2, false), (machine.State, machine.Kept.Version, machine.Kept.IsUnfinished), name);
             Same(new Files(V2, HasState: true), machine.Folders.Single().Value, $"{name}: files");
             Same(machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Id, machine.Kept.Adapter, $"{name}: adapter");
+            Same((4, 3), (machine.AdapterList.Count(adapter => machine.Kept.Owns(adapter.Id)), machine.Kept.MoreAdapters.Distinct().Count()), $"{name}: adapters");
         }
     }
 
@@ -569,6 +585,8 @@ internal static class SetupChecks
             Same((files?.Version, false), (machine.Kept.Version, machine.Kept.IsUnfinished), $"{name}: record");
             That(machine.Folders.Count == (files == null ? 0 : 1), $"{name}: folders\n{machine.All}");
             if (files != null) versions.Add(files.Version);
+            // With the version before, nothing is there that it would not remove.
+            if (name.StartsWith("with one adapter") && files!.Version == V1) Same((1, 0), (machine.AdapterList.Count, machine.Kept.MoreAdapters.Count), $"{name}: adapters");
         }
         Same(2, versions.Count, "versions that were found");
     }
@@ -726,10 +744,12 @@ internal static class SetupChecks
         var old = machine.Kept.Adapter!.Value;
         machine.DriverList.Clear();
         machine.HasOpenVpn = false;
-        machine.AdapterList.RemoveAll(adapter => adapter.Id != old);
-        machine.UseDriver(old, null);
+        machine.AdapterList.RemoveAll(adapter => adapter.Id == FakeMachine.SomeAdapter);
+        var all = machine.AdapterList.Select(adapter => adapter.Id).ToList();
+        foreach (var id in all) machine.UseDriver(id, null);
         Install(machine, V1);
-        var adapter = machine.AdapterList.Single();
+        That(machine.AdapterList.Count == 4 && !machine.AdapterList.Any(adapter => all.Contains(adapter.Id)), "not all are new");
+        var adapter = machine.AdapterList[0];
         That(adapter.Id != old && adapter.Id == machine.Kept.Adapter, "no new adapter");
         Same((machine.DriverList.Single().Name, FakeMachine.Shipped), (adapter.Driver, machine.Kept.Drivers.Single().Version), "driver");
         new Setup(machine).Uninstall(forgets: false);
@@ -774,10 +794,78 @@ internal static class SetupChecks
     private static void AdapterGone()
     {
         var machine = Installed();
-        var old = machine.AdapterList.Single();
-        machine.AdapterList[0] = old with { IsThere = false };
+        var old = machine.AdapterList.ToArray();
+        machine.AdapterList[0] = old[0] with { IsThere = false };
+        machine.AdapterList[2] = old[2] with { IsThere = false };
         Install(machine, V2);
-        That(machine.AdapterList.Single() is { IsThere: true } found && found.Id != old.Id && found.Id == machine.Kept.Adapter, "no new adapter");
+        That(machine.AdapterList.Count == 4 && machine.AdapterList.All(adapter => adapter.IsThere) && machine.AdapterList.Count(old.Contains) == 2, "no new adapters");
+        That(machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Id == machine.Kept.Adapter && machine.Kept.MoreAdapters.Count == 3, "the record");
+    }
+
+    private static FakeMachine WithOneAdapter()
+    {
+        var machine = Installed();
+        machine.HaveOneAdapter();
+        return machine;
+    }
+
+    private static void MoreAdapters()
+    {
+        var machine = WithOneAdapter();
+        var first = machine.AdapterList.Single();
+        Install(machine, V2);
+        That(machine.AdapterList.Count == 4 && machine.AdapterList[0] == first && machine.Kept.MoreAdapters.Count == 3, "adapters after the update");
+        new Setup(machine).Uninstall(forgets: false);
+        Same(new FakeMachine().All, machine.All, "computer after the uninstall");
+
+        machine = WithOneAdapter();
+        var before = machine.All;
+        machine.Broken = V2;
+        Same(ExitCode.Undone, Code(() => Install(machine, V2)), "exit code");
+        Same(before, Settled(machine), "computer after going back");
+        // What is left of an installation that was finished then says nothing.
+        foreach (var name in new[] { "NewAdapters", "AddsAdapter" }) That(RecordValues.Read(value => value == name ? new[] { $"{FakeMachine.SomeAdapter:B}" } : null) is { NewAdapters: [], AddsAdapter: null }, name);
+    }
+
+    private static void StuckAdapter()
+    {
+        var machine = Installed();
+        var broken = machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel 3");
+        machine.AdapterList[machine.AdapterList.IndexOf(broken)] = broken with { IsThere = false, Driver = null };
+        machine.StuckAdapters.Add(broken.Name);
+        Same(ExitCode.Ok, Install(machine, V2), "exit code");
+        That(machine.Kept is { IsUnfinished: false } kept && kept.Version == V2 && kept.Owns(broken.Id) && kept.MoreAdapters.Count == 3, "it stays in the record, so that it can go later");
+        That(machine.Said.Any(line => line.Contains("PassTunnel 3 that does not work")), "what is said");
+        machine.StuckAdapters.Clear();
+        Same(ExitCode.Ok, Install(machine, V2), "the next time");
+        That(!machine.AdapterList.Any(adapter => adapter.Id == broken.Id) && machine.AdapterList.Count == 4 && machine.Kept.MoreAdapters.Count == 3, "then it is made anew");
+
+        // It cannot be made and leaves something behind.
+        machine = WithOneAdapter();
+        (machine.HalfMade, _) = ("PassTunnel 2", machine.StuckAdapters.Add("PassTunnel 2"));
+        Same(ExitCode.Ok, Install(machine, V2), "exit code of the other");
+        That(machine.AdapterList.Count == 2 && machine.Kept.Owns(machine.AdapterList[1].Id) && !machine.Kept.IsUnfinished, "the rest of it is in the record");
+        machine.StuckAdapters.Clear();
+        new Setup(machine).Uninstall(forgets: false);
+        Same(new FakeMachine().All, machine.All, "computer after the uninstall");
+    }
+
+    private static void FewerAdapters()
+    {
+        // The name of one belongs to somebody else.
+        var machine = new FakeMachine();
+        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "passtunnel 3", true, false));
+        var before = machine.All;
+        Same(ExitCode.Ok, Install(machine, V1), "exit code");
+        That(machine.Kept.MoreAdapters.Count == 2 && !machine.Kept.Owns(FakeMachine.SomeAdapter) && machine.AdapterList.Count == 4 && machine.Said.Any(line => line.Contains("PassTunnel 3")), "beside an adapter of somebody else");
+        new Setup(machine).Uninstall(forgets: false);
+        Same(before, machine.All, "computer");
+
+        // Another program has brought a newer driver, and others still use ours. A new adapter would change the file under them.
+        machine = WithOneAdapter();
+        machine.DriverList.Add(new("oem20.inf", new(3, 0, 1, 0)) { Date = new(2027, 1, 1) });
+        Same(ExitCode.Ok, Install(machine, V2), "exit code");
+        That(machine.AdapterList.Count == 1 && machine.Said.Any(line => line.StartsWith("No more network adapters")), "beside another driver");
     }
 
     private static void Uninstalled()

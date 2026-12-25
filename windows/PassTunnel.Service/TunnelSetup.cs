@@ -4,23 +4,30 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// Everything a session sets besides the address: decided in one place, before anything is changed. `LeftOut` is what the user can miss. `Log` has
-/// all that was not set.
-internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, string Summary, string[] LeftOut, TunnelInfo Tunnel, string[] Log)
+/// all that was not set. `Ways` are the routes to VPN servers among `Changes`.
+internal sealed record TunnelSetup(Change[] Changes, bool IsFull, bool BlocksIpv6, string Summary, string[] LeftOut, TunnelInfo Tunnel, string[] Log, RouteChange[] Ways)
 {
     private const int MaxLeftOut = 20, MaxLogged = 50;
 
-    /// `others` and `toServer` are as for `RoutePolicy.Plan`, `pushed` is what `PushedOptions` found.
+    /// Names without a dot that companies use inside. Any other is a part of the internet, such as "com".
+    private static readonly string[] Inside = ["corp", "home", "internal", "intranet", "lan", "local", "private"];
+
+    /// <param name="name">With or without a dot in front.</param>
+    private static bool IsTopLevel(string name) => name.TrimStart('.') is { Length: > 0 } label && !label.Contains('.') && !Inside.Contains(label);
+
+    /// `others`, `toServer` and `neighbours` are as for `RoutePolicy.Plan`, `pushed` is what `PushedOptions` found.
     public static TunnelSetup Make(
         TunnelAddress tunnel, TunnelAdapter adapter, CheckedConfig config, ReportedRoutes reported, string[] pushed,
-        IReadOnlyCollection<Route> others, Route? toServer, NameResolution resolution)
+        IReadOnlyCollection<Route> others, Route? toServer, NameResolution resolution, IReadOnlyCollection<Neighbour>? neighbours = null)
     {
+        neighbours ??= [];
         // OpenVPN would have dropped these itself, had the service not been first.
         pushed = config.IgnoresPushedRoutes ? [] : [.. pushed.Where(option => PullFilters.LetThrough(config.PullFilters, option))];
         string[] Arguments(string name) =>
             [.. pushed.Where(option => option.StartsWith(name + " ")).Select(option => option.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1) ?? "")];
 
         var plan = RoutePolicy.Plan(
-            tunnel, adapter.Luid, reported with { Ipv6Routes = [.. reported.Ipv6Routes, .. Arguments("route-ipv6")] }, others, toServer);
+            tunnel, adapter.Luid, reported with { Ipv6Routes = [.. reported.Ipv6Routes, .. Arguments("route-ipv6")] }, others, toServer, neighbours);
         var leftOut = new List<string>(plan.LeftOut);
         leftOut.AddRange(Arguments("ifconfig-ipv6").Select(address => $"address {OpenVpnControl.Clean(address)} (IPv6)"));
         var changes = new List<Change>(plan.Routes.Select(RouteChange.From));
@@ -31,6 +38,12 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
         var info = new TunnelInfo($"{tunnel.Address}", through, [], []);
 
         var dns = DnsPolicy.Read(config.DnsOptions, pushed.Where(option => option.StartsWith("dns ") || option.StartsWith("dhcp-option ")));
+        // Its server would be asked outside the tunnel for names that only it knows.
+        if (dns?.Servers.Where(server => plan.Lost.Any(network => network.Contains(server)) && !RoutePolicy.GoesThroughTunnel(server, tunnel, adapter.Luid, plan, others)).ToArray() is { Length: > 0 } lost)
+        {
+            leftOut.AddRange([.. dns.LeftOut, .. lost.Select(server => $"DNS server {server} (another VPN connection has a route past its tunnel for it)")]);
+            dns = dns.Servers.Length == lost.Length ? null : dns with { Servers = [.. dns.Servers.Except(lost)] };
+        }
         if (dns == null) summary += plan.IsFull ? "; no DNS server, so names do not resolve" : "; DNS as before";
         else
         {
@@ -50,29 +63,53 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
             // With a full tunnel, the servers of other adapters cannot be asked for the other names.
             var isForAll = plan.IsFull || dns.Domains.Length == 0;
             // With the dot a name stands for everything below it, without it for itself.
-            string[] wanted = isForAll ? ["."] : [.. dns.Domains.SelectMany(domain => new[] { domain, "." + domain })];
+            static string[] Below(IEnumerable<string> domains) => [.. domains.Distinct().SelectMany(domain => new[] { domain, "." + domain })];
+            // What it calls its own is the best guess at what only it knows. Beside "." it changes nothing for this connection, but a later one cannot have these names, nor all around them.
+            var own = Below(dns.Domains.Concat(dns.Search).Where(domain => !IsTopLevel(domain)));
+            string[] wanted = isForAll ? [".", .. own] : Below(dns.Domains);
             // Names that somebody else has a rule for stay with them. Group policy leaves none.
             var hasPolicy = resolution.HasPolicy;
             var taken = hasPolicy ? ["."] : resolution.NamesOfOthers();
-            string[] names = [.. wanted.Where(name => !taken.Any(rule => NameResolution.IsCovered(name, rule)))];
+            // Those of the user's other connections too, but not that one asks for all names that nobody else wants.
+            string[] ofNeighbours = [.. neighbours.SelectMany(other => other.Names).Where(name => name != ".")];
+            var isEveryNameTaken = neighbours.Any(other => other.Names.Contains("."));
+            bool IsTaken(string name, string[] by) => by.Any(rule => NameResolution.IsCovered(name, rule));
             var reason = hasPolicy ? "group policy has rules for names" : "another program has a rule for it";
-            if (plan.IsFull && names.Length == 0) throw new RefusedException("dns_conflict", hasPolicy ? reason : "another program has a rule for every name");
-            leftOut.AddRange(wanted.Except(names).Select(name => name.TrimStart('.')).Distinct()
-                .Select(name => $"DNS for {(name == "" ? "every name" : name)} ({reason})"));
-            if (names.Length == 0) summary += "; DNS as before";
+            if (plan.IsFull && IsTaken(".", taken)) throw new RefusedException("dns_conflict", hasPolicy ? reason : "another program has a rule for every name");
+            const string ofNeighbour = "another VPN connection has a rule for it";
+            if (isForAll && isEveryNameTaken && !IsTaken(".", taken))
+            {
+                leftOut.Add($"DNS for every name ({ofNeighbour})");
+                wanted = own;
+            }
+            if (isEveryNameTaken)
+            {
+                foreach (var name in wanted.Where(name => !name.StartsWith('.') && IsTopLevel(name))) leftOut.Add($"DNS for {name} (more than one company's names, and another VPN connection has a rule for every name)");
+                wanted = [.. wanted.Where(name => !IsTopLevel(name))];
+            }
+            // The other way round it is too late, but not a secret.
+            else if (isForAll) leftOut.AddRange(ofNeighbours.Select(name => name.TrimStart('.')).Where(IsTopLevel).Distinct().Select(name => $"DNS for {name} ({ofNeighbour})"));
+            string[] names = [.. wanted.Where(name => !IsTaken(name, taken) && !IsTaken(name, ofNeighbours))];
+            // Of all names, those that another program has are not missed: it has always been so.
+            var missed = wanted.Except(names).Where(name => name == "." || !wanted.Contains(".") || !IsTaken(name, taken));
+            leftOut.AddRange(missed.Select(name => (Name: name.TrimStart('.'), Reason: IsTaken(name, taken) ? reason : ofNeighbour)).Distinct()
+                .Select(left => $"DNS for {(left.Name == "" ? "every name" : left.Name)} ({left.Reason})"));
+            // The filter keeps programs from the servers of the other adapters. So all names are asked at these as soon as the other connection is over.
+            var isForAdapter = plan.IsFull || names.Contains(".");
+            if (names.Length == 0 && !isForAdapter) summary += "; DNS as before";
             else
             {
                 // The rule is first, and so goes last: names below a search domain are never asked for elsewhere because of it.
-                changes.Add(NameResolution.NewRule(names, string.Join(';', servers.AsEnumerable())));
-                if (isForAll) changes.Add(new AdapterDnsChange(adapter.Id, string.Join(',', servers.AsEnumerable()), string.Join(',', dns.Search)));
+                if (names.Length > 0) changes.Add(NameResolution.NewRule(names, string.Join(';', servers.AsEnumerable())));
+                if (isForAdapter) changes.Add(new AdapterDnsChange(adapter.Id, string.Join(',', servers.AsEnumerable()), string.Join(',', dns.Search)));
                 // With split DNS the adapter gets nothing. Windows may ask its servers for any name, and would add its search domains to short
                 // names that are not the VPN's, among them "wpad", by which it looks for a proxy.
                 else leftOut.AddRange(dns.Search.Select(domain => $"search domain {domain} (only some names go to the VPN)"));
                 info = info with
                 {
-                    DnsServers = [.. servers.Select(server => $"{server}")], DnsDomains = isForAll ? [] : [.. names.Select(name => name.TrimStart('.')).Distinct()]
+                    DnsServers = [.. servers.Select(server => $"{server}")], DnsDomains = isForAdapter ? [] : [.. names.Select(name => name.TrimStart('.')).Distinct()]
                 };
-                summary += $"; DNS {string.Join(", ", info.DnsServers)} for {(isForAll ? "every name" : string.Join(", ", info.DnsDomains))}";
+                summary += $"; DNS {string.Join(", ", info.DnsServers)} for {(isForAdapter ? "every name" : string.Join(", ", info.DnsDomains))}";
             }
         }
 
@@ -83,7 +120,6 @@ internal sealed record TunnelSetup(Change[] Changes, FilterRule[] Filters, strin
         if (leftOut.Count > MaxLeftOut) leftOut = [.. leftOut.Take(MaxLeftOut), $"{leftOut.Count - MaxLeftOut} more"];
         return new TunnelSetup(
             [.. changes],
-            plan.IsFull || plan.BlocksIpv6 ? TunnelFilter.Rules(adapter.Luid, reported.Server, plan.IsFull, plan.BlocksIpv6) : [],
-            summary, [.. leftOut], info, log);
+            plan.IsFull, plan.BlocksIpv6, summary, [.. leftOut], info, log, [.. plan.Ways.Select(RouteChange.From)]);
     }
 }

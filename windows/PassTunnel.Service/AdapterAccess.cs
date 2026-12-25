@@ -22,13 +22,14 @@ internal static class AdapterAccess
 
     internal enum Finding { Fine, NotThere, NoName, InUse, NotAllowed, Stopped }
 
+    /// <param name="name">For people.</param>
     /// <param name="stop">Ends the waits. The caller has to look at it afterwards.</param>
     /// <returns>Whether the adapter was restarted.</returns>
-    public static bool Ensure(Guid adapter, WaitHandle stop)
+    public static bool Ensure(Guid adapter, string name, WaitHandle stop)
     {
         // A new version of the driver, or another program's installer, can change it at any time. So it is tried before every session.
         var finding = Judge(() => OpenAsOpenVpn(adapter), OpenNameAsOpenVpn, () => Open(adapter), () => stop.WaitOne(250));
-        if (finding == Finding.InUse) throw new RefusedException("adapter_in_use", TunnelAdapter.Name);
+        if (finding == Finding.InUse) throw new RefusedException("adapter_in_use", name);
         if (finding is not (Finding.NotAllowed or Finding.NoName)) return false;
 
         Log.Write(finding == Finding.NoName ? "the driver's name went away with another adapter. The adapter is restarted to get it"
@@ -47,7 +48,7 @@ internal static class AdapterAccess
         throw new RefusedException("adapter_not_usable", finding == Finding.NoName ? "the driver does not get its name back" : "the access list has no effect");
     }
 
-    /// The driver lets one program in at a time and says "denied" to the next, whoever it is. So a refusal is only one of rights if SYSTEM gets in right after
+    /// The driver lets one program at a time into each adapter and says "denied" to the next, whoever it is. So a refusal is only one of rights if SYSTEM gets in right after
     /// it, several times in a row: another program that comes and goes would have to hit every one of these moments.
     /// <param name="byName">Opens the driver's name.</param>
     /// <param name="waits">For a moment. True when there is no more time.</param>

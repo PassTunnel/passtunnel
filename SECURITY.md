@@ -1228,7 +1228,7 @@ there is no option that connects a protected profile without the confirmation.
 
 ## Windows
 
-The app for Windows is a beta. It connects OpenVPN profiles only, one at a time. Details are in
+The app for Windows is a beta. It connects OpenVPN profiles only, up to four at once. Details are in
 [docs/WINDOWS_PRIVILEGED_SERVICE.md](docs/WINDOWS_PRIVILEGED_SERVICE.md),
 [docs/WINDOWS_APP.md](docs/WINDOWS_APP.md) and [docs/WINDOWS_INSTALLER.md](docs/WINDOWS_INSTALLER.md).
 
@@ -1237,6 +1237,11 @@ The app for Windows is a beta. It connects OpenVPN profiles only, one at a time.
 - **Who may use the service.** Members of the local group `PassTunnel Users`, checked at each request. It accepts any
   program of such a user, not only PassTunnel: Windows does not protect a program from others of the same user, so a
   check of the app's signature would add no real boundary.
+- **Several connections** belong to one user of the PC. Each has its own `openvpn.exe`, network adapter, log and record of
+  what to undo. A server cannot take a network that another connection has, but it can take a narrower part of one, and
+  so can receive traffic that was meant for the other VPN. It cannot send anything of another connection past the tunnels
+  (`net_gateway`), nor get the names that the other server calls its own. Only one connection can carry all traffic. Beside it,
+  the others get at most as many public addresses as one /8. DNS then goes through the tunnels alone, and IPv6 is blocked. [Details](docs/WINDOWS_PRIVILEGED_SERVICE.md#several-connections).
 - **Configurations** go through the same [sanitizer](#openvpn-configuration-sanitizer) in the service. Options that would
   change Windows outside the tunnel are left out, and of what the server pushes only a fixed list is accepted. The
   configuration and the password reach OpenVPN through a pipe and a local connection and are never on disk for it.
@@ -1253,7 +1258,7 @@ What is not protected on Windows, besides what the next section says about any c
   "Unknown publisher". [Check the first download](https://passtunnel.github.io/windows/) before you open it.
 - **The service does not check the signature of `openvpn.exe`**, only that nobody but administrators can change the file
   and its folder.
-- **Other members of the group** can keep you from connecting by holding the one connection. A connection changes routes
+- **Other members of the group** can keep you from connecting by holding a connection: only one user at a time can have any. A connection changes routes
   and DNS for the whole PC.
 
 ## What is not protected

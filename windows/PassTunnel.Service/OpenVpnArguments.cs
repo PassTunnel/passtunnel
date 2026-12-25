@@ -3,6 +3,9 @@ namespace PassTunnel.Service;
 /// The command line of openvpn.exe. Everything the service relies on is here, not in the config.
 internal static class OpenVpnArguments
 {
+    /// The installer's own copy, which no other program updates or removes (docs/WINDOWS_INSTALLER.md).
+    public static string Program { get; } = Path.Combine(AppContext.BaseDirectory, "openvpn", "openvpn.exe");
+
     /// Pushed options OpenVPN needs, as prefixes. Everything else the server pushes is dropped: IPv6, `verb` and whatever a
     /// later OpenVPN adds. DNS, too, but the service sees what was dropped (`PushedOptions`).
     internal static readonly string[] AcceptedPushes =

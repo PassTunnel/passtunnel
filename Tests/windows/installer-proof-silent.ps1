@@ -187,7 +187,8 @@ function Resume-Program($Process) { if ($Process -and !$Process.HasExited) { $nu
 $network = @(Get-NetworkState | Where-Object { $_ -notmatch ' 169\.254\.' })
 # Without a connection nothing of one may be left, or it would take the network from this computer: routes, servers for names, rules for names, filters.
 function Assert-NothingInTheWay {
-    $ours = "$((Get-NetAdapter -Name PassTunnel -IncludeHidden -ErrorAction SilentlyContinue).ifIndex)"
+    $ours = @(Get-NetAdapter -IncludeHidden | Where-Object Name -like 'PassTunnel*').ifIndex -join '|'
+    if ($ours) { $ours = "($ours)" }
     # What Windows gives every adapter.
     $except = if ($ours) { "^dns $ours |^(address|route) $ours (fe80|ff00::/8|224\.0\.0\.0/4|255\.255\.255\.255/32)| 169\.254\." } else { ' 169\.254\.' }
     $null = Assert-Same $network { Get-NetworkState } 60 $except

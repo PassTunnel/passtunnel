@@ -3,20 +3,21 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
-/// One run of openvpn.exe, from its start until nothing of it is left. A thread of its own does all of it, so
+/// One run of openvpn.exe, from its start until nothing of it is left. Others can run beside it, each on an adapter of its own (`Connections`). A thread of its own does all of it, so
 /// that a dead process is cleaned up without anybody asking.
-internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state) : ISession
+internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state, Slot slot, string? profileId) : ISession
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(PipeClient.ConnectSeconds);
-    private static readonly TimeSpan LossTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan LossTimeout = TimeSpan.FromSeconds(3), OpenTimeout = TimeSpan.FromSeconds(5);
 
     private readonly Stopwatch connecting = new();
     private readonly ManualResetEvent stopRequested = new(false);
     private readonly TaskCompletionSource<Reply> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private OpenVpnControl? control;
+    private FileStream? sign;
     private OpenVpnLog? log;
-    private TunnelFilter? filter;
+    private Connections.Connection? connection;
     private string? stopReason;
 
     public string Owner => owner;
@@ -44,16 +45,16 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         ended.SetResult(end);
     }) { IsBackground = true }.Start();
 
-    private void CleanUp() => CleanUp(state.Journal.Undo, () => filter?.Dispose(), () => log?.Close());
+    private void CleanUp() => CleanUp(() => connection?.End(), () => log?.Close(), () => sign?.Dispose());
 
-    /// The filter after everything else that is undone: until then, nothing gets around the tunnel. Then the log, by which the setup sees that it is over.
-    internal static void CleanUp(Action undo, Action dropFilter, Action closeLog)
+    /// The sign at the very end: by it the setup sees that it is over.
+    internal static void CleanUp(Action undo, Action closeLog, Action removeSign)
     {
         try { undo(); }
         finally
         {
-            try { dropFilter(); }
-            finally { closeLog(); }
+            try { closeLog(); }
+            finally { removeSign(); }
         }
     }
 
@@ -88,34 +89,43 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
     private Reply Run()
     {
-        // Open from here to the end of `CleanUp`: by this the setup sees that somebody connects, also before openvpn.exe runs (`KeepFromConnecting` in PassTunnel.Setup).
-        var log = this.log = OpenVpnLog.Open(state.OpenVpnLogPath);
-        state.Journal.Undo();
-        // The installer's own copy, which no other program updates or removes (docs/WINDOWS_INSTALLER.md).
-        var openvpn = Path.Combine(AppContext.BaseDirectory, "openvpn", "openvpn.exe");
-        TrustedPath.Check(new DirectoryInfo(Path.GetDirectoryName(openvpn)!));
-        TrustedPath.Check(new FileInfo(openvpn));
-        var adapter = TunnelAdapter.FindIdle();
+        // From here to the end of `CleanUp`.
+        sign = state.Sign();
+        var log = this.log = OpenVpnLog.Open(slot.LogPath);
+        var connection = this.connection = state.Connections.Begin(slot, profileId);
+        TrustedPath.Check(new DirectoryInfo(Path.GetDirectoryName(OpenVpnArguments.Program)!));
+        TrustedPath.Check(new FileInfo(OpenVpnArguments.Program));
+        var adapter = TunnelAdapter.FindIdle(slot.AdapterName);
+        // Until openvpn.exe has the adapter.
+        using var turn = state.Connections.WaitForDriver(stopRequested);
+        if (stopRequested.WaitOne(0)) return Stopped;
         AdapterAccess.CheckDriver(adapter.Id);
-        var isRestarted = AdapterAccess.Ensure(adapter.Id, stopRequested);
+        var isRestarted = AdapterAccess.Ensure(adapter.Id, slot.AdapterName, stopRequested);
         if (stopRequested.WaitOne(0)) return Stopped;
         if (isRestarted)
         {
             // Its number can be another one now, and so can the driver.
-            adapter = TunnelAdapter.FindIdle();
+            adapter = TunnelAdapter.FindIdle(slot.AdapterName);
             AdapterAccess.CheckDriver(adapter.Id);
         }
+        connection.Use(adapter);
 
         using var listener = new ManagementListener();
         using var process = new ChildProcess(
-            openvpn, OpenVpnArguments.For(config, TunnelAdapter.Name, listener.Port, credentials != null));
-        Log.Write($"openvpn.exe {process.Id} started");
+            OpenVpnArguments.Program, OpenVpnArguments.For(config, slot.AdapterName, listener.Port, credentials != null));
+        Log.Write($"openvpn.exe {process.Id} started on \"{slot.AdapterName}\"");
         var pushed = new PushedOptions();
-        var output = new LineReader(process.Output, line => { pushed.Observe(line); log.Write(line); });
+        var output = new LineReader(process.Output, line =>
+        {
+            pushed.Observe(line);
+            if (OpenVpnLines.ServerIn(line) is { } server) connection.UseServer(server);
+            else if (OpenVpnLines.HasOpened(line)) turn.Dispose();
+            log.Write(line);
+        });
         // On another thread, because a process that does not read must not hold up the session.
         var writing = Task.Run(() => WriteConfig(process.Input));
         Reply end;
-        try { end = Follow(process, adapter, listener, output, pushed); }
+        try { end = Follow(process, adapter, connection, turn, listener, output, pushed); }
         catch (RefusedException e) { end = e.Reply; }
         writing.Wait(TimeSpan.FromSeconds(1));
         if (log.Refusal != null && control != null && end.Reason is Reasons.OpenVpnExited or Reasons.OpenVpnNotStarted)
@@ -134,7 +144,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     }
 
     private Reply Follow(
-        ChildProcess process, TunnelAdapter adapter, ManagementListener listener, LineReader output, PushedOptions pushed)
+        ChildProcess process, TunnelAdapter adapter, Connections.Connection connection, IDisposable turn, ManagementListener listener, LineReader output, PushedOptions pushed)
     {
         // The process is alive or its handle is held, so its id belongs to no other.
         var port = listener.Port;
@@ -152,7 +162,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); });
         try
         {
-            return Watch(process, adapter, control, pushed, lines, () => { reader.Finish(); output.Finish(); });
+            return Watch(process, adapter, connection, turn, control, pushed, lines, () => { reader.Finish(); output.Finish(); });
         }
         finally
         {
@@ -169,11 +179,11 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
     }
 
     private Reply Watch(
-        ChildProcess process, TunnelAdapter adapter, OpenVpnControl control, PushedOptions pushed, LineQueue lines, Action finish)
+        ChildProcess process, TunnelAdapter adapter, Connections.Connection connection, IDisposable turn, OpenVpnControl control, PushedOptions pushed, LineQueue lines,
+        Action finish)
     {
         var clock = Stopwatch.StartNew();
         TunnelAddress? address = null;
-        TunnelSetup? setup = null;
         TimeSpan added = default;
         TimeSpan? usable = null, completed = null, lost = null;
         var isConnected = false;
@@ -182,6 +192,8 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
         {
             var signal = WaitHandle.WaitAny([stopRequested, process.Exited, lines.Ready], isConnected ? 500 : 20);
             if (signal == 0) return Stopped;
+            // It looks for the server's address first, and that can take long.
+            if (clock.Elapsed > OpenTimeout) turn.Dispose();
             // OpenVPN's last words say why it ended.
             if (signal == 1) finish();
 
@@ -191,9 +203,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 if (control.IsCompleted) completed ??= clock.Elapsed;
                 if (control.Address is not { } assigned || assigned == address) continue;
                 if (address != null) return new Reply("disconnected", Reason: Reasons.AddressChanged);
-                AddressPolicy.Check(assigned, RoutesOfOthers(adapter).Select(route => route.Prefix), control.Routes!.Server?.Address);
-                IpHelper.SetMtu(adapter.Luid, control.Mtu!.Value);
-                state.Journal.Make(new AddressChange(adapter.Luid, assigned.Address.ToString(), assigned.PrefixLength));
+                connection.TakeAddress(assigned, control.Mtu!.Value, control.Routes!.Server);
                 added = clock.Elapsed;
                 address = assigned;
             }
@@ -213,14 +223,15 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             {
                 // Something else has changed the network. Doing it all again could go on for ever, and with other results, for example
                 // after a move to a network that has one of the routes. So the session ends, and the user can connect again.
-                if ((goesThroughTunnel ? Missing(setup!) : Reasons.RouteLost) is not { } missing) lost = null;
+                if ((goesThroughTunnel ? connection.Missing() : Reasons.RouteLost) is not { } missing) lost = null;
                 else if (clock.Elapsed - (lost ??= clock.Elapsed) > LossTimeout) return new Reply("disconnected", Reason: missing);
             }
             // The log tells about DNS, and it can come later than the state.
             else if (goesThroughTunnel && completed != null && pushed.IsCompleted)
             {
-                setup = Apply(adapter, address!, control.Routes!, pushed);
-                if (Missing(setup) is { } missing) return new Reply("connect_failed", Reason: missing);
+                if (pushed.HaveRoutesFailed) throw new RefusedException("route_not_allowed", "OpenVPN cannot read one of the routes");
+                var setup = connection.Apply(config, control.Routes!, pushed.Take(config.PullsOptions));
+                if (connection.Missing() is { } missing) return new Reply("connect_failed", Reason: missing);
                 isConnected = true;
                 var detail = $"{address}, usable {(usable!.Value - added).TotalMilliseconds:0} ms after it was added; {setup.Summary}";
                 Log.Write($"connected: {detail}; completed at {completed}, added at {added}");
@@ -230,30 +241,5 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             }
             else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", control.Step, Reason: Reasons.Timeout);
         }
-    }
-
-    private static List<Route> RoutesOfOthers(TunnelAdapter adapter) =>
-        [.. IpHelper.Routes().Where(route => route.Adapter != adapter.Luid)];
-
-    /// The routes, the filter and DNS. The filter comes first, so that nothing can get around the tunnel while the rest is set.
-    private TunnelSetup Apply(TunnelAdapter adapter, TunnelAddress address, ReportedRoutes routes, PushedOptions pushed)
-    {
-        if (pushed.HaveRoutesFailed) throw new RefusedException("route_not_allowed", "OpenVPN cannot read one of the routes");
-        var toServer = routes.Server is { AddressFamily: System.Net.Sockets.AddressFamily.InterNetwork } server
-            ? IpHelper.BestRoute(server.Address) : null;
-        var setup = TunnelSetup.Make(
-            address, adapter, config, routes, pushed.Take(config.PullsOptions), RoutesOfOthers(adapter), toServer, NameResolution.Windows);
-        if (setup.Filters.Length > 0) filter = new TunnelFilter(setup.Filters);
-        state.Journal.Make(setup.Changes);
-        return setup;
-    }
-
-    /// What is no longer as the session has set it, or null.
-    private string? Missing(TunnelSetup setup)
-    {
-        if (filter is { IsInPlace: false }) return Reasons.FilterLost;
-        var routes = IpHelper.Routes().ToHashSet();
-        if (!setup.Changes.OfType<RouteChange>().All(change => routes.Contains(change.ToRoute()))) return Reasons.RouteLost;
-        return setup.Changes.OfType<NameRuleChange>().All(NameResolution.Windows.HasRule) ? null : Reasons.DnsLost;
     }
 }

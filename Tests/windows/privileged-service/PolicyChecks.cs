@@ -42,6 +42,7 @@ internal static class PolicyChecks
         Addresses();
         Adapter();
         NetworkChecks.Run();
+        SeveralChecks.Run();
         Pipe();
         UpdateDeskChecks.Run();
         Files();
@@ -589,7 +590,7 @@ internal static class PolicyChecks
         try
         {
             File.WriteAllText(path, "2026-01-01 10:00:00 Control Channel: of the last session\n");
-            var log = new OpenVpnLog(path);
+            var log = OpenVpnLog.Open(path);
             Check("a log starts empty", new FileInfo(path).Length == 0 && log.Refusal == null);
             log.Write("2026-01-01 10:00:00 MANAGEMENT: CMD 'username \"Auth\" \"alice\"'");
             log.Write("Pushed option accepted by filter: 'auth-token SESS_ID_TOKEN'");

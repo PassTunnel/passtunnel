@@ -22,6 +22,16 @@ Step 'it waits for a connection of the user and of another user, and for the app
     Wait-Download $BetaVersion
     Assert-Waits 'the user is connected'
     Assert-Tunnel $seat $tunnel
+    # A second one, and the first ends. The update waits until none is left.
+    $null = Assert-Reply (Invoke-SeatClient $seat @('connect-as', 'second', $secondProfile)) 'connected' '10.81.0.2/24, *'
+    $second = @(Get-Process -Name openvpn | Where-Object Id -ne $tunnel)
+    if ($second.Count -ne 1) { throw 'There are not two connections.' }
+    $first = @((Invoke-SeatClient $seat @('sessions')).sessions)[0]
+    if ($first.profileId -cne 'proof') { throw "The oldest connection is $($first.profileId)." }
+    Assert-Waits 'the user has two connections' 20
+    $null = Assert-Reply (Invoke-SeatClient $seat @('end', $first.sessionId)) 'disconnected' 'requested'
+    Assert-Waits 'one of two connections is left'
+    if ((Get-Tunnel) -ne $second[0].Id) { throw 'It is another connection than before.' }
     Disconnect-Seat $seat
     $tunnel = Connect-Seat $other
     Assert-Waits 'another user is connected'

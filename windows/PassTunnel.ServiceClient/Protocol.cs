@@ -49,7 +49,7 @@ public sealed record Request(
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
 /// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
-/// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none.</param>
+/// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
 /// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
@@ -66,6 +66,31 @@ public sealed record SessionEnd(
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);
+
+/// <summary>What <c>Reply.Code</c> can be for a <c>connect</c> that does not go together with a connection that is there.</summary>
+public static class ConnectCodes
+{
+    /// <summary>This user is connected with this profile, or the request names none and this user has any connection.</summary>
+    public const string AlreadyConnected = "already_connected";
+
+    /// <summary>Every network adapter that the installer has made has a connection of this user.</summary>
+    public const string TooMany = "too_many_connections";
+
+    /// <summary>Somebody else is connected.</summary>
+    public const string InUse = "in_use";
+
+    /// <summary>
+    /// Both VPNs carry all traffic, or one does and the other a large part of the internet. The detail is the <c>ProfileId</c> of the other one, and
+    /// nothing else. Known only once the server has let the user in.
+    /// </summary>
+    public const string FullTunnel = "full_tunnel_conflict";
+
+    /// <summary>
+    /// The VPN's own network, in which this computer gets its address, overlaps that of the other one, or has its server or DNS server in it. The detail is
+    /// the <c>ProfileId</c> of the other one, and nothing else. Known only once the server has let the user in.
+    /// </summary>
+    public const string SameNetwork = "address_conflict";
+}
 
 /// <summary>What <c>Reply.Reason</c> can be. Fixed text, as <c>Code</c>.</summary>
 public static class Reasons
@@ -201,6 +226,8 @@ internal static class Frame
     private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip, MaxDepth = 6 };
 
     public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, value is Reply ? ReplyJson : Json);
+
+    public static bool Fits(Reply reply) => JsonSerializer.SerializeToUtf8Bytes(reply, ReplyJson).Length <= MaxBytes;
 
     public static async Task Write<T>(Stream stream, T value, CancellationToken cancel)
     {

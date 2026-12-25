@@ -92,7 +92,7 @@ jobs:
             'server.log', 'server.log.err', 'status.log', 'packets.log', 'session.log',
             'client-graceful.log', 'client-graceful-notify.log', 'client-reconnect-1.log',
             'client-reconnect-2.log', 'client-kill.log', 'evidence.log',
-            'split-server.log', 'full-server.log', 'hostile-server.log', 'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'tcp-server.log', 'dns-queries.log', 'first-packets.log', 'links.log',
+            'split-server.log', 'full-server.log', 'hostile-server.log', 'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'tcp-server.log', 'overlap-server.log', 'second-full-server.log', 'greedy-server.log', 'much-server.log', 'dns-queries.log', 'first-packets.log', 'links.log',
             'sign-in-server.log', 'token-server.log', 'sign-ins.log', 'service.log', 'service-openvpn.log', 'service-unrelated.log', 'service-other.log',
             'openvpn-version.txt', 'install.json'
           )

@@ -236,6 +236,27 @@ internal sealed partial class OpenVpnControl(Stream stream, Credentials? credent
         new([.. text.Take(200).Select(c => char.IsControl(c) || char.IsSurrogate(c) ? '?' : c)]);
 }
 
+/// What only OpenVPN's log says, and early. Nothing depends on it alone: without these words, a session that comes up at the same time can get in the way of this one.
+internal static partial class OpenVpnLines
+{
+    private const string Time = @"\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ";
+
+    [GeneratedRegex(Time + @"(?:TCP/UDP: Preserving recently used remote address: |Attempting to establish TCP connection with |[A-Za-z0-9_-]{1,20} link remote: )\[AF_INET6?\]([0-9A-Fa-f.:]{2,45}):(\d{1,5})\z")]
+    private static partial Regex ServerPattern();
+
+    [GeneratedRegex(Time + @"ovpn-dco device \[[^\]]*\] opened\z")]
+    private static partial Regex OpenedPattern();
+
+    /// Where it connects to now.
+    public static IPEndPoint? ServerIn(string line) =>
+        ServerPattern().Match(line) is { Success: true } found && ushort.TryParse(found.Groups[2].Value, out var port) && port != 0
+        && (Ipv4.Parse(found.Groups[1].Value) ?? (found.Groups[1].Value.Contains(':') && IPAddress.TryParse(found.Groups[1].Value, out var ipv6) ? ipv6 : null)) is { } address
+            ? new(address, port) : null;
+
+    /// The driver has let it into the adapter.
+    public static bool HasOpened(string line) => OpenedPattern().IsMatch(line);
+}
+
 /// Where openvpn.exe connects to. A port of 127.0.0.1, because OpenVPN on Windows offers nothing better, so anybody on
 /// the machine can connect too: only the process this service started is let in.
 internal sealed class ManagementListener : IDisposable
@@ -366,7 +387,7 @@ internal sealed class LineQueue
 }
 
 /// What OpenVPN prints, for administrators, without what could hold a secret.
-internal sealed partial class OpenVpnLog(string path)
+internal sealed partial class OpenVpnLog(Stream file)
 {
     private const int MaxLength = 1024 * 1024;
 
@@ -376,14 +397,17 @@ internal sealed partial class OpenVpnLog(string path)
     [GeneratedRegex(@"(?<=auth-token(?:-user)? )[^,']+|(?<=SESS_ID_)[^,' ]+|(?<=CRV1:).*")]
     private static partial Regex SecretPattern();
 
-    private readonly StreamWriter writer = new(path, append: false) { AutoFlush = true };
+    private readonly StreamWriter writer = new(file) { AutoFlush = true };
     private int length;
 
     /// <exception cref="RefusedException">The setup has it open, and stops the service now.</exception>
-    public static OpenVpnLog Open(string path)
+    public static OpenVpnLog Open(string path) => new(Shared(path, FileMode.Create));
+
+    /// Sessions share it with each other, and with whoever reads. The setup shares it with no program that writes.
+    internal static FileStream Shared(string path, FileMode mode)
     {
         const int sharingViolation = unchecked((int)0x80070020);
-        try { return new(path); }
+        try { return new(path, mode, FileAccess.Write, FileShare.ReadWrite); }
         catch (IOException e) when (e.HResult == sharingViolation)
         {
             Log.Write("openvpn.log is held by the setup, so nobody connects now");
