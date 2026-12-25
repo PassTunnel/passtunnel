@@ -19,6 +19,7 @@ using System; using System.IO; using System.Runtime.InteropServices; using Syste
 static class Opener {
   [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr p, uint c, uint f, IntPtr t);
   [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32", SetLastError=true)] static extern bool SetKernelObjectSecurity(IntPtr h, uint parts, byte[] d);
   [DllImport("advapi32", SetLastError=true)] static extern bool GetKernelObjectSecurity(IntPtr h, uint parts, byte[] d, int size, out int needed);
   [StructLayout(LayoutKind.Sequential)] struct Info { public int Size; public Guid Class; public uint Device; public IntPtr Reserved; }
   [DllImport("setupapi", SetLastError=true)] static extern IntPtr SetupDiCreateDeviceInfoList(IntPtr c, IntPtr w);
@@ -30,6 +31,9 @@ static class Opener {
       IntPtr h = CreateFileW(a[1], 0x20000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
       if (h == new IntPtr(-1)) said = "error " + Marshal.GetLastWin32Error();
       else { var b = new byte[8192]; int n; said = GetKernelObjectSecurity(h, 7, b, b.Length, out n) ? new RawSecurityDescriptor(b, 0).GetSddlForm(AccessControlSections.All & ~AccessControlSections.Audit) : "error " + Marshal.GetLastWin32Error(); CloseHandle(h); }
+    } else if (a[0] == "admit") {
+      IntPtr h = CreateFileW(a[1], 0x40000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero); var r = new RawSecurityDescriptor(a[2]); var b = new byte[r.BinaryLength]; r.GetBinaryForm(b, 0);
+      said = h != new IntPtr(-1) && SetKernelObjectSecurity(h, 4, b) ? "set" : "error " + Marshal.GetLastWin32Error(); CloseHandle(h);
     } else if (a[0] == "property") {
       IntPtr d = SetupDiCreateDeviceInfoList(IntPtr.Zero, IntPtr.Zero); var n = new Info(); n.Size = Marshal.SizeOf(typeof(Info));
       bool ok = SetupDiOpenDeviceInfoW(d, a[1], IntPtr.Zero, 0, ref n); byte[] t = Encoding.Unicode.GetBytes(a[2] + "\0");
@@ -129,72 +133,59 @@ foreach ($file in Get-ChildItem $tap -File) { $s = Get-AuthenticodeSignature $fi
 
 function Msi([string]$How, [string]$Release) { $p = Start-Process msiexec.exe -ArgumentList "/$How `"$root\OpenVPN-$Release-I001-amd64.msi`" /qn /norestart /l*v `"$root\msi-$How-$Release.log`"" -Wait -PassThru; Start-Sleep 5; "ended with $($p.ExitCode)" }
 
-# ---- a clean computer
-Show-Rest 'clean'
-$before = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services').PSChildName
-Try-It 'pnputil adds the package' { & $pnputil /add-driver "$tap\OemVista.inf"; "code $LASTEXITCODE" }
-Try-It 'pnputil again' { & $pnputil /add-driver "$tap\OemVista.inf"; "code $LASTEXITCODE" }
-Show-Rest 'package alone'
-Try-It 'tapctl makes it' { $c = [Diagnostics.Stopwatch]::StartNew(); & $tapctl create --hwid 'root\tap0901' --name 'PassTunnel TAP' 2>&1; "code $LASTEXITCODE in $($c.Elapsed.TotalSeconds)" }
-Show-Rest 'made'
-Try-It 'the values of its key' { $key = Get-Item -LiteralPath (Get-Mine).Key; $key.GetValueNames() | ForEach-Object { "$_ $($key.GetValueKind($_)) $($key.GetValue($_) -join '|')" }; "Enum: $((Get-Item "HKLM:\SYSTEM\CurrentControlSet\Enum\$((Get-Mine).Instance)").GetValue('HardwareID'))" }
-Show 'as made'
-Try-It 'a list on the device itself' { & $opener property (Get-Mine).Instance 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;LS)'; Restart-Mine }
-Show 'with a list on the device and a restart'
-foreach ($variant in 'zero', 'gone', 'binary', 'multi') {
-    Try-It "variant $variant" { Set-Variant $variant; Restart-Mine }
-    Show "$variant, after a restart of the device"
-    Try-It 'unload' { Unload }
-    Show "$variant, after the driver was unloaded"
-    Try-It 'the same package once more with /install' { & $pnputil /add-driver "$tap\OemVista.inf" /install; "code $LASTEXITCODE" }
-    Show "$variant, after pnputil /install"
-}
-Try-It 'tapctl deletes it' { & $tapctl delete (Get-Mine).Id 2>&1; "code $LASTEXITCODE" }
-Show-Rest 'deleted'
-Try-It 'pnputil removes the package' { & $pnputil /delete-driver ((Get-Packages)[0].Split(' ')[0]); "code $LASTEXITCODE" }
-Show-Rest 'package removed'
-Say "new services: $((Compare-Object $before @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services').PSChildName | ForEach-Object { "$($_.SideIndicator)$($_.InputObject)" }) -join ', ')"
 
-# ---- an older driver, then a newer one by another program's installer
-foreach ($variant in 'gone', 'multi') {
-    Try-It 'OpenVPN 2.6.4 is installed' { Msi i 2.6.4 }
-    Show-Rest 'OpenVPN 2.6.4'
-    Try-It 'tapctl makes ours on it' { & $tapctl create --hwid 'root\tap0901' --name 'PassTunnel TAP' 2>&1 }
-    Set-Variant $variant
-    Try-It 'restart' { Restart-Mine }
-    Show "$variant on 9.26"
-    Try-It 'OpenVPN 2.7.10 is installed over it' { Msi i 2.7.10 }
-    Show-Rest 'OpenVPN 2.7.10'
+function Make-Mine { Try-It 'ours' { & $tapctl create --hwid tap0901 --name 'PassTunnel TAP' 2>&1; "code $LASTEXITCODE" } }
+function First-Package { @(Get-Packages)[0].Split(' ')[0] }
+function Clean { foreach ($p in Get-Packages) { & $pnputil /delete-driver $p.Split(' ')[0] /uninstall /force | Out-Null } }
+
+# ---- the second hardware ID
+Try-It 'pnputil' { & $pnputil /add-driver "$tap\OemVista.inf"; "code $LASTEXITCODE" }
+Make-Mine
+Show 'as made'
+Try-It 'gone' { Set-Variant gone; Restart-Mine }
+Show 'closed'
+$path = "\\.\Global\$((Get-Mine).Id).tap"
+Try-It 'an administrator lets LOCAL SERVICE in' { & $opener admit $path 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;LS)' }
+Show 'with LOCAL SERVICE'
+Try-It 'restart' { Restart-Mine }
+Show 'after a restart of the device'
+Try-It 'tapctl deletes it' { & $tapctl delete (Get-Mine).Id 2>&1; "code $LASTEXITCODE" }
+Try-It 'pnputil removes the package' { & $pnputil /delete-driver (First-Package); "code $LASTEXITCODE" }
+Show-Rest 'package removed'
+
+# ---- a driver of another OpenVPN, and a real update of it with each way to close
+Try-It 'OpenVPN 2.6.4 is installed' { Msi i 2.6.4 }
+$old = Join-Path $root 'tap926'
+Copy-Item (Get-ChildItem "$system32\DriverStore\FileRepository" -Directory -Filter 'oemvista*')[0].FullName $old -Recurse
+Try-It 'OpenVPN 2.6.4 is uninstalled' { Msi x 2.6.4 }
+Show-Rest 'OpenVPN 2.6.4 uninstalled'
+Say "9.26: $((Get-ChildItem $old).Name -join ', ')"
+foreach ($variant in 'gone', 'binary', 'multi') {
+    Try-It 'the older package' { & $pnputil /add-driver "$old\OemVista.inf"; "code $LASTEXITCODE" }
+    Make-Mine
+    Try-It $variant { Set-Variant $variant; Restart-Mine }
+    Show "$variant on the older"
+    Try-It 'the newer one is installed for it' { & $pnputil /add-driver "$tap\OemVista.inf" /install; "code $LASTEXITCODE" }
+    Start-Sleep 3
     Show "$variant after the update of the driver"
     Try-It 'restart' { Restart-Mine }
     Show "$variant after that and a restart"
-    # Our package is the same as theirs?
-    Try-It 'pnputil adds ours beside theirs' { & $pnputil /add-driver "$tap\OemVista.inf"; "code $LASTEXITCODE" }
-    Show-Rest 'ours beside theirs'
-    Try-It 'their package can be deleted while in use?' { & $pnputil /delete-driver ((Get-Packages)[0].Split(' ')[0]); "code $LASTEXITCODE" }
-    Try-It 'OpenVPN 2.7.10 is uninstalled' { Msi x 2.7.10 }
-    Show-Rest 'OpenVPN 2.7.10 uninstalled'
-    if (Get-Mine) { Try-It 'tapctl deletes it' { & $tapctl delete (Get-Mine).Id 2>&1; "code $LASTEXITCODE" } }
-    foreach ($package in Get-Packages) { Try-It 'clean' { & $pnputil /delete-driver $package.Split(' ')[0] /uninstall /force } }
+    Try-It 'tapctl deletes it' { & $tapctl delete (Get-Mine).Id 2>&1; "code $LASTEXITCODE" }
+    Clean
 }
 
-# ---- ours first, then an older OpenVPN
-Try-It 'ours' { & $pnputil /add-driver "$tap\OemVista.inf"; & $tapctl create --hwid 'root\tap0901' --name 'PassTunnel TAP' 2>&1 }
-Set-Variant 'gone'
-Try-It 'restart' { Restart-Mine }
-Try-It 'OpenVPN 2.6.4 after ours' { Msi i 2.6.4 }
-Show-Rest 'OpenVPN 2.6.4 after ours'
-Show 'after an older driver of others'
-$mine = Get-Mine
-if ($mine) {
-    Try-It 'an update of the driver while it is held' {
-        $file = Join-Path $share 'held.txt'
-        $holder = Start-Process $opener -ArgumentList 'hold', "\\.\Global\$($mine.Id).tap", $file -PassThru -WindowStyle Hidden
-        Start-Sleep 2
-        "holder: $(Get-Content $file)"
-        & $pnputil /add-driver "$tap\OemVista.inf" /install; "code $LASTEXITCODE"
-        $holder.Kill()
-    }
-    Show-Rest 'after /install of the newer one'
+# ---- ours first, then OpenVPN, and OpenVPN goes
+foreach ($release in '2.6.4', '2.7.10') {
+    Try-It 'pnputil' { & $pnputil /add-driver "$tap\OemVista.inf"; "code $LASTEXITCODE" }
+    Make-Mine
+    Try-It 'gone' { Set-Variant gone; Restart-Mine }
+    Try-It "OpenVPN $release after ours" { Msi i $release }
+    Show-Rest "OpenVPN $release after ours"
+    Show "after OpenVPN $release"
+    Try-It "OpenVPN $release is uninstalled" { Msi x $release }
+    Show-Rest "OpenVPN $release uninstalled"
+    if (Get-Mine) { Try-It 'tapctl deletes it' { & $tapctl delete (Get-Mine).Id 2>&1; "code $LASTEXITCODE" } }
+    Clean
 }
 Remove-LocalUser taptrial
+exit 0
