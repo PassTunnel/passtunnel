@@ -23,7 +23,7 @@ void secret_add(const char *secret);
 bool secret_is_in(const char *text);
 void secret_forget_all(void);
 
-/* The next character, or -1 for a byte that is not UTF-8. Moves on in both cases. Not to be called at the end. */
+/* The next character, or -1 for a byte that is not UTF-8. Moves on in both cases. The text has to end with NUL, and this is not to be called there. */
 long utf8_next(const unsigned char **place);
 /* Overwrites, also when the compiler thinks that nobody looks. */
 void wipe(void *data, size_t size);
