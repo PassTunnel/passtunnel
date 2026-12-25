@@ -47,6 +47,8 @@ static async Task<int> Run(string[] args)
             return PolicyChecks.Run(args.ElementAtOrDefault(1));
         case ["sign-in-checks", var openvpn, var library]:
             return SignInChecks.Run(openvpn, library);
+        case ["connect", _, _, _, _, _]:
+            return ConnectTests.Run(args[1..]);
         case ["adapter", var name, .. var what]:
             return AdapterProbe.Run(name, denies: what is ["deny"], holds: what is ["hold"]);
         case ["hostile", ..]:
