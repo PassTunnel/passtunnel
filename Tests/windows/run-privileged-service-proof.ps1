@@ -2021,12 +2021,13 @@ try {
             Invoke-Tool "$openvpnBin\tapctl.exe" delete $name
             $null = $moreCreated.Remove($name)
         }
-        Set-AdapterRecord
         # Windows takes a moment to delete them, and then cannot list the adapters: "a registry key that has been marked for deletion" (run 51675064820).
         for ($i = 0; $i -lt 30; $i++) {
             try { if (!@(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object Name -in $moreAdapters).Count) { break } } catch { Write-Evidence "service: the adapters are not deleted yet: $($_.Exception.Message)" }
             Start-Sleep 1
         }
+        # It lists the adapters too (run 51706910781).
+        Set-AdapterRecord
         if ($oldBaseline) { $baseline = Get-SettledState }
     }
     Step 'a name another program has a rule for stays there' {
