@@ -18,6 +18,7 @@ internal static class RecordValues
             IsUnfinished = installed.IsUnfinished,
             Adapter = Guid.TryParse(get("Adapter") as string, out var adapter) ? adapter : null,
             MoreAdapters = ReadAdapters("MoreAdapters"),
+            TapAdapter = Guid.TryParse(get(AdapterDevice.TapRecord) as string, out var tap) ? tap : null,
             // The rest of one that was finished says nothing.
             NewAdapters = installed.IsUnfinished ? ReadAdapters("NewAdapters") : [],
             AddsAdapter = installed.IsUnfinished ? get("AddsAdapter") as string : null,
@@ -46,6 +47,7 @@ internal static class RecordValues
         put("Version", record.Version?.ToString());
         put("Adapter", record.Adapter?.ToString("B"));
         put("MoreAdapters", Ids(record.MoreAdapters));
+        put(AdapterDevice.TapRecord, record.TapAdapter?.ToString("B"));
         flush();
         put("AddsAdapter", record.AddsAdapter);
         put("Drivers", Text(record.Drivers));

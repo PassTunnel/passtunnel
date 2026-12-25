@@ -12,7 +12,7 @@ internal enum DriverPlan
     Update
 }
 
-/// The only place that decides which driver the adapter gets. Windows has one `ovpn-dco.sys` for all programs, so with somebody else's driver nothing is
+/// The only place that decides which driver the adapters get. Windows has one `ovpn-dco.sys` for all programs, so with somebody else's driver nothing is
 /// added or replaced: PassTunnel makes its adapter on that one, or stops.
 /// Which versions are good enough is in `AdapterDevice`, because the service asks that before every session too.
 internal static class DriverChoice
@@ -30,13 +30,29 @@ internal static class DriverChoice
 
     public static bool IsNamed(Adapter adapter, string name) => adapter.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
 
+    /// The one for AnyConnect.
+    public static Adapter? WorkingTap(IMachine machine, Record record) =>
+        machine.Adapters.FirstOrDefault(adapter => adapter.Id == record.TapAdapter && adapter.IsThere && machine.TapDrivers.Any(driver => driver.Name == adapter.Driver));
+
     /// A driver that an adapter uses and a new adapter would replace by its own, or null.
-    public static Driver? Replaced(IMachine machine)
+    public static Driver? Replaced(IMachine machine) => Replaced(machine.Drivers, machine.Adapters.Where(adapter => adapter.IsOpenVpn));
+
+    private static Driver? Replaced(IReadOnlyList<Driver> there, IEnumerable<Adapter> adapters)
     {
-        var there = machine.Drivers;
-        var names = machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true }).Select(adapter => adapter.Driver).ToHashSet();
+        var names = adapters.Where(adapter => adapter.IsThere).Select(adapter => adapter.Driver).ToHashSet();
         return there.FirstOrDefault(driver => names.Contains(driver.Name) && driver.Version != Best(there)!.Version);
     }
+
+    /// Why a new adapter cannot be made with the tap-windows6 that is there, or null.
+    public static string? RefusesTap(IMachine machine)
+    {
+        if (Replaced(machine.TapDrivers, machine.Adapters.Where(adapter => adapter.IsTap)) is { } other)
+            return $"it would change the driver tap-windows6 {other.Version} of another program to {Best(machine.TapDrivers)!.Version}";
+        return Best(machine.TapDrivers) is { } best && best.Version < OldestTap ? $"another program has brought the driver tap-windows6 {best.Version}, which is too old" : null;
+    }
+
+    /// The first tap-windows6. What is below has the same names and is made for Windows XP.
+    private static readonly Version OldestTap = new(9, 21);
 
     /// <exception cref="SetupFailed">With what is there it does not work, or not without a change to others.</exception>
     public static DriverPlan Plan(IMachine machine, Record record)
@@ -58,10 +74,11 @@ internal static class DriverChoice
     }
 
     /// Whether others need the packages that we have added.
-    public static bool IsNeeded(IMachine machine, Record record, IReadOnlyList<Driver> ours)
+    /// <param name="ours">Of one driver.</param>
+    public static bool IsNeeded(IMachine machine, Record record, IReadOnlyList<Driver> ours, bool isTap)
     {
-        var others = machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true } && !record.Owns(adapter.Id)).ToList();
+        var others = machine.Adapters.Where(adapter => (isTap ? adapter.IsTap : adapter.IsOpenVpn) && adapter.IsThere && !record.Owns(adapter.Id)).ToList();
         // Another version of somebody else serves them, unless one of them has got ours. Left behind, ours would go to the next adapter they make.
-        return machine.Drivers.Any(driver => ours.All(own => own.Version != driver.Version)) ? others.Any(adapter => adapter.Driver == null || ours.Any(driver => driver.Name == adapter.Driver)) : machine.HasOpenVpn || others.Count > 0;
+        return (isTap ? machine.TapDrivers : machine.Drivers).Any(driver => ours.All(own => own.Version != driver.Version)) ? others.Any(adapter => adapter.Driver == null || ours.Any(driver => driver.Name == adapter.Driver)) : (isTap ? machine.HasOpenVpnTap : machine.HasOpenVpn) || others.Count > 0;
     }
 }

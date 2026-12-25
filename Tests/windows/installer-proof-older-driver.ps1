@@ -1,4 +1,4 @@
-# The part of run-installer-proof.ps1 for a computer where another program has brought an older ovpn-dco (issue #402). It runs inside that script and uses
+# The part of run-installer-proof.ps1 for a computer where another program has brought an older ovpn-dco (issue #402) or tap-windows6 (issue #458). It runs inside that script and uses
 # its functions. What only a real computer can tell goes to the evidence, whether or not a step fails.
 
 $classes = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
@@ -15,6 +15,28 @@ function Get-Packages {
             [pscustomobject]@{ Name = $_.Name.ToLowerInvariant(); Date = $Matches[1]; Version = $Matches[2] }
         }
     }
+}
+
+# The same for tap-windows6, and its adapters. AllowNonAdmin decides who may open one.
+function Get-TapPackages {
+    Get-ChildItem "$env:SystemRoot\INF" -Filter 'oem*.inf' | ForEach-Object {
+        $text = Get-Content -LiteralPath $_.FullName -Raw
+        if ($text -match '\btap0901\b' -and $text -match '(?im)^\s*DriverVer\s*=\s*([^,\s]+)\s*,\s*([0-9.]+)') { [pscustomobject]@{ Name = $_.Name.ToLowerInvariant(); Version = $Matches[2] } }
+    }
+}
+function Get-Taps {
+    foreach ($entry in Get-ChildItem -LiteralPath $classes -ErrorAction SilentlyContinue) {
+        if ($entry.PSChildName -notmatch '^\d{4}$' -or $entry.GetValue('ComponentId') -notin 'root\tap0901', 'tap0901') { continue }
+        $id = $entry.GetValue('NetCfgInstanceId')
+        $connection = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}\$id\Connection" -ErrorAction SilentlyContinue
+        [pscustomobject]@{ Name = $connection.Name; Id = $id; Instance = $connection.PnPInstanceId; Inf = "$($entry.GetValue('InfPath'))".ToLowerInvariant(); Version = $entry.GetValue('DriverVersion'); Allows = $entry.GetValue('AllowNonAdmin') -join ' ' }
+    }
+}
+function Get-OurTap { Get-Taps | Where-Object Name -eq 'PassTunnel TAP' }
+function Get-TheirTaps { Get-Taps | Where-Object Name -ne 'PassTunnel TAP' | ForEach-Object { "$_ $(Get-TapOpen $_.Name $alice)" } }
+function Show-Taps([string]$When) {
+    Say "${When}: packages of tap-windows6 $((Get-TapPackages | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ', ')"
+    foreach ($tap in Get-Taps) { Say "${When}: $tap" }
 }
 
 # What Windows has written down for each adapter with ovpn-dco.
@@ -199,6 +221,7 @@ Step 'updated and repaired beside OpenVPN 2.6' {
 # For a later step, before the folder goes.
 $driverCopy = Join-Path $proofRoot 'driver'
 if (Test-Path -LiteralPath "$installDir\driver\win11") { Copy-Item -LiteralPath "$installDir\driver\win11" -Destination $driverCopy -Recurse }
+if (Test-Path -LiteralPath "$installDir\driver\tap") { Copy-Item -LiteralPath "$installDir\driver\tap" -Destination (Join-Path $proofRoot 'tap') -Recurse }
 Step 'uninstalled, and OpenVPN 2.6 is as it was' {
     Invoke-UninstallerCopy 0
     Assert-NoTraceOfUs
@@ -294,7 +317,7 @@ Step 'the driver is taken away, the user is told, and the installer repairs it' 
     if ((Get-Probe 'PassTunnel').loaded -ne '2.8.15') { throw 'Our driver is not loaded.' }
     Invoke-UninstallerCopy 0
     Assert-NoTraceOfUs
-    if (@(Get-Packages).Count -or @(Get-DcoAdapters).Count) { throw 'A driver or an adapter is left.' }
+    if (@(Get-Packages).Count -or @(Get-DcoAdapters).Count -or @(Get-TapPackages).Count -or @(Get-Taps).Count) { throw 'A driver or an adapter is left.' }
     # Told, not judged: once Windows has deleted the entry for our adapter, nothing says whose device it is.
     "devices left without a driver: $(Get-BareDevices)"
     $said
@@ -360,5 +383,72 @@ Step 'an installer that comes later and brings ovpn-dco 1.2.1: no session with i
     Assert-Installed $NewVersion
     Invoke-UninstallerCopy 0
     if (!(Get-Packages | Where-Object Version -like '1.2.1*')) { throw 'Their driver is gone.' }
+}
+Remove-Rest
+
+# ---------------------------------------------------------------- 6. an older tap-windows6 alone, as VPN programs without ovpn-dco have it
+
+$with = $null
+Step 'beside tap-windows6 9.26 the adapter for AnyConnect uses that driver, and theirs is as it was' {
+    if (Test-Path -LiteralPath "$theirs\openvpn.exe") { Remove-OpenVpn 2.6.12 }
+    Remove-Packages
+    & "$PSScriptRoot/install-openvpn.ps1" -Release 2.6.4 -Features 'OpenVPN,Drivers,Drivers.TAPWindows6' | Out-Host
+    Start-Sleep 10
+    Show-Taps 'OpenVPN 2.6.4'
+    $package = @(Get-TapPackages)
+    if ($package.Count -ne 1 -or $package[0].Version -notlike '9.26*' -or @(Get-Packages).Count) { throw 'These are not the drivers to try.' }
+    $script:with = @(Get-MachineState)
+    $script:others = @(Get-TheirTaps)
+    if ($others.Count -ne 1 -or $others[0] -notlike '*tap=0') { throw "Their adapter is not one that everybody may open: $others" }
+    Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
+    Assert-Installed $OldVersion
+    Register-Adapter
+    Show-Taps 'installed'
+    Connect-Once
+    Invoke-Installer $NewVersion 0
+    Assert-Installed $NewVersion
+    if ((Get-OurTap).Inf -ne $package[0].Name -or @(Get-TapPackages).Count -ne 1) { throw 'Ours does not use their driver.' }
+    Assert-Same $others { Get-TheirTaps } 0
+    Invoke-UninstallerCopy 0
+    Assert-Same $with { Get-MachineState }
+    Assert-Same $others { Get-TheirTaps } 0
+}
+Remove-Rest
+Step 'where a new adapter would change their tap-windows6, ours is left out with a reason' {
+    $tapCopy = Join-Path $proofRoot 'tap'
+    try {
+        # As OpenVPN 2.7 leaves it when it comes after 2.6.4: the new one is there, and the adapter is on the old one.
+        & "$system32\pnputil.exe" /add-driver "$tapCopy\OemVista.inf" | Out-Host
+        $added = Get-TapPackages | Where-Object Version -like '9.27*'
+        if (!$added) { throw 'Windows did not take the package.' }
+        $now = @(Get-MachineState)
+        $new = Get-NewLog { Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)") }
+        $said = @($new -like '*it would change the driver tap-windows6 9.26*')
+        if ($said.Count -ne 1) { throw "The log says it $($said.Count) times." }
+        $said[0]
+        Assert-Installed $NewVersion -WithoutTap
+        Connect-Once
+        Assert-Same $others { Get-TheirTaps } 0
+        Invoke-UninstallerCopy 0
+        Assert-Same $now { Get-MachineState }
+    } finally { if ($added) { & "$system32\pnputil.exe" /delete-driver $added.Name | Out-Host } }
+    Assert-Same $with { Get-MachineState }
+}
+Remove-Rest
+Step 'an uninstaller of theirs that takes ours along: the next installer makes it again, with our driver' {
+    Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
+    $id = (Get-OurTap).Id
+    Remove-OpenVpn 2.6.4
+    Start-Sleep 5
+    Show-Taps 'OpenVPN 2.6.4 uninstalled'
+    if (Get-OurTap) { $notShown.Add('the adapter for AnyConnect taken away by the uninstaller of OpenVPN') }
+    Connect-Once
+    Invoke-Installer $NewVersion 0
+    Assert-Installed $NewVersion
+    Show-Taps 'installed again'
+    Invoke-UninstallerCopy 0
+    Assert-NoTraceOfUs
+    if (@(Get-TapPackages).Count -or @(Get-Taps).Count -or (Test-Path -LiteralPath "$system32\drivers\tap0901.sys")) { throw 'A driver or an adapter is left.' }
+    "it was $id"
 }
 Remove-Rest

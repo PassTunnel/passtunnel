@@ -15,10 +15,11 @@ aggregation). All files are the unchanged ones of OpenVPN's official releases fo
 | [LZ4](https://lz4.org) | in `openvpn.exe` | BSD-2-Clause | `lz4-LICENSE.txt` |
 | [OpenSSL](https://www.openssl.org) | `openvpn\libcrypto-3-x64.dll`, `openvpn\libssl-3-x64.dll` | Apache-2.0 | `OpenSSL-LICENSE.txt` |
 | [pkcs11-helper](https://github.com/OpenSC/pkcs11-helper) | `openvpn\libpkcs11-helper-1.dll` | BSD-3-Clause or GPL-2.0 (dual) | `pkcs11-helper-COPYING.BSD.txt` |
-| [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | `driver` | MIT | `ovpn-dco-win-COPYRIGHT.MIT.txt` |
+| [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | `driver\win10`, `driver\win11` | MIT | `ovpn-dco-win-COPYRIGHT.MIT.txt` |
+| [tap-windows6](https://github.com/OpenVPN/tap-windows6) | `driver\tap` | GPL-2.0 | `tap-windows6-COPYING.txt`, `tap-windows6-COPYRIGHT.GPL.txt` |
 
 **Source code.** `PassTunnel-X.Y.Z-Windows-third-party-source.zip` is published in the same place as the installer. It has the source of OpenVPN, LZO, LZ4,
-pkcs11-helper, ovpn-dco-win and NSIS at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
+pkcs11-helper, ovpn-dco-win, tap-windows6 and NSIS at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
 
 ## Parts of PassTunnel's programs
 

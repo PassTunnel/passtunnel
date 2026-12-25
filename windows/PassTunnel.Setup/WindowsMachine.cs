@@ -90,6 +90,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public static string InstalledSetup => Path.Combine(FolderOf(Place.Installed), "PassTunnel.Setup.exe");
     private static string Command => Path.Combine(FolderOf(Place.Installed), "bin", "passtunnel.exe");
 
+    private static string OpenVpn => Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe");
+    private static string Connect => Path.Combine(FolderOf(Place.Installed), "connect", "passtunnel-connect.exe");
+
     private static string FolderOf(Place place) => Path.Combine(Programs, Setup.Name + place switch { Place.New => ".new", Place.Old => ".old", Place.Undone => ".undone", _ => "" });
 
     public void Say(string text) => say(text);
@@ -272,7 +275,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     {
         var running = ProcessesOf(App);
         // The command has nothing to lose. It is over in a moment, unless something holds it up.
-        var commands = ProcessesOf(Command);
+        var commands = Commands;
         if (running.Count + commands.Count == 0) return;
         using var self = Process.GetCurrentProcess();
         if (running.Any(process => process.SessionId == self.SessionId)) Update.NoteApp();
@@ -291,13 +294,17 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
+    /// And the sign-in for AnyConnect, which the app starts. The service starts the same program for a connection, in session 0.
+    private static List<Process> Commands => [.. ProcessesOf(Command), .. ProcessesOf(Connect).Where(process => process.SessionId != 0)];
+    private static List<Process> Connections => [.. ProcessesOf(OpenVpn), .. ProcessesOf(Connect).Where(process => process.SessionId == 0)];
+
     /// Those of the silent update itself have a minute: the app ends when the installer has started, and `passtunnel update` too.
     public bool AppEnds()
     {
         Person.ReachOthers();
         for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
         {
-            if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
+            if (ProcessesOf(App).Count + Commands.Count == 0) return true;
             if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
         }
     }
@@ -368,13 +375,13 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     // MARK: the service
 
-    /// The service runs one openvpn.exe for each. Before that it can prepare the adapter for some seconds, and has the log open already: one file for all connections, also those with a log of their own.
+    /// The service runs one program for each. Before that it can prepare the adapter for some seconds, and has the log open already: one file for all connections, also those with a log of their own.
     public bool HasConnection
     {
         get
         {
             Person.ReachOthers();
-            return ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count > 0 || IsWritten(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"));
+            return Connections.Count > 0 || IsWritten(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"));
         }
     }
 
@@ -398,7 +405,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         FileStream log;
         try { log = new FileStream(Path.Combine(FolderOf(Place.Installed), State, "openvpn.log"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read); }
         catch (IOException e) when (e.HResult == SharingViolation) { return null; }
-        if (ProcessesOf(Path.Combine(FolderOf(Place.Installed), "openvpn", "openvpn.exe")).Count == 0) return log;
+        if (Connections.Count == 0) return log;
         log.Dispose();
         return null;
     }
@@ -416,17 +423,17 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     // MARK: the driver
 
     /// Windows keeps a copy of the .inf of each driver package that was added.
-    public IReadOnlyList<Driver> Drivers
+    public IReadOnlyList<Driver> Drivers => DriversBy(DriverFile.Read);
+    public IReadOnlyList<Driver> TapDrivers => DriversBy(DriverFile.ReadTap);
+
+    private static List<Driver> DriversBy(Func<string, string, Driver?> read)
     {
-        get
+        var drivers = new List<Driver>();
+        foreach (var path in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"))
         {
-            var drivers = new List<Driver>();
-            foreach (var path in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"))
-            {
-                if (DriverFile.Read(Path.GetFileName(path).ToLowerInvariant(), File.ReadAllText(path)) is { } driver) drivers.Add(driver);
-            }
-            return drivers;
+            if (read(Path.GetFileName(path).ToLowerInvariant(), File.ReadAllText(path)) is { } driver) drivers.Add(driver);
         }
+        return drivers;
     }
 
     private static string DriverPath(Place place) =>
@@ -434,12 +441,27 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public Version DriverOf(Place place) => DriverFile.Read("", File.ReadAllText(DriverPath(place)))?.Version ?? throw new InvalidDataException("the driver has no version");
 
+    private static string TapDriverPath(Place place) => Path.Combine(FolderOf(place), "driver", "tap", "OemVista.inf");
+    public Version TapDriverOf(Place place) => DriverFile.ReadTap("", File.ReadAllText(TapDriverPath(place)))?.Version ?? throw new InvalidDataException("the driver has no version");
+
     public void AddDriver(Place place, bool updates)
     {
-        const int nothingToDo = 259;
-        Run(Path.Combine(System32, "pnputil.exe"), ["/add-driver", DriverPath(place), .. updates ? ["/install"] : Array.Empty<string>()], RestartNeeded, nothingToDo);
+        AddDriver(DriverPath(place), updates);
         var version = DriverOf(place);
         if (!Drivers.Any(driver => driver.Version == version)) throw new InvalidOperationException("Windows did not take the driver");
+    }
+
+    public void AddTapDriver(Place place)
+    {
+        AddDriver(TapDriverPath(place), updates: false);
+        var version = TapDriverOf(place);
+        if (!TapDrivers.Any(driver => driver.Version == version)) throw new InvalidOperationException("Windows did not take the driver");
+    }
+
+    private void AddDriver(string path, bool updates)
+    {
+        const int nothingToDo = 259;
+        Run(Path.Combine(System32, "pnputil.exe"), ["/add-driver", path, .. updates ? ["/install"] : Array.Empty<string>()], RestartNeeded, nothingToDo);
     }
 
     public void DeleteDriver(Driver driver) => Run(Path.Combine(System32, "pnputil.exe"), ["/delete-driver", driver.Name], RestartNeeded);
@@ -448,6 +470,22 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     {
         WindowsService.Remove(AdapterDevice.HardwareId);
         File.Delete(Path.Combine(System32, "drivers", "ovpn-dco.sys"));
+    }
+
+    public void DeleteTapDriverRest()
+    {
+        WindowsService.Remove("tap0901");
+        File.Delete(Path.Combine(System32, "drivers", "tap0901.sys"));
+    }
+
+    /// What the part of OpenVPN's installer that brings this driver leaves in the registry, until it takes the driver away again.
+    public bool HasOpenVpnTap
+    {
+        get
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\tap0901");
+            return key != null;
+        }
     }
 
     public bool HasOpenVpn
@@ -473,7 +511,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
                 using var connection = networks!.OpenSubKey($@"{name}\Connection");
                 if (connection?.GetValue("Name") is not string title) continue;
                 var device = AdapterDevice.Of(id);
-                adapters.Add(new(id, title, device != null, device is { IsOpenVpn: true }, device?.Inf));
+                adapters.Add(new(id, title, device != null, device is { IsOpenVpn: true }, device?.Inf, device is { IsTap: true }));
             }
             return adapters;
         }
@@ -481,12 +519,15 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     private static string AdapterTool => Path.Combine(FolderOf(Place.Installed), "openvpn", "tapctl.exe");
 
-    public Guid CreateAdapter(string name)
+    public Guid CreateAdapter(string name) => CreateAdapter(name, AdapterDevice.HardwareId);
+    public Guid CreateTapAdapter(string name) => CreateAdapter(name, AdapterDevice.TapHardwareId);
+
+    private Guid CreateAdapter(string name, string hardware)
     {
         var clock = Stopwatch.StartNew();
-        return Added(() => MakeAdapter(name), () =>
+        return Added(() => MakeAdapter(name, hardware), () =>
         {
-            foreach (var half in Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true } && adapter.Name == name)) DeleteAdapter(half.Id);
+            foreach (var half in Adapters.Where(adapter => (adapter.IsOpenVpn || adapter.IsTap) && adapter.IsThere && adapter.Name == name)) DeleteAdapter(half.Id);
         }, () => clock.Elapsed, Wait);
     }
 
@@ -541,9 +582,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    private Guid MakeAdapter(string name)
+    private Guid MakeAdapter(string name, string hardware)
     {
-        var output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]);
+        var output = Run(AdapterTool, ["create", "--name", name, "--hwid", hardware]);
         return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
     }
 
@@ -560,7 +601,32 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             Registry.LocalMachine.DeleteSubKeyTree($@"{AdapterDevice.Networks}\{id:B}", throwOnMissingSubKey: false);
     }
 
-    private static void RemoveDevice(Guid id)
+    /// The driver looks for this setting when the device starts. If it is a number, and whatever that number is, everybody may open the adapter (`tapReadConfiguration`
+    /// in adapter.c), otherwise only SYSTEM and administrators. It has to be there all the same, as something else: when the driver is updated, Windows adds what is
+    /// missing with the driver's own "1", and leaves what is there (runs 51747760364 and 51748475668).
+    public void CloseTapAdapter(Guid id)
+    {
+        const string setting = "AllowNonAdmin";
+        var instance = AdapterDevice.Of(id)?.Instance ?? throw new InvalidOperationException("the adapter is not there");
+        using var device = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}");
+        using var settings = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{device?.GetValue("Driver")}", writable: true);
+        if (settings == null) throw new InvalidOperationException("the adapter has no settings");
+        if (settings.GetValue(setting) is byte[]) return;
+        settings.DeleteValue(setting, throwOnMissingValue: false);
+        settings.SetValue(setting, new byte[] { 0 }, RegistryValueKind.Binary);
+        Change(id, (nint devices, ref Native.DeviceInfo device) =>
+        {
+            const uint changeSettings = 0x12;
+            var restart = new Native.PropertyChange { HeaderSize = 8, Function = changeSettings, Change = 3, Scope = 2 };
+            return Native.SetupDiSetClassInstallParamsW(devices, ref device, ref restart, Marshal.SizeOf(restart)) && Native.SetupDiCallClassInstaller(changeSettings, devices, ref device);
+        });
+    }
+
+    private static void RemoveDevice(Guid id) => Change(id, (nint devices, ref Native.DeviceInfo device) => Native.DiUninstallDevice(0, devices, ref device, 0, 0));
+
+    private delegate bool DeviceChange(nint devices, ref Native.DeviceInfo device);
+
+    private static void Change(Guid id, DeviceChange change)
     {
         if (AdapterDevice.Of(id)?.Instance is not { } instance) return;
         var devices = Native.SetupDiCreateDeviceInfoList(0, 0);
@@ -570,8 +636,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             var device = new Native.DeviceInfo { Size = Marshal.SizeOf<Native.DeviceInfo>() };
             if (!Native.SetupDiOpenDeviceInfoW(devices, instance, 0, 0, ref device)) throw Native.Failed($"the device {instance}");
             // At the last moment, because the next step cannot be taken back.
-            if (AdapterDevice.Of(id) is not { IsOpenVpn: true } now || now.Instance != instance) throw new InvalidOperationException($"the device {instance} is not the adapter's any more");
-            if (!Native.DiUninstallDevice(0, devices, ref device, 0, 0)) throw Native.Failed($"the device {instance}");
+            if (AdapterDevice.Of(id) is not { } now || !now.IsOpenVpn && !now.IsTap || now.Instance != instance) throw new InvalidOperationException($"the device {instance} is not the adapter's any more");
+            if (!change(devices, ref device)) throw Native.Failed($"the device {instance}");
         }
         finally { Native.SetupDiDestroyDeviceInfoList(devices); }
     }

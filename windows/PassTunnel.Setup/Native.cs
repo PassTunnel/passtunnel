@@ -225,6 +225,16 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)]
     public struct DeviceInfo { public int Size; public Guid Class; public uint Device; public nint Reserved; }
 
+    /// SP_PROPCHANGE_PARAMS
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PropertyChange { public int HeaderSize; public uint Function, Change, Scope, HardwareProfile; }
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern bool SetupDiSetClassInstallParamsW(nint devices, ref DeviceInfo device, ref PropertyChange change, int size);
+
+    [DllImport("setupapi", SetLastError = true)]
+    public static extern bool SetupDiCallClassInstaller(uint function, nint devices, ref DeviceInfo device);
+
     [DllImport("setupapi", SetLastError = true)]
     public static extern nint SetupDiCreateDeviceInfoList(nint deviceClass, nint window);
 

@@ -33,8 +33,9 @@ internal sealed record Driver(string Name, Version Version)
 
 /// <param name="IsThere">False when only the name is left in the registry, even if its device number now belongs to another adapter.</param>
 /// <param name="IsOpenVpn">Whether it belongs to the driver ovpn-dco.</param>
+/// <param name="IsTap">Whether it belongs to the driver tap-windows6.</param>
 /// <param name="Driver">The name of the package it uses. Null when it has none, or when Windows does not say.</param>
-internal sealed record Adapter(Guid Id, string Name, bool IsThere, bool IsOpenVpn, string? Driver = null);
+internal sealed record Adapter(Guid Id, string Name, bool IsThere, bool IsOpenVpn, string? Driver = null, bool IsTap = false);
 
 internal sealed record User(string Name, string Sid);
 
@@ -51,11 +52,16 @@ internal sealed record Record
     /// Those for a second connection and more, as many as could be made.
     public IReadOnlyList<Guid> MoreAdapters { get; init; } = [];
 
+    /// The one for AnyConnect, if it could be made.
+    public Guid? TapAdapter { get; init; }
+
     /// While it is unfinished: which of these are new, and the name of the one that is being made. The version before knows nothing of them.
     public IReadOnlyList<Guid> NewAdapters { get; init; } = [];
     public string? AddsAdapter { get; init; }
 
-    public bool Owns(Guid adapter) => adapter == Adapter || MoreAdapters.Contains(adapter);
+    public bool Owns(Guid adapter) => adapter == Adapter || adapter == TapAdapter || MoreAdapters.Contains(adapter);
+
+    /// The packages of both drivers. Versions that know only ovpn-dco find none of the others and leave them.
     public IReadOnlyList<Driver> Drivers { get; init; } = [];
 
     /// The version of the one that is being added, and what was there before. Whatever else is there then is not ours.
@@ -151,8 +157,19 @@ internal interface IMachine
     /// Whether the official OpenVPN with this driver is installed.
     bool HasOpenVpn { get; }
 
+    /// The same for tap-windows6, which only new adapters get.
+    IReadOnlyList<Driver> TapDrivers { get; }
+    Version TapDriverOf(Place place);
+    void AddTapDriver(Place place);
+    void DeleteTapDriverRest();
+    bool HasOpenVpnTap { get; }
+
     IReadOnlyList<Adapter> Adapters { get; }
     Guid CreateAdapter(string name);
+    Guid CreateTapAdapter(string name);
+
+    /// By itself the driver lets every account open its adapters. From now on only SYSTEM and administrators, until somebody changes it. Nothing happens if it is so.
+    void CloseTapAdapter(Guid id);
 
     /// Also one that has lost its driver.
     void DeleteAdapter(Guid id);
