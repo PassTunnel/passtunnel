@@ -376,6 +376,48 @@ tell when it sends the sign-in, and logs its first line about the encryption onl
 goes by the state `AUTH`, which comes with the server's very first packet: from there on it says "sent", also if the server was too
 slow or its certificate was refused. It says "not sent" only if OpenVPN has ended by itself without that state.
 
+### Cisco AnyConnect
+
+`connect` has a second kind (issue #458). In place of `config` it has `anyConnect`, what [the program](WINDOWS_CONNECT_PROGRAM.md) gave the app at the end of the sign-in:
+
+| Field | |
+|---|---|
+| `host`, `port` | the server of the profile |
+| `address` | the address the sign-in was connected to. The tunnel goes there and nowhere else |
+| `pin` | the server's key, `pin-sha256:` and 44 characters |
+| `cookie` | the session, as Base64 like every secret here. 8 to 4,096 bytes |
+| `udp` | `false` for TLS alone. Without it, DTLS as well if the server has it |
+
+`profileId` is required, `sessionId` is as for OpenVPN. A `config`, `username`, `secret` or `oneTime` beside it is a `bad_request`: **the service gets no password and no code of such a server**. So is a value that breaks a rule of
+the program's page. `detail` has the name of the field then, never its value.
+
+`signInSent` says whether the cookie went to the server, or may have. If it did, the session is over with the connection, however that ended: a new connection needs a new sign-in. If it did not, the app can
+connect with the same cookie again.
+
+One connection of this kind is up at a time, beside OpenVPN ones, and at most four in all. Codes and reasons besides those above:
+
+| | |
+|---|---|
+| `anyconnect_connected` | this user has one already. `detail` is its `profileId` and nothing else |
+| `adapter_missing` | also when only the adapter for AnyConnect is not there. OpenVPN can work all the same |
+| `address_not_allowed`, `route_not_allowed`, `dns_not_allowed` | the server wants something that no VPN gets, as with OpenVPN |
+
+| `reason` with `connect_failed` or `disconnected` | | What the user can do |
+|---|---|---|
+| `session_refused` | the server does not know the session any more | sign in again |
+| `server_ended` | the server ended it. `server.message` has its words and `server.limit` is `session` or `idle`, if it said so | sign in again |
+| `server_lost` | the connection broke and did not come back within 90 seconds | sign in again |
+| `settings_changed` | after a break, the server gave another address or other networks | sign in again |
+| `key_changed` | the server has another key than at the sign-in, `server.pin`. The cookie was not sent | look at the new certificate, by a new sign-in |
+| `no_connection` | nobody answers, or the encryption does not come about. The cookie was not sent | try again |
+| `server_refused` | the server answers, but gives no tunnel. `server.message` has its words, if any | ask who runs it |
+| `bad_settings` | what the server says about the tunnel cannot be used | ask who runs it |
+| `program_failed` | the program ended without a reason, or said what it must not | look at the log |
+
+`timeout`, `requested`, `signed_out`, `not_a_member`, `route_lost`, `dns_lost` and `filter_lost` are as for OpenVPN. While `connected`, `reconnecting` is true as long as the connection to the server is broken and the program tries the same session again;
+routes and DNS stay, so nothing goes past a full tunnel. `expires` is when the server ends the session, and `tunnel.excluded` has the networks that go past the tunnel. The service never signs in again by itself, for it
+cannot: that is the app's part.
+
 ### Updates
 
 With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
