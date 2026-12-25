@@ -23,21 +23,34 @@ namespace PassTunnel.ServiceClient;
 /// <param name="SessionId">With <c>disconnect</c>: the only one that may end, also while it still connects. Without it, all of this user.
 /// With <c>connect</c>: the name of the new session, 32 small hexadecimal digits that the app has made at random. Without it the service makes one. Any other text, and a name that the service still knows of this user, is a <c>bad_request</c>.</param>
 /// <param name="All">With <c>status</c>: every session of this user, in <c>Sessions</c> and <c>Ends</c>. Without it, the oldest alone.</param>
+/// <param name="AnyConnect">With <c>connect</c> in place of <paramref name="Config"/>: the session of a Cisco AnyConnect server that the app has signed in to. It needs a <paramref name="ProfileId"/>. A request that has a
+/// profile, a user name or a secret beside it is a <c>bad_request</c>: the service gets no password and no code of such a server.</param>
 public sealed record Request(
     string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
-    byte[]? Statement = null, bool? Background = null, string? SessionId = null, bool? All = null)
+    byte[]? Statement = null, bool? Background = null, string? SessionId = null, bool? All = null, AnyConnectSession? AnyConnect = null)
 {
     public void Wipe()
     {
         CryptographicOperations.ZeroMemory(Config);
         CryptographicOperations.ZeroMemory(Username);
         CryptographicOperations.ZeroMemory(Secret);
+        CryptographicOperations.ZeroMemory(AnyConnect?.Cookie);
     }
 }
+
+/// <summary>What <c>passtunnel-connect.exe signin</c> has given the app in <c>signed_in</c>, as it is (docs/WINDOWS_CONNECT_PROGRAM.md). A value that breaks a rule of that page is a <c>bad_request</c> with the name
+/// of the field in the detail.</summary>
+/// <param name="Host">The name or address in the profile.</param>
+/// <param name="Address">The one the sign-in was connected to. The tunnel goes there and nowhere else.</param>
+/// <param name="Pin">The server's key, <c>pin-sha256:</c> and 44 characters.</param>
+/// <param name="Cookie">As secret as a password. Bytes, so that they can be wiped.</param>
+/// <param name="Udp">False: TLS alone. Null and true: DTLS as well, if the server has it.</param>
+public sealed record AnyConnectSession(string Host, int Port, string Address, string Pin, byte[] Cookie, bool? Udp = null);
 
 /// <summary><c>Code</c> is fixed text a program can compare; <c>Detail</c> is for people.</summary>
 /// <param name="SignInSent">
 /// Whether the user name and secret went to the server, or may have. If not, a one-time code is still unused.
+/// With AnyConnect: whether the cookie did. If not, the app can connect with the same one again. If it did, it needs a new sign-in, however the session ended.
 /// </param>
 /// <param name="LeftOut">
 /// With <c>connected</c>: routes and DNS servers of the VPN that were not set, each with the reason, for people.
@@ -52,20 +65,30 @@ public sealed record Request(
 /// <param name="SessionId">With <c>connecting</c> and <c>connected</c>, and in the reply to the <c>connect</c> that made it however that went: this one session. The service never gives the same to another one. A name that the app has made is refused as long as the service knows this user's session or end with it, and no longer.</param>
 /// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
 /// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
+/// <param name="Server">AnyConnect, with <c>connect_failed</c> and <c>disconnected</c>: what the server has to do with it. Null if nothing.</param>
+/// <param name="Reconnecting">AnyConnect, with <c>connected</c>: true while the connection to the server is broken and the same session is tried again, for 90 seconds at most. Routes and DNS stay meanwhile.</param>
+/// <param name="Expires">AnyConnect, with <c>connected</c>: when the server ends the session, if it has said so.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
     long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
-    Reply[]? Sessions = null, SessionEnd[]? Ends = null);
+    Reply[]? Sessions = null, SessionEnd[]? Ends = null, ServerEnd? Server = null, bool? Reconnecting = null, DateTimeOffset? Expires = null);
 
 /// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
 /// <param name="SignInSent">As in the reply.</param>
 /// <param name="Detail">In <c>Ends</c> only, as in the reply that ended it. It can have words of the server in it, also ones that repeat the sign-in, so nobody may show it as it is.</param>
 /// <param name="SessionId">In <c>Ends</c> only: which session it was.</param>
+/// <param name="Server">In <c>Ends</c> only, as in the reply that ended it.</param>
 public sealed record SessionEnd(
     string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false, string? Detail = null,
-    string? SessionId = null);
+    string? SessionId = null, ServerEnd? Server = null);
+
+/// <summary>What the server has to do with the end of an AnyConnect session.</summary>
+/// <param name="Message">With <see cref="Reasons.ServerEnded"/> and <see cref="Reasons.ServerRefused"/>: its words, up to 255 characters, if it gave any. To be shown as plain text and as the server's. The cookie is not in it.</param>
+/// <param name="Limit">With <see cref="Reasons.ServerEnded"/>: <c>session</c> or <c>idle</c> if the time is up that the server gave the session, or that it may be without traffic.</param>
+/// <param name="Pin">With <see cref="Reasons.KeyChanged"/>: the key that was seen, <c>pin-sha256:</c> and 44 characters.</param>
+public sealed record ServerEnd(string? Message = null, string? Limit = null, string? Pin = null);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);
@@ -78,6 +101,14 @@ public static class ConnectCodes
 
     /// <summary>Every network adapter that the installer has made has a connection of this user.</summary>
     public const string TooMany = "too_many_connections";
+
+    /// <summary>This user has an AnyConnect connection, and there is one at a time. The detail is its <c>ProfileId</c>, and nothing else. OpenVPN can go beside it.</summary>
+    public const string OneAnyConnect = "anyconnect_connected";
+
+    /// <summary>
+    /// The adapter that the connection needs is not there. For AnyConnect it is one of its own: OpenVPN can work without it. Installing again makes it.
+    /// </summary>
+    public const string AdapterMissing = "adapter_missing";
 
     /// <summary>Somebody else is connected.</summary>
     public const string InUse = "in_use";
@@ -124,6 +155,32 @@ public static class Reasons
 
     /// <summary>Something else took away what the service had set.</summary>
     public const string RouteLost = "route_lost", DnsLost = "dns_lost", FilterLost = "filter_lost";
+
+    // Those below are of AnyConnect alone. `server_lost` is the end after 90 seconds in which the server did not come back.
+
+    /// <summary>The server does not know the session any more. The user has to sign in again.</summary>
+    public const string SessionRefused = "session_refused";
+
+    /// <summary>The server has ended the session. <see cref="ServerEnd"/> says why, if the server did. The user can sign in again.</summary>
+    public const string ServerEnded = "server_ended";
+
+    /// <summary>After a break the server gave another address or other networks. The user can sign in again.</summary>
+    public const string SettingsChanged = "settings_changed";
+
+    /// <summary>The server answered, but gives no tunnel. <see cref="ServerEnd"/> has its words, if it gave any.</summary>
+    public const string ServerRefused = "server_refused";
+
+    /// <summary>The server has another key than at the sign-in. The cookie was not sent. <see cref="ServerEnd"/> has the key.</summary>
+    public const string KeyChanged = "key_changed";
+
+    /// <summary>Nobody answers at the address, or the encryption does not come about. The cookie was not sent.</summary>
+    public const string NoConnection = "no_connection";
+
+    /// <summary>What the server or the program says about the tunnel cannot be used.</summary>
+    public const string BadSettings = "bad_settings";
+
+    /// <summary>The program for the tunnel has ended without a reason, or says what it must not. The detail is for the log.</summary>
+    public const string ProgramFailed = "program_failed";
 }
 
 /// <summary>What <c>Reply.Code</c> can be for an <c>update</c>, besides those for everybody who asks and those of an obstacle to a connect.</summary>
@@ -162,7 +219,8 @@ public static class UpdateCodes
 /// <param name="Routes">What goes through the tunnel, its own network first, with the prefix. <c>0.0.0.0/0</c> alone stands for all traffic.</param>
 /// <param name="DnsServers">Those the service has set. Empty: DNS is as it was.</param>
 /// <param name="DnsDomains">The only names the DNS servers are asked for. Empty: every name.</param>
-public sealed record TunnelInfo(string Address, string[] Routes, string[] DnsServers, string[] DnsDomains);
+/// <param name="Excluded">AnyConnect: networks that go past the tunnel although they are within <paramref name="Routes"/>. Null if there are none.</param>
+public sealed record TunnelInfo(string Address, string[] Routes, string[] DnsServers, string[] DnsDomains, string[]? Excluded = null);
 
 /// <summary>Ends an operation with a reply for the client.</summary>
 public sealed class RefusedException(string code, string? detail = null, ConfigLine? line = null) : Exception($"{code}: {detail}")
