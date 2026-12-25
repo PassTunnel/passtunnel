@@ -55,6 +55,9 @@ internal sealed record Record
     /// The one for AnyConnect, if it could be made.
     public Guid? TapAdapter { get; init; }
 
+    /// Why it cannot be used, or null: one of the two words in `AdapterDevice`. While it is unfinished, still that of the version before.
+    public string? TapProblem { get; init; }
+
     /// While it is unfinished: which of these are new, and the name of the one that is being made. The version before knows nothing of them.
     public IReadOnlyList<Guid> NewAdapters { get; init; } = [];
     public string? AddsAdapter { get; init; }

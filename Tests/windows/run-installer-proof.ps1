@@ -323,7 +323,8 @@ function Get-TapOpen([string]$Adapter, $User) {
     }
 }
 
-function Assert-Installed([string]$Version, [switch]$WithoutTap) {
+# WithoutTap is the reason that the record has to give why there is no adapter for AnyConnect.
+function Assert-Installed([string]$Version, [ValidateSet('', 'other_driver', 'not_added')] [string]$WithoutTap = '') {
     $service = Get-CimInstance Win32_Service -Filter "Name='PassTunnel'"
     if ($service.State -ne 'Running' -or $service.StartMode -ne 'Auto') { throw "The service is $($service.State), $($service.StartMode)." }
     if ($service.PathName -ne "`"$installDir\PassTunnel.Service.exe`"" -or $service.StartName -ne 'LocalSystem') { throw "The service is $($service.PathName) as $($service.StartName)." }
@@ -342,8 +343,9 @@ function Assert-Installed([string]$Version, [switch]$WithoutTap) {
     $expected = ($isFirst ? 'PassTunnel' : 'PassTunnel, PassTunnel 2, PassTunnel 3, PassTunnel 4') + ($isFirst -or $WithoutTap ? '' : ', PassTunnel TAP')
     if ($names -cne $expected) { throw "The adapters are $names." }
     $tap = Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel TAP'
-    $recorded = (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').TapAdapter
-    if ("$recorded" -ne "$($tap.InterfaceGuid)") { throw "The record has $recorded for AnyConnect, and the adapter is $($tap.InterfaceGuid)." }
+    $record = Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel'
+    if ("$($record.TapAdapter)" -ne "$($tap.InterfaceGuid)") { throw "The record has $($record.TapAdapter) for AnyConnect, and the adapter is $($tap.InterfaceGuid)." }
+    if ("$($record.TapProblem)" -cne $WithoutTap) { throw "The reason in the record is '$($record.TapProblem)', not '$WithoutTap'." }
     if ($tap) {
         if ($tap.InterfaceDescription -notlike 'TAP-Windows*') { throw "The adapter for AnyConnect is $($tap.InterfaceDescription)." }
         $open = "$(Get-TapOpen 'PassTunnel TAP') and $(Get-TapOpen 'PassTunnel TAP' $alice)"
@@ -952,7 +954,7 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
                 $said = @($new -like '*PassTunnel TAP could not be added, so AnyConnect does not work*')
                 if ($said.Count -ne 1) { throw "The log says it $($said.Count) times." }
                 $said[0]
-                Assert-Installed $version -WithoutTap
+                Assert-Installed $version -WithoutTap not_added
                 Connect-User $alice
                 $null = Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
             }
