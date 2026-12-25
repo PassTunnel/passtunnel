@@ -778,14 +778,16 @@ internal static class SeveralChecks
         ];
         // Of nobody, behind a tunnel, or another one's.
         string[] servers = ["192.0.2.80", "10.99.0.8", "10.98.3.4", "192.0.2.20", "10.84.0.53"];
+        string[][] together = [["home", "lure", "full"], ["every", "each", "full"], ["home", "target", "full"], ["byway", "nested", "work"], ["nested", "leans", "wide"]];
         var random = new Random(455);
         var (problems, steps, most) = (new List<string>(), 0, 0);
         for (var round = 0; round < 1500 && problems.Count == 0; round++)
         {
             using var world = new World();
             var story = new List<string>();
-            // Few of them, so that the same ones meet again.
-            var some = random.GetItems(all, 6);
+            // Few of them, so that the same ones meet again: any, or such as get in each other's way, and one more.
+            var some = round % 2 == 0 ? random.GetItems(all, 6)
+                : [.. all.Where(vpn => together[round / 2 % together.Length].Contains(vpn.Name)), all[random.Next(all.Length)]];
             var pending = new Dictionary<string, (Connections.Connection Connection, Vpn Vpn)>();
             for (var step = 0; step < 24; step++, steps++)
             {
