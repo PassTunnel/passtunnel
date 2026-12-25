@@ -56,7 +56,7 @@ public sealed record AnyConnectSession(string Host, int Port, string Address, st
 /// With <c>connected</c>: routes and DNS servers of the VPN that were not set, each with the reason, for people.
 /// </param>
 /// <param name="Tunnel">With <c>connected</c>: what was set.</param>
-/// <param name="Reason">With <c>connect_failed</c> and <c>disconnected</c>: which end it was, one of <see cref="Reasons"/>.</param>
+/// <param name="Reason">With <c>connect_failed</c> and <c>disconnected</c>: which end it was, one of <see cref="Reasons"/>. With <see cref="ConnectCodes.AdapterMissing"/> of AnyConnect: why there is none.</param>
 /// <param name="Line">With <c>config_not_allowed</c>: the first line that is not allowed. Null if it is not about one line.</param>
 /// <param name="ProfileId">With <c>connecting</c> and <c>connected</c>: what the app called the profile.</param>
 /// <param name="Since">With <c>connected</c>: when it came up.</param>
@@ -68,11 +68,12 @@ public sealed record AnyConnectSession(string Host, int Port, string Address, st
 /// <param name="Server">AnyConnect, with <c>connect_failed</c> and <c>disconnected</c>: what the server has to do with it. Null if nothing.</param>
 /// <param name="Reconnecting">AnyConnect, with <c>connected</c>: true while the connection to the server is broken and the same session is tried again, for 90 seconds at most. Routes and DNS stay meanwhile.</param>
 /// <param name="Expires">AnyConnect, with <c>connected</c>: when the server ends the session, if it has said so.</param>
+/// <param name="AnyConnectProblem">With <c>status</c> and <c>All</c>: why the installer has left no adapter for AnyConnect, <see cref="Reasons.OtherDriver"/> or <see cref="Reasons.NotAdded"/>, so that nobody signs in for nothing. Null if it has left one. Whether that one is still there, only <c>connect</c> finds out.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
     long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
-    Reply[]? Sessions = null, SessionEnd[]? Ends = null, ServerEnd? Server = null, bool? Reconnecting = null, DateTimeOffset? Expires = null);
+    Reply[]? Sessions = null, SessionEnd[]? Ends = null, ServerEnd? Server = null, bool? Reconnecting = null, DateTimeOffset? Expires = null, string? AnyConnectProblem = null);
 
 /// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
@@ -106,7 +107,8 @@ public static class ConnectCodes
     public const string OneAnyConnect = "anyconnect_connected";
 
     /// <summary>
-    /// The adapter that the connection needs is not there. For AnyConnect it is one of its own: OpenVPN can work without it. Installing again makes it.
+    /// The adapter that the connection needs is not there. For AnyConnect it is one of its own: OpenVPN can work without it. <c>Reason</c> is <see cref="Reasons.OtherDriver"/> or <see cref="Reasons.NotAdded"/> then,
+    /// and null for OpenVPN.
     /// </summary>
     public const string AdapterMissing = "adapter_missing";
 
@@ -181,6 +183,14 @@ public static class Reasons
 
     /// <summary>The program for the tunnel has ended without a reason, or says what it must not. The detail is for the log.</summary>
     public const string ProgramFailed = "program_failed";
+
+    // With `adapter_missing` of AnyConnect, and in `AnyConnectProblem`.
+
+    /// <summary>The installer has made none, because it would have changed the adapters of another program, or the driver which that program has brought is too old. Bring that program and its driver up to date, and then install again.</summary>
+    public const string OtherDriver = "other_driver";
+
+    /// <summary>The installer could not make it, or it is gone. Install again.</summary>
+    public const string NotAdded = "not_added";
 }
 
 /// <summary>What <c>Reply.Code</c> can be for an <c>update</c>, besides those for everybody who asks and those of an obstacle to a connect.</summary>
@@ -223,9 +233,9 @@ public static class UpdateCodes
 public sealed record TunnelInfo(string Address, string[] Routes, string[] DnsServers, string[] DnsDomains, string[]? Excluded = null);
 
 /// <summary>Ends an operation with a reply for the client.</summary>
-public sealed class RefusedException(string code, string? detail = null, ConfigLine? line = null) : Exception($"{code}: {detail}")
+public sealed class RefusedException(string code, string? detail = null, ConfigLine? line = null, string? reason = null) : Exception($"{code}: {detail}")
 {
-    public Reply Reply { get; } = new(code, detail, Line: line);
+    public Reply Reply { get; } = new(code, detail, Reason: reason, Line: line);
 }
 
 /// Arrays that the garbage collector does not move, so that wiping one leaves no copy behind.

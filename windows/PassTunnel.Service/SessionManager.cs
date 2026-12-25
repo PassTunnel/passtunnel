@@ -24,9 +24,10 @@ internal interface ISession
 /// Windows: otherwise the next user of the computer could neither end them nor connect. They also end when that user may no longer use the service.
 /// `adapters` is `TunnelAdapter.There`, `userOf` is `WindowsSession.UserOf`, `members` is `Membership.Read`, and `isBeingInstalled` is
 /// `UpdateDesk.IsBeingInstalled`. `make` gets the owner, the number of the adapter and the profile besides what comes from the request, and `makeConnect`, for AnyConnect, the owner and the profile.
+/// `connectProblem` is `TapAdapter.Problem`.
 internal sealed class SessionManager(
     PassTunnelCore core, Func<string, CheckedConfig, Credentials?, int, string?, ISession> make, Func<int[]> adapters, Func<uint, string?> userOf,
-    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled, Func<string, ConnectTarget, string, ISession> makeConnect)
+    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled, Func<string, ConnectTarget, string, ISession> makeConnect, Func<string?> connectProblem)
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
@@ -75,13 +76,14 @@ internal sealed class SessionManager(
         switch (request.Op)
         {
             case "status":
+                var problem = request.All == true ? connectProblem() : null;
                 lock (gate)
                 {
                     // Of somebody else's connection, not even that there is one. `connect` has to say it.
                     Reply[] own = [.. sessions.Where(session => session.Session.Owner == user).Select(session => For(user, session, session.Session.Status with { SessionId = session.Id }))];
                     var ended = ends.GetValueOrDefault(user);
                     var reply = own.FirstOrDefault() ?? ended.Last ?? new Reply("disconnected");
-                    return request.All == true ? Fit(reply with { Sessions = own, Ends = ended.OfProfiles ?? [] }) : reply;
+                    return request.All == true ? Fit(reply with { Sessions = own, Ends = ended.OfProfiles ?? [], AnyConnectProblem = problem }) : reply;
                 }
             case "connect":
                 return await Connect(caller, request);

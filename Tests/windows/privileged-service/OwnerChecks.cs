@@ -60,6 +60,9 @@ internal static class OwnerChecks
         /// What the last one of AnyConnect got.
         public ConnectTarget? Target { get; private set; }
 
+        /// Why there is no adapter for AnyConnect.
+        public string? ConnectProblem { get; set; }
+
         /// The adapters, those that nobody uses first.
         public int[] Adapters { get; set; } = [1, 2, 3, 4];
         public bool AreSlow { get; set; }
@@ -81,7 +84,7 @@ internal static class OwnerChecks
                 {
                     Target = target;
                     return Session = new FakeSession(owner, 0) { IsSlow = AreSlow };
-                });
+                }, () => ConnectProblem);
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
@@ -176,7 +179,7 @@ internal static class OwnerChecks
         world = new World(core, by: Alice with { WindowsSession = 0 });
         world.Manager.CheckOwner();
         Check("so does one of a scheduled task, where nobody signs in", world.Session!.Stopped == null);
-        new SessionManager(core, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => null, () => false, (_, _, _) => throw new InvalidOperationException()).CheckOwner();
+        new SessionManager(core, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => null, () => false, (_, _, _) => throw new InvalidOperationException(), () => null).CheckOwner();
 
         Several(core);
         OwnNames(core);

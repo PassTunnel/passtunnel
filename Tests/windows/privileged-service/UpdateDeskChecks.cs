@@ -30,7 +30,7 @@ internal static class UpdateDeskChecks
     {
         public string Folder { get; } = Path.Combine(Directory.CreateTempSubdirectory("passtunnel-desk-").FullName, "update");
         public Clock Clock { get; } = new();
-        public SessionManager Sessions { get; init; } = new(null!, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => new HashSet<string>(), () => false, (_, _, _) => throw new InvalidOperationException());
+        public SessionManager Sessions { get; init; } = new(null!, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => new HashSet<string>(), () => false, (_, _, _) => throw new InvalidOperationException(), () => null);
         public List<string> Runs { get; } = [];
         public Func<Task<int?>> Setup { get; set; } = () => Task.FromResult<int?>(0);
         public DateTimeOffset? Failed { get; set; }

@@ -82,9 +82,16 @@ if ($LASTEXITCODE -ne 0) { throw 'The stand-in was not built.' }
 Invoke-Tool "$system32\icacls.exe" $connectDir /setowner '*S-1-5-32-544' /T
 Start-OurService
 
+# What the app hears before it asks for a password.
+function Assert-Problem([string]$Expected) {
+    $said = (Invoke-Client $alice @('sessions')).anyConnectProblem
+    if ("$said" -cne $Expected) { throw "The status says '$said' of the adapter, not '$Expected'." }
+}
+
 Step 'AnyConnect without its adapter: the service says so, and the cookie can be used again' {
     Set-Plan (@($startedLine, 'open', (Get-Up)) + $normalEnd)
-    Assert-End (Connect-StandIn) 'adapter_missing' "$tapName*" $false
+    Assert-End (Connect-StandIn) 'adapter_missing' "not_added $tapName*" $false
+    Assert-Problem 'not_added'
     Wait-AllClean
 }
 
@@ -99,6 +106,34 @@ foreach ($name in 'PassTunnel 2') {
 }
 Set-AdapterRecord @('PassTunnel 2')
 $baseline = Get-SettledState
+
+# "tap=0" if alice's own programs may open the adapter, and "tap=5" if not.
+function Get-TapOpen { (Wait-Output (Start-As $alice $exe @('tap', $tapName))).Trim() }
+
+Step 'the installer says why there is no adapter: the app hears it, whatever is there' {
+    Set-Plan (@($startedLine, 'open', (Get-Up)) + $normalEnd)
+    try {
+        foreach ($word in 'other_driver', 'not_added') {
+            $null = New-ItemProperty -LiteralPath $recordKey -Name TapProblem -PropertyType String -Value $word -Force
+            Assert-End (Connect-StandIn) 'adapter_missing' "$word $tapName*" $false
+            Assert-Problem $word
+        }
+    } finally { Remove-ItemProperty -LiteralPath $recordKey -Name TapProblem -ErrorAction SilentlyContinue }
+    Assert-Problem ''
+    Wait-AllClean
+}
+Step 'an adapter that everybody may open: from the first session on, no user can' {
+    # As the driver has it. The installer closes its own one before.
+    $before = Get-TapOpen
+    if ($before -ne 'tap=0') { throw "Before it, $before." }
+    Set-Plan (@($startedLine, 'open', (Get-Up)) + $normalEnd)
+    $null = Assert-Reply (Connect-StandIn) 'connected'
+    try { $during = Get-TapOpen } finally { $null = Invoke-Client $alice @('disconnect') }
+    Wait-AllClean
+    $after = Get-TapOpen
+    if ($during -ne 'tap=5' -or $after -ne 'tap=5') { throw "During it $during, and after it $after." }
+    "$before, then $during and $after"
+}
 
 Step 'a tunnel of AnyConnect: address, routes and names, by a program with few rights' {
     Set-Plan (@($startedLine, 'who', 'open', 'say {"log":"the cookie is COOKIE"}', (Get-Up -Exclude '10.73.9.0/24')) + $normalEnd)
