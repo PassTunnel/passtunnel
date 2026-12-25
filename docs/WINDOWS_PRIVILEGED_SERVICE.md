@@ -450,6 +450,9 @@ key, was not there, sent settings that it may not, or fell silent for good.
 
 In run 51773866310 on the same day all steps passed, with 1202 of 1202 policy checks. New in it: the app hears why the installer has left no adapter, and an adapter that everybody may open is closed to users from the first session on, also after that session.
 
+In run 51785920786 on the same day all steps passed again, with 1269 of 1269 policy checks. New in them: nothing that a program says ends the service or forges its log, the limits of the contract with what the service adds, and which way goes past the tunnel. Two default routes at once are in the policy
+checks alone. The proof of OpenVPN passed with the same service (51785920268).
+
 ### Updates
 
 With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
