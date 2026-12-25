@@ -1,6 +1,6 @@
 # Windows privileged service
 
-The app for Windows runs without administrator rights. A small service connects and disconnects OpenVPN for it, and must not
+The app for Windows runs without administrator rights. A small service connects and disconnects OpenVPN and Cisco AnyConnect for it, and must not
 give a hostile standard user a way to SYSTEM or to another VPN on the machine (issue #392). The app is described in
 [WINDOWS_APP.md](WINDOWS_APP.md). It is installed as [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md) says. It ships
 in the betas for Windows.
@@ -35,7 +35,7 @@ clients that never close their end while the service runs, stops or is killed, a
 
 ## Design
 
-- **Service.** LocalSystem, OpenVPN profiles only, up to four tunnels at once, all of one user ([Several connections](#several-connections)). It starts
+- **Service.** LocalSystem, OpenVPN and [Cisco AnyConnect](#tunnels-of-cisco-anyconnect), up to four tunnels at once, all of one user ([Several connections](#several-connections)). It starts
   `openvpn\openvpn.exe` in its own folder, which the [installer](WINDOWS_INSTALLER.md) puts there, in a job that ends the
   process when the service ends, however that happens.
   Processes are never found or stopped by their id.
@@ -418,6 +418,28 @@ One connection of this kind is up at a time, beside OpenVPN ones, and at most fo
 routes and DNS stay, so nothing goes past a full tunnel. `expires` is when the server ends the session, and `tunnel.excluded` has the networks that go past the tunnel. The service never signs in again by itself, for it
 cannot: that is the app's part.
 
+### Tunnels of Cisco AnyConnect
+
+`connect\passtunnel-connect.exe` carries the tunnel ([WINDOWS_CONNECT_PROGRAM.md](WINDOWS_CONNECT_PROGRAM.md)), as `openvpn.exe` does for OpenVPN: the service starts it with the [same few rights](#few-rights-for-openvpn), and sets the address, routes, DNS
+and the filter itself. The app has signed in before, as the user. All that is said above about users, several connections, cleanup and updates holds for it. What is different:
+
+- **The program is trusted no more than the server.** It reads what the server sends, so a flaw in it is the server's to use. The service takes its words only in the form of the contract: `started` first, `up` once, every field with its type and within its limits,
+  at most 128 KiB for a line. Anything else ends the session with `program_failed`. Events and fields that the service does not know are ignored. What `up` says then goes through the same rules as what an OpenVPN server pushes.
+- **The adapter** is `PassTunnel TAP`, one of the driver tap-windows6, because the library of the program cannot use one of ovpn-dco. The installer writes its GUID down (`TapAdapter`), and the service takes no other. The driver itself would let everybody open it. The installer closes it for all
+  but SYSTEM and administrators, and before each session the service lets LOCAL SERVICE read and write as well. That list goes when the device starts again. If somebody else has the adapter open, the connect ends with `adapter_in_use`.
+- **The address** is set alone, as a /32, with no network around it. It must be private like OpenVPN's. The network that the server takes its addresses from is a route like the others: if this computer is in it, it is left out, and the rest works.
+- **The routes** have no next hop. `include` goes into the tunnel, and so do the network of the address and the DNS servers of a split tunnel. `exclude` goes past it, to the default gateway of the computer, with the rules for [routes past the tunnel](#several-connections); a network in
+  both stays outside. What would not go into the tunnel anyway is not set. `/0` and, with all traffic, `/1` are refused.
+- **DNS.** With `names`, the server's DNS servers get those names and the default domains. Without, they get the default domains, and if there are none, or with `all_names`, every name. A DNS server of a split tunnel that would be asked past the tunnel is left out: the server
+  meant it for the tunnel. At most 256 names and 64 domains.
+- **The filter** lets `passtunnel-connect.exe` through to its one server, at its port by TCP and UDP, and at the port the server names for DTLS by UDP. Neither program gets to the server of the other by it. IPv6 is not carried: beside a full tunnel it is blocked, as with OpenVPN.
+- **A break.** The program connects again with the same session, up to 90 seconds. Address, routes, DNS and the filter stay. Other settings than before end the session, because nothing of what is set would be right.
+- **The cookie** is as good as a password until the session ends. It goes to the program through its standard input, and the service wipes its own copy right after. To find it in what the program says, the service keeps its length and hash alone. It is replaced by `[removed]` in the
+  log and in the server's words, and a name that contains it is refused. A server that wants its own cookie in our log can still spell it backwards.
+- **The end.** The service closes the program's standard input, so that it can tell the server, and gives it 6 seconds. Only when the process is gone are the settings undone.
+
+`connect.log` and `journal-tap.json` are its files in `state`. `openvpn.log` is open during these sessions too, as the sign for the setup.
+
 ### Updates
 
 With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
@@ -591,8 +613,13 @@ With a full tunnel the runner does not reach GitHub. So another process ends the
 and most such steps should take far less. After a failed step, `evidence.log` has the last lines of the
 service's and OpenVPN's logs.
 
+AnyConnect has the workflow "Windows AnyConnect tunnel" and `Tests/windows/privileged-service-anyconnect.ps1`. First a stand-in takes the place of the program (`connect-stand-in.cs`) and does what no server can make the real one do: it crashes, hangs, floods the service, says what it must not. Then the
+real one connects to ocserv. In `policy-checks`, `ConnectChecks` has the same without Windows.
+
 ## Limits and open points
 
+- An AnyConnect server that gives its clients public addresses is refused (`address_not_allowed`), as with OpenVPN. One whose DNS servers all have IPv6 addresses is refused, too (`dns_not_supported`).
+- The adapter for AnyConnect stays open for LOCAL SERVICE, but for no user, until its device starts again. Nothing goes through it without a session.
 - LOCAL SERVICE is one account for many services of Windows. `openvpn.exe` shares its profile folder and its part of the registry
   (`HKEY_USERS\S-1-5-19`) with them, and can read and change what they keep there. An account of its own, such as a virtual service
   account, would end that; nobody has tried whether the driver and the management connection work with one.
