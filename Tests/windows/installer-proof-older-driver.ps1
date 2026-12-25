@@ -392,6 +392,8 @@ $with = $null
 Step 'beside tap-windows6 9.26 the adapter for AnyConnect uses that driver, and theirs is as it was' {
     if (Test-Path -LiteralPath "$theirs\openvpn.exe") { Remove-OpenVpn 2.6.12 }
     Remove-Packages
+    # What that leaves of ovpn-dco, and what our uninstaller would tidy up with our own.
+    & "$system32\sc.exe" delete ovpn-dco | Out-Null
     & "$PSScriptRoot/install-openvpn.ps1" -Release 2.6.4 -Features 'OpenVPN,Drivers,Drivers.TAPWindows6' | Out-Host
     Start-Sleep 10
     Show-Taps 'OpenVPN 2.6.4'
