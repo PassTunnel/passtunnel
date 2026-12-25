@@ -192,8 +192,8 @@ So for each adapter that is added or removed the setup goes on trying for 10 sec
 
 ### The second driver, tap-windows6
 
-Cisco AnyConnect (issue #458) will run on openconnect, which cannot use ovpn-dco. So the setup also adds the driver tap-windows6 and one adapter for it, `PassTunnel TAP`, on a new installation and with every update. It asks nothing, and nothing has to be
-restarted or closed. **The app does not use the adapter yet.**
+Cisco AnyConnect (issue #458) runs on openconnect, which cannot use ovpn-dco. So the setup also adds the driver tap-windows6 and one adapter for it, `PassTunnel TAP`, on a new installation and with every update. It asks nothing, and nothing has to be
+restarted or closed. Only the service uses the adapter, for [connections of this kind](WINDOWS_PRIVILEGED_SERVICE.md#tunnels-of-cisco-anyconnect).
 
 **The driver** is 9.27.0 from its official release (`dist.win10.zip`), with a pinned SHA-256 and Microsoft's signature. It is the version in OpenVPN's package too, but unpacking that leaves it out, as with ovpn-dco. `tapctl.exe`, which is there for ovpn-dco, makes this adapter as well.
 
@@ -602,6 +602,7 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
    again with our driver, and the uninstaller leaves neither. Left out once more, and the driver of their adapter updated as the Device Manager does it: the next installer makes ours
 
 On a runner of its own, Cisco AnyConnect with nothing but what the installer has brought: a standard user signs in to ocserv with the installed program, and the installed service carries a split tunnel, one with all traffic, and one beside OpenVPN in both orders. The program and the service are killed.
+A silent update leaves a connection alone and ends with 27, once because of the open log and once because of the program alone, which then runs in session 0 without the service.
 An update ends the connections and goes on with the same adapter, one that fails leaves the old version working, and the uninstaller, while connected, leaves the computer as before. All of it passed in run 51765872428 on 2026-12-25.
 
 On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and

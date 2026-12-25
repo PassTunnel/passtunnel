@@ -112,6 +112,56 @@ Step 'the program is killed, and then the service, which Windows starts again' {
     Connect-Split
     Disconnect-All
 }
+# By this the setup sees a connection, from before its program runs until the last of it is undone (KeepFromConnecting in windows/PassTunnel.Setup).
+function Test-Sign {
+    try { [IO.File]::Open((Join-Path $installDir 'state\openvpn.log'), 'Open', 'Read', 'Read').Dispose() }
+    catch [Management.Automation.MethodInvocationException] {
+        if ($_.Exception.InnerException.HResult -ne 0x80070020) { throw }
+        return $true
+    }
+    $false
+}
+function Assert-NotUpdated([string]$Why) {
+    $code = Invoke-Program (Get-Installer $NewVersion) @('/S', '/UPDATE')
+    if ($code -ne 27) { throw "A silent update, $Why, ended with $code. $(Get-SetupLogEnd)" }
+    Assert-Installed $OldVersion
+}
+Step 'a silent update leaves a connection alone, and what the setup sees it by is there' {
+    if (Test-Sign) { throw 'The sign is there without a connection.' }
+    Connect-Split
+    $before = (Get-Process -Name passtunnel-connect).Id
+    if (!(Test-Sign)) { throw 'The setup does not see the connection.' }
+    Assert-NotUpdated 'while AnyConnect is connected'
+    if ((Get-Process -Name passtunnel-connect).Id -ne $before) { throw 'It is another connection than before.' }
+    Assert-Page '10.73.0.80' $address
+    Disconnect-All
+    if (Test-Sign) { throw 'The sign is still there.' }
+}
+# The service was killed a moment ago, for example. The program gets an address where nobody answers, so it is there for a minute.
+Step 'the program of a connection alone keeps a silent update away' {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $folder = (New-Item -ItemType Directory -Path (Join-Path $toolDir 'alone')).FullName
+    $task = 'PassTunnelProofAlone'
+    try {
+        $lines = 'protocol=anyconnect', 'host=vpn.example.com', "port=$($listener.LocalEndpoint.Port)", 'address=127.0.0.1', "pin=$pin", 'adapter=PassTunnel TAP', 'cookie=webvpn=nobodys', '', ''
+        [IO.File]::WriteAllText("$folder\input", $lines -join "`n")
+        [IO.File]::WriteAllText("$folder\run.cmd", "@(type `"$folder\input`" & ping -n 90 127.0.0.1 >nul) | `"$connectExe`" tunnel > `"$folder\output`"`r`n")
+        $action = New-ScheduledTaskAction -Execute "$system32\cmd.exe" -Argument "/d /c `"$folder\run.cmd`""
+        $null = Register-ScheduledTask -Force -TaskName $task -Action $action -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount)
+        Start-ScheduledTask -TaskName $task
+        for ($i = 0; $i -lt 100 -and !($process = Get-Process -Name passtunnel-connect -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+        if (!$process -or $process.SessionId -ne 0 -or (Test-Sign)) { throw "This shows nothing: session $($process.SessionId), $(Get-Content -LiteralPath "$folder\output")" }
+        Assert-NotUpdated 'while only the program is there'
+        if ($process.HasExited) { throw "The program ended before the setup did, so this shows nothing: $(Get-Content -LiteralPath "$folder\output")" }
+    } finally {
+        Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+        Get-Process -Name passtunnel-connect -ErrorAction SilentlyContinue | Stop-Process -Force
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+        $listener.Stop()
+    }
+    Assert-Same $network { Get-NetworkState } 60 $ofWindows
+}
 Step 'an update ends the connections, and AnyConnect goes on with the same adapter' {
     $adapter = (Get-NetAdapter -Name 'PassTunnel TAP').InterfaceGuid
     Connect-Split
