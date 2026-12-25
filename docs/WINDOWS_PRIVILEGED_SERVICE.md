@@ -440,6 +440,9 @@ and the filter itself. The app has signed in before, as the user. All that is sa
 
 `connect.log` and `journal-tap.json` are its files in `state`. `openvpn.log` is open during these sessions too, as the sign for the setup.
 
+In run 51762133210 on 2026-12-25 all 28 steps passed, with 1187 of 1187 policy checks. The real program went to ocserv 1.2.4: a split tunnel, split DNS and all traffic, each alone and beside OpenVPN in both orders, a break of the connection, and a server that ended the session, had another
+key, was not there, sent settings that it may not, or fell silent for good.
+
 ### Updates
 
 With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
@@ -620,6 +623,9 @@ real one connects to ocserv. In `policy-checks`, `ConnectChecks` has the same wi
 
 - An AnyConnect server that gives its clients public addresses is refused (`address_not_allowed`), as with OpenVPN. One whose DNS servers all have IPv6 addresses is refused, too (`dns_not_supported`).
 - The adapter for AnyConnect stays open for LOCAL SERVICE, but for no user, until its device starts again. Nothing goes through it without a session.
+- An AnyConnect server that falls silent is noticed late: in the proof the session ended with `server_lost` after 153 seconds. Until then the status says `connected`, and `reconnecting` once the program tries again.
+- With split DNS (`names`), Windows completes short names with none of the server's domains. Each such domain is in `leftOut`.
+- After the first tunnel with all traffic, Windows itself no longer has its route for broadcasts (`255.255.255.255/32`) at the idle `PassTunnel TAP`, and makes it again with the next such tunnel. The service neither sets nor removes it.
 - LOCAL SERVICE is one account for many services of Windows. `openvpn.exe` shares its profile folder and its part of the registry
   (`HKEY_USERS\S-1-5-19`) with them, and can read and change what they keep there. An account of its own, such as a virtual service
   account, would end that; nobody has tried whether the driver and the management connection work with one.
