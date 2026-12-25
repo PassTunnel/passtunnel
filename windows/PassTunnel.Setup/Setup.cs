@@ -42,6 +42,9 @@ internal sealed class Setup(IMachine machine)
     /// Of an update. With the first no connection ends, with the second no app and no command either, and nobody is told anything.
     private bool keepsConnection, isSilent;
 
+    /// Why there is no adapter for AnyConnect, for the record of the new version.
+    private string? tapProblem;
+
     /// The files are in `Place.New` already.
     /// <param name="user">Who is to connect, or null when nobody is signed in.</param>
     /// <param name="isNamed">Whether the user was named when the installer was started.</param>
@@ -150,7 +153,7 @@ internal sealed class Setup(IMachine machine)
         machine.StartService();
 
         AddPath(ref record);
-        machine.Record = record with { Version = version, IsUnfinished = false, NewAdapters = [] };
+        machine.Record = record with { Version = version, IsUnfinished = false, NewAdapters = [], TapProblem = tapProblem };
         undo.Clear();
         // The next installer deletes it if this one cannot.
         DeleteOld();
@@ -207,7 +210,7 @@ internal sealed class Setup(IMachine machine)
         const string name = AdapterDevice.TapName;
         if (DriverChoice.WorkingTap(machine, record) is { } works)
         {
-            // Another driver can have opened it again.
+            // Another driver can have opened it again. If this fails, the service still closes it before each session, or refuses that.
             Try($"close the network adapter {name} to other accounts", () => machine.CloseTapAdapter(works.Id));
             return;
         }
@@ -228,7 +231,7 @@ internal sealed class Setup(IMachine machine)
         if (machine.TapDrivers.Count == 0 && !AddTapDriver(ref record)) return;
         if (DriverChoice.RefusesTap(machine) is { } reason)
         {
-            SayNoTap(reason);
+            SayNoTap(reason, AdapterDevice.OtherTapDriver);
             return;
         }
         machine.Say($"Adding the network adapter {name}");
@@ -269,7 +272,11 @@ internal sealed class Setup(IMachine machine)
         return isAdded;
     }
 
-    private void SayNoTap(string reason) => machine.Say($"The network adapter {AdapterDevice.TapName} could not be added, so AnyConnect does not work: {reason}");
+    private void SayNoTap(string reason, string problem = AdapterDevice.TapNotAdded)
+    {
+        tapProblem = problem;
+        machine.Say($"The network adapter {AdapterDevice.TapName} could not be added, so AnyConnect does not work: {reason}");
+    }
 
     /// Before anything is changed. The app and the service are not meant: they are closed.
     private void NeedFree()

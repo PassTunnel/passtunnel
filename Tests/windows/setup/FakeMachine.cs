@@ -36,6 +36,9 @@ internal sealed class FakeMachine : IMachine
     public bool HasTapDriverRest { get; set; }
     public bool RefusesTapDriver { get; set; }
 
+    /// Windows does not let an adapter of tap-windows6 be closed.
+    public bool StaysOpen { get; set; }
+
     /// Adapters of tap-windows6 that every account can open, as the driver makes them.
     public HashSet<Guid> Open { get; } = [];
     public string CommandFolder => @"C:\Program Files\PassTunnel\bin";
@@ -100,7 +103,7 @@ internal sealed class FakeMachine : IMachine
             .Concat(AdapterList.Select(adapter => $"{adapter} {(Open.Contains(adapter.Id) ? "open" : "")}").Order())
             .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest} {HasTapDriverRest}, update {HasUpdateFolder}")
             .Append($"path {path} {Kept.AddedPath} {Kept.PathWasMissing}")
-            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} more {string.Join(' ', Kept.MoreAdapters.Order())} tap {Kept.TapAdapter} new {string.Join(' ', Kept.NewAdapters)} {Kept.AddsAdapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
+            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} more {string.Join(' ', Kept.MoreAdapters.Order())} tap {Kept.TapAdapter} {Kept.TapProblem} new {string.Join(' ', Kept.NewAdapters)} {Kept.AddsAdapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
 
     /// As a version from when there was only one connection has left it.
     public void HaveOneAdapter()
@@ -379,6 +382,7 @@ internal sealed class FakeMachine : IMachine
     public void CloseTapAdapter(Guid id)
     {
         Need(AdapterList.Any(adapter => adapter.Id == id && adapter.IsTap && adapter.IsThere), "another adapter is closed");
+        if (StaysOpen) throw new InvalidOperationException("Windows does not let it");
         if (Open.Contains(id)) Do(() => Open.Remove(id));
     }
 

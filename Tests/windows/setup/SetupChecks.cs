@@ -454,6 +454,7 @@ internal static class SetupChecks
         ("installed", Installed),
         ("with one adapter", WithOneAdapter),
         ("without AnyConnect", WithoutTap),
+        ("with a reason", WithTapProblem),
         ("stopped", () => { var machine = Installed(); machine.State = ServiceState.Stopped; return machine; }),
         ("with OpenVPN", () => { var machine = new FakeMachine { HasOpenVpn = true, HasDriverRest = true }; machine.DriverList.Add(new("oem3.inf", new(2, 8, 10, 0))); return machine; }),
         ("with an older OpenVPN", () => WithOthers(new(1, 3, 3, 0), out _)),
@@ -468,7 +469,7 @@ internal static class SetupChecks
             var first = good.Changes;
             Install(good, V2);
             // The last change is that the old files are deleted, and may fail.
-            var last = name is "installed" or "stopped" or "with one adapter" or "without AnyConnect" ? good.Changes - 1 : good.Changes;
+            var last = name is "installed" or "stopped" or "with one adapter" or "without AnyConnect" or "with a reason" ? good.Changes - 1 : good.Changes;
             That(last - first > 5, "hardly anything happened");
             for (var step = 0; step < 2 * (last - first); step++)
             {
@@ -478,6 +479,7 @@ internal static class SetupChecks
                 (machine.FailsAt, machine.FailsAfter) = (at, isAfter);
                 var where = $"{name}, {(isAfter ? "after" : "before")} change {at - first}";
                 var code = Code(() => Install(machine, V2));
+                if (code == ExitCode.Ok) SaysWhy(machine, where);
                 // An adapter less is no reason to fail.
                 if (code == ExitCode.Ok && machine.Said.Any(line => line.Contains("could not be added")))
                     That(machine.AdapterList.Count(adapter => adapter.Name.StartsWith("PassTunnel")) is >= 1 and < 5 && machine.AdapterList.All(adapter => adapter.Id == FakeMachine.SomeAdapter || machine.Kept.Owns(adapter.Id)), $"{where}: adapters");
@@ -490,6 +492,7 @@ internal static class SetupChecks
                 machine.FailsAt = 0;
                 Install(machine, V2);
                 Same((5, 0), (machine.AdapterList.Count(adapter => adapter.Name.StartsWith("PassTunnel")), machine.Open.Count), $"{where}: adapters afterwards");
+                Same(null, machine.Kept.TapProblem, $"{where}: the reason afterwards");
                 That(machine.State == ServiceState.Running && machine.Kept.Version == V2, $"{where}: no installation afterwards");
             }
         }
@@ -577,11 +580,13 @@ internal static class SetupChecks
             Same(new Files(V2, HasState: true), machine.Folders.Single().Value, $"{name}: files");
             Same(machine.AdapterList.Single(adapter => adapter.Name == "PassTunnel").Id, machine.Kept.Adapter, $"{name}: adapter");
             Same((5, 3, 0), (machine.AdapterList.Count(adapter => machine.Kept.Owns(adapter.Id)), machine.Kept.MoreAdapters.Distinct().Count(), machine.Open.Count), $"{name}: adapters");
+            Same(null, machine.Kept.TapProblem, $"{name}: a reason, with the adapter");
         }
     }
 
     private static void CutThenRefused()
     {
+        var lost = new List<string>();
         var versions = new HashSet<ReleaseVersion>();
         foreach (var (name, machine) in Cut())
         {
@@ -596,8 +601,12 @@ internal static class SetupChecks
             if (name.StartsWith("with one adapter") && files!.Version == V1) Same((1, 0), (machine.AdapterList.Count, machine.Kept.MoreAdapters.Count), $"{name}: adapters");
             if ((name.StartsWith("with one adapter") || name.StartsWith("without AnyConnect")) && files!.Version == V1)
                 Same((0, false, null, 1), (machine.TapDriverList.Count, machine.HasTapDriverRest, machine.Kept.TapAdapter, machine.Kept.Drivers.Count), $"{name}: the driver for AnyConnect");
+            if (name.StartsWith("with a reason") && files!.Version == V1 && machine.Kept.TapProblem != "not_added") lost.Add(name);
         }
         Same(2, versions.Count, "versions that were found");
+        // In one moment of the last record the word is gone already and the new version is not there yet: after one change and before the next. For the service, no
+        // word without an adapter is "not_added".
+        That(lost.Count == 2, $"the reason of the version before is gone: {string.Join("; ", lost)}");
     }
 
     private static void CutWithRest()
@@ -826,6 +835,19 @@ internal static class SetupChecks
         return machine;
     }
 
+    /// The version before could not add it. This one can.
+    private static FakeMachine WithTapProblem()
+    {
+        var machine = new FakeMachine { RefusesTapDriver = true };
+        Install(machine, V1);
+        machine.RefusesTapDriver = false;
+        return machine;
+    }
+
+    /// Either there is an adapter that works, or a word in the record.
+    private static void SaysWhy(FakeMachine machine, string where) =>
+        Same(DriverChoice.WorkingTap(machine, machine.Kept) == null, machine.Kept.TapProblem != null, $"{where}: the reason is {machine.Kept.TapProblem ?? "missing"}, no adapter");
+
     private static void TapAdapter()
     {
         var machine = WithoutTap();
@@ -838,14 +860,20 @@ internal static class SetupChecks
         var tap = machine.AdapterList.Single(adapter => adapter.IsTap);
         That(tap.Name == "PassTunnel TAP" && machine.Kept.TapAdapter == tap.Id && !machine.Kept.MoreAdapters.Contains(tap.Id) && !machine.Open.Contains(tap.Id), "the adapter after the update");
         That(machine.Kept.Drivers.Contains(machine.TapDriverList.Single()), "its driver is not in the record");
+        Same(null, machine.Kept.TapProblem, "the reason, with the adapter");
         // The next update keeps it, and closes it again if another driver has opened it.
         machine.Open.Add(tap.Id);
         Install(machine, V2);
         That(machine.AdapterList.Contains(tap) && machine.Open.Count == 0, "the adapter after another update");
+        // If Windows does not let it, the update goes on. The service closes the adapter before each session, or refuses that.
+        (machine.StaysOpen, _) = (true, machine.Open.Add(tap.Id));
+        Same(ExitCode.Ok, Install(machine, V2), "exit code with one that cannot be closed");
+        That(machine.Kept.TapAdapter == tap.Id && machine.Kept.TapProblem == null && machine.Said.Any(line => line.StartsWith("Could not close the network adapter PassTunnel TAP")), "one that cannot be closed");
         new Setup(machine).Uninstall(forgets: false);
         Same(new FakeMachine().All, machine.All, "computer after the uninstall");
-        // The service reads it from the record.
+        // The service reads both from the record.
         Same($"{FakeMachine.SomeAdapter:B}", Written(new() { TapAdapter = FakeMachine.SomeAdapter })["TapAdapter"], "the value in the registry");
+        Same("other_driver not_added", string.Join(' ', new[] { AdapterDevice.OtherTapDriver, AdapterDevice.TapNotAdded }.Select(word => Written(new() { TapProblem = word })["TapProblem"])), "the reasons in the registry");
     }
 
     private static Dictionary<string, object?> Written(Record record)
@@ -875,6 +903,7 @@ internal static class SetupChecks
             Same(ExitCode.Ok, Install(machine, V1), $"exit code beside {version}");
             Same(driver, machine.TapDriverList.Single(), "driver");
             Same(isGood ? driver.Name : null, machine.AdapterList.SingleOrDefault(adapter => adapter.Id == machine.Kept.TapAdapter)?.Driver, $"our adapter beside {version}");
+            Same(isGood ? null : "other_driver", machine.Kept.TapProblem, $"the reason beside {version}");
             Same(!isGood, machine.Said.Any(line => line.Contains("AnyConnect does not work")), $"what is said beside {version}");
             That(!machine.Kept.Drivers.Contains(driver) && machine.Open.SetEquals([FakeMachine.SomeAdapter]), "the driver or the adapter of others is taken for ours");
             Install(machine, V2);
@@ -888,14 +917,20 @@ internal static class SetupChecks
         var all = two.All;
         Same(ExitCode.Ok, Install(two, V1), "exit code beside two");
         That(two.Kept is { TapAdapter: null, MoreAdapters.Count: 3 } && two.Said.Any(line => line.Contains("9.26.0.0 of another program to 9.27.0.0")), "beside two");
+        Same("other_driver", two.Kept.TapProblem, "the reason beside two");
         new Setup(two).Uninstall(forgets: false);
         Same(all, two.All, "computer beside two");
+        // The other program gets its adapter to the newer one. Then ours can be there.
+        Install(two, V1);
+        two.UseDriver(FakeMachine.SomeAdapter, two.TapDriverList[1]);
+        Same(ExitCode.Ok, Install(two, V1), "exit code when it is no longer in the way");
+        That(two.Kept is { TapAdapter: not null, TapProblem: null }, "it is no longer in the way");
 
         // Somebody has another adapter with the name.
         var named = new FakeMachine();
         named.AdapterList.Add(new(FakeMachine.SomeAdapter, "passtunnel tap", true, false, IsTap: true));
         Same(ExitCode.Ok, Install(named, V1), "exit code with the name");
-        That(named.Kept.TapAdapter == null && named.TapDriverList.Count == 0 && named.Said.Any(line => line.Contains("this installer has not made")), "with the name");
+        That(named.Kept is { TapAdapter: null, TapProblem: "not_added" } && named.TapDriverList.Count == 0 && named.Said.Any(line => line.Contains("this installer has not made")), "with the name");
         new Setup(named).Uninstall(forgets: false);
         Same(FakeMachine.SomeAdapter, named.AdapterList.Single().Id, "the adapter with the name");
     }
@@ -936,17 +971,18 @@ internal static class SetupChecks
         machine.StuckAdapters.Add(broken.Name);
         Same(ExitCode.Ok, Install(machine, V2), "exit code with one that does not go");
         Same(broken.Id, machine.Kept.TapAdapter, "it stays in the record");
+        Same("not_added", machine.Kept.TapProblem, "the reason of one that does not go");
         machine.StuckAdapters.Clear();
         Install(machine, V2);
-        That(machine.Kept.TapAdapter is { } next && next != broken.Id && machine.AdapterList.Count == 5, "it is not made anew");
+        That(machine.Kept is { TapAdapter: { } next, TapProblem: null } && next != broken.Id && machine.AdapterList.Count == 5, "it is not made anew");
 
         // Windows does not take the driver, and later it does.
         machine = new() { RefusesTapDriver = true };
         Same(ExitCode.Ok, Install(machine, V1), "exit code without the driver");
-        That(machine.Kept is { TapAdapter: null, MoreAdapters.Count: 3, Drivers.Count: 1 } && machine.Said.Any(line => line.Contains("AnyConnect does not work: Windows does not take it")), "without the driver");
+        That(machine.Kept is { TapAdapter: null, TapProblem: "not_added", MoreAdapters.Count: 3, Drivers.Count: 1 } && machine.Said.Any(line => line.Contains("AnyConnect does not work: Windows does not take it")), "without the driver");
         machine.RefusesTapDriver = false;
         Same(ExitCode.Ok, Install(machine, V1), "exit code of the next installer");
-        That(machine.Kept.TapAdapter != null && machine.TapDriverList.Count == 1, "the next installer does not make it");
+        That(machine.Kept is { TapAdapter: not null, TapProblem: null } && machine.TapDriverList.Count == 1, "the next installer does not make it");
 
         // It was made in the moment of a power cut, and does not go. It is still known what it is.
         foreach (var (name, cut) in Cut())
@@ -958,11 +994,17 @@ internal static class SetupChecks
             That((cut.Kept.TapAdapter == rest.Id || cut.Kept.AddsAdapter == rest.Name) && !cut.Kept.MoreAdapters.Contains(rest.Id), $"{name}: the adapter for AnyConnect in the record");
         }
 
+        // A new one that cannot be closed goes again.
+        machine = WithoutTap();
+        machine.StaysOpen = true;
+        Same(ExitCode.Ok, Install(machine, V2), "exit code with a new one that cannot be closed");
+        That(machine.Kept is { TapAdapter: null, TapProblem: "not_added" } && !machine.AdapterList.Any(adapter => adapter.IsTap), "a new one stays open");
+
         // Making it ends with an error, and what is left does not go either.
         machine = WithoutTap();
         (machine.HalfMade, _) = ("PassTunnel TAP", machine.StuckAdapters.Add("PassTunnel TAP"));
         Same(ExitCode.Ok, Install(machine, V2), "exit code with a half one");
-        That(machine.Kept.TapAdapter is { } half && machine.AdapterList.Any(adapter => adapter.Id == half) && machine.Said.Any(line => line.Contains("AnyConnect does not work")), "the half one is not in the record");
+        That(machine.Kept is { TapAdapter: { } half, TapProblem: "not_added" } && machine.AdapterList.Any(adapter => adapter.Id == half) && machine.Said.Any(line => line.Contains("AnyConnect does not work")), "the half one is not in the record");
         machine.StuckAdapters.Clear();
         new Setup(machine).Uninstall(forgets: false);
         Same(new FakeMachine().All, machine.All, "computer after the uninstall");
