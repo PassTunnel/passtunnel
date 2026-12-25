@@ -706,6 +706,7 @@ internal static class Scenes
             ("server-name", new(FailureKind.WrongServerName, Reason: Texts.ServerHostParts), Texts.ActivityFailed),
             ("untrusted-in-the-middle", new(FailureKind.NotTrusted, true, Reason: Texts.UntrustedIssuer, Word: string.Format(Texts.CertificateIssuedBy, "vpn.example.com", "Acme Internal CA"), Trust: Offer(), Pin: Pin), Texts.ActivityUntrusted),
             ("no-answer-in-the-middle", new(FailureKind.Unreachable, true, Texts.NoServerSent), Texts.UnreachableLong),
+            ("network-in-the-middle", new(FailureKind.Other, true, Texts.ReasonNetworkMeanwhile + ".", Stopped: StopReason.InDoubt), FailureCard.WhyStopped(StopReason.InDoubt)),
             ("group-stale", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: new(For(), ["Staff", "Guests"])), Texts.GroupLong),
             ("rejected", new(FailureKind.SignInRejected, true, "Login failed", 21), Texts.ActivityRejected),
             ("ended", new(FailureKind.Dropped, true, Texts.Detail_server_ended, ServerSays: "The gateway restarts now"), string.Format(Texts.ActivityDropped, Texts.Detail_server_ended)),

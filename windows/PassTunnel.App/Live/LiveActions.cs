@@ -710,7 +710,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         codes.Remove(profile);
         networks.Forget(profile.Id);
-        SignInRecord.Forget(files, profile.Id);
+        SignInRecord.Put(files, profile.Id, null);
         app.Remove(profile);
     }
 
@@ -856,9 +856,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (profile.IsAnyConnect && reply.AnyConnectProblem is { } problem) return Failures.NoAdapter(problem);
         if (profile.IsAnyConnect && sessions.Select(session => app.Profiles.FirstOrDefault(known => known.Id == session.ProfileId)).FirstOrDefault(known => known is { IsAnyConnect: true } && known != profile) is { } rival)
             return Failures.OneAnyConnect(rival.Name);
-        // The service would only say so after the sign-in. (For OpenVPN it says it before anything is sent.) Those that this app is just making count too.
+        // The service would only say so after the sign-in. (For OpenVPN it says it before anything is sent.) Those that this app is just making count too, but
+        // not one that still looks whether it can: it finds that this one goes first.
         if (profile.IsAnyConnect && sessions.Count(session => session.ProfileId != profile.Id)
-            + app.Connections.Count(other => other is { IsUp: false, IsDisconnecting: false, HoldsConnection: true } && other != profile && !ending.Any(end => end.Other == other) && reply.Sessions!.All(session => session.ProfileId != other.Id)) >= Connector.MaxConnections)
+            + app.Connections.Count(other => other is { IsUp: false, IsDisconnecting: false, HoldsConnection: true } && other != profile && !connector.IsLooking(other) && !ending.Any(end => end.Other == other) && reply.Sessions!.All(session => session.ProfileId != other.Id)) >= Connector.MaxConnections)
             return Failures.TooMany();
         var others = sessions.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
         foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!, (IReadOnlyList<string>?)(session.LeftOut ?? [])))]).Zip(others))

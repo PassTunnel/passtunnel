@@ -302,27 +302,28 @@ internal static partial class AnyConnectChecks
         }
     }
 
+    /// Three others, and a sign-in that the service does not know of.
+    private static (World, ProfileState Office, ProfileState Work) Going(bool reconnects = false)
+    {
+        var (world, office) = Ready(secret: null);
+        var work = world.Add("Work", null);
+        world.Service.Tunnels["office"] = new("10.9.0.6", ["10.9.0.0/24"], [], []);
+        if (reconnects)
+        {
+            Change(world, work, form => form.Reconnects = true);
+            world.Connect(work);
+            world.Pass(5);
+            Drop(world, work);
+        }
+        Others(world, 3);
+        world.SignIns.Script = _ => Task.CompletedTask;
+        world.Connect(office);
+        That(office.Connection is Connection.Connecting && world.SignIns.Last.Lines.Count > 0, $"it is {office.Connection}");
+        return (world, office, work);
+    }
+
     private static void KeepsPlace()
     {
-        // Three others, and a sign-in that the service does not know of.
-        (World, ProfileState, ProfileState) Going(bool reconnects = false)
-        {
-            var (world, office) = Ready(secret: null);
-            var work = world.Add("Work", null);
-            world.Service.Tunnels["office"] = new("10.9.0.6", ["10.9.0.0/24"], [], []);
-            if (reconnects)
-            {
-                Change(world, work, form => form.Reconnects = true);
-                world.Connect(work);
-                world.Pass(5);
-                Drop(world, work);
-            }
-            Others(world, 3);
-            world.SignIns.Script = _ => Task.CompletedTask;
-            world.Connect(office);
-            That(office.Connection is Connection.Connecting && world.SignIns.Last.Lines.Count > 0, $"it is {office.Connection}");
-            return (world, office, work);
-        }
         var (world, office, work) = Going();
         var count = world.Service.Connects.Count();
         world.Actions.Connect(work);

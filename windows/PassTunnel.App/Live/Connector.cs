@@ -116,6 +116,9 @@ public sealed partial class Connector(
         /// Nothing was sent, because the code was no good any more when the program for the sign-in had started.
         public bool IsLate { get; set; }
 
+        /// It still looks whether it can come up. So it has sent and ended nothing, may give up, and is not in the way of one that is further.
+        public bool IsLooking { get; set; }
+
         /// `IConnectorEvents.AskAgain`.
         public bool AsksAgain { get; set; }
 
@@ -175,6 +178,7 @@ public sealed partial class Connector(
 
     /// What the user sees of this profile now and can agree to end: the same as long as it is the same connection. Null when there is none.
     public string? HeldBy(ProfileState profile) => Find(profile)?.Session;
+    public bool IsLooking(ProfileState profile) => Find(profile) is { IsLooking: true };
     private Attempt? Find(ProfileState profile) => attempts.Find(attempt => attempt.Profile == profile);
 
     /// Changes with each attempt that begins or ends.
@@ -225,7 +229,7 @@ public sealed partial class Connector(
     public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<(ProfileState Other, string? Held)>? instead = null)
     {
         if (Has(profile) || store.Find(profile.Id) is not { IsAccount: false } stored) return;
-        var attempt = new Attempt(profile, code) { Password = password == null ? null : SecretBytes.From(password), Target = stored.IsAnyConnect ? stored.Target : null };
+        var attempt = new Attempt(profile, code) { Password = password == null ? null : SecretBytes.From(password), Target = stored.IsAnyConnect ? stored.Target : null, IsLooking = true };
         Begin(attempt);
         Show(profile, stored);
         var ending = (instead ?? []).Where(other => other.Other != profile).ToList();
@@ -243,6 +247,7 @@ public sealed partial class Connector(
                 }
                 if (there != null) return await Follow(attempt, there);
                 if (reason != null) return reason;
+                attempt.IsLooking = false;
             }
             // Nothing waits between the look and this, or for OpenVPN between the user's answer and this. So they are still the ones that the user means, and each
             // is ended by its name.
@@ -257,8 +262,12 @@ public sealed partial class Connector(
             }
             // One of them can have been replaced by another connection, which goes on.
             if (ending.Count > 0 && (await Status()).Reply is { } reply && conflict(profile, reply, []) is { } inTheWay) return inTheWay;
-            // What is known of the connections of other programs can be old.
-            if (IsLastPlaceKept(attempt) && (await Status()).Reply != null && IsLastPlaceKept(attempt)) return Failures.TooMany();
+            // What is known of the connections of other programs can be old. Without an answer nobody knows better, and the place stays kept.
+            if (IsLastPlaceKept(attempt))
+            {
+                if ((await Status()).Failure is { } silence) return Failures.Explain(silence, sent: false);
+                if (IsLastPlaceKept(attempt)) return Failures.TooMany();
+            }
             return await Make(attempt, stored);
         });
     }
@@ -274,7 +283,7 @@ public sealed partial class Connector(
     public bool Reconnect(ProfileState profile, Func<bool> mayBegin, int drops)
     {
         if (Has(profile) || store.Find(profile.Id) is not { Reconnects: true } stored) return false;
-        var attempt = new Attempt(profile) { MayBegin = mayBegin, Drops = drops, Target = stored.IsAnyConnect ? stored.Target : null };
+        var attempt = new Attempt(profile) { MayBegin = mayBegin, Drops = drops, Target = stored.IsAnyConnect ? stored.Target : null, IsLooking = true };
         Begin(attempt);
         Show(profile, stored);
         _ = Run(attempt, async () =>
@@ -283,16 +292,16 @@ public sealed partial class Connector(
             {
                 var (isOver, failure) = await Look(attempt, stored);
                 if (isOver) return failure;
-                if (stored.IsAnyConnect && OtherAnyConnect(attempt) is { } other) return Failures.OneAnyConnect(other.Name);
+                if (stored.IsAnyConnect && BesideAnyConnect(attempt) is { } rival) return rival;
                 // With the last place kept for a sign-in that goes on, it can wait. Then the service decides.
-                if (!attempt.MayBegin!() || IsLastPlaceKept(attempt))
+                if (attempt.IsPostponed || !attempt.MayBegin!() || IsLastPlaceKept(attempt))
                 {
                     attempt.IsPostponed = true;
                     return null;
                 }
                 if (stored.CodeSecret != null && used.IsInDoubt(time.GetUtcNow())) return new Failure(FailureKind.Other, Stopped: StopReason.CodesInDoubt);
                 // One that the server asks for is made when it does.
-                var getting = stored.AnswersWithCode ? Task.FromResult<Fresh?>(null) : FreshCode(attempt, stored);
+                var getting = stored.IsAnyConnect && !WaitsBefore(attempt, stored) ? Task.FromResult<Fresh?>(null) : FreshCode(attempt, stored);
                 var isNow = getting.IsCompleted;
                 var code = await getting;
                 // A wait can take minutes, in which anything can happen. So the service is asked again: nothing is waited for between its answer and the sign-in.
@@ -489,6 +498,7 @@ public sealed partial class Connector(
     /// <param name="ready">For an automatic try, which has waited for its code before.</param>
     private async Task<Failure?> Make(Attempt attempt, StoredProfile stored, Fresh? ready = null)
     {
+        attempt.IsLooking = false;
         if (attempt.IsStopped) throw new OperationCanceledException();
         attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnecting, stored.Server, stored.Transport));
         var (answer, refusal) = await SignIn(attempt, stored, ready);
@@ -675,6 +685,7 @@ public sealed partial class Connector(
     /// <param name="found">For one that the app only finds: what the service said of it.</param>
     private async Task<Failure?> Follow(Attempt attempt, Reply? found)
     {
+        attempt.IsLooking = false;
         var silent = 0;
         while (true)
         {

@@ -120,7 +120,15 @@ internal sealed class FakeFiles : IFiles
     public Func<string, bool> Fails { get; set; } = _ => false;
 
     public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
-    public byte[]? Read(string name) => Contents.GetValueOrDefault(name)?.ToArray();
+
+    /// Happens before a file is read, for one that cannot be.
+    public Action<string>? Reading { get; set; }
+
+    public byte[]? Read(string name)
+    {
+        Reading?.Invoke(name);
+        return Contents.GetValueOrDefault(name)?.ToArray();
+    }
 
     public void Write(string name, ReadOnlySpan<byte> content)
     {
@@ -296,7 +304,7 @@ internal sealed class FakeService : IService
             {
                 "connect" => Begin(request),
                 "disconnect" => End(request),
-                _ => Looked(request.All == true)
+                _ => LetThrough(request.All == true)
             });
         }
         finally { if (request.Op == "connect") asked.Remove(request.ProfileId!); }
@@ -324,6 +332,20 @@ internal sealed class FakeService : IService
         var name = Put(new("connecting", ProfileId: id, SessionId: request.SessionId)).SessionId;
         try { return await going; }
         finally { sessions.RemoveAll(session => session.SessionId == name && session.Code == "connecting"); }
+    }
+
+    /// Set for a service that takes its time: each question for the state waits here until the check lets it through, and is answered as things are then.
+    public Queue<TaskCompletionSource>? Waiting { get; set; }
+
+    private async Task<Reply> LetThrough(bool all)
+    {
+        if (Waiting is { } waiting)
+        {
+            var one = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            waiting.Enqueue(one);
+            await one.Task;
+        }
+        return await Looked(all);
     }
 
     private async Task<Reply> Looked(bool all)

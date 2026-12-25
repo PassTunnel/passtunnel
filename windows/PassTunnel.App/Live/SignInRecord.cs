@@ -29,13 +29,12 @@ internal sealed record SignInRecord(
         catch (Exception e) when (e is not (IOException or UnauthorizedAccessException) && ProfileStore.IsDamage(e)) { return []; }
     }
 
-    /// Of a profile that is deleted, or before a new one gets the name of one that was.
-    /// <returns>Whether nothing of it is left.</returns>
+    /// Before a new profile gets the name of one that was deleted.
+    /// <returns>Whether nothing of it is left. That nobody can read the file is an error: it would be the same with every other name.</returns>
     public static bool Forget(IFiles files, string profile)
     {
         Put(files, profile, null);
-        try { return Read(files).All(record => record.Profile != profile); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        return Read(files).All(record => record.Profile != profile);
     }
 
     /// Replaces what there is of this profile.

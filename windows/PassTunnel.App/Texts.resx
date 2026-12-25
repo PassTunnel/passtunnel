@@ -718,6 +718,7 @@
   <data name="SessionEnds" xml:space="preserve"><value>Session ends</value></data>
   <data name="ReasonStillStarting" xml:space="preserve"><value>The program for the sign-in did not start. Install PassTunnel again</value></data>
   <data name="ReasonSlowStart" xml:space="preserve"><value>The program for the sign-in took so long to start that the one-time code was no longer good</value></data>
+  <data name="ReasonNetworkMeanwhile" xml:space="preserve"><value>The password was sent, but then this PC had no network, or another one, or went to sleep. So PassTunnel did not send the code</value></data>
   <data name="ReasonProgramVersion" xml:space="preserve"><value>The program for the sign-in is from another version. Install PassTunnel again</value></data>
   <data name="ReasonProgramBroken" xml:space="preserve"><value>The program for the sign-in ended without a word. The sign-in may have been sent</value></data>
   <data name="ReasonRedirected" xml:space="preserve"><value>The server sends the sign-in on to {0}, which PassTunnel does not follow. If your IT team confirms that address, enter it in the profile</value></data>

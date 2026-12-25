@@ -22,9 +22,19 @@ public sealed partial class Connector
     /// The program for the sign-in waits 10 s for what it is told (docs/WINDOWS_CONNECT_PROGRAM.md, "Input"), and the service is asked in that time.
     private static readonly TimeSpan LookLimit = TimeSpan.FromSeconds(8);
 
+    /// The program waits so long for a code (docs/WINDOWS_CONNECT_PROGRAM.md, "Limits of a sign-in"). The last look is in that time too.
+    private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(300);
+
     /// This version has one of them at a time. The service would only say so after the sign-in.
-    private ProfileState? OtherAnyConnect(Attempt attempt, IReadOnlyCollection<(ProfileState Other, string? Held)>? ending = null) =>
-        attempts.Find(other => other != attempt && other.Profile.IsAnyConnect && ending?.Any(one => one.Other == other.Profile) != true)?.Profile;
+    /// <returns>Why this one is over. Not for another one that only looks: that may give up, and ends this one itself if it does not. But one that nobody asked
+    /// for, and that has sent nothing, is put off meanwhile (`IsPostponed`).</returns>
+    private Failure? BesideAnyConnect(Attempt attempt, IReadOnlyCollection<(ProfileState Other, string? Held)>? ending = null)
+    {
+        var others = attempts.FindAll(other => other != attempt && other.Profile.IsAnyConnect && ending?.Any(one => one.Other == other.Profile) != true);
+        if (others.Find(other => !other.IsLooking) is { } rival) return Failures.OneAnyConnect(rival.Profile.Name);
+        attempt.IsPostponed = others.Count > 0 && attempt is { IsAutomatic: true, IsSent: false };
+        return null;
+    }
 
     /// Why nothing may go to the server, from what the service says now: no service, a connection already (the first value), or one that is in the way. It would
     /// only say so after the sign-in. Both null: nothing speaks against it.
@@ -41,7 +51,7 @@ public sealed partial class Connector
         foreach (var (other, held) in ending)
             if (TunnelStatus.SessionOf(other.Id, reply) is { Code: "connected" } now && now.SessionId != held && Find(other) is { Up: not null, IsStopped: false } known && See(known, now)) ShowUp(known, now);
         if (TunnelStatus.SessionOf(stored.Id, reply) is { } there) return (there, null);
-        if (OtherAnyConnect(attempt, ending) is { } rival) return (null, Failures.OneAnyConnect(rival.Name));
+        if (BesideAnyConnect(attempt, ending) is { } rival) return (null, rival);
         return (null, (attempt.IsAutomatic ? Meanwhile(attempt.Profile, reply) : null) ?? conflict(attempt.Profile, reply, ending));
     }
 
@@ -50,10 +60,11 @@ public sealed partial class Connector
     /// written, and it is the same for each code that the server asks for.
     private async Task<Failure?> MakeAnyConnect(Attempt attempt, StoredProfile stored)
     {
+        attempt.IsLooking = false;
         for (var count = 1; ; count++)
         {
             // Not with the program running: it does not wait for so long.
-            if (SendsCodeAtOnce(stored)) await FreshCode(attempt, stored);
+            if (WaitsBefore(attempt, stored)) await FreshCode(attempt, stored);
             if (attempt.IsStopped) throw new OperationCanceledException();
             attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnecting, stored.Server, stored.Transport));
             var (answer, there, failure) = await SignInAnyConnect(attempt, stored);
@@ -70,6 +81,10 @@ public sealed partial class Connector
 
     /// The app makes the code, and it goes in one field with the password.
     private static bool SendsCodeAtOnce(StoredProfile stored) => stored is { AnswersWithCode: false, AsksCode: false, CodeSecret: not null };
+
+    /// Whether the wait for a code belongs before the start of the program: also when the server asks for it, but the next one comes too late for that.
+    private bool WaitsBefore(Attempt attempt, StoredProfile stored) =>
+        SendsCodeAtOnce(stored) || stored.AnswersWithCode && CodeNow(attempt, stored) is { IsUsed: true, Left: var left } && left > (AnswerLimit - LookLimit).TotalSeconds;
 
     /// As `SignIn`, but with the server itself. One of these comes out: what the service made of the session, a connection that is there already, or why it did
     /// not come to that.
@@ -158,7 +173,7 @@ public sealed partial class Connector
             if (question != null && !await HasCode(question, gone)) return false;
             // The last thing that waits. Another connection can have come since the last look, also while the user typed or the program started.
             (There, Reason) = await of.LookAhead(attempt, stored, []);
-            return There == null && Reason == null;
+            return There == null && Reason == null && !attempt.IsPostponed;
         }
 
         /// Waits until there is a code for this question, or the user has typed one.
@@ -195,9 +210,11 @@ public sealed partial class Connector
 
         public byte[]? Take(SignInQuestion? question)
         {
-            if (question == null && attempt.MayBegin?.Invoke() == false)
+            if (attempt.MayBegin?.Invoke() == false)
             {
-                attempt.IsPostponed = true;
+                // With the password out there is no other try, unless the program says that it was not sent.
+                if (question == null) attempt.IsPostponed = true;
+                else Reason = new Failure(FailureKind.Other, Reason: Texts.ReasonNetworkMeanwhile + ".", IsTemporary: true);
                 return null;
             }
             Fresh? fresh = null;
