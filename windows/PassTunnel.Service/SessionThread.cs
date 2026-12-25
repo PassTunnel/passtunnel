@@ -31,9 +31,10 @@ internal abstract class SessionThread(string owner) : ISession
     protected void Fail(Exception e)
     {
         if (Interlocked.CompareExchange(ref failure, e, null) != null) return;
+        // Before the log: the session does not have to wait for that.
+        stopRequested.Set();
         // Not its message, which can have the line.
         Log.Write($"{e.GetType()}\n{e.StackTrace}");
-        stopRequested.Set();
     }
 
     protected Reply Stopped => stopReason == null && failure is { } e ? new("internal_error", e.GetType().Name) : new("disconnected", Reason: stopReason);

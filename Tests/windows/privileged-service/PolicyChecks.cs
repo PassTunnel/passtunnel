@@ -445,8 +445,9 @@ internal static class PolicyChecks
         Check("one that nobody can handle is told, and the next ones come", lines.SequenceEqual(["bad!", "bad!", "good"]));
         using (var broken = new BrokenSession())
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             broken.Start(_ => { });
-            Check($"it ends its own session: {(broken.Ended.Wait(5000) ? broken.Ended.Result : null)}", broken.Ended is { IsCompleted: true, Result: { Code: "internal_error", Detail: "InvalidOperationException" } });
+            Check($"it ends its own session, after {(broken.Ended.Wait(10000) ? clock.ElapsedMilliseconds : -1)} ms: {(broken.Ended.IsCompleted ? broken.Ended.Result : null)}", broken.Ended is { IsCompleted: true, Result: { Code: "internal_error", Detail: "InvalidOperationException" } });
         }
         using var stopped = new BrokenSession();
         stopped.RequestStop(Reasons.Requested);
