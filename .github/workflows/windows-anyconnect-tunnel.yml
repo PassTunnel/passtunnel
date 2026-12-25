@@ -1,0 +1,128 @@
+# Proves tunnels of Cisco AnyConnect on Windows Server 2025: the privileged service (docs/WINDOWS_PRIVILEGED_SERVICE.md) with the program that carries them
+# (docs/WINDOWS_CONNECT_PROGRAM.md), against ocserv in the runner's own Linux, alone and beside OpenVPN. This is not a required check. For a few steps all of the
+# runner's traffic goes into the tunnel, for a minute at most.
+name: Windows AnyConnect tunnel
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/windows-anyconnect-tunnel.yml
+      - scripts/*-windows.ps1
+      - scripts/build-windows-connect.sh
+      - Tests/windows/connect-stand-in.cs
+      - Tests/windows/install-openvpn.ps1
+      - Tests/windows/privileged-service/**
+      - Tests/windows/privileged-service-anyconnect.ps1
+      - Tests/windows/run-openvpn-proof.ps1
+      - Tests/windows/run-privileged-service-proof.ps1
+      - Tests/windows/wsl-server.sh
+      - windows/PassTunnel.Connect/**
+      - windows/PassTunnel.Service/**
+      - windows/PassTunnel.ServiceClient/**
+      - windows/Shared/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-anyconnect-tunnel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  program:
+    name: Build the program
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build passtunnel-connect.exe
+        id: build
+        if: hashFiles('scripts/build-windows-connect.sh') != ''
+        timeout-minutes: 50
+        run: |
+          scripts/build-windows-connect.sh "$RUNNER_TEMP/connect"
+          echo built=yes >> "$GITHUB_OUTPUT"
+
+      - name: Upload it
+        if: steps.build.outputs.built == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect/connect/
+          if-no-files-found: error
+          retention-days: 3
+
+  tunnel:
+    name: AnyConnect tunnel and privileged service
+    needs: program
+    runs-on: windows-2025
+    timeout-minutes: 140
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the program
+        if: needs.program.outputs.built == 'yes'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/passtunnel-connect
+
+      - name: Install and verify OpenVPN 2.7.10-I001 amd64, with both drivers
+        timeout-minutes: 10
+        run: ./Tests/windows/install-openvpn.ps1 -Features 'OpenVPN,Drivers,Drivers.OvpnDco,Drivers.TAPWindows6'
+
+      - name: Install Swift 6.4.1
+        timeout-minutes: 15
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build the shared code for the service
+        timeout-minutes: 50
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP 'swift-core'
+          ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product PassTunnelServiceCore --static-swift-stdlib
+          if ($LASTEXITCODE -ne 0) { throw "swift build failed with $LASTEXITCODE" }
+          $dll = Get-ChildItem -LiteralPath $scratch -Filter PassTunnelServiceCore.dll -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (!$dll) { throw 'swift build made no PassTunnelServiceCore.dll' }
+          "SERVICE_CORE=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+
+      - name: Run the proof
+        timeout-minutes: 60
+        env:
+          BUILT: ${{ needs.program.outputs.built }}
+        run: |
+          $program = $env:BUILT -eq 'yes' ? (Join-Path $env:RUNNER_TEMP 'passtunnel-connect') : ''
+          ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE -Part anyconnect -Program $program
+
+      - name: Remove private key material from logs
+        if: always()
+        timeout-minutes: 2
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'passtunnel-openvpn-proof'
+          $out = Join-Path $root 'sanitized'
+          $null = New-Item -ItemType Directory -Force -Path $out
+          foreach ($file in Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.log' -or $_.Name -in 'server.log.err', 'openvpn-version.txt', 'install.json' }) {
+            $clean = [IO.File]::ReadAllText($file.FullName) -replace '(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\z)', '[private key removed]'
+            [IO.File]::WriteAllText((Join-Path $out $file.Name), $clean)
+          }
+
+      - name: Upload the evidence and logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-anyconnect-tunnel-proof
+          path: ${{ runner.temp }}/passtunnel-openvpn-proof/sanitized/
+          if-no-files-found: warn
+          retention-days: 14

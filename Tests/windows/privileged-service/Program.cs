@@ -25,6 +25,11 @@ static async Task<int> Run(string[] args)
         case ["connect-as", var id, var profile, var session]:
             await Print(async () => await PipeClient.Send(new Request("connect", await File.ReadAllBytesAsync(profile), ProfileId: id, SessionId: session)));
             return 0;
+        // The cookie comes on standard input, as the secret below.
+        case ["connect-anyconnect", var id, var port, var address, var pin, .. var more] when more.Length <= 1:
+            var cookie = Encoding.ASCII.GetBytes(Console.In.ReadLine() ?? "");
+            await Print(() => PipeClient.Send(new Request("connect", ProfileId: id, SessionId: more.ElementAtOrDefault(0), AnyConnect: new(address, int.Parse(port), address, pin, cookie))));
+            return 0;
         case ["sessions"]:
             await Print(() => PipeClient.Send(new Request("status", All: true)));
             return 0;
@@ -54,6 +59,7 @@ static async Task<int> Run(string[] args)
         default:
             Console.Error.WriteLine("""
                 usage: status | disconnect | connect PROFILE [USER one-time|password] | hostile ... | follow
+                       connect-anyconnect ID PORT ADDRESS PIN [SESSION]
                        connect-as ID PROFILE [SESSION] | sessions | end SESSION
                        adapter NAME [deny|hold]
                        policy-checks [SERVICE_CORE_LIBRARY] | sign-in-checks OPENVPN SERVICE_CORE_LIBRARY

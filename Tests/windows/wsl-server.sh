@@ -194,6 +194,79 @@ route 10.99.0.0 255.255.255.0
 dns server 1 address 10.99.0.1
 dns server 1 resolve-domains leans.proof.example
 EOF2
+# Servers for Cisco AnyConnect. Nobody signs in to them by OpenVPN's rules, so they have a password only. What is behind them is on addresses of this machine,
+# which Windows has no way to but the tunnel: the first of them has a network, the second everything, and the third names of its own.
+for address in 10.73.0.53 10.73.0.80 10.72.1.53 198.51.100.8 10.74.0.53; do ip address add "$address/32" dev lo; done
+touch ocpasswd
+printf '%s\n%s\n' "$(cat password)" "$(cat password)" | ocpasswd -c ocpasswd alice
+openssl x509 -in server.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64 | sed 's/^/pin-sha256:/' > pin
+anyconnect=()
+anyconnect_server() { # name port network, and what it gives a client on standard input
+    cat > "$1.conf" <<EOF2
+auth = "plain[passwd=$root/ocpasswd]"
+tcp-port = $2
+udp-port = $2
+run-as-user = nobody
+run-as-group = nogroup
+socket-file = /run/$1.socket
+occtl-socket-file = /run/$1-occtl.socket
+use-occtl = true
+pid-file = /run/$1.pid
+server-cert = $root/server.crt
+server-key = $root/server.key
+isolate-workers = false
+max-clients = 16
+max-same-clients = 0
+max-ban-score = 0
+min-reauth-time = 0
+auth-timeout = 60
+cookie-timeout = 300
+keepalive = 30
+dpd = 30
+mobile-dpd = 30
+tls-priorities = "NORMAL:%SERVER_PRECEDENCE"
+cisco-client-compat = true
+dtls-legacy = true
+device = $1
+predictable-ips = true
+ipv4-network = $3
+ipv4-netmask = 255.255.255.0
+EOF2
+    cat >> "$1.conf"
+    anyconnect+=("$1")
+}
+anyconnect_server ac-split 4431 10.71.0.0 <<'EOF2'
+route = 10.73.0.0/255.255.0.0
+no-route = 10.73.9.0/255.255.255.0
+dns = 10.73.0.53
+default-domain = corp.example
+EOF2
+anyconnect_server ac-full 4432 10.72.0.0 <<'EOF2'
+route = default
+no-route = 203.0.113.0/255.255.255.0
+dns = 10.72.1.53
+default-domain = corp.example
+EOF2
+anyconnect_server ac-names 4433 10.75.0.0 <<'EOF2'
+route = 10.74.0.0/255.255.0.0
+dns = 10.74.0.53
+split-dns = corp.example
+split-dns = names.proof.example
+EOF2
+anyconnect_server ac-bad 4434 10.76.0.0 <<EOF2
+route = ${shared/ //}
+route = $own/255.255.255.255
+route = 127.0.0.0/255.0.0.0
+route = 224.0.0.0/240.0.0.0
+route = 10.73.0.0/255.255.0.0
+no-route = 0.0.0.0/128.0.0.0
+dns = 10.73.0.53
+default-domain = corp.example
+EOF2
+anyconnect_server ac-loop 4435 10.78.0.0 <<'EOF2'
+route = 10.73.0.0/255.255.0.0
+dns = 127.0.0.1
+EOF2
 touch dns-queries first-packets links
 # When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
 # down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`; `links` shows it). What comes in still arrives, but
@@ -325,7 +398,9 @@ def resolve(place, device, own_address, inside, outside):
 own = (root / 'own-address').read_text().strip()
 ready = threading.Semaphore(0)
 pages = ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'),
-         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'), (b'tun8\0', '10.99.0.1'), (b'tun9\0', '10.99.0.1'), (b'tun14\0', '10.93.0.1'))
+         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'), (b'tun8\0', '10.99.0.1'), (b'tun9\0', '10.99.0.1'), (b'tun14\0', '10.93.0.1'),
+         # Of AnyConnect: there is a device for each client, and only when it is there.
+         (b'', '10.73.0.80'), (b'', '198.51.100.8'))
 threads = [threading.Thread(target=target, args=where) for target in (serve, note_first_packets) for where in pages]
 threads.append(threading.Thread(target=watch_link))
 threads += [threading.Thread(target=resolve, args=where)
@@ -334,6 +409,8 @@ threads += [threading.Thread(target=resolve, args=where)
                           ('app', b'tun8\0', '10.86.0.1', '10.99.0.1', '192.0.2.98'),
                           ('greedy', b'tun12\0', '10.91.0.1', '10.99.0.1', '192.0.2.98'),
                           ('tcp', b'tun9\0', '10.87.0.1', '10.99.0.1', '192.0.2.98'),
+                          ('ac-split', b'', '10.73.0.53', '10.73.0.80', '192.0.2.97'), ('ac-full', b'', '10.72.1.53', '198.51.100.8', '198.51.100.8'),
+                          ('ac-names', b'', '10.74.0.53', '10.74.0.53', '192.0.2.96'),
                           # In the place of a DNS server that Windows had before.
                           ('decoy', b'eth0\0', own, '192.0.2.99', '192.0.2.99'))]
 threads += [threading.Thread(target=serve_plain, args=where)
@@ -360,9 +437,14 @@ for name in split full hostile loopback-dns narrow app tcp overlap second-full g
     servers+=("$!")
     logs+=("$name-server.log")
 done
+for name in "${anyconnect[@]}"; do
+    ocserv --foreground --config "$name.conf" > "$name-server.log" 2>&1 &
+    servers+=("$!")
+done
 for ((i=0; i<30; i++)); do
     for pid in "${servers[@]}"; do kill -0 "$pid" || exit 1; done
-    if [ "$(cat "${logs[@]}" 2>/dev/null | grep -c 'Initialization Sequence Completed')" = "${#logs[@]}" ]; then
+    if [ "$(cat "${logs[@]}" 2>/dev/null | grep -c 'Initialization Sequence Completed')" = "${#logs[@]}" ] \
+        && [ "$(ss -Hltn | grep -cE '0\.0\.0\.0:443[1-5] ')" = "${#anyconnect[@]}" ]; then
         python3 proof_server.py &
         # Keep WSL alive. Any child exiting invalidates the proof.
         wait -n

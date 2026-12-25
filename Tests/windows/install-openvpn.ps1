@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     # 2.6.19 brings the driver ovpn-dco 1.3.3, and 2.6.12 brings 1.2.1.
-    [ValidateSet('2.7.10', '2.6.19', '2.6.12')] [string]$Release = '2.7.10'
+    [ValidateSet('2.7.10', '2.6.19', '2.6.12')] [string]$Release = '2.7.10',
+    # Of its installer, instead of what it chooses itself.
+    [string]$Features
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +33,7 @@ if ($signature.Status -ne 'Valid') {
     throw 'The OpenVPN MSI did not have a valid Authenticode signature.'
 }
 
-$arguments = "/i `"$msi`" /qn /norestart"
+$arguments = "/i `"$msi`" /qn /norestart$(if ($Features) { " ADDLOCAL=$Features" })"
 $installer = Start-Process -FilePath msiexec.exe -ArgumentList $arguments -Wait -PassThru
 if ($installer.ExitCode -ne 0) {
     throw "msiexec failed with exit code $($installer.ExitCode)."
