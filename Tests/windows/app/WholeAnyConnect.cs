@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
@@ -135,7 +136,30 @@ internal static partial class WholeWay
         That(!installer.HasConnection, "an update would think that somebody is connected");
         said.Add("a changed key and a wrong password refused");
 
-        // Quitting while it signs in leaves nothing behind.
+        // The user types the code, and first does not.
+        codes.Edit.Execute(null);
+        edit = (AnyConnectState)app.State.Dialog!;
+        edit.AsksCode = true;
+        edit.Save.Execute(null);
+        app.Until(() => !app.State.HasDialog, "a profile that asks for the code");
+        CodeQuestion Asked()
+        {
+            app.State.Connect(codes);
+            app.Until(() => app.State.Dialog is CodeQuestion || codes.HasFailure, "the server's question", 60);
+            return app.State.Dialog as CodeQuestion ?? throw new CheckFailed($"no question: {codes.Failure?.Message}");
+        }
+        var connects = app.Connects;
+        Asked().Close.Execute(null);
+        app.Until(() => codes.Connection is Connection.None && Process.GetProcessesByName("passtunnel-connect").Length == 0, "the end of the sign-in and of its program", 10);
+        Same(connects, app.Connects, "connects of the service after giving up");
+        var typed = Asked();
+        typed.Code = "000000";
+        typed.Send.Execute(null);
+        app.Until(() => codes.IsUp || codes.HasFailure, "the answer to a wrong code", 60);
+        That(codes.HasFailure && Failed(codes) is { Kind: FailureKind.SignInRejected, SignInSent: true }, $"a wrong code: {codes.LongStatus} {codes.Failure?.Message}");
+        said.Add("a question closed and a wrong code refused");
+
+        // Nobody is connected.
         app.Actions.Quit();
         (app.State.Dialog as QuitQuestion)?.Quit.Execute(null);
         app.Until(() => app.HasExited, "the end of the app");
