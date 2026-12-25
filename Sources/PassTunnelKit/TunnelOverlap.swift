@@ -13,13 +13,18 @@ public struct TunnelNetwork: Decodable, Sendable {
     public var dnsDomains: [String]
     /// The service has left something out, because of another tunnel for example.
     public var isPart: Bool?
+    /// What that is, in the service's words: "route 10.90.0.0/16 (past the tunnel of …)". Only asked of a tunnel that is up.
+    public var leftOut: [String]?
 
-    public init(address: String, routes: [String], dnsServers: [String] = [], dnsDomains: [String] = [], isPart: Bool? = nil) {
+    public init(
+        address: String, routes: [String], dnsServers: [String] = [], dnsDomains: [String] = [], isPart: Bool? = nil, leftOut: [String]? = nil
+    ) {
         self.address = address
         self.routes = routes
         self.dnsServers = dnsServers
         self.dnsDomains = dnsDomains
         self.isPart = isPart
+        self.leftOut = leftOut
     }
 
     public var claims: NetworkClaims {
@@ -59,15 +64,17 @@ public struct TunnelOverlap: Equatable, Sendable {
     ///   - config: the profile's OpenVPN config.
     ///   - last: what its tunnel had the last time; nil if that is not known.
     ///   - other: the tunnel that is up.
-    ///   - otherConfig: the OpenVPN config of its profile; nil if that is not known. Only this says which routes go past the
-    ///     tunnel, and not those that the server gave.
+    ///   - otherConfig: the OpenVPN config of its profile; nil if that is not known. Only this and `other.leftOut` say which routes
+    ///     go past the tunnel, and not those that the server gave.
     public init(config: String, last: TunnelNetwork?, other: TunnelNetwork, otherConfig: String? = nil) {
-        let written = OVPNAnalyzer.networkClaims(config)
+        let written = OVPNAnalyzer.networkClaims(config, ignoresNoexec: true)
         let had = last?.claims
+        let isFull = written.fullTunnel || had?.fullTunnel == true
+        let writtenDNS = Self.dns(of: config, isFull: isFull)
         // The server has the last word about DNS, if all of that was set. A route that was left out the last time is still one of the profile's.
-        let dns = last?.isPart == true ? Self.together(had, written) : had ?? written
+        let dns = last?.isPart == true ? Self.together(had, writtenDNS) : had ?? writtenDNS
         let mine = NetworkClaims(
-            routes: written.ipv4Routes + (had?.ipv4Routes ?? []), fullTunnel: written.fullTunnel || had?.fullTunnel == true,
+            routes: written.ipv4Routes + (had?.ipv4Routes ?? []), fullTunnel: isFull,
             dnsServers: dns.dnsServers, dnsDomains: dns.dnsDomains, maxRoutes: .max)
         let theirs = NetworkClaims(
             routes: other.claims.ipv4Routes, fullTunnel: other.claims.fullTunnel, dnsServers: other.claims.dnsServers,
@@ -81,10 +88,10 @@ public struct TunnelOverlap: Equatable, Sendable {
         everyName = Self.takesEveryName(mine) && Self.takesEveryName(theirs)
         dnsServers = mine.dnsServers
         otherDNSServers = theirs.dnsServers
-        let (isFull, isOtherFull) = (Self.carriesAll(mine), Self.carriesAll(theirs))
-        let otherPast = RoutesPastTunnel(otherConfig ?? "")
+        let (carriesAll, isOtherFull) = (Self.carriesAll(mine), Self.carriesAll(theirs))
+        let otherPast = RoutesPastTunnel(otherConfig ?? "", leftOut: other.leftOut ?? [], beside: config)
         trafficConflict =
-            isFull && (isOtherFull || Self.isLarge(theirs) || !otherPast.exceptToServer.isEmpty)
+            carriesAll && (isOtherFull || Self.isLarge(theirs) || !otherPast.exceptToServers.isEmpty)
             || isOtherFull && Self.isLarge(mine)
         if let network = last?.ownNetwork, let otherNetwork = other.ownNetwork {
             if network.overlaps(otherNetwork) {
@@ -96,7 +103,7 @@ public struct TunnelOverlap: Equatable, Sendable {
     }
 
     /// Addresses that never leave the computer or its own network: `Ipv4.Reserved` of the service.
-    fileprivate static let reserved = ["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"].compactMap { CIDR($0) }
+    private static let reserved = ["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"].compactMap { CIDR($0) }
 
     /// What nobody on the internet has: these, those for private networks, for providers (CGNAT), for examples and for measurements.
     private static let notPublic =
@@ -128,6 +135,33 @@ public struct TunnelOverlap: Equatable, Sendable {
         return size
     }
 
+    /// The DNS lines of a config as the service reads them (`DnsPolicy`), and not as the Mac does: `DOMAIN-ROUTE` says nothing there, a
+    /// `dns server` counts before all of `dhcp-option`, and only the first that plain DNS on port 53 reaches. All traffic means every name.
+    private static func dns(of config: String, isFull: Bool) -> NetworkClaims {
+        var plain: [String] = []
+        var servers: [Int: (addresses: [String], domains: [String], isPlain: Bool)] = [:]
+        for words in OVPNAnalyzer.directives(config) {
+            if words[0] == "dhcp-option", words.count == 3, words[1] == "DNS" {
+                plain.append(words[2])
+            } else if words[0] == "dns", words.count > 4, words[1] == "server", let number = Int(words[2]) {
+                var server = servers[number] ?? ([], [], true)
+                switch words[3] {
+                case "address": server.addresses += words[4...]
+                case "resolve-domains": server.domains += words[4...]
+                case "transport": server.isPlain = words[4].lowercased() == "plain"
+                default: break
+                }
+                servers[number] = server
+            }
+        }
+        let hasPort53 = { (address: String) in OVPNAnalyzer.dnsAddress(address) == address || address.hasSuffix(":53") }
+        let first = servers.sorted { $0.key < $1.key }.map(\.value).first { $0.isPlain && $0.addresses.allSatisfy(hasPort53) }
+        let addresses = servers.isEmpty ? plain : first?.addresses ?? []
+        return NetworkClaims(
+            dnsServers: addresses.map(OVPNAnalyzer.dnsAddress).filter { CIDR.host($0)?.isIPv6 == false },
+            dnsDomains: isFull ? [] : first?.domains ?? [])
+    }
+
     /// The DNS of both. Without a name it is for every name.
     private static func together(_ had: NetworkClaims?, _ written: NetworkClaims) -> NetworkClaims {
         guard let had, !had.dnsServers.isEmpty else { return written }
@@ -139,28 +173,29 @@ public struct TunnelOverlap: Equatable, Sendable {
     private static func takesEveryName(_ claims: NetworkClaims) -> Bool { !claims.dnsServers.isEmpty && claims.dnsDomains.isEmpty }
 }
 
-/// The `route … net_gateway` lines of a config: what the computer reaches as if there was no tunnel.
+/// The `route … net_gateway` lines of a config that the service has set: what the computer reaches as if there was no tunnel.
 private struct RoutesPastTunnel {
     let all: [CIDR]
-    /// Without the way to the profile's own server. One with a name can have any address, so for each of those one single address counts as that.
-    let exceptToServer: [CIDR]
+    /// Without the ways to the servers of both profiles: the service sees to those anyway. One with a name can have any address, so for each
+    /// of those one single address counts as that.
+    let exceptToServers: [CIDR]
 
-    init(_ config: String) {
+    /// - Parameters:
+    ///   - leftOut: what the service has not set of it.
+    ///   - other: the config of the other profile.
+    init(_ config: String, leftOut: [String], beside other: String) {
         let lines = OVPNAnalyzer.directives(config)
-        // The service adds none of these either.
-        guard !lines.contains(where: { $0[0] == "route-noexec" }) else {
-            (all, exceptToServer) = ([], [])
-            return
+        let notSet = leftOut.compactMap { line in
+            let words = line.split(separator: " ")
+            return words.count > 1 && words[0] == "route" ? CIDR(String(words[1])) : nil
         }
         all = lines.compactMap { words in
             guard words[0] == "route", words.count > 3, words[3] == "net_gateway" else { return nil }
             let route = CIDR(address: words[1], netmask: words[2] == "default" ? "255.255.255.255" : words[2])
-            return route.flatMap { route in
-                route.prefixLength == 0 || TunnelOverlap.reserved.contains { $0.contains(route) } ? nil : route
-            }
+            return notSet.contains { $0 == route } ? nil : route
         }
-        let servers = lines.filter { $0[0] == "remote" && $0.count > 1 }.map { CIDR.host($0[1]) }
+        let servers = (lines + OVPNAnalyzer.directives(other)).filter { $0[0] == "remote" && $0.count > 1 }.map { CIDR.host($0[1]) }
         let others = Set(all).subtracting(servers.compactMap { $0 })
-        exceptToServer = others.filter { !$0.isHost } + others.filter(\.isHost).sorted().dropFirst(servers.filter { $0 == nil }.count)
+        exceptToServers = others.filter { !$0.isHost } + others.filter(\.isHost).sorted().dropFirst(servers.filter { $0 == nil }.count)
     }
 }
