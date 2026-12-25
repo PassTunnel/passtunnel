@@ -6,6 +6,7 @@ using PassTunnel.CoreInterface;
 // PassTunnel.App.Checks LIBRARY [WORD]     what the app does, with everything around it made up
 // PassTunnel.App.Checks windows [WORD]     the calls that only Windows has; changes the clipboard and an entry of this user's registry
 // PassTunnel.App.Checks whole LIBRARY PROFILE connected|reconnected|moved|NoAccess|NotRunning     the app with the real service; the password on standard input
+// PassTunnel.App.Checks whole LIBRARY FOLDER several|conflicts|full     the same with two connections; the profiles are in the folder
 // Five more are for the checks themselves: they start this program again.
 switch (args)
 {

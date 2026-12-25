@@ -186,8 +186,8 @@ function Assert-Tunnel($Reply, [string]$Expected) {
 }
 
 # The app without its window, as this user: with its files, DPAPI, the service, and codes it makes itself (Tests/windows/app/WholeWay.cs).
-function Invoke-App($User, [string]$Expected) {
-    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, $Expected) $password -WithProfile
+function Invoke-App($User, [string]$Expected, [string]$From = $appProfile) {
+    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $From, $Expected) $password -WithProfile
     $output = $process.StandardOutput.ReadToEndAsync()
     if (!$process.WaitForExit(420000)) { $process.Kill(); throw 'The app did not end.' }
     Save-ServiceLogs
@@ -197,7 +197,7 @@ function Invoke-App($User, [string]$Expected) {
 }
 
 # The same, while this script takes the connection away in the ways that the app asks for (`Reconnects` in WholeWay.cs).
-function Invoke-AppReconnect($User, [string]$Expected) {
+function Invoke-AppReconnect($User, [string]$Expected, [string]$From = $appProfile) {
     if (!('PassTunnelProof.Hold' -as [type])) {
         Add-Type -Namespace PassTunnelProof -Name Hold -MemberDefinition @'
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
@@ -207,7 +207,7 @@ function Invoke-AppReconnect($User, [string]$Expected) {
     $kill = { Invoke-Tool "$system32\taskkill.exe" /F /PID @(Get-ServiceOpenVpn)[0].ProcessId }
     $isStopped = $false
     $gateway = $null
-    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $appProfile, $Expected) $password -WithProfile
+    $process = Start-As $User $appChecks @('whole', (Join-Path $appDir 'PassTunnelAppCore.dll'), $From, $Expected) $password -WithProfile
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while ($true) {
@@ -1984,6 +1984,25 @@ try {
                 if (!$said) { throw "It does not go on: $why" }
                 "goes on after $($clock.Elapsed.TotalSeconds.ToString('0.0')) s"
             }
+            Assert-AllUndone
+        }
+        # The app and the service as one again (WholeWay.cs), with what the steps with one connection have left.
+        Step 'the app with two connections: one ends, or is lost and comes back, and the other goes on' {
+            $null = Invoke-Client $alice @('disconnect')
+            $null = Wait-Clean
+            $before = @(Get-SignIns)
+            Invoke-AppReconnect $alice 'several' $profileDir
+            # The first, and the one after the silent server. The tries that nobody answered sent nothing.
+            Assert-SignIns $before @('alice appended accepted', 'alice appended accepted')
+            Assert-AllUndone
+            Assert-NoTrace @($password)
+        }
+        Step 'the app and two in one network: the service refuses, and the next time the app knows' {
+            Invoke-App $alice 'conflicts' $profileDir
+            Assert-AllUndone
+        }
+        Step 'the app and two with all traffic: the service refuses, and the next time the app knows' {
+            Invoke-WithFullTunnel { Invoke-App $alice 'full' $profileDir }
             Assert-AllUndone
         }
     } finally {
