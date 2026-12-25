@@ -425,25 +425,30 @@ cannot: that is the app's part.
 and the filter itself. The app has signed in before, as the user. All that is said above about users, several connections, cleanup and updates holds for it. What is different:
 
 - **The program is trusted no more than the server.** It reads what the server sends, so a flaw in it is the server's to use. The service takes its words only in the form of the contract: `started` first, `up` once, every field with its type and within its limits,
-  at most 128 KiB for a line. Anything else ends the session with `program_failed`. Events and fields that the service does not know are ignored. What `up` says then goes through the same rules as what an OpenVPN server pushes.
+  at most 128 KiB for a line. Anything else ends the session with `program_failed`, and so does saying more at once than the service keeps (a million characters). Whatever a program says, at worst it ends its own session, never the service with the others. Events and fields that the service does not know are ignored. What `up` says then goes through the same rules as what an OpenVPN server pushes.
 - **The adapter** is `PassTunnel TAP`, one of the driver tap-windows6, because the library of the program cannot use one of ovpn-dco. The installer writes its GUID down (`TapAdapter`), and the service takes no other. If the installer could not make one, or a broken one would not go,
   `TapProblem` in its record says why, and counts more than the GUID. The driver itself would let everybody open it. The installer closes it for all
   but SYSTEM and administrators, and before each session the service lets LOCAL SERVICE read and write as well. That list goes when the device starts again. If somebody else has the adapter open, the connect ends with `adapter_in_use`.
-- **The address** is set alone, as a /32, with no network around it. It must be private like OpenVPN's. The network that the server takes its addresses from is a route like the others: if this computer is in it, it is left out, and the rest works.
+- **The address** is set alone, as a /32, with no network around it. It must be private like OpenVPN's. The network that the server takes its addresses from is a route like the others: a narrower network that
+  this computer is in stays here. But an address that is itself in a network of this computer, or of another adapter, ends the connect with `route_conflict`, because then the two would be the same place.
 - **The routes** have no next hop. `include` goes into the tunnel, and so do the network of the address and the DNS servers of a split tunnel. `exclude` goes past it, to the default gateway of the computer, with the rules for [routes past the tunnel](#several-connections); a network in
-  both stays outside. What would not go into the tunnel anyway is not set. `/0` and, with all traffic, `/1` are refused.
+  both stays outside. With several default routes it is the one that Windows uses to the server, or the one with the lowest metric if the server is reached by another route. There can be 1,024 networks in `include` and 1,024 in `exclude`, as in the contract. What the service adds does not count. What would not go into the tunnel anyway is not set. `/0` and, with all traffic, `/1` are refused.
 - **DNS.** With `names`, the server's DNS servers get those names and the default domains. Without, they get the default domains, and if there are none, or with `all_names`, every name. A DNS server of a split tunnel that would be asked past the tunnel is left out: the server
   meant it for the tunnel. At most 256 names and 64 domains.
 - **The filter** lets `passtunnel-connect.exe` through to its one server, at its port by TCP and UDP, and at the port the server names for DTLS by UDP. Neither program gets to the server of the other by it. IPv6 is not carried: beside a full tunnel it is blocked, as with OpenVPN.
 - **A break.** The program connects again with the same session, up to 90 seconds. Address, routes, DNS and the filter stay. Other settings than before end the session, because nothing of what is set would be right.
 - **The cookie** is as good as a password until the session ends. It goes to the program through its standard input, and the service wipes its own copy right after. To find it in what the program says, the service keeps its length and hash alone. It is replaced by `[removed]` in the
   log and in the server's words, and a name that contains it is refused. A server that wants its own cookie in our log can still spell it backwards.
+- **The server's words** go to the owner in the reply (`server.message`). They can repeat what was typed at the sign-in, and the service never had that, so it could not find it in them. Where an event has them, `connect.log` has `[not logged]`, also for a banner, and `an event that cannot be read` for one that is broken, and `service.log`
+  has only the reason and the limit. Nothing that a server or a program says can look like an entry of that log: only the time begins a line there. A `log` line of the program is still written as it is, without the cookie, and can quote the server: only the program knows where in it the words are.
 - **The end.** The service closes the program's standard input, so that it can tell the server, and gives it 6 seconds. Only when the process is gone are the settings undone.
 
 `connect.log` and `journal-tap.json` are its files in `state`. `openvpn.log` is open during these sessions too, as the sign for the setup.
 
 In run 51762133210 on 2026-12-25 all 28 steps passed, with 1187 of 1187 policy checks. The real program went to ocserv 1.2.4: a split tunnel, split DNS and all traffic, each alone and beside OpenVPN in both orders, a break of the connection, and a server that ended the session, had another
 key, was not there, sent settings that it may not, or fell silent for good.
+
+In run 51773866310 on the same day all steps passed, with 1202 of 1202 policy checks. New in it: the app hears why the installer has left no adapter, and an adapter that everybody may open is closed to users from the first session on, also after that session.
 
 ### Updates
 

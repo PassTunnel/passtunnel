@@ -157,7 +157,7 @@ internal static class SignInChecks
             var logPath = $"{folder}/client.log";
             var log = OpenVpnLog.Open(logPath);
             var pushed = new PushedOptions();
-            var output = new LineReader(client.StandardOutput.BaseStream, line => { pushed.Observe(line); log.Write(line); });
+            var output = new LineReader(client.StandardOutput.BaseStream, line => { pushed.Observe(line); log.Write(line); }, Unexpected);
             using (var input = client.StandardInput.BaseStream) input.Write(config.Text);
             var (code, mtu, control) = Follow(listener, credentials, client, seconds, stop);
             client.WaitForExit(5000);
@@ -232,7 +232,7 @@ internal static class SignInChecks
         if (stream == null) return ("no management connection", null, null);
         var control = new OpenVpnControl(stream, credentials);
         var lines = new LineQueue();
-        var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); });
+        var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); }, Unexpected);
         var clock = Stopwatch.StartNew();
         TimeSpan? connected = null;
         try
@@ -242,7 +242,7 @@ internal static class SignInChecks
                 lines.Ready.WaitOne(50);
                 var hasExited = client.HasExited;
                 if (hasExited) reader.Finish();
-                foreach (var line in lines.Take()) control.Handle(line);
+                foreach (var line in lines.Take()!) control.Handle(line);
                 if (hasExited) return ("openvpn_exited", null, control);
                 if (control.LostReason != null) return ("server_lost", null, control);
                 if (stop == Stop.AfterASecond && clock.Elapsed > TimeSpan.FromSeconds(1)
@@ -297,11 +297,13 @@ internal static class SignInChecks
         {
             lock (text) text.AppendLine(line);
             if (line.Contains("Initialization Sequence Completed")) ready.Set();
-        });
+        }, Unexpected);
         if (ready.WaitOne(TimeSpan.FromSeconds(10))) return server;
         server.Kill();
         throw new InvalidOperationException($"The server did not start: {text}");
     }
+
+    private static void Unexpected(Exception e) => PolicyChecks.Check($"no line of a program breaks the service: {e}", false);
 
     private static Process Start(string[] arguments)
     {

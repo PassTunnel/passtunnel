@@ -313,8 +313,9 @@ internal sealed class LineReader
 {
     private readonly Thread thread;
 
-    /// `onLine` is called on the reader's thread. What is over `maxLine` bytes of a line is left out.
-    public LineReader(Stream stream, Action<string> onLine, int maxLine = 8192)
+    /// Both are called on the reader's thread. An exception there would end the service, so `onFailure` gets what `onLine` throws, and the next line comes all the same: a program that nobody reads
+    /// could not end. What is over `maxLine` bytes of a line is left out.
+    public LineReader(Stream stream, Action<string> onLine, Action<Exception> onFailure, int maxLine = 8192)
     {
         thread = new Thread(() =>
         {
@@ -328,7 +329,8 @@ internal sealed class LineReader
                     {
                         if (value == '\n')
                         {
-                            onLine(Encoding.UTF8.GetString(line, 0, length).TrimEnd('\r'));
+                            try { onLine(Encoding.UTF8.GetString(line, 0, length).TrimEnd('\r')); }
+                            catch (Exception e) { onFailure(e); }
                             length = 0;
                         }
                         else if (length < maxLine) line[length++] = value;
@@ -371,12 +373,12 @@ internal sealed class LineQueue
         Ready.Set();
     }
 
-    /// What there is now, and no more, so that the session gets to look at other things too.
-    public List<string> Take()
+    /// What there is now, and no more, so that the session gets to look at other things too. Null once it was too much.
+    public List<string>? Take()
     {
         lock (gate)
         {
-            if (isOver) throw new RefusedException("internal_error", "the program sent too much at once");
+            if (isOver) return null;
             var taken = lines;
             lines = [];
             waiting = 0;
@@ -396,7 +398,8 @@ internal sealed partial class OpenVpnLog(Stream file)
     [GeneratedRegex(@"(?<=auth-token(?:-user)? )[^,']+|(?<=SESS_ID_)[^,' ]+|(?<=CRV1:).*")]
     private static partial Regex SecretPattern();
 
-    private readonly StreamWriter writer = new(file) { AutoFlush = true };
+    /// The writer's own encoding would throw at half of a surrogate pair.
+    private readonly StreamWriter writer = new(file, new UTF8Encoding(false)) { AutoFlush = true };
     private int length;
 
     /// <exception cref="RefusedException">The setup has it open, and stops the service now.</exception>

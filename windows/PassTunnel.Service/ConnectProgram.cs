@@ -130,7 +130,8 @@ internal sealed class CookieMask
 internal sealed record ConnectSettings(
     IPAddress Address, int PrefixLength, int Mtu, bool IsFull, IPNetwork[] Include, IPNetwork[] Exclude, string[] Dns, string[] Search, string[] Names, bool AllNames, int? UdpPort, long? ExpiresIn)
 {
-    /// The adapter gets the address alone. The network around it is a route as any other: it says where the server takes its addresses from, and overlaps a network this computer is in as easily as any.
+    /// The adapter gets the address alone. The network around it is a route as any other: it says where the server takes its addresses from, and can have a network in it that this computer is in.
+    /// Then the narrower one stays here, as with any route. An address that is itself in a network of this computer is refused.
     public TunnelAddress Assigned => new(Address, 32);
 
     /// As on the Mac (`OpenConnectPlan`): a network that is both in and out stays out, and with a split tunnel the server's own network and the DNS servers belong to it.
@@ -191,7 +192,26 @@ internal abstract record ConnectEvent
                 _ => null
             };
         }
-        catch (JsonException) { throw new ProgramException("a line that is no JSON"); }
+        // The second for half of a surrogate pair, also in a name that nobody has asked for: the search for another one reads it.
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { throw new ProgramException("a line that is no JSON"); }
+    }
+
+    /// A line as the log gets it, without the server's words. They can repeat a password or a code, and this service never had those, so it could not find them in there. The owner alone gets them, in the reply.
+    public static string ForLog(string line)
+    {
+        // Not all of it is here, so nobody can say what is in it.
+        if (line.Length > ConnectProgram.MaxLine) return "a line that is too long";
+        try
+        {
+            using var document = JsonDocument.Parse(line, Json);
+            if (document.RootElement is not { ValueKind: JsonValueKind.Object } all || !all.EnumerateObject().Any(IsWords)) return line;
+            return $"{{{string.Join(',', all.EnumerateObject().Select(field => IsWords(field) ? $"\"{field.Name}\":\"[not logged]\"" : $"{field}"))}}}";
+        }
+        // An event that nobody can read may have words of the server too. Anything else is what a program says when it breaks.
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return line.StartsWith('{') ? "an event that cannot be read" : line; }
+
+        // `message` and `banner` are those of a tunnel. The others are in the same contract.
+        static bool IsWords(JsonProperty field) => field is { Name: "message" or "banner" or "text" or "groups", Value.ValueKind: not JsonValueKind.Null };
     }
 
     private static int ReadMtu(Fields fields) => fields.Number("mtu", 576, 9000);
@@ -239,11 +259,13 @@ internal abstract record ConnectEvent
             // Half of a surrogate pair.
             catch (InvalidOperationException) { throw Wrong(name); }
             // The mask looks at every place in it.
-            if (text.Length > most + 2 * ConnectTarget.MaxCookie) text = text[..(most + 2 * ConnectTarget.MaxCookie)];
+            text = Cut(text, most + 2 * ConnectTarget.MaxCookie);
             text = string.Concat(text.Where(c => c == '\n' || !char.IsControl(c) && CharUnicodeInfo.GetUnicodeCategory(c) is not (UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)));
             // After that, because one of those could be in the middle of it.
-            text = mask.Clean(text);
-            return text.Length <= most ? text : text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)];
+            return Cut(mask.Clean(text), most);
+
+            // Not in the middle of a character: half of one is no text, and cannot be written.
+            static string Cut(string text, int most) => text.Length <= most ? text : text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)];
         }
 
         public int Number(string name, int least, int most) =>

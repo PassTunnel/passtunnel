@@ -103,11 +103,13 @@ internal sealed class StateDirectory
     }
 }
 
-/// The service's own log, readable by administrators only. No profile content is written to it.
+/// The service's own log, readable by administrators only. No profile content is written to it. Each entry begins with the time, and what a server or a program says cannot look like
+/// one: the other lines of an entry are indented.
 internal static class Log
 {
     private const long MaxBytes = 1024 * 1024;
     private static readonly object Gate = new();
+    private static readonly System.Text.Encoding Encoding = new System.Text.UTF8Encoding(false);
     public static string? Path { get; set; }
 
     public static void Write(string text)
@@ -118,9 +120,11 @@ internal static class Log
             try
             {
                 if (File.Exists(Path) && new FileInfo(Path).Length > MaxBytes) File.Delete(Path);
-                File.AppendAllText(Path, $"{DateTime.UtcNow:O} {text}\n");
+                // `File`'s own encoding would throw at half of a surrogate pair.
+                File.AppendAllText(Path, $"{DateTime.UtcNow:O} {text.ReplaceLineEndings("\n    ")}\n", Encoding);
             }
-            catch (IOException) { /* A log that cannot be written must not end a session half-way. */ }
+            // The second when somebody still has the old file open that was deleted.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* A log that cannot be written must not end a session half-way. */ }
         }
     }
 }

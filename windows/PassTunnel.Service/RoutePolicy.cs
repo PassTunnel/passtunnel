@@ -72,6 +72,9 @@ internal sealed record ReportedRoutes(
 
     /// The tunnel has no gateway, so its routes have no next hop. Those of `Routes` say `IntoTunnel` or `PastTunnel`.
     public bool HasNoGateway { get; init; }
+
+    /// Then this is the way past it: the default route that Windows uses.
+    public Route? Uplink { get; init; }
 }
 
 /// What to add. `Ways` are those of `Routes` that lead to VPN servers past the tunnel. `IsFull`: all IPv4 traffic goes into the tunnel. `NotNeeded` are the routes that nobody misses, for the log alone.
@@ -102,7 +105,8 @@ internal static class RoutePolicy
         neighbours ??= [];
         // As a default route, the two halves of a full tunnel are there to be narrowed.
         others = [.. others.Where(route => !(route.Prefix.PrefixLength == 1 && neighbours.Any(other => other.IsFull && other.Adapter == route.Adapter)))];
-        if (reported.Routes.Count(route => !reported.HasNoGateway || route.Gateway == ReportedRoutes.IntoTunnel) > MaxRoutes) throw new RefusedException("route_not_allowed", $"more than {MaxRoutes} routes");
+        // Those of AnyConnect were counted when the program named them (`ConnectEvent`). What the service adds to them is no reason to refuse them.
+        if (!reported.HasNoGateway && reported.Routes.Length > MaxRoutes) throw new RefusedException("route_not_allowed", $"more than {MaxRoutes} routes");
         if (reported.RedirectIpv4 > 1) throw new RefusedException("route_not_allowed", "block-local is not supported");
 
         // Also the driver's peer: anything else could not be reached through the tunnel.
@@ -147,16 +151,16 @@ internal static class RoutePolicy
             var isThroughTunnel = GoesToGateway(route.Gateway);
             var isPastTunnel = !isThroughTunnel && (reported.HasNoGateway || reported.NetGateway is { } next && next.Equals(Ipv4.Parse(route.Gateway)));
             var uplink = !isPastTunnel ? null
-                // The way to the server is the one that Windows prefers, if it has several.
-                : reported.HasNoGateway ? others.Where(other => other.Prefix.PrefixLength == 0).OrderBy(other => other == toServer ? 0 : 1).FirstOrDefault()
+                // The way to the server is what Windows itself has just said. It can be another one than the default route, if the server is in a network that this computer has a route to.
+                : reported.HasNoGateway ? toServer is { Prefix.PrefixLength: 0 } ? toServer : reported.Uplink
                 : others.FirstOrDefault(other => other.Prefix.PrefixLength == 0 && other.NextHop.Equals(reported.NetGateway));
             // Windows never gets a default route from here: a full tunnel is the two halves, added below.
             if (isFull && isThroughTunnel && network.PrefixLength <= 1) { }
             else if (isThroughTunnel && network.IsInside(tunnel.Network)) { /* Comes with the address. */ }
             // It must not go into the tunnel, and the way to it is seen to below.
-            // Nor does this leave the networks this computer is in. What a split tunnel does not have needs no way past it either: such a route could only
+            // Nor does what another adapter has, with a next hop or without: no route of the tunnel is in there. What a split tunnel does not have needs no way past it either: such a route could only
             // take the network from somebody else's VPN.
-            else if (reported.HasNoGateway && isPastTunnel && (Ipv4.IsReserved(network) || !isFull && !into.Any(wider => network.IsInside(wider)) || others.Any(other => other.IsOnLink && other.Prefix.PrefixLength > 0 && !IsNeighbours(other) && network.IsInside(other.Prefix))))
+            else if (reported.HasNoGateway && isPastTunnel && (Ipv4.IsReserved(network) || !isFull && !into.Any(wider => network.IsInside(wider)) || others.Any(other => other.Prefix.PrefixLength > 0 && !IsNeighbours(other) && network.IsInside(other.Prefix))))
                 notNeeded.Add($"route {network} (past the tunnel anyway)");
             else if (network.PrefixLength == 32 && network.BaseAddress.Equals(reported.Server?.Address)) notNeeded.Add($"route {network} (the VPN server itself)");
             else if (WhyNot(network) is { } reason) leftOut.Add($"route {network} ({reason})");

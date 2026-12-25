@@ -210,6 +210,10 @@ Step 'what a hostile program or server says is refused, and nothing is left' {
     Assert-StandInEnds @($startedLine, 'open', (Get-Up -Dns '127.0.0.1'), 'wait') 'dns_not_allowed' '*'
     Assert-StandInEnds @($startedLine, 'open', (Get-Up -Names 'a;b'), 'wait') 'dns_not_allowed' '*'
     Assert-StandInEnds @($startedLine, 'say {"event":"ended","why":"server_ended","logged_out":true,"message":"Closed for COOKIE","limit":"idle"}') 'connect_failed' 'server_ended'
+    # The owner hears them, and no log has them.
+    $server = @((Invoke-Client $alice @('sessions')).ends | Where-Object profileId -eq 'acme')[0].server
+    if ($server.message -cne 'Closed for [removed]' -or $server.limit -cne 'idle') { throw "The end has '$($server.message)' and '$($server.limit)'." }
+    Assert-NoTrace @('Closed for')
     Assert-CookieNowhere
 }
 Step 'the adapter is in use by somebody else, or is gone' {
@@ -321,6 +325,9 @@ foreach ($way in @{ Address = $serverAddress; Text = 'in the network of this com
         Invoke-WithFullTunnel {
             $reply = Connect-AnyConnect 'ac-full' $servers['ac-full'] $cookie $way.Address
             Assert-Reply $reply 'connected'
+            # The way to the server is no default route here, so the service asks Windows for the one that it uses. A second one at the adapter of WSL cannot be tried: that lost its addresses then (run 51779774139).
+            $past = @(Get-NetRoute -DestinationPrefix '203.0.113.0/24')
+            if ($past.Count -ne 1 -or $past[0].InterfaceIndex -ne $uplink.ifIndex -or $past[0].NextHop -cne $uplink.NextHop) { throw "The network past the tunnel goes to $($past.NextHop), adapter $($past.InterfaceIndex)." }
             "with the tunnel: $(Get-Broadcast)"
             Assert-Told $reply '10.72.0.*; 0.0.0.0/0; 10.72.1.53; ; 203.0.113.0/24'
             Assert-Behind $reply '198.51.100.8'

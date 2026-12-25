@@ -389,6 +389,7 @@ Remove-Rest
 # ---------------------------------------------------------------- 6. an older tap-windows6 alone, as VPN programs without ovpn-dco have it
 
 $with = $null
+$tapCopy = Join-Path $proofRoot 'tap'
 Step 'beside tap-windows6 9.26 the adapter for AnyConnect uses that driver, and theirs is as it was' {
     if (Test-Path -LiteralPath "$theirs\openvpn.exe") { Remove-OpenVpn 2.6.12 }
     Remove-Packages
@@ -417,7 +418,6 @@ Step 'beside tap-windows6 9.26 the adapter for AnyConnect uses that driver, and 
 }
 Remove-Rest
 Step 'where a new adapter would change their tap-windows6, ours is left out with a reason' {
-    $tapCopy = Join-Path $proofRoot 'tap'
     try {
         # As OpenVPN 2.7 leaves it when it comes after 2.6.4: the new one is there, and the adapter is on the old one.
         & "$system32\pnputil.exe" /add-driver "$tapCopy\OemVista.inf" | Out-Host
@@ -428,7 +428,7 @@ Step 'where a new adapter would change their tap-windows6, ours is left out with
         $said = @($new -like '*it would change the driver tap-windows6 9.26*')
         if ($said.Count -ne 1) { throw "The log says it $($said.Count) times." }
         $said[0]
-        Assert-Installed $NewVersion -WithoutTap
+        Assert-Installed $NewVersion -WithoutTap other_driver
         Connect-Once
         Assert-Same $others { Get-TheirTaps } 0
         Invoke-UninstallerCopy 0
@@ -452,5 +452,25 @@ Step 'an uninstaller of theirs that takes ours along: the next installer makes i
     Assert-NoTraceOfUs
     if (@(Get-TapPackages).Count -or @(Get-Taps).Count -or (Test-Path -LiteralPath "$system32\drivers\tap0901.sys")) { throw 'A driver or an adapter is left.' }
     "it was $id"
+}
+Remove-Rest
+Step 'when their adapter has got the newer driver, as the app advises, the next installer makes ours' {
+    & "$PSScriptRoot/install-openvpn.ps1" -Release 2.6.4 -Features 'OpenVPN,Drivers,Drivers.TAPWindows6' | Out-Host
+    Start-Sleep 10
+    & "$system32\pnputil.exe" /add-driver "$tapCopy\OemVista.inf" | Out-Host
+    Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
+    Assert-Installed $OldVersion -WithoutTap other_driver
+    # As "Update driver" in the Device Manager.
+    & "$system32\pnputil.exe" /add-driver "$tapCopy\OemVista.inf" /install | Out-Host
+    Start-Sleep 5
+    Show-Taps 'their driver updated'
+    $others = @(Get-TheirTaps)
+    if ($others.Count -ne 1 -or $others[0] -notlike '*Version=9.27*') { throw "Their adapter has not got the newer driver: $others" }
+    Invoke-Installer $NewVersion 0
+    Assert-Installed $NewVersion
+    Connect-Once
+    Invoke-UninstallerCopy 0
+    Assert-Same $others { Get-TheirTaps } 0
+    if (@(Get-TapPackages | Where-Object Version -like '9.27*').Count -ne 1) { throw 'Their driver is gone.' }
 }
 Remove-Rest

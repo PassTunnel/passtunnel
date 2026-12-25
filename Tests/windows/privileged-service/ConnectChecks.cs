@@ -24,11 +24,13 @@ internal static class ConnectChecks
         Mask();
         Events();
         Setups();
+        Uplinks();
         Filters();
         Adapters();
         Sessions();
         Ends();
         Hostile();
+        Logged();
         Together();
         Sizes();
     }
@@ -123,7 +125,8 @@ internal static class ConnectChecks
         {
             "", "hello", "[]", "1", "null", "{}", """{"event":1}""", """{"event":null}""", """{"log":1}""", """{"event":"started"}""", """{"event":"started","contract":"1"}""", """{"event":"started","contract":1.5}""",
             """{"event":"reconnected"}""", """{"event":"reconnected","mtu":575}""", """{"event":"reconnected","mtu":9001}""", """{"event":"ended","why":"requested"}""", """{"event":"ended","logged_out":true}""",
-            """{"event":"ended","why":"server_ended","logged_out":true,"message":1}""", "{\"log\":\"\u00E4\"}", "{\"log\":\"a\"}\r", """{"log":"\ud800"}""", """{"log":"a"} {"log":"b"}""", """{"event":[[[[1]]]]}""",
+            """{"event":"ended","why":"server_ended","logged_out":true,"message":1}""", "{\"log\":\"\u00E4\"}", "{\"log\":\"a\"}\r", """{"log":"\ud800"}""", """{"log":"a"} {"log":"b"}""",
+            """{"event":"started","contract":1,"\ud800":1}""", """{"log":"a","\ud800":1}""", """{"event":"ended","why":"requested","logged_out":true,"\udc00":1}""", """{"event":[[[[1]]]]}""",
             """{"log":"a""" + new string('a', ConnectProgram.MaxLine) + "\"}"
         })
             Check($"not {(line.Length > 80 ? "a long line" : line)}: {Heard(line)}", Heard(line).StartsWith("refused: "));
@@ -148,7 +151,7 @@ internal static class ConnectChecks
             ("names", List([new string('a', 300)])), ("names", List([Secret])), ("search", List([$"a.{Secret}.example"])), ("all_names", null), ("udp_port", 0), ("udp_port", 65536), ("expires", -1), ("expires", "never")
         })
             Check($"{name} is not {(value?.ToJsonString() is { Length: < 40 } shown ? shown : "that")}", Up(name, value).StartsWith("refused: "));
-        Check("the most of each", Up("include", List(Many(1024, i => $"10.{i / 256}.{i % 256}.0/24"))) == "Up" && Up("names", List(Many(256, i => $"d{i}"))) == "Up" && Up("udp_port", null) == "Up" && Up("expires", null) == "Up");
+        Check("the most of each", new[] { "include", "exclude" }.All(name => Up(name, List(Many(1024, i => $"10.{i / 256}.{i % 256}.0/24"))) == "Up") && Up("names", List(Many(256, i => $"d{i}"))) == "Up" && Up("udp_port", null) == "Up" && Up("expires", null) == "Up");
 
         static ConnectEvent.Ended End(string fields) => (ConnectEvent.Ended)ConnectEvent.Read($$"""{"event":"ended","why":"server_ended","logged_out":true,{{fields}}}""", NoMask)!;
         Check("the server's words lose marks, controls and the cookie", End($$"""
@@ -156,6 +159,7 @@ internal static class ConnectChecks
             """.Trim()).Server!.Message == "Bye [removed]\nall \U0001F600");
         Check("also a cookie with something in the middle", End($"\"message\":\"{Secret[..5]}\\u200b{Secret[5..]}\"").Server!.Message == "[removed]");
         Check("and are cut", End($"\"message\":\"{new string('a', 254)}\\ud83d\\ude00\"").Server!.Message == new string('a', 254) && End($"\"message\":\"{new string('b', 9000)}\"").Server!.Message!.Length == 255);
+        Check("not in the middle of a character, also when something was taken out before", End($"\"message\":\"{string.Concat(Enumerable.Repeat("\\u200b", 255 + 2 * ConnectTarget.MaxCookie - 1))}\\ud83d\\ude00\"").Server!.Message == "");
         Check("only two limits are known, and a key is one", End("\"limit\":\"idle\"").Server!.Limit == "idle" && End("\"limit\":\"moon\"").Server == null && End("\"pin\":\"x\"").Server == null && End($"\"pin\":\"{OtherPin}\"").Server!.Pin == OtherPin);
     }
 
@@ -168,6 +172,32 @@ internal static class ConnectChecks
         var settings = Settings(fields);
         return TunnelSetup.Make(settings.Assigned, Tap, settings.RoutesFor(new(IPAddress.Parse(server), 443)), settings.ReadDns, [],
             others ?? [Default, NetworkChecks.Way(1, "192.168.1.0/24"), NetworkChecks.Way(1, "192.168.1.5/32"), NetworkChecks.Way(9, "127.0.0.0/8")], toServer ?? Default, new NameResolution(new NetworkChecks.FakeRules()), beside);
+    }
+
+    /// The networks past the tunnel, and where they go.
+    private static string Past(IEnumerable<Route> routes) => string.Join(' ', routes.Where(route => route.Adapter != Tap.Luid && !route.IsOnLink && route.Prefix.PrefixLength is > 0 and < 32).Select(route => $"{route.Prefix}:{route.Adapter}:{route.NextHop}"));
+
+    private static void Uplinks()
+    {
+        Route lan = Default, wifi = NetworkChecks.Way(2, "0.0.0.0/0", "192.168.2.1"), near = NetworkChecks.Way(1, "192.168.1.0/24");
+        string Plan(Route toServer, Route? uplink, params Route[] others)
+        {
+            var settings = Settings(UpFields(full: true, include: [], exclude: ["203.0.113.0/24"]));
+            var plan = RoutePolicy.Plan(settings.Assigned, Tap.Luid, settings.RoutesFor(new(IPAddress.Parse(Text), 443)) with { Uplink = uplink }, others, toServer);
+            return $"{Past(plan.Routes)} | {string.Join(' ', plan.LeftOut)}";
+        }
+        Check("what goes past the tunnel goes where the server is reached, if that is a default route", Plan(wifi, lan, lan, wifi) == "203.0.113.0/24:2:192.168.2.1 | ");
+        Check("otherwise by the default route that Windows prefers", Plan(near, wifi, lan, wifi, near) == "203.0.113.0/24:2:192.168.2.1 | ");
+        Check("without one it is left out", Plan(near, null, near) == " | route 203.0.113.0/24 (unknown gateway)");
+        Check("nothing is set for what another adapter has, and nobody misses it", Plan(lan, lan, lan, NetworkChecks.Way(2, "203.0.112.0/22", "192.168.2.9")) == " | ");
+        // The server is in the network of this computer, and the default route that comes first in the table is not the one that Windows prefers.
+        foreach (var isFirst in new[] { true, false })
+        {
+            using var world = new SeveralChecks.World();
+            world.Computer.Table.Insert(isFirst ? 0 : 1, wifi);
+            using var trial = new Trial(program => { program.Start(); program.Say(UpFields(full: true, include: [], exclude: ["203.0.113.0/24"])); return program.EndWhenAsked(); }, world, "192.168.1.9");
+            Check($"so it is in a session, whatever comes first in the table: {isFirst}", trial.Connected is { Code: "connected", Tunnel.Excluded: ["203.0.113.0/24"] } && Past(world.Computer.Table) == "203.0.113.0/24:1:192.168.1.1");
+        }
     }
 
     private static string Told(TunnelSetup setup) =>
@@ -189,7 +219,6 @@ internal static class ConnectChecks
         Is("a split tunnel has its networks, that of its address and its names", split, "10.74.0.2; 10.73.0.0/16 10.74.0.0/24; 10.73.0.53; connect.example; ");
         Check("its routes have no next hop", split.Changes.OfType<RouteChange>().All(route => route is { Adapter: 15, NextHop: "0.0.0.0" }) && split is { IsFull: false, BlocksIpv6: false });
         Is("one that gives no network has none", SetUp(UpFields(prefix: 32)), "10.74.0.2; 10.73.0.0/16; 10.73.0.53; connect.example; ");
-        Is("a network that this computer is in stays there, and the address does not mind", SetUp(UpFields("192.168.1.77", 24)), "192.168.1.77; 10.73.0.0/16; 10.73.0.53; connect.example; ", "route 192.168.1.0/24 (this computer is in that network)");
         Is("a DNS server outside its networks gets a route", SetUp(UpFields(dns: ["10.9.9.9"])), "10.74.0.2; 10.73.0.0/16 10.74.0.0/24 10.9.9.9/32; 10.9.9.9; connect.example; ");
         Is("one in the network of this computer is not asked", SetUp(UpFields(dns: ["192.168.1.1", "10.73.0.53"])), "10.74.0.2; 10.73.0.0/16 10.74.0.0/24; 10.73.0.53; connect.example; ",
             "route 192.168.1.1/32 (this computer is in that network)", "DNS server 192.168.1.1 (not reached through the tunnel)");
@@ -357,21 +386,32 @@ internal static class ConnectChecks
     {
         private readonly string log = Path.GetTempFileName();
         private readonly bool isOwn;
+        private readonly string signPath = Path.GetTempFileName();
         public SeveralChecks.World World { get; }
+        public ConnectTarget Target { get; }
+
+        /// By which the setup sees the connection. Whoever has closed it cannot write to it.
+        public FileStream? Sign { get; private set; }
+
+        /// Whether the adapter has its address, as Windows says.
+        public bool IsUsable { get; set; }
         public Program? Program { get; private set; }
         public ConnectSession Session { get; }
         public List<Reply> Ends { get; } = [];
 
-        public Trial(Func<Program, uint> behavior, SeveralChecks.World? world = null, string address = Text, Action? beforeStart = null, bool isUsable = true, TimeSpan? limit = null, TimeSpan? forReconnect = null)
+        public Trial(Func<Program, uint> behavior, SeveralChecks.World? world = null, string address = Text, Action? beforeStart = null, bool isUsable = true, TimeSpan? limit = null, TimeSpan? forReconnect = null, Action<SeveralChecks.Computer>? whenSet = null)
         {
             isOwn = world == null;
             World = world ?? new();
             Log.Path = log;
-            var target = ConnectTarget.From(Ask() with { AnyConnect = Wanted with { Address = address } });
-            var around = new ConnectSurroundings(() => null, World.Connections, () => { beforeStart?.Invoke(); return (Tap, "PassTunnel TAP"); }, () => Program = new Program(behavior),
-                (adapter, own) => isUsable && World.Computer.Table.Contains(new(adapter, own.Network, IPAddress.Any)))
+            IsUsable = isUsable;
+            // The rule for names is the last of what a split tunnel sets.
+            if (whenSet != null) World.Computer.Seen = () => { if (World.Computer.Rules.Count > 0) whenSet(World.Computer); };
+            Target = ConnectTarget.From(Ask() with { AnyConnect = Wanted with { Address = address } });
+            var around = new ConnectSurroundings(() => Sign = new FileStream(signPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite), World.Connections, () => { beforeStart?.Invoke(); return (Tap, "PassTunnel TAP"); }, () => Program = new Program(behavior),
+                (adapter, own) => IsUsable && World.Computer.Table.Contains(new(adapter, own.Network, IPAddress.Any)))
             { ForConnect = limit ?? TimeSpan.FromSeconds(20), ForReconnect = forReconnect ?? TimeSpan.FromSeconds(20), ForEnd = TimeSpan.FromSeconds(1) };
-            Session = new("alice", target, around, World.Connections.Slots[^1], "acme");
+            Session = new("alice", Target, around, World.Connections.Slots[^1], "acme");
             Session.Start(Ends.Add);
         }
 
@@ -386,7 +426,9 @@ internal static class ConnectChecks
 
         /// Of the program and of the service.
         public string Logs => File.ReadAllText(log) + (File.Exists(World.Connections.Slots[^1].LogPath) ? File.ReadAllText(World.Connections.Slots[^1].LogPath) : "");
-        public bool IsClean => World.Computer.Everything == World.Before;
+        public bool IsClean => World.Computer.Everything == World.Before && Sign?.CanWrite != true;
+        public bool HasCookie => Has(Target);
+        public static bool Has(ConnectTarget target) => Encoding.ASCII.GetString(target.Input("x")).Contains(Secret);
 
         public void Dispose()
         {
@@ -394,6 +436,7 @@ internal static class ConnectChecks
             _ = Ended;
             Log.Path = null;
             File.Delete(log);
+            File.Delete(signPath);
             if (isOwn) World.Dispose();
         }
     }
@@ -412,7 +455,7 @@ internal static class ConnectChecks
         {
             program.Start();
             program.Say($$"""{"log":"Got cookie {{Cookie}} and {{Secret}}"}""");
-            program.Say($$"""{"event":"weather","text":"{{Cookie}}"}""");
+            program.Say($$"""{"event":"weather","wind":"{{Cookie}}"}""");
             program.Say(UpFields());
             breaks.WaitOne(20000);
             program.Say("""{"event":"reconnecting"}""");
@@ -424,15 +467,21 @@ internal static class ConnectChecks
             var up = trial.Connected;
             Check($"a session comes up: {up}", up is { Code: "connected", SignInSent: true, Tunnel.Address: "10.74.0.2", Since: not null, Expires: { } expires, Reconnecting: null } && (expires - DateTimeOffset.UtcNow).TotalSeconds is > 3000 and < 3601);
             Check("the program got what it needs", trial.Program!.Got.EndsWith($"cookie={Cookie}\n\n") && trial.Program.Got.Contains($"address={Text}\n"));
+            Check("and the service has it no more", Soon(() => !trial.HasCookie));
             Check("its routes are there", trial.World.Computer.To("10.73.1.1") == Tap.Luid && trial.World.Computer.AsksAt("files.connect.example") == "10.73.0.53" && trial.World.Computer.Mtus[Tap.Luid] == 1390);
             breaks.Set();
             Check("the app hears that the connection is broken, and the routes stay", Soon(() => trial.Session.Status is { Code: "connected", Reconnecting: true }) && trial.World.Computer.To("10.73.1.1") == Tap.Luid);
             comesBack.Set();
             Check("and that it is back, with an MTU that is not too large", Soon(() => trial.Session.Status is { Code: "connected", Reconnecting: null }) && trial.World.Computer.Mtus[Tap.Luid] == 1500);
+            Check("the setup sees that it is there", trial.Sign!.CanWrite);
+            var isSeen = true;
+            trial.World.Computer.Seen = () => isSeen &= trial.Sign.CanWrite;
             var end = trial.End();
+            trial.World.Computer.Seen = null;
+            Check("until the last of it is undone", isSeen && !trial.Sign.CanWrite);
             Check($"it ends when somebody asks: {end}", end is { Code: "disconnected", Reason: Reasons.Requested, SignInSent: true } && trial.Program.Asked.WaitOne(0) && !trial.Program.IsKilled && trial.Ends.Count == 1);
             Check("and nothing is left", trial.IsClean && trial.World.Connections.Slots[^1].Journal.IsEmpty);
-            Check("no log has the cookie", trial.Logs is var logs && !logs.Contains(Secret) && logs.Contains("Got cookie [removed] and [removed]") && logs.Contains("\"text\":\"[removed]\"") && logs.Contains("passtunnel-connect.exe"));
+            Check("no log has the cookie", trial.Logs is var logs && !logs.Contains(Secret) && logs.Contains("Got cookie [removed] and [removed]") && logs.Contains("\"wind\":\"[removed]\"") && logs.Contains("passtunnel-connect.exe"));
         }
         using var world = new SeveralChecks.World();
         var wasThere = false;
@@ -467,6 +516,54 @@ internal static class ConnectChecks
             Check($"so does an adapter: {trial.Connected}", trial.Ended is { Code: "connect_failed", Reason: Reasons.Timeout, Detail: "setting up the adapter" } && trial.IsClean);
         using (var trial = new Trial(program => { program.Start(); program.Say(UpFields()); program.Say("""{"event":"reconnecting"}"""); return program.EndWhenAsked(); }, forReconnect: TimeSpan.FromMilliseconds(200)))
             Check($"one that does not come back: {trial.Ended}", trial.Ended is { Code: "disconnected", Reason: Reasons.ServerLost } && trial.IsClean);
+        using (var trial = new Trial(program =>
+        {
+            program.Start();
+            program.Say(With(UpFields(), "mtu", 4000));
+            Thread.Sleep(300);
+            program.Say("""{"event":"reconnecting"}""");
+            Thread.Sleep(100);
+            program.Say("""{"event":"reconnected","mtu":1400}""");
+            Thread.Sleep(4000);
+            program.Say("""{"event":"reconnecting"}""");
+            return program.EndWhenAsked();
+        }, forReconnect: TimeSpan.FromSeconds(1)))
+        {
+            Check("no larger MTU than the internet has", trial.Connected.Code == "connected" && trial.World.Computer.Mtus[Tap.Luid] == 1500);
+            // If it were wrong: the second for a break, half a one until the session looks, and the one for the program to end.
+            Check("one that has come back goes on, however long ago the break was", !trial.Session.Ended.Wait(3600) && trial.Session.Status is { Code: "connected", Reconnecting: null } && trial.World.Computer.Mtus[Tap.Luid] == 1400);
+            Check($"and has as long as before when it breaks again: {trial.Ended}", trial.Ended is { Code: "disconnected", Reason: Reasons.ServerLost } && trial.IsClean);
+        }
+        using (var trial = new Trial(program => { program.Start(); program.Say(UpFields()); return program.EndWhenAsked(); }))
+        {
+            var isUp = trial.Connected.Code == "connected";
+            trial.IsUsable = false;
+            var isThere = trial.World.Computer.To("10.73.1.1") == Tap.Luid;
+            Check($"an address that goes ends it, also when the routes are still there: {trial.Ended}", isUp && isThere && trial.Ended is { Code: "disconnected", Reason: Reasons.RouteLost } && trial.IsClean);
+        }
+        using (var trial = new Trial(program => { program.Start(); program.Say(UpFields()); return program.EndWhenAsked(); }, beforeStart: () => { }, whenSet: computer => computer.Table.Remove(NetworkChecks.Way(Tap.Luid, "10.73.0.0/16"))))
+            Check($"one that lacks something from the start does not come up: {trial.Connected}", trial.Ended is { Code: "connect_failed", Reason: Reasons.RouteLost } && trial.IsClean);
+        using (var trial = new Trial(program => { program.Start(); program.Say(With(UpFields(full: true, include: []), "udp_port", 4443)); return program.EndWhenAsked(); }, address: "2001:db8::9"))
+        {
+            var isUp = trial.Connected.Code == "connected";
+            // Only what the filter keeps in is of use here, and that is IPv6.
+            bool Passes(int port, bool isUdp) => NetworkChecks.Passes(trial.World.Computer.Current!.Rules, "2001:db8::9", port, 1, program: ConnectProgram.Path, isUdp: isUdp);
+            Check("the filter of a session has the port for DTLS, too", isUp && Passes(443, false) && Passes(443, true) && Passes(4443, true) && !Passes(4443, false) && !Passes(4444, true));
+        }
+        using (var others = new SeveralChecks.World())
+        {
+            others.Connect(All);
+            var passed = false;
+            using var trial = new Trial(program =>
+            {
+                lock (others.Connections) passed = NetworkChecks.Passes(others.Computer.Current!.Rules, "2001:db8::9", 443, 1, program: ConnectProgram.Path);
+                program.Start();
+                program.Say(UpFields());
+                return program.EndWhenAsked();
+            }, others, "2001:db8::9");
+            Check("beside a full tunnel its server is let through before the program connects", trial.Connected.Code == "connected" && passed);
+        }
+        Settled();
         using (var trial = new Trial(program => { program.Start(); program.Say(UpFields()); return program.EndWhenAsked(); }))
         {
             _ = trial.Connected;
@@ -474,8 +571,41 @@ internal static class ConnectChecks
             Check($"a route that goes ends it: {trial.Ended}", trial.Ended is { Code: "disconnected", Reason: Reasons.RouteLost } && trial.IsClean);
         }
         using (var trial = new Trial(program => program.EndWhenAsked(), beforeStart: () => throw new RefusedException(ConnectCodes.AdapterMissing, TapAdapter.Name)))
-            Check($"without an adapter no program starts, and the cookie can be used again: {trial.Ended}", trial.Ended is { Code: ConnectCodes.AdapterMissing, SignInSent: false } && trial.Program == null && trial.IsClean);
+            Check($"without an adapter no program starts, and the cookie can be used again: {trial.Ended}", trial.Ended is { Code: ConnectCodes.AdapterMissing, SignInSent: false } && trial.Program == null && trial.IsClean && !trial.HasCookie);
+        foreach (var isGone in new[] { false, true })
+        {
+            using var target = ConnectTarget.From(Ask());
+            var (input, pipe) = (target.Input("x"), new MemoryStream());
+            if (isGone) pipe.Dispose();
+            ConnectSession.Give(pipe, input, target);
+            Check($"what the program was given is wiped, also when it does not read: {isGone}", input.All(value => value == 0) && !Trial.Has(target) && (isGone || Encoding.ASCII.GetString(pipe.ToArray()).Contains(Secret)));
+        }
     }
+
+    /// What a server may name, and what it gets.
+    private static void Settled()
+    {
+        static Func<Program, uint> Says(JsonObject up) => program => { program.Start(); program.Say(up); return program.EndWhenAsked(); };
+        static string[] Many(string end) => [.. Enumerable.Range(0, 1024).Select(i => $"10.{100 + i / 256}.{i % 256}.{end}")];
+        using (var trial = new Trial(Says(UpFields("192.168.0.77", 16))))
+        {
+            var up = trial.Connected;
+            Check($"a network around this computer's is fine, and the narrower one stays here: {up}", up is { Code: "connected", Tunnel.Routes: ["10.73.0.0/16", "192.168.0.0/16"] } && trial.World.Computer.To("192.168.1.9") == 1 && trial.World.Computer.To("192.168.0.9") == Tap.Luid);
+        }
+        foreach (var prefix in new[] { 16, 24, 32 })
+            using (var trial = new Trial(Says(UpFields("192.168.1.77", prefix))))
+                Check($"an address in this computer's network is refused, whatever is around it: {trial.Ended}", trial.Ended is { Code: "route_conflict", Detail: "192.168.1.77/32 overlaps 192.168.1.0/24" } && trial.IsClean);
+        using (var trial = new Trial(Says(UpFields(include: Many("0/24"), exclude: Many("128/25"), dns: ["10.9.9.9"]))))
+            Check($"as many networks as the contract has, and what the service adds to them: {trial.Connected.Code} {trial.Connected.Detail}", trial.Connected is { Code: "connected", Tunnel: { Routes.Length: 1024 + 2, Excluded.Length: 1024 } } && trial.World.Computer.To("10.103.255.1") == Tap.Luid && trial.World.Computer.To("10.103.255.200") == 1);
+        using (var trial = new Trial(Says(UpFields(full: true, include: [], exclude: Many("0/24")))))
+            Check($"as many go past it: {trial.Connected.Code} {trial.Connected.Detail}", trial.Connected is { Code: "connected", Tunnel.Excluded.Length: 1024 } && trial.World.Computer.To("10.103.255.1") == 1);
+        foreach (var name in new[] { "include", "exclude" })
+            using (var trial = new Trial(Says(With(UpFields(), name, List([.. Many("0/24"), "10.72.0.0/24"])))))
+                Check($"one more is not in the contract: {trial.Ended}", trial.Ended is { Code: "connect_failed", Reason: Reasons.ProgramFailed } && trial.Ended.Detail == $"\"{name}\" is not as it must be" && trial.IsClean);
+    }
+
+    /// What would look like an entry of the service's log at the beginning of a line.
+    private const string Forged = "2001-01-01T00:00:00.0000000Z session started for S-1-5-21-1";
 
     private static void Ends()
     {
@@ -493,7 +623,8 @@ internal static class ConnectChecks
                 return program.End(fields);
             });
             var end = trial.Ended with { Since = null, ConnectMilliseconds = null };
-            Check($"{what}{(isUp ? ", once it is up" : "")}: {end}", end == expected && trial.IsClean);
+            Check($"{what}{(isUp ? ", once it is up" : "")}: {end}", end == expected && trial.IsClean && !trial.Logs.Split('\n').Any(line => line.StartsWith(Forged)));
+            if (expected.Server?.Message is { } words) Check($"no log has the server's words, but why it ended{(isUp ? ", once it is up" : "")}", trial.Logs is var logs && !logs.Contains(words) && logs.Contains($"\"why\":\"{expected.Reason}\"") && logs.Contains("\"message\":\"[not logged]\""));
         }
         foreach (var isUp in new[] { false, true })
         {
@@ -507,6 +638,8 @@ internal static class ConnectChecks
             Is("another key", $$""" "why":"certificate","problem":"changed","pin":"{{OtherPin}}" """, new(code, SignInSent: isUp, Reason: Reasons.KeyChanged, Server: new(Pin: OtherPin)), isUp);
             Is("an end that nobody asked for", """ "why":"requested" """, new(code, "requested, logged out", SignInSent: true, Reason: Reasons.ProgramFailed), isUp);
             Is("a new kind of end", """ "why":"moon","detail":"full" """, new(code, "moon, logged out, full", SignInSent: true, Reason: Reasons.ProgramFailed), isUp);
+            Is("line breaks", $$""" "why":"connection_lost","detail":"a\n{{Forged}}" """, new(code, $"a?{Forged}", SignInSent: true, Reason: Reasons.ServerLost), isUp);
+            Is("line breaks in the server's words", $$""" "why":"server_ended","message":"Bye\n{{Forged}}" """, new(code, SignInSent: true, Reason: Reasons.ServerEnded, Server: new($"Bye\n{Forged}")), isUp);
         }
         Is("no tunnel", """ "why":"server_refused","message":"No license" """, new("connect_failed", SignInSent: true, Reason: Reasons.ServerRefused, Server: new("No license")));
         Is("bad settings", """ "why":"bad_settings","detail":"no address" """, new("connect_failed", "no address", SignInSent: true, Reason: Reasons.BadSettings));
@@ -514,6 +647,49 @@ internal static class ConnectChecks
         Is("the adapter", """ "why":"no_adapter","detail":"busy" """, new("adapter_not_usable", "busy", SignInSent: true));
         Is("bad input", """ "why":"bad_input","field":"host" """, new("connect_failed", "bad_input, logged out, host", Reason: Reasons.ProgramFailed));
         Is("the server's words are nobody else's", $$""" "why":"session_refused","message":"Pay here","pin":"{{OtherPin}}" """, new("connect_failed", SignInSent: true, Reason: Reasons.SessionRefused));
+    }
+
+    /// Lines of the contract with something wrong in them. Whatever it is, they are read or refused, and what was read can be written and sent.
+    private static void Garbled()
+    {
+        string[] lines =
+        [
+            UpFields().ToJsonString(), """{"event":"started","contract":1,"program":"0"}""", """{"log":"text"}""", """{"event":"reconnected","mtu":1400}""",
+            """{"event":"ended","why":"server_ended","logged_out":true,"message":"Bye","limit":"idle","pin":"x","field":"f","detail":"d"}"""
+        ];
+        string[] parts = ["\\ud800", "\\udc00", "\\u0000", "\\n", "\\", "\"", "{", "}", "[", "]", ",", ":", "null", "1e999", "-1", "\\u200b", "\u007f"];
+        var random = new Random(458);
+        var problem = "";
+        var encoding = new UTF8Encoding(false, true);
+        for (var i = 0; i < 50_000 && problem == ""; i++)
+        {
+            var line = lines[random.Next(lines.Length)];
+            for (var change = random.Next(1, 4); change > 0; change--)
+            {
+                var at = random.Next(line.Length);
+                line = line[..at] + parts[random.Next(parts.Length)] + line[Math.Min(line.Length, at + random.Next(3))..];
+            }
+            try
+            {
+                _ = encoding.GetBytes(ConnectEvent.ForLog(line));
+                if (ConnectEvent.Read(line, NoMask) is ConnectEvent.Ended ended) _ = Frame.ToJson(new Reply("x", ended.Detail, Server: ended.Server));
+            }
+            catch (ProgramException) { }
+            catch (Exception e) { problem = $"{line} {e}"; }
+        }
+        Check($"garbled lines are read or refused{problem}", problem == "");
+    }
+
+    /// What goes into the log of a line that the program says.
+    private static void Logged()
+    {
+        void Is(string what, string line, string expected) => Check($"logged, {what}", ConnectEvent.ForLog(line) == expected);
+        Is("an end", """{"event":"ended","why":"server_ended","message":"No, 12\"34","limit":null}""", """{"event":"ended","why":"server_ended","message":"[not logged]","limit":null}""");
+        Is("a banner", """{"event":"up", "banner" : "Hi", "dns":["10.73.0.53"],"mtu":1390}""", """{"event":"up","banner":"[not logged]","dns":["10.73.0.53"],"mtu":1390}""");
+        Is("the same one twice, and in other letters", """{"message":"a","m\u0065ssage":"b","text":"c","groups":["d"]}""", """{"message":"[not logged]","message":"[not logged]","text":"[not logged]","groups":"[not logged]"}""");
+        foreach (var line in new[] { """{"event":"ended","why":"requested","message":null}""", """{"event":"up","search":["corp.example"]}""", "hello", "[1]" }) Is($"as it is: {line}", line, line);
+        foreach (var line in new[] { """{"message":"a","\ud800":1}""", """{"event":"ended","message":"a""", """{"message":"a"} {"x":1}""" }) Is($"one that nobody can read: {line}", line, "an event that cannot be read");
+        Is("one that was cut", $$"""{"event":"up","banner":"{{new string('a', ConnectProgram.MaxLine)}}""", "a line that is too long");
     }
 
     private static void Hostile()
@@ -536,6 +712,19 @@ internal static class ConnectChecks
         Is("another contract", "contract 2, not 1", Says("""{"event":"started","contract":2}"""));
         Is("two starts", "a second \"started\"", Says(started, started));
         Is("no JSON", "a line that is no JSON", Says(started, "Segmentation fault"));
+        // Each of these was once the end of the service.
+        Is("half a character in a name", "a line that is no JSON", Says(started, """{"event":"weather","\ud800":1}"""));
+        Is("half a character in a name, for the log", "a line that is no JSON", Says("""{"log":"x","\ud800":1}"""));
+        Is("half a character in a text", "\"log\" is not", Says("""{"log":"\ud800"}"""));
+        using (var half = new Trial(program =>
+        {
+            program.Say($$"""{"log":"{{string.Concat(Enumerable.Repeat("\\u200b", 1024 + 2 * ConnectTarget.MaxCookie - 1))}}\ud83d\ude00"}""");
+            program.Start();
+            program.Say(UpFields());
+            return program.EndWhenAsked();
+        }))
+            Check($"a text for the log that is cut in the middle of a character: {half.Connected.Code}", half.Connected.Code == "connected" && half.End().Code == "disconnected");
+        Garbled();
         // Whether the first one is in place by then is a matter of chance.
         using (var twice = new Trial(Says(started, up, up)))
             Check($"two settings: {twice.Ended}", twice.Ended is { Code: "connect_failed" or "disconnected", Reason: Reasons.ProgramFailed, Detail: "a second \"up\"" } && twice.IsClean);
@@ -544,7 +733,6 @@ internal static class ConnectChecks
         Is("a line without an end", "a line that is too long", Says(started, new string('a', 1 << 20)));
         Is("a cookie in its words", "\"include\" is not", Says(started, $$"""{"log":"{{Secret}}"}""", UpFields(include: [Cookie]).ToJsonString()));
         Is("a public address", "198.51.100.7/32", Says(started, UpFields("198.51.100.7").ToJsonString()), "address_not_allowed", null);
-        Is("an address in this computer's network", "", Says(started, UpFields("192.168.1.77", 32).ToJsonString()), "route_conflict", null);
         Is("a loopback DNS server", "DNS server 127.0.0.1", Says(started, UpFields(dns: ["127.0.0.1"]).ToJsonString()), "dns_not_allowed", null);
         using (var flood = new Trial(program =>
         {
@@ -556,6 +744,23 @@ internal static class ConnectChecks
         {
             Thread.Sleep(200);
             Check($"one that never stops talking can be ended: {flood.End()}", flood.Ended.Code is "disconnected" or "internal_error" && flood.IsClean);
+        }
+        // The session does not get to look at its lines before all are there.
+        using (ManualResetEvent isSaid = new(false), isWaiting = new(false))
+        using (var world = new SeveralChecks.World())
+        {
+            world.Computer.Seen = () => { isWaiting.Set(); isSaid.WaitOne(10000); };
+            using var flood = new Trial(program =>
+            {
+                program.Start();
+                program.Say(UpFields());
+                isWaiting.WaitOne(10000);
+                for (var i = 0; i < 30; i++) program.Say("""{"event":"weather","text":""" + $"\"{new string('x', 60000)}\"}}");
+                Thread.Sleep(300);
+                isSaid.Set();
+                return program.EndWhenAsked();
+            }, world);
+            Check($"more than the service keeps ends the session: {flood.Ended}", flood.Ended is { Reason: Reasons.ProgramFailed, Detail: "it said too much at once" } && flood.IsClean);
         }
         using var trap = new Trial(program => { program.Start(); program.Say(UpFields(full: true, include: [])); return program.EndWhenAsked(); }, address: "2001:db8::9");
         Check("beside a full tunnel nothing goes around it, but the program to its server", trap.Connected.Code == "connected" && NetworkChecks.Passes(trap.World.Computer.Current!.Rules, "2001:db8::9", 443, 1, program: ConnectProgram.Path)
@@ -651,9 +856,15 @@ internal static class ConnectChecks
         Check("nor does it come as the fifth", Soon(Connect(alice, "acme")).Code == ConnectCodes.TooMany);
         world.End(alice, world.All(alice).Sessions![0].SessionId);
         _ = Connect(alice, "acme");
-        world.Session!.End(new Reply("disconnected", Reason: Reasons.ServerEnded, Server: new("Bye", "idle")));
+        var log = Path.GetTempFileName();
+        Log.Path = log;
+        world.Session!.End(new Reply("disconnected", $"a\n{Forged}", Reason: Reasons.ServerEnded, Server: new($"Bye\n{Forged}", "idle")));
         world.Session.Ended.Wait(5000);
-        Check("its end is there with the server's words", world.All(alice).Ends!.Last() is { ProfileId: "acme", Reason: Reasons.ServerEnded, Server: { Message: "Bye", Limit: "idle" } });
+        Log.Path = null;
+        Check("and nothing in it looks like an entry of its own", !File.ReadAllLines(log).Any(line => line.StartsWith(Forged)));
+        Check("the service's log has the reason and the limit, and not the server's words", File.ReadAllText(log) is var said && !said.Contains("Bye") && said.Contains(Reasons.ServerEnded) && said.Contains("idle"));
+        File.Delete(log);
+        Check("its end is there with the server's words", world.All(alice).Ends!.Last() is { ProfileId: "acme", Reason: Reasons.ServerEnded, Server: { Message: $"Bye\n{Forged}", Limit: "idle" } });
         _ = Connect(alice, "acme");
         tunnel = world.Session!;
         world.Manager.SignedOut(alice.WindowsSession);
@@ -663,6 +874,7 @@ internal static class ConnectChecks
         var request = Ask();
         _ = world.Manager.Handle(alice, request).Result;
         Check("the request is wiped, also when it is refused", request.AnyConnect!.Cookie.All(value => value == 0));
+        Check("and so is what came out of it", world.Targets.Count == 2 && !world.Targets.Any(Trial.Has));
         world = new OwnerChecks.World(core, before: world => world.Adapters = []);
         world.Session!.End(new Reply("connect_failed"));
         world.Session.Ended.Wait(5000);

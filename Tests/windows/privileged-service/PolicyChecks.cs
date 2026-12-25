@@ -427,18 +427,61 @@ internal static class PolicyChecks
         var queue = new LineQueue();
         queue.Add("one");
         queue.Add("two");
-        Check("lines wait in order", queue.Take().SequenceEqual(["one", "two"]) && queue.Take().Count == 0);
+        Check("lines wait in order", queue.Take()!.SequenceEqual(["one", "two"]) && queue.Take()!.Count == 0);
         for (var i = 0; i < 100; i++) queue.Add(new string('x', 8000));
-        Check("a large answer is taken", Code(() => queue.Take()) == "ok");
+        Check("a large answer is taken", queue.Take()?.Count == 100);
         for (var i = 0; i < 200; i++) queue.Add(new string('x', 8000));
-        Check("a flood ends the session", Code(() => queue.Take()) == "internal_error");
+        Check("a flood is not taken, nor what comes after it", queue.Take() == null && queue.Take() == null);
         queue = new LineQueue();
         for (var i = 0; i < 100_000; i++) queue.Add("");
-        Check("a flood of empty lines, too", Code(() => queue.Take()) == "internal_error");
+        Check("a flood of empty lines, too", queue.Take() == null);
 
         var lines = new List<string>();
-        new LineReader(new MemoryStream(Bytes("one\r\n" + new string('x', 9000) + "\ntwo\nnot finished")), lines.Add).Finish();
+        new LineReader(new MemoryStream(Bytes("one\r\n" + new string('x', 9000) + "\ntwo\nnot finished")), lines.Add, _ => lines.Add("failed")).Finish();
         Check("lines are split, and long ones cut", lines.Count == 3 && lines[0] == "one" && lines[1].Length == 8192 && lines[2] == "two");
+        lines.Clear();
+        // Without that, the first line would end this program, as it would end the service with every tunnel.
+        new LineReader(new MemoryStream(Bytes("bad\nbad\ngood\n")), line => lines.Add(line == "bad" ? throw new InvalidOperationException(line) : line), e => lines.Add(e.Message + "!")).Finish();
+        Check("one that nobody can handle is told, and the next ones come", lines.SequenceEqual(["bad!", "bad!", "good"]));
+        using (var broken = new BrokenSession())
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            broken.Start(_ => { });
+            Check($"it ends its own session, after {(broken.Ended.Wait(10000) ? clock.ElapsedMilliseconds : -1)} ms: {(broken.Ended.IsCompleted ? broken.Ended.Result : null)}", broken.Ended is { IsCompleted: true, Result: { Code: "internal_error", Detail: "InvalidOperationException" } });
+        }
+        using var stopped = new BrokenSession();
+        stopped.RequestStop(Reasons.Requested);
+        stopped.Start(_ => { });
+        Check("unless it was to end anyway", stopped.Ended.Wait(5000) && stopped.Ended.Result is { Code: "disconnected", Reason: Reasons.Requested });
+
+        var log = Path.GetTempFileName();
+        Log.Path = log;
+        Log.Write("one\n2001-01-01T00:00:00.0000000Z two\r\n2001 three\r2001 four\u20282001 five \ud800");
+        Log.Path = null;
+        var entries = File.ReadAllLines(log);
+        Check("what is in an entry of the log does not look like another one", entries.Length == 5 && entries[0].EndsWith(" one") && entries.Skip(1).All(line => line.StartsWith("    2001")));
+        File.Delete(log);
+        // As when somebody still reads the old one, and it cannot be made anew.
+        Log.Path = Path.GetTempPath();
+        Check("a log that cannot be opened stops nothing", Code(() => Log.Write("x")) == "ok");
+        Log.Path = null;
+        var own = new MemoryStream();
+        Check("nor does half a character in that of a session", Code(() => new OpenVpnLog(own).Write("a \ud800 b")) == "ok" && own.Length > 4);
+    }
+
+    /// One whose program says something that the service breaks at.
+    private sealed class BrokenSession() : SessionThread("alice"), IDisposable
+    {
+        protected override Reply Run()
+        {
+            new LineReader(new MemoryStream(Bytes("bad\n")), _ => throw new InvalidOperationException("bad"), Fail).Finish();
+            return stopRequested.WaitOne(3000) ? Stopped : new Reply("connected");
+        }
+
+        protected override void CleanUp() { }
+        protected override void Wipe() { }
+        protected override bool MaySignInBeSent => false;
+        public void Dispose() => stopRequested.Dispose();
     }
 
     private const string Hold = ">HOLD:Waiting for hold release:0", Release = "hold release\n";
@@ -523,6 +566,15 @@ internal static class PolicyChecks
         Address("another VPN takes everything in two halves", "10.77.0.2", 24,
             [IPNetwork.Parse("0.0.0.0/1"), IPNetwork.Parse("128.0.0.0/1")], "route_conflict");
         Check("a mask with holes is refused", Code(() => AddressPolicy.Parse("10.77.0.2", "255.0.255.0")) == "address_not_allowed");
+        // OpenVPN's routes need a gateway beside the address. AnyConnect's do not, and only it may have an address alone.
+        foreach (var (mask, length) in new[] { ("255.255.255.254", 31), ("255.255.255.255", 32) })
+            foreach (var (address, code) in new[] { ("10.77.0.2", "address_not_allowed"), ("198.51.100.7", "address_not_allowed") })
+            {
+                Reply? refusal = null;
+                try { AddressPolicy.Check(AddressPolicy.Parse(address, mask), [], null); }
+                catch (RefusedException e) { refusal = e.Reply; }
+                Check($"OpenVPN gets no network without room for a gateway: {refusal}", refusal?.Code == code && refusal.Detail == $"{address}/{length}");
+            }
         Check("an IPv6 address is refused", Code(() => AddressPolicy.Parse("fd00::2", "255.255.255.0")) == "address_not_allowed");
         Check("no address is refused", Code(() => AddressPolicy.Parse(null, "255.255.255.0")) == "address_not_allowed");
         Check("an older topology is refused", Code(() => AddressPolicy.Parse("10.77.0.2", null)) == "topology_not_supported");

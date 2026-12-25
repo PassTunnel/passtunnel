@@ -20,6 +20,7 @@ two connections and left the computer as before, and a silent update waited unti
 
 **The adapter for AnyConnect** (issue #458): in run 51753925333 on 2026-12-25 the published 1.9.1-beta.1 and 1.9.2-beta.1 got the second driver and `PassTunnel TAP` with an update, also one that the service of the second did by itself with nothing to see. An update that failed, and one that was cut off,
 left the version before without them. In run 51759146840 our adapter worked on the tap-windows6 9.26 of OpenVPN 2.6.4, which stayed as it was. In run 51761079908 every step of all parts passed.
+Run 51773860672 showed the reason in the record where the adapter is left out, and that it is made after the other program's adapter has got its newer driver.
 
 **Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
 that to 0.9.2.
@@ -191,13 +192,22 @@ So for each adapter that is added or removed the setup goes on trying for 10 sec
 
 ### The second driver, tap-windows6
 
-Cisco AnyConnect (issue #458) will run on openconnect, which cannot use ovpn-dco. So the setup also adds the driver tap-windows6 and one adapter for it, `PassTunnel TAP`, on a new installation and with every update. It asks nothing, and nothing has to be
-restarted or closed. **The app does not use the adapter yet.**
+Cisco AnyConnect (issue #458) runs on openconnect, which cannot use ovpn-dco. So the setup also adds the driver tap-windows6 and one adapter for it, `PassTunnel TAP`, on a new installation and with every update. It asks nothing, and nothing has to be
+restarted or closed. Only the service uses the adapter, for [connections of this kind](WINDOWS_PRIVILEGED_SERVICE.md#tunnels-of-cisco-anyconnect).
 
 **The driver** is 9.27.0 from its official release (`dist.win10.zip`), with a pinned SHA-256 and Microsoft's signature. It is the version in OpenVPN's package too, but unpacking that leaves it out, as with ovpn-dco. `tapctl.exe`, which is there for ovpn-dco, makes this adapter as well.
 
 **It is never a reason to stop.** If the driver or the adapter cannot be added, `setup.log` has "The network adapter PassTunnel TAP could not be added, so AnyConnect does not work" with the reason, OpenVPN works, the exit code is 0, and the next installer tries again.
-The record has the GUID of the adapter in `HKLM\SOFTWARE\PassTunnel`, `TapAdapter`. The service reads it there. Without the value there is no such adapter.
+The record has the GUID of the adapter in `HKLM\SOFTWARE\PassTunnel`, `TapAdapter`. The service reads it there. If there is no adapter that works, `TapProblem` beside it says why, in one word:
+
+| `TapProblem` | Why | What helps |
+|---|---|---|
+| `other_driver` | ours was left out because of the tap-windows6 of another program: the last two rows of the next table | bring that program and the driver of its adapter up to date, then install PassTunnel again |
+| `not_added` | anything else: Windows did not take the driver or the adapter, a broken one does not go, or somebody else has an adapter named `PassTunnel TAP` | install PassTunnel again. `setup.log` has the reason |
+| no such value | the adapter is there | |
+
+The word counts, whatever `TapAdapter` has: a broken adapter that does not go stays in the record, so that the uninstaller finds it. An installer that makes the adapter takes the word away. While an installation is not finished, the word is still that of the version before, and going back keeps it. If there
+is neither a word nor an adapter, as after a program that has taken ours away, that is the same as `not_added`.
 
 Windows has one `tap0901.sys` for all programs too, so the rules are those of ovpn-dco, but with a missing adapter in the place of a stop:
 
@@ -222,7 +232,8 @@ adapter takes adapter and driver away.
 | not there | SYSTEM and administrators. A newer driver writes `"1"` again |
 | there, but not a text | SYSTEM and administrators, also after a restart of the device, after the driver was unloaded and loaded, and after a newer driver |
 
-So the setup puts a value of the kind `REG_BINARY` there and restarts the device, right after it was made, and looks at it with each installation. A security descriptor on the device, which Windows has for this (`SPDRP_SECURITY`), changes nothing with this driver.
+So the setup puts a value of the kind `REG_BINARY` there and restarts the device, right after it was made, and looks at it with each installation. A new adapter that cannot be closed is removed again (`not_added`). If one that was there already has been opened by another driver and cannot be closed, only
+`setup.log` says so: the service sets its own list on the adapter before each session, whoever could open it until then, and refuses the session if Windows does not take the list. In run 51773866310 a standard user could open such an adapter before the first session, and not during it or after it. Until then every account can open that adapter, and a program that holds it keeps the session from beginning (`adapter_in_use`). A security descriptor on the device, which Windows has for this (`SPDRP_SECURITY`), changes nothing with this driver.
 The adapter is closed for good, and the service needs to open it for its own program only: an access list that SYSTEM sets on the open device lets `LOCAL SERVICE` in, and is gone with the next restart of the device.
 
 What happens later:
@@ -575,7 +586,7 @@ The first part:
 10. a computer whose administrator forbids devices with tap-windows6: PassTunnel is installed and updated without the adapter for AnyConnect, says so and connects. Without that rule the next installer makes it
 11. a service named `OpenVPNServiceInteractive` whose program belongs to another product: the same process, settings and file after installing, updating and uninstalling
 
-After each installation in all parts, the record names the adapter for AnyConnect, an administrator may open it, and a standard user may not.
+After each installation in all parts, the record names the adapter for AnyConnect, an administrator may open it, and a standard user may not. Where it is left out, the record has the right word for the reason, and otherwise none.
 In between it looks that nothing installed is a 32-bit program, ends an installer in the middle to see what `installer.log` says, and that this file is there after each failure and gone after each success.
 
 On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
@@ -588,9 +599,10 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 8. OpenVPN 2.6.4 with tap-windows6 9.26 and without ovpn-dco: our adapter uses that driver, and theirs keeps its driver, its settings and who may open it. With 9.27 there too and unused, ours is left out. After OpenVPN was uninstalled, and our adapter with it, the installer makes it
-   again with our driver, and the uninstaller leaves neither
+   again with our driver, and the uninstaller leaves neither. Left out once more, and the driver of their adapter updated as the Device Manager does it: the next installer makes ours
 
 On a runner of its own, Cisco AnyConnect with nothing but what the installer has brought: a standard user signs in to ocserv with the installed program, and the installed service carries a split tunnel, one with all traffic, and one beside OpenVPN in both orders. The program and the service are killed.
+A silent update leaves a connection alone and ends with 27, once because of the open log and once because of the program alone, which then runs in session 0 without the service.
 An update ends the connections and goes on with the same adapter, one that fails leaves the old version working, and the uninstaller, while connected, leaves the computer as before. All of it passed in run 51765872428 on 2026-12-25.
 
 On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
@@ -676,5 +688,10 @@ If the job ends with "The hosted runner lost communication with the server", see
 - The driver gives the name `\\.\ovpn-dco` only to the first adapter. If that is ours and PassTunnel is uninstalled, the other OpenVPN does not find the driver until its adapter or Windows starts again, and
   works without data channel offload meanwhile, or not at all. This was read in the source. The uninstaller does not restart the adapter of another program.
 - Beside an ovpn-dco that is refused, PassTunnel cannot be installed, not even for AnyConnect alone.
-- tap-windows6: only 9.26 and 9.27 were tried. The runner cannot be restarted, so unloading the driver stands for that. There is no older one of ours yet, so replacing it by a newer one is not written.
-- Without `PassTunnel TAP` because of two versions of another program, the user has to bring that program's adapter to its newer driver, or remove it, and install PassTunnel again. Nothing but `setup.log` says so until the app has AnyConnect.
+- tap-windows6: only 9.26 and 9.27 were tried. The runner cannot be restarted, so unloading the driver stands for that.
+- **The first newer tap-windows6 of ours needs new code.** So far 9.27.0 is the only one we have shipped, so there is nothing that replaces an older one of ours: the installer would keep it. That has to be written and tried together with the new version.
+- **OpenVPN installed after PassTunnel gets no TAP adapter of its own**, because its installer counts ours, which it cannot use. With ovpn-dco it does not need one. Whoever does adds it from OpenVPN's entry in the Start menu.
+- **OpenVPN's uninstaller deletes `PassTunnel TAP` and the driver**, with every other adapter of tap-windows6. AnyConnect does not work until PassTunnel is installed again or updated. OpenVPN in PassTunnel goes on.
+- Without `PassTunnel TAP` because of two versions of another program (`other_driver`), a newer version of that program may not be enough: OpenVPN 2.7 brings the newer driver and can leave its adapter on the old one. Then "Update driver" in the Device Manager helps, or removing that adapter, and then PassTunnel has to be
+  installed again. The installer does not do it, because the adapter is not ours. The record does not say whose driver it is, and `setup.log` has only the versions.
+- An adapter of somebody else named `PassTunnel TAP` keeps ours away as `not_added`, and installing again does not help until it has another name. Only `setup.log` says so.
