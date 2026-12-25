@@ -59,6 +59,17 @@ public static class ExampleData
         return account;
     }
 
+    public static ProfileState AddAnyConnect(AppState app, string name, DateTimeOffset now, string server = "vpn.example.com:443", bool hasCode = true)
+    {
+        var profile = new ProfileState(app, app.Actions)
+        {
+            IsAnyConnect = true, Name = name, Server = server, Transport = "TLS", UserName = "alice", Now = now, SendsCodeSeparately = true, HasSecret = hasCode,
+            Code = hasCode ? Code(name, now) : null
+        };
+        app.Insert(profile);
+        return profile;
+    }
+
     public static Connection.Up Up(DateTimeOffset since) => new(
         since, since.AddSeconds(-2), "10.8.0.6", ["10.8.0.0/24", "10.20.0.0/16"], ["10.8.0.1"], ["corp.example.com"], 1340);
 
@@ -72,7 +83,7 @@ public static class ExampleData
         new(since, string.Format(Texts.ActivityConnected, "10.8.0.6"), Tone.Good)
     ];
 
-    public static string Sending(ProfileState profile, DateTimeOffset at) => profile.HasCode && Code(profile.Name, at) is var code
+    public static string Sending(ProfileState profile, DateTimeOffset at) => profile.IsAnyConnect ? string.Format(Texts.ActivitySending, profile.UserName, "••••••••") : profile.HasCode && Code(profile.Name, at) is var code
         ? string.Format(Texts.ActivitySendingCode, profile.UserName, "••••••••+" + CodeState.Half(code.Current), code.Seconds)
         : string.Format(Texts.ActivitySending, profile.UserName, profile.AsksCode ? "••••••••+••• •••" : "••••••••");
 

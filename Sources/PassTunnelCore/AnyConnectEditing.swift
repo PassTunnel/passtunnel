@@ -8,50 +8,12 @@ import PassTunnelVPNConfig
 /// was typed, so nothing pasted into a field by mistake (a password, a link with a token) shows up anywhere else.
 public enum AnyConnectEditing {
     /// Why a server address is not one `AnyConnectServer.parse` takes.
-    public enum ServerProblem: Equatable, Sendable {
-        case empty
-        /// A scheme other than `https://`.
-        case scheme
-        /// A user name or password in the address (`alice@`).
-        case userInfo
-        /// A query or a fragment (`?`, `#`).
-        case queryOrFragment
-        /// Percent escapes.
-        case percentEscape
-        case host
-        case port
-        /// The path after the host (the user group) is not one `OpenConnectAuthConfig.isValidUsergroup` takes.
-        case group
-        /// Palo Alto GlobalProtect: a path after the host, which a GlobalProtect address never has
-        /// (`GlobalProtectServer.parse`; `/global-protect/…` pasted from a browser).
-        case path
-
-        public var message: String {
-            switch self {
-            case .empty: return String(localized: "Enter the server address, e.g. https://vpn.example.com.")
-            case .scheme: return String(localized: "Use an https:// address.")
-            case .userInfo: return String(localized: "Leave the user name out of the address and enter it under User name.")
-            case .queryOrFragment: return String(localized: "Leave out anything from “?” or “#” on.")
-            case .percentEscape: return String(localized: "Type the address without percent escapes (%).")
-            case .host: return String(localized: "Enter a host name or IP address, with an IPv6 address in brackets.")
-            case .port: return String(localized: "The port must be between 1 and 65535.")
-            case .group:
-                return String(localized: "The path after the address may use letters, digits, and - _ . ~ / only.")
-            case .path:
-                return String(localized: "Leave out the path after the address, such as /global-protect/….")
-            }
-        }
-    }
+    public typealias ServerProblem = AnyConnectServer.Problem
 
     /// The address a profile's server is shown as: `https://` and the host (an IPv6 literal in brackets), `:port`
     /// unless 443, and `/usergroup` when there is one. Empty without a host.
     public static func serverText(host: String, port: Int, usergroup: String) -> String {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !h.isEmpty else { return "" }
-        var text = "https://" + (h.contains(":") ? "[\(h)]" : h)
-        if port != 443 { text += ":\(port)" }
-        if !usergroup.isEmpty { text += "/" + usergroup }
-        return text
+        AnyConnectServer.text(host: host, port: port, usergroup: usergroup)
     }
 
     /// The server address typed or pasted into the editor: a valid one sets `p`'s host, port and user group (the
@@ -71,35 +33,7 @@ public enum AnyConnectEditing {
     }
 
     /// Why `text` is not a server address (`AnyConnectServer.parse`), or nil when it is one.
-    public static func serverProblem(_ text: String) -> ServerProblem? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return .empty }
-        if AnyConnectServer.parse(trimmed) != nil { return nil }
-        if trimmed.contains("@") { return .userInfo }
-        if trimmed.contains("?") || trimmed.contains("#") { return .queryOrFragment }
-        if trimmed.contains("%") { return .percentEscape }
-        var rest = Substring(trimmed)
-        if let schemeEnd = rest.range(of: "://") {
-            if rest[..<schemeEnd.lowerBound].lowercased() != "https" { return .scheme }
-            rest = rest[schemeEnd.upperBound...]
-        }
-        let slash = rest.firstIndex(of: "/")
-        let authority = rest[..<(slash ?? rest.endIndex)]
-        if let slash {
-            let path = rest[rest.index(after: slash)...]
-            if !path.isEmpty, !OpenConnectAuthConfig.isValidUsergroup(String(path)) { return .group }
-        }
-        // The port: after the closing bracket of an IPv6 literal, else after the only colon.
-        var portText: Substring?
-        if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
-            let after = authority[authority.index(after: close)...]
-            if after.hasPrefix(":") { portText = after.dropFirst() }
-        } else if authority.filter({ $0 == ":" }).count == 1, let colon = authority.firstIndex(of: ":") {
-            portText = authority[authority.index(after: colon)...]
-        }
-        if let portText, AnyConnectServer.parse("https://vpn.example.com:" + portText) == nil { return .port }
-        return .host
-    }
+    public static func serverProblem(_ text: String) -> ServerProblem? { AnyConnectServer.problem(of: text) }
 
     /// The group (`authgroup`) as the editor saves it: blanks around it dropped.
     public static func normalizedGroup(_ text: String) -> String {
@@ -133,6 +67,24 @@ public enum AnyConnectEditing {
         let pin = normalizedPin(text)
         guard !pin.isEmpty, !OpenConnectPin.isValid(pin) else { return nil }
         return String(localized: "Enter “pin-sha256:” and the key’s fingerprint (44 base64 characters), or leave it empty.")
+    }
+}
+
+extension AnyConnectServer.Problem {
+    public var message: String {
+        switch self {
+        case .empty: return String(localized: "Enter the server address, e.g. https://vpn.example.com.")
+        case .scheme: return String(localized: "Use an https:// address.")
+        case .userInfo: return String(localized: "Leave the user name out of the address and enter it under User name.")
+        case .queryOrFragment: return String(localized: "Leave out anything from “?” or “#” on.")
+        case .percentEscape: return String(localized: "Type the address without percent escapes (%).")
+        case .host: return String(localized: "Enter a host name or IP address, with an IPv6 address in brackets.")
+        case .port: return String(localized: "The port must be between 1 and 65535.")
+        case .group:
+            return String(localized: "The path after the address may use letters, digits, and - _ . ~ / only.")
+        case .path:
+            return String(localized: "Leave out the path after the address, such as /global-protect/….")
+        }
     }
 }
 

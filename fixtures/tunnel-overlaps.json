@@ -3097,6 +3097,131 @@
       "address_network": null,
       "dns_servers": [],
       "other_dns_servers": []
+    },
+    {
+      "name": "the tunnel that is up excludes a network, and the profile carries all traffic",
+      "config": "remote vpn.example.com 443\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "0.0.0.0/0"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ],
+        "excluded": [
+          "10.20.7.0/24"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
+      "traffic_conflict": true,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "it excludes only the way to the server of the profile",
+      "config": "remote 203.0.113.9 443\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "0.0.0.0/0"
+        ],
+        "dns_servers": [
+          "10.9.0.1"
+        ],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ],
+        "excluded": [
+          "203.0.113.9/32"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
+      "traffic_conflict": false,
+      "address_network": null,
+      "dns_servers": [
+        "10.9.0.1"
+      ],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
+    },
+    {
+      "name": "it excludes a network, and the profile does not carry all traffic",
+      "config": "remote vpn.example.com 443\n",
+      "last": {
+        "address": "10.9.0.2",
+        "routes": [
+          "10.9.0.0/24"
+        ],
+        "dns_servers": [],
+        "dns_domains": []
+      },
+      "other": {
+        "address": "10.8.0.6",
+        "routes": [
+          "10.8.0.0/24",
+          "10.20.0.0/16"
+        ],
+        "dns_servers": [
+          "10.8.0.1"
+        ],
+        "dns_domains": [
+          "corp.example.com"
+        ],
+        "excluded": [
+          "10.20.7.0/24"
+        ]
+      },
+      "routes": [],
+      "domains": [],
+      "every_name": false,
+      "takes_all_traffic": false,
+      "other_takes_all_traffic": false,
+      "traffic_conflict": false,
+      "address_network": null,
+      "dns_servers": [],
+      "other_dns_servers": [
+        "10.8.0.1"
+      ]
     }
   ]
 }

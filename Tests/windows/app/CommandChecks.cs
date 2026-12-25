@@ -23,7 +23,7 @@ internal static class CommandChecks
         var errors = new StringWriter();
         var before = world.Protector.GivenOut.Count;
         var exit = CommandLine.Run(args, () => new(world.Files, world.Protector, World.Library),
-            world.Service, world.Time, output, errors, () => ReconnectRecord.Load(world.Files)).GetAwaiter().GetResult();
+            world.Service, world.Time, output, errors, () => ReconnectRecord.Load(world.Files), () => SignInRecord.Load(world.Files)).GetAwaiter().GetResult();
         Same(expected, exit, "exit");
         Same(before, world.Protector.GivenOut.Count, "secrets opened");
         var all = output.ToString() + errors;

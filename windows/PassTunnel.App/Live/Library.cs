@@ -112,11 +112,11 @@ public sealed class Library(PassTunnelCore core)
     }
 
     /// What goes to the server as the password.
-    public byte[] Compose(byte[] password, string? code, string delivery, string template)
+    public byte[] Compose(byte[] password, string? code, string delivery, string template, string type = "openvpn")
     {
         using var request = new SecretJson();
         request.Raw("{"u8).Text("password"u8, password).Text("otp"u8, Encoding.UTF8.GetBytes(code ?? ""), isNull: code == null)
-            .Text("delivery"u8, delivery).Text("template"u8, template).Text("type"u8, "openvpn").Raw("}"u8);
+            .Text("delivery"u8, delivery).Text("template"u8, template).Text("type"u8, type).Raw("}"u8);
         return Read("codes/compose", request.Written, reply =>
         {
             byte[]? secret = null;
@@ -165,6 +165,46 @@ public sealed class Library(PassTunnelCore core)
             ["set"] = new JsonArray([.. fields.Select(field => new JsonObject { ["key"] = field.Key, ["value"] = field.Value })])
         };
         return Read("profile-json/save", Encoding.UTF8.GetBytes(request.ToJsonString()), reply => (JsonObject)JsonNode.Parse(reply)!["saved"]!.DeepClone());
+    }
+
+    /// What the Mac checks before it saves a profile.
+    /// <exception cref="RefusedInput">`invalid_field`, with the field.</exception>
+    public void CheckProfile(JsonObject profile) =>
+        Read("profile-json/check", Encoding.UTF8.GetBytes(new JsonObject { ["profile"] = profile.DeepClone() }.ToJsonString()), _ => true);
+
+    // MARK: Cisco AnyConnect
+
+    /// The address that somebody has pasted. Null when it is none.
+    public (string Host, int Port, string UserGroup)? Server(string url) => Read("anyconnect-servers/parse", Request(new { Url = url }), reply =>
+        JsonNode.Parse(reply)!["server"] is { } server ? ((string)server["host"]!, (int)server["port"]!, (string)server["usergroup"]!) : ((string, int, string)?)null);
+
+    /// Why it is none, as in fixtures/README.md.
+    public string? ServerProblem(string url) => Read("anyconnect-servers/problem", Request(new { Url = url }), reply => (string?)JsonNode.Parse(reply)!["problem"]);
+    public string ServerText(string host, int port, string userGroup) => Text("anyconnect-servers/text", Request(new { Host = host, Port = port, Usergroup = userGroup }), "text");
+
+    /// "vpn.example.com:443"
+    public static string Address(string host, int port) => host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
+
+    // MARK: shared profiles
+
+    /// The profile in a `.passtunnel` file.
+    public JsonObject ReadShare(string file) =>
+        Read("share-files/decode", Encoding.UTF8.GetBytes(new JsonObject { ["file"] = file }.ToJsonString()), reply => (JsonObject)JsonNode.Parse(reply)!["profile"]!.DeepClone());
+
+    /// The library leaves out what is only for this PC or this user: the user name, the client certificate and what it does not know.
+    public string WriteShare(JsonObject profile) => Text(
+        "share-files/encode", Encoding.UTF8.GetBytes(new JsonObject { ["profile"] = profile.DeepClone(), ["files"] = new JsonObject() }.ToJsonString()), "file");
+
+    /// What an import takes over, as on the Mac. The form has the rest.
+    private static readonly string[] KeptKeys =
+        ["badge", "icon", "badge_style", "otp_template", "totp", "session_limit_min", "health_host", "set_dns", "set_routes", "auto_reconnect"];
+
+    public static JsonObject Kept(JsonObject shared)
+    {
+        var kept = new JsonObject();
+        foreach (var key in KeptKeys)
+            if (shared[key] is { } value) kept[key] = value.DeepClone();
+        return kept;
     }
 
     /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time. `otherConfig` is null if it is not known.

@@ -20,9 +20,13 @@ public abstract record Connection
     /// <param name="CodeSentAt">When the sign-in went to the service. Null when the app found the connection and does not know.</param>
     /// <param name="Routes">Null when the service did not say, as `DnsServers`.</param>
     /// <param name="ConnectMilliseconds">How long connecting took.</param>
+    /// <param name="Excluded">Cisco AnyConnect: networks that go past the tunnel although they are within `Routes`.</param>
+    /// <param name="Expires">Cisco AnyConnect: when the server ends it, if it has said so.</param>
+    /// <param name="IsBroken">Cisco AnyConnect: the server does not answer, and the service tries to go on with the same session. The routes stay.</param>
     public sealed record Up(
         DateTimeOffset Since, DateTimeOffset? CodeSentAt, string Address, IReadOnlyList<string>? Routes,
-        IReadOnlyList<string>? DnsServers, IReadOnlyList<string> DnsDomains, long? ConnectMilliseconds = null) : Connection;
+        IReadOnlyList<string>? DnsServers, IReadOnlyList<string> DnsDomains, long? ConnectMilliseconds = null,
+        IReadOnlyList<string>? Excluded = null, DateTimeOffset? Expires = null, bool IsBroken = false) : Connection;
 
     public sealed record Failed(Failure Failure) : Connection;
 }
@@ -85,6 +89,16 @@ public enum FailureKind
     Conflict,
     /// `config_not_allowed`
     ProfileRefused,
+    /// Cisco AnyConnect: the certificate of the server is not trusted, or its key is not the one that the profile trusts.
+    NotTrusted,
+    /// The server has groups, and the profile names none of them.
+    GroupNeeded,
+    /// The server asks for a code, and the profile has none for that.
+    CodeWanted,
+    /// The server wants something that this version does not do.
+    SingleSignOn,
+    ClientCertificate,
+    HostScan,
     /// Anything else, with its reason
     Other
 }
@@ -96,9 +110,13 @@ public enum FailureKind
 /// user: an account must not get locked by it.</param>
 /// <param name="Word">OpenVPN's own word for it, which says something to an IT team alone.</param>
 /// <param name="Stopped">For a profile that reconnects by itself: why it did not, or no longer.</param>
+/// <param name="Trust">What the user can trust instead. Null when there is nothing to offer.</param>
+/// <param name="Pin">The key that the server showed, if it is about that.</param>
+/// <param name="Groups">Of the server, to choose from.</param>
+/// <param name="IsKeyChange">The server has another key than the one that the profile trusts, or than at the sign-in.</param>
 public sealed record Failure(
     FailureKind Kind, bool SignInSent = false, string? Reason = null, int? SecondsLeft = null, ProfileLine? Line = null, bool IsTemporary = false,
-    StopReason? Stopped = null, string? Word = null);
+    StopReason? Stopped = null, string? Word = null, TrustOffer? Trust = null, string? Pin = null, IReadOnlyList<string>? Groups = null, bool IsKeyChange = false);
 
 /// <summary>A line of an OpenVPN profile that PassTunnel does not use.</summary>
 public sealed record ProfileLine(int Number, string Text)

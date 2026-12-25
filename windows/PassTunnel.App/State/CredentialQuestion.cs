@@ -9,7 +9,9 @@ public sealed class CredentialQuestion(ProfileState profile, Agreed agreed, AppS
     public ProfileState Profile => profile;
     public override string Title => string.Format(Texts.ConnectTo, profile.Name);
     public bool AsksPassword => profile.AsksPassword;
-    public bool AsksCode => profile.AsksCode;
+
+    /// Not one that the server asks for itself: that is typed when it does (`CodeQuestion`).
+    public bool AsksCode => profile.AsksCodeBefore;
     public string Password { get => password; set => Set(ref password, value); }
     public string Code { get => code; set => Set(ref code, value); }
 

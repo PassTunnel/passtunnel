@@ -121,10 +121,13 @@ enum FixtureRunner {
             "set": Group(inputs: ["type", "key", "value"], run: fieldsSet)
         ],
         "profile-json.json": [
-            "save": Group(inputs: ["stored", "type", "set"], run: profileSave)
+            "save": Group(inputs: ["stored", "type", "set"], run: profileSave),
+            "check": Group(inputs: ["profile"], run: profileCheck)
         ],
         "anyconnect-servers.json": [
-            "parse": Group(inputs: ["url"], run: anyConnectServer)
+            "parse": Group(inputs: ["url"], run: anyConnectServer),
+            "problem": Group(inputs: ["url"], run: { ["problem": optional(AnyConnectServer.problem(of: try str($0, "url"))?.rawValue)] }),
+            "text": Group(inputs: ["host", "port", "usergroup"], run: anyConnectText)
         ],
         "globalprotect-servers.json": [
             "parse": Group(inputs: ["url"], run: globalProtectServer)
@@ -521,6 +524,23 @@ enum FixtureRunner {
             }
         }
         return ["saved": try encoded(p)]
+    }
+
+    static func profileCheck(_ c: [String: JSON]) throws -> [String: JSON] {
+        let p = try profile(c["profile"])
+        do {
+            try Profile.checkUsername(p.username, type: p.type)
+            try p.checkHosts()
+            try p.checkAnyConnectFields()
+        } catch {
+            return Self.error(error)
+        }
+        return ["valid": .bool(true)]
+    }
+
+    static func anyConnectText(_ c: [String: JSON]) throws -> [String: JSON] {
+        guard let port = c["port"]?.int else { throw FixtureError("port") }
+        return ["text": .string(AnyConnectServer.text(host: try str(c, "host"), port: port, usergroup: try str(c, "usergroup")))]
     }
 
     static func anyConnectServer(_ c: [String: JSON]) throws -> [String: JSON] {

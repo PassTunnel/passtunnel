@@ -55,6 +55,19 @@
       <Border Classes="card" Padding="16,12">
         <c:TitleLine>
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <c:Glyph Size="20" Line="1.5" Data="{StaticResource IconKey}" VerticalAlignment="Top" />
+            <StackPanel Grid.Column="1" Spacing="2">
+              <TextBlock Classes="strong wrap" Text="{x:Static t:Texts.CiscoAnyConnect}" />
+              <TextBlock Classes="note" Text="{x:Static t:Texts.AnyConnectWhy}" />
+            </StackPanel>
+          </Grid>
+          <Button Content="{x:Static t:Texts.NewAnyConnectMore}" Command="{Binding NewAnyConnect}" VerticalAlignment="Center" />
+        </c:TitleLine>
+      </Border>
+
+      <Border Classes="card" Padding="16,12">
+        <c:TitleLine>
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
             <c:Glyph Size="20" Line="1.5" Data="{StaticResource IconPerson}" VerticalAlignment="Top" />
             <StackPanel Grid.Column="1" Spacing="2">
               <TextBlock Classes="strong wrap" Text="{x:Static t:Texts.Account}" />

@@ -6,6 +6,7 @@ public sealed class AddState(AppState app) : Observable
     private string? errorTitle, errorText;
 
     public Command NewAccount => new(app.StartAccount);
+    public Command NewAnyConnect => new(app.StartAnyConnect);
     public bool IsFirst => app.Profiles.Count == 0;
     public string Title => IsFirst ? Texts.AddFirstVpn : Texts.AddVpn;
     public string? ErrorTitle => errorTitle;
@@ -163,8 +164,10 @@ public sealed class AppState : Observable
 
     public void StartAdd() => Page = new AddState(this);
     public void ShowReview(ReviewState review) => Page = review;
-    public void StartEdit(ProfileState profile) => Dialog = profile.IsAccount ? new AccountState(profile, this, actions) : new EditState(profile, this, actions);
+    public void StartEdit(ProfileState profile) => Dialog =
+        profile.IsAccount ? new AccountState(profile, this, actions) : profile.IsAnyConnect ? actions.Edit(profile) : new EditState(profile, this, actions);
     public void StartAccount() => Dialog = new AccountState(null, this, actions);
+    public void StartAnyConnect() => Dialog = new AnyConnectState(null, new AnyConnectFields(), this, actions);
     public void OpenFile(string path) => actions.OpenFile(path);
     public void CloseSettings() => ShowProfile();
 
@@ -184,7 +187,7 @@ public sealed class AppState : Observable
         var overlaps = actions.OverlapsOf(profile);
         var open = overlaps.Where(overlap => overlap.Other.CanAct && !agreed.Covers(overlap)).ToList();
         if (open.Count > 0) Ask(new OverlapQuestion(profile, open, agreed, this));
-        else if (profile.Asks && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
+        else if (profile.AsksBefore && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
         // One that is just ending is waited for: its networks are taken until then.
         else actions.Connect(profile, typed?.Password, typed?.Code,
             [.. overlaps.Where(overlap => agreed.Ends(overlap) || overlap.Other.IsDisconnecting).Select(overlap => overlap.Other)]);
@@ -195,6 +198,8 @@ public sealed class AppState : Observable
     private void Ask(DialogState question)
     {
         actions.ShowWindow();
+        // The sign-in of another profile waits for a code there. That goes first, and this one can be connected again after it.
+        if (dialog is CodeQuestion) return;
         if (dialog is FormState || dialog is CredentialQuestion old && question is CredentialQuestion same && old.Profile == same.Profile) return;
         // Closed first, so that the keyboard goes into the new one.
         Dialog = null;
@@ -204,7 +209,7 @@ public sealed class AppState : Observable
     /// The window was closed, which cancels a connect that waits for something typed. It must not stay in a window that nobody sees.
     public void WindowClosed()
     {
-        if (dialog is CredentialQuestion) Dialog = null;
+        if (dialog is CredentialQuestion or CodeQuestion) Dialog = null;
     }
 
     private static readonly string[] OfConnections = [nameof(TrayStatus), nameof(TrayTip), nameof(CanDisconnectAll)];

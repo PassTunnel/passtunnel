@@ -108,7 +108,8 @@ public sealed class FailureCard
                 Message = (failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage)
                     + (WhyItStopped == null ? " " + Texts.DroppedStays : "");
                 Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : profile.HasCode ? Texts.ExpiredConnectWhy : null)];
-                if (profile is { Reconnects: false, Asks: false }) Facts = [.. Facts, new(FactKind.Hint, Texts.ReconnectOffer, null, Texts.ReconnectTurnOn, edit)];
+                // It would not have come back by itself when, for example, an AnyConnect server ends it.
+                if (profile is { Reconnects: false, Asks: false } && (failure.IsTemporary || !profile.IsAnyConnect)) Facts = [.. Facts, new(FactKind.Hint, Texts.ReconnectOffer, null, Texts.ReconnectTurnOn, edit)];
                 break;
             case FailureKind.Unreadable:
                 (Row, Long) = (Texts.UnreadableRow, Texts.UnreadableLong);
@@ -135,6 +136,43 @@ public sealed class FailureCard
                 Message = Texts.RefusedMessage + notSent;
                 (Line, LineReason) = (failure.Line, failure.Reason);
                 Facts = [new(FactKind.Hint, Texts.RefusedAsk, Texts.RefusedAskWhy, Texts.ReplaceFile, edit)];
+                break;
+            case FailureKind.NotTrusted:
+                var isChange = failure.IsKeyChange;
+                (Row, Long) = isChange ? (Texts.KeyChangedRow, Texts.KeyChangedLong) : (Texts.UntrustedRow, Texts.UntrustedLong);
+                Message = failure.Reason + notSent;
+                var known = new List<Fact>();
+                if (failure.Pin is { } pin) known.Add(new(FactKind.Hint, Texts.ServersKey, failure.Word == null ? pin : $"{pin}\n{failure.Word}"));
+                if (failure.Trust is { } offer)
+                    known.Add(new(FactKind.Warning, Texts.TrustCheckTitle, isChange ? Texts.KeyChangedCheck : Texts.TrustCheck, isChange ? Texts.TrustKeyMore : Texts.TrustServerMore,
+                        new(() => profile.App.Dialog = new TrustQuestion(profile, offer, actions))));
+                Facts = known;
+                break;
+            case FailureKind.GroupNeeded:
+                (Row, Long) = (Texts.GroupRow, Texts.GroupLong);
+                Message = failure.Reason + notSent;
+                Facts = [failure.Groups is { Count: > 0 } groups
+                    ? new(FactKind.Hint, Texts.GroupChoose, null, Texts.GroupChooseMore, new(() => profile.App.Dialog = new GroupQuestion(profile, groups, actions)))
+                    : new(FactKind.Hint, Texts.GroupHint, null, Texts.OpenProfile, edit)];
+                IsError = false;
+                break;
+            case FailureKind.CodeWanted:
+                (Row, Long) = (Texts.CodeWantedRow, Texts.CodeWantedLong);
+                Message = profile.HasSecret || profile.AsksCode ? Texts.CodeWantedTogether : Texts.CodeWantedNone;
+                Facts = [new(FactKind.Hint, profile.HasSecret || profile.AsksCode ? string.Format(Texts.CodeWantedChange, Texts.FormatAsked) : Texts.CodeWantedAdd, null, Texts.OpenProfile, edit)];
+                IsError = false;
+                break;
+            case FailureKind.SingleSignOn:
+                (Row, Long, Message) = (Texts.SsoRow, Texts.SsoLong, Texts.SsoMessage + notSent);
+                Facts = [new(FactKind.Hint, Texts.AskItTeam, Texts.SsoAskWhy)];
+                break;
+            case FailureKind.ClientCertificate:
+                (Row, Long, Message) = (Texts.NeedsCertificateRow, Texts.NeedsCertificateLong, Texts.NeedsCertificateMessage + notSent);
+                Facts = [new(FactKind.Hint, Texts.AskItTeam, Texts.NeedsCertificateAskWhy)];
+                break;
+            case FailureKind.HostScan:
+                (Row, Long, Message) = (Texts.HostScanRow, Texts.HostScanLong, Texts.HostScanMessage + notSent);
+                Facts = [new(FactKind.Hint, Texts.AskItTeam, Texts.HostScanAskWhy)];
                 break;
             default:
                 (Row, Long) = (Texts.OtherRow, Texts.OtherLong);

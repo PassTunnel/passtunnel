@@ -11,12 +11,41 @@ public static class Failures
     public static Failure BothTakeAllTraffic(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAllTraffic, other ?? Texts.ConflictOther));
     public static Failure SameNetwork(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAddress, other ?? Texts.ConflictOther));
 
+    public static Failure OneAnyConnect(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictOnlyOne, other ?? Texts.ConflictOther));
+
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
     /// <param name="hasMoved">This PC has got another network, or lost its own, shortly before.</param>
     /// <param name="other">The name of the profile whose connection is in the way, if the reply says which.</param>
-    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false, string? other = null) =>
-        ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved, other) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
+    /// <param name="isAnyConnect">The service speaks of a Cisco AnyConnect server. What the server says in it no longer repeats the sign-in.</param>
+    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false, string? other = null, bool isAnyConnect = false) =>
+        ((isAnyConnect ? ExplainAnyConnect(reply, sent, wasUp, hasMoved) : null) ?? ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved, other)) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
+
+    /// For a sentence that goes on after it, or ends with a full stop of its own.
+    public static string? WithoutStop(string? words) => words?.TrimEnd(' ', '.') is { Length: > 0 } rest ? rest : null;
+
+    /// Null for what is said of an OpenVPN connection in the same words. The user is signed in already, so none of these is about the sign-in.
+    private static Failure? ExplainAnyConnect(Reply reply, bool sent, bool wasUp, bool hasMoved)
+    {
+        if (reply.Code is not ("connect_failed" or "disconnected")) return null;
+        // The next sign-in shows the key again, and asks the user about it then.
+        if (reply.Reason == Reasons.KeyChanged) return new(FailureKind.NotTrusted, sent, Texts.KeyChangedMessage, Pin: reply.Server?.Pin, IsKeyChange: true);
+        var why = reply.Reason switch
+        {
+            null => null,
+            Reasons.ServerLost or Reasons.RouteLost when wasUp => WhyLost(reply.Reason, hasMoved),
+            Reasons.ServerEnded when reply.Server?.Limit == "session" => Texts.LimitSession,
+            Reasons.ServerEnded when reply.Server?.Limit == "idle" => Texts.LimitIdle,
+            var reason => Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture) ?? reason
+        };
+        // The detail is for a log, and never the server's.
+        var word = Words(reply.Detail);
+        if (!wasUp && reply is { Code: "connect_failed", Reason: Reasons.NoConnection or Reasons.ServerLost or Reasons.Timeout }) return new(FailureKind.Unreachable, sent, why, Word: word);
+        var says = WithoutStop(Words(reply.Server?.Message));
+        if (wasUp) return new(FailureKind.Dropped, sent, says == null ? why : string.Format(Texts.ReasonServerSays, why, says), Word: word);
+        var text = why == null ? Texts.Reason_connect_failed_anyconnect : string.Format(Texts.ReasonBecause, Texts.Reason_connect_failed_anyconnect, why);
+        return new(FailureKind.Other, sent, says == null ? text + "." : string.Format(Texts.ReasonServerSays, text, says), Word: word);
+    }
 
     /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
     private static bool IsTemporary(Reply reply, bool sent, bool wasUp) => wasUp
@@ -26,7 +55,9 @@ public static class Failures
         : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "updating" or ConnectCodes.AlreadyConnected or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
 
     private static bool IsLoss(string? reason) => reason is
-        Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost;
+        Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost
+            // Of Cisco AnyConnect, where a new sign-in puts it right, as on the Mac. The server has refused no sign-in.
+            or Reasons.SessionRefused or Reasons.SettingsChanged or Reasons.ProgramFailed;
 
     /// It was up, and nobody ended it.
     internal static bool IsLost(SessionEnd end) => end is { Code: "disconnected", ConnectMilliseconds: not null } && IsLoss(end.Reason);
@@ -43,6 +74,7 @@ public static class Failures
             case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply));
             case ConnectCodes.FullTunnel when !wasUp: return BothTakeAllTraffic(other, sent);
             case ConnectCodes.SameNetwork when !wasUp: return SameNetwork(other, sent);
+            case ConnectCodes.OneAnyConnect when !wasUp: return OneAnyConnect(other, sent);
             case ConnectCodes.TooMany when !wasUp: return new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
             // Somebody else's session can only be there when this one is over.
             case ConnectCodes.InUse when !wasUp: return new(FailureKind.InUse, sent);
@@ -73,7 +105,7 @@ public static class Failures
 
     /// Whether no server answered.
     internal static bool IsNoAnswer(string code, string? reason, bool sent) =>
-        code == "connect_failed" && (reason is Reasons.Timeout or Reasons.ServerLost || !sent && reason == Reasons.OpenVpnExited);
+        code == "connect_failed" && (reason is Reasons.Timeout or Reasons.ServerLost or Reasons.NoConnection || !sent && reason == Reasons.OpenVpnExited);
 
     /// After a change of network neither the server nor another program had anything to do with it.
     private static string WhyLost(string reason, bool hasMoved) =>
@@ -90,6 +122,8 @@ public static class Failures
             { Code: "sign_in_expired" } => Texts.LastExpired,
             _ when !wasUp => IsNoAnswer(end.Code, end.Reason, end.SignInSent) ? Texts.LastNoAnswer : null,
             { Reason: Reasons.Requested } => Texts.LastByYou,
+            { Reason: Reasons.ServerEnded, Server.Limit: "session" } => Texts.LimitSession,
+            { Reason: Reasons.ServerEnded, Server.Limit: "idle" } => Texts.LimitIdle,
             { Reason: Reasons.ServerLost or Reasons.RouteLost } => WhyLost(end.Reason, hasMoved),
             { Reason: { } reason } => Texts.ResourceManager.GetString("Detail_" + reason, Texts.Culture),
             _ => null

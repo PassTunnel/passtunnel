@@ -21,6 +21,8 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private bool signsIn = true, sendsCodeSeparately, asksPassword, asksCode, hasPassword = true, reconnects;
     private Reconnect? reconnect;
     private IReadOnlyList<string> notSet = [];
+    private IReadOnlyList<ServerWords> serverWords = [];
+    private string? shared;
     private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
     private FailureCard? failure;
     private LastEnd? lastEnd;
@@ -33,6 +35,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// A user name, a password and a code to copy, any of them. It has no VPN, so it never connects.
     public bool IsAccount { get; init; }
     public bool IsVpn => !IsAccount;
+
+    /// Cisco AnyConnect. All others are OpenVPN.
+    public bool IsAnyConnect { get; init; }
 
     public string Name { get => name; set => Set(ref name, value); }
 
@@ -50,6 +55,10 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool AsksPassword { get => asksPassword; set => Set(ref asksPassword, value); }
     public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
     public bool Asks => asksPassword || asksCode;
+
+    /// Not a code that the server itself asks for: that is typed while it signs in.
+    public bool AsksCodeBefore => asksCode && !(IsAnyConnect && sendsCodeSeparately);
+    public bool AsksBefore => asksPassword || AsksCodeBefore;
 
     /// A lost connection is made again without the user.
     public bool Reconnects { get => reconnects; set => Set(ref reconnects, value); }
@@ -78,6 +87,14 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// Routes and DNS servers of the VPN that the service did not set, with its reasons. For the connection that is up.
     public IReadOnlyList<string> NotSet { get => notSet; set => Set(ref notSet, value); }
 
+    /// What the server said at the last sign-in, Cisco AnyConnect alone.
+    public IReadOnlyList<ServerWords> ServerWords { get => serverWords; set => Set(ref serverWords, value); }
+    public bool HasServerWords => serverWords.Count > 0;
+
+    /// How the last "Share…" went, until something else happens.
+    public string? Shared { get => shared; set => Set(ref shared, value); }
+    public bool HasShared => shared != null;
+
     /// Oldest first.
     public IReadOnlyList<ActivityEntry> Activity { get => activity; set => Set(ref activity, value); }
 
@@ -97,6 +114,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         set
         {
             failure = value is Connection.Failed failed ? new FailureCard(failed.Failure, this, actions) : null;
+            shared = null;
             Set(ref connection, value);
         }
     }
@@ -120,6 +138,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public StatusSign Sign => connection switch
     {
+        Connection.Up { IsBroken: true } => StatusSign.Waiting,
         Connection.Up => StatusSign.On,
         Connection.Connecting or Connection.Disconnecting => StatusSign.Busy,
         Connection.WaitingForCode or Connection.Reconnecting => StatusSign.Waiting,
@@ -141,6 +160,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// Short, for the list and the tray: "Connected · 1h 12m".
     public string RowStatus => connection switch
     {
+        Connection.Up { IsBroken: true } => Texts.BrokenRow,
         Connection.Up up => Join(Texts.Connected, Uptime(up)),
         Connection.Reconnecting { Seconds: { } seconds } => Tries(Texts.ReconnectRow, seconds),
         Connection.Reconnecting => Texts.ReconnectRowOffline,
@@ -155,6 +175,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// For the profile's page: "Connected · 1h 12m · 10.8.0.6".
     public string LongStatus => connection switch
     {
+        Connection.Up { IsBroken: true } => string.Format(Texts.BrokenLong, server),
         Connection.Up up => Join(Texts.Connected, Uptime(up), up.Address),
         Connection.Reconnecting { Seconds: { } seconds } => Tries(Texts.ReconnectLong, seconds),
         Connection.Reconnecting => Texts.ReconnectLongOffline,
@@ -178,7 +199,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         : null;
     public bool HasLastLine => LastLine != null;
 
-    public string Subtitle => IsAccount ? Texts.Account : Join(server, "OpenVPN", transport);
+    public string Subtitle => IsAccount ? Texts.Account : IsAnyConnect ? Join(server, Texts.CiscoAnyConnect) : Join(server, "OpenVPN", transport);
 
     // MARK: the main button
 
@@ -278,6 +299,12 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         { Routes: ["0.0.0.0/0"] } => [Texts.AllTraffic],
         { Routes: var routes } => routes
     };
+    public IReadOnlyList<string> Excluded => Up?.Excluded ?? [];
+    public bool HasExcluded => Excluded.Count > 0;
+
+    /// When the server ends it: "9:41 PM".
+    public string? Expires => Up?.Expires is { } at ? at.ToLocalTime().ToString(at.ToLocalTime().Date == now.Date ? "t" : "g", CultureInfo.CurrentCulture) : null;
+    public bool HasExpires => Expires != null;
     public string? Dns => Up is not { } up ? null
         : up.DnsServers == null ? Texts.NotReported
         : up.DnsServers.Count == 0 ? Texts.DnsUnchanged
@@ -309,7 +336,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// On every change of the page, a screen reader would read the seconds aloud. It hears this instead.
     public string Announced => connection switch
     {
-        Connection.Up up => Join(Texts.Connected, up.Address),
+        Connection.Up { IsBroken: false } up => Join(Texts.Connected, up.Address),
         Connection.WaitingForCode => Texts.FreshCode,
         Connection.Reconnecting { Seconds: not null } => Tries(Texts.ReconnectSpoken),
         _ => LongStatus

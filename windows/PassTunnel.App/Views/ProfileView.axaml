@@ -11,11 +11,14 @@
           <TextBlock Classes="wrap quiet" FontSize="13" Text="{Binding Subtitle}" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="{x:Static t:Texts.ShareMore}" Click="OnShare" IsVisible="{Binding IsAnyConnect}" />
           <Button Content="{x:Static t:Texts.Edit}" Command="{Binding Edit}" />
           <Button Classes.main="{Binding IsMainAction}" MinWidth="120" Content="{Binding ActionText}" Command="{Binding Act}" IsEnabled="{Binding CanAct}"
                   IsVisible="{Binding IsVpn}" />
         </StackPanel>
       </c:TitleLine>
+
+      <TextBlock Classes="wrap quiet" FontSize="13" Text="{Binding Shared}" IsVisible="{Binding HasShared}" AutomationProperties.LiveSetting="Polite" />
 
       <Border Classes="card" Padding="16,12" IsVisible="{Binding ShowsStatus}">
         <Grid ColumnDefinitions="Auto,*" Classes.quiet="{Binding ShowsOff}" Classes.good="{Binding ShowsOn}" Classes.waiting="{Binding ShowsWaiting}"
@@ -116,18 +119,35 @@
         </Border>
       </c:Columns>
 
+      <!-- What the server said at the sign-in -->
+      <Border Classes="card" IsVisible="{Binding HasServerWords}">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="section" Text="{x:Static t:Texts.ServerSays}" />
+          <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding ServerWords}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="s:ServerWords"><SelectableTextBlock TextWrapping="Wrap" Classes.bad="{Binding IsError}" Text="{Binding Text}" /></DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </StackPanel>
+      </Border>
+
       <!-- While connected -->
       <Border Classes="card" IsVisible="{Binding IsUp}">
         <StackPanel Spacing="10">
           <TextBlock Classes="section" Text="{x:Static t:Texts.Connection}" />
           <c:Columns Spacing="24" MinColumnWidth="260">
-            <Grid ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+            <Grid ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
               <TextBlock Classes="quiet" Text="{x:Static t:Texts.Address}" />
               <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding Address}" />
               <TextBlock Grid.Row="1" Classes="quiet" Text="{x:Static t:Texts.Server}" />
               <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mono" TextWrapping="Wrap" Text="{Binding Server}" />
               <TextBlock Grid.Row="2" Classes="quiet" Text="{x:Static t:Texts.ConnectedSince}" />
               <SelectableTextBlock Grid.Row="2" Grid.Column="1" Classes="mono" Text="{Binding Since}" />
+              <TextBlock Grid.Row="3" Classes="quiet" Text="{x:Static t:Texts.SessionEnds}" IsVisible="{Binding HasExpires}" />
+              <SelectableTextBlock Grid.Row="3" Grid.Column="1" Classes="mono" Text="{Binding Expires}" IsVisible="{Binding HasExpires}" />
             </Grid>
             <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto" RowSpacing="8">
               <TextBlock Classes="quiet" Text="{x:Static t:Texts.Routes}" />
@@ -140,6 +160,14 @@
               <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mono" TextWrapping="Wrap" Text="{Binding Dns}" />
             </Grid>
           </c:Columns>
+          <Grid ColumnDefinitions="128,*" IsVisible="{Binding HasExcluded}">
+            <TextBlock Classes="quiet wrap" Text="{x:Static t:Texts.Excluded}" />
+            <ItemsControl Grid.Column="1" ItemsSource="{Binding Excluded}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String"><SelectableTextBlock Classes="mono" Text="{Binding}" Margin="0,0,0,2" /></DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Grid>
         </StackPanel>
       </Border>
 

@@ -273,6 +273,8 @@ internal static class Scenes
         new("19-reconnect-tray-code", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.WaitingForCode(28), 10)), 408, 420, 2, false),
         new("19-reconnect-tray-no-network", () => Flyout(app => Reconnect(app.Profiles[0], new Connection.Reconnecting(null), 1)), 408, 420, 2, false),
         new("19-reconnect-notifications", ReconnectNotifications, 420, 860, 2, false),
+        .. AnyConnect(""),
+        .. AnyConnect("-narrow", Narrow),
         new("13-settings", () => App(app => { app.Settings.StartWithWindows = true; app.OpenSettings.Execute(null); }), Title: "Settings"),
         new("13-settings-narrow", () => App(app => { app.Settings.Service = ServiceState.NotRunning; app.OpenSettings.Execute(null); }), Narrow),
         new("13-settings-no-access", () => App(app => { app.Settings.Service = ServiceState.NoAccess; app.OpenSettings.Execute(null); })),
@@ -586,6 +588,87 @@ internal static class Scenes
             if (i > 0) profile.Connection = profile.Up! with { Address = $"10.{40 + i}.0.6", Routes = [$"10.{40 + i}.0.0/24"], DnsServers = [], DnsDomains = [] };
         }
     };
+
+    private const string Pin = "pin-sha256:q83vEjRWeJASNFZ4kBI0VniQEjRWeJASNFZ4kBI0Vng=", OldPin = "pin-sha256:EjRWeJASNFZ4kBI0VniQEjRWeJASNFZ4kBI0VniQEjQ=";
+    private const string Banner = "Welcome to the Acme network.\nAuthorized users only. Maintenance is on Saturday from 22:00 to 23:30.";
+
+    private static IEnumerable<Scene> AnyConnect(string end, int width = 1080)
+    {
+        Scene One(string name, Action<ProfileState> change, string? title = null, int height = 720, Action<TopLevel>? after = null) =>
+            new("20-anyconnect-" + name + end, () => App(app =>
+            {
+                var profile = ExampleData.AddAnyConnect(app, "Office", Now);
+                app.Selected = profile;
+                change(profile);
+            }), width, height, Title: width == Narrow ? null : title, After: after);
+        void Say(ProfileState p) => p.ServerWords = [new(ServerWordsKind.Banner, Banner)];
+        void Up(ProfileState p, bool isBroken = false)
+        {
+            Connect(p);
+            p.Connection = p.Up! with { Excluded = ["10.20.7.0/24", "192.0.2.0/24"], Expires = Now.AddHours(7), IsBroken = isBroken };
+            Say(p);
+        }
+        AnyConnectState New(ProfileState p, Action<AnyConnectState>? change = null, AnyConnectFields? fields = null, string? from = null, string[]? notes = null)
+        {
+            var form = new AnyConnectState(null, fields ?? new(), p.App, p.App.Actions) { From = from, Notes = notes ?? [] };
+            change?.Invoke(form);
+            p.App.StartAdd();
+            p.App.Dialog = form;
+            return form;
+        }
+        void Fill(AnyConnectState form) => (form.Name, form.Server, form.UserName, form.Password) = ("Office", "https://vpn.example.com/engineering", "alice", "password");
+        TrustOffer Offer(string replaces = "") => new("vpn.example.com", 443, "", Pin, replaces);
+
+        yield return One("new", p => New(p), "A Cisco AnyConnect profile", 900);
+        yield return One("new-end", p => New(p, form => { Fill(form); form.Secret.IsRequired = true; }), after: ScrollToEnd);
+        yield return One("new-problem", p => New(p, form => { Fill(form); form.Server = "http://vpn.example.com"; form.Problem = Texts.ServerScheme; }), height: 900);
+        yield return One("new-asks", p => New(p, form => { Fill(form); (form.AsksPassword, form.AsksCode) = (true, true); }), height: 900);
+        yield return One("shared", p => New(p, form => (form.Name, form.Secret.IsRequired) = ("Office", true), new("https://vpn.example.com/engineering", "Staff", Pin),
+            string.Format(Texts.ShareFrom, "Office.passtunnel"), [Texts.NoteOwnDns, Texts.NoteOwnRoutes]), height: 900);
+        yield return One("edit", p => p.Edit.Execute(null), height: 900);
+        yield return One("edit-end", p =>
+        {
+            p.App.Dialog = new AnyConnectState(p, new("https://vpn.example.com", "", Pin), p.App, p.App.Actions) { Notes = [Texts.NoteClientCertificate] };
+        }, after: ScrollToEnd);
+        yield return One("disconnected", _ => { });
+        yield return One("shared-out", p => p.Shared = string.Format(Texts.Shared, "Office.passtunnel"));
+        yield return One("connected", p => Up(p), "Connected with Cisco AnyConnect", 1000);
+        yield return One("broken", p => Up(p, true));
+        yield return One("code", p =>
+        {
+            (p.AsksCode, p.Code, p.Connection) = (true, null, new Connection.Connecting());
+            p.App.Dialog = new CodeQuestion(p, "Enter the code of your authenticator app.", _ => { });
+        }, "The server asks for the code");
+        yield return One("trust", p => p.App.Dialog = new TrustQuestion(p, Offer(), p.App.Actions), "Trust a server");
+        yield return One("trust-new-key", p => p.App.Dialog = new TrustQuestion(p, Offer(OldPin), p.App.Actions));
+        yield return One("group", p => p.App.Dialog = new GroupQuestion(p, ["Staff", "Engineering", "Contractors (two factors)", "Guests"], p.App.Actions) { Chosen = "Engineering" }, "Choose a group");
+        yield return One("only-one", p =>
+        {
+            Connect(p);
+            var other = p.App.Selected = ExampleData.AddAnyConnect(p.App, "Branch", Now, "vpn2.example.com:443");
+            p.App.Dialog = new OverlapQuestion(other, [new(p, [], [], IsOnlyOne: true)], Agreed.Nothing, p.App);
+        });
+        foreach (var (name, failure, text) in new (string, Failure, string)[]
+        {
+            ("untrusted", new(FailureKind.NotTrusted, Reason: Texts.UntrustedIssuer, Word: string.Format(Texts.CertificateIssuedBy, "vpn.example.com", "Acme Internal CA"), Trust: Offer(), Pin: Pin), Texts.ActivityUntrusted),
+            ("key-changed", new(FailureKind.NotTrusted, Reason: Texts.KeyChangedMessage, Trust: Offer(OldPin), Pin: Pin, IsKeyChange: true), Texts.ActivityUntrusted),
+            ("revoked", new(FailureKind.NotTrusted, Reason: Texts.UntrustedRevoked, Pin: Pin), Texts.ActivityUntrusted),
+            ("sso", new(FailureKind.SingleSignOn), Texts.ActivityNotDone),
+            ("certificate", new(FailureKind.ClientCertificate), Texts.ActivityNotDone),
+            ("host-scan", new(FailureKind.HostScan), Texts.ActivityNotDone),
+            ("group-needed", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: ["Staff", "Guests"]), Texts.GroupLong),
+            ("code-wanted", new(FailureKind.CodeWanted, true), Texts.CodeWantedLong),
+            ("rejected", new(FailureKind.SignInRejected, true, "Login failed", 21), Texts.ActivityRejected),
+            ("ended", new(FailureKind.Dropped, true, string.Format(Texts.ReasonServerSays, Texts.Detail_server_ended, "The gateway restarts now")), string.Format(Texts.ActivityDropped, Texts.Detail_server_ended)),
+            ("no-program", new(FailureKind.Other, Reason: Texts.ReasonStillStarting + "."), Texts.ActivityFailed)
+        })
+            yield return One("error-" + name, p =>
+            {
+                if (name == "code-wanted") (p.HasSecret, p.Code) = (false, null);
+                p.Connection = new Connection.Failed(failure);
+                p.Activity = [new(Now, text, Tone.Bad)];
+            });
+    }
 
     private static Control Overlap(Func<ProfileState, Overlap> make, int count = 1, AppState? app = null)
     {

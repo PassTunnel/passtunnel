@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.TrustDialog" x:DataType="s:TrustQuestion">
+  <StackPanel>
+    <StackPanel Margin="24,20,24,22" Spacing="14">
+      <TextBlock Classes="dialogTitle" Text="{Binding Title}" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+      <TextBlock Classes="wrap" Text="{Binding Text}" />
+      <Border Classes="inset"><SelectableTextBlock Classes="mono" FontSize="13" TextWrapping="Wrap" Text="{Binding Pin}" /></Border>
+      <StackPanel Spacing="8" IsVisible="{Binding IsChange}">
+        <TextBlock Classes="wrap" Text="{x:Static t:Texts.TrustedNow}" />
+        <Border Classes="inset"><SelectableTextBlock Classes="mono" FontSize="13" TextWrapping="Wrap" Text="{Binding Replaces}" /></Border>
+      </StackPanel>
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+        <c:Glyph Classes="waiting" Size="18" Line="2" Data="{StaticResource IconWarning}" VerticalAlignment="Top" Margin="0,1,0,0" />
+        <TextBlock Grid.Column="1" Classes="wrap" FontSize="13" Text="{Binding Warning}" />
+      </Grid>
+      <TextBlock Classes="wrap bad" FontSize="13" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                 AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+    <Border Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+        <Button Classes="main" HorizontalAlignment="Stretch" Content="{Binding TrustText}" Command="{Binding Trust}" />
+        <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+      </Grid>
+    </Border>
+  </StackPanel>
+</UserControl>

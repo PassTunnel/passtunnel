@@ -18,21 +18,37 @@ public static partial class Echo
     public static Reply Without(Reply reply, byte[]? password, string? code, byte[]? secret)
     {
         if (reply.Detail == null && reply.LeftOut == null) return reply;
+        return With([password, code, secret], repeats => reply with
+        {
+            Detail = reply.Detail is { } detail && repeats(detail) ? null : reply.Detail,
+            LeftOut = reply.LeftOut?.Select(line => repeats(line) ? "•••" : line).ToArray()
+        });
+    }
+
+    /// Whether one of these texts has something of the sign-in in it.
+    public static bool Repeats(byte[]? password, IEnumerable<string> codes, byte[]? secret, params IEnumerable<string?> texts) =>
+        With([password, secret, .. codes], repeats => texts.Any(text => text != null && repeats(text)));
+
+    /// <param name="values">Bytes or texts.</param>
+    private static T With<T>(IEnumerable<object?> values, Func<Func<string, bool>, T> look)
+    {
         var forms = new List<char[]>();
-        var codeBytes = code == null ? null : SecretBytes.From(code);
         try
         {
-            foreach (var value in new[] { password, codeBytes, secret })
-                if (value is { Length: > 0 }) AddForms(forms, value);
-            return reply with
+            foreach (var value in values)
             {
-                Detail = reply.Detail is { } detail && Has(detail, forms) ? null : reply.Detail,
-                LeftOut = reply.LeftOut?.Select(line => Has(line, forms) ? "•••" : line).ToArray()
-            };
+                if (value is byte[] { Length: > 0 } bytes) AddForms(forms, bytes);
+                else if (value is string { Length: > 0 } text)
+                {
+                    var copy = SecretBytes.From(text);
+                    AddForms(forms, copy);
+                    SecretBytes.Wipe(copy);
+                }
+            }
+            return look(text => Has(text, forms));
         }
         finally
         {
-            SecretBytes.Wipe(codeBytes);
             foreach (var form in forms) Array.Clear(form);
         }
     }

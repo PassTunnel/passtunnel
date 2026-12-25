@@ -569,4 +569,145 @@
   <data name="NoticeReconnecting" xml:space="preserve"><value>Reconnecting…</value></data>
   <data name="NoticeReconnectingOffline" xml:space="preserve"><value>PassTunnel reconnects when there is a network.</value></data>
   <data name="NoticeNotReconnected" xml:space="preserve"><value>Could not reconnect {0}</value></data>
+
+  <!-- Cisco AnyConnect -->
+  <data name="CiscoAnyConnect" xml:space="preserve"><value>Cisco AnyConnect</value></data>
+  <data name="AnyConnectWhy" xml:space="preserve"><value>For a VPN that you use with Cisco AnyConnect or Cisco Secure Client. You need the server’s address, not a file.</value></data>
+  <data name="NewAnyConnectMore" xml:space="preserve"><value>New profile…</value></data>
+  <data name="NewAnyConnect" xml:space="preserve"><value>New Cisco AnyConnect profile</value></data>
+  <data name="AnyConnectServerHint" xml:space="preserve"><value>The address your IT team gave you, with its :port and /path if it has them.</value></data>
+  <data name="GroupLabel" xml:space="preserve"><value>Group</value></data>
+  <data name="GroupPlaceholder" xml:space="preserve"><value>The server’s default</value></data>
+  <data name="GroupHint" xml:space="preserve"><value>The group you choose when you sign in, as the server lists it. Leave it empty if there is none.</value></data>
+  <data name="ServerKey" xml:space="preserve"><value>Server key</value></data>
+  <data name="ServerKeyPlaceholder" xml:space="preserve"><value>pin-sha256:… (optional)</value></data>
+  <data name="ServerKeyHint" xml:space="preserve"><value>Needed when Windows doesn’t trust the server’s certificate. Only this key is then accepted.</value></data>
+  <data name="TlsOnly" xml:space="preserve"><value>Use TLS only (no DTLS)</value></data>
+  <data name="TlsOnlyWhy" xml:space="preserve"><value>For networks that block UDP. The tunnel is then slower.</value></data>
+  <data name="AddServerToFinish" xml:space="preserve"><value>Add the server’s address to finish.</value></data>
+  <data name="SecretOptionalAnyConnect" xml:space="preserve"><value>Optional. Add it when your VPN asks for a one-time code.</value></data>
+  <data name="CodeDelivery" xml:space="preserve"><value>How the server gets the code</value></data>
+  <data name="FormatAsked" xml:space="preserve"><value>When the server asks for it</value></data>
+  <data name="FormatTogether" xml:space="preserve"><value>With the password · {0}</value></data>
+  <data name="AskCodeWhyServer" xml:space="preserve"><value>PassTunnel asks for the code when the server does, and never stores it.</value></data>
+  <data name="ReconnectWhyAnyConnect" xml:space="preserve"><value>Also after sleep or a change of network. It signs in again with a fresh code, and stops as soon as the server refuses the sign-in.</value></data>
+  <data name="NoteClientCertificate" xml:space="preserve"><value>This profile has a client certificate on a Mac. PassTunnel for Windows can’t use one yet. The profile keeps the setting.</value></data>
+  <data name="NoteOwnDns" xml:space="preserve"><value>On a Mac this profile keeps its own DNS servers. On Windows, PassTunnel always uses those of the VPN. The profile keeps the setting.</value></data>
+  <data name="NoteOwnRoutes" xml:space="preserve"><value>On a Mac this profile doesn’t use the routes the server sends. On Windows, PassTunnel always uses them. The profile keeps the setting.</value></data>
+  <data name="ServerEmpty" xml:space="preserve"><value>Enter the server address, e.g. https://vpn.example.com.</value></data>
+  <data name="ServerScheme" xml:space="preserve"><value>Use an https:// address.</value></data>
+  <data name="ServerUser" xml:space="preserve"><value>Leave the user name out of the address and enter it under User name.</value></data>
+  <data name="ServerQuery" xml:space="preserve"><value>Leave out anything from “?” or “#” on.</value></data>
+  <data name="ServerPercent" xml:space="preserve"><value>Type the address without percent escapes (%).</value></data>
+  <data name="ServerHost" xml:space="preserve"><value>Enter a host name or IP address, with an IPv6 address in brackets.</value></data>
+  <data name="ServerPort" xml:space="preserve"><value>The port must be between 1 and 65535.</value></data>
+  <data name="ServerPath" xml:space="preserve"><value>The path after the address may use letters, digits, and - _ . ~ / only.</value></data>
+  <data name="GroupWrong" xml:space="preserve"><value>Enter the group as the server lists it: at most 255 bytes, without line breaks and without “=” at the start.</value></data>
+  <data name="UserNameWrong" xml:space="preserve"><value>A user name can have at most 255 bytes, no control characters and no “=” at the start.</value></data>
+  <data name="PinWrong" xml:space="preserve"><value>Enter “pin-sha256:” and the key’s fingerprint (44 characters), or leave it empty.</value></data>
+  <data name="ShareMore" xml:space="preserve"><value>Share…</value></data>
+  <data name="Shared" xml:space="preserve"><value>Saved as {0}. The user name, the password and the code secret are not in it.</value></data>
+  <data name="ShareFailed" xml:space="preserve"><value>The file could not be written.</value></data>
+  <data name="SharedProfile" xml:space="preserve"><value>PassTunnel profile</value></data>
+  <data name="CannotAddShare" xml:space="preserve"><value>PassTunnel can’t read this shared profile. It may be damaged, or from a newer version.</value></data>
+  <data name="CannotAddShareOpenVpn" xml:space="preserve"><value>This is a shared OpenVPN profile. On Windows, add the .ovpn file of the VPN instead.</value></data>
+  <data name="CannotAddShareAccount" xml:space="preserve"><value>This is a shared account without a VPN. On Windows, use “New account…” instead.</value></data>
+  <data name="CannotAddShareType" xml:space="preserve"><value>PassTunnel for Windows doesn’t have this kind of VPN yet.</value></data>
+  <data name="ShareFrom" xml:space="preserve"><value>From {0}. A shared profile never has a user name, a password or a code secret.</value></data>
+  <data name="CodeFor" xml:space="preserve"><value>One-time code for {0}</value></data>
+  <data name="CodeAskedNow" xml:space="preserve"><value>The server asks for it now. Type a code that you have not used yet.</value></data>
+  <data name="ServerSays" xml:space="preserve"><value>The server says</value></data>
+  <data name="SendCode" xml:space="preserve"><value>Send</value></data>
+  <data name="TrustQuestion" xml:space="preserve"><value>Trust {0}?</value></data>
+  <data name="TrustText" xml:space="preserve"><value>“{0}” will then accept only the server key with this fingerprint:</value></data>
+  <data name="TrustReplaces" xml:space="preserve"><value>“{0}” will then accept only the server key with this fingerprint, and no longer the one it trusts now:</value></data>
+  <data name="TrustedNow" xml:space="preserve"><value>It replaces this one:</value></data>
+  <data name="TrustCheckTitle" xml:space="preserve"><value>Check the fingerprint first</value></data>
+  <data name="TrustCheck" xml:space="preserve"><value>Trust the server only if this fingerprint matches the one your IT team gave you.</value></data>
+  <data name="KeyChangedCheck" xml:space="preserve"><value>If the server got a new key, your IT team can confirm this fingerprint. Otherwise somebody may be intercepting the connection.</value></data>
+  <data name="TrustServer" xml:space="preserve"><value>Trust server</value></data>
+  <data name="ReplaceKey" xml:space="preserve"><value>Replace key</value></data>
+  <data name="TrustServerMore" xml:space="preserve"><value>Trust this server…</value></data>
+  <data name="TrustKeyMore" xml:space="preserve"><value>Trust the new key…</value></data>
+  <data name="TrustStale" xml:space="preserve"><value>The server settings of the profile have changed since the sign-in failed. Connect again to check the server.</value></data>
+  <data name="GroupQuestion" xml:space="preserve"><value>Which group for {0}?</value></data>
+  <data name="GroupQuestionText" xml:space="preserve"><value>The server lists these. PassTunnel saves the one you choose in the profile.</value></data>
+  <data name="OverlapOnlyOne" xml:space="preserve"><value>{0} and {1} are both Cisco AnyConnect, and PassTunnel for Windows can have one of those connected at a time.</value></data>
+  <data name="ConflictOnlyOne" xml:space="preserve"><value>{0} is connected with Cisco AnyConnect too, and PassTunnel for Windows can have one of those at a time.</value></data>
+  <data name="UntrustedRow" xml:space="preserve"><value>Server not trusted</value></data>
+  <data name="UntrustedLong" xml:space="preserve"><value>The server isn’t trusted</value></data>
+  <data name="UntrustedIssuer" xml:space="preserve"><value>Windows doesn’t know who issued the server’s certificate.</value></data>
+  <data name="UntrustedName" xml:space="preserve"><value>The server’s certificate is for another name.</value></data>
+  <data name="UntrustedExpired" xml:space="preserve"><value>The server’s certificate has expired, or isn’t valid yet.</value></data>
+  <data name="UntrustedRevoked" xml:space="preserve"><value>The server’s certificate was revoked. PassTunnel doesn’t connect to it.</value></data>
+  <data name="UntrustedOther" xml:space="preserve"><value>Windows doesn’t trust the server’s certificate.</value></data>
+  <data name="KeyChangedRow" xml:space="preserve"><value>The server’s key changed</value></data>
+  <data name="KeyChangedLong" xml:space="preserve"><value>The server’s key changed</value></data>
+  <data name="KeyChangedMessage" xml:space="preserve"><value>The server showed another key than the one this profile trusts.</value></data>
+  <data name="ServersKey" xml:space="preserve"><value>The server’s key</value></data>
+  <data name="CertificateFor" xml:space="preserve"><value>Its certificate says: {0}</value></data>
+  <data name="CertificateIssuedBy" xml:space="preserve"><value>Its certificate says: {0}, issued by {1}</value></data>
+  <data name="AskItTeam" xml:space="preserve"><value>Ask your IT team</value></data>
+  <data name="SsoRow" xml:space="preserve"><value>Single sign-on needed</value></data>
+  <data name="SsoLong" xml:space="preserve"><value>The server requires single sign-on</value></data>
+  <data name="SsoMessage" xml:space="preserve"><value>This server signs in on a web page (SAML). PassTunnel signs in only with a password and a one-time code.</value></data>
+  <data name="SsoAskWhy" xml:space="preserve"><value>The server may offer a group that signs in with a password.</value></data>
+  <data name="NeedsCertificateRow" xml:space="preserve"><value>Client certificate needed</value></data>
+  <data name="NeedsCertificateLong" xml:space="preserve"><value>The server requires a client certificate</value></data>
+  <data name="NeedsCertificateMessage" xml:space="preserve"><value>This server accepts the sign-in only with a client certificate, which PassTunnel for Windows can’t use yet.</value></data>
+  <data name="NeedsCertificateAskWhy" xml:space="preserve"><value>The server may offer a group that signs in without one.</value></data>
+  <data name="HostScanRow" xml:space="preserve"><value>Host scan needed</value></data>
+  <data name="HostScanLong" xml:space="preserve"><value>The server requires a host scan</value></data>
+  <data name="HostScanMessage" xml:space="preserve"><value>The server asked for a host scan (Cisco Secure Desktop). PassTunnel never runs it.</value></data>
+  <data name="HostScanAskWhy" xml:space="preserve"><value>Your account may be allowed to sign in without it, or the server may offer a group that doesn’t ask for it.</value></data>
+  <data name="GroupRow" xml:space="preserve"><value>Group needed</value></data>
+  <data name="GroupLong" xml:space="preserve"><value>The server asks for a group</value></data>
+  <data name="GroupNeededMessage" xml:space="preserve"><value>The server has several groups, and the profile names none.</value></data>
+  <data name="GroupUnknownMessage" xml:space="preserve"><value>The server doesn’t list the group “{0}”.</value></data>
+  <data name="GroupChoose" xml:space="preserve"><value>Choose the one you sign in with</value></data>
+  <data name="GroupChooseMore" xml:space="preserve"><value>Choose a group…</value></data>
+  <data name="CodeWantedRow" xml:space="preserve"><value>Code needed</value></data>
+  <data name="CodeWantedLong" xml:space="preserve"><value>The server asks for a one-time code</value></data>
+  <data name="CodeWantedNone" xml:space="preserve"><value>The server asked for a one-time code, and this profile has none.</value></data>
+  <data name="CodeWantedTogether" xml:space="preserve"><value>The server asked for the one-time code by itself, and this profile sends it with the password.</value></data>
+  <data name="CodeWantedAdd" xml:space="preserve"><value>Add the code secret, or have PassTunnel ask for the code</value></data>
+  <data name="CodeWantedChange" xml:space="preserve"><value>Choose “{0}” in the profile</value></data>
+  <data name="OpenProfile" xml:space="preserve"><value>Open the profile</value></data>
+  <data name="BrokenRow" xml:space="preserve"><value>Connection interrupted</value></data>
+  <data name="BrokenLong" xml:space="preserve"><value>Connection interrupted. Trying to reach {0} again</value></data>
+  <data name="ActivityBroken" xml:space="preserve"><value>The server no longer answers. The service tries again</value></data>
+  <data name="ActivityBack" xml:space="preserve"><value>The server answers again</value></data>
+  <data name="ActivityAsked" xml:space="preserve"><value>The server asks for the code</value></data>
+  <data name="ActivityCode" xml:space="preserve"><value>Sending the code {0} · {1} s left</value></data>
+  <data name="ActivityTypedCode" xml:space="preserve"><value>Sending the code •••</value></data>
+  <data name="ActivitySignedIn" xml:space="preserve"><value>Signed in. Starting the tunnel</value></data>
+  <data name="ActivityTrusted" xml:space="preserve"><value>You chose to trust the server’s key</value></data>
+  <data name="ActivityUntrusted" xml:space="preserve"><value>The server is not trusted</value></data>
+  <data name="ActivityNotDone" xml:space="preserve"><value>The server wants what PassTunnel does not do</value></data>
+  <data name="Excluded" xml:space="preserve"><value>Not through the VPN</value></data>
+  <data name="SessionEnds" xml:space="preserve"><value>Session ends</value></data>
+  <data name="ReasonStillStarting" xml:space="preserve"><value>The program for the sign-in did not start. Install PassTunnel again</value></data>
+  <data name="ReasonProgramVersion" xml:space="preserve"><value>The program for the sign-in is from another version. Install PassTunnel again</value></data>
+  <data name="ReasonProgramBroken" xml:space="preserve"><value>The program for the sign-in ended without a word. The sign-in may have been sent</value></data>
+  <data name="ReasonRedirected" xml:space="preserve"><value>The server sends the sign-in on to {0}, which PassTunnel does not follow. If your IT team confirms that address, enter it in the profile</value></data>
+  <data name="ReasonMoreAnswers" xml:space="preserve"><value>The server asks for something that PassTunnel does not know: “{0}”</value></data>
+  <data name="ReasonNotAnyConnect" xml:space="preserve"><value>The answer of the server is not one that PassTunnel understands. Is it a Cisco AnyConnect server?</value></data>
+  <data name="ReasonBadInput" xml:space="preserve"><value>The server cannot be given this sign-in. Check {0} in the profile</value></data>
+  <data name="ReasonSignInStopped" xml:space="preserve"><value>The sign-in was stopped</value></data>
+  <data name="ReasonServerSays" xml:space="preserve"><value>{0}. The server says: “{1}”</value></data>
+  <data name="Reason_connect_failed_anyconnect" xml:space="preserve"><value>The user is signed in, but the VPN did not start</value></data>
+  <data name="NoSuchHost" xml:space="preserve"><value>There is no address for this name</value></data>
+  <data name="NoServer" xml:space="preserve"><value>No server answers there</value></data>
+  <data name="LimitSession" xml:space="preserve"><value>the time is up that the server gives a session</value></data>
+  <data name="LimitIdle" xml:space="preserve"><value>there was no traffic for longer than the server allows</value></data>
+  <data name="Detail_session_refused" xml:space="preserve"><value>the server does not know the session any more</value></data>
+  <data name="Detail_server_ended" xml:space="preserve"><value>the server has ended it</value></data>
+  <data name="Detail_settings_changed" xml:space="preserve"><value>the server gave this PC other settings</value></data>
+  <data name="Detail_server_refused" xml:space="preserve"><value>the server gives no VPN</value></data>
+  <data name="Detail_key_changed" xml:space="preserve"><value>the server showed another key than at the sign-in</value></data>
+  <data name="Detail_no_connection" xml:space="preserve"><value>nobody answers at the address of the server</value></data>
+  <data name="Detail_bad_settings" xml:space="preserve"><value>what the server says about the VPN cannot be used</value></data>
+  <data name="Detail_program_failed" xml:space="preserve"><value>the program for the VPN has ended</value></data>
+  <data name="Detail_timeout" xml:space="preserve"><value>it took too long</value></data>
+  <data name="DetailsKey" xml:space="preserve"><value>Key of the server: {0}</value></data>
 </root>

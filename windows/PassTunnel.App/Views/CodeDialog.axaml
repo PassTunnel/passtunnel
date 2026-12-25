@@ -1,0 +1,30 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.CodeDialog" x:DataType="s:CodeQuestion">
+  <StackPanel>
+    <StackPanel Margin="24,20,24,22" Spacing="14">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="dialogTitle" Text="{Binding Title}" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+        <TextBlock Classes="quiet wrap" FontSize="13" Text="{x:Static t:Texts.CodeAskedNow}" />
+      </StackPanel>
+      <Border Classes="inset" IsVisible="{Binding HasWords}">
+        <StackPanel Spacing="3">
+          <TextBlock Classes="note" Text="{x:Static t:Texts.ServerSays}" />
+          <ScrollViewer MaxHeight="160" HorizontalScrollBarVisibility="Disabled"><SelectableTextBlock Classes="wrap" Text="{Binding Words}" /></ScrollViewer>
+        </StackPanel>
+      </Border>
+      <StackPanel Spacing="5">
+        <Label Target="CodeField" Content="{x:Static t:Texts.OneTimeCode}" Padding="0" />
+        <TextBox x:Name="CodeField" FontFamily="{DynamicResource MonoFont}" AutomationProperties.Name="{x:Static t:Texts.OneTimeCode}" Text="{Binding Code}"
+                 PlaceholderText="123456" />
+      </StackPanel>
+    </StackPanel>
+    <Border Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+        <Button Classes="main" HorizontalAlignment="Stretch" Content="{x:Static t:Texts.SendCode}" Command="{Binding Send}" IsEnabled="{Binding CanSend}" IsDefault="True" />
+        <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+      </Grid>
+    </Border>
+  </StackPanel>
+</UserControl>

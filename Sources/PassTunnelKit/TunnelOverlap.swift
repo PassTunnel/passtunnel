@@ -15,9 +15,12 @@ public struct TunnelNetwork: Decodable, Sendable {
     public var isPart: Bool?
     /// What that is, in the service's words: "route 10.90.0.0/16 (past the tunnel of …)". Only asked of a tunnel that is up.
     public var leftOut: [String]?
+    /// Networks that go past the tunnel although they are within `routes`: what a Cisco AnyConnect server excludes.
+    public var excluded: [String]?
 
     public init(
-        address: String, routes: [String], dnsServers: [String] = [], dnsDomains: [String] = [], isPart: Bool? = nil, leftOut: [String]? = nil
+        address: String, routes: [String], dnsServers: [String] = [], dnsDomains: [String] = [], isPart: Bool? = nil, leftOut: [String]? = nil,
+        excluded: [String]? = nil
     ) {
         self.address = address
         self.routes = routes
@@ -25,6 +28,7 @@ public struct TunnelNetwork: Decodable, Sendable {
         self.dnsDomains = dnsDomains
         self.isPart = isPart
         self.leftOut = leftOut
+        self.excluded = excluded
     }
 
     public var claims: NetworkClaims {
@@ -61,11 +65,11 @@ public struct TunnelOverlap: Equatable, Sendable {
     public var otherDNSServers: [String]
 
     /// - Parameters:
-    ///   - config: the profile's OpenVPN config.
+    ///   - config: the profile's OpenVPN config. For Cisco AnyConnect, which has none, a line `remote` with its server.
     ///   - last: what its tunnel had the last time; nil if that is not known.
     ///   - other: the tunnel that is up.
-    ///   - otherConfig: the OpenVPN config of its profile; nil if that is not known. Only this and `other.leftOut` say which routes
-    ///     go past the tunnel, and not those that the server gave.
+    ///   - otherConfig: the OpenVPN config of its profile; nil if that is not known. Only this, `other.leftOut` and
+    ///     `other.excluded` say which routes go past the tunnel, and not those that an OpenVPN server gave.
     public init(config: String, last: TunnelNetwork?, other: TunnelNetwork, otherConfig: String? = nil) {
         let written = OVPNAnalyzer.networkClaims(config, ignoresNoexec: true)
         let had = last?.claims
@@ -89,7 +93,7 @@ public struct TunnelOverlap: Equatable, Sendable {
         dnsServers = mine.dnsServers
         otherDNSServers = theirs.dnsServers
         let (carriesAll, isOtherFull) = (Self.carriesAll(mine), Self.carriesAll(theirs))
-        let otherPast = RoutesPastTunnel(otherConfig ?? "", leftOut: other.leftOut ?? [], beside: config)
+        let otherPast = RoutesPastTunnel(otherConfig ?? "", leftOut: other.leftOut ?? [], excluded: other.excluded ?? [], beside: config)
         trafficConflict =
             carriesAll && (isOtherFull || Self.isLarge(theirs) || !otherPast.exceptToServers.isEmpty)
             || isOtherFull && Self.isLarge(mine)
@@ -182,18 +186,20 @@ private struct RoutesPastTunnel {
 
     /// - Parameters:
     ///   - leftOut: what the service has not set of it.
+    ///   - excluded: what the server excludes, which has no line.
     ///   - other: the config of the other profile.
-    init(_ config: String, leftOut: [String], beside other: String) {
+    init(_ config: String, leftOut: [String], excluded: [String], beside other: String) {
         let lines = OVPNAnalyzer.directives(config)
         let notSet = leftOut.compactMap { line in
             let words = line.split(separator: " ")
             return words.count > 1 && words[0] == "route" ? CIDR(String(words[1])) : nil
         }
-        all = lines.compactMap { words in
+        let written = lines.compactMap { words -> CIDR? in
             guard words[0] == "route", words.count > 3, words[3] == "net_gateway" else { return nil }
             let route = CIDR(address: words[1], netmask: words[2] == "default" ? "255.255.255.255" : words[2])
             return notSet.contains { $0 == route } ? nil : route
         }
+        all = written + excluded.compactMap { CIDR($0) }
         let servers = (lines + OVPNAnalyzer.directives(other)).filter { $0[0] == "remote" && $0.count > 1 }.map { CIDR.host($0[1]) }
         let others = Set(all).subtracting(servers.compactMap { $0 })
         exceptToServers = others.filter { !$0.isHost } + others.filter(\.isHost).sorted().dropFirst(servers.filter { $0 == nil }.count)

@@ -76,6 +76,23 @@ enum Operations {
             for change in r.set ?? [] { try ProfileFields.set(&profile, key: change.key, value: change.value) }
             return ["saved": .profile(profile)]
         },
+        "profile-json/check": operation { (r: CheckRequest) in
+            // What the Mac's `ProfileStore` checks before it saves.
+            try Profile.checkUsername(r.profile.username, type: r.profile.type)
+            try r.profile.checkHosts()
+            try r.profile.checkAnyConnectFields()
+            return ["valid": .bool(true)]
+        },
+        "anyconnect-servers/parse": operation { (r: ServerRequest) in
+            guard let server = AnyConnectServer.parse(r.url) else { return ["server": .null] }
+            return [
+                "server": .object(["host": .string(server.host), "port": .integer(server.port), "usergroup": .string(server.usergroup)])
+            ]
+        },
+        "anyconnect-servers/problem": operation { (r: ServerRequest) in ["problem": .optional(AnyConnectServer.problem(of: r.url)?.rawValue)] },
+        "anyconnect-servers/text": operation { (r: ServerTextRequest) in
+            ["text": .string(AnyConnectServer.text(host: r.host, port: r.port, usergroup: r.usergroup))]
+        },
         "profile-fields/set": operation { (r: FieldRequest) in
             var profile = Profile(id: "acme", name: "Acme", type: r.type)
             try ProfileFields.set(&profile, key: r.key, value: r.value)
@@ -159,6 +176,9 @@ enum Operations {
         struct Change: Decodable { let key: String, value: String }
         let stored: Profile, type: VPNType?, set: [Change]?
     }
+    struct CheckRequest: Decodable { let profile: Profile }
+    struct ServerRequest: Decodable { let url: String }
+    struct ServerTextRequest: Decodable { let host: String, port: Int, usergroup: String }
     struct FieldRequest: Decodable { let type: VPNType, key: String, value: String }
 
     /// An OpenVPN config that is not too large to be run (`HelperCore.maxConfigBytes`).

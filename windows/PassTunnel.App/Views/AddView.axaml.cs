@@ -30,7 +30,7 @@ public sealed partial class AddView : UserControl
         if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            FileTypeFilter = [new FilePickerFileType("OpenVPN") { Patterns = ["*.ovpn", "*.conf"] }]
+            FileTypeFilter = [new FilePickerFileType("OpenVPN, PassTunnel") { Patterns = ["*.ovpn", "*.conf", "*.passtunnel"] }]
         });
         Open(files.FirstOrDefault());
     }

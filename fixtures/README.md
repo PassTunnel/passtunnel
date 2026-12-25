@@ -10,8 +10,7 @@ GlobalProtect portal addresses ([docs/MOBILE.md](../docs/MOBILE.md), "Shared log
 - The Android port reads a copy pinned to a commit of this repository; its check fails when the copy
   is not that commit's `fixtures/`. Update the pin to take new cases.
 - On Windows, a C# program runs them through the C interface to `PassTunnelKit`
-  ([docs/WINDOWS_C_INTERFACE.md](../docs/WINDOWS_C_INTERFACE.md)), without the two files for Cisco AnyConnect and Palo Alto
-  GlobalProtect.
+  ([docs/WINDOWS_C_INTERFACE.md](../docs/WINDOWS_C_INTERFACE.md)), without the file for Palo Alto GlobalProtect.
 
 ## Format
 
@@ -76,7 +75,7 @@ and other control characters, line separator) are written as `\uXXXX` escapes. E
 | | `strip_credentials` | `config`, `blocks` (optional; default both) | `output`, `username`, `password`, `removed` (sorted) | `OVPNInliner.strippingCredentials` |
 | `ovpn-import.json` | `review` | `config`, `files`, `binary_files` (as `inline`) | `stored` (the config an import stores, `null` when a line blocks it), `skipped` and `blocking` (`line` of the file as given, `directive`, `text`, `reason`: a skip reason code or the sanitizer's words), `servers` (`host`, `port`, `tcp`), `certificates` (`name`, `file` or `null`), `password_mode`, `otp_mode`, `otp_delivery`, `username`, `password`, `needs`; or `error` | `OVPNImportReport.make` |
 | `route-entries.json` | `parse_list` | `lines` (one route per string), `outside` (`true` for bypass routes) | `entries` (normalized strings in first-occurrence order), or `error` | `RouteEntry.parseList` |
-| `tunnel-overlaps.json` | `find` | `config` (of the profile that is about to connect), `last` (what its tunnel had the last time: `address`, `routes`, `dns_servers`, `dns_domains`, and `is_part` if it did not get all that the server wanted; or `null`), `other` (the same of a tunnel that is up, and optional `left_out`: what the service says it did not set), `other_config` (optional: of its profile) | `routes` and `domains` (what both take, the narrower of each pair), `every_name` (both ask their own servers for every name), `takes_all_traffic`, `other_takes_all_traffic`, `traffic_conflict` (one carries all traffic, and the other does too, or takes more than a /8 of the public internet; or the profile carries all traffic, and the one that is up has routes past its tunnel, except to a server of either), `address_network` (that one has its address in and the other uses too, or `null`), `dns_servers`, `other_dns_servers` | `TunnelOverlap` (for Windows; the Mac asks `ConnectionManager.overlaps`) |
+| `tunnel-overlaps.json` | `find` | `config` (of the profile that is about to connect; for Cisco AnyConnect a line `remote` with its server), `last` (what its tunnel had the last time: `address`, `routes`, `dns_servers`, `dns_domains`, and `is_part` if it did not get all that the server wanted; or `null`), `other` (the same of a tunnel that is up, and optional `left_out`: what the service says it did not set, and `excluded`: networks that a Cisco AnyConnect server leaves out of its tunnel), `other_config` (optional: of its profile) | `routes` and `domains` (what both take, the narrower of each pair), `every_name` (both ask their own servers for every name), `takes_all_traffic`, `other_takes_all_traffic`, `traffic_conflict` (one carries all traffic, and the other does too, or takes more than a /8 of the public internet; or the profile carries all traffic, and the one that is up has routes past its tunnel, except to a server of either), `address_network` (that one has its address in and the other uses too, or `null`), `dns_servers`, `other_dns_servers` | `TunnelOverlap` (for Windows; the Mac asks `ConnectionManager.overlaps`) |
 | `share-files.json` | `decode` | `file` (the file's JSON; a string is the raw text) | `profile` (every field), `files` (name → text), or `error` | `ShareFile.decode` |
 | | `encode` | `profile` (missing fields take their defaults), `files` (name → text) | `file` (the JSON written; `files` in Base64; `passtunnel_profile` 2 for a Cisco AnyConnect, Palo Alto GlobalProtect or code-only profile, 1 otherwise) | `ShareFile.data` |
 | `slugs.json` | `make` | `profile_name`, `max_length` (optional, default 24) | `id` | `Slug.make` |
@@ -84,8 +83,11 @@ and other control characters, line separator) are written as `\uXXXX` escapes. E
 | | `is_valid` | `id` | `valid` | `Slug.isValid` |
 | `profile-merge.json` | `merge` | `original`, `edited`, `current` (profiles; missing fields take their defaults) | `merged` (every field), `changed_fields` | `ProfileMerge` |
 | `profile-json.json` | `save` | `stored` (the `profile.json` read), `type` (optional: the type it is changed to), `set` (optional: `key`/`value` pairs set in order, as `passtunnel set`) | `saved` (the `profile.json` written: every field, and the keys a newer version added unless the type changed), or `error` | `Profile` coding, `ProfileFields.set` |
+| | `check` | `profile` | `valid: true` or `error` (`invalid_field`): what the Mac app checks of the whole before it saves, namely user name, hosts and the Cisco AnyConnect fields | `Profile.checkUsername`, `checkHosts`, `checkAnyConnectFields` |
 | `profile-fields.json` | `set` | `type`, `key`, `value` (on a new profile `acme`) | `canonical_key`, `stored` (the value as `passtunnel show` prints it), or `error` | `ProfileFields.set` |
 | `anyconnect-servers.json` | `parse` | `url` (what the user pastes) | `server`: `host`, `port`, `usergroup`, or `null` when it is refused | `AnyConnectServer.parse` |
+| | `problem` | `url` | `problem`: why it is refused (`empty`, `scheme`, `user_info`, `query_or_fragment`, `percent_escape`, `host`, `port`, `group`), or `null` | `AnyConnectServer.problem` |
+| | `text` | `host`, `port`, `usergroup` | `text`: the address as the editor shows it | `AnyConnectServer.text` |
 | `globalprotect-servers.json` | `parse` | `url` (what the user pastes) | `server`: `host`, `port`, or `null` when it is refused (a path too) | `GlobalProtectServer.parse` |
 
 `inline`, `prepare` and `review` write `files` and `binary_files` into a new temporary folder: the

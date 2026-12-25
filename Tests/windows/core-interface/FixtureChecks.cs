@@ -12,8 +12,8 @@ static class FixtureChecks
 {
     public static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>For VPN types the first Windows version does not have.</summary>
-    static readonly string[] LeftOut = ["anyconnect-servers.json", "globalprotect-servers.json"];
+    /// <summary>For a VPN type that the Windows version does not have.</summary>
+    static readonly string[] LeftOut = ["globalprotect-servers.json"];
 
     /// <summary>File, group and the group's inputs, as in FixtureRunner.swift.</summary>
     static readonly (string File, string Group, string Inputs)[] Groups =
@@ -43,6 +43,10 @@ static class FixtureChecks
         ("slugs.json", "is_valid", "id"),
         ("profile-merge.json", "merge", "original edited current"),
         ("profile-json.json", "save", "stored type set"),
+        ("profile-json.json", "check", "profile"),
+        ("anyconnect-servers.json", "parse", "url"),
+        ("anyconnect-servers.json", "problem", "url"),
+        ("anyconnect-servers.json", "text", "host port usergroup"),
         ("profile-fields.json", "set", "type key value")
     ];
 

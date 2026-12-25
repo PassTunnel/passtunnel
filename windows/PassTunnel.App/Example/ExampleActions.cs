@@ -72,6 +72,18 @@ public sealed class ExampleActions(AppState app) : IAppActions
         return profile;
     }
 
+    public ProfileState? Save(AnyConnectState edit)
+    {
+        var profile = edit.Profile ?? ExampleData.AddAnyConnect(app, edit.Name.Trim(), DateTimeOffset.Now);
+        (profile.Name, profile.UserName, profile.Code) = (edit.Name.Trim(), edit.UserName.Trim(), edit.AsksCode ? null : edit.Secret.Code);
+        return profile;
+    }
+
+    public FormState Edit(ProfileState profile) => new AnyConnectState(profile, new("https://vpn.example.com/engineering", "Staff"), app, this);
+    public void Share(ProfileState profile, string path) => profile.Shared = string.Format(Texts.Shared, Path.GetFileName(path));
+    public string? Trust(ProfileState profile, TrustOffer offer) => null;
+    public string? UseGroup(ProfileState profile, string group) => null;
+
     public void Delete(ProfileState profile, string? held) => app.Remove(profile);
     public void CopyCode(ProfileState profile) => ShowCopied(isCopied => profile.CodeCopied = isCopied);
     public void CopyUserName(ProfileState profile) => ShowCopied(isCopied => profile.UserNameCopied = isCopied);

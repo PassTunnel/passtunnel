@@ -59,7 +59,8 @@ public sealed class Networks
     private static bool IsFull(TunnelInfo tunnel) => tunnel.Routes is [All];
 
     private static bool IsSame(TunnelInfo one, TunnelInfo other) =>
-        one.Address == other.Address && one.Routes.SequenceEqual(other.Routes) && one.DnsServers.SequenceEqual(other.DnsServers) && one.DnsDomains.SequenceEqual(other.DnsDomains);
+        one.Address == other.Address && one.Routes.SequenceEqual(other.Routes) && one.DnsServers.SequenceEqual(other.DnsServers) && one.DnsDomains.SequenceEqual(other.DnsDomains)
+        && (one.Excluded ?? []).SequenceEqual(other.Excluded ?? []);
 
     private void Save()
     {

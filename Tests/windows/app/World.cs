@@ -51,6 +51,7 @@ internal sealed class World
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
     public FakeNetwork Network { get; } = new();
+    public FakePrograms SignIns { get; } = new();
     public FakeUpdateFolder UpdateFolder { get; } = new();
     public FakeInstaller Installer { get; }
 
@@ -82,7 +83,7 @@ internal sealed class World
         Loop = new();
         SynchronizationContext.SetSynchronizationContext(Loop);
         Desktop = new();
-        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network));
+        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network, SignIns));
         Loop.Settle();
     }
 

@@ -15,15 +15,7 @@ internal sealed record ReconnectRecord(
     public const string Waiting = "waiting", NoNetwork = "no_network", Connecting = "connecting", GaveUp = "stopped";
     private const string FileName = "reconnect.json";
 
-    private static readonly (int Id, DateTimeOffset Started) self = Self();
-
-    private static (int, DateTimeOffset) Self()
-    {
-        using var process = System.Diagnostics.Process.GetCurrentProcess();
-        return (process.Id, process.StartTime.ToUniversalTime());
-    }
-
-    public static ReconnectRecord New(string profile, string phase, int number, int of) => new(profile, self.Id, self.Started, phase, number, of);
+    public static ReconnectRecord New(string profile, string phase, int number, int of) => new(profile, AppProcess.Id, AppProcess.Started, phase, number, of);
 
     public static IReadOnlyList<ReconnectRecord> Load(IFiles files)
     {
@@ -49,17 +41,5 @@ internal sealed record ReconnectRecord(
         catch (Exception) { /* The command asks whether the app of it still runs. */ }
     }
 
-    /// Whether the app that wrote it still runs. Windows gives the number of a process that has ended to another one.
-    public bool IsAlive
-    {
-        get
-        {
-            try
-            {
-                using var process = System.Diagnostics.Process.GetProcessById(Process);
-                return Math.Abs((process.StartTime.ToUniversalTime() - Started).TotalSeconds) < 2;
-            }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
-        }
-    }
+    public bool IsAlive => AppProcess.IsAlive(Process, Started);
 }

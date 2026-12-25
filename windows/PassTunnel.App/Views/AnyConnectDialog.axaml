@@ -1,0 +1,106 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:PassTunnel.App.Controls" xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             xmlns:v="using:PassTunnel.App.Views"
+             x:Class="PassTunnel.App.Views.AnyConnectDialog" x:DataType="s:AnyConnectState">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <StackPanel Margin="24,20,24,12" Spacing="4">
+      <TextBlock Classes="dialogTitle" Text="{Binding Title}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+      <TextBlock Classes="quiet wrap" FontSize="13" Text="{Binding From}" IsVisible="{Binding IsShared}" />
+    </StackPanel>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="24,2,24,20" Spacing="14">
+        <StackPanel Spacing="5">
+          <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
+          <TextBox x:Name="NameField" AutomationProperties.Name="{x:Static t:Texts.Name}" Text="{Binding Name}" MaxLength="{x:Static s:ProfileState.MaxName}" />
+        </StackPanel>
+        <StackPanel Spacing="5">
+          <Label Target="ServerField" Content="{x:Static t:Texts.Server}" Padding="0" />
+          <TextBox x:Name="ServerField" AutomationProperties.Name="{x:Static t:Texts.Server}" Text="{Binding Server}"
+                   PlaceholderText="https://vpn.example.com" AutomationProperties.HelpText="{x:Static t:Texts.AnyConnectServerHint}" />
+          <TextBlock Classes="note" Text="{x:Static t:Texts.AnyConnectServerHint}" />
+        </StackPanel>
+        <StackPanel Spacing="5">
+          <Label Target="GroupField" Content="{x:Static t:Texts.GroupLabel}" Padding="0" />
+          <TextBox x:Name="GroupField" AutomationProperties.Name="{x:Static t:Texts.GroupLabel}" Text="{Binding Group}"
+                   PlaceholderText="{x:Static t:Texts.GroupPlaceholder}" AutomationProperties.HelpText="{x:Static t:Texts.GroupHint}" />
+          <TextBlock Classes="note" Text="{x:Static t:Texts.GroupHint}" />
+        </StackPanel>
+        <c:Columns MinColumnWidth="180">
+          <StackPanel Spacing="5">
+            <Label Target="UserField" Content="{x:Static t:Texts.UserName}" Padding="0" />
+            <TextBox x:Name="UserField" AutomationProperties.Name="{x:Static t:Texts.UserName}" Text="{Binding UserName}" />
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <DockPanel>
+              <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksPassword}"
+                        AutomationProperties.Name="{x:Static t:Texts.AskPasswordEachTime}" />
+              <Label Target="PasswordField" Content="{x:Static t:Texts.Password}" Padding="0" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBox x:Name="PasswordField" AutomationProperties.Name="{x:Static t:Texts.Password}" Text="{Binding Password}" PasswordChar="•" PlaceholderText="{Binding PasswordHint}"
+                     IsVisible="{Binding !AsksPassword}" />
+            <TextBlock Classes="note" Text="{Binding AskPasswordWhy}" IsVisible="{Binding AsksPassword}" />
+          </StackPanel>
+        </c:Columns>
+        <StackPanel Spacing="5">
+          <DockPanel>
+            <CheckBox DockPanel.Dock="Right" Classes="beside" Content="{x:Static t:Texts.AskEachTime}" IsChecked="{Binding AsksCode}"
+                      AutomationProperties.Name="{x:Static t:Texts.AskCodeEachTime}" />
+            <TextBlock Text="{x:Static t:Texts.OneTimeCode}" VerticalAlignment="Center" />
+          </DockPanel>
+          <Panel IsVisible="{Binding !AsksCode}"><v:SecretField DataContext="{Binding Secret}" /></Panel>
+          <TextBlock Classes="note" Text="{Binding AskCodeWhy}" IsVisible="{Binding AsksCode}" />
+        </StackPanel>
+        <StackPanel Spacing="5" IsVisible="{Binding HasFormat}">
+          <Label Target="FormatField" Content="{x:Static t:Texts.CodeDelivery}" Padding="0" />
+          <ComboBox x:Name="FormatField" AutomationProperties.Name="{x:Static t:Texts.CodeDelivery}" MinWidth="200" ItemsSource="{Binding Formats}" SelectedIndex="{Binding FormatIndex}" />
+        </StackPanel>
+        <StackPanel Spacing="5">
+          <Label Target="PinField" Content="{x:Static t:Texts.ServerKey}" Padding="0" />
+          <TextBox x:Name="PinField" AutomationProperties.Name="{x:Static t:Texts.ServerKey}" Text="{Binding Pin}" FontFamily="{DynamicResource MonoFont}"
+                   PlaceholderText="{x:Static t:Texts.ServerKeyPlaceholder}" AutomationProperties.HelpText="{x:Static t:Texts.ServerKeyHint}" />
+          <TextBlock Classes="note" Text="{x:Static t:Texts.ServerKeyHint}" />
+        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.TlsOnly}" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.TlsOnlyWhy}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding TlsOnly}"
+                        AutomationProperties.Name="{x:Static t:Texts.TlsOnly}" AutomationProperties.HelpText="{x:Static t:Texts.TlsOnlyWhy}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="wrap" Text="{x:Static t:Texts.ReconnectByItself}" />
+            <TextBlock Classes="note" Text="{Binding ReconnectWhy}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Reconnects}" IsEnabled="{Binding CanReconnect}"
+                        AutomationProperties.Name="{x:Static t:Texts.ReconnectByItself}" AutomationProperties.HelpText="{Binding ReconnectWhy}" />
+        </Grid>
+        <ItemsControl ItemsSource="{Binding Notes}" IsVisible="{Binding HasNotes}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <c:Glyph Classes="quiet" Size="18" Data="{StaticResource IconInfo}" VerticalAlignment="Top" />
+                <TextBlock Grid.Column="1" Classes="note" Text="{Binding}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Classes="note" Text="{x:Static t:Texts.EditConnected}" IsVisible="{Binding IsActive}" />
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <StackPanel Spacing="12">
+        <TextBlock Classes="wrap bad" FontSize="13" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                   AutomationProperties.LiveSetting="Polite" />
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+          <Button Classes="danger" Content="{x:Static t:Texts.DeleteMore}" Command="{Binding Delete}" IsVisible="{Binding CanDelete}" />
+          <TextBlock Grid.Column="1" Classes="note" VerticalAlignment="Center" Text="{Binding NextStep}" />
+          <Button Grid.Column="2" Classes="main" MinWidth="104" Content="{Binding SaveText}" Command="{Binding Save}" IsEnabled="{Binding CanSave}" IsDefault="True" />
+          <Button Grid.Column="3" MinWidth="104" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

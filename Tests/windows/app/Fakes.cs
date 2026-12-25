@@ -169,7 +169,7 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
 }
 
 /// What the service was asked, copied before the app wipes it.
-internal sealed record Asked(string Op, string? Config, string? UserName, string? Secret, bool? OneTime, DateTimeOffset At, Request Original);
+internal sealed record Asked(string Op, string? Config, string? UserName, string? Secret, bool? OneTime, DateTimeOffset At, Request Original, string? Cookie = null);
 
 /// Answers as the check says: with a reply, a failure, late or never. As the real one, it has a connection for each profile, and tells how the last one
 /// of each ended.
@@ -274,7 +274,8 @@ internal sealed class FakeService : IService
     public async Task<Reply> Send(Request request)
     {
         static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
-        All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
+        All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request, Text(request.AnyConnect?.Cookie)));
+        if (request is { AnyConnect: not null, ProfileId: { } own }) anyConnects.Add(own);
         if (request is { Op: "disconnect", SessionId: null }) Interlocked.Increment(ref NamelessEnds);
         if (request.Op == "connect")
         {
@@ -347,6 +348,7 @@ internal sealed class FakeService : IService
         Connect = request =>
         {
             if (request.ProfileId is { } id && Of(id) != null) return Task.FromResult(new Reply("already_connected"));
+            if (request.AnyConnect != null && sessions.Find(session => anyConnects.Contains(session.ProfileId ?? "")) is { } other) return Task.FromResult(new Reply(ConnectCodes.OneAnyConnect, other.ProfileId));
             if (sessions.Count >= Limit) return Task.FromResult(new Reply("too_many_connections"));
             return Task.FromResult(Put(Connected with { ProfileId = request.ProfileId, SessionId = request.SessionId, Since = time.GetUtcNow(), Tunnel = Tunnels.GetValueOrDefault(request.ProfileId ?? "", Connected.Tunnel!) }));
         };
@@ -360,6 +362,9 @@ internal sealed class FakeService : IService
         };
         AnswersStatus = null;
     }
+
+    /// The profiles that came with a session of such a server.
+    private readonly HashSet<string> anyConnects = [];
 
     /// What each profile gets, if not that of `Connected`.
     public Dictionary<string, TunnelInfo> Tunnels { get; } = [];

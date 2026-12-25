@@ -28,6 +28,68 @@ public struct AnyConnectServer: Equatable, Sendable {
         guard split.path.isEmpty || OpenConnectAuthConfig.isValidUsergroup(split.path) else { return nil }
         return AnyConnectServer(host: split.host, port: split.port, usergroup: split.path)
     }
+
+    /// Why a server address is not one `parse` takes. The raw values are the C interface's words for it.
+    public enum Problem: String, Equatable, Sendable {
+        case empty
+        /// A scheme other than `https://`.
+        case scheme
+        /// A user name or password in the address (`alice@`).
+        case userInfo = "user_info"
+        /// A query or a fragment (`?`, `#`).
+        case queryOrFragment = "query_or_fragment"
+        /// Percent escapes.
+        case percentEscape = "percent_escape"
+        case host
+        case port
+        /// The path after the host (the user group) is not one `OpenConnectAuthConfig.isValidUsergroup` takes.
+        case group
+        /// Palo Alto GlobalProtect: a path after the host, which a GlobalProtect address never has
+        /// (`GlobalProtectServer.parse`; `/global-protect/…` pasted from a browser).
+        case path
+    }
+
+    /// Why `text` is not a server address (`parse`), or nil when it is one.
+    public static func problem(of text: String) -> Problem? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .empty }
+        if parse(trimmed) != nil { return nil }
+        if trimmed.contains("@") { return .userInfo }
+        if trimmed.contains("?") || trimmed.contains("#") { return .queryOrFragment }
+        if trimmed.contains("%") { return .percentEscape }
+        var rest = Substring(trimmed)
+        if let schemeEnd = rest.range(of: "://") {
+            if rest[..<schemeEnd.lowerBound].lowercased() != "https" { return .scheme }
+            rest = rest[schemeEnd.upperBound...]
+        }
+        let slash = rest.firstIndex(of: "/")
+        let authority = rest[..<(slash ?? rest.endIndex)]
+        if let slash {
+            let path = rest[rest.index(after: slash)...]
+            if !path.isEmpty, !OpenConnectAuthConfig.isValidUsergroup(String(path)) { return .group }
+        }
+        // The port: after the closing bracket of an IPv6 literal, else after the only colon.
+        var portText: Substring?
+        if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
+            let after = authority[authority.index(after: close)...]
+            if after.hasPrefix(":") { portText = after.dropFirst() }
+        } else if authority.filter({ $0 == ":" }).count == 1, let colon = authority.firstIndex(of: ":") {
+            portText = authority[authority.index(after: colon)...]
+        }
+        if let portText, parse("https://vpn.example.com:" + portText) == nil { return .port }
+        return .host
+    }
+
+    /// The address a profile's server is shown as: `https://` and the host (an IPv6 literal in brackets), `:port`
+    /// unless 443, and `/usergroup` when there is one. Empty without a host.
+    public static func text(host: String, port: Int, usergroup: String) -> String {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return "" }
+        var text = "https://" + (h.contains(":") ? "[\(h)]" : h)
+        if port != 443 { text += ":\(port)" }
+        if !usergroup.isEmpty { text += "/" + usergroup }
+        return text
+    }
 }
 
 /// The part of a server address both openconnect types share: `[https://]host[:port][/path]`.

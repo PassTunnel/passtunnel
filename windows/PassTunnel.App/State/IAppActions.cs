@@ -19,7 +19,7 @@ public interface IAppActions
     /// Ends these, and no other.
     void Disconnect(IReadOnlyList<Stranger> strangers);
 
-    /// Reads an .ovpn file and shows its review, or why it cannot be added.
+    /// Reads an .ovpn file and shows its review, or a shared profile and shows its form, or why it cannot be added.
     void OpenFile(string path);
 
     /// Reads the clipboard into `secret`: a picture of a QR code, or text.
@@ -48,6 +48,21 @@ public interface IAppActions
 
     /// Adds the account or changes it. Null when it could not be saved. Then `edit` says why.
     ProfileState? Save(AccountState edit);
+
+    /// Also for a Cisco AnyConnect profile.
+    ProfileState? Save(AnyConnectState edit);
+
+    /// The form of a Cisco AnyConnect profile, with what is saved.
+    FormState Edit(ProfileState profile);
+
+    /// Writes a shared profile, without a user name, a password or a secret. A notice on the page says whether it worked.
+    void Share(ProfileState profile, string path);
+
+    /// Null, or why the profile does not trust that key now.
+    string? Trust(ProfileState profile, TrustOffer offer);
+
+    /// Saves the group for the sign-in. Null, or why it could not be saved.
+    string? UseGroup(ProfileState profile, string group);
     /// <param name="held">`HeldBy` when the user was asked. If there is another connection by now, they are asked again.</param>
     void Delete(ProfileState profile, string? held);
     void CopyUserName(ProfileState profile);

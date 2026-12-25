@@ -11,6 +11,10 @@
     <DataTemplate DataType="s:EditState"><v:EditDialog /></DataTemplate>
     <DataTemplate DataType="s:AccountState"><v:AccountDialog /></DataTemplate>
     <DataTemplate DataType="s:CredentialQuestion"><v:CredentialDialog /></DataTemplate>
+    <DataTemplate DataType="s:AnyConnectState"><v:AnyConnectDialog /></DataTemplate>
+    <DataTemplate DataType="s:CodeQuestion"><v:CodeDialog /></DataTemplate>
+    <DataTemplate DataType="s:TrustQuestion"><v:TrustDialog /></DataTemplate>
+    <DataTemplate DataType="s:GroupQuestion"><v:GroupDialog /></DataTemplate>
     <DataTemplate DataType="s:DeleteQuestion"><v:DeleteDialog /></DataTemplate>
     <DataTemplate DataType="s:OverlapQuestion"><v:OverlapDialog /></DataTemplate>
     <DataTemplate DataType="s:QuitQuestion"><v:QuitDialog /></DataTemplate>

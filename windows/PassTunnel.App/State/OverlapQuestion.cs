@@ -7,12 +7,14 @@ namespace PassTunnel.App.State;
 /// <param name="TrafficConflict">One carries all traffic, and the other does too, or takes a large part of the internet. Or this profile does, and the other has routes past its tunnel.</param>
 /// <param name="AddressNetwork">One has its address in it, and the other uses it too. Or null.</param>
 /// <param name="Held">The one connection of the other profile that is there now, as `IAppActions.HeldBy`.</param>
+/// <param name="IsOnlyOne">Both are Cisco AnyConnect, and this version has one of those at a time.</param>
 public sealed record Overlap(
     ProfileState Other, IReadOnlyList<string> Routes, IReadOnlyList<string> Domains, bool EveryName = false, bool TakesAllTraffic = false,
-    bool OtherTakesAllTraffic = false, bool TrafficConflict = false, string? AddressNetwork = null, string? DnsServer = null, string? OtherDnsServer = null, string? Held = null)
+    bool OtherTakesAllTraffic = false, bool TrafficConflict = false, string? AddressNetwork = null, string? DnsServer = null, string? OtherDnsServer = null, string? Held = null,
+    bool IsOnlyOne = false)
 {
     /// Otherwise the service refuses the second one.
-    public bool CanBoth => !TrafficConflict && AddressNetwork == null;
+    public bool CanBoth => !IsOnlyOne && !TrafficConflict && AddressNetwork == null;
     public bool IsEmpty => Routes.Count == 0 && Domains.Count == 0 && !EveryName && !TakesAllTraffic && !OtherTakesAllTraffic && CanBoth;
 }
 
@@ -81,7 +83,7 @@ public sealed class OverlapQuestion : DialogState
         var names = Names.Join(others);
         Title = string.Format(CanBoth ? Texts.OverlapTitle : Texts.SwitchQuestion, profile.Name, names);
         Text = CanBoth ? string.Format(others.Count == 1 ? Texts.OverlapText : Texts.OverlapTextMany, names, profile.Name)
-            : string.Join("\n\n", asked.Select(overlap => overlap.AddressNetwork is { } network
+            : string.Join("\n\n", asked.Select(overlap => overlap.IsOnlyOne ? string.Format(Texts.OverlapOnlyOne, profile.Name, overlap.Other.Name) : overlap.AddressNetwork is { } network
                 ? string.Format(Texts.OverlapAddress, profile.Name, overlap.Other.Name, network) : string.Format(Texts.OverlapAllTraffic, profile.Name, overlap.Other.Name)));
         Hint = string.Format(Texts.SwitchHint, profile.Name, names);
     }

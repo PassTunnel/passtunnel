@@ -44,7 +44,7 @@ internal static class WholeWay
         {
             SynchronizationContext.SetSynchronizationContext(loop);
             State = LiveActions.Start(new(
-                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, service, desktop, new FakeClipboard(), TimeProvider.System, new Updater(new FakeReleases(), new FakeUpdateFolder(), new FakeInstaller(new()), null, SettingsState.AppVersion), network));
+                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, service, desktop, new FakeClipboard(), TimeProvider.System, new Updater(new FakeReleases(), new FakeUpdateFolder(), new FakeInstaller(new()), null, SettingsState.AppVersion), network, new ConnectProgram()));
             Actions.CheckService();
         }
 

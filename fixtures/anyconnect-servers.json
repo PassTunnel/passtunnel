@@ -234,5 +234,89 @@
       "url": " \t",
       "server": null
     }
+  ],
+  "problem": [
+    {
+      "url": "https://vpn.example.com:8443/engineering",
+      "problem": null
+    },
+    {
+      "url": "",
+      "problem": "empty"
+    },
+    {
+      "url": "  ",
+      "problem": "empty"
+    },
+    {
+      "url": "http://vpn.example.com",
+      "problem": "scheme"
+    },
+    {
+      "url": "https://alice@vpn.example.com",
+      "problem": "user_info"
+    },
+    {
+      "url": "https://vpn.example.com/?token=1",
+      "problem": "query_or_fragment"
+    },
+    {
+      "url": "https://vpn.example.com/#a",
+      "problem": "query_or_fragment"
+    },
+    {
+      "url": "https://vpn.example.com/a%20b",
+      "problem": "percent_escape"
+    },
+    {
+      "url": "https://vpn example.com",
+      "problem": "host"
+    },
+    {
+      "url": "https://2001:db8::1",
+      "problem": "host"
+    },
+    {
+      "url": "https://vpn.example.com:0",
+      "problem": "port"
+    },
+    {
+      "url": "https://[2001:db8::1]:70000",
+      "problem": "port"
+    },
+    {
+      "url": "https://vpn.example.com/a b",
+      "problem": "group"
+    },
+    {
+      "url": "https://vpn.example.com/../admin",
+      "problem": "group"
+    }
+  ],
+  "text": [
+    {
+      "host": "vpn.example.com",
+      "port": 443,
+      "usergroup": "",
+      "text": "https://vpn.example.com"
+    },
+    {
+      "host": "vpn.example.com",
+      "port": 8443,
+      "usergroup": "engineering",
+      "text": "https://vpn.example.com:8443/engineering"
+    },
+    {
+      "host": "2001:db8::1",
+      "port": 443,
+      "usergroup": "",
+      "text": "https://[2001:db8::1]"
+    },
+    {
+      "host": "",
+      "port": 443,
+      "usergroup": "engineering",
+      "text": ""
+    }
   ]
 }

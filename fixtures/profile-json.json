@@ -746,5 +746,147 @@
         "username": ""
       }
     }
+  ],
+  "check": [
+    {
+      "name": "everything as it should be",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "alice",
+        "port": 8443,
+        "usergroup": "engineering",
+        "authgroup": "Staff",
+        "server_cert": "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "valid": true
+    },
+    {
+      "name": "no server yet",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "username": "alice"
+      },
+      "valid": true
+    },
+    {
+      "name": "a host with a port",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com:443",
+        "username": "alice"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "host"
+      }
+    },
+    {
+      "name": "a user name with a line break",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "ali\nce"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "username"
+      }
+    },
+    {
+      "name": "a user group that climbs up",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "alice",
+        "usergroup": "../admin"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "usergroup"
+      }
+    },
+    {
+      "name": "a group with = at the start",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "alice",
+        "authgroup": "=Staff"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "authgroup"
+      }
+    },
+    {
+      "name": "half a pin",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "alice",
+        "server_cert": "pin-sha256:AAAA"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "server_cert"
+      }
+    },
+    {
+      "name": "no password",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "alice",
+        "password_mode": "none"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "password_mode"
+      }
+    },
+    {
+      "name": "a template of two lines",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "anyconnect",
+        "host": "vpn.example.com",
+        "username": "alice",
+        "otp_mode": "totp",
+        "otp_delivery": "combined",
+        "otp_template": "{password}\n{otp}"
+      },
+      "error": {
+        "kind": "invalid_field",
+        "detail": "otp_template"
+      }
+    },
+    {
+      "name": "the same rules are not for OpenVPN",
+      "profile": {
+        "id": "acme",
+        "name": "Acme",
+        "type": "openvpn",
+        "password_mode": "none"
+      },
+      "valid": true
+    }
   ]
 }

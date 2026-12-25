@@ -8,7 +8,7 @@ namespace PassTunnel.App.Live;
 
 /// A profile as it is on disk. What is secret is only here in its encrypted form.
 /// <param name="Data">`profile.json` as the Mac app has it.</param>
-/// <param name="Config">Encrypted: it has the private key. Null for an account, which has no VPN.</param>
+/// <param name="Config">Encrypted: it has the private key. Null for an account, which has no VPN, and for Cisco AnyConnect, which has only what is in `Data`.</param>
 /// <param name="LeftOut">Its lines that the service leaves out, to show them without decrypting it.</param>
 public sealed record StoredProfile(
     string Id, JsonObject Data, string Server, string Transport, byte[]? Config, byte[]? Password, byte[]? CodeSecret,
@@ -21,12 +21,32 @@ public sealed record StoredProfile(
 
     /// `VPNType.code` of the library: a user name, a password and a code, any of them, and nothing to connect.
     public bool IsAccount => (string?)Data["type"] == "code";
+    public bool IsAnyConnect => (string?)Data["type"] == "anyconnect";
+
+    // Of Cisco AnyConnect alone, as on the Mac.
+    public string Host => (string?)Data["host"] ?? "";
+    public int Port => (int?)Data["port"] ?? 443;
+    public string UserGroup => (string?)Data["usergroup"] ?? "";
+    public string Group => (string?)Data["authgroup"] ?? "";
+
+    /// The key of the server that is trusted, `pin-sha256:` and 44 characters, or empty.
+    public string Pin => (string?)Data["server_cert"] ?? "";
+    public bool TlsOnly => (bool?)Data["tls_only"] == true;
+
+    // A Mac has them, and this version does not follow them. They stay as they are.
+    public bool HasClientCertificate => Data["client_identity"] != null;
+    public bool SetsDns => (bool?)Data["set_dns"] != false;
+    public bool SetsRoutes => (bool?)Data["set_routes"] != false;
+
     public bool HasCodes => (string?)Data["otp_mode"] == "totp";
     public bool SignsIn => !IsAccount && (string?)Data["password_mode"] != "none";
 
     /// The user types it at each connect, and it is never stored.
     public bool AsksPassword => !IsAccount && (string?)Data["password_mode"] == "ask";
     public bool AsksCode => SignsIn && (string?)Data["otp_mode"] == "ask";
+
+    /// The server of an AnyConnect profile asks for the code itself, and it is made or typed only then.
+    public bool AnswersWithCode => IsAnyConnect && SendsCodeSeparately;
 
     /// `autoReconnect` of the Mac. Only for a profile that asks for nothing: what the user typed is not kept for it.
     public bool Reconnects => !IsAccount && !AsksPassword && !AsksCode && (bool?)Data["auto_reconnect"] == true;
@@ -63,9 +83,15 @@ public sealed record ProfileChange
     /// `StoredProfile.Reconnects`. A profile that asks for something never does.
     public bool? Reconnects { get; init; }
 
+    /// For Cisco AnyConnect.
+    public AnyConnectChange? AnyConnect { get; init; }
+
     /// Of an account, which can be without one.
     public bool RemovesPassword { get; init; }
 }
+
+/// <param name="Shared">What a shared file has beside that, to keep it. For a new profile alone.</param>
+public sealed record AnyConnectChange(string Host, int Port, string UserGroup, string Group, string Pin, bool TlsOnly, bool SendsCodeSeparately, JsonObject? Shared = null);
 
 /// The profiles, one file for each. So a save is one write, and a damaged file takes nothing else with it.
 public sealed class ProfileStore(IFiles files, IProtector protector, Library library)
@@ -115,13 +141,19 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         byte[]? Bytes(string key) => (string?)file[key] is { } text ? Convert.FromBase64String(text) : null;
         // The library reads it too, so that one that it would not take is noticed here and not in the middle of a connect.
         var data = library.SaveProfile(file["profile"]!.AsObject());
-        if ((string?)data["type"] is not ("openvpn" or "code") || (string?)data["id"] != id || string.IsNullOrEmpty((string?)data["name"]))
+        if ((string?)data["type"] is not ("openvpn" or "code" or "anyconnect") || (string?)data["id"] != id || string.IsNullOrEmpty((string?)data["name"]))
             throw new InvalidDataException("another profile");
         var profile = new StoredProfile(
             id, data, (string)file["server"]!, (string)file["transport"]!, Bytes("config"),
             Bytes("password"), Bytes("code_secret"),
             [.. (file["left_out"]?.AsArray() ?? []).Select(line => new ProfileLine((int)line!["line"]!, (string)line["text"]!))]);
-        if (profile.IsAccount != (profile.Config == null)) throw new InvalidDataException("a VPN without a configuration, or an account with one");
+        if ((profile.IsAccount || profile.IsAnyConnect) != (profile.Config == null)) throw new InvalidDataException("a VPN without a configuration, or an account with one");
+        if (profile.IsAnyConnect)
+        {
+            library.CheckProfile(data);
+            if (profile.Host.Length == 0 || profile.UserName.Length == 0) throw new InvalidDataException("no server or no user name");
+            _ = (profile.Port, profile.UserGroup, profile.Group, profile.Pin, profile.TlsOnly, profile.HasClientCertificate, profile.SetsDns, profile.SetsRoutes);
+        }
         // Everything is read from `Data` once here, where what is wrong with it is this file's damage, and not later in the middle of something.
         _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Reconnects, profile.Delivery, profile.Template);
         library.Codes("00"u8.ToArray(), profile.Codes, DateTimeOffset.UnixEpoch);
@@ -135,7 +167,9 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         var id = library.NewId(change.Name, IsTaken);
         var last = profiles.Values.Select(profile => profile.Order).DefaultIfEmpty(-1).Max();
         var order = last == int.MaxValue ? last : last + 1;
-        var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = change.IsAccount ? "code" : "openvpn", ["order"] = order };
+        var data = change.AnyConnect?.Shared is { } shared ? Library.Kept(shared) : [];
+        (data["id"], data["name"], data["order"]) = (id, change.Name, order);
+        data["type"] = change.IsAccount ? "code" : change.AnyConnect != null ? "anyconnect" : "openvpn";
         return Save(new StoredProfile(id, data, "", "", null, null, null, []), change);
     }
 
@@ -163,6 +197,14 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
                 LeftOut = [.. report.LeftOut.Select(line => new ProfileLine(line.Line, line.Text))]
             };
         }
+        if (change.AnyConnect is { } server)
+        {
+            fields.AddRange([
+                ("host", server.Host), ("port", $"{server.Port}"), ("usergroup", server.UserGroup), ("authgroup", server.Group), ("server_cert", server.Pin),
+                ("tls_only", server.TlsOnly ? "true" : "false"), ("otp_delivery", server.SendsCodeSeparately ? "separate" : "combined")
+            ]);
+            profile = profile with { Server = Library.Address(server.Host, server.Port), Transport = "TLS" };
+        }
         var signsIn = !old.IsAccount && (change.Report?.SignsIn ?? old.SignsIn);
         var asksPassword = signsIn && (change.AsksPassword ?? old.AsksPassword);
         var asksCode = signsIn && (change.AsksCode ?? old.AsksCode);
@@ -184,6 +226,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         fields.Add(("otp_mode", asksCode ? "ask" : profile.CodeSecret != null ? "totp" : "none"));
         if (!old.IsAccount) fields.Add(("auto_reconnect", (change.Reconnects ?? old.Reconnects) && !asksPassword && !asksCode ? "true" : "false"));
         profile = profile with { Data = library.SaveProfile(data, [.. fields]) };
+        if (profile.IsAnyConnect) library.CheckProfile(profile.Data);
         var file = new JsonObject
         {
             ["version"] = profile.AsksPassword || profile.AsksCode ? VersionThatAsks : Version, ["profile"] = profile.Data.DeepClone(), ["server"] = profile.Server, ["transport"] = profile.Transport,
@@ -198,7 +241,10 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
 
     /// The caller wipes them.
     public byte[] Config(StoredProfile profile) =>
-        protector.Unprotect(profile.Config ?? throw new InvalidOperationException("an account has none"), ConfigPurpose);
+        protector.Unprotect(profile.Config ?? throw new InvalidOperationException("only an OpenVPN profile has one"), ConfigPurpose);
+
+    /// What tells which server a profile has, for the question what goes past a tunnel (`Library.Overlap`).
+    public byte[] ServerLines(StoredProfile profile) => profile.IsAnyConnect ? SecretBytes.From($"remote {profile.Host} {profile.Port}\n") : Config(profile);
     public byte[]? Password(StoredProfile profile) => profile.Password is { } data ? protector.Unprotect(data, PasswordPurpose) : null;
     public byte[]? CodeSecret(StoredProfile profile) => profile.CodeSecret is { } data ? protector.Unprotect(data, CodePurpose) : null;
 
@@ -207,7 +253,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     {
         try
         {
-            if (!profile.IsAccount) SecretBytes.Wipe(Config(profile));
+            if (profile.Config != null) SecretBytes.Wipe(Config(profile));
             SecretBytes.Wipe(Password(profile));
             SecretBytes.Wipe(CodeSecret(profile));
             return true;

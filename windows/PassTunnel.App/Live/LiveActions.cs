@@ -8,7 +8,7 @@ namespace PassTunnel.App.Live;
 /// Everything the app needs from outside, so that the checks can give it something else.
 public sealed record Surroundings(
     IFiles Files, IProtector Protector, Library Library, IService Service, IDesktop Desktop, IClipboard Clipboard, TimeProvider Time,
-    Updater Updater, INetwork Network);
+    Updater Updater, INetwork Network, ISignInPrograms SignIns);
 
 /// The real app behind the views. Everything runs on the thread of the window.
 public sealed class LiveActions : IAppActions, IConnectorEvents
@@ -51,7 +51,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         store = new ProfileStore(files, from.Protector, library);
         copied = new CopiedCode(clipboard, time);
         connector = new Connector(
-            from.Service, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this,
+            from.Service, from.SignIns, store, library, new UsedCodes(files, from.Protector, time.GetUtcNow()), files, time, () => preferences.WaitForFreshCode, this,
             () => reconnector!.HasMoved, Conflict);
         reconnector = new Reconnector(connector, store, from.Network, files, time);
         networks = new Networks(files);
@@ -92,7 +92,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private ProfileState Insert(StoredProfile stored)
     {
-        var profile = new ProfileState(app, this) { Id = stored.Id, IsAccount = stored.IsAccount };
+        var profile = new ProfileState(app, this) { Id = stored.Id, IsAccount = stored.IsAccount, IsAnyConnect = stored.IsAnyConnect };
         Show(stored, profile);
         app.Insert(profile);
         return profile;
@@ -125,6 +125,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             ShowCode(profile);
         }
         connector.Tick();
+        ShowCodeQuestion();
         reconnector.Tick();
         updates?.Tick();
         updating?.Tick();
@@ -201,9 +202,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private static bool Try(Action action) => Problem(action) == null;
 
     /// Why it did not work, for the user.
-    private static string? Problem(Action action)
+    /// <param name="passesField">The caller has words for each field.</param>
+    private static string? Problem(Action action, bool passesField = false)
     {
         try { action(); }
+        catch (RefusedInput e) when (passesField && e.Kind == "invalid_field") { throw; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException) { return Texts.CannotSave; }
         catch (Exception e) when (e is RefusedInput or CoreException) { return Texts.CannotSaveText; }
         return null;
@@ -213,6 +216,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public async void OpenFile(string path)
     {
+        if (string.Equals(Path.GetExtension(path), ShareExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            OpenShare(path);
+            return;
+        }
         var (report, refusal) = await Read(path);
         if (report == null)
         {
@@ -478,6 +486,212 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         return profile;
     }
 
+    // MARK: Cisco AnyConnect
+
+    private const string ShareExtension = ".passtunnel";
+
+    /// A shared profile, from this app or from a Mac.
+    private async void OpenShare(string path)
+    {
+        var (profile, refusal) = await ReadShare(path);
+        if (profile == null)
+        {
+            if (app.Page is not AddState) app.StartAdd();
+            (app.Page as AddState)?.Refuse(Path.GetFileName(path), refusal!);
+            return;
+        }
+        var data = new StoredProfile("", profile, "", "", null, null, null, []);
+        var separately = data.SendsCodeSeparately;
+        var form = new AnyConnectState(null, FieldsOf(data), app, this)
+        {
+            Source = profile, From = string.Format(Texts.ShareFrom, Path.GetFileName(path)), Notes = NotesOf(data), Name = ProfileState.ShortName(data.Name.Length > 0 ? data.Name : Path.GetFileNameWithoutExtension(path)),
+            AsksPassword = data.AsksPassword, AsksCode = (string?)profile["otp_mode"] == "ask", FormatIndex = separately ? 0 : 1 + (int)FormatOf(data)
+        };
+        form.Secret.IsRequired = data.HasCodes;
+        form.Reconnects = (bool?)profile["auto_reconnect"] == true;
+        app.Dialog = form;
+    }
+
+    private async Task<(System.Text.Json.Nodes.JsonObject?, string?)> ReadShare(string path)
+    {
+        try
+        {
+            // Not on this thread: the file can be on a slow network drive.
+            var profile = await Task.Run(() =>
+            {
+                using var file = File.OpenRead(path);
+                if (file.Length > MaxFile) return null;
+                var content = new byte[file.Length];
+                file.ReadExactly(content);
+                return library.ReadShare(new System.Text.UTF8Encoding(false, true).GetString(content));
+            });
+            if (profile == null) return (null, Texts.CannotAddShare);
+            return (string?)profile["type"] switch
+            {
+                "anyconnect" => (profile, null),
+                "openvpn" => (null, Texts.CannotAddShareOpenVpn),
+                "code" => (null, Texts.CannotAddShareAccount),
+                _ => (null, Texts.CannotAddShareType)
+            };
+        }
+        catch (RefusedInput e) when (e.Kind == "unsupported_profile_type") { return (null, Texts.CannotAddShareType); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, Texts.CannotAddOpen); }
+        catch (Exception) { return (null, Texts.CannotAddShare); }
+    }
+
+    private CodeFormat FormatOf(StoredProfile stored) => Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
+
+    private AnyConnectFields FieldsOf(StoredProfile stored) =>
+        new(library.ServerText(stored.Host, stored.Port, stored.UserGroup), stored.Group, stored.Pin, stored.TlsOnly, stored.SendsCodeSeparately);
+
+    private static IReadOnlyList<string> NotesOf(StoredProfile stored) =>
+    [
+        .. stored.HasClientCertificate ? [Texts.NoteClientCertificate] : Array.Empty<string>(), .. stored.SetsDns ? [] : new[] { Texts.NoteOwnDns },
+        .. stored.SetsRoutes ? [] : new[] { Texts.NoteOwnRoutes }
+    ];
+
+    public FormState Edit(ProfileState profile)
+    {
+        var stored = store.Find(profile.Id)!;
+        return new AnyConnectState(profile, FieldsOf(stored), app, this) { Notes = NotesOf(stored) };
+    }
+
+    public ProfileState? Save(AnyConnectState edit)
+    {
+        var old = edit.Profile is { } known ? store.Find(known.Id) : null;
+        if (library.ServerProblem(edit.Server) is { } wrong || library.Server(edit.Server) is not { } server)
+        {
+            edit.Problem = ServerProblem(library.ServerProblem(edit.Server));
+            return null;
+        }
+        // Only another way to write the same name.
+        if (old != null && string.Equals(old.Host, server.Host, StringComparison.OrdinalIgnoreCase)) server.Host = old.Host;
+        // Any other way to put them together that a Mac has stays, as long as nobody chooses one.
+        var keepsFormat = old != null && edit.Format == FormatOf(old);
+        var change = new ProfileChange
+        {
+            Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret),
+            RemovesCode = edit.Secret.IsRemoved, Format = edit.SendsCodeSeparately || keepsFormat ? null : edit.Format,
+            AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode, Reconnects = edit.Reconnects,
+            AnyConnect = new(server.Host, server.Port, server.UserGroup, edit.Group.Trim(), edit.Pin.Trim(), edit.TlsOnly, edit.SendsCodeSeparately, edit.Source as System.Text.Json.Nodes.JsonObject)
+        };
+        var stored = Store(change, old, problem => edit.Problem = problem);
+        if (stored == null) return null;
+        if (edit.Profile is not { } profile) return Insert(stored);
+        Changed(profile, old!, stored);
+        return profile;
+    }
+
+    /// Null when it could not be saved.
+    private StoredProfile? Store(ProfileChange change, StoredProfile? old, Action<string?> say)
+    {
+        StoredProfile? stored = null;
+        try { say(Problem(() => stored = old == null ? store.Add(change) : store.Change(old.Id, change), passesField: true)); }
+        catch (RefusedInput e)
+        {
+            say(e.Detail switch
+            {
+                "authgroup" => Texts.GroupWrong,
+                "username" => Texts.UserNameWrong,
+                "server_cert" => Texts.PinWrong,
+                "host" => Texts.ServerHost,
+                "port" => Texts.ServerPort,
+                "usergroup" => Texts.ServerPath,
+                _ => Texts.CannotSaveText
+            });
+        }
+        return stored;
+    }
+
+    private void Changed(ProfileState profile, StoredProfile old, StoredProfile stored)
+    {
+        if (!stored.Reconnects) reconnector.Cancel(profile);
+        // Another server or another group can have other networks.
+        if ((old.Host, old.Port, old.UserGroup, old.Group) != (stored.Host, stored.Port, stored.UserGroup, stored.Group)) networks.Forget(profile.Id);
+        Show(stored, profile);
+    }
+
+    private static string? ServerProblem(string? problem) => problem switch
+    {
+        "empty" => Texts.ServerEmpty,
+        "scheme" => Texts.ServerScheme,
+        "user_info" => Texts.ServerUser,
+        "query_or_fragment" => Texts.ServerQuery,
+        "percent_escape" => Texts.ServerPercent,
+        "port" => Texts.ServerPort,
+        "group" => Texts.ServerPath,
+        _ => Texts.ServerHost
+    };
+
+    public async void Share(ProfileState profile, string path)
+    {
+        if (store.Find(profile.Id) is not { } stored) return;
+        profile.Shared = null;
+        try
+        {
+            var file = library.WriteShare(stored.Data);
+            await Task.Run(() => File.WriteAllText(path, file, new System.Text.UTF8Encoding(false)));
+            profile.Shared = string.Format(Texts.Shared, Path.GetFileName(path));
+        }
+        catch (Exception) { profile.Shared = Texts.ShareFailed; }
+    }
+
+    /// Changes only what the sign-in at this server is about. The rest stays as it is saved.
+    private string? ChangeServer(ProfileState profile, StoredProfile stored, string group, string pin)
+    {
+        string? problem = null;
+        var next = Store(new ProfileChange
+        {
+            Name = stored.Name, UserName = stored.UserName,
+            AnyConnect = new(stored.Host, stored.Port, stored.UserGroup, group, pin, stored.TlsOnly, stored.SendsCodeSeparately)
+        }, stored, text => problem = text);
+        if (next != null) Changed(profile, stored, next);
+        return problem;
+    }
+
+    public string? Trust(ProfileState profile, TrustOffer offer)
+    {
+        // The key was seen at that server, for a profile that trusted that key.
+        if (store.Find(profile.Id) is not { } stored || !string.Equals(stored.Host, offer.Host, StringComparison.OrdinalIgnoreCase)
+            || (stored.Port, stored.UserGroup, stored.Pin) != (offer.Port, offer.UserGroup, offer.Replaces)) return Texts.TrustStale;
+        var problem = ChangeServer(profile, stored, stored.Group, offer.Pin);
+        if (problem == null)
+        {
+            profile.Log(time.GetLocalNow(), Texts.ActivityTrusted, Tone.Good);
+            if (!profile.IsActive) profile.Connection = new Connection.None();
+        }
+        return problem;
+    }
+
+    public string? UseGroup(ProfileState profile, string group) =>
+        store.Find(profile.Id) is { } stored ? ChangeServer(profile, stored, group, stored.Pin) : Texts.CannotSave;
+
+    /// A question that waits until the dialog that is open now is closed: what was typed into that must not get lost.
+    private CodeQuestion? nextQuestion;
+
+    private void ShowCodeQuestion()
+    {
+        if (nextQuestion is not { } question || app.Dialog != null) return;
+        nextQuestion = null;
+        app.Dialog = question;
+        desktop.ShowWindow();
+    }
+
+    async Task<string?> IConnectorEvents.AskCode(ProfileState profile, string? words, CancellationToken gone)
+    {
+        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var question = new CodeQuestion(profile, words, answer.SetResult);
+        using var end = gone.Register(() =>
+        {
+            question.Forget();
+            if (nextQuestion == question) nextQuestion = null;
+            if (app.Dialog == question) app.Dialog = null;
+        });
+        nextQuestion = question;
+        ShowCodeQuestion();
+        return await answer.Task;
+    }
+
     public async void Delete(ProfileState profile, string? held)
     {
         if (IsOther(profile, held))
@@ -592,7 +806,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile)
     {
         var others = app.Connections.Where(other => other != profile).Select(other => (Other: other, Tunnel: TunnelOf(other))).Where(other => other.Tunnel != null).ToList();
-        return [.. Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!, other.Other.IsUp ? other.Other.NotSet : null))]).Zip(others, (overlap, other) => overlap.With(other.Other, HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
+        var found = Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!, other.Other.IsUp ? other.Other.NotSet : null))]).Zip(others, (overlap, other) => overlap.With(other.Other, HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty).ToList();
+        if (!profile.IsAnyConnect) return found;
+        // Whatever they have: only one of them can be there, also while the other only signs in or waits to be made again.
+        var rivals = app.Connections.Where(other => other != profile && other.IsAnyConnect).ToList();
+        return [.. rivals.Select(other => new Overlap(other, [], [], Held: HeldBy(other), IsOnlyOne: true)), .. found.Where(overlap => !rivals.Contains(overlap.Other))];
     }
 
     /// What the profile would take that each of these tunnels has, in their order.
@@ -603,7 +821,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         byte[]? config = null;
         try
         {
-            config = store.Config(stored);
+            config = store.ServerLines(stored);
             var last = networks.Find(profile.Id);
             return [.. tunnels.Select(other => Compare(config, last, other.Profile, other.Tunnel, other.LeftOut))];
         }
@@ -618,7 +836,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         byte[]? otherConfig = null;
         try
         {
-            try { otherConfig = leftOut != null && other != null && store.Find(other) is { IsAccount: false } stored ? store.Config(stored) : null; }
+            try { otherConfig = leftOut != null && other != null && store.Find(other) is { IsAccount: false } stored ? store.ServerLines(stored) : null; }
             catch (Exception e) when (e is CryptographicException or InvalidDataException) { }
             return library.Overlap(config, last?.Tunnel, last is { IsWhole: false }, tunnel, leftOut ?? [], otherConfig);
         }
@@ -627,11 +845,13 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     /// What the connection of a profile has, or had the last time if it is not up now: one that is about to come up takes that again.
     private TunnelInfo? TunnelOf(ProfileState profile) => profile.Up is { Routes: { } routes, DnsServers: { } servers } up
-        ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id)?.Tunnel;
+        ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains], up.Excluded is { } excluded ? [.. excluded] : null) : networks.Find(profile.Id)?.Tunnel;
 
     /// For a connect that nobody can be asked about any more. From what the service has just said: another program can have connected too.
     private Failure? Conflict(ProfileState profile, Reply reply)
     {
+        if (profile.IsAnyConnect && reply.Sessions!.Select(session => app.Profiles.FirstOrDefault(known => known.Id == session.ProfileId)).FirstOrDefault(known => known is { IsAnyConnect: true } && known != profile) is { } rival)
+            return Failures.OneAnyConnect(rival.Name);
         var others = reply.Sessions!.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
         foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!, (IReadOnlyList<string>?)(session.LeftOut ?? [])))]).Zip(others))
         {
@@ -745,6 +965,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
                 desktop.Notify(failure.Kind == FailureKind.SignInExpired ? Notice.SignInExpired(profile) : Notice.Dropped(profile));
         }
         else if (!desktop.IsWindowVisible) desktop.Notify(Notice.Failed(profile));
+        // The user has just clicked, and one more click is all that is missing.
+        else if (failure is { Kind: FailureKind.GroupNeeded, Groups: { Count: > 0 } groups } && app.Dialog == null) app.Dialog = new GroupQuestion(profile, groups, this);
     }
 
     // MARK: the app itself
