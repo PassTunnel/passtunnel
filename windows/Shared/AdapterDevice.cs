@@ -2,20 +2,24 @@ using Microsoft.Win32;
 
 namespace PassTunnel.Shared;
 
-/// The device behind a network adapter, and which ovpn-dco is good enough. Compiled into the installer's program and into the service, so that both go by the
+/// The device behind a network adapter, and which driver is good enough. Compiled into the installer's program and into the service, so that both go by the
 /// same rules.
 /// <param name="Instance">Windows' name for it, such as `ROOT\NET\0001`. Windows gives the number of one that is gone to the next.</param>
 /// <param name="IsOpenVpn">Whether it belongs to the driver ovpn-dco.</param>
+/// <param name="IsTap">Whether it belongs to the driver tap-windows6.</param>
 /// <param name="Inf">The name of the driver package it uses, or null when it has none.</param>
-internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, string? Inf, Version? Version)
+internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, bool IsTap, string? Inf, Version? Version)
 {
     public const string HardwareId = "ovpn-dco", Networks = @"SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}";
 
-    /// What the installer calls the adapter of tap-windows6 for AnyConnect, and where its record has the GUID. Without the value there is none.
-    public const string TapName = "PassTunnel TAP", TapRecord = "TapAdapter";
-
     /// What the installer calls the adapters it makes, one for each connection that can be up at the same time. The first has the name from when there was only one.
     public static IReadOnlyList<string> Names { get; } = ["PassTunnel", "PassTunnel 2", "PassTunnel 3", "PassTunnel 4"];
+
+    /// The adapter for AnyConnect, and the value of the record that has its GUID. There is none when it could not be made.
+    public const string TapName = "PassTunnel TAP", TapRecord = "TapAdapter";
+
+    /// The driver knows its adapters by two. New ones have the first, and very old ones the second.
+    public const string TapHardwareId = @"root\tap0901", OldTapHardwareId = "tap0901";
 
     /// Those that the installer has made, from its record. One of somebody else can have the same name.
     /// <param name="get">A value of the key `InstalledVersion.Key`. Null for one that is not there.</param>
@@ -33,18 +37,20 @@ internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, string? In
         if (InstanceOf($"{adapter:B}") is not { } instance) return null;
         using var device = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}");
         if (device == null) return null;
-        var isOpenVpn = (device.GetValue("HardwareID") as string[] ?? []).Contains(HardwareId, StringComparer.OrdinalIgnoreCase);
+        var hardware = device.GetValue("HardwareID") as string[] ?? [];
+        var isOpenVpn = hardware.Contains(HardwareId, StringComparer.OrdinalIgnoreCase);
+        var isTap = hardware.Any(id => id.ToLowerInvariant() is TapHardwareId or OldTapHardwareId);
         var hasDriver = device.GetValue("Driver") is string { Length: > 0 };
         using var settings = hasDriver ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{device.GetValue("Driver")}") : null;
-        if (!Belongs(adapter, isOpenVpn, hasDriver, settings?.GetValue("NetCfgInstanceId") as string, () => IsNamedByOthers(adapter, instance))) return null;
-        return new(instance, isOpenVpn, (settings?.GetValue("InfPath") as string)?.ToLowerInvariant(), Version.TryParse(settings?.GetValue("DriverVersion") as string, out var version) ? version : null);
+        if (!Belongs(adapter, isOpenVpn || isTap, hasDriver, settings?.GetValue("NetCfgInstanceId") as string, () => IsNamedByOthers(adapter, instance))) return null;
+        return new(instance, isOpenVpn, isTap, (settings?.GetValue("InfPath") as string)?.ToLowerInvariant(), Version.TryParse(settings?.GetValue("DriverVersion") as string, out var version) ? version : null);
     }
 
-    /// The driver's settings say whose device it is. Without a driver there are none: then it is only taken for the adapter's if it was made for ovpn-dco and
-    /// no other adapter names it.
+    /// The driver's settings say whose device it is. Without a driver there are none: then it is only taken for the adapter's if it was made for one of
+    /// our two drivers and no other adapter names it.
     /// <param name="owner">The adapter in the driver's settings.</param>
-    internal static bool Belongs(Guid adapter, bool isOpenVpn, bool hasDriver, string? owner, Func<bool> isNamedByOthers) =>
-        hasDriver ? Guid.TryParse(owner, out var id) && id == adapter : isOpenVpn && !isNamedByOthers();
+    internal static bool Belongs(Guid adapter, bool isOurKind, bool hasDriver, string? owner, Func<bool> isNamedByOthers) =>
+        hasDriver ? Guid.TryParse(owner, out var id) && id == adapter : isOurKind && !isNamedByOthers();
 
     private static string? InstanceOf(string adapter)
     {

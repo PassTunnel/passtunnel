@@ -43,6 +43,15 @@ internal static class AdapterProbe
         return 0;
     }
 
+    /// Whether whoever runs this may open an adapter with the driver tap-windows6: "tap=0" is yes, 5 is no, 2 is that its device is not there.
+    public static int OpenTap(string name)
+    {
+        var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(found => found.Name == name);
+        using var handle = Win32.CreateFileW($@"\\.\Global\{adapter?.Id}.tap", 0xC0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        Console.WriteLine($"tap={(handle.IsInvalid ? Marshal.GetLastPInvokeError() : 0)}");
+        return 0;
+    }
+
     private static string AccessList(Guid id)
     {
         const uint readControl = 0x20000, existing = 3, ownerGroupAndList = 7;

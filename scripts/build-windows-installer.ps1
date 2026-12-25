@@ -60,10 +60,12 @@ $dotnetPackages = @{
 }
 $openvpnVersion = '2.7.10-I001'
 $driverVersion = '2.8.15'
+$tapVersion = '9.27.0'
 $downloads = @{
     OpenVpn = @('https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi', '77b20c83628280422ca04d8979ff61e5871592283231b258eec63afd1e8f3bc3')
     # What OpenVPN's package is built with, version.m4 in openvpn-build.
     Driver = @('https://github.com/OpenVPN/ovpn-dco-win/releases/download/2.8.15/ovpn-dco-win-2.8.15-amd64.zip', 'a12f690000b6d9232fa929f2e8a9a3a1f07aa99f29b821aac9d36e08528d5701')
+    TapDriver = @('https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip', '36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5')
     OpenVpnSource = @('https://swupdate.openvpn.org/community/releases/openvpn-2.7.10.tar.gz', '0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63')
     LzoSource = @('https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz', 'c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072')
     Lz4Source = @('https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz', '683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7')
@@ -78,6 +80,7 @@ $driverSigner = "^CN=Microsoft Windows Hardware Compatibility Publisher, $micros
 $repositories = @{
     'openvpn-build' = @('https://github.com/OpenVPN/openvpn-build', 'e212936879e7f25ae08c85ca839d60109c5bb963')
     'ovpn-dco-win' = @('https://github.com/OpenVPN/ovpn-dco-win', 'a9e9f5d546c2beebb07b29867e42692b6241eeb5')
+    'tap-windows6' = @('https://github.com/OpenVPN/tap-windows6', '0cad8664c2a51832df61f2e1853b6da317d1c129')
     # How LZO and LZ4 are built: the commit that openvpn-build has as src/vcpkg.
     'vcpkg' = @('https://github.com/microsoft/vcpkg', 'fc552522c802fb725096eae0db11a108133b08e7',
         'LICENSE.txt', 'ports/lzo', 'ports/lz4', 'ports/vcpkg-cmake', 'ports/vcpkg-cmake-config')
@@ -231,7 +234,7 @@ foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
 }
 $runtimeVersion = (Get-Item -LiteralPath (Join-Path $payload 'vcruntime140.dll') -ErrorAction Ignore).VersionInfo.ProductVersion
 
-# ---------------------------------------------------------------- OpenVPN and its driver
+# ---------------------------------------------------------------- OpenVPN and the drivers
 
 $unpacked = New-EmptyFolder (Join-Path $build 'openvpn')
 Invoke-Part {
@@ -252,8 +255,8 @@ foreach ($name in 'openvpn.exe', 'tapctl.exe', 'libcrypto-3-x64.dll', 'libssl-3-
     }
 }
 
-# Unpacking leaves the driver out, because the package offers it only after a look at the Windows it is installed on. So it comes from
-# its own release, with the variants for both.
+# Unpacking leaves the drivers out, because the package offers them only after a look at the Windows it is installed on. So they come from
+# their own releases, this one with the variants for both.
 $drivers = New-EmptyFolder (Join-Path $build 'ovpn-dco')
 Invoke-Part { Expand-Archive -LiteralPath (Get-Pinned Driver) -DestinationPath $drivers }
 foreach ($system in 'win10', 'win11') {
@@ -264,6 +267,16 @@ foreach ($system in 'win10', 'win11') {
     Invoke-Part {
         if ((Get-Content -Raw -LiteralPath (Join-Path $target 'ovpn-dco.inf')) -notmatch "(?m)^\s*DriverVer\s*=.*,\s*$([regex]::Escape($driverVersion))\b") { throw "The driver for $system is not $driverVersion." }
     }
+}
+
+# The one for AnyConnect. OpenVPN's package has the same files inside its installer's code.
+$drivers = New-EmptyFolder (Join-Path $build 'tap-windows6')
+Invoke-Part { Expand-Archive -LiteralPath (Get-Pinned TapDriver) -DestinationPath $drivers }
+$target = (New-Item -ItemType Directory -Force -Path (Join-Path $payload 'driver\tap')).FullName
+foreach ($name in 'OemVista.inf', 'tap0901.cat', 'tap0901.sys') { Invoke-Part { Copy-Item -LiteralPath (Join-Path $drivers "dist.win10\amd64\$name") -Destination $target } }
+foreach ($name in 'tap0901.cat', 'tap0901.sys') { Invoke-Part { Assert-Signature (Join-Path $target $name) $driverSigner } }
+Invoke-Part {
+    if ((Get-Content -Raw -LiteralPath (Join-Path $target 'OemVista.inf')) -notmatch "(?m)^\s*DriverVer\s*=.*,\s*$([regex]::Escape($tapVersion))\b") { throw "The driver tap-windows6 is not $tapVersion." }
 }
 
 # ---------------------------------------------------------------- licenses
@@ -318,6 +331,11 @@ Invoke-Part {
     $archive = Join-Path $sources "ovpn-dco-win-$($repositories['ovpn-dco-win'][1].Substring(0, 12)).zip"
     Copy-SourceLicense $archive 'ovpn-dco-win/COPYRIGHT.MIT' 'ovpn-dco-win-COPYRIGHT.MIT.txt'
 }
+Invoke-Part {
+    $archive = Join-Path $sources "tap-windows6-$($repositories['tap-windows6'][1].Substring(0, 12)).zip"
+    Copy-SourceLicense $archive 'tap-windows6/COPYING' 'tap-windows6-COPYING.txt'
+    Copy-SourceLicense $archive 'tap-windows6/COPYRIGHT.GPL' 'tap-windows6-COPYRIGHT.GPL.txt'
+}
 
 $nsis = Join-Path $build 'nsis'
 $nsisWork = Join-Path $Work 'nsis'
@@ -336,6 +354,7 @@ $notices = [IO.File]::ReadAllText("$root/packaging/windows/THIRD_PARTY_NOTICES.m
 | PassTunnel | $Version |
 | OpenVPN | $openvpnVersion |
 | ovpn-dco-win | $driverVersion |
+| tap-windows6 | $tapVersion |
 | .NET | $dotnetVersion |
 | Microsoft Visual C++ runtime | $runtimeVersion |
 | NSIS | $nsisVersion |
@@ -411,7 +430,7 @@ if (!$NoSource) {
     Copy-Item -LiteralPath (Join-Path $nsisWork "nsis-$($nsisVersion.Split(',')[0])-src.tar.bz2") -Destination $bundle
     [IO.File]::WriteAllText((Join-Path $bundle 'README.txt'), @"
 Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official releases:
-OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the driver ovpn-dco-win $driverVersion.
+OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the drivers ovpn-dco-win $driverVersion and tap-windows6 $tapVersion (GPL-2.0).
 openvpn-build has the scripts OpenVPN's package is built with, and vcpkg the ones for LZO and LZ4.
 nsis has the source of the installer's start file and plug-ins, which scripts/build-nsis-windows.ps1 of PassTunnel builds from it.
 "@)

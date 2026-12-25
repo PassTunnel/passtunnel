@@ -51,6 +51,8 @@ static async Task<int> Run(string[] args)
             return ConnectTests.Run(args[1..]);
         case ["adapter", var name, .. var what]:
             return AdapterProbe.Run(name, denies: what is ["deny"], holds: what is ["hold"]);
+        case ["tap", var name]:
+            return AdapterProbe.OpenTap(name);
         case ["hostile", ..]:
             await Print(() => HostileClient.Run(args[1..]));
             return 0;
@@ -63,7 +65,7 @@ static async Task<int> Run(string[] args)
                 usage: status | disconnect | connect PROFILE [USER one-time|password] | hostile ... | follow
                        connect-anyconnect ID PORT ADDRESS PIN [SESSION]
                        connect-as ID PROFILE [SESSION] | sessions | end SESSION
-                       adapter NAME [deny|hold]
+                       adapter NAME [deny|hold] | tap NAME
                        policy-checks [SERVICE_CORE_LIBRARY] | sign-in-checks OPENVPN SERVICE_CORE_LIBRARY
                 """);
             return 2;

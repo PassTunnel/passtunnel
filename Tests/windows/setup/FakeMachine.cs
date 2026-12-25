@@ -30,6 +30,14 @@ internal sealed class FakeMachine : IMachine
     public bool HasProfiles { get; set; } = true;
     public bool HasNameRule { get; set; }
     public bool HasDriverRest { get; set; }
+    public static readonly Version ShippedTap = new(9, 27, 0, 0);
+    public List<Driver> TapDriverList { get; } = [];
+    public bool HasOpenVpnTap { get; set; }
+    public bool HasTapDriverRest { get; set; }
+    public bool RefusesTapDriver { get; set; }
+
+    /// Adapters of tap-windows6 that every account can open, as the driver makes them.
+    public HashSet<Guid> Open { get; } = [];
     public string CommandFolder => @"C:\Program Files\PassTunnel\bin";
     private SearchPath path = new(null, Microsoft.Win32.RegistryValueKind.ExpandString);
     public SearchPath MachinePath { get => path; set => Do(() => path = value); }
@@ -88,16 +96,28 @@ internal sealed class FakeMachine : IMachine
     public string All => string.Join("\n",
         Folders.OrderBy(folder => folder.Key).Select(folder => $"{folder.Key}: {folder.Value}")
             .Concat(DriverList.Select(driver => driver.ToString()).Order())
-            .Concat(AdapterList.Select(adapter => adapter.ToString()).Order())
-            .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest}, update {HasUpdateFolder}")
+            .Concat(TapDriverList.Select(driver => $"tap {driver}").Order())
+            .Concat(AdapterList.Select(adapter => $"{adapter} {(Open.Contains(adapter.Id) ? "open" : "")}").Order())
+            .Append($"group {(Members == null ? "none" : string.Join(' ', Members.Order()))}, service {State} {IsServiceOurs}, start entry {HasStartEntry}, profiles {HasProfiles}, name rule {HasNameRule}, driver rest {HasDriverRest} {HasTapDriverRest}, update {HasUpdateFolder}")
             .Append($"path {path} {Kept.AddedPath} {Kept.PathWasMissing}")
-            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} more {string.Join(' ', Kept.MoreAdapters.Order())} new {string.Join(' ', Kept.NewAdapters)} {Kept.AddsAdapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
+            .Append($"record {Kept.Version} {Kept.IsUnfinished} {Kept.Adapter} more {string.Join(' ', Kept.MoreAdapters.Order())} tap {Kept.TapAdapter} new {string.Join(' ', Kept.NewAdapters)} {Kept.AddsAdapter} {string.Join(' ', Kept.Drivers)} {Kept.AddsDriver} {string.Join(' ', Kept.DriversBefore)} {Kept.MadeGroup}"));
 
     /// As a version from when there was only one connection has left it.
     public void HaveOneAdapter()
     {
+        HaveNoTap();
         AdapterList.RemoveAll(adapter => Kept.MoreAdapters.Contains(adapter.Id));
         values.Remove("MoreAdapters");
+    }
+
+    /// As a version without AnyConnect has left it.
+    public void HaveNoTap()
+    {
+        AdapterList.RemoveAll(adapter => adapter.Id == Kept.TapAdapter);
+        values["Drivers"] = Kept.Drivers.Except(TapDriverList).Select(driver => $"{driver.Name} {driver.Version}").ToArray();
+        values.Remove("TapAdapter");
+        TapDriverList.Clear();
+        HasTapDriverRest = false;
     }
 
     public void PowerOn() => (isOff, CutAt, FailsAt) = (false, 0, 0);
@@ -313,6 +333,55 @@ internal sealed class FakeMachine : IMachine
         });
     }
 
+    public IReadOnlyList<Driver> TapDrivers => [.. TapDriverList];
+    public Version TapDriverOf(Place place) => ShippedTap;
+
+    public void AddTapDriver(Place place)
+    {
+        Need(Exists(place), "a driver from nowhere");
+        Need(TapDriverList.Count == 0, "a tap driver beside another");
+        if (RefusesTapDriver) throw new InvalidOperationException("Windows does not take it");
+        Do(() =>
+        {
+            TapDriverList.Add(new($"oem{nextNumber++}.inf", ShippedTap));
+            HasTapDriverRest = true;
+        });
+    }
+
+    public void DeleteTapDriverRest() => Do(() =>
+    {
+        Need(TapDriverList.Count == 0, "the file of a tap driver that is there is deleted");
+        HasTapDriverRest = false;
+    });
+
+    public Guid CreateTapAdapter(string name)
+    {
+        Need(Exists(Place.Installed), "no program to make an adapter with");
+        Need(TapDriverList.Count > 0, "an adapter without a driver");
+        Need(AdapterList.All(adapter => adapter.Name != name), "the name of the adapter is taken");
+        var (id, driver) = (Guid.NewGuid(), DriverChoice.Best(TapDriverList)!);
+        Need(!AdapterList.Any(adapter => TapDriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the tap driver of somebody else's adapter is replaced");
+        waited = default;
+        WindowsMachine.Added(() =>
+        {
+            NeedDevices();
+            return id;
+        }, () => { }, () => waited, Wait);
+        Do(() =>
+        {
+            AdapterList.Add(new(id, name, true, false, driver.Name, IsTap: true));
+            Open.Add(id);
+        });
+        if (name == HalfMade) throw new InvalidOperationException("no answer from the driver");
+        return id;
+    }
+
+    public void CloseTapAdapter(Guid id)
+    {
+        Need(AdapterList.Any(adapter => adapter.Id == id && adapter.IsTap && adapter.IsThere), "another adapter is closed");
+        if (Open.Contains(id)) Do(() => Open.Remove(id));
+    }
+
     /// As another program's installer does it, too.
     public void UseDriver(Guid adapter, Driver? driver)
     {
@@ -322,9 +391,10 @@ internal sealed class FakeMachine : IMachine
 
     public void DeleteDriver(Driver driver) => Do(() =>
     {
-        Need(!AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true } && (adapter.Driver ?? driver.Name) == driver.Name), "a driver in use is deleted");
+        Need(!DriverList.Contains(driver) || !AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true } && (adapter.Driver ?? driver.Name) == driver.Name), "a driver in use is deleted");
+        Need(!AdapterList.Any(adapter => adapter is { IsTap: true, IsThere: true } && adapter.Driver == driver.Name), "a tap driver in use is deleted");
         Need(driver != AddedByOthers, "the driver of somebody else is deleted");
-        DriverList.Remove(driver);
+        Need(DriverList.Remove(driver) || TapDriverList.Remove(driver), "a driver that is not there is deleted");
     });
 
     public void DeleteDriverRest() => Do(() =>
@@ -363,6 +433,7 @@ internal sealed class FakeMachine : IMachine
             Need(Exists(Place.Installed), "no program to delete an adapter with");
             if (AdapterList.Any(adapter => adapter.Id == id && StuckAdapters.Contains(adapter.Name))) throw new InvalidOperationException("the device does not go");
             AdapterList.RemoveAll(adapter => adapter.Id == id);
+            Open.Remove(id);
         });
     }
 

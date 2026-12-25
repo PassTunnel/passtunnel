@@ -26,7 +26,24 @@ Step 'the published beta itself, updated to this code' {
 }
 Remove-Rest
 
-# Its service knows nothing of all this. So the setup keeps the log of the connection open while it stops the service, and nobody can begin one meanwhile.
+# The second one, as its service has the update installed.
+Step 'the published beta 1.9.2-beta.1, updated to this code without a window' {
+    $second = Join-Path $proofRoot 'PassTunnel-1.9.2-beta.1-Windows-x64.exe'
+    Invoke-WebRequest 'https://github.com/PassTunnel/passtunnel/releases/download/v1.9.2-beta.1/PassTunnel-1.9.2-beta.1-Windows-x64.exe' -OutFile $second -TimeoutSec 180 -MaximumRetryCount 3 -RetryIntervalSec 5
+    if ((Get-FileHash -LiteralPath $second).Hash -ne '582b90c08e08e54d704e3829cd08fe6cf50d632939657b732c6ad55a14d0645d') { throw 'The published installer has another hash.' }
+    $code = Invoke-Program $second @('/S', "/USER=$($alice.Name)")
+    if ($code -ne 0) { throw "The published installer ended with $code. $(Get-SetupLogEnd)" }
+    Assert-Installed '1.9.2-beta.1'
+    $code = Invoke-Program (Get-Installer $NextVersion) @('/S', '/UPDATE')
+    if ($code -ne 0) { throw "The update ended with $code. $(Get-SetupLogEnd)" }
+    Assert-Installed $NextVersion
+    Connect-User $alice
+    $null = Invoke-Client $alice @('disconnect')
+    Invoke-Uninstaller
+}
+Remove-Rest
+
+# The service of the first one knows nothing of all this. So the setup keeps the log of the connection open while it stops the service, and nobody can begin one meanwhile.
 # Without windows, as then nobody is asked, and with a command that hangs, so that the setup waits at a known place.
 function Install-Published {
     $code = Invoke-Program $original @('/S', "/USER=$($alice.Name)")
