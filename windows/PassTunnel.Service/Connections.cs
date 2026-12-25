@@ -26,7 +26,7 @@ internal interface IFilter : IDisposable
 
 /// What a session that comes up has to know of another one of the same user.
 /// <param name="Way">How Windows gets to `Server` now.</param>
-/// <param name="Names">Those it has a rule for, as in `NameRuleChange`.</param>
+/// <param name="Names">As in `TunnelSetup`.</param>
 /// <param name="Ways">The routes to VPN servers that it has made past its tunnel.</param>
 /// <param name="PastTunnel">The other ones past it, which its server has asked for.</param>
 internal sealed record Neighbour(
@@ -200,11 +200,19 @@ internal sealed class Connections
             lock (owner.gate)
             {
                 if (isOver || address != null || endpoint.Equals(server)) return;
-                server = endpoint;
+                SetServer(endpoint);
                 // At worst this session does not come up.
                 try { owner.UpdateFilter(); }
                 catch (Exception e) { Log.Write($"the filter does not let {endpoint} through: {e.Message}"); }
             }
+        }
+
+        /// The others have a way past their tunnels to the one it had before. Nobody needs that any more.
+        private void SetServer(IPEndPoint? now)
+        {
+            if (now == null) return;
+            server = now;
+            foreach (var other in owner.all) other.CorrectWays();
         }
 
         /// <exception cref="RefusedException">It is not one that this computer can have now.</exception>
@@ -212,7 +220,7 @@ internal sealed class Connections
         {
             lock (owner.gate)
             {
-                server = reported ?? server;
+                SetServer(reported);
                 var neighbours = Neighbours();
                 var routes = owner.windows.Routes().Where(route => route.Adapter != adapter!.Luid)
                     .ToLookup(route => neighbours.Any(neighbour => neighbour.Has(route)));
@@ -229,7 +237,7 @@ internal sealed class Connections
         {
             lock (owner.gate)
             {
-                server = reported.Server ?? server;
+                SetServer(reported.Server);
                 var others = owner.windows.Routes().Where(route => route.Adapter != adapter!.Luid).ToList();
                 setup = TunnelSetup.Make(address!, adapter!, config, reported, pushed, others, WayTo(reported.Server?.Address), owner.names, Neighbours());
                 owner.UpdateFilter();
@@ -270,9 +278,9 @@ internal sealed class Connections
             }
         }
 
-        /// After the end of another session. The way to its server goes. One that led through its tunnel leads there as if that had never been. Without a way there
-        /// is nothing to do: then the session of that server ends by itself.
-        private void CorrectWays(ulong gone)
+        /// After the end of another session, or when one goes on to another server. The way to its server goes. One that led through its tunnel leads there as if that
+        /// had never been. Without a way there is nothing to do: then the session of that server ends by itself.
+        private void CorrectWays(ulong? gone = null)
         {
             foreach (var route in ways.ToArray())
             {
@@ -287,7 +295,7 @@ internal sealed class Connections
                     if (!isNeeded) continue;
                     // Those that have a way to it have a network with it in it, too, and that is no way there.
                     var without = owner.all.Where(other => other.adapter != null && (other == this || other.ways.Any(way => way.Prefix == route.Prefix)))
-                        .Select(other => other.adapter!.Luid).Append(gone).ToHashSet();
+                        .Select(other => other.adapter!.Luid).Append(route.Adapter).ToHashSet();
                     if (owner.windows.WayTo(to, without) is not { } found) continue;
                     var now = RouteChange.From(new Route(found.Adapter, new IPNetwork(to, 32), found.NextHop));
                     // Somebody else has made it.
@@ -306,7 +314,7 @@ internal sealed class Connections
 
         private Neighbour AsNeighbour() => new(
             profileId, adapter!.Luid, address, server?.Address, WayTo(server?.Address), setup is { IsFull: true },
-            [.. (setup?.Tunnel.DnsServers ?? []).Select(IPAddress.Parse)], changes.OfType<NameRuleChange>().SingleOrDefault()?.Names,
+            [.. (setup?.Tunnel.DnsServers ?? []).Select(IPAddress.Parse)], setup?.Names,
             [.. ways.Select(route => route.ToRoute())], [.. changes.OfType<RouteChange>().Where(route => route.Adapter != adapter.Luid && !ways.Contains(route)).Select(route => route.ToRoute())]);
 
         private Route? WayTo(IPAddress? to) => to is { AddressFamily: AddressFamily.InterNetwork } ? owner.windows.WayTo(to) : null;

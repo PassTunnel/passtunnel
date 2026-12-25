@@ -28,7 +28,8 @@ internal static class OwnerChecks
 
         /// As the real one: its own cleanup takes a moment.
         public bool IsSlow { get; init; }
-        public void ComeUp() => connected.TrySetResult(new("connected", Since: DateTimeOffset.UtcNow, ConnectMilliseconds: 125));
+        public void ComeUp(TunnelInfo? tunnel = null, string[]? leftOut = null) =>
+            connected.TrySetResult(new("connected", LeftOut: leftOut, Tunnel: tunnel, Since: DateTimeOffset.UtcNow, ConnectMilliseconds: 125));
 
         public void RequestStop(string reason)
         {
@@ -171,6 +172,7 @@ internal static class OwnerChecks
 
         Several(core);
         OwnNames(core);
+        LongStatus(core);
         Admission(core);
 
         var notification = Marshal.AllocHGlobal(8);
@@ -186,6 +188,20 @@ internal static class OwnerChecks
     }
 
     /// The app names the session itself.
+    /// What the app gets, not only what `SessionManager.Fit` makes.
+    private static void LongStatus(PassTunnelCore core)
+    {
+        var world = new World(core);
+        world.Ask(Alice, "disconnect");
+        foreach (var profile in new[] { "a", "b", "c", "d" })
+        {
+            _ = world.Connect(Alice, profile);
+            world.Session!.ComeUp(new("255.255.255.255", [.. Enumerable.Repeat("255.255.255.255/32", RoutePolicy.MaxRoutes + 1)], [], []), [.. Enumerable.Repeat(new string('<', 2000), 21)]);
+        }
+        var status = world.All(Alice);
+        Check($"the status of four with all that a server can send fits into a message: {Frame.ToJson(status).Length}", Frame.Fits(status) && status.Sessions!.Length == 4);
+    }
+
     private static void OwnNames(PassTunnelCore core)
     {
         static string Id(int number) => $"{number:x}".PadLeft(32, 'a');

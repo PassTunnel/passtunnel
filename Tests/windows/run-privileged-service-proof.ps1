@@ -624,6 +624,7 @@ function Assert-Several([string[]]$Ids) {
             'hostile' { Assert-Name "$(New-Label).proof.example" '192.0.2.98' 'hostile' }
             'greedy' { Assert-Name "$(New-Label).greedy.proof.example" '192.0.2.98' 'greedy' }
             'much' { }
+            'leans' { $null = Assert-Traffic $alice '10.93.0' }
             'full' { $null = Assert-Traffic $alice '10.82.0' '198.51.100.7'; Assert-Name "$(New-Label).proof.example" '198.51.100.7' 'full' }
         }
     }
@@ -800,7 +801,8 @@ try {
     foreach ($server in @{ Name = 'split'; Port = 11943 }, @{ Name = 'full'; Port = 11944 }, @{ Name = 'hostile'; Port = 11945 },
                         @{ Name = 'loopback-dns'; Port = 11946 }, @{ Name = 'narrow'; Port = 11947; Address = '10.90.0.1' },
                         @{ Name = 'overlap'; Port = 11950 }, @{ Name = 'second-full'; Port = 11951 },
-                        @{ Name = 'greedy'; Port = 53; Address = '10.90.0.1' }, @{ Name = 'much'; Port = 11952 }, @{ Name = 'trap'; Port = 53 }) {
+                        @{ Name = 'greedy'; Port = 53; Address = '10.90.0.1' }, @{ Name = 'much'; Port = 11952 }, @{ Name = 'trap'; Port = 53 },
+                        @{ Name = 'leans'; Port = 11953 }, @{ Name = 'inside'; Port = 11944; Address = '10.81.0.1' }) {
         $address = $server.Address ?? $serverAddress
         [IO.File]::WriteAllText((Join-Path $profileDir "$($server.Name).ovpn"), ($validText -replace '(?m)^remote .*$', "remote $address $($server.Port)"))
     }
@@ -1938,6 +1940,38 @@ try {
                 $said
                 if (!@($said | Where-Object { $_ -like 'left out: route 10.99.0.0/24 (past the tunnel *10.99.0.0/24)' }).Count) { throw 'The reply does not say that the route past the tunnel was left out.' }
                 Assert-Several 'split', 'greedy'
+            }
+            Assert-AllUndone
+        }
+        Step 'a VPN whose DNS server is in a network of another one tells that one no names' {
+            $null = Connect-Named 'split' $splitDetail
+            $said = Connect-Named 'leans' '10.93.0.2/24, *; 0 routes; DNS as before'
+            $said
+            if ($said -cnotcontains 'left out: DNS server 10.99.0.1 (another VPN connection has a route to it)') { throw 'The reply does not say that its DNS server is not used.' }
+            Assert-Several 'split', 'leans'
+            Assert-Name "$(New-Label).leans.proof.example" '192.0.2.99' 'decoy'
+            $null = Disconnect-All
+            # It has one when nobody else has that network.
+            Connect-Named 'leans' '10.93.0.2/24, *; 1 routes; DNS 10.99.0.1 for leans.proof.example'
+            Disconnect-All
+        }
+        # The full server again, by its address in the split one's tunnel.
+        Step 'a server in the network of another connection has a way of its own there, which goes with that one' {
+            Invoke-WithFullTunnel {
+                $null = Connect-Named 'split' $splitDetail
+                $splitIndex = @(Get-NetRoute -DestinationPrefix '10.99.0.0/24')[0].InterfaceIndex
+                Connect-Named 'inside'
+                $way = @(Get-NetRoute -DestinationPrefix '10.81.0.1/32')
+                if ($way.Count -ne 1 -or $way[0].InterfaceIndex -ne $splitIndex) { throw "The ways to the server: $(($way | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop)" }) -join ', ')." }
+                "the way to it: $($way[0].NextHop) on the adapter of the first"
+                Assert-Sessions 'split', 'inside'
+                $null = Assert-Traffic $alice '10.81.0' '10.99.0.1'
+                $null = Assert-Traffic $alice '10.82.0' '198.51.100.7'
+                Disconnect-Named 'split'
+                # Nobody is there now, but it must not be asked through its own tunnel.
+                $way = @(Get-NetRoute -DestinationPrefix '10.81.0.1/32')
+                if ($way.Count -ne 1 -or $way[0].InterfaceIndex -ne $uplink.ifIndex) { throw "The ways to the server after that: $(($way | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop)" }) -join ', ')." }
+                'and then past all tunnels'
             }
             Assert-AllUndone
         }

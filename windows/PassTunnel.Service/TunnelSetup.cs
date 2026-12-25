@@ -4,8 +4,9 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// Everything a session sets besides the address: decided in one place, before anything is changed. `LeftOut` is what the user can miss. `Log` has
-/// all that was not set. `Ways` are the routes to VPN servers among `Changes`.
-internal sealed record TunnelSetup(Change[] Changes, bool IsFull, bool BlocksIpv6, string Summary, string[] LeftOut, TunnelInfo Tunnel, string[] Log, RouteChange[] Ways)
+/// all that was not set. `Ways` are the routes to VPN servers among `Changes`. `Names` are those that no later connection gets, as in `NameRuleChange`.
+internal sealed record TunnelSetup(
+    Change[] Changes, bool IsFull, bool BlocksIpv6, string Summary, string[] LeftOut, TunnelInfo Tunnel, string[] Log, RouteChange[] Ways, string[] Names)
 {
     private const int MaxLeftOut = 20, MaxLogged = 50;
 
@@ -38,11 +39,14 @@ internal sealed record TunnelSetup(Change[] Changes, bool IsFull, bool BlocksIpv
         var info = new TunnelInfo($"{tunnel.Address}", through, [], []);
 
         var dns = DnsPolicy.Read(config.DnsOptions, pushed.Where(option => option.StartsWith("dns ") || option.StartsWith("dhcp-option ")));
-        // Its server would be asked outside the tunnel for names that only it knows.
-        if (dns?.Servers.Where(server => plan.Lost.Any(network => network.Contains(server)) && !RoutePolicy.GoesThroughTunnel(server, tunnel, adapter.Luid, plan, others)).ToArray() is { Length: > 0 } lost)
+        string[] kept = [];
+        // It would be asked outside the tunnel for names that only it knows. A full tunnel uses none of these, see below.
+        if (!plan.IsFull && dns?.Servers.Select(server => (Server: server, Reason: RoutePolicy.WhyNotAsked(server, tunnel, adapter.Luid, plan, others, neighbours)))
+            .Where(one => one.Reason != null).ToArray() is { Length: > 0 } lost)
         {
-            leftOut.AddRange([.. dns.LeftOut, .. lost.Select(server => $"DNS server {server} (another VPN connection has a route past its tunnel for it)")]);
-            dns = dns.Servers.Length == lost.Length ? null : dns with { Servers = [.. dns.Servers.Except(lost)] };
+            leftOut.AddRange([.. dns.LeftOut, .. lost.Select(one => $"DNS server {one.Server} ({one.Reason})")]);
+            IPAddress[] left = [.. dns.Servers.Except(lost.Select(one => one.Server))];
+            dns = left.Length == 0 ? null : dns with { Servers = left };
         }
         if (dns == null) summary += plan.IsFull ? "; no DNS server, so names do not resolve" : "; DNS as before";
         else
@@ -92,6 +96,8 @@ internal sealed record TunnelSetup(Change[] Changes, bool IsFull, bool BlocksIpv
             string[] names = [.. wanted.Where(name => !IsTaken(name, taken) && !IsTaken(name, ofNeighbours))];
             // Of all names, those that another program has are not missed: it has always been so.
             var missed = wanted.Except(names).Where(name => name == "." || !wanted.Contains(".") || !IsTaken(name, taken));
+            // With a full tunnel its adapter is asked for all that no rule has. So these are its own also when another connection has the rule now, and is over later.
+            kept = plan.IsFull ? [".", .. own] : names;
             leftOut.AddRange(missed.Select(name => (Name: name.TrimStart('.'), Reason: IsTaken(name, taken) ? reason : ofNeighbour)).Distinct()
                 .Select(left => $"DNS for {(left.Name == "" ? "every name" : left.Name)} ({left.Reason})"));
             // The filter keeps programs from the servers of the other adapters. So all names are asked at these as soon as the other connection is over.
@@ -120,6 +126,6 @@ internal sealed record TunnelSetup(Change[] Changes, bool IsFull, bool BlocksIpv
         if (leftOut.Count > MaxLeftOut) leftOut = [.. leftOut.Take(MaxLeftOut), $"{leftOut.Count - MaxLeftOut} more"];
         return new TunnelSetup(
             [.. changes],
-            plan.IsFull, plan.BlocksIpv6, summary, [.. leftOut], info, log, [.. plan.Ways.Select(RouteChange.From)]);
+            plan.IsFull, plan.BlocksIpv6, summary, [.. leftOut], info, log, [.. plan.Ways.Select(RouteChange.From)], kept);
     }
 }

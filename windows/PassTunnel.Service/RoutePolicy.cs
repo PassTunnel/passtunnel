@@ -121,9 +121,10 @@ internal static class RoutePolicy
         }
 
         bool IsNeighbours(Route route) => neighbours.Any(other => other.Adapter == route.Adapter);
-        // Not those to a VPN server: that one has to be reached past the tunnels anyway.
+        // Not one to this connection's own server: that has to be reached past the tunnel anyway, as long as there is one. The server of a third connection
+        // is no excuse. The route would still be there when that one is over.
         IEnumerable<Route> PastTunnel(Neighbour other) => other.PastTunnel.Where(route =>
-            !(route.Prefix.PrefixLength == 32 && neighbours.Select(one => one.Server).Append(reported.Server?.Address).Contains(route.Prefix.BaseAddress)));
+            !(route.Prefix.PrefixLength == 32 && route.Prefix.BaseAddress.Equals(reported.Server?.Address)));
 
         var routes = new List<Route>();
         var lost = new List<IPNetwork>();
@@ -200,8 +201,8 @@ internal static class RoutePolicy
         void KeepWay(IPAddress server, Route way, int longest)
         {
             var own = new Route(way.Adapter, new IPNetwork(server, 32), way.NextHop);
-            // In this computer's own network the server is reached anyway, unless a route is narrower than that network.
-            if (way.IsOnLink && way.Prefix.PrefixLength > longest && way.Prefix.PrefixLength < 32 || routes.Contains(own)) return;
+            // In this computer's own network the server is reached anyway, unless a route is narrower than that network. That of a neighbour can go at any time.
+            if (!IsNeighbours(way) && way.IsOnLink && way.Prefix.PrefixLength > longest && way.Prefix.PrefixLength < 32 || routes.Contains(own)) return;
             // One that is there already is not the service's, unless another connection has made it: then it is needed until both are over.
             if (way.Prefix.PrefixLength == 32 && !neighbours.Any(other => other.Adapter == way.Adapter || other.Ways.Contains(own) || other.PastTunnel.Contains(own))) return;
             routes.Insert(0, own);
@@ -215,11 +216,24 @@ internal static class RoutePolicy
     }
 
     /// Whether Windows will send to `address` through the tunnel: the longest prefix wins.
-    public static bool GoesThroughTunnel(IPAddress address, TunnelAddress tunnel, ulong adapter, RoutePlan plan, IEnumerable<Route> others)
+    public static bool GoesThroughTunnel(IPAddress address, TunnelAddress tunnel, ulong adapter, RoutePlan plan, IEnumerable<Route> others) =>
+        WayTo(address, tunnel, adapter, plan, others)?.Adapter == adapter;
+
+    /// Why the DNS server of a split tunnel would be asked where another connection wants it, or null. That one, or whoever is on the way, would see the names.
+    public static string? WhyNotAsked(
+        IPAddress server, TunnelAddress tunnel, ulong adapter, RoutePlan plan, IEnumerable<Route> others, IReadOnlyCollection<Neighbour> neighbours)
     {
-        var ways = others.Concat(plan.Routes).Append(new Route(adapter, tunnel.Network, IPAddress.Any));
-        return ways.Where(way => way.Prefix.Contains(address)).MaxBy(way => way.Prefix.PrefixLength)?.Adapter == adapter;
+        var way = WayTo(server, tunnel, adapter, plan, others);
+        if (way?.Adapter == adapter) return null;
+        if (plan.Lost.Any(network => network.Contains(server))) return "another VPN connection has a route past its tunnel for it";
+        // One that has all traffic has this as anything else that no tunnel names.
+        if (neighbours.Any(other => other.Adapter == way?.Adapter && !(other.IsFull && way.Prefix.PrefixLength == 1))) return "another VPN connection has a route to it";
+        return neighbours.Any(other => server.Equals(other.Server)) && plan.Routes.Any(route => route.Adapter == adapter && route.Prefix.Contains(server))
+            ? "it is the server of another VPN connection" : null;
     }
+
+    private static Route? WayTo(IPAddress address, TunnelAddress tunnel, ulong adapter, RoutePlan plan, IEnumerable<Route> others) =>
+        others.Concat(plan.Routes).Append(new Route(adapter, tunnel.Network, IPAddress.Any)).Where(way => way.Prefix.Contains(address)).MaxBy(way => way.Prefix.PrefixLength);
 
     /// More of the internet than a connection may have beside a full tunnel: as much as one /8, in however many routes.
     private static bool IsTooMuch(IEnumerable<Route> routes) => Ipv4.PublicAddresses(routes.Select(route => route.Prefix)) > 1 << 24;
