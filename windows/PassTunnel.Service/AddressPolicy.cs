@@ -74,6 +74,8 @@ internal static class AddressPolicy
         var bits = Ipv4.Bits(mask);
         var length = uint.LeadingZeroCount(~bits);
         if (length < 32 && bits << (int)length != 0) throw new RefusedException("address_not_allowed", $"mask {mask}");
+        // Allowed for AnyConnect alone, whose routes need no gateway in the network.
+        if (length == 32) throw new RefusedException("address_not_allowed", $"{address}/{length}");
         return new TunnelAddress(address, (int)length);
     }
 

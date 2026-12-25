@@ -63,11 +63,11 @@ internal sealed class ConnectSession(string owner, ConnectTarget target, Connect
         using var process = around.Start();
         Log.Write($"passtunnel-connect.exe {process.Id} started on \"{slot.AdapterName}\"");
         var lines = new LineQueue();
-        var output = new LineReader(process.Output, line => Hear(line, lines), ConnectProgram.MaxLine + 1);
+        var output = new LineReader(process.Output, line => Hear(line, lines), Fail, ConnectProgram.MaxLine + 1);
         var input = target.Input(name);
         isCookieGiven = true;
         // On another thread, because a process that does not read must not hold up the session.
-        var writing = Task.Run(() => Write(process.Input, input));
+        var writing = Task.Run(() => Give(process.Input, input, target));
         try { return Watch(process, adapter, connection, lines, output); }
         catch (ProgramException e) { return Failed(e.Message); }
         finally
@@ -103,7 +103,8 @@ internal sealed class ConnectSession(string owner, ConnectTarget target, Connect
     private void Note(string text) =>
         log!.Write($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} {string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c))}");
 
-    private void Write(Stream stream, byte[] input)
+    /// Nothing of the cookie is left after that, whether the program has read it or not.
+    internal static void Give(Stream stream, byte[] input, ConnectTarget target)
     {
         try
         {
@@ -135,7 +136,7 @@ internal sealed class ConnectSession(string owner, ConnectTarget target, Connect
             // Its last words say why it ended.
             if (signal == 1) output.Finish();
 
-            foreach (var line in lines.Take())
+            foreach (var line in lines.Take() ?? throw new ProgramException("it said too much at once"))
             {
                 var said = ConnectEvent.Read(line, target.Mask);
                 if (said == null) continue;

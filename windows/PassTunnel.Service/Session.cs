@@ -57,7 +57,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             if (OpenVpnLines.ServerIn(line) is { } server) connection.UseServer(server);
             else if (OpenVpnLines.HasOpened(line)) turn.Dispose();
             log.Write(line);
-        });
+        }, Fail);
         // On another thread, because a process that does not read must not hold up the session.
         var writing = Task.Run(() => WriteConfig(process.Input));
         Reply end;
@@ -95,7 +95,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
 
         var control = this.control = new OpenVpnControl(stream, credentials);
         var lines = new LineQueue();
-        var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); });
+        var reader = new LineReader(stream, line => { control.Observe(line); lines.Add(line); }, Fail);
         try
         {
             return Watch(process, adapter, connection, turn, control, pushed, lines, () => { reader.Finish(); output.Finish(); });
@@ -133,7 +133,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
             // OpenVPN's last words say why it ended.
             if (signal == 1) finish();
 
-            foreach (var line in lines.Take())
+            foreach (var line in lines.Take() ?? throw new RefusedException("internal_error", "the program sent too much at once"))
             {
                 control.Handle(line);
                 if (control.IsCompleted) completed ??= clock.Elapsed;

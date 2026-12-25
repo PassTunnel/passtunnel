@@ -13,6 +13,7 @@ internal abstract class SessionThread(string owner) : ISession
     private readonly TaskCompletionSource<Reply> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? stopReason;
+    private Exception? failure;
 
     public string Owner => owner;
     public virtual Reply Status => connected.Task.IsCompleted ? connected.Task.Result : new Reply("connecting");
@@ -26,7 +27,16 @@ internal abstract class SessionThread(string owner) : ISession
         stopRequested.Set();
     }
 
-    protected Reply Stopped => new("disconnected", Reason: stopReason);
+    /// For the threads that listen to a program. What goes wrong there because of a line ends this session, as on its own thread, and not the service with all of them.
+    protected void Fail(Exception e)
+    {
+        if (Interlocked.CompareExchange(ref failure, e, null) != null) return;
+        // Not its message, which can have the line.
+        Log.Write($"{e.GetType()}\n{e.StackTrace}");
+        stopRequested.Set();
+    }
+
+    protected Reply Stopped => stopReason == null && failure is { } e ? new("internal_error", e.GetType().Name) : new("disconnected", Reason: stopReason);
 
     /// From the start of the process to its end, for whatever reason.
     protected abstract Reply Run();
