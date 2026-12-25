@@ -382,7 +382,7 @@ slow or its certificate was refused. It says "not sent" only if OpenVPN has ende
 
 | Field | |
 |---|---|
-| `host`, `port` | the server of the profile |
+| `host`, `port` | the server of the profile. As in the program, the last part of a name cannot be a number: Windows reads `127.1` as an address |
 | `address` | the address the sign-in was connected to. The tunnel goes there and nowhere else |
 | `pin` | the server's key, `pin-sha256:` and 44 characters |
 | `cookie` | the session, as Base64 like every secret here. 8 to 4,096 bytes |

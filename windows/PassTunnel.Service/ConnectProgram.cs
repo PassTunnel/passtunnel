@@ -40,7 +40,8 @@ internal sealed partial class ConnectTarget : IDisposable
     /// Finds the cookie in what the program says, also when it is wiped.
     public CookieMask Mask { get; }
 
-    [GeneratedRegex(@"\A(?!-)[A-Za-z0-9_-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9_-]{1,63}(?<!-))*\z")]
+    /// If the last part is a number, 7 or 0x7, Windows reads the whole as an address of another form.
+    [GeneratedRegex(@"\A(?!(?:.*\.)?(?:[0-9]+|0[Xx][0-9A-Fa-f]*)\z)(?!-)[A-Za-z0-9_-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9_-]{1,63}(?<!-))*\z")]
     private static partial Regex HostPattern();
 
     [GeneratedRegex(@"\Apin-sha256:[A-Za-z0-9+/]{43}=\z")]
@@ -60,7 +61,7 @@ internal sealed partial class ConnectTarget : IDisposable
     {
         if (request is not { AnyConnect: { } wanted, Config: null, Username: null, Secret: null, OneTime: null, Statement: null, Background: null, All: null }) throw Bad("anyConnect goes alone");
         if (request.ProfileId == null) throw Bad("profileId");
-        if (wanted.Host.Length > 253 || !HostPattern().IsMatch(wanted.Host) && ReadIpv6(wanted.Host) == null) throw Bad("host");
+        if (wanted.Host.Length > 253 || !HostPattern().IsMatch(wanted.Host) && (Ipv4.Parse(wanted.Host) ?? ReadIpv6(wanted.Host)) == null) throw Bad("host");
         if (wanted.Port is < 1 or > 65535) throw Bad("port");
         if ((Ipv4.Parse(wanted.Address) ?? ReadIpv6(wanted.Address)) is not { } address) throw Bad("address");
         if (!IsPin(wanted.Pin)) throw Bad("pin");
