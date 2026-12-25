@@ -13,7 +13,7 @@ namespace PassTunnel.App.Checks;
 
 /// The app without its window, with the files, the encryption, the clock and the service of Windows. Run as a standard user by
 /// Tests/windows/run-privileged-service-proof.ps1, whose server is asked for here. The clipboard and the desktop are made up: that user has none.
-internal static class WholeWay
+internal static partial class WholeWay
 {
     /// The real one, and how often it was asked for a connection.
     private sealed class Counted : IService
@@ -21,9 +21,13 @@ internal static class WholeWay
         private readonly PipeService service = new(ServiceManager.IsInstalled);
         public int Connects { get; private set; }
 
+        /// Of AnyConnect, to look for them afterwards. The app wipes its own.
+        public List<string> Cookies { get; } = [];
+
         public Task<PassTunnel.ServiceClient.Reply> Send(PassTunnel.ServiceClient.Request request)
         {
             if (request.Op == "connect") Connects++;
+            if (request.AnyConnect is { Cookie: { } cookie }) Cookies.Add(Encoding.ASCII.GetString(cookie));
             return service.Send(request);
         }
     }
@@ -38,6 +42,7 @@ internal static class WholeWay
         public LiveActions Actions => (LiveActions)State.Actions;
         public bool HasExited => desktop.HasExited;
         public int Connects => service.Connects;
+        public IReadOnlyList<string> Cookies => service.Cookies;
         public ProfileState Named(string name) => State.Profiles.Single(profile => profile.Name == name);
 
         public App(Library library)
@@ -142,6 +147,7 @@ internal static class WholeWay
                 "conflicts" => Conflicts(core, profile),
                 "full" => AllTraffic(core),
                 "moved" => Moves(core),
+                "anyconnect" => AnyConnect(core, profile, password),
                 _ => Refused(core, profile, password, Enum.Parse<ServiceState>(expected))
             };
             code = expected;

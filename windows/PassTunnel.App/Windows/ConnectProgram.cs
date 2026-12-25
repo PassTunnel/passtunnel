@@ -10,11 +10,23 @@ internal sealed class ConnectProgram : ISignInPrograms
     /// The setup installs it with its DLLs in a folder of its own, which only administrators can change.
     private static readonly string FileName = Path.Combine(AppContext.BaseDirectory, "connect", "passtunnel-connect.exe");
 
-    public Task<ISignInProcess> Start() => Task.Run<ISignInProcess>(() => new Running(Process.Start(new ProcessStartInfo(FileName, "signin")
+    public Task<ISignInProcess> Start() => Task.Run<ISignInProcess>(() => new Running(Process.Start(HowToStart()) ?? throw new FileNotFoundException()));
+
+    internal static ProcessStartInfo HowToStart()
     {
-        // Its own folder: no DLL is looked for where the user happens to be.
-        WorkingDirectory = Path.GetDirectoryName(FileName)!, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
-    }) ?? throw new FileNotFoundException()));
+        var info = new ProcessStartInfo(FileName, "signin")
+        {
+            // Its own folder: no DLL is looked for where the user happens to be.
+            WorkingDirectory = Path.GetDirectoryName(FileName)!, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+        // A variable of the user can make its TLS library write the keys of the connection to a file (SSLKEYLOGFILE), so it gets none of them.
+        info.Environment.Clear();
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        info.Environment["SystemRoot"] = windows;
+        info.Environment["windir"] = windows;
+        info.Environment["PATH"] = Environment.SystemDirectory;
+        return info;
+    }
 
     private sealed class Running(Process process) : ISignInProcess
     {

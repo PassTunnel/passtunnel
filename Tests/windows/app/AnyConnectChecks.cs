@@ -46,6 +46,7 @@ internal static class AnyConnectChecks
         ("anyconnect: a session that was used is not", HandsOverOnce),
         ("anyconnect: a disconnect ends the sign-in at any moment", Cancels),
         ("anyconnect: a program that hangs, breaks or is another one is not waited for", BadProgram),
+        ("anyconnect: the program gets no variables of the user", Environment),
         ("anyconnect: a lost connection signs in again with a new code", Reconnects),
         ("anyconnect: not after a refusal, or when the server has ended it", ReconnectsNot),
         ("anyconnect: not by itself while the user has to be asked", ReconnectsNotAsking),
@@ -608,6 +609,7 @@ internal static class AnyConnectChecks
             world.Connect(office);
             var failure = Failed(office);
             Same((kind, sent), (failure.Kind, failure.SignInSent), why);
+            That(!sent || !failure.IsTemporary, $"{why}: what was sent may go again by itself");
             That(text == null || failure.Reason?.Contains(text) == true, $"{why}: {failure.Reason}");
             That(!office.Failure!.Message.Contains(".”"), $"two full stops: {office.Failure.Message}");
             That(office.Failure is { Message.Length: > 0, Row.Length: > 0, Long.Length: > 0 }, $"{why} has no card");
@@ -927,6 +929,8 @@ internal static class AnyConnectChecks
         // Nothing is said to one that does not say who it is.
         var (silent, _, _) = Try(world => world.SignIns.Instead = _ => { }, false, Texts.ReasonProgramBroken, 100);
         Same(0, silent.SignIns.Last.Lines.Count, "lines");
+        var (early, _, _) = Try(world => world.SignIns.Instead = program => program.Say(new { log = "hello" }), false, Texts.ReasonProgramBroken, 100);
+        Same(0, early.SignIns.Last.Lines.Count, "lines for one that says something else first");
         // A line without an end, and lines that are none.
         var (long1, _, _) = Try(world => world.SignIns.Script = program => { program.SayRaw(new string('x', 200_000)); return Task.CompletedTask; }, true, Texts.ReasonProgramBroken);
         That(long1.SignIns.Last.WasKilled, "it may go on for ever");
@@ -1008,6 +1012,15 @@ internal static class AnyConnectChecks
         That(world.SignIns.All.Count == 2 && !world.App.HasDialog && !office.IsActive, $"sign-ins {world.SignIns.All.Count}, {office.Connection}");
     }
 
+    private static void Environment()
+    {
+        const string name = "SSLKEYLOGFILE";
+        System.Environment.SetEnvironmentVariable(name, "keys.txt");
+        // Not which ones: this can run where their names say something.
+        try { That(new HashSet<string>(["PATH", "SystemRoot", "windir"]).SetEquals(Windows.ConnectProgram.HowToStart().Environment.Keys), "it has others, or not these"); }
+        finally { System.Environment.SetEnvironmentVariable(name, null); }
+    }
+
     private static void ReconnectsOnce()
     {
         // Nobody answers: nothing was sent, so it tries again and again.
@@ -1087,6 +1100,8 @@ internal static class AnyConnectChecks
         world.Pass(1);
         world.Service.Status = new("connect_failed", Reason: Reasons.NoConnection, LastEnd: new("office", world.Time.GetUtcNow(), "connect_failed", Reasons.NoConnection));
         Same(("unreachable", true), ((string?)Row(world)["failure"]?["kind"], (bool?)Row(world)["failure"]?["credentials_sent"]), $"no tunnel after the sign-in: {Row(world)}");
+        SignInRecord.Put(world.Files, "office", SignInRecord.New("office", world.Time.GetUtcNow().AddMinutes(-1)) with { Failure = "auth_rejected", Sent = true });
+        Same("unreachable", (string?)Row(world)["failure"]?["kind"], $"an older refusal: {Row(world)}");
         // An app that is gone does not sign in any more.
         world.SignIns.Script = _ => Task.CompletedTask;
         world.Connect(office);

@@ -198,7 +198,7 @@ area. Each part has a button to copy it, the user name too, and all go [the same
 A profile has the fields of the Mac's ([ARCHITECTURE.md](ARCHITECTURE.md), "Cisco AnyConnect backend"), and the library checks them with the Mac's rules (`profile-json/check`,
 `anyconnect-servers/*`). It is made in a form, or from a shared file. An app before this version names it as damaged and leaves it alone.
 
-**Connecting has two parts.** The app starts `passtunnel-connect.exe signin` ([the contract](WINDOWS_CONNECT_PROGRAM.md)), and gives it server, user name and password. What comes of it is a session with a cookie, which the
+**Connecting has two parts.** The app starts `passtunnel-connect.exe signin` ([the contract](WINDOWS_CONNECT_PROGRAM.md)) with none of the user's environment variables, and gives it server, user name and password. What comes of it is a session with a cookie, which the
 app gives the service. The service starts the tunnel, and never has the password.
 
 - Before the sign-in the app asks the service whether it is there and whether something is in the way. So no code is spent on a connect that cannot work.
