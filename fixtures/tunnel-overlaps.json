@@ -1547,7 +1547,7 @@
       "other_dns_servers": []
     },
     {
-      "name": "a route past the tunnel beside one with all traffic",
+      "name": "a route past the tunnel is left out beside one with all traffic",
       "config": "client\nremote vpn.example.com 1194\nroute 198.51.100.0 255.255.255.0 net_gateway\n",
       "last": {
         "address": "10.9.0.2",
@@ -1570,13 +1570,13 @@
       "every_name": false,
       "takes_all_traffic": false,
       "other_takes_all_traffic": true,
-      "traffic_conflict": true,
+      "traffic_conflict": false,
       "address_network": null,
       "dns_servers": [],
       "other_dns_servers": []
     },
     {
-      "name": "the other way round, by the lines of the one that is up",
+      "name": "all traffic beside one that is up with a route past its tunnel",
       "config": "client\nremote vpn.example.com 1194\n",
       "last": {
         "address": "10.9.0.2",
@@ -1666,11 +1666,11 @@
     },
     {
       "name": "the way to the server past the tunnel",
-      "config": "client\nremote 203.0.113.10 1194\nroute 203.0.113.10 255.255.255.255 net_gateway\n",
+      "config": "client\nremote vpn.example.com 1194\n",
       "last": {
         "address": "10.9.0.2",
         "routes": [
-          "10.9.0.0/24"
+          "0.0.0.0/0"
         ],
         "dns_servers": [],
         "dns_domains": []
@@ -1678,16 +1678,17 @@
       "other": {
         "address": "10.8.0.6",
         "routes": [
-          "0.0.0.0/0"
+          "10.8.0.0/24"
         ],
         "dns_servers": [],
         "dns_domains": []
       },
+      "other_config": "client\nremote 203.0.113.10 1194\nroute 203.0.113.10 255.255.255.255 net_gateway\n",
       "routes": [],
       "domains": [],
       "every_name": false,
-      "takes_all_traffic": false,
-      "other_takes_all_traffic": true,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
       "traffic_conflict": false,
       "address_network": null,
       "dns_servers": [],
@@ -1695,11 +1696,11 @@
     },
     {
       "name": "another single address past the tunnel",
-      "config": "client\nremote 203.0.113.10 1194\nroute 203.0.113.11 255.255.255.255 net_gateway\n",
+      "config": "client\nremote vpn.example.com 1194\n",
       "last": {
         "address": "10.9.0.2",
         "routes": [
-          "10.9.0.0/24"
+          "0.0.0.0/0"
         ],
         "dns_servers": [],
         "dns_domains": []
@@ -1707,16 +1708,17 @@
       "other": {
         "address": "10.8.0.6",
         "routes": [
-          "0.0.0.0/0"
+          "10.8.0.0/24"
         ],
         "dns_servers": [],
         "dns_domains": []
       },
+      "other_config": "client\nremote 203.0.113.10 1194\nroute 203.0.113.11 255.255.255.255 net_gateway\n",
       "routes": [],
       "domains": [],
       "every_name": false,
-      "takes_all_traffic": false,
-      "other_takes_all_traffic": true,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
       "traffic_conflict": true,
       "address_network": null,
       "dns_servers": [],
@@ -1724,11 +1726,11 @@
     },
     {
       "name": "a single address past the tunnel can be a server with a name",
-      "config": "client\nremote vpn.example.com 1194\nroute 203.0.113.11 255.255.255.255 net_gateway\nroute remote_host 255.255.255.255 net_gateway\n",
+      "config": "client\nremote vpn.example.com 1194\n",
       "last": {
         "address": "10.9.0.2",
         "routes": [
-          "10.9.0.0/24"
+          "0.0.0.0/0"
         ],
         "dns_servers": [],
         "dns_domains": []
@@ -1736,16 +1738,17 @@
       "other": {
         "address": "10.8.0.6",
         "routes": [
-          "0.0.0.0/0"
+          "10.8.0.0/24"
         ],
         "dns_servers": [],
         "dns_domains": []
       },
+      "other_config": "client\nremote vpn.example.com 1194\nroute 203.0.113.11 255.255.255.255 net_gateway\nroute remote_host 255.255.255.255 net_gateway\n",
       "routes": [],
       "domains": [],
       "every_name": false,
-      "takes_all_traffic": false,
-      "other_takes_all_traffic": true,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
       "traffic_conflict": false,
       "address_network": null,
       "dns_servers": [],
@@ -1753,11 +1756,11 @@
     },
     {
       "name": "a config whose routes are not added",
-      "config": "client\nremote vpn.example.com 1194\nroute 198.51.100.0 255.255.255.0 net_gateway\nroute-noexec\n",
+      "config": "client\nremote vpn.example.com 1194\n",
       "last": {
         "address": "10.9.0.2",
         "routes": [
-          "10.9.0.0/24"
+          "0.0.0.0/0"
         ],
         "dns_servers": [],
         "dns_domains": []
@@ -1765,16 +1768,17 @@
       "other": {
         "address": "10.8.0.6",
         "routes": [
-          "0.0.0.0/0"
+          "10.8.0.0/24"
         ],
         "dns_servers": [],
         "dns_domains": []
       },
+      "other_config": "client\nremote vpn.example.com 1194\nroute 198.51.100.0 255.255.255.0 net_gateway\nroute-noexec\n",
       "routes": [],
       "domains": [],
       "every_name": false,
-      "takes_all_traffic": false,
-      "other_takes_all_traffic": true,
+      "takes_all_traffic": true,
+      "other_takes_all_traffic": false,
       "traffic_conflict": false,
       "address_network": null,
       "dns_servers": [],

@@ -42,8 +42,9 @@ public struct TunnelOverlap: Equatable, Sendable {
     /// Which of the two carries all traffic, if that meets something of the other.
     public var takesAllTraffic: Bool
     public var otherTakesAllTraffic: Bool
-    /// One carries all traffic, and the other does too, or takes more than a /8 of the public internet, or has routes past its
-    /// tunnel. The service then refuses the second one (`RoutePolicy`).
+    /// One carries all traffic, and the other does too, or takes more than a /8 of the public internet. Or the profile carries all
+    /// traffic, and the tunnel that is up has routes past it: the other way round the service leaves those out. It refuses the
+    /// second one (`RoutePolicy`).
     public var trafficConflict: Bool
     /// Set when one gives this computer an address in a network that the other uses too: that network. The service then
     /// refuses the second one (`AddressPolicy.CheckBeside`). It also does for a VPN server in it, which nobody knows here.
@@ -78,10 +79,10 @@ public struct TunnelOverlap: Equatable, Sendable {
         dnsServers = mine.dnsServers
         otherDNSServers = theirs.dnsServers
         let (isFull, isOtherFull) = (Self.carriesAll(mine), Self.carriesAll(theirs))
-        let (past, otherPast) = (RoutesPastTunnel(config), RoutesPastTunnel(otherConfig ?? ""))
+        let otherPast = RoutesPastTunnel(otherConfig ?? "")
         trafficConflict =
             isFull && (isOtherFull || Self.isLarge(theirs) || !otherPast.exceptToServer.isEmpty)
-            || isOtherFull && (Self.isLarge(mine) || !past.exceptToServer.isEmpty)
+            || isOtherFull && Self.isLarge(mine)
         if let network = last?.ownNetwork, let otherNetwork = other.ownNetwork {
             if network.overlaps(otherNetwork) {
                 addressNetwork = network.contains(otherNetwork) ? network : otherNetwork

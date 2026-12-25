@@ -483,7 +483,7 @@ internal static class SeveralChecks
             Same(("None Up", "lab"), (States(work, lab), Has(world)), what);
         }
 
-        // The lines of a profile say what goes past its tunnel, whichever of the two is up.
+        // The lines of a profile say what goes past its tunnel. Beside one with all traffic that is left out, but all traffic cannot come second.
         foreach (var isUp in new[] { true, false })
         {
             const string past = Profile + "route 198.51.100.0 255.255.255.0 net_gateway\n";
@@ -496,7 +496,7 @@ internal static class SeveralChecks
             world.Pass(31);
             Up(world, work);
             world.Connect(lab);
-            That(!Question(world).CanBoth && Question(world).Text.Contains("out of the VPN"), $"past the tunnel of the one that is up: {isUp}: {Question(world).Text}");
+            That(Question(world).CanBoth != isUp && Question(world).Text.Contains("out of the VPN") == isUp, $"past the tunnel of the one that is up: {isUp}: {Question(world).Text}");
         }
 
         // One that can stay and one that cannot: first the one, then the other.
