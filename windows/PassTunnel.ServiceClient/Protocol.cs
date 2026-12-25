@@ -20,7 +20,8 @@ namespace PassTunnel.ServiceClient;
 /// <param name="ProfileId">With <c>connect</c>: which profile it is. The service only gives it back, to the same user.</param>
 /// <param name="Statement">With <c>update</c>: the signed file about the installer (<c>UpdateStatement</c>). It has the version and the hash.</param>
 /// <param name="Background">With <c>update</c>: whether the app is opened again without its window.</param>
-/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, from the reply to <c>status</c>. Without it, all of this user.</param>
+/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, also while it still connects. Without it, all of this user.
+/// With <c>connect</c>: the name of the new session, 32 small hexadecimal digits that the app has made at random. Without it the service makes one. Any other text, and a name that the service still knows of this user, is a <c>bad_request</c>.</param>
 /// <param name="All">With <c>status</c>: every session of this user, in <c>Sessions</c> and <c>Ends</c>. Without it, the oldest alone.</param>
 public sealed record Request(
     string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
@@ -48,7 +49,7 @@ public sealed record Request(
 /// <param name="Since">With <c>connected</c>: when it came up.</param>
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
-/// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
+/// <param name="SessionId">With <c>connecting</c> and <c>connected</c>, and in the reply to the <c>connect</c> that made it however that went: this one session. Another one never gets the same.</param>
 /// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
 /// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
 public sealed record Reply(
@@ -61,8 +62,10 @@ public sealed record Reply(
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
 /// <param name="SignInSent">As in the reply.</param>
 /// <param name="Detail">In <c>Ends</c> only, as in the reply that ended it. It can have words of the server in it, also ones that repeat the sign-in, so nobody may show it as it is.</param>
+/// <param name="SessionId">In <c>Ends</c> only: which session it was.</param>
 public sealed record SessionEnd(
-    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false, string? Detail = null);
+    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false, string? Detail = null,
+    string? SessionId = null);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);

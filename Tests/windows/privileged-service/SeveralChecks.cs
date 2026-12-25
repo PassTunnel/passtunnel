@@ -703,7 +703,7 @@ internal static class SeveralChecks
             var domains = Enumerable.Repeat(new string('d', 253), 32).ToArray();
             var one = new Reply("connected", new string(letter, 8192), true, words, new("255.255.255.255", routes, Enumerable.Repeat("255.255.255.255", 8).ToArray(), domains), Reasons.OpenVpnNotStarted,
                 ProfileId: new string('a', 64), Since: DateTimeOffset.UtcNow, ConnectMilliseconds: long.MaxValue, SessionId: new string('a', 32));
-            var ends = Enumerable.Range(0, SessionManager.MaxEnds).Select(i => new SessionEnd($"{i}".PadLeft(64, 'a'), DateTimeOffset.UtcNow, "sign_in_unavailable", Reasons.OpenVpnNotStarted, long.MaxValue, true, new string(letter, 8192))).ToArray();
+            var ends = Enumerable.Range(0, SessionManager.MaxEnds).Select(i => new SessionEnd($"{i}".PadLeft(64, 'a'), DateTimeOffset.UtcNow, "sign_in_unavailable", Reasons.OpenVpnNotStarted, long.MaxValue, true, new string(letter, 8192), new string('a', 32))).ToArray();
             var full = one with { LastEnd = ends[0] with { Detail = null }, Sessions = [one, one, one, one], Ends = ends };
             var cut = SessionManager.Fit(full);
             var size = Frame.ToJson(cut).Length;

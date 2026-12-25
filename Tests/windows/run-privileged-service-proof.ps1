@@ -1947,17 +1947,20 @@ try {
                 $null = Connect-Named 'full'
                 $count = { [int](Invoke-Linux /bin/bash -c "grep -c '> $serverAddress\.53: ' $linuxRoot/packets.log || true") }
                 $before = & $count
+                $name = [Guid]::NewGuid().ToString('N')
                 if (Test-DnsServer $serverAddress) { throw 'It is reached before the other one begins.' }
                 if ((& $count) -ne $before) { throw 'A question to it has left.' }
-                $client = Start-As $alice $exe @('connect-as', 'trap', (Join-Path $profileDir 'trap.ovpn'))
+                $client = Start-As $alice $exe @('connect-as', 'trap', (Join-Path $profileDir 'trap.ovpn'), $name)
                 for ($i = 0; $i -lt 40 -and (& $count) -eq $before; $i++) { Start-Sleep -Milliseconds 250 }
                 if ((& $count) -eq $before) { throw "openvpn.exe does not reach it either, so this shows nothing. Windows has blocked: $(Get-Blocked)" }
                 foreach ($i in 1..3) { if (Test-DnsServer $serverAddress) { throw 'A program can ask the DNS server past the tunnel while the other one tries to connect.' } }
                 if (Test-DnsServerByTcp $serverAddress $uplinkAddress) { throw 'By TCP it can.' }
                 $trap = Get-Sessions | Where-Object profileId -ceq 'trap'
                 if ($trap.code -cne 'connecting') { throw "The other one is '$($trap.code)', not connecting." }
-                $null = Assert-Reply (Invoke-Client $alice @('end', $trap.sessionId)) 'disconnected' 'requested'
-                $null = Wait-Output $client
+                if ($trap.sessionId -cne $name) { throw "Its name is '$($trap.sessionId)', not the one it was given." }
+                $null = Assert-Reply (Invoke-Client $alice @('end', $name)) 'disconnected' 'requested'
+                $reply = ConvertFrom-Json (Wait-Output $client)
+                if ($reply.sessionId -cne $name) { throw 'The reply to the connect does not have that name.' }
                 "openvpn.exe alone sent $((& $count) - $before) packets there"
                 Assert-Several 'full'
             }

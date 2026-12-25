@@ -30,10 +30,10 @@ internal sealed class SessionManager(
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
-    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId, int Adapter)
+    private sealed record Current(ISession Session, Caller Owner, string? SignedIn, string? ProfileId, int Adapter, string? Meant)
     {
-        /// So that whoever agrees to the end of one ends no later one.
-        public string Id { get; } = Guid.NewGuid().ToString("N");
+        /// So that whoever agrees to the end of one ends no later one. The app's, if it has made one.
+        public string Id { get; } = Meant ?? Guid.NewGuid().ToString("N");
 
         /// Its own, once it is over: another one can end at the same time.
         public SessionEnd? End { get; set; }
@@ -168,11 +168,14 @@ internal sealed class SessionManager(
         var id = request.ProfileId;
         if (id != null && (id.Length is 0 or > MaxProfileId || id.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-')))
             return new Reply("bad_request");
+        // Nor is this: whoever knows the one of another user can do nothing with it.
+        var name = request.SessionId;
+        if (name != null && (name.Length != 32 || name.Any(c => !char.IsAsciiHexDigitLower(c)))) return new Reply("bad_request");
         // Before anything that takes time, in which the user could sign out.
         var signedIn = userOf(caller.WindowsSession);
         // Before the config is checked, which is the expensive part.
         lock (gate)
-            if (Obstacle(user, id) is { } obstacle) return obstacle;
+            if (Refusal() is { } refusal) return refusal;
         // Windows takes its time to list them.
         var there = adapters();
         lock (gate)
@@ -188,9 +191,9 @@ internal sealed class SessionManager(
         {
             lock (gate)
             {
-                if (Obstacle(user, id) is { } obstacle) return obstacle;
+                if (Refusal() is { } refusal) return refusal;
                 if (FreeOf(there) is not { } adapter) return new Reply(ConnectCodes.TooMany);
-                var started = new Current(make(user, config, credentials, adapter, id), caller, signedIn, id, adapter);
+                var started = new Current(make(user, config, credentials, adapter, id), caller, signedIn, id, adapter, name);
                 started.Session.Start(end => Ended(user, started, end));
                 sessions.Add(started);
                 session = started;
@@ -206,8 +209,14 @@ internal sealed class SessionManager(
             }
         }
         Log.Write($"session started for {user}");
-        return For(user, session, await session.Session.Connected);
+        return For(user, session, await session.Session.Connected with { SessionId = session.Id });
+
+        Reply? Refusal() => name != null && IsKnown(user, name) ? new Reply("bad_request") : Obstacle(user, id);
     }
+
+    /// Of this user alone, so that the answer says nothing about others.
+    private bool IsKnown(string user, string session) =>
+        sessions.Any(other => other.Session.Owner == user && other.Id == session) || ends.GetValueOrDefault(user).OfProfiles?.Any(end => end.SessionId == session) == true;
 
     private void Ended(string user, Current session, Reply end)
     {
@@ -221,7 +230,7 @@ internal sealed class SessionManager(
             if (session.ProfileId is { } id)
             {
                 session.End = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, session.Session.Status.ConnectMilliseconds, end.SignInSent);
-                known = [.. known.Where(other => other.ProfileId != id).Append(session.End with { Detail = end.Detail }).TakeLast(MaxEnds)];
+                known = [.. known.Where(other => other.ProfileId != id).Append(session.End with { Detail = end.Detail, SessionId = session.Id }).TakeLast(MaxEnds)];
             }
             ends[user] = (end with { LastEnd = session.End }, known);
         }

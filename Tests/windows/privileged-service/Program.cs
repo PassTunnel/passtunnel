@@ -21,6 +21,10 @@ static async Task<int> Run(string[] args)
         case ["connect-as", var id, var profile]:
             await Print(async () => await PipeClient.Send(new Request("connect", await File.ReadAllBytesAsync(profile), ProfileId: id)));
             return 0;
+        // Which names the session too.
+        case ["connect-as", var id, var profile, var session]:
+            await Print(async () => await PipeClient.Send(new Request("connect", await File.ReadAllBytesAsync(profile), ProfileId: id, SessionId: session)));
+            return 0;
         case ["sessions"]:
             await Print(() => PipeClient.Send(new Request("status", All: true)));
             return 0;
@@ -50,7 +54,7 @@ static async Task<int> Run(string[] args)
         default:
             Console.Error.WriteLine("""
                 usage: status | disconnect | connect PROFILE [USER one-time|password] | hostile ... | follow
-                       connect-as ID PROFILE | sessions | end SESSION
+                       connect-as ID PROFILE [SESSION] | sessions | end SESSION
                        adapter NAME [deny|hold]
                        policy-checks [SERVICE_CORE_LIBRARY] | sign-in-checks OPENVPN SERVICE_CORE_LIBRARY
                 """);
