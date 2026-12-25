@@ -51,6 +51,7 @@ enum Operations {
         "route-entries/parse_list": operation { (r: RoutesRequest) in
             ["entries": .list(try RouteEntry.parseList(r.lines, outside: r.outside).map { .string($0.text) })]
         },
+        "tunnel-overlaps/find": operation(findOverlap),
         "share-files/decode": operation(decodeShareFile),
         "share-files/encode": operation { (r: ShareRequest) in
             let share = ShareFile(profile: r.profile, files: r.files.mapValues { Data($0.utf8) })
@@ -147,6 +148,7 @@ enum Operations {
     }
     struct StripRequest: Decodable { let config: Config, blocks: [String]? }
     struct RoutesRequest: Decodable { let lines: [String], outside: Bool }
+    struct OverlapRequest: Decodable { let config: Config, last: TunnelNetwork?, other: TunnelNetwork, otherConfig: Config? }
     struct ShareTextRequest: Decodable { let file: String }
     struct ShareRequest: Decodable { let profile: Profile, files: [String: String] }
     struct SlugRequest: Decodable { let profileName: String, maxLength: Int? }
@@ -250,6 +252,19 @@ enum Operations {
             "password_mode": .string(report.passwordMode.rawValue), "otp_mode": .string(report.otpMode.rawValue),
             "otp_delivery": .string(report.otpDelivery.rawValue), "username": .optional(report.username),
             "password": .optional(report.password), "needs": .list(report.needs.map { .string($0.rawValue) })
+        ]
+    }
+
+    static func findOverlap(_ r: OverlapRequest) -> Reply {
+        let overlap = TunnelOverlap(config: r.config.text, last: r.last, other: r.other, otherConfig: r.otherConfig?.text)
+        return [
+            "routes": .list(overlap.routes.map { .string($0.description) }), "domains": .list(overlap.domains.map { .string($0) }),
+            "every_name": .bool(overlap.everyName), "takes_all_traffic": .bool(overlap.takesAllTraffic),
+            "other_takes_all_traffic": .bool(overlap.otherTakesAllTraffic),
+            "traffic_conflict": .bool(overlap.trafficConflict),
+            "address_network": .optional(overlap.addressNetwork?.description),
+            "dns_servers": .list(overlap.dnsServers.map { .string($0) }),
+            "other_dns_servers": .list(overlap.otherDNSServers.map { .string($0) })
         ]
     }
 

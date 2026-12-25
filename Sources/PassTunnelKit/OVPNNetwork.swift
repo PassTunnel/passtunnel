@@ -18,8 +18,9 @@ extension OVPNAnalyzer {
     /// are not addresses are left out. A push can only add; nothing here is trusted beyond being parsed.
     /// The profile's explicit routes are counted like local config routes, and turning off `setRoutes`
     /// has the same effect on pushed options as a local `route-nopull`.
+    /// - Parameter ignoresNoexec: whether `route-noexec` says nothing. The service on Windows runs OpenVPN with it and adds the routes itself.
     public static func networkClaims(
-        _ config: String, pushed: [String] = [], vpnRoutes: [String] = [], setRoutes: Bool = true
+        _ config: String, pushed: [String] = [], vpnRoutes: [String] = [], setRoutes: Bool = true, ignoresNoexec: Bool = false
     ) -> NetworkClaims {
         var routesPulled = setRoutes
         var routesAdded = true
@@ -28,7 +29,7 @@ extension OVPNAnalyzer {
         for words in lines {
             switch words[0] {
             case "route-nopull": routesPulled = false
-            case "route-noexec": routesAdded = false
+            case "route-noexec": routesAdded = ignoresNoexec
             case "pull-filter":
                 if words.count > 2 {
                     let action = words[1].lowercased()

@@ -6,18 +6,24 @@ namespace PassTunnel.App.Live;
 /// What the service's replies mean for the user (docs/WINDOWS_PRIVILEGED_SERVICE.md, "Sign-in").
 public static class Failures
 {
+    /// For what the app knows before it asks the service.
+    /// <param name="other">The name of the profile that is in the way, if it is known.</param>
+    public static Failure BothTakeAllTraffic(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAllTraffic, other ?? Texts.ConflictOther));
+    public static Failure SameNetwork(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAddress, other ?? Texts.ConflictOther));
+
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
     /// <param name="hasMoved">This PC has got another network, or lost its own, shortly before.</param>
-    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false) =>
-        ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
+    /// <param name="other">The name of the profile whose connection is in the way, if the reply says which.</param>
+    public static Failure Explain(Reply reply, bool sent, bool wasUp, int? secondsLeft = null, bool hasMoved = false, string? other = null) =>
+        ExplainKind(reply, sent, wasUp, secondsLeft, hasMoved, other) with { IsTemporary = IsTemporary(reply, sent, wasUp) };
 
     /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
     private static bool IsTemporary(Reply reply, bool sent, bool wasUp) => wasUp
         ? reply is { Code: "service_stopping" } || reply.Code == "disconnected" && IsLoss(reply.Reason)
             // A service that has just started and knows of no connection: the one before it ended without a word, and OpenVPN with it.
             || reply is { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
-        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "updating" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
+        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "updating" or ConnectCodes.AlreadyConnected or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
 
     private static bool IsLoss(string? reason) => reason is
         Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost;
@@ -25,7 +31,7 @@ public static class Failures
     /// It was up, and nobody ended it.
     internal static bool IsLost(SessionEnd end) => end is { Code: "disconnected", ConnectMilliseconds: not null } && IsLoss(end.Reason);
 
-    private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft, bool hasMoved)
+    private static Failure ExplainKind(Reply reply, bool sent, bool wasUp, int? secondsLeft, bool hasMoved, string? other)
     {
         switch (reply.Code)
         {
@@ -35,8 +41,11 @@ public static class Failures
             case "config_not_allowed" when reply.Line is { } line:
                 return new(FailureKind.ProfileRefused, sent, line.Reason, Line: new ProfileLine(line.Number, line.Directive));
             case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply));
+            case ConnectCodes.FullTunnel when !wasUp: return BothTakeAllTraffic(other, sent);
+            case ConnectCodes.SameNetwork when !wasUp: return SameNetwork(other, sent);
+            case ConnectCodes.TooMany when !wasUp: return new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
             // Somebody else's session can only be there when this one is over.
-            case "in_use" when !wasUp: return new(FailureKind.InUse, sent);
+            case ConnectCodes.InUse when !wasUp: return new(FailureKind.InUse, sent);
         }
         if (wasUp && reply is { Code: "disconnected", Reason: Reasons.ServerLost or Reasons.RouteLost })
             return new(FailureKind.Dropped, sent, WhyLost(reply.Reason, hasMoved), Word: Words(reply.Detail));

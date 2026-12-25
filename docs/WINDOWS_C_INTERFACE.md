@@ -81,7 +81,7 @@ may be missing or `null`.
 `totp/code` `totp/remaining` `totp/decode_secret` `totp/base32_encode` `otpauth/parse` `codes/presets`
 `codes/validate_template` `codes/compose` `ovpn-sanitizer/tokens` `ovpn-analyzer/analyze` `ovpn-inliner/inline`
 `ovpn-inliner/prepare` `ovpn-inliner/strip_credentials` `ovpn-import/review` `route-entries/parse_list`
-`share-files/decode` `share-files/encode` `slugs/make` `slugs/suffixed` `slugs/is_valid` `profile-merge/merge`
+`tunnel-overlaps/find` `share-files/decode` `share-files/encode` `slugs/make` `slugs/suffixed` `slugs/is_valid` `profile-merge/merge`
 `profile-json/save` `profile-fields/set`
 
 What differs from the fixtures:

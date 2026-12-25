@@ -368,7 +368,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     // MARK: the service
 
-    /// The service runs one openvpn.exe for each. Before that it can prepare the adapter for some seconds, and has the connection's log open already.
+    /// The service runs one openvpn.exe for each. Before that it can prepare the adapter for some seconds, and has the log open already: one file for all connections, also those with a log of their own.
     public bool HasConnection
     {
         get
@@ -391,7 +391,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         catch (IOException e) { return e.HResult == SharingViolation; }
     }
 
-    /// As long as this is open, the service cannot begin a connection: it opens the log to write before anything else.
+    /// As long as this is open, the service cannot begin a connection, on no adapter: it opens this log to write before anything else.
     /// <returns>Null when there is one.</returns>
     private FileStream? KeepFromConnecting()
     {
@@ -481,13 +481,73 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     private static string AdapterTool => Path.Combine(FolderOf(Place.Installed), "openvpn", "tapctl.exe");
 
-    public Guid CreateAdapter()
+    public Guid CreateAdapter(string name)
     {
-        var output = Run(AdapterTool, ["create", "--name", Setup.Name, "--hwid", AdapterDevice.HardwareId]);
-        return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
+        var clock = Stopwatch.StartNew();
+        return Added(() => MakeAdapter(name), () =>
+        {
+            foreach (var half in Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true } && adapter.Name == name)) DeleteAdapter(half.Id);
+        }, () => clock.Elapsed, Wait);
     }
 
     public void DeleteAdapter(Guid id)
+    {
+        var clock = Stopwatch.StartNew();
+        Removed(() => RemoveAdapter(id), () => Adapters.Any(adapter => adapter.Id == id), () => clock.Elapsed, Wait);
+    }
+
+    /// Windows can say no while it is still busy with the device before this one: "The data is invalid", less than a second after another adapter was
+    /// removed (run 51724436751).
+    private static readonly TimeSpan DevicePatience = TimeSpan.FromSeconds(10);
+
+    private void Wait(Exception problem)
+    {
+        say($"Windows did not do it yet, so once more: {problem.Message}");
+        Thread.Sleep(1000);
+    }
+
+    /// <param name="isThere">Whether anything is left of it. If not, it does not matter what the last try said.</param>
+    /// <param name="pause">Called with what went wrong, before the next try.</param>
+    internal static void Removed(Action remove, Func<bool> isThere, Func<TimeSpan> clock, Action<Exception> pause)
+    {
+        while (true)
+        {
+            try
+            {
+                remove();
+                return;
+            }
+            // One that hangs has had its time.
+            catch (Exception e) when (e is not TimeoutException)
+            {
+                if (!isThere()) return;
+                if (clock() >= DevicePatience) throw;
+                pause(e);
+            }
+        }
+    }
+
+    /// <param name="clear">Takes away what a try has left, so that the next one finds the name free.</param>
+    internal static Guid Added(Func<Guid> add, Action clear, Func<TimeSpan> clock, Action<Exception> pause)
+    {
+        while (true)
+        {
+            try { return add(); }
+            catch (Exception e) when (e is not TimeoutException && clock() < DevicePatience)
+            {
+                clear();
+                pause(e);
+            }
+        }
+    }
+
+    private Guid MakeAdapter(string name)
+    {
+        var output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]);
+        return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
+    }
+
+    private void RemoveAdapter(Guid id)
     {
         if (Adapters.FirstOrDefault(adapter => adapter.Id == id && adapter.IsThere) is { } there)
         {

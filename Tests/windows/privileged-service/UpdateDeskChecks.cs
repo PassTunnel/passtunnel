@@ -30,7 +30,7 @@ internal static class UpdateDeskChecks
     {
         public string Folder { get; } = Path.Combine(Directory.CreateTempSubdirectory("passtunnel-desk-").FullName, "update");
         public Clock Clock { get; } = new();
-        public SessionManager Sessions { get; init; } = new(null!, (_, _, _) => throw new InvalidOperationException(), _ => "", () => new HashSet<string>(), () => false);
+        public SessionManager Sessions { get; init; } = new(null!, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => new HashSet<string>(), () => false);
         public List<string> Runs { get; } = [];
         public Func<Task<int?>> Setup { get; set; } = () => Task.FromResult<int?>(0);
         public DateTimeOffset? Failed { get; set; }
@@ -129,7 +129,7 @@ internal static class UpdateDeskChecks
         Check("nor for a version that is not newer", new[] { "1.8.0", "1.7.9", "1.8.0-beta.3" }.All(version => world.Say(Update(Signed(version)), Installer) == UpdateCodes.NotNewer));
         Check("a request with anything else in it is refused", new[]
         {
-            new Request("update"), Update() with { Config = [1] }, Update() with { Username = [1] }, Update() with { Secret = [1] }, Update() with { ProfileId = "work" }, Update() with { OneTime = true }
+            new Request("update"), Update() with { Config = [1] }, Update() with { Username = [1] }, Update() with { Secret = [1] }, Update() with { ProfileId = "work" }, Update() with { OneTime = true }, Update() with { All = true }
         }.All(request => world.Say(request, Installer) == "bad_request"));
         Check("a path, a word for the setup or a session has no field", new object[]
         {
@@ -213,7 +213,7 @@ internal static class UpdateDeskChecks
         Check("a connect that finds the log held says so", asked.Result.Code == UpdateCodes.Updating && connection.Session.Ended.Result.Code == UpdateCodes.Updating);
         Check("and leaves nothing behind", connection.Ask(OwnerChecks.Alice, "status") is { Code: "disconnected", LastEnd.Reason: Reasons.Requested } && !connection.Connect(OwnerChecks.Alice).IsCompleted);
 
-        foreach (var wrong in new[] { "", "undo", "filter" })
+        foreach (var wrong in new[] { "", "undo", "log" })
         {
             List<string> done = [];
             void Step(string name)
@@ -221,9 +221,9 @@ internal static class UpdateDeskChecks
                 done.Add(name);
                 if (name == wrong) throw new InvalidOperationException();
             }
-            try { Session.CleanUp(() => Step("undo"), () => Step("filter"), () => Step("log")); }
+            try { Session.CleanUp(() => Step("undo"), () => Step("log"), () => Step("sign")); }
             catch (InvalidOperationException) { }
-            Check($"the log is closed at the very end{(wrong == "" ? "" : $", also when \"{wrong}\" fails")}", string.Join(' ', done) == "undo filter log");
+            Check($"the sign for the setup goes at the very end{(wrong == "" ? "" : $", also when \"{wrong}\" fails")}", string.Join(' ', done) == "undo log sign");
         }
         // Other systems do not keep a program from writing to a file that another one has open.
         if (!OperatingSystem.IsWindows()) return;
@@ -232,6 +232,15 @@ internal static class UpdateDeskChecks
         OpenVpnLog.Open(path).Close();
         OpenVpnLog.Open(path).Close();
         Check("one that was closed can be opened again", true);
+        using (OpenVpnLog.Shared(path, FileMode.OpenOrCreate))
+        {
+            var log = OpenVpnLog.Open(path);
+            using (OpenVpnLog.Shared(path, FileMode.OpenOrCreate)) log.Write("a line");
+            log.Close();
+            // As the setup looks at it.
+            Check("sessions share the sign, and the setup sees it until the last one is over", Throws<IOException>(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose()));
+        }
+        new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose();
         File.Delete(path);
     }
 }

@@ -11,6 +11,14 @@ internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, string? In
 {
     public const string HardwareId = "ovpn-dco", Networks = @"SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}";
 
+    /// What the installer calls the adapters it makes, one for each connection that can be up at the same time. The first has the name from when there was only one.
+    public static IReadOnlyList<string> Names { get; } = ["PassTunnel", "PassTunnel 2", "PassTunnel 3", "PassTunnel 4"];
+
+    /// Those that the installer has made, from its record. One of somebody else can have the same name.
+    /// <param name="get">A value of the key `InstalledVersion.Key`. Null for one that is not there.</param>
+    public static IReadOnlyList<Guid> Recorded(Func<string, object?> get) =>
+        [.. (get("MoreAdapters") as string[] ?? []).Prepend(get("Adapter") as string).Select(text => Guid.TryParse(text, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty)];
+
     /// Read in the source: every user can crash Windows with 1.3.0 and older, and with 2.0 to 2.5.8 (CVE-2025-50054). 2.8.0 and 2.8.1 write past
     /// a buffer with the keys that OpenVPN 2.7 uses from 2.8 on. Who may open the adapter is no question here: the service sees to that.
     public static bool IsUsable(Version version) =>

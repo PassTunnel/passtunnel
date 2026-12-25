@@ -43,16 +43,33 @@ internal static class TrustedPath
     }
 }
 
-/// Where the service keeps its logs and the journal; never a config or a password. It is below the
+/// One of the adapters, with the files of the session that uses it. A session has all of it for itself.
+/// The first one's files have the names from when there was only one, so what an older version has left is still undone.
+internal sealed class Slot(int number, string folder, INetwork network)
+{
+    public int Number => number;
+    public string AdapterName => TunnelAdapter.NameOf(number);
+    public string LogPath { get; } = Path.Combine(folder, number == 1 ? "openvpn.log" : $"openvpn-{number}.log");
+    public Journal Journal { get; } = new(Path.Combine(folder, number == 1 ? "journal.json" : $"journal-{number}.json"), network);
+}
+
+/// Where the service keeps its logs and the journals; never a config or a password. It is below the
 /// install directory, where a standard user can create nothing, and not in ProgramData, where they can.
 internal sealed class StateDirectory
 {
     public string DirectoryPath { get; } = Path.Combine(AppContext.BaseDirectory, "state");
-    public string OpenVpnLogPath => Path.Combine(DirectoryPath, "openvpn.log");
+
+    /// Every session has it open for as long as it lasts, whichever log it writes itself (`Sign`).
+    private string SignPath => Path.Combine(DirectoryPath, "openvpn.log");
 
     /// An installer on its way to PassTunnel.Setup, which looks for it here.
     public string UpdatePath => Path.Combine(DirectoryPath, "update");
-    public Journal Journal { get; }
+    public Connections Connections { get; }
+
+    /// By this the setup sees that somebody connects or is connected, also before openvpn.exe runs. While it has the file open itself, nobody can begin
+    /// (`KeepFromConnecting` in PassTunnel.Setup). One file for all sessions, and the one that the setup of an older version looks at.
+    /// <exception cref="RefusedException">The setup has it open, and stops the service now.</exception>
+    public FileStream Sign() => OpenVpnLog.Shared(SignPath, FileMode.OpenOrCreate);
 
     public StateDirectory()
     {
@@ -66,7 +83,7 @@ internal sealed class StateDirectory
         }
         TrustedPath.Check(directory, secret: true);
         Log.Path = Path.Combine(DirectoryPath, "service.log");
-        Journal = new Journal(Path.Combine(DirectoryPath, "journal.json"), new WindowsNetwork());
+        Connections = new Connections(new WindowsNetwork(), NameResolution.Windows, network => [.. Enumerable.Range(1, TunnelAdapter.Most).Select(number => new Slot(number, DirectoryPath, network))]);
     }
 }
 

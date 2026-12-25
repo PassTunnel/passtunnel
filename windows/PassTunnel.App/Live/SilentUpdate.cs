@@ -59,7 +59,7 @@ public sealed class SilentUpdate
     private bool IsWanted => shown is { CheckForUpdates: true, InstallsAutomatically: true } && updater.CanInstall;
 
     /// Nobody would notice that the app is gone for a moment.
-    private bool IsIdle => !desktop.IsWindowOpen && app is { Dialog: null, Page: not ReviewState, Active: null } && shown.Step == UpdateStep.None;
+    private bool IsIdle => !desktop.IsWindowOpen && app is { Dialog: null, Page: not ReviewState, Connections.Count: 0 } && shown.Step == UpdateStep.None;
 
     /// Several times a second.
     public void Tick()
@@ -148,7 +148,7 @@ public sealed class SilentUpdate
                 case { Code: UpdateCodes.Started }:
                     Started(update.Version, isByUser: false);
                     break;
-                case { Code: "already_connected" or "in_use" or "busy" or "service_stopping" or UpdateCodes.AppOpen or UpdateCodes.Later or UpdateCodes.InProgress or UpdateCodes.Updating }:
+                case { Code: ConnectCodes.AlreadyConnected or ConnectCodes.InUse or "busy" or "service_stopping" or UpdateCodes.AppOpen or UpdateCodes.Later or UpdateCodes.InProgress or UpdateCodes.Updating }:
                 case { Code: UpdateCodes.Failed, Detail: "25" or "27" or "28" }:
                     Later(update.Version);
                     break;

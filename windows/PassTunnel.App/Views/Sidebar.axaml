@@ -69,6 +69,10 @@
 
     <StackPanel Grid.Row="2" Margin="0,8,0,0" Spacing="2">
       <TextBlock Classes="note waiting" Margin="14,0,12,8" Text="{Binding DamagedText}" IsVisible="{Binding HasDamaged}" />
+      <StackPanel Margin="14,0,12,8" Spacing="8" IsVisible="{Binding HasStrangers}">
+        <TextBlock Classes="note waiting" Text="{Binding StrangersText}" AutomationProperties.LiveSetting="Polite" />
+        <Button Content="{Binding EndStrangersText}" Command="{Binding EndStrangers}" />
+      </StackPanel>
       <Button Classes="plain nav" Command="{Binding OpenSettings}" IsVisible="{Binding Settings.HasNewVersion}"
               AutomationProperties.Name="{Binding Settings.NewVersionText}">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">

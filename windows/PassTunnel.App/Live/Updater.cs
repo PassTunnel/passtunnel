@@ -234,7 +234,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     /// <param name="progress">From 0 to 1, on any thread.</param>
     /// <param name="mayStart">Asked when everything is there. `No` ends it without a problem.</param>
     /// <param name="isAgreed">After `YesAndDisconnect`: whether what is connected now is still what the user has agreed to end.</param>
-    /// <param name="disconnect">Ends the one that the user has agreed to end, and no other. Only when the service wants nothing else. Returns whether it has.</param>
+    /// <param name="disconnect">Ends those that the user has agreed to end, and no other. Only when the service wants nothing else. Returns whether it has.</param>
     /// <param name="asks">The service does not do it, so Windows asks for an administrator now.</param>
     /// <exception cref="UpdateFailed">Nothing was started.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
@@ -266,7 +266,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     private async Task<Started> Start(UpdateStatement about, bool endsConnection, Func<Task<bool>> isAgreed, Func<Task<bool>> disconnect, Action asks)
     {
         var reply = await Hand(about, inBackground: false);
-        if (reply?.Code == "already_connected" && endsConnection && await disconnect())
+        if (reply?.Code == ConnectCodes.AlreadyConnected && endsConnection && await disconnect())
         {
             // The yes is used up.
             endsConnection = false;
@@ -276,7 +276,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         switch (reply?.Code)
         {
             // Of somebody whom nobody has asked. The setup would refuse it too, after a question of Windows.
-            case "already_connected" or "in_use" when !endsConnection: throw new UpdateFailed(UpdateProblem.Failed);
+            case ConnectCodes.AlreadyConnected or ConnectCodes.InUse when !endsConnection: throw new UpdateFailed(UpdateProblem.Failed);
             case UpdateCodes.Started: return Started.ByService;
             case UpdateCodes.NotGenuine or UpdateCodes.NotNewer: throw new UpdateFailed(UpdateProblem.NotGenuine);
             case UpdateCodes.InProgress or UpdateCodes.Updating: throw new UpdateFailed(UpdateProblem.Busy);

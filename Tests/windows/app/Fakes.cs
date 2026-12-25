@@ -171,21 +171,91 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
 /// What the service was asked, copied before the app wipes it.
 internal sealed record Asked(string Op, string? Config, string? UserName, string? Secret, bool? OneTime, DateTimeOffset At, Request Original);
 
-/// Answers as the check says: with a reply, a failure, late or never.
+/// Answers as the check says: with a reply, a failure, late or never. As the real one, it has a connection for each profile, and tells how the last one
+/// of each ended.
 internal sealed class FakeService : IService
 {
     private readonly TimeProvider time;
+    private readonly List<Reply> sessions = [];
+    private readonly Dictionary<string, SessionEnd> ended = [];
+    private Reply last = new("not_connected");
+    private int count;
 
     public List<Asked> All { get; } = [];
     public IEnumerable<Asked> Connects => All.Where(asked => asked.Op == "connect");
     public IEnumerable<string> Ops => All.Select(asked => asked.Op);
 
-    /// What the service has at the moment, for `status`.
-    public Reply Status { get; set; } = new("not_connected");
+    /// Of all apps in all checks. Such a request would end every connection, so none may ever send it.
+    public static int NamelessEnds;
+
+    /// So many adapters the PC has.
+    public int Limit { get; set; } = 4;
+
+    /// The connections, the oldest first, and what the service has of one profile.
+    public IReadOnlyList<Reply> Sessions => sessions;
+    public Reply? Of(string profile) => sessions.Find(session => session.ProfileId == profile);
+
+    /// What the service says without `all`. For a check with one connection it is also the short way to change that: a new one takes the place of whatever
+    /// was there, and an end is the end of it. "disconnected" with nothing else is a service that has just started.
+    public Reply Status
+    {
+        get => sessions.FirstOrDefault() ?? last;
+        set
+        {
+            if (value.Code is "connected" or "connecting")
+            {
+                var before = value.ProfileId == null ? sessions.FirstOrDefault() : Of(value.ProfileId);
+                sessions.Clear();
+                Put(value with
+                {
+                    ProfileId = value.ProfileId ?? before?.ProfileId ?? current,
+                    SessionId = value.SessionId ?? (before is { Code: "connecting" } || before != null && before.Since == (value.Since ?? since) ? before.SessionId : null)
+                });
+                return;
+            }
+            if (value is { Code: "disconnected", Detail: null, Reason: null, LastEnd: null }) ended.Clear();
+            else if (value is { LastEnd: null, Code: not "not_connected" } && sessions.FirstOrDefault() is { ProfileId: { } profile } was)
+                value = value with { LastEnd = new(profile, time.GetUtcNow(), value.Code, value.Reason, was.Code == "connected" ? 1200 : null, value.SignInSent, SessionId: was.SessionId) };
+            if (value.LastEnd is { } end) ended[end.ProfileId] = end with { Detail = value.Detail is { Length: > 0 } said ? said : "connection-reset", SessionId = Of(end.ProfileId)?.SessionId ?? asked.GetValueOrDefault(end.ProfileId) ?? (ended.GetValueOrDefault(end.ProfileId) is { } old && old.At == end.At ? old.SessionId : $"session {++count}") };
+            sessions.Clear();
+            last = value;
+        }
+    }
+
+    /// The names of those that apps are just waiting for, by profile.
+    private readonly Dictionary<string, string> asked = [];
+
+    /// Another connection beside those that are there, or a change of the one of this profile. The one that an app has asked for, if a check does not name it.
+    public Reply Put(Reply session)
+    {
+        session = session with { SessionId = session.SessionId ?? asked.GetValueOrDefault(session.ProfileId ?? "") ?? $"session {++count}" };
+        var at = sessions.FindIndex(other => other.ProfileId == session.ProfileId);
+        if (at < 0) sessions.Add(session);
+        else sessions[at] = session;
+        return session;
+    }
+
+    /// Ends the one of this profile, and no other.
+    public SessionEnd End(string profile, string? reason = Reasons.ServerLost, string code = "disconnected", bool wasUp = true, bool sent = true)
+    {
+        var name = Of(profile)?.SessionId;
+        sessions.RemoveAll(session => session.ProfileId == profile);
+        var end = new SessionEnd(profile, time.GetUtcNow(), code, reason, wasUp ? 1200 : null, sent);
+        // As the real one: only there, and not in `LastEnd`.
+        ended[profile] = end with { Detail = "connection-reset", SessionId = name };
+        last = new(code, "", sent, Reason: reason, LastEnd: end);
+        return end;
+    }
+
+    /// The real one leaves the details out when a reply gets too long.
+    public bool CutsDetails { get; set; }
 
     /// A task that never ends is a service that never answers. The usual one connects.
     public Func<Request, Task<Reply>> Connect { get; set; } = null!;
     public Func<Task<Reply>> Disconnect { get; set; } = null!;
+
+    /// The request that `Disconnect` answers.
+    public Request? Ending { get; private set; }
     public Func<Task<Reply>>? AnswersStatus { get; set; }
 
     public static readonly Reply Connected = new(
@@ -205,36 +275,94 @@ internal sealed class FakeService : IService
     {
         static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
         All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
-        var result = await (request.Op switch
+        if (request is { Op: "disconnect", SessionId: null }) Interlocked.Increment(ref NamelessEnds);
+        if (request.Op == "connect")
         {
-            "connect" => Connect(request),
-            "disconnect" => request.SessionId is { } meant && meant != Named(await (AnswersStatus?.Invoke() ?? Task.FromResult(Status))).SessionId ? Task.FromResult(new Reply("not_connected")) : Disconnect(),
-            _ => AnswersStatus?.Invoke() ?? Task.FromResult(Status)
-        });
+            current = request.ProfileId;
+            // The app always gives one, and never the same again.
+            if (request.SessionId is not { Length: 32 } name || Sessions.Any(session => session.SessionId == name) || ended.Values.Any(end => end.SessionId == name)) return new("bad_request");
+            // One that a check has made before any app was there.
+            if (sessions.FindIndex(session => session.ProfileId == null) is >= 0 and var at) sessions[at] = sessions[at] with { ProfileId = current };
+            asked[request.ProfileId!] = name;
+        }
+        Reply result;
+        try
+        {
+            result = await (request.Op switch
+            {
+                "connect" => Begin(request),
+                "disconnect" => End(request),
+                _ => Looked(request.All == true)
+            });
+        }
+        finally { if (request.Op == "connect") asked.Remove(request.ProfileId!); }
         if (request.Op == "connect" && result.Code == "connected")
-            (current, since) = (request.ProfileId, time.GetUtcNow());
-        result = Named(result);
+        {
+            since = time.GetUtcNow();
+            // The one of a check that has not said when.
+            if (Of(request.ProfileId!) is { } made) result = Put(made with { Code = "connected", SessionId = request.SessionId, Since = result.Since ?? made.Since ?? since });
+            result = result with { Since = result.Since ?? since, ProfileId = request.ProfileId, SessionId = request.SessionId };
+        }
         // As it comes out of the pipe: what the service leaves out must not be missed.
         return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
     }
 
-    private Reply Named(Reply reply)
+    /// Set for a service that has not looked at the profile yet: nobody hears of the connection then.
+    public bool BeginsLate { get; set; }
+
+    private async Task<Reply> Begin(Request request)
     {
-        if (reply.Code == "connected") reply = reply with { ProfileId = reply.ProfileId ?? current, Since = reply.Since ?? since };
-        return reply.Code is "connecting" or "connected" ? reply with { SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" } : reply;
+        var going = Connect(request);
+        if (going.IsCompleted || BeginsLate || request.ProfileId is not { } id || Of(id) != null) return await going;
+        var name = Put(new("connecting", ProfileId: id, SessionId: request.SessionId)).SessionId;
+        try { return await going; }
+        finally { sessions.RemoveAll(session => session.SessionId == name && session.Code == "connecting"); }
+    }
+
+    private async Task<Reply> Looked(bool all)
+    {
+        var reply = await (AnswersStatus?.Invoke() ?? Task.FromResult(Status));
+        if (reply.Code is "not_a_member" or "busy" or "membership_unknown" or "restricted_client") return reply;
+        var isThere = reply.Code is "connected" or "connecting";
+        // The real one says it also beside a connection.
+        if (isThere && AnswersStatus == null) reply = reply with { LastEnd = reply.LastEnd ?? last.LastEnd };
+        if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
+        if (!all || reply.Sessions != null) return reply;
+        var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null, SessionId = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
+        return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
+    }
+
+    private async Task<Reply> End(Request request)
+    {
+        if (request.SessionId is { } meant && (await Looked(all: true)).Sessions?.Any(session => session.SessionId == meant) != true) return new("not_connected");
+        // What a check answers itself has names of its own.
+        Ending = sessions.Exists(session => session.SessionId == request.SessionId) ? request : request with { SessionId = null };
+        return await Disconnect();
     }
 
     public void Reset()
     {
-        Connect = _ => Task.FromResult(Status = Connected);
+        // Nobody waits for them any more.
+        sessions.RemoveAll(session => session.Code == "connecting");
+        Connect = request =>
+        {
+            if (request.ProfileId is { } id && Of(id) != null) return Task.FromResult(new Reply("already_connected"));
+            if (sessions.Count >= Limit) return Task.FromResult(new Reply("too_many_connections"));
+            return Task.FromResult(Put(Connected with { ProfileId = request.ProfileId, SessionId = request.SessionId, Since = time.GetUtcNow(), Tunnel = Tunnels.GetValueOrDefault(request.ProfileId ?? "", Connected.Tunnel!) }));
+        };
         Disconnect = () =>
         {
-            var had = Status.Code == "connected";
-            Status = new("not_connected");
-            return Task.FromResult(new Reply(had ? "disconnected" : "not_connected"));
+            var had = sessions.Where(session => session.Code == "connected" && (Ending!.SessionId is not { } meant || session.SessionId == meant)).ToList();
+            foreach (var session in had)
+                if (session.ProfileId is { } id) End(id, Reasons.Requested);
+            if (sessions.Count == 0) last = new("not_connected");
+            return Task.FromResult(new Reply(had.Count > 0 ? "disconnected" : "not_connected"));
         };
         AnswersStatus = null;
     }
+
+    /// What each profile gets, if not that of `Connected`.
+    public Dictionary<string, TunnelInfo> Tunnels { get; } = [];
 
     public void Fail(ServiceState? state, bool mayHaveSent = false)
     {

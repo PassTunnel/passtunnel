@@ -232,7 +232,9 @@ internal static class Native
         [FieldOffset(0)] public ushort Family;
         [FieldOffset(8)] public ulong InterfaceLuid;
         [FieldOffset(144)] public uint SitePrefixLength;
+        [FieldOffset(148)] public uint Metric;
         [FieldOffset(152)] public uint Mtu;
+        [FieldOffset(156)] public byte Connected;
     }
 
     /// MIB_TCPROW_OWNER_PID. Addresses and ports are in network order.
@@ -389,7 +391,16 @@ internal static class Native
     public static extern uint FwpmFilterAdd0(IntPtr engine, ref Filter filter, IntPtr security, out ulong id);
 
     [DllImport("fwpuclnt")]
+    public static extern uint FwpmFilterDeleteById0(IntPtr engine, ulong id);
+
+    [DllImport("fwpuclnt")]
+    public static extern uint FwpmTransactionAbort0(IntPtr engine);
+
+    [DllImport("fwpuclnt")]
     public static extern uint FwpmSubLayerGetByKey0(IntPtr engine, ref Guid key, out IntPtr sublayer);
+
+    [DllImport("fwpuclnt", CharSet = CharSet.Unicode)]
+    public static extern uint FwpmGetAppIdFromFileName0(string file, out IntPtr id);
 
     [DllImport("fwpuclnt")]
     public static extern void FwpmFreeMemory0(ref IntPtr memory);

@@ -24,6 +24,20 @@ internal static class DriverChoice
     public static Adapter? Working(IMachine machine, Record record) =>
         machine.Adapters.FirstOrDefault(adapter => adapter.Id == record.Adapter && adapter.IsThere && machine.Drivers.Any(driver => driver.Name == adapter.Driver));
 
+    /// The one for a connection beside the first. The names stay with their numbers, because the service looks for them.
+    public static Adapter? Working(IMachine machine, Record record, string name) =>
+        machine.Adapters.FirstOrDefault(adapter => record.MoreAdapters.Contains(adapter.Id) && IsNamed(adapter, name) && adapter.IsThere && machine.Drivers.Any(driver => driver.Name == adapter.Driver));
+
+    public static bool IsNamed(Adapter adapter, string name) => adapter.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
+
+    /// A driver that an adapter uses and a new adapter would replace by its own, or null.
+    public static Driver? Replaced(IMachine machine)
+    {
+        var there = machine.Drivers;
+        var names = machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true }).Select(adapter => adapter.Driver).ToHashSet();
+        return there.FirstOrDefault(driver => names.Contains(driver.Name) && driver.Version != Best(there)!.Version);
+    }
+
     /// <exception cref="SetupFailed">With what is there it does not work, or not without a change to others.</exception>
     public static DriverPlan Plan(IMachine machine, Record record)
     {
@@ -35,7 +49,7 @@ internal static class DriverChoice
         var names = machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true }).Select(adapter => adapter.Driver).ToHashSet();
         var used = there.Where(driver => names.Contains(driver.Name)).ToList();
         // A new adapter would bring its own file in the place of the one that is loaded, for the adapters of others too.
-        if (Working(machine, record) == null && used.Find(driver => driver.Version != best.Version) is { } other)
+        if (Working(machine, record) == null && Replaced(machine) is { } other)
             throw new SetupFailed(ExitCode.OldDriver, $"Another program on this computer uses the OpenVPN driver ovpn-dco {other.Version}, and Windows would give a new network adapter version {best.Version}. " +
                 "PassTunnel cannot be installed beside it yet without changing that program's driver. Nothing was changed.");
         if ((used.Count == 0 ? [best] : used).Find(driver => !AdapterDevice.IsUsable(driver.Version)) is { } bad)
@@ -46,7 +60,7 @@ internal static class DriverChoice
     /// Whether others need the packages that we have added.
     public static bool IsNeeded(IMachine machine, Record record, IReadOnlyList<Driver> ours)
     {
-        var others = machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true } && adapter.Id != record.Adapter).ToList();
+        var others = machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true } && !record.Owns(adapter.Id)).ToList();
         // Another version of somebody else serves them, unless one of them has got ours. Left behind, ours would go to the next adapter they make.
         return machine.Drivers.Any(driver => ours.All(own => own.Version != driver.Version)) ? others.Any(adapter => adapter.Driver == null || ours.Any(driver => driver.Name == adapter.Driver)) : machine.HasOpenVpn || others.Count > 0;
     }

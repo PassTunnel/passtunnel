@@ -19,6 +19,10 @@ public sealed class AddState(AppState app) : Observable
     }
 }
 
+/// A connection that another program has made, for no profile of this app.
+/// <param name="Session">The service's name for it.</param>
+public sealed record Stranger(string Session, string Name);
+
 /// What the window and the tray's flyout show.
 public sealed class AppState : Observable
 {
@@ -30,6 +34,7 @@ public sealed class AppState : Observable
     private DialogState? dialog;
     private string search = "";
     private IReadOnlyList<string> damaged = [];
+    private IReadOnlyList<Stranger> strangers = [];
 
     public AppState(Func<AppState, IAppActions> makeActions)
     {
@@ -87,28 +92,66 @@ public sealed class AppState : Observable
     public IReadOnlyList<string> Damaged { get => damaged; set => Set(ref damaged, value); }
     public bool HasDamaged => damaged.Count > 0;
     public string DamagedText => string.Format(damaged.Count == 1 ? Texts.DamagedFilesOne : Texts.DamagedFilesMany, string.Join(", ", damaged));
+
+    /// Connections of this user that no profile here belongs to. The app has not made them and does not end them by itself.
+    public IReadOnlyList<Stranger> Strangers { get => strangers; set { if (!strangers.SequenceEqual(value)) Set(ref strangers, value); } }
+    public bool HasStrangers => strangers.Count > 0;
+    public string StrangersText => string.Format(Texts.Strangers, string.Join(Texts.ListSeparator, strangers.Select(stranger => stranger.Name)));
+    public string EndStrangersText => strangers.Count == 1 ? Texts.Disconnect : Texts.DisconnectAll;
+    public Command EndStrangers => new(() => actions.Disconnect(strangers));
     public bool HasNoMatch => !IsEmpty && visible.Count == 0;
     public string NoMatchText => string.Format(Texts.NoMatch, search);
     public bool IsAddOpen => page is AddState or ReviewState;
     public bool IsSettingsOpen => page is SettingsState;
 
-    /// The one that is connected or about to be.
-    public ProfileState? Active =>
-        profiles.Find(profile => profile is { IsActive: true, IsDisconnecting: false }) ?? profiles.Find(profile => profile.IsActive);
-    public string TrayStatus => Active switch
+    /// Those that are connected, about to be or just ending, the ones that are up first.
+    public IReadOnlyList<ProfileState> Connections => [.. profiles.Where(profile => profile.IsActive).OrderBy(profile => !profile.IsUp)];
+    public bool IsAnyUp => profiles.Exists(profile => profile.IsUp);
+
+    /// One has its own switch already.
+    public bool CanDisconnectAll => profiles.Count(profile => profile is { IsActive: true, IsDisconnecting: false }) > 1;
+    public Command DisconnectAll => new(() =>
     {
-        { IsUp: true } profile => string.Format(Texts.ConnectedTo, profile.Name),
-        { IsDisconnecting: true } => Texts.Disconnecting,
-        { Reconnect: not null } profile => string.Format(Texts.ReconnectingTo, profile.Name),
-        { } => Texts.Connecting,
-        null => Texts.NotConnected
-    };
-    public string TrayTip => Active switch
+        foreach (var profile in Connections)
+            if (profile.CanAct) actions.Disconnect(profile);
+    });
+
+    /// One by its name, more by how many there are of each kind: "2 connected, 1 reconnecting".
+    public string TrayStatus => Connections switch
     {
-        { IsUp: true } profile => string.Format(Texts.TrayConnected, profile.Name),
-        { Reconnect: not null, IsDisconnecting: false } profile => string.Format(Texts.TrayReconnecting, profile.Name),
-        _ => Texts.TrayNotConnected
+        [] => Texts.NotConnected,
+        [{ IsUp: true } profile] => string.Format(Texts.ConnectedTo, profile.Name),
+        [{ IsDisconnecting: true }] => Texts.Disconnecting,
+        [{ Reconnect: not null } profile] => string.Format(Texts.ReconnectingTo, profile.Name),
+        [_] => Texts.Connecting,
+        var some => string.Join(Texts.ListSeparator, new[]
+        {
+            Count(some, Texts.CountConnected, profile => profile.IsUp),
+            Count(some, Texts.CountReconnecting, IsReconnecting),
+            Count(some, Texts.CountConnecting, profile => profile is { IsUp: false, IsDisconnecting: false, Reconnect: null }),
+            Count(some, Texts.CountDisconnecting, profile => profile.IsDisconnecting)
+        }.Where(text => text != null))
     };
+
+    private static bool IsReconnecting(ProfileState profile) => profile is { Reconnect: not null, IsDisconnecting: false };
+    private static string? Count(IEnumerable<ProfileState> some, string text, Func<ProfileState, bool> isMeant) => some.Count(isMeant) is > 0 and var count ? string.Format(text, count) : null;
+
+    /// Windows shows no more of it.
+    public const int MaxTip = 127;
+
+    public string TrayTip
+    {
+        get
+        {
+            var some = Connections;
+            var (up, again) = (some.Where(profile => profile.IsUp).ToList(), some.Where(IsReconnecting).ToList());
+            if (up.Count + again.Count == 0) return Texts.TrayNotConnected;
+            var tip = up.Count == 0 ? string.Format(Texts.TrayReconnecting, Names.Join(again))
+                : again.Count == 0 ? string.Format(Texts.TrayConnected, Names.Join(up))
+                : string.Format(Texts.TrayBoth, Names.Join(up), Names.Join(again));
+            return tip.Length <= MaxTip || some.Count == 1 ? tip : string.Format(Texts.TrayMany, TrayStatus);
+        }
+    }
 
     public Command OpenAdd => new(StartAdd);
     public Command OpenSettings => new(() => Page = Settings);
@@ -129,23 +172,22 @@ public sealed class AppState : Observable
     public void ShowSetup(ServiceState problem) => ShowSetup(new SetupState(problem, actions));
     public void ShowSetup(SetupState setup) => Page = setup;
 
-    public void Connect(ProfileState profile) => Connect(profile, null);
+    public void Connect(ProfileState profile) => Connect(profile, Agreed.Nothing);
 
     /// Asks one thing after the other until there is nothing left to ask. Each answer comes here again, because meanwhile another profile can have
     /// been connected from the tray.
-    /// <param name="agreed">The connection that the user has agreed to end for this one. It stays until there is all that this one needs.</param>
+    /// <param name="agreed">What the user has answered about the connections that this one overlaps with.</param>
     /// <param name="typed">What the profile does not save.</param>
-    public void Connect(ProfileState profile, ProfileState? agreed, (string? Password, string? Code)? typed = null)
+    public void Connect(ProfileState profile, Agreed agreed, (string? Password, string? Code)? typed = null)
     {
         if (profile.IsAccount) return;
-        if (profiles.Find(other => other is { HoldsConnection: true, CanAct: true } && other != profile && other != agreed) is { } active)
-            Ask(new SwitchQuestion(active, profile, this));
+        var overlaps = actions.OverlapsOf(profile);
+        var open = overlaps.Where(overlap => overlap.Other.CanAct && !agreed.Covers(overlap)).ToList();
+        if (open.Count > 0) Ask(new OverlapQuestion(profile, open, agreed, this));
         else if (profile.Asks && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
-        else
-        {
-            if (agreed is { IsActive: true }) actions.Disconnect(agreed);
-            actions.Connect(profile, typed?.Password, typed?.Code);
-        }
+        // One that is just ending is waited for: its networks are taken until then.
+        else actions.Connect(profile, typed?.Password, typed?.Code,
+            [.. overlaps.Where(overlap => agreed.Ends(overlap) || overlap.Other.IsDisconnecting).Select(overlap => overlap.Other)]);
     }
 
     /// The connect may come from the tray, with the window hidden. A form that is open there keeps what was typed into it: the user sees it, and
@@ -165,10 +207,12 @@ public sealed class AppState : Observable
         if (dialog is CredentialQuestion) Dialog = null;
     }
 
+    private static readonly string[] OfConnections = [nameof(TrayStatus), nameof(TrayTip), nameof(CanDisconnectAll)];
+
     public void Insert(ProfileState profile)
     {
         profiles.Add(profile);
-        profile.PropertyChanged += (_, _) => { Changed(nameof(TrayStatus)); Changed(nameof(TrayTip)); };
+        profile.PropertyChanged += (_, _) => { foreach (var name in OfConnections) Changed(name); };
         Filter();
     }
 

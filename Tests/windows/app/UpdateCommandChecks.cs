@@ -26,12 +26,12 @@ internal static class UpdateCommandChecks
         ("command line: update takes no other words", Words)
     ];
 
-    private sealed record Said(int Exit, string Output, string Errors, List<string> Questions)
+    internal sealed record Said(int Exit, string Output, string Errors, List<string> Questions)
     {
         public JsonObject Json => JsonNode.Parse(Output)!.AsObject();
     }
 
-    private static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null, Action? whileAsked = null)
+    internal static Said Run(World world, string words, bool? says = null, CancellationToken cancel = default, Func<bool>? withBetas = null, Action? whileAsked = null)
     {
         // There is no window, so nothing takes turns.
         SynchronizationContext.SetSynchronizationContext(null);
@@ -205,8 +205,8 @@ internal static class UpdateCommandChecks
             world.Installer.Replies.Clear();
             world.Installer.Replies.Enqueue(new("already_connected"));
             Error(Run(world, "--yes --json"), 9, "update_failed");
-            // Also after the end of the right one: then it is somebody else's.
-            Same((ends, ends + 1, 0), (world.Service.Status.Code == "connected" ? 0 : 1, world.Installer.Handed.Count, world.Installer.Started.Count), what);
+            // One that has ended by itself is as good as one that was ended, so the service is asked again. What is there then, nobody has agreed to end.
+            Same((ends, 2, 0), (world.Service.Status.Code == "connected" ? 0 : 1, world.Installer.Handed.Count, world.Installer.Started.Count), what);
         }
     }
 

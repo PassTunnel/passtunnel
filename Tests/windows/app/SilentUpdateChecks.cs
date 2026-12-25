@@ -57,7 +57,7 @@ internal static class SilentUpdateChecks
 
     /// The hash is worked out on another thread, while the folder is held. The clock of the world stands still for it, however slow this computer is, but not for ever:
     /// a check can also hold a download itself.
-    private static void Pass(World world, double seconds)
+    internal static void Pass(World world, double seconds)
     {
         var patience = TimeSpan.FromSeconds(2);
         for (var i = 0; i < seconds; i += 5)
@@ -219,7 +219,9 @@ internal static class SilentUpdateChecks
         {
             var world = Closed();
             Pass(world, 90);
-            world.UpdateFolder.Files[name] = [.. world.UpdateFolder.Files[name][..^2], 65, 10];
+            // A signature can end in an A already.
+            var file = world.UpdateFolder.Files[name];
+            world.UpdateFolder.Files[name] = [.. file[..^2], (byte)(file[^2] == 'A' ? 'B' : 'A'), 10];
             if (name == UpdateFolder.Statement) Restart(world);
             Pass(world, 200);
             Same((0, 0), (Tried(world), world.UpdateFolder.Files.Count), name);

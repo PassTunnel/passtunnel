@@ -502,7 +502,7 @@ internal static class ProfileChecks
         edit.Name = "Office";
         edit.Save.Execute(null);
         That(world.App.Dialog == edit && edit.Problem == Texts.CannotSave && work.Name == "Work", "the editor does not say it");
-        world.Actions.Delete(work);
+        world.Actions.Delete(work, world.Actions.HeldBy(work));
         world.Loop.Settle();
         That(world.App.Profiles.Contains(work) && work.HasFailure, "a profile that is still on disk is gone from the list");
         world.Files.Fails = _ => false;
@@ -566,7 +566,7 @@ internal static class ProfileChecks
         var world = new World();
         var work = world.Add();
         world.Connect(work);
-        world.Actions.Delete(work);
+        world.Actions.Delete(work, world.Actions.HeldBy(work));
         world.Loop.Settle();
         Same("disconnect", world.Service.Ops.Last(), "a connected one is disconnected first");
         That(world.App.IsEmpty && !world.Files.Contents.Keys.Any(name => name.StartsWith("profiles/")), "it is still there");
@@ -575,7 +575,7 @@ internal static class ProfileChecks
         world.Pass(30);
         world.Connect(work);
         world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
-        world.Actions.Delete(work);
+        world.Actions.Delete(work, world.Actions.HeldBy(work));
         world.Loop.Settle();
         That(world.App.Profiles.Contains(work) && work.IsUp, "a connection without its profile could not be ended");
     }
