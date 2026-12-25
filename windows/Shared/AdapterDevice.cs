@@ -18,6 +18,10 @@ internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, bool IsTap
     /// The adapter for AnyConnect, and the value of the record that has its GUID. There is none when it could not be made.
     public const string TapName = "PassTunnel TAP", TapRecord = "TapAdapter";
 
+    /// The value of the record that says why there is no adapter for AnyConnect, and its two words. With the first, installing again changes nothing until the other
+    /// program has a newer driver. If there is a word, it counts, whatever `TapRecord` has: a broken adapter that did not go is still there for the uninstaller.
+    public const string TapProblem = "TapProblem", OtherTapDriver = "other_driver", TapNotAdded = "not_added";
+
     /// The driver knows its adapters by two. New ones have the first, and very old ones the second.
     public const string TapHardwareId = @"root\tap0901", OldTapHardwareId = "tap0901";
 
