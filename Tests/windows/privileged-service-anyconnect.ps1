@@ -322,15 +322,12 @@ foreach ($way in @{ Address = $serverAddress; Text = 'in the network of this com
     Step "ocserv, a full tunnel to a server $($way.Text)" {
         $cookie = Get-Cookie $servers['ac-full'] $way.Address
         "route for broadcasts: $(Get-Broadcast)"
-        # Another default route, which Windows does not use because of its metric. The way to the server is no default route here, so the service has to choose one for what goes past the tunnel.
-        $other = @{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = @(Find-NetRoute -RemoteIPAddress $serverAddress)[0].InterfaceIndex; NextHop = $serverAddress; PolicyStore = 'ActiveStore' }
-        $null = New-NetRoute @other -RouteMetric 9000
-        try { Invoke-WithFullTunnel {
+        Invoke-WithFullTunnel {
             $reply = Connect-AnyConnect 'ac-full' $servers['ac-full'] $cookie $way.Address
             Assert-Reply $reply 'connected'
+            # The way to the server is no default route here, so the service asks Windows for the one that it uses. A second one at the adapter of WSL cannot be tried: that lost its addresses then (run 51779774139).
             $past = @(Get-NetRoute -DestinationPrefix '203.0.113.0/24')
-            if ($past.Count -ne 1 -or $past[0].InterfaceIndex -ne $uplink.ifIndex -or $other.InterfaceIndex -eq $uplink.ifIndex) { throw "The network past the tunnel goes to $($past.NextHop), adapter $($past.InterfaceIndex)." }
-            "past the tunnel to $($past[0].NextHop), of $((Get-NetRoute -DestinationPrefix '0.0.0.0/0').NextHop -join ' and ')"
+            if ($past.Count -ne 1 -or $past[0].InterfaceIndex -ne $uplink.ifIndex -or $past[0].NextHop -cne $uplink.NextHop) { throw "The network past the tunnel goes to $($past.NextHop), adapter $($past.InterfaceIndex)." }
             "with the tunnel: $(Get-Broadcast)"
             Assert-Told $reply '10.72.0.*; 0.0.0.0/0; 10.72.1.53; ; 203.0.113.0/24'
             Assert-Behind $reply '198.51.100.8'
@@ -339,7 +336,7 @@ foreach ($way in @{ Address = $serverAddress; Text = 'in the network of this com
             $page = Get-PlainPage '[fd77:77::1]:18082'
             if ($page -ceq 'plain') { throw 'IPv6 goes around the tunnel.' }
             "IPv6 past the tunnel: $page"
-        } } finally { Remove-NetRoute @other -Confirm:$false }
+        }
         Wait-AllClean
         "after it: $(Get-Broadcast)"
         Assert-AllUndone

@@ -73,7 +73,7 @@ internal sealed record ReportedRoutes(
     /// The tunnel has no gateway, so its routes have no next hop. Those of `Routes` say `IntoTunnel` or `PastTunnel`.
     public bool HasNoGateway { get; init; }
 
-    /// Then this is the way past it: the default route that Windows would use without the user's connections.
+    /// Then this is the way past it: the default route that Windows uses.
     public Route? Uplink { get; init; }
 }
 

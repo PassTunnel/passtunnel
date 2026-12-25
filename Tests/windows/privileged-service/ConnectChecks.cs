@@ -524,13 +524,14 @@ internal static class ConnectChecks
             program.Say("""{"event":"reconnecting"}""");
             Thread.Sleep(100);
             program.Say("""{"event":"reconnected","mtu":1400}""");
-            Thread.Sleep(2500);
+            Thread.Sleep(4000);
             program.Say("""{"event":"reconnecting"}""");
             return program.EndWhenAsked();
         }, forReconnect: TimeSpan.FromSeconds(1)))
         {
             Check("no larger MTU than the internet has", trial.Connected.Code == "connected" && trial.World.Computer.Mtus[Tap.Luid] == 1500);
-            Check("one that has come back goes on, however long ago the break was", !trial.Session.Ended.Wait(2200) && trial.Session.Status is { Code: "connected", Reconnecting: null } && trial.World.Computer.Mtus[Tap.Luid] == 1400);
+            // If it were wrong: the second for a break, half a one until the session looks, and the one for the program to end.
+            Check("one that has come back goes on, however long ago the break was", !trial.Session.Ended.Wait(3600) && trial.Session.Status is { Code: "connected", Reconnecting: null } && trial.World.Computer.Mtus[Tap.Luid] == 1400);
             Check($"and has as long as before when it breaks again: {trial.Ended}", trial.Ended is { Code: "disconnected", Reason: Reasons.ServerLost } && trial.IsClean);
         }
         using (var trial = new Trial(program => { program.Start(); program.Say(UpFields()); return program.EndWhenAsked(); }))
