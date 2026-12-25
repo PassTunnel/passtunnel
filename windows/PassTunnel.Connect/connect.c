@@ -559,9 +559,9 @@ static int check_certificate(void *data, const char *reason)
 	(void)reason;
 	if (!pin)
 		fail("the server has no key");
-	if (input.values[PIN]) {
+	if (input.values[IN_PIN]) {
 		/* Compared here, because the library also accepts the start of a pin. */
-		if (!strcmp(pin, input.values[PIN]))
+		if (!strcmp(pin, input.values[IN_PIN]))
 			return 0;
 		system_judge(vpn, NULL, &judgement);
 		/* The library connects twice if the first answer breaks off. The first server may have the cookie, which "certificate" denies. */
@@ -569,7 +569,7 @@ static int check_certificate(void *data, const char *reason)
 			end_tunnel_line("server_refused");
 		refuse_certificate("changed", &judgement, pin);
 	}
-	system_judge(vpn, input.values[HOST], &judgement);
+	system_judge(vpn, input.values[IN_HOST], &judgement);
 	if (judgement.trust == TRUSTED)
 		return 0;
 	refuse_certificate(problems[judgement.trust], &judgement, pin);
@@ -582,7 +582,7 @@ static int look_up(void *data, const char *node, const char *service, const stru
 	int error;
 
 	(void)data;
-	if (strcasecmp(node, input.values[HOST]) || strcmp(service, input.values[PORT])) {
+	if (strcasecmp(node, input.values[IN_HOST]) || strcmp(service, input.values[IN_PORT])) {
 		struct text line = open_end("redirected");
 		put_account(&line);
 		put_text(&line, "host", node, NAME_LENGTH, false);
@@ -591,7 +591,7 @@ static int look_up(void *data, const char *node, const char *service, const stru
 	}
 	if (input.mode == TUNNEL) {
 		numeric.ai_flags |= AI_NUMERICHOST;
-		return getaddrinfo(input.values[ADDRESS], service, &numeric, result);
+		return getaddrinfo(input.values[IN_ADDRESS], service, &numeric, result);
 	}
 	error = getaddrinfo(node, service, hints, result);
 	if (error)
@@ -648,7 +648,7 @@ static _Noreturn void end_without_group(const char *why, const struct oc_form_op
 
 static const char *choose_group(const struct oc_form_opt_select *list)
 {
-	const char *group = input.values[GROUP], *start = NULL;
+	const char *group = input.values[IN_GROUP], *start = NULL;
 	size_t length = group ? strlen(group) : 0;
 	int i, starts = 0;
 
@@ -785,7 +785,7 @@ static void answer_password(const struct oc_auth_form *form, struct oc_form_opt 
 		sign_in.last_sent = "code";
 		return;
 	}
-	answer(field, input.values[PASSWORD]);
+	answer(field, input.values[IN_PASSWORD]);
 	sign_in.password_sent = true;
 	sign_in.last_sent = "password";
 	sign_in.last_field = copy(field->name);
@@ -840,8 +840,8 @@ static int answer_form(void *data, struct oc_auth_form *form)
 		case OC_FORM_OPT_TEXT:
 			if (field->_value)
 				;
-			else if (is_username(field) && input.values[USERNAME])
-				answer(field, input.values[USERNAME]);
+			else if (is_username(field) && input.values[IN_USERNAME])
+				answer(field, input.values[IN_USERNAME]);
 			else if (!strcmp(field->name, "answer"))
 				answer_password(form, field);
 			else
@@ -865,9 +865,9 @@ static int answer_form(void *data, struct oc_auth_form *form)
 
 static void put_server(char *url, size_t size)
 {
-	const char *host = input.values[HOST];
+	const char *host = input.values[IN_HOST];
 	bool is_ipv6 = strchr(host, ':') != NULL;
-	snprintf(url, size, "https://%s%s%s:%s/%s", is_ipv6 ? "[" : "", host, is_ipv6 ? "]" : "", input.values[PORT], input.values[USER_GROUP] ? input.values[USER_GROUP] : "");
+	snprintf(url, size, "https://%s%s%s:%s/%s", is_ipv6 ? "[" : "", host, is_ipv6 ? "]" : "", input.values[IN_PORT], input.values[IN_USER_GROUP] ? input.values[IN_USER_GROUP] : "");
 }
 
 static _Noreturn void run_sign_in(void)
@@ -877,7 +877,7 @@ static _Noreturn void run_sign_in(void)
 	struct text line;
 	int result;
 
-	secret_add(input.values[PASSWORD]);
+	secret_add(input.values[IN_PASSWORD]);
 	set_deadline(SIGN_IN_TIME, "timeout");
 	result = openconnect_obtain_cookie(vpn);
 	if (result) {
@@ -908,8 +908,8 @@ static _Noreturn void run_sign_in(void)
 		fail("no address or no key of the server");
 
 	line = open_event("signed_in");
-	put_text(&line, "host", input.values[HOST], NAME_LENGTH, false);
-	put_number(&line, "port", atoi(input.values[PORT]));
+	put_text(&line, "host", input.values[IN_HOST], NAME_LENGTH, false);
+	put_number(&line, "port", atoi(input.values[IN_PORT]));
 	put_text(&line, "address", address, NAME_LENGTH, false);
 	put_text(&line, "pin", openconnect_get_peer_cert_hash(vpn), NAME_LENGTH, false);
 	/* It has nothing that JSON would escape. */
@@ -934,7 +934,7 @@ static int udp_port(const struct oc_vpn_option *options)
 	if (!port)
 		port = settings_option(options, "X-DTLS12-Port");
 	number = port ? atoi(port) : 0;
-	return number > 0 && number < 65536 && !is_same(input.values[UDP], "no") ? number : 0;
+	return number > 0 && number < 65536 && !is_same(input.values[IN_UDP], "no") ? number : 0;
 }
 
 /* The settings as text, or null with the reason in tunnel.detail. */
@@ -985,7 +985,7 @@ static void set_up(void *data)
 		return;
 	}
 	tunnel.opens_adapter = true;
-	has_failed = openconnect_setup_tun_device(vpn, NULL, input.values[ADAPTER]) != 0;
+	has_failed = openconnect_setup_tun_device(vpn, NULL, input.values[IN_ADAPTER]) != 0;
 	tunnel.opens_adapter = false;
 	if (has_failed) {
 		static char problem[sizeof(seen.problem)];
@@ -1101,13 +1101,13 @@ static _Noreturn void end_tunnel(int result, bool had_session)
 static _Noreturn void run_tunnel(void)
 {
 	static char cookie[4096 + 16];
-	bool has_udp = !is_same(input.values[UDP], "no");
+	bool has_udp = !is_same(input.values[IN_UDP], "no");
 	int result;
 
-	secret_add(input.values[COOKIE]);
+	secret_add(input.values[IN_COOKIE]);
 	set_deadline(CONNECT_TIME, "timeout");
 	/* With its name: the library takes a value with a = in it for a cookie of another name. */
-	snprintf(cookie, sizeof(cookie), "webvpn=%s", input.values[COOKIE]);
+	snprintf(cookie, sizeof(cookie), "webvpn=%s", input.values[IN_COOKIE]);
 	if (openconnect_set_cookie(vpn, cookie))
 		fail("no memory");
 	wipe(cookie, sizeof(cookie));
