@@ -100,7 +100,7 @@ What two sessions both touch goes through one place, `Connections`. A session lo
 - **Setup and updates.** Each session has `openvpn.log` open to write from its first moment to its last, whichever log it writes. So [the installer](WINDOWS_INSTALLER.md#by-itself) sees with one look whether there is any, and no session can begin while it holds that file.
 
 In run 51670574875 four `openvpn.exe` carried traffic at the same time as LOCAL SERVICE, with ovpn-dco 2.8.15 and with 1.3.3. Each was stopped and killed, and its adapter restarted, while the others went on.
-In run 51680798279 on 2026-12-24 all 82 steps passed, with 731 of 731 policy checks, among them the ones with [several sessions](#checks) of the service itself. The server behind the tunnel of another session answered again 0.5 seconds after that one ended.
+In run 51699999987 on 2026-12-25 all 86 steps passed, with 844 of 844 policy checks, among them the ones with [several sessions](#checks) of the service itself. In run 51680798279 the server behind the tunnel of another session answered again 0.5 seconds after that one ended.
 
 ### Who may ask
 

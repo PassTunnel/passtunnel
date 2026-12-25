@@ -189,8 +189,8 @@ internal static class OwnerChecks
     private static void OwnNames(PassTunnelCore core)
     {
         static string Id(int number) => $"{number:x}".PadLeft(32, 'a');
-        // One that is not refused would wait for ever.
-        static Reply Said(Task<Reply> connect) => connect.IsCompleted ? connect.Result : new Reply("connecting");
+        // A connect that has no answer yet would be waited for without end.
+        static Reply Said(Task<Reply> connect) => connect.Wait(5000) ? connect.Result : new Reply("connecting");
         var world = new World(core);
         Check("a session's name is 32 small hexadecimal digits", new[] { "", Id(1)[1..], Id(1) + "a", Id(1).ToUpperInvariant(), Id(1)[1..] + "g", Id(1)[1..] + "\n", Id(1)[1..] + "\u0661", new string('é', 32) }
             .All(id => Said(world.Connect(Alice, "work", id)) == new Reply("bad_request")) && world.All(Alice).Sessions!.Length == 1);
@@ -198,17 +198,17 @@ internal static class OwnerChecks
         var connecting = world.Connect(Alice, "work", Id(1));
         var work = world.Session!;
         Check("its name is known as long as it connects", !connecting.IsCompleted && world.All(Alice).Sessions![1] is { Code: "connecting", SessionId: var named } && named == Id(1));
-        Check("by which it can be ended then", world.End(Alice, Id(1)) is { Code: "disconnected", ProfileId: "work" } && work.Stopped == Reasons.Requested && connecting.Result is { Code: "disconnected", ProfileId: "work", SessionId: var ended } && ended == Id(1));
+        Check("by which it can be ended then", world.End(Alice, Id(1)) is { Code: "disconnected", ProfileId: "work" } && work.Stopped == Reasons.Requested && Said(connecting) is { Code: "disconnected", ProfileId: "work", SessionId: var ended } && ended == Id(1));
         var all = world.All(Alice);
         Check("and is with its end, for the app that asks for all", all.Ends is [{ ProfileId: "work", SessionId: var last }] && last == Id(1) && all.LastEnd is { ProfileId: "work", SessionId: null });
         Check("no other one gets it as long as the service knows it", Said(world.Connect(Alice, "work", Id(1))).Code == "bad_request" && Said(world.Connect(Alice, "home", Id(1))).Code == "bad_request");
         connecting = world.Connect(Alice, "work", Id(2));
         Check("nor while it is there", Said(world.Connect(Alice, "home", Id(2))).Code == "bad_request" && Said(world.Connect(Alice, "work", Id(2))).Code == "bad_request" && Said(world.Connect(Alice, "work", Id(3))).Code == ConnectCodes.AlreadyConnected);
         world.Session!.ComeUp();
-        Check("the reply to the connect has it", connecting.Result is { Code: "connected", SessionId: var up } && up == Id(2) && world.All(Alice).Sessions![1].SessionId == Id(2));
+        Check("the reply to the connect has it", Said(connecting) is { Code: "connected", SessionId: var up } && up == Id(2) && world.All(Alice).Sessions![1].SessionId == Id(2));
         var other = world.Connect(Alice, "home");
         world.Session!.ComeUp();
-        Check("also one that the service has made", other.Result.SessionId is { Length: 32 } made && made == world.All(Alice).Sessions![2].SessionId);
+        Check("also one that the service has made", Said(other).SessionId is { Length: 32 } made && made == world.All(Alice).Sessions![2].SessionId);
 
         // The same answers for a name of Alice's as for one that nobody has.
         Check("another user learns nothing of it", Said(world.Connect(Bob, "work", Id(2))) == Said(world.Connect(Bob, "work", Id(9))) && world.End(Bob, Id(2)) == world.End(Bob, Id(9)) && world.End(Bob, Id(2)).Code == "not_owner");
@@ -231,7 +231,7 @@ internal static class OwnerChecks
         unnamed.Ask(Bob, "disconnect");
         var old = unnamed.Connect(Bob, null, Id(1));
         unnamed.Session!.ComeUp();
-        Check("a reply without a profile has no name either", old.Result is { Code: "connected", ProfileId: null, SessionId: null });
+        Check("a reply without a profile has no name either", Said(old) is { Code: "connected", ProfileId: null, SessionId: null });
     }
 
     /// Of one user, each with an adapter and an end of its own.
