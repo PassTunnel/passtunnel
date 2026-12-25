@@ -60,6 +60,7 @@ internal static class SetupChecks
         ("an update adds the adapter for AnyConnect, closed to other accounts, and going back takes it and its driver away", TapAdapter),
         ("a tap-windows6 of somebody else stays as it is, and ours works with it or is left out", OthersTap),
         ("uninstalling leaves tap-windows6 to others who use it", TapDriverStays),
+        ("uninstalling leaves a driver that Windows does not name to the adapter of others", UnnamedDriver),
         ("an adapter for AnyConnect that is gone or broken is made anew by the next installer", TapLost)
     ];
 
@@ -953,6 +954,21 @@ internal static class SetupChecks
         other.HasOpenVpn = true;
         new Setup(other).Uninstall(forgets: false);
         Same((1, 0, false), (other.DriverList.Count, other.TapDriverList.Count, other.HasTapDriverRest), "drivers beside the other one");
+    }
+
+    /// Others have a version of their own beside ours. If Windows does not say which one their adapter uses, it may be ours.
+    private static void UnnamedDriver()
+    {
+        foreach (var (isTap, isNamed) in new[] { (false, false), (false, true), (true, false), (true, true) })
+        {
+            var machine = Installed();
+            var drivers = isTap ? machine.TapDriverList : machine.DriverList;
+            var (ours, other) = (drivers.Single(), new Driver("oem9.inf", new(1, 3, 3, 0)));
+            drivers.Add(other);
+            machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "of others", true, !isTap, isNamed ? other.Name : null, isTap));
+            new Setup(machine).Uninstall(forgets: false);
+            Same((true, !isNamed), (drivers.Contains(other), drivers.Contains(ours)), $"{(isTap ? "tap-windows6" : "ovpn-dco")}, {(isNamed ? "with a name" : "without one")}: theirs and ours");
+        }
     }
 
     private static void TapLost()

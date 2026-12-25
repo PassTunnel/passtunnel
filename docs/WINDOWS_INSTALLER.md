@@ -20,6 +20,7 @@ two connections and left the computer as before, and a silent update waited unti
 
 **The adapter for AnyConnect** (issue #458): in run 51753925333 on 2026-12-25 the published 1.9.1-beta.1 and 1.9.2-beta.1 got the second driver and `PassTunnel TAP` with an update, also one that the service of the second did by itself with nothing to see. An update that failed, and one that was cut off,
 left the version before without them. In run 51759146840 our adapter worked on the tap-windows6 9.26 of OpenVPN 2.6.4, which stayed as it was. In run 51761079908 every step of all parts passed.
+Run 51773860672 showed the reason in the record where the adapter is left out, and that it is made after the other program's adapter has got its newer driver.
 
 **Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
 that to 0.9.2.
@@ -231,7 +232,7 @@ adapter takes adapter and driver away.
 | there, but not a text | SYSTEM and administrators, also after a restart of the device, after the driver was unloaded and loaded, and after a newer driver |
 
 So the setup puts a value of the kind `REG_BINARY` there and restarts the device, right after it was made, and looks at it with each installation. A new adapter that cannot be closed is removed again (`not_added`). If one that was there already has been opened by another driver and cannot be closed, only
-`setup.log` says so: the service sets its own list on the adapter before each session, whoever could open it until then, and refuses the session if Windows does not take the list. Until then every account can open that adapter, and a program that holds it keeps the session from beginning (`adapter_in_use`). A security descriptor on the device, which Windows has for this (`SPDRP_SECURITY`), changes nothing with this driver.
+`setup.log` says so: the service sets its own list on the adapter before each session, whoever could open it until then, and refuses the session if Windows does not take the list. In run 51773866310 a standard user could open such an adapter before the first session, and not during it or after it. Until then every account can open that adapter, and a program that holds it keeps the session from beginning (`adapter_in_use`). A security descriptor on the device, which Windows has for this (`SPDRP_SECURITY`), changes nothing with this driver.
 The adapter is closed for good, and the service needs to open it for its own program only: an access list that SYSTEM sets on the open device lets `LOCAL SERVICE` in, and is gone with the next restart of the device.
 
 What happens later:
