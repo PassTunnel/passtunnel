@@ -188,6 +188,12 @@ pushing_server much 11952 tun13 10.92.0.0 <<'EOF2'
 route 25.0.0.0 255.0.0.0
 route 26.0.0.0 255.0.0.0
 EOF2
+# Its DNS server is in a network that the first server has, too.
+pushing_server leans 11953 tun14 10.93.0.0 <<'EOF2'
+route 10.99.0.0 255.255.255.0
+dns server 1 address 10.99.0.1
+dns server 1 resolve-domains leans.proof.example
+EOF2
 touch dns-queries first-packets links
 # When something changes in Windows' network, as with every tunnel, Hyper-V tells this machine, and its network driver then takes eth0
 # down for two seconds, sometimes twice in a row (Linux, netvsc_drv.c, `netvsc_link_change`; `links` shows it). What comes in still arrives, but
@@ -319,7 +325,7 @@ def resolve(place, device, own_address, inside, outside):
 own = (root / 'own-address').read_text().strip()
 ready = threading.Semaphore(0)
 pages = ((b'tun0\0', '10.77.0.1'), (b'tun1\0', '10.79.0.1'), (b'tun2\0', '10.80.0.1'),
-         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'), (b'tun8\0', '10.99.0.1'), (b'tun9\0', '10.99.0.1'))
+         (b'tun3\0', '10.99.0.1'), (b'tun4\0', '198.51.100.7'), (b'tun5\0', '10.99.0.1'), (b'tun7\0', '10.85.0.1'), (b'tun8\0', '10.99.0.1'), (b'tun9\0', '10.99.0.1'), (b'tun14\0', '10.93.0.1'))
 threads = [threading.Thread(target=target, args=where) for target in (serve, note_first_packets) for where in pages]
 threads.append(threading.Thread(target=watch_link))
 threads += [threading.Thread(target=resolve, args=where)
@@ -349,7 +355,7 @@ openvpn --config token-server.conf &
 token_server=$!
 servers=("$server" "$sign_in_server" "$token_server")
 logs=(openvpn.log sign-in-server.log token-server.log)
-for name in split full hostile loopback-dns narrow app tcp overlap second-full greedy much; do
+for name in split full hostile loopback-dns narrow app tcp overlap second-full greedy much leans; do
     openvpn --config "$name-server.conf" &
     servers+=("$!")
     logs+=("$name-server.log")
