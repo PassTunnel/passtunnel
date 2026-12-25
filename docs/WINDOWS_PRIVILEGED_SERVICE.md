@@ -399,7 +399,7 @@ One connection of this kind is up at a time, beside OpenVPN ones, and at most fo
 | | |
 |---|---|
 | `anyconnect_connected` | this user has one already. `detail` is its `profileId` and nothing else |
-| `adapter_missing` | also when only the adapter for AnyConnect is not there. OpenVPN can work all the same |
+| `adapter_missing` | also when only the adapter for AnyConnect is not there. OpenVPN can work all the same. `reason` is `other_driver` if another program's tap-windows6 is in the way: that program has to be updated first, and then PassTunnel installed again. Otherwise it is `not_added`: install PassTunnel again |
 | `address_not_allowed`, `route_not_allowed`, `dns_not_allowed` | the server wants something that no VPN gets, as with OpenVPN |
 
 | `reason` with `connect_failed` or `disconnected` | | What the user can do |
