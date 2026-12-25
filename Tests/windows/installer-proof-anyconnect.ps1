@@ -121,17 +121,17 @@ function Test-Sign {
     }
     $false
 }
-function Assert-NotUpdated([string]$Why) {
+function Assert-NotUpdated([string]$Why, [switch]$HasTunnel) {
     $code = Invoke-Program (Get-Installer $NewVersion) @('/S', '/UPDATE')
     if ($code -ne 27) { throw "A silent update, $Why, ended with $code. $(Get-SetupLogEnd)" }
-    Assert-Installed $OldVersion
+    Assert-Installed $OldVersion -HasTunnel:$HasTunnel
 }
 Step 'a silent update leaves a connection alone, and what the setup sees it by is there' {
     if (Test-Sign) { throw 'The sign is there without a connection.' }
     Connect-Split
     $before = (Get-Process -Name passtunnel-connect).Id
     if (!(Test-Sign)) { throw 'The setup does not see the connection.' }
-    Assert-NotUpdated 'while AnyConnect is connected'
+    Assert-NotUpdated 'while AnyConnect is connected' -HasTunnel
     if ((Get-Process -Name passtunnel-connect).Id -ne $before) { throw 'It is another connection than before.' }
     Assert-Page '10.73.0.80' $address
     Disconnect-All

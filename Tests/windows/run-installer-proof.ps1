@@ -327,7 +327,7 @@ function Get-TapOpen([string]$Adapter, $User) {
 }
 
 # WithoutTap is the reason that the record has to give why there is no adapter for AnyConnect.
-function Assert-Installed([string]$Version, [ValidateSet('', 'other_driver', 'not_added')] [string]$WithoutTap = '') {
+function Assert-Installed([string]$Version, [ValidateSet('', 'other_driver', 'not_added')] [string]$WithoutTap = '', [switch]$HasTunnel) {
     $service = Get-CimInstance Win32_Service -Filter "Name='PassTunnel'"
     if ($service.State -ne 'Running' -or $service.StartMode -ne 'Auto') { throw "The service is $($service.State), $($service.StartMode)." }
     if ($service.PathName -ne "`"$installDir\PassTunnel.Service.exe`"" -or $service.StartName -ne 'LocalSystem') { throw "The service is $($service.PathName) as $($service.StartName)." }
@@ -357,7 +357,8 @@ function Assert-Installed([string]$Version, [ValidateSet('', 'other_driver', 'no
     if ($tap) {
         if ($tap.InterfaceDescription -notlike 'TAP-Windows*') { throw "The adapter for AnyConnect is $($tap.InterfaceDescription)." }
         $open = "$(Get-TapOpen 'PassTunnel TAP') and $(Get-TapOpen 'PassTunnel TAP' $alice)"
-        if ($open -ne 'tap=0 and tap=5') { throw "The adapter for AnyConnect, for an administrator and for a standard user: $open." }
+        # The driver lets one program in at a time, and that is ours while AnyConnect is connected.
+        if ($open -ne ($HasTunnel ? 'tap=31 and tap=5' : 'tap=0 and tap=5')) { throw "The adapter for AnyConnect, for an administrator and for a standard user: $open." }
     }
     if (!(Test-Path -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PassTunnel.lnk'))) { throw 'There is no shortcut.' }
     "$Version runs, adapter $($adapter[0].InterfaceGuid)"
