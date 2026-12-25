@@ -965,8 +965,8 @@ internal static class SeveralChecks
         {
             var (world, work, lab, _) = Three();
             Up(world, work, lab);
-            var end = world.Service.End("work");
-            if (isSaid) world.Service.Tell(end with { Detail = "connection-reset" });
+            world.Service.End("work");
+            world.Service.CutsDetails = !isSaid;
             world.Pass(3);
             world.Actions.CopyDetails(work);
             var text = world.Clipboard.Text!;

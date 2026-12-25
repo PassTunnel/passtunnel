@@ -1064,6 +1064,7 @@ internal static class ReconnectChecks
         ("up and ended, unnamed", (_, _) => new("disconnected", null, true, Reason: Reasons.Requested), StopReason.InDoubt),
         ("up and lost", (world, work) => End(world, work, Reasons.ServerLost), StopReason.NotLost),
         ("ended by the user", (world, work) => End(world, work, Reasons.Requested), StopReason.NotLost),
+        ("the same end, with less said of it", (world, _) => { world.Service.CutsDetails = true; return world.Service.Status; }, null),
         ("another profile", (world, _) => new("disconnected", null, true, Reason: Reasons.Requested,
             LastEnd: new("other", world.Time.GetUtcNow(), "disconnected", Reasons.Requested, 900, true)), null),
         // Nobody signed in.

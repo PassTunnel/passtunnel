@@ -247,7 +247,7 @@ public sealed class Connector(
         // Without `LastEnd` it is a service that has just started, or the program did not say which profile it was.
         var isUnnamed = reply is { Sessions: [], LastEnd: null } && (reply.SignInSent || reply.Code == "sign_in_refused");
         var last = TunnelStatus.EndOf(stored.Id, reply);
-        if (!isUnnamed && (last == null || last == known.GetValueOrDefault(stored.Id))) return null;
+        if (!isUnnamed && (last == null || TunnelStatus.IsSame(last, known.GetValueOrDefault(stored.Id)))) return null;
         var (code, isSent, wasUp) = isUnnamed ? (reply.Code, reply.SignInSent, false) : (last!.Code, last.SignInSent, last.ConnectMilliseconds != null);
         if (code == "sign_in_refused") return new(FailureKind.SignInRejected, true);
         if (wasUp) return new(FailureKind.Dropped, true, Failures.Explain(last!)!.Why, Stopped: StopReason.NotLost);

@@ -216,7 +216,7 @@ internal sealed class FakeService : IService
             if (value is { Code: "disconnected", Detail: null, Reason: null, LastEnd: null }) ended.Clear();
             else if (value is { LastEnd: null, Code: not "not_connected" } && sessions.FirstOrDefault() is { ProfileId: { } profile } was)
                 value = value with { LastEnd = new(profile, time.GetUtcNow(), value.Code, value.Reason, was.Code == "connected" ? 1200 : null, value.SignInSent) };
-            if (value.LastEnd is { } end) ended[end.ProfileId] = end;
+            if (value.LastEnd is { } end) ended[end.ProfileId] = end with { Detail = value.Detail is { Length: > 0 } said ? said : "connection-reset" };
             sessions.Clear();
             last = value;
         }
@@ -236,13 +236,15 @@ internal sealed class FakeService : IService
     public SessionEnd End(string profile, string? reason = Reasons.ServerLost, string code = "disconnected", bool wasUp = true, bool sent = true)
     {
         sessions.RemoveAll(session => session.ProfileId == profile);
-        var end = ended[profile] = new(profile, time.GetUtcNow(), code, reason, wasUp ? 1200 : null, sent);
+        var end = new SessionEnd(profile, time.GetUtcNow(), code, reason, wasUp ? 1200 : null, sent);
+        // As the real one: only there, and not in `LastEnd`.
+        ended[profile] = end with { Detail = "connection-reset" };
         last = new(code, "", sent, Reason: reason, LastEnd: end);
         return end;
     }
 
-    /// The service says more of the last end.
-    public void Tell(SessionEnd end) => last = last with { LastEnd = ended[end.ProfileId] = end };
+    /// The real one leaves the details out when a reply gets too long.
+    public bool CutsDetails { get; set; }
 
     /// A task that never ends is a service that never answers. The usual one connects.
     public Func<Request, Task<Reply>> Connect { get; set; } = null!;
@@ -314,8 +316,8 @@ internal sealed class FakeService : IService
         if (isThere && AnswersStatus == null) reply = reply with { LastEnd = reply.LastEnd ?? last.LastEnd };
         if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
         if (!all || reply.Sessions != null) return reply;
-        var ends = reply.LastEnd is { } end ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
-        return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends] };
+        var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
+        return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
     }
 
     private async Task<Reply> End(Request request)
