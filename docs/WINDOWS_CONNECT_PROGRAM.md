@@ -160,6 +160,8 @@ names in the certificate, up to 255 characters, or null, and anybody can have wr
 
 If the certificate has several problems, Windows names one. Trusting a key covers all of them.
 
+Nothing is fetched for the check: no revocation list, so `revoked` only comes if Windows knows it already, and no certificate that the server should have sent and did not, which then is `unknown_issuer`.
+
 ### Limits of a sign-in
 
 | | |
