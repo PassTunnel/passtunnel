@@ -19,7 +19,7 @@ Whether it starts on the PC of issue #408 is [open](#what-stays-open).
 two connections and left the computer as before, and a silent update waited until the last of two was over. Beside ovpn-dco 1.3.3 all four adapters used that driver.
 
 **The adapter for AnyConnect** (issue #458): in run 51753925333 on 2026-12-25 the published 1.9.1-beta.1 and 1.9.2-beta.1 got the second driver and `PassTunnel TAP` with an update, also one that the service of the second did by itself with nothing to see. An update that failed, and one that was cut off,
-left the version before without them. In run 51759146840 our adapter worked on the tap-windows6 9.26 of OpenVPN 2.6.4, which stayed as it was.
+left the version before without them. In run 51759146840 our adapter worked on the tap-windows6 9.26 of OpenVPN 2.6.4, which stayed as it was. In run 51761079908 every step of all parts passed.
 
 **Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
 that to 0.9.2.
