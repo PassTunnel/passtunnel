@@ -162,6 +162,8 @@ internal static class Scenes
             p.Code = ExampleData.Code(p.Name, Now, p.Codes);
             p.Edit.Execute(null);
         }), Height: 860),
+        new("09-edit-custom-format", () => Profile(p => { (p.Format, p.Template) = (CodeFormat.Custom, "{password}#{otp}"); p.Edit.Execute(null); }), Height: 860),
+        new("09-edit-custom-format-narrow", () => Profile(p => { (p.Format, p.Template) = (CodeFormat.Custom, "{password}#{otp}"); p.Edit.Execute(null); }), Narrow, 900),
         new("09-edit-outside", () => Profile(p =>
         {
             p.Edit.Execute(null);
@@ -324,6 +326,19 @@ internal static class Scenes
             Reconnect(app.Profiles[2], new Connection.Reconnecting(12), 2);
         }), 408, 420, 2, false, "Several connections in the notification area"),
         new("14-tray-three-up", () => Flyout(Several(3)), 408, 420, 2, false),
+        new("14-tray-interrupted", () => Flyout(app =>
+        {
+            var profile = ExampleData.AddAnyConnect(app, "Office", Now);
+            Connect(profile);
+            profile.Connection = profile.Up! with { IsBroken = true };
+        }), 408, 480, 2, false),
+        new("14-tray-interrupted-two", () => Flyout(app =>
+        {
+            Connect(app.Profiles[0]);
+            var profile = ExampleData.AddAnyConnect(app, "Office", Now);
+            Connect(profile);
+            profile.Connection = profile.Up! with { IsBroken = true, Address = "10.41.0.6" };
+        }), 408, 480, 2, false),
         new("14-tray-not-connected", () => Flyout(app => Failed(app.Profiles[1], new(FailureKind.Unreachable))), 408, 420, 2, false),
         new("14-tray-long-names", () =>
         {
@@ -617,7 +632,9 @@ internal static class Scenes
             return form;
         }
         void Fill(AnyConnectState form) => (form.Name, form.Server, form.UserName, form.Password) = ("Office", "https://vpn.example.com/engineering", "alice", "password");
-        TrustOffer Offer(string replaces = "") => new("vpn.example.com", 443, "", Pin, replaces);
+        SignInTarget For(string pin = "") => new("vpn.example.com", 443, "engineering", "", "alice", pin);
+        TrustOffer Offer(string replaces = "") => new(For(replaces), Pin);
+        void Together(ProfileState p) => (p.SendsCodeSeparately, p.Format, p.Template) = (false, CodeFormat.Custom, "{password}#{otp}");
 
         yield return One("new", p => New(p), "A Cisco AnyConnect profile", 900);
         yield return One("new-end", p => New(p, form => { Fill(form); form.Secret.IsRequired = true; }), after: ScrollToEnd);
@@ -630,18 +647,28 @@ internal static class Scenes
         {
             p.App.Dialog = new AnyConnectState(p, new("https://vpn.example.com", "", Pin), p.App, p.App.Actions) { Notes = [Texts.NoteClientCertificate] };
         }, after: ScrollToEnd);
+        yield return One("edit-custom-format", p => { Together(p); p.Edit.Execute(null); }, after: ScrollToEnd);
+        yield return One("edit-in-use", p => { Up(p); p.ServerInUse = "vpn.example.com:443"; p.Edit.Execute(null); }, height: 960);
+        yield return One("new-problem-number", p => New(p, form => { Fill(form); form.Server = "https://10.0.1"; form.Problem = Texts.ServerHostNumber; }), height: 900);
+        yield return One("new-problem-parts", p => New(p, form => { Fill(form); form.Server = "https://vpn..example.com"; form.Problem = Texts.ServerHostParts; }), height: 900);
         yield return One("disconnected", _ => { });
+        yield return One("custom-format", Together);
         yield return One("shared-out", p => p.Shared = string.Format(Texts.Shared, "Office.passtunnel"));
         yield return One("connected", p => Up(p), "Connected with Cisco AnyConnect", 1000);
         yield return One("broken", p => Up(p, true));
         yield return One("code", p =>
         {
             (p.AsksCode, p.Code, p.Connection) = (true, null, new Connection.Connecting());
-            p.App.Dialog = new CodeQuestion(p, "Enter the code of your authenticator app.", _ => { });
+            p.App.Dialog = new CodeQuestion(p, For(), "Enter the code of your authenticator app.", _ => { });
         }, "The server asks for the code");
+        yield return One("code-long", p =>
+        {
+            (p.AsksCode, p.Code, p.Connection) = (true, null, new Connection.Connecting());
+            p.App.Dialog = new CodeQuestion(p, new("remote-access.istanbul.vpn.example.com", 8443, "engineering-and-operations", "", "alice.smith@example.com", ""), null, _ => { });
+        });
         yield return One("trust", p => p.App.Dialog = new TrustQuestion(p, Offer(), p.App.Actions), "Trust a server");
         yield return One("trust-new-key", p => p.App.Dialog = new TrustQuestion(p, Offer(OldPin), p.App.Actions));
-        yield return One("group", p => p.App.Dialog = new GroupQuestion(p, ["Staff", "Engineering", "Contractors (two factors)", "Guests"], p.App.Actions) { Chosen = "Engineering" }, "Choose a group");
+        yield return One("group", p => p.App.Dialog = new GroupQuestion(p, new(For(), ["Staff", "Engineering", "Contractors (two factors)", "Guests"]), p.App.Actions) { Chosen = "Engineering" }, "Choose a group");
         yield return One("only-one", p =>
         {
             Connect(p);
@@ -656,15 +683,21 @@ internal static class Scenes
             ("sso", new(FailureKind.SingleSignOn), Texts.ActivityNotDone),
             ("certificate", new(FailureKind.ClientCertificate), Texts.ActivityCertificate),
             ("host-scan", new(FailureKind.HostScan), Texts.ActivityNotDone),
-            ("group-needed", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: ["Staff", "Guests"]), Texts.GroupLong),
+            ("group-needed", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: new(For(), ["Staff", "Guests"])), Texts.GroupLong),
             ("code-wanted", new(FailureKind.CodeWanted, true), Texts.CodeWantedLong),
             ("rejected", new(FailureKind.SignInRejected, true, "Login failed", 21), Texts.ActivityRejected),
-            ("ended", new(FailureKind.Dropped, true, string.Format(Texts.ReasonServerSays, Texts.Detail_server_ended, "The gateway restarts now")), string.Format(Texts.ActivityDropped, Texts.Detail_server_ended)),
+            ("ended", new(FailureKind.Dropped, true, Texts.Detail_server_ended, ServerSays: "The gateway restarts now"), string.Format(Texts.ActivityDropped, Texts.Detail_server_ended)),
+            ("code-too-late", new(FailureKind.CodeTooLate, true), Texts.CodeTooLateLong),
+            ("slow-start", new(FailureKind.Other, Reason: Texts.ReasonSlowStart + "."), Texts.ActivityFailed),
+            ("adapter-other-driver", Live.Failures.NoAdapter(ServiceClient.Reasons.OtherDriver), Texts.ActivityFailed),
+            ("adapter-not-added", Live.Failures.NoAdapter(ServiceClient.Reasons.NotAdded), Texts.ActivityFailed),
+            ("too-many", Live.Failures.TooMany(), Texts.ActivityConflict),
             ("no-program", new(FailureKind.Other, Reason: Texts.ReasonStillStarting + "."), Texts.ActivityFailed)
         })
             yield return One("error-" + name, p =>
             {
                 if (name == "code-wanted") (p.HasSecret, p.Code) = (false, null);
+                if (name == "code-too-late") (p.AsksCode, p.HasSecret, p.Code) = (true, false, null);
                 p.Connection = new Connection.Failed(failure);
                 p.Activity = [new(Now, text, Tone.Bad)];
             });

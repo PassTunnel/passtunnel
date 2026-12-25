@@ -25,6 +25,7 @@ The app itself uses the network for one thing: once a day it asks GitHub whether
 ## Process model
 
 - One app for each user. A second start shows the window of the first and ends.
+- The icon in the notification area is the one for "connected" while at least one connection works. One that is interrupted does not count, and the text says so: "1 connected, 1 interrupted".
 - Closing the window keeps the app in the notification area. Quit there ends it, after a question if any connection is up. It names them all, and they end too. If there is another one when the user answers, the app asks again.
 - For an update that installs itself the app ends while its window is closed and nobody is connected, and comes back as the icon alone ([By itself](WINDOWS_INSTALLER.md#by-itself)).
 - If the app ends in another way, the connections stay. The next start finds all of them.
@@ -111,7 +112,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `session.json` | for an app that starts again while connected, for each connection: its name, when the sign-in was sent, whether the user asked for the end, and how often in a row it did not hold. Which ones there are, the service says |
 | `networks.json` | the address, networks and DNS that the last connection of each profile had, for [the question about an overlap](#several-at-once). What was left out the last time, beside another VPN for example, is kept from before. Gone with the profile, and when it gets another file |
 | `reconnect.json` | while lost connections are made again, and after that was given up: for each profile which try, when, why. For the command alone. The app deletes it at its start |
-| `sign-ins.json` | the sign-ins to Cisco AnyConnect servers that go on or failed: when, the kind of the failure, whether the password was sent, the server's key. For the command alone |
+| `sign-ins.json` | the sign-ins to Cisco AnyConnect servers that go on or failed: when, the kind of the failure, whether the password was sent, the server's key. For the command alone. What it has of a profile goes when that is deleted |
 | `settings.json` | the settings |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
 | `attempts.json` | which update did not work or was handed to the service, how often it failed or closed the app for nothing, and when it may be tried again |
@@ -172,6 +173,11 @@ and no choice of a window as on the Mac.
 [ZXing.Net](https://github.com/micjahn/ZXing.Net) finds the codes (Apache-2.0). It is only managed code, for any processor, and needs no other package. The alternatives with
 native code, such as OpenCV or zxing-cpp, would add a library to ship and to keep safe. Skia opens the pictures. It comes with Avalonia anyway.
 
+## Password and code in one field
+
+There are four formats to choose from. The Mac takes any other as well (`otp_template`, for example `{password}#{otp}`). Such a one is shown as "password#code (custom)", last in the list, for OpenVPN and Cisco AnyConnect. It is used as it is, and stays until the user chooses another. It cannot be made here.
+A template that is empty or wrong counts as "Append", as in the library.
+
 ## Asked at each connect
 
 "Ask each time", beside the password and the one-time code, leaves either or both out of the profile (`password_mode` and `otp_mode` are `ask`, as on the
@@ -201,18 +207,24 @@ A profile has the fields of the Mac's ([ARCHITECTURE.md](ARCHITECTURE.md), "Cisc
 **Connecting has two parts.** The app starts `passtunnel-connect.exe signin` ([the contract](WINDOWS_CONNECT_PROGRAM.md)) with none of the user's environment variables, and gives it server, user name and password. What comes of it is a session with a cookie, which the
 app gives the service. The service starts the tunnel, and never has the password.
 
-- Before the sign-in the app asks the service whether it is there and whether something is in the way. So no code is spent on a connect that cannot work.
+- Before the sign-in the app asks the service whether it is there and whether something is in the way: another AnyConnect connection, an overlap, four connections already, or no adapter for AnyConnect (`anyConnectProblem`). So no code is spent on a connect that cannot work.
+  Connections that are still being made count as well. If the adapter is missing, the app says whether another program has to be updated first. A service that does not say it is asked all the same, and then it comes out after the sign-in.
 - **A code** is made or asked for when the server asks for it, unless the profile sends it with the password. A code is written down as used before it is sent. It is only taken back if the program says that it was not sent.
-  If the program ends without a word, it was sent.
-- **The user is asked for a code** in a dialog, which opens the window. A form that is open stays: the question comes after it. Closing the question ends the sign-in.
+  If the program ends without a word, it was sent. A second question in the same sign-in gets another code, never the same one.
+- **The program is started first.** The answer with the password, and the code in it, is made up when the program has said `started` and just before it is written. If the user has given up by then, nothing is written and no code is used. If the code has been used, or is about to end where the app waits for a fresh one, the app
+  starts the program again with the next code: three times at most, and by itself that is one of [its tries](#a-lost-connection). A question or a session from a program that has not said `started`, or was told nothing yet, does not count.
+- **The user is asked for a code** in a dialog, which opens the window. A form that is open stays: the question comes after it. Closing the question ends the sign-in. If nobody answers for 5 minutes, the program ends it, and the page says that there was no code in time, not that the server did not answer.
+- **A sign-in belongs to what the profile was when it began**: server, port, user group, group, user name and key. The profile can be changed meanwhile, and the form says that this counts from the next connect. The question for the code names the server and the user that it is for, and the page names the server of the
+  connection until it is over. A key to trust, or a group, from that sign-in is only saved if all of these are still the same in the profile.
 - If the service was busy, or could not reach the server, and says that it did not send the cookie, the app gives it the same session again: up to 5 times, 2 seconds apart. Once the cookie was sent, only a new sign-in helps.
 - **A certificate that Windows cannot confirm** ends the sign-in before anything of the user is sent. That does not make it a false server, and the app does not say so: many leave out a certificate in between, which nobody fetches here. The page shows the key of the server, and "Trust this server…" asks once more and saves the key in the profile. From then on only this key counts. If the server
-  shows another one, the page says so, and offers the new key in the same way. Nothing is ever trusted without the user, and an answer does not count if the server of the profile has changed since the question. A revoked certificate cannot be trusted.
+  shows another one, the page says so, and offers the new key in the same way. Nothing is ever trusted without the user. A revoked certificate cannot be trusted.
 - **Groups**: if the server wants one and the profile has none, or one that is not there any more, the user chooses from the list of the server. It is saved in the profile.
-- **What the server says**, its banner too, stands on the page as its words. It is left out if the password or a code is in it. What it says at the end of a connection is only shown if the app can compare it with a saved password.
+- **What the server says**, its banner too, stands on the page as its words. It is left out if the password or a code is in it. What it says at the end of a connection is only shown if the app can compare it with a saved password, and only on the page: it can repeat a code that the app no longer knows. So it is not in the activity, a notification or "Copy details".
 - **One at a time.** A second AnyConnect connection is offered as "Switch to", before anything is sent. OpenVPN connections can be beside it, with [the usual question](#several-at-once).
 - **A lost connection** is made again as described [below](#a-lost-connection), with a new sign-in and a new code: when the server was lost, no longer knows the session or has changed its settings, or the program of the service ended. Not when the server has ended it, also because its time
   was up, when its key changed, or when it refused anything. After a try that has sent the password there is no other one. While the service itself still tries to reach the server, the page says that the connection is interrupted.
+- **Names of servers** are looked at more strictly than on the Mac when a profile is saved, as the program and Windows do: the last part cannot be a number, and each part has 1 to 63 letters, digits, `-` or `_`, with no `-` at either end.
 - **Shared files** (`.passtunnel`) are the Mac's, in both directions. User name, password, code secret and client certificate are never in them. Those of OpenVPN and other types are refused, with a word about what to do.
 
 Not in this version: single sign-on, a client certificate and a host scan. The app says so if the server asks for one of them; for the client certificate it says "probably", because a server that refuses for another reason can look the same. The settings of a Mac for its own DNS and routes and for a client certificate stay in the profile,

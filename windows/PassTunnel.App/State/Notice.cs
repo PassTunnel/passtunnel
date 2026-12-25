@@ -22,7 +22,7 @@ public sealed record Notice(ProfileState Profile, string Title, string Text)
 
     /// Only while the window is not visible, as is `Failed`. After a drop always, because then nobody clicked.
     public static Notice Connected(ProfileState profile) =>
-        new(profile, string.Format(Texts.ConnectedTo, profile.Name), $"{profile.Address} · {profile.Server.Split(':')[0]}");
+        new(profile, string.Format(Texts.ConnectedTo, profile.Name), $"{profile.Address} · {profile.ShownServer.Split(':')[0]}");
 
     public static Notice Failed(ProfileState profile) =>
         new(profile, string.Format(Texts.NoticeFailed, profile.Name), profile.LongStatus);

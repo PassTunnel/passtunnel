@@ -16,6 +16,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// The service refuses a larger one (`ConfigPolicy.MaxBytes`). Said here before the user fills in the form.
     private const int MaxProfile = 128 * 1024, MaxFile = 1024 * 1024;
 
+    /// `TunnelAdapter.Most` of the service: so many of one user at the same time, of all kinds together.
+    private const int MaxConnections = 4;
+
     private const string Repository = "https://github.com/PassTunnel/passtunnel";
     private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3), MaxReading = TimeSpan.FromSeconds(30);
 
@@ -108,7 +111,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (stored.AsksPassword, stored.AsksCode, stored.Password != null);
         profile.HasSecret = stored.CodeSecret != null;
         (profile.LeftOut, profile.Codes) = (stored.LeftOut, stored.Codes);
-        profile.Format = Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
+        (profile.Format, profile.Template) = (library.FormatOf(stored.Template), stored.Template);
         codes.Remove(profile);
         ShowCode(profile);
         if (!profile.IsActive) profile.Connection = store.CanReadSecrets(stored) ? new Connection.None() : new Connection.Failed(new(FailureKind.Unreadable));
@@ -452,6 +455,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         return review.Problem == null ? Insert(stored!) : null;
     }
 
+    /// Null keeps what there is.
+    private static CodeFormat? Chosen(CodeFormat format) => format == CodeFormat.Custom ? null : format;
+
     public bool Save(EditState edit)
     {
         var profile = edit.Profile;
@@ -460,7 +466,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved,
-            Format = (CodeFormat)edit.FormatIndex, AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode,
+            Format = Chosen((CodeFormat)edit.FormatIndex), AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode,
             Reconnects = edit.Reconnects
         }));
         if (edit.Problem != null) return false;
@@ -501,11 +507,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             return;
         }
         var data = new StoredProfile("", profile, "", "", null, null, null, []);
-        var separately = data.SendsCodeSeparately;
         var form = new AnyConnectState(null, FieldsOf(data), app, this)
         {
             Source = profile, From = string.Format(Texts.ShareFrom, Path.GetFileName(path)), Notes = NotesOf(data), Name = ProfileState.ShortName(data.Name.Length > 0 ? data.Name : Path.GetFileNameWithoutExtension(path)),
-            AsksPassword = data.AsksPassword, AsksCode = (string?)profile["otp_mode"] == "ask", FormatIndex = separately ? 0 : 1 + (int)FormatOf(data)
+            AsksPassword = data.AsksPassword, AsksCode = (string?)profile["otp_mode"] == "ask"
         };
         form.Secret.IsRequired = data.HasCodes;
         form.Reconnects = (bool?)profile["auto_reconnect"] == true;
@@ -539,10 +544,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         catch (Exception) { return (null, Texts.CannotAddShare); }
     }
 
-    private CodeFormat FormatOf(StoredProfile stored) => Enum.GetValues<CodeFormat>().FirstOrDefault(format => library.Template(format) == stored.Template);
-
     private AnyConnectFields FieldsOf(StoredProfile stored) =>
-        new(library.ServerText(stored.Host, stored.Port, stored.UserGroup), stored.Group, stored.Pin, stored.TlsOnly, stored.SendsCodeSeparately);
+        new(library.ServerText(stored.Host, stored.Port, stored.UserGroup), stored.Group, stored.Pin, stored.TlsOnly, stored.SendsCodeSeparately, library.FormatOf(stored.Template), stored.Template);
 
     private static IReadOnlyList<string> NotesOf(StoredProfile stored) =>
     [
@@ -564,20 +567,23 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             edit.Problem = ServerProblem(library.ServerProblem(edit.Server));
             return null;
         }
+        if ((edit.Problem = HostNames.Problem(server.Host)) != null) return null;
         // Only another way to write the same name.
         if (old != null && string.Equals(old.Host, server.Host, StringComparison.OrdinalIgnoreCase)) server.Host = old.Host;
-        // Any other way to put them together that a Mac has stays, as long as nobody chooses one.
-        var keepsFormat = old != null && edit.Format == FormatOf(old);
         var change = new ProfileChange
         {
             Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret),
-            RemovesCode = edit.Secret.IsRemoved, Format = edit.SendsCodeSeparately || keepsFormat ? null : edit.Format,
+            RemovesCode = edit.Secret.IsRemoved, Format = edit.SendsCodeSeparately ? null : Chosen(edit.Format),
             AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode, Reconnects = edit.Reconnects,
             AnyConnect = new(server.Host, server.Port, server.UserGroup, edit.Group.Trim(), edit.Pin.Trim(), edit.TlsOnly, edit.SendsCodeSeparately, edit.Source as System.Text.Json.Nodes.JsonObject)
         };
         var stored = Store(change, old, problem => edit.Problem = problem);
         if (stored == null) return null;
-        if (edit.Profile is not { } profile) return Insert(stored);
+        if (edit.Profile is not { } profile)
+        {
+            SignInRecord.Forget(files, stored.Id);
+            return Insert(stored);
+        }
         Changed(profile, old!, stored);
         return profile;
     }
@@ -651,9 +657,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     public string? Trust(ProfileState profile, TrustOffer offer)
     {
-        // The key was seen at that server, for a profile that trusted that key.
-        if (store.Find(profile.Id) is not { } stored || !string.Equals(stored.Host, offer.Host, StringComparison.OrdinalIgnoreCase)
-            || (stored.Port, stored.UserGroup, stored.Pin) != (offer.Port, offer.UserGroup, offer.Replaces)) return Texts.TrustStale;
+        if (store.Find(profile.Id) is not { } stored || !stored.Target.IsSameAs(offer.Target)) return Texts.TrustStale;
         var problem = ChangeServer(profile, stored, stored.Group, offer.Pin);
         if (problem == null)
         {
@@ -663,8 +667,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         return problem;
     }
 
-    public string? UseGroup(ProfileState profile, string group) =>
-        store.Find(profile.Id) is { } stored ? ChangeServer(profile, stored, group, stored.Pin) : Texts.CannotSave;
+    public string? UseGroup(ProfileState profile, GroupOffer offer, string group) =>
+        store.Find(profile.Id) is { } stored && stored.Target.IsSameAs(offer.Target) ? ChangeServer(profile, stored, group, stored.Pin) : Texts.TrustStale;
 
     /// A question that waits until the dialog that is open now is closed: what was typed into that must not get lost.
     private CodeQuestion? nextQuestion;
@@ -677,10 +681,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         desktop.ShowWindow();
     }
 
-    async Task<string?> IConnectorEvents.AskCode(ProfileState profile, string? words, CancellationToken gone)
+    async Task<string?> IConnectorEvents.AskCode(ProfileState profile, SignInTarget target, string? words, CancellationToken gone)
     {
         var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var question = new CodeQuestion(profile, words, answer.SetResult);
+        var question = new CodeQuestion(profile, target, words, answer.SetResult);
         using var end = gone.Register(() =>
         {
             question.Forget();
@@ -709,6 +713,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         codes.Remove(profile);
         networks.Forget(profile.Id);
+        SignInRecord.Forget(files, profile.Id);
         app.Remove(profile);
     }
 
@@ -850,8 +855,14 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// For a connect that nobody can be asked about any more. From what the service has just said: another program can have connected too.
     private Failure? Conflict(ProfileState profile, Reply reply)
     {
+        // An older service does not say it, and then it is only known after the sign-in.
+        if (profile.IsAnyConnect && reply.AnyConnectProblem is { } problem) return Failures.NoAdapter(problem);
         if (profile.IsAnyConnect && reply.Sessions!.Select(session => app.Profiles.FirstOrDefault(known => known.Id == session.ProfileId)).FirstOrDefault(known => known is { IsAnyConnect: true } && known != profile) is { } rival)
             return Failures.OneAnyConnect(rival.Name);
+        // The service would only say so after the sign-in. (For OpenVPN it says it before anything is sent.) Those that this app is just making count too.
+        if (profile.IsAnyConnect && reply.Sessions!.Count(session => session.ProfileId != profile.Id)
+            + app.Connections.Count(other => other is { IsUp: false, IsDisconnecting: false, HoldsConnection: true } && other != profile && reply.Sessions!.All(session => session.ProfileId != other.Id)) >= MaxConnections)
+            return Failures.TooMany();
         var others = reply.Sessions!.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
         foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!, (IReadOnlyList<string>?)(session.LeftOut ?? [])))]).Zip(others))
         {
@@ -966,7 +977,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }
         else if (!desktop.IsWindowVisible) desktop.Notify(Notice.Failed(profile));
         // The user has just clicked, and one more click is all that is missing.
-        else if (failure is { Kind: FailureKind.GroupNeeded, Groups: { Count: > 0 } groups } && app.Dialog == null) app.Dialog = new GroupQuestion(profile, groups, this);
+        else if (failure is { Kind: FailureKind.GroupNeeded, Groups: { Names.Count: > 0 } groups } && app.Dialog == null && store.Find(profile.Id)?.Target.IsSameAs(groups.Target) == true)
+            app.Dialog = new GroupQuestion(profile, groups, this);
     }
 
     // MARK: the app itself

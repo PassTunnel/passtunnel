@@ -22,11 +22,6 @@ public interface ISignInProcess : IDisposable
     void Kill();
 }
 
-/// What the program is told at its start.
-/// <param name="Password">The caller wipes it. With a code in the same field, the whole of it.</param>
-/// <param name="Pin">Null: Windows decides whether the server is trusted.</param>
-public sealed record SignInInput(string Host, int Port, string UserGroup, string Group, string UserName, byte[] Password, string? Pin);
-
 /// How a sign-in ended.
 /// <param name="Why">`why` of the page, or one of the words of `SignInProgram`. Null: the user is signed in, and there is a session.</param>
 /// <param name="PasswordSent">Also when that is not known. So is <paramref name="CodeSent"/>.</param>
@@ -44,18 +39,23 @@ public sealed record SignInResult(string? Why, bool PasswordSent, bool CodeSent,
     public string? Detail { get; init; }
     public IReadOnlyList<string> Groups { get; init; } = [];
 
+    /// The server had asked for a code and was still without one.
+    public bool IsUnanswered { get; init; }
+
     /// Why this PC could not answer a question, for example because Windows cannot decrypt the secret.
     public Exception? Error { get; init; }
 }
 
 /// Talks with the program for one sign-in: gives it what it needs, answers its questions and hears how it ended. What it says for its log is not kept.
 /// Everything runs on the thread of the caller.
+/// <param name="makeUp">Gives the password, with a code in the same field the whole of it. The program can take long to start, so this is only called when it has,
+/// and nothing waits between it and the writing: a code is as fresh as it is here. Null: nothing is written, which ends the sign-in. The caller wipes it.</param>
 /// <param name="answer">For a code: the server's words, and a sign that nobody needs the answer any more. Null: there is none, which ends the sign-in. The code
 /// is wiped here.</param>
 /// <param name="hear">For what the server says to the user.</param>
 /// <param name="stopped">The user does not want it any more.</param>
 public sealed class SignInProgram(
-    ISignInPrograms programs, TimeProvider time, Func<string?, CancellationToken, Task<byte[]?>> answer, Action<ServerWords> hear, Task stopped)
+    ISignInPrograms programs, TimeProvider time, Func<byte[]?> makeUp, Func<string?, CancellationToken, Task<byte[]?>> answer, Action<ServerWords> hear, Task stopped)
 {
     /// Of this class, beside those of the page.
     public const string NotStarted = "not_started", Broken = "broken", WrongVersion = "wrong_version";
@@ -70,13 +70,13 @@ public sealed class SignInProgram(
     private ISignInProcess process = null!;
     private bool isTold, isAnswered, isClosed;
 
-    public async Task<SignInResult> Run(SignInInput input)
+    public async Task<SignInResult> Run(SignInTarget target)
     {
         // A line break in one of them would begin a line of its own.
-        if (Wrong(input) is { } field) return new("bad_input", false, false) { Field = field };
+        if (Wrong(target) is { } field) return new("bad_input", false, false) { Field = field };
         try { process = await programs.Start(); }
         catch (Exception) { return new(NotStarted, false, false); }
-        try { return await Talk(input); }
+        try { return await Talk(target); }
         finally
         {
             SecretBytes.Wipe(buffer);
@@ -85,14 +85,16 @@ public sealed class SignInProgram(
         }
     }
 
-    private static string? Wrong(SignInInput input)
+    private static string? Wrong(SignInTarget target)
     {
-        foreach (var (name, value) in new[] { ("host", input.Host), ("user_group", input.UserGroup), ("group", input.Group), ("username", input.UserName), ("pin", input.Pin ?? "") })
+        foreach (var (name, value) in new[] { ("host", target.Host), ("user_group", target.UserGroup), ("group", target.Group), ("username", target.UserName), ("pin", target.Pin) })
             if (value.Any(char.IsControl)) return name;
-        return input.Password.Length == 0 || Array.Exists(input.Password, letter => letter is < 32 or 127) ? "password" : null;
+        return null;
     }
 
-    private async Task<SignInResult> Talk(SignInInput input)
+    private static bool IsLine(byte[] secret) => secret.Length > 0 && !Array.Exists(secret, letter => letter is < 32 or 127);
+
+    private async Task<SignInResult> Talk(SignInTarget target)
     {
         SignInResult? result = null;
         using var gone = new CancellationTokenSource();
@@ -116,7 +118,8 @@ public sealed class SignInProgram(
                 catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { /* Not a line of the page. */ }
                 if (!isTold && (isStarted || result != null))
                 {
-                    if (result == null && !isClosed) await Tell(input);
+                    // The user can have given up while it started.
+                    if (result == null && !isClosed && !stopped.IsCompleted) result = await Tell(target);
                     else Close();
                 }
                 if (result != null) gone.Cancel();
@@ -135,7 +138,7 @@ public sealed class SignInProgram(
                 try { code = await answering; }
                 catch (Exception e) when (e is not OperationCanceledException) { error = e; }
                 catch (OperationCanceledException) { /* As without an answer. */ }
-                if (code is { Length: > 0 } && !Array.Exists(code, letter => letter is < 32 or 127) && result == null && !isClosed && !stopped.IsCompleted) await Answer(code);
+                if (code != null && IsLine(code) && result == null && !isClosed && !stopped.IsCompleted) await Answer(code);
                 else Close();
                 SecretBytes.Wipe(code);
                 answering = null;
@@ -168,13 +171,22 @@ public sealed class SignInProgram(
 
     // MARK: what the program is told
 
-    private async Task Tell(SignInInput input)
+    /// <returns>How it ended, if it cannot be told.</returns>
+    private async Task<SignInResult?> Tell(SignInTarget target)
     {
+        var password = makeUp();
+        if (password == null || !IsLine(password))
+        {
+            Close();
+            return password == null ? null : new("bad_input", false, false) { Field = "password" };
+        }
         isTold = true;
         using var lines = new SecretLines();
-        lines.Add("protocol", "anyconnect").Add("host", input.Host).Add("port", $"{input.Port}").Add("user_group", input.UserGroup).Add("group", input.Group)
-            .Add("username", input.UserName).Add("password", input.Password).Add("pin", input.Pin ?? "").End();
+        // An empty pin is left out, and then Windows decides whether the server is trusted.
+        lines.Add("protocol", "anyconnect").Add("host", target.Host).Add("port", $"{target.Port}").Add("user_group", target.UserGroup).Add("group", target.Group)
+            .Add("username", target.UserName).Add("password", password).Add("pin", target.Pin).End();
         await Write(lines.Written);
+        return null;
     }
 
     private async Task Answer(byte[] code)
@@ -251,13 +263,15 @@ public sealed class SignInProgram(
             switch (Text("event"))
             {
                 case "started" when Number("contract") == Contract: isStarted = true; return null;
-                case "started": return new(WrongVersion, false, false);
+                case "started": return new(WrongVersion, isTold, isAnswered);
                 case "message" when Text("text") is { Length: > 0 } text:
                     hear(new(Text("kind") switch { "banner" => ServerWordsKind.Banner, "error" => ServerWordsKind.Error, _ => ServerWordsKind.Notice }, text));
                     return null;
+                // From one that has not said who it is, or was told nothing, or is to stop, it is no question and no session.
+                case "question" when !isTold || isClosed: return null;
                 case "question" when Text("what") != "code": Close(); return null;
                 case "question": answering ??= answer(Text("message"), gone); return null;
-                case "signed_in" when cookie != null && Text("host") is { } host && Number("port") is { } port && Text("address") is { } address && Text("pin") is { } pin:
+                case "signed_in" when isTold && cookie != null && Text("host") is { } host && Number("port") is { } port && Text("address") is { } address && Text("pin") is { } pin:
                     var session = new AnyConnectSession(host, port, address, pin, cookie);
                     cookie = null;
                     return new(null, true, isAnswered, session);
@@ -265,7 +279,7 @@ public sealed class SignInProgram(
                     return new(Text("why") ?? Broken, isTold && Sent("password_sent"), isAnswered && Sent("code_sent"))
                     {
                         What = Text("what"), Message = Text("message"), Problem = Text("problem"), Pin = Text("pin"), Subject = Text("subject"), Issuer = Text("issuer"),
-                        Host = Text("host"), Port = Number("port"), Field = Text("field"), Detail = Text("detail"),
+                        Host = Text("host"), Port = Number("port"), Field = Text("field"), Detail = Text("detail"), IsUnanswered = answering != null,
                         Groups = fields.TryGetValue("groups", out var groups) && groups.ValueKind == JsonValueKind.Array
                             ? [.. groups.EnumerateArray().Where(group => group.ValueKind == JsonValueKind.String).Select(group => group.GetString()!).Where(group => group.Length > 0).Distinct().Take(MaxGroups)] : []
                     };

@@ -18,8 +18,12 @@ internal sealed class FakePrograms : ISignInPrograms
     /// Runs in place of the `Script` before `started`, for a program that is not as it should be.
     public Action<FakeSignIn>? Instead { get; set; }
 
+    /// Set for a PC that is slow: Windows starts the program, or the program says `started`, only when it is done.
+    public TaskCompletionSource? Launch { get; set; }
+    public TaskCompletionSource? Greeting { get; set; }
+
     public FakePrograms() => Reset();
-    public void Reset() => (Script, Instead, IsMissing, Contract) = (program => { program.SignedIn(); return Task.CompletedTask; }, null, false, 1);
+    public void Reset() => (Script, Instead, IsMissing, Contract, Launch, Greeting) = (program => { program.SignedIn(); return Task.CompletedTask; }, null, false, 1, null, null);
 
     /// Asks for a code, and signs in with it.
     public void Asks(string? words = "Enter the code of your authenticator") => Script = async program =>
@@ -35,22 +39,21 @@ internal sealed class FakePrograms : ISignInPrograms
         return Task.CompletedTask;
     };
 
-    public Task<ISignInProcess> Start()
+    public async Task<ISignInProcess> Start()
     {
         if (IsMissing) throw new FileNotFoundException();
         var program = new FakeSignIn();
         All.Add(program);
+        if (Launch is { } launch) await launch.Task;
         if (Instead is { } instead) instead(program);
-        else
-        {
-            program.Say(new { @event = "started", contract = Contract, program = "9.8.7", library = "v9.21", something_new = 1 });
-            _ = Run(program);
-        }
-        return Task.FromResult<ISignInProcess>(program);
+        else _ = Run(program);
+        return program;
     }
 
     private async Task Run(FakeSignIn program)
     {
+        if (Greeting is { } greeting) await greeting.Task;
+        program.Say(new { @event = "started", contract = Contract, program = "9.8.7", library = "v9.21", something_new = 1 });
         if (await program.Told) await Script(program);
         else program.Ended("requested", false, false);
     }

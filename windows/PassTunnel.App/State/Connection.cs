@@ -95,6 +95,8 @@ public enum FailureKind
     GroupNeeded,
     /// The server asks for a code, and the profile has none for that.
     CodeWanted,
+    /// The server asked for a code and got none in the time that it waits.
+    CodeTooLate,
     /// The server wants something that this version does not do.
     SingleSignOn,
     ClientCertificate,
@@ -112,11 +114,15 @@ public enum FailureKind
 /// <param name="Stopped">For a profile that reconnects by itself: why it did not, or no longer.</param>
 /// <param name="Trust">What the user can trust instead. Null when there is nothing to offer.</param>
 /// <param name="Pin">The key that the server showed, if it is about that.</param>
-/// <param name="Groups">Of the server, to choose from.</param>
+/// <param name="Groups">What the user can choose from.</param>
 /// <param name="IsKeyChange">The server has another key than the one that the profile trusts, or than at the sign-in.</param>
+/// <param name="ServerSays">Cisco AnyConnect: the server's own words at the end of a connection. They can repeat what an earlier sign-in had, and nobody can tell
+/// then. So they are for the page alone, and neither in the activity nor in what is copied.</param>
+/// <param name="Server">Cisco AnyConnect: the one it was about. The profile can have another by now.</param>
 public sealed record Failure(
     FailureKind Kind, bool SignInSent = false, string? Reason = null, int? SecondsLeft = null, ProfileLine? Line = null, bool IsTemporary = false,
-    StopReason? Stopped = null, string? Word = null, TrustOffer? Trust = null, string? Pin = null, IReadOnlyList<string>? Groups = null, bool IsKeyChange = false);
+    StopReason? Stopped = null, string? Word = null, TrustOffer? Trust = null, string? Pin = null, GroupOffer? Groups = null, bool IsKeyChange = false,
+    string? ServerSays = null, string? Server = null);
 
 /// <summary>A line of an OpenVPN profile that PassTunnel does not use.</summary>
 public sealed record ProfileLine(int Number, string Text)

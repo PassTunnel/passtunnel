@@ -242,7 +242,7 @@ public sealed class ReviewState : Observable
         }
     }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
-    public IReadOnlyList<string> Formats => ProfileState.FormatNames;
+    public IReadOnlyList<string> Formats { get; } = ProfileState.FormatNames();
 
     public string CodeLabel => asksCode ? Texts.OneTimeCode : Texts.CodeSecret;
 
@@ -320,6 +320,7 @@ public sealed class EditState : FormState
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
+        Formats = ProfileState.FormatNames(profile.Format == CodeFormat.Custom ? profile.Template : null);
         Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
@@ -399,7 +400,7 @@ public sealed class EditState : FormState
 
     public override SecretState Secret { get; }
     public int FormatIndex { get => formatIndex; set => Set(ref formatIndex, value); }
-    public IReadOnlyList<string> Formats => ProfileState.FormatNames;
+    public IReadOnlyList<string> Formats { get; }
 
     public override string Title => string.Format(Texts.EditProfile, Profile.Name);
     public bool IsActive => Profile.IsActive;

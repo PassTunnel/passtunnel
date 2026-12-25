@@ -6,7 +6,7 @@
     <StackPanel Margin="24,20,24,22" Spacing="14">
       <StackPanel Spacing="4">
         <TextBlock Classes="dialogTitle" Text="{Binding Title}" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-        <TextBlock Classes="quiet wrap" FontSize="13" Text="{x:Static t:Texts.GroupQuestionText}" />
+        <TextBlock Classes="quiet wrap" FontSize="13" Text="{Binding Text}" />
       </StackPanel>
       <Border Classes="inset" Padding="4">
         <ListBox MaxHeight="260" Background="Transparent" ItemsSource="{Binding Groups}" SelectedItem="{Binding Chosen}" AutomationProperties.Name="{x:Static t:Texts.GroupLabel}">

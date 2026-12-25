@@ -21,6 +21,9 @@ internal sealed record SignInRecord(
         catch (Exception e) when (ProfileStore.IsDamage(e)) { return []; }
     }
 
+    /// Of a profile that is deleted, or before a new one gets the name of one that was.
+    public static void Forget(IFiles files, string profile) => Put(files, profile, null);
+
     /// Replaces what there is of this profile.
     /// <param name="next">Null: nothing to say.</param>
     public static void Put(IFiles files, string profile, SignInRecord? next)

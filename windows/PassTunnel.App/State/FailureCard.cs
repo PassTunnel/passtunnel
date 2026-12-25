@@ -49,6 +49,7 @@ public sealed class FailureCard
         WhyItStopped = failure.Stopped is { } stopped ? WhyStopped(stopped) : null;
         var edit = new Command(() => profile.App.StartEdit(profile));
         var notSent = failure.SignInSent ? "" : " " + Texts.NotSent;
+        string? WithWords(string? text) => failure.ServerSays is { } says && text != null ? string.Format(Texts.ReasonServerSays, text.TrimEnd('.'), says) : text;
         IsError = true;
         CanCopyDetails = true;
         switch (failure.Kind)
@@ -72,7 +73,7 @@ public sealed class FailureCard
                 Message = Texts.NoAnswer + notSent;
                 Facts =
                 [
-                    new(FactKind.Bad, string.Format(Texts.DidNotAnswer, profile.Server), failure.Reason),
+                    new(FactKind.Bad, string.Format(Texts.DidNotAnswer, failure.Server ?? profile.Server), failure.Reason),
                     new(FactKind.Hint, Texts.GuestNetwork, Texts.GuestNetworkWhy),
                     new(FactKind.Hint, Texts.AddressRight, null, Texts.CheckIt, edit)
                 ];
@@ -105,7 +106,7 @@ public sealed class FailureCard
                 break;
             case FailureKind.Dropped:
                 (Row, Long) = (Texts.DroppedRow, Texts.DroppedLong);
-                Message = (failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage)
+                Message = (failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, WithWords(why)) : WithWords(Texts.DroppedMessage))
                     + (WhyItStopped == null ? " " + Texts.DroppedStays : "");
                 Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : profile.HasCode ? Texts.ExpiredConnectWhy : null)];
                 // It would not have come back by itself when, for example, an AnyConnect server ends it.
@@ -151,7 +152,7 @@ public sealed class FailureCard
             case FailureKind.GroupNeeded:
                 (Row, Long) = (Texts.GroupRow, Texts.GroupLong);
                 Message = failure.Reason + notSent;
-                Facts = [failure.Groups is { Count: > 0 } groups
+                Facts = [failure.Groups is { Names.Count: > 0 } groups
                     ? new(FactKind.Hint, Texts.GroupChoose, null, Texts.GroupChooseMore, new(() => profile.App.Dialog = new GroupQuestion(profile, groups, actions)))
                     : new(FactKind.Hint, Texts.GroupHint, null, Texts.OpenProfile, edit)];
                 IsError = false;
@@ -160,6 +161,11 @@ public sealed class FailureCard
                 (Row, Long) = (Texts.CodeWantedRow, Texts.CodeWantedLong);
                 Message = profile.HasSecret || profile.AsksCode ? Texts.CodeWantedTogether : Texts.CodeWantedNone;
                 Facts = [new(FactKind.Hint, profile.HasSecret || profile.AsksCode ? string.Format(Texts.CodeWantedChange, Texts.FormatAsked) : Texts.CodeWantedAdd, null, Texts.OpenProfile, edit)];
+                IsError = false;
+                break;
+            case FailureKind.CodeTooLate:
+                (Row, Long, Message) = (Texts.CodeTooLateRow, Texts.CodeTooLateLong, Texts.CodeTooLateMessage);
+                Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.CodeTooLateAsks : Texts.ExpiredConnectWhy)];
                 IsError = false;
                 break;
             case FailureKind.SingleSignOn:
@@ -176,7 +182,7 @@ public sealed class FailureCard
                 break;
             default:
                 (Row, Long) = (Texts.OtherRow, Texts.OtherLong);
-                Message = (failure.Reason + notSent).Trim();
+                Message = (WithWords(failure.Reason) + notSent).Trim();
                 Facts = [];
                 break;
         }

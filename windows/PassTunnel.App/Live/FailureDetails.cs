@@ -12,7 +12,7 @@ public static class FailureDetails
         {
             $"PassTunnel, {version}, {Environment.OSVersion.VersionString}",
             string.Format(Texts.DetailsProfile, profile.Name),
-            string.Format(Texts.DetailsServer, profile.Server, profile.Transport),
+            string.Format(Texts.DetailsServer, failure.Server ?? profile.Server, profile.Transport),
             string.Format(Texts.DetailsResult, WithoutUser(profile.Failure!.Long, profile.UserName)),
             failure.Reason is { Length: > 0 } reason ? string.Format(Texts.DetailsReason, WithoutUser(failure.Word is { } word ? $"{reason} ({word})" : reason, profile.UserName)) : null,
             failure.Pin is { } pin ? string.Format(Texts.DetailsKey, pin) : null,

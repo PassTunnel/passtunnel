@@ -107,7 +107,7 @@
                          AutomationProperties.AccessibilityView="Raw" />
               <TextBlock Grid.Row="1" Classes="mono dim" Text="{x:Static t:Texts.FieldPassword}" AutomationProperties.AccessibilityView="Raw" />
               <TextBlock Grid.Row="1" Grid.Column="1" Classes="mono" AutomationProperties.AccessibilityView="Raw"><Run
-                Text="{Binding BeforePassword, Mode=OneWay}" /><Run Text="{Binding ExampleBefore, Mode=OneWay}" Foreground="{DynamicResource Text3}" /><Run Text="••••••••" Foreground="{DynamicResource Text3}" /><Run
+                Text="{Binding BeforePassword, Mode=OneWay}" /><Run Text="{Binding ExampleBefore, Mode=OneWay}" Foreground="{DynamicResource Text3}" /><Run Text="{Binding PasswordShown, Mode=OneWay}" Foreground="{DynamicResource Text3}" /><Run
                 Text="{Binding AfterPassword, Mode=OneWay}" /><Run Text="{Binding ExampleAfter, Mode=OneWay}" Foreground="{DynamicResource Text3}" /></TextBlock>
             </Grid>
             <Grid DockPanel.Dock="Top" ColumnDefinitions="92,*" Margin="0,8,0,0" IsVisible="{Binding HasSeparateCode}">
@@ -143,7 +143,7 @@
               <TextBlock Classes="quiet" Text="{x:Static t:Texts.Address}" />
               <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding Address}" />
               <TextBlock Grid.Row="1" Classes="quiet" Text="{x:Static t:Texts.Server}" />
-              <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mono" TextWrapping="Wrap" Text="{Binding Server}" />
+              <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mono" TextWrapping="Wrap" Text="{Binding ShownServer}" />
               <TextBlock Grid.Row="2" Classes="quiet" Text="{x:Static t:Texts.ConnectedSince}" />
               <SelectableTextBlock Grid.Row="2" Grid.Column="1" Classes="mono" Text="{Binding Since}" />
               <TextBlock Grid.Row="3" Classes="quiet" Text="{x:Static t:Texts.SessionEnds}" IsVisible="{Binding HasExpires}" />

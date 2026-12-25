@@ -147,6 +147,9 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
 {
     public List<byte[]> GivenOut { get; } = [];
 
+    /// What Windows cannot decrypt any more, by its purpose.
+    public Func<string, bool> Breaks { get; set; } = _ => false;
+
     public byte[] Protect(ReadOnlySpan<byte> secret, string purpose)
     {
         var (nonce, data, tag) = (RandomNumberGenerator.GetBytes(12), new byte[secret.Length], new byte[16]);
@@ -157,7 +160,7 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
 
     public byte[] Unprotect(ReadOnlySpan<byte> data, string purpose)
     {
-        if (data.Length < 28) throw new CryptographicException("too short");
+        if (data.Length < 28 || Breaks(purpose)) throw new CryptographicException("too short");
         var secret = SecretBytes.New(data.Length - 28);
         using var cipher = new AesGcm(Key(purpose), 16);
         cipher.Decrypt(data[..12], data[28..], data[12..28], secret);
@@ -308,6 +311,9 @@ internal sealed class FakeService : IService
         return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
     }
 
+    /// Why the setup has left no adapter for AnyConnect. Null as well from a service that does not know of it.
+    public string? AnyConnectProblem { get; set; }
+
     /// Set for a service that has not looked at the profile yet: nobody hears of the connection then.
     public bool BeginsLate { get; set; }
 
@@ -328,6 +334,7 @@ internal sealed class FakeService : IService
         // The real one says it also beside a connection.
         if (isThere && AnswersStatus == null) reply = reply with { LastEnd = reply.LastEnd ?? last.LastEnd };
         if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
+        if (all) reply = reply with { AnyConnectProblem = AnyConnectProblem };
         if (!all || reply.Sessions != null) return reply;
         var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null, SessionId = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
         return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };

@@ -16,13 +16,15 @@ public static class SignInFailures
         {
             "refused" => new(FailureKind.SignInRejected, sent, Failures.WithoutStop(result.Message), result.CodeSent || !profile.SendsCodeSeparately ? secondsLeft : null),
             "certificate" => NotTrusted(result, profile),
-            "group_needed" => new(FailureKind.GroupNeeded, sent, Texts.GroupNeededMessage, Groups: result.Groups),
-            "group_unknown" => new(FailureKind.GroupNeeded, sent, string.Format(Texts.GroupUnknownMessage, profile.Group), Groups: result.Groups),
+            "group_needed" => new(FailureKind.GroupNeeded, sent, Texts.GroupNeededMessage, Groups: new(profile.Target, result.Groups)),
+            "group_unknown" => new(FailureKind.GroupNeeded, sent, string.Format(Texts.GroupUnknownMessage, profile.Group), Groups: new(profile.Target, result.Groups)),
             "single_sign_on" => new(FailureKind.SingleSignOn, sent),
             "client_certificate" => new(FailureKind.ClientCertificate, sent),
             "host_scan" => new(FailureKind.HostScan, sent),
             "host_not_found" => NoAnswer(Texts.NoSuchHost),
             "no_connection" => NoAnswer(Texts.NoServer) with { Word = result.Detail },
+            // It had answered, and it was the user who did not.
+            "timeout" when result.IsUnanswered => new(FailureKind.CodeTooLate, sent),
             "timeout" => NoAnswer(string.Format(Texts.TimedOut, 60)),
             "redirected" => Other(string.Format(Texts.ReasonRedirected, Name(result))),
             "more_answers_needed" => Other(string.Format(Texts.ReasonMoreAnswers, result.Field)),
@@ -67,7 +69,7 @@ public static class SignInFailures
             { Subject: { Length: > 0 } subject } => string.Format(Texts.CertificateFor, subject),
             _ => null
         };
-        var offer = result is { Pin: { } pin, Problem: not "revoked" } ? new TrustOffer(profile.Host, profile.Port, profile.UserGroup, pin, profile.Pin) : null;
+        var offer = result is { Pin: { } pin, Problem: not "revoked" } ? new TrustOffer(profile.Target, pin) : null;
         return new(FailureKind.NotTrusted, result.PasswordSent, reason, Word: says, Trust: offer, Pin: result.Pin, IsKeyChange: isChange);
     }
 
@@ -79,6 +81,7 @@ public static class SignInFailures
         FailureKind.NotTrusted or FailureKind.GroupNeeded or FailureKind.CodeWanted or FailureKind.ClientCertificate => "configuration",
         FailureKind.SingleSignOn => "sso_required",
         FailureKind.HostScan => "host_scan_required",
+        FailureKind.CodeTooLate => "timeout",
         FailureKind.Unreachable => why is "host_not_found" or "timeout" ? why : "unreachable",
         _ => "failed"
     };

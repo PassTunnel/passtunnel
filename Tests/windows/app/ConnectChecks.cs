@@ -699,7 +699,8 @@ internal static class ConnectChecks
         }
         var refused = Failures.Explain(new("config_not_allowed", "for people", Line: new(17, "cryptoapicert", "the service must not use it")), false, false);
         Same((17, "cryptoapicert", "the service must not use it"), (refused.Line!.Number, refused.Line.Text, refused.Reason), "the line of a refused profile");
-        foreach (var reason in typeof(Reasons).GetFields().Select(field => (string)field.GetValue(null)!).Where(reason => reason != Reasons.Timeout))
+        // The last two only come with `adapter_missing`, which has sentences of its own.
+        foreach (var reason in typeof(Reasons).GetFields().Select(field => (string)field.GetValue(null)!).Where(reason => reason is not (Reasons.Timeout or Reasons.OtherDriver or Reasons.NotAdded)))
         {
             var said = Failures.Explain(new("disconnected", Reason: reason), true, wasUp: true).Reason!;
             That(said.Contains(' ') && !said.Contains('_'), $"{reason} has no words: {said}");

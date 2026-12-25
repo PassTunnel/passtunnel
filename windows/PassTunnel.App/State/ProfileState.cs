@@ -3,14 +3,20 @@ using System.Globalization;
 namespace PassTunnel.App.State;
 
 /// Where the code goes in what the server receives.
-public enum CodeFormat { Append, Prepend, Colon, Comma }
+public enum CodeFormat
+{
+    Append, Prepend, Colon, Comma,
+    /// Any other, as a Mac can have it (`ProfileState.Template`). It is shown and kept, and cannot be made here.
+    Custom
+}
 
 public enum StatusSign { Off, Busy, Waiting, On, Error, Unreachable, Notice }
 
 /// A saved profile and what it is doing.
 public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 {
-    private string name = "", server = "", transport = "UDP", fileName = "", userName = "";
+    private string name = "", server = "", transport = "UDP", fileName = "", userName = "", template = "";
+    private string? serverInUse;
     private CodeFormat format;
     private CodeState? code;
     private CodeSettings codes = new();
@@ -43,10 +49,17 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     /// "vpn.example.com:1194"
     public string Server { get => server; set => Set(ref server, value); }
+
+    /// Cisco AnyConnect: the server that the sign-in or the connection of now is with. An edit does not change it. Null without one, or if the app does not know.
+    public string? ServerInUse { get => serverInUse; set => Set(ref serverInUse, value); }
+    public string ShownServer => serverInUse ?? server;
     public string Transport { get => transport; set => Set(ref transport, value); }
     public string FileName { get => fileName; set => Set(ref fileName, value); }
     public string UserName { get => userName; set => Set(ref userName, value); }
     public CodeFormat Format { get => format; set => Set(ref format, value); }
+
+    /// The library's template, for `CodeFormat.Custom` alone: `{password}#{otp}`.
+    public string Template { get => template; set => Set(ref template, value); }
 
     /// False for a profile that has only its certificate.
     public bool SignsIn { get => signsIn; set => Set(ref signsIn, value); }
@@ -175,13 +188,13 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// For the profile's page: "Connected · 1h 12m · 10.8.0.6".
     public string LongStatus => connection switch
     {
-        Connection.Up { IsBroken: true } => string.Format(Texts.BrokenLong, server),
+        Connection.Up { IsBroken: true } => string.Format(Texts.BrokenLong, ShownServer),
         Connection.Up up => Join(Texts.Connected, Uptime(up), up.Address),
         Connection.Reconnecting { Seconds: { } seconds } => Tries(Texts.ReconnectLong, seconds),
         Connection.Reconnecting => Texts.ReconnectLongOffline,
-        Connection.Connecting when reconnect != null => Tries(Texts.ReconnectLongNow, server),
+        Connection.Connecting when reconnect != null => Tries(Texts.ReconnectLongNow, ShownServer),
         Connection.WaitingForCode waiting when reconnect != null => Tries(Texts.ReconnectLongCode, waiting.Seconds),
-        Connection.Connecting => string.Format(Texts.ConnectingTo, server),
+        Connection.Connecting => string.Format(Texts.ConnectingTo, ShownServer),
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingLong, waiting.Seconds),
         _ => failure?.Long ?? (IsVpn ? Texts.Disconnected : Texts.Account)
@@ -199,7 +212,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         : null;
     public bool HasLastLine => LastLine != null;
 
-    public string Subtitle => IsAccount ? Texts.Account : IsAnyConnect ? Join(server, Texts.CiscoAnyConnect) : Join(server, "OpenVPN", transport);
+    public string Subtitle => IsAccount ? Texts.Account : IsAnyConnect ? Join(ShownServer, Texts.CiscoAnyConnect) : Join(server, "OpenVPN", transport);
 
     // MARK: the main button
 
@@ -268,14 +281,26 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string ExampleAfter => After(ExampleCode);
     private string? ExampleCode => asksCode ? "12345678"[..Math.Clamp(codes.Digits, 6, 8)] : null;
 
-    private string Before(string? c) => c != null && !sendsCodeSeparately && format == CodeFormat.Prepend ? c : "";
-    private string After(string? c) => c != null && !sendsCodeSeparately
-        ? format switch { CodeFormat.Append => c, CodeFormat.Colon => ":" + c, CodeFormat.Comma => "," + c, _ => "" }
+    private string Before(string? c) => c != null && !sendsCodeSeparately
+        ? format switch { CodeFormat.Prepend => c, CodeFormat.Custom => Fill(template.Split(PasswordToken)[0], c), _ => "" }
         : "";
+    private string After(string? c) => c != null && !sendsCodeSeparately
+        ? format switch
+        {
+            CodeFormat.Append => c, CodeFormat.Colon => ":" + c, CodeFormat.Comma => "," + c,
+            CodeFormat.Custom => Fill(template[Math.Min(template.Length, template.Split(PasswordToken)[0].Length + PasswordToken.Length)..], c), _ => ""
+        }
+        : "";
+
+    private const string PasswordToken = "{password}", CodeToken = "{otp}", Bullets = "••••••••";
+    private static string Fill(string part, string code) => part.Replace(PasswordToken, Bullets).Replace(CodeToken, code);
+
+    /// The hidden password between the two. A custom format can be without it.
+    public string PasswordShown => format == CodeFormat.Custom && !sendsCodeSeparately && (code != null || asksCode) && !template.Contains(PasswordToken) ? "" : Bullets;
 
     private string? ShownCode => code == null ? null : SendsNext ? code.Next : code.Current;
 
-    private string FormatText => sendsCodeSeparately ? Texts.FormatSeparate : FormatName(format);
+    private string FormatText => sendsCodeSeparately ? Texts.FormatSeparate : format == CodeFormat.Custom ? CustomName(template) : FormatName(format);
 
     public string ReceivesNote => !signsIn ? Texts.CertificateOnly
         : asksCode ? string.Format(Texts.FormatAsks, FormatText)
@@ -285,9 +310,11 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         : string.Format(Texts.FormatPreview, FormatText);
 
     public string ReceivesSpoken => !signsIn ? Texts.CertificateOnly
-        : $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
-        + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, "
+        : $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {Spell(BeforePassword + " ")} "
+        + $"{(PasswordShown.Length > 0 ? Texts.HiddenPassword : "")} {Spell(AfterPassword)}, "
         + (SeparateCode is { } separate && !asksCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
+
+    private static string Spell(string text) => string.Join(Texts.HiddenPassword, text.Split(Bullets).Select(part => string.Join(' ', part.ToCharArray())));
 
     public string? Address => Up?.Address;
     public string? Since => Up is not { } up ? null
@@ -357,8 +384,20 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         _ => Texts.FormatComma
     };
 
+    private const int MaxFormatName = 40;
+
+    /// `{password}#{otp}` as "password#code (custom)".
+    public static string CustomName(string template)
+    {
+        var text = string.Concat(template.Replace(PasswordToken, Texts.FieldPassword).Replace(CodeToken, Texts.FieldCode).Select(letter => char.IsControl(letter) ? ' ' : letter));
+        if (text.Length > MaxFormatName) text = text[..(char.IsHighSurrogate(text[MaxFormatName - 2]) ? MaxFormatName - 2 : MaxFormatName - 1)] + "…";
+        return string.Format(Texts.FormatCustom, text);
+    }
+
     /// In the order of `CodeFormat`.
-    public static IReadOnlyList<string> FormatNames { get; } = [.. Enum.GetValues<CodeFormat>().Select(FormatName)];
+    /// <param name="custom">The template of the profile, if it is none of them. It is the last one, so that it stays until the user chooses another.</param>
+    public static IReadOnlyList<string> FormatNames(string? custom = null) =>
+        [.. Enum.GetValues<CodeFormat>().Where(format => format != CodeFormat.Custom).Select(FormatName), .. custom == null ? [] : new[] { CustomName(custom) }];
 
     public void Log(DateTimeOffset at, string text, Tone tone = Tone.Normal) =>
         Activity = [.. activity.TakeLast(MaxActivity - 1), new ActivityEntry(at, text, tone)];

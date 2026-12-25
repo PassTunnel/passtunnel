@@ -61,8 +61,8 @@ public interface IAppActions
     /// Null, or why the profile does not trust that key now.
     string? Trust(ProfileState profile, TrustOffer offer);
 
-    /// Saves the group for the sign-in. Null, or why it could not be saved.
-    string? UseGroup(ProfileState profile, string group);
+    /// Saves the group for the sign-in. Null, or why it could not be saved, or does not fit the profile any more.
+    string? UseGroup(ProfileState profile, GroupOffer offer, string group);
     /// <param name="held">`HeldBy` when the user was asked. If there is another connection by now, they are asked again.</param>
     void Delete(ProfileState profile, string? held);
     void CopyUserName(ProfileState profile);

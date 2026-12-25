@@ -13,6 +13,9 @@ public sealed partial class Connector
     private const int MaxHandOvers = 5;
     private static readonly TimeSpan BetweenHandOvers = TimeSpan.FromSeconds(2);
 
+    /// So often the program may take so long to start that the code is no good any more.
+    private const int MaxStarts = 3;
+
     /// This version has one of them at a time. The service would only say so after the sign-in.
     private ProfileState? OtherAnyConnect(Attempt attempt) => attempts.Find(other => other != attempt && other.Profile.IsAnyConnect)?.Profile;
 
@@ -30,47 +33,67 @@ public sealed partial class Connector
         return (reason != null, reason);
     }
 
-    /// As `SignIn`, but with the server itself.
-    private async Task<(Answer?, Failure?)> SignInAnyConnect(Attempt attempt, StoredProfile stored, Fresh? ready)
+    /// What a connect by the user does. (An automatic one has a loop of its own, `Reconnect`.)
+    private async Task<Failure?> MakeAnyConnect(Attempt attempt, StoredProfile stored)
+    {
+        for (var count = 1; ; count++)
+        {
+            // A wait for a code can take minutes, in which anything can happen. So the service is asked again after it.
+            for (var isNow = false; !isNow;)
+            {
+                if (await LookBefore(attempt, stored) is (true, var reason)) return reason;
+                var getting = SendsCodeAtOnce(stored) ? FreshCode(attempt, stored) : Task.FromResult<Fresh?>(null);
+                isNow = getting.IsCompleted;
+                await getting;
+            }
+            var failure = await Make(attempt, stored);
+            if (!attempt.IsLate || count == MaxStarts) return failure;
+            // It goes on with the next code, so nothing has failed yet.
+            Note(attempt.Profile, null);
+        }
+    }
+
+    /// The app makes the code, and it goes in one field with the password.
+    private static bool SendsCodeAtOnce(StoredProfile stored) => stored is { AnswersWithCode: false, AsksCode: false, CodeSecret: not null };
+
+    /// As `SignIn`, but with the server itself. The caller has waited until there is a code that can go at once.
+    private async Task<(Answer?, Failure?)> SignInAnyConnect(Attempt attempt, StoredProfile stored)
     {
         var profile = attempt.Profile;
-        // In one field with the password it is needed at once.
-        var first = stored.AnswersWithCode || stored.AsksCode ? null : attempt.IsAutomatic ? ready : await FreshCode(attempt, stored);
-        while (!attempt.IsAutomatic && first != null && used.IsUsed(first.Secret, first.Code)) first = await FreshCode(attempt, stored);
         if (attempt.IsStopped) throw new OperationCanceledException();
+        attempt.IsLate = false;
         byte[]? password = null, secret = null;
         var codes = new List<Fresh>();
         var texts = new List<string>();
         var words = new List<ServerWords>();
-        var isCodeWanted = false;
+        var (isCodeWanted, cannotRemember) = (false, false);
         SignInResult result;
         try
         {
             password = stored.AsksPassword ? SecretBytes.Copy(attempt.Password ?? throw new InvalidOperationException("no password was asked for"))
                 : store.Password(stored) ?? throw new CryptographicException();
-            var together = stored.AnswersWithCode ? null : stored.AsksCode ? attempt.Code ?? throw new InvalidOperationException("no code was asked for") : first?.Code.Current;
-            if (together != null) texts.Add(together);
-            secret = library.Compose(password, together, stored.Delivery, stored.Template, "anyconnect");
-            if (first != null && !Use(first)) return (null, new Failure(FailureKind.Other, Reason: Texts.ReasonCannotRemember));
-            attempt.SentAt = time.GetLocalNow();
-            attempt.SecondsLeft = first == null ? null : (int)Math.Ceiling(first.Code.SecondsLeft(attempt.SentAt));
-            // In doubt it was sent: whatever goes wrong from here on, only the program's word changes that.
-            attempt.IsSent = true;
             profile.Connection = new Connection.Connecting();
-            profile.Log(attempt.SentAt, stored.AnswersWithCode ? string.Format(Texts.ActivitySending, stored.UserName, "••••••••") : Sending(stored, first?.Code.Current, attempt.SecondsLeft));
             Note(profile, SignInRecord.New(profile.Id, time.GetUtcNow()));
 
-            var program = new SignInProgram(programs, time, Answer, Hear, attempt.Stopped);
-            result = await program.Run(new(stored.Host, stored.Port, stored.UserGroup, stored.Group, stored.UserName, secret, stored.Pin.Length == 0 ? null : stored.Pin));
+            var program = new SignInProgram(programs, time, MakeUp, Answer, Hear, attempt.Stopped);
+            result = await program.Run(stored.Target);
             // What the server says can repeat what it was sent.
             if (Echo.Repeats(password, texts, secret, [result.Message, result.Field, result.Subject, result.Issuer, .. result.Groups]))
                 result = result with { Message = null, Field = "•••", Subject = null, Issuer = null, Groups = [] };
+            if (result is { Session: null, Error: CryptographicException }) throw new CryptographicException();
+        }
+        catch
+        {
+            // Nobody signs in any more, and `Run` says why.
+            Note(profile, null);
+            throw;
         }
         finally
         {
             SecretBytes.Wipe(password);
             SecretBytes.Wipe(secret);
-            attempt.Forget();
+            // What was typed goes with the next start.
+            if (!attempt.IsLate) attempt.Forget();
         }
 
         attempt.IsSent = result.PasswordSent;
@@ -83,8 +106,14 @@ public sealed partial class Connector
                 Note(profile, null);
                 throw new OperationCanceledException();
             }
-            if (result.Error is CryptographicException) throw new CryptographicException();
-            var failure = isCodeWanted && result.Why is "requested" or null ? new Failure(FailureKind.CodeWanted, result.PasswordSent)
+            if (attempt.IsPostponed)
+            {
+                Note(profile, null);
+                return (null, new Failure(FailureKind.Other));
+            }
+            var failure = attempt.IsLate ? new Failure(FailureKind.Other, Reason: Texts.ReasonSlowStart + ".", IsTemporary: true)
+                : cannotRemember ? new Failure(FailureKind.Other, Reason: Texts.ReasonCannotRemember)
+                : isCodeWanted && result.Why is "requested" or null ? new Failure(FailureKind.CodeWanted, result.PasswordSent)
                 : result.Error is IOException ? new Failure(FailureKind.Other, result.PasswordSent, Texts.ReasonCannotRemember)
                 : result.Error is { } e ? new Failure(FailureKind.Other, result.PasswordSent, string.Format(Texts.ReasonInternal, e.GetType().Name) + ".")
                 : SignInFailures.Explain(result, stored, attempt.SecondsLeft);
@@ -102,6 +131,40 @@ public sealed partial class Connector
             SecretBytes.Wipe(result.Session.Cookie);
             // From here on the service has it all.
             Note(profile, null);
+        }
+
+        // Nothing waits from here until it is written. A code that has become old while the program started is not sent: that costs another start, and no code.
+        byte[]? MakeUp()
+        {
+            if (attempt.MayBegin?.Invoke() == false)
+            {
+                attempt.IsPostponed = true;
+                return null;
+            }
+            Fresh? first = null;
+            if (SendsCodeAtOnce(stored))
+            {
+                if (CodeNow(attempt, stored) is not { IsUsed: false, IsEnding: false } now)
+                {
+                    attempt.IsLate = true;
+                    return null;
+                }
+                first = now.Code;
+            }
+            var together = stored.AnswersWithCode ? null : stored.AsksCode ? attempt.Code ?? throw new InvalidOperationException("no code was asked for") : first?.Code.Current;
+            if (together != null) texts.Add(together);
+            secret = library.Compose(password!, together, stored.Delivery, stored.Template, "anyconnect");
+            if (first != null && !Use(first))
+            {
+                cannotRemember = true;
+                return null;
+            }
+            attempt.SentAt = time.GetLocalNow();
+            attempt.SecondsLeft = first == null ? null : (int)Math.Ceiling(first.Code.SecondsLeft(attempt.SentAt));
+            // In doubt it was sent: whatever goes wrong from here on, only the program's word changes that.
+            attempt.IsSent = true;
+            profile.Log(attempt.SentAt, stored.AnswersWithCode ? string.Format(Texts.ActivitySending, stored.UserName, "••••••••") : Sending(stored, first?.Code.Current, attempt.SecondsLeft));
+            return secret;
         }
 
         bool Use(Fresh code)
@@ -131,7 +194,7 @@ public sealed partial class Connector
             profile.Log(time.GetLocalNow(), Texts.ActivityAsked);
             if (stored.AsksCode)
             {
-                if (await events.AskCode(profile, question, gone) is { } typed)
+                if (await events.AskCode(profile, stored.Target, question, gone) is { } typed)
                 {
                     if (gone.IsCancellationRequested) return null;
                     texts.Add(typed);

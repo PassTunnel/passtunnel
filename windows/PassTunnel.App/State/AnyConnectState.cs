@@ -3,7 +3,10 @@ namespace PassTunnel.App.State;
 /// The settings of a Cisco AnyConnect profile that the form shows as text and switches.
 /// <param name="Server">As the user pasted it: `https://vpn.example.com:8443/engineering`.</param>
 /// <param name="Pin">The key of the server that the profile trusts, or empty.</param>
-public sealed record AnyConnectFields(string Server = "", string Group = "", string Pin = "", bool TlsOnly = false, bool SendsCodeSeparately = true);
+/// <param name="Format">Of the password and the code in one field, also when the code goes separately now.</param>
+/// <param name="Template">For `CodeFormat.Custom`.</param>
+public sealed record AnyConnectFields(
+    string Server = "", string Group = "", string Pin = "", bool TlsOnly = false, bool SendsCodeSeparately = true, CodeFormat Format = CodeFormat.Append, string Template = "");
 
 /// The form of a Cisco AnyConnect profile: a new one, one from a shared file, or one that is saved.
 public sealed class AnyConnectState : FormState
@@ -24,8 +27,9 @@ public sealed class AnyConnectState : FormState
         {
             (name, userName) = (saved.Name, saved.UserName);
             (asksPassword, asksCode, reconnects) = (saved.AsksPassword, saved.AsksCode, saved.Reconnects);
-            formatIndex = fields.SendsCodeSeparately ? 0 : 1 + (int)saved.Format;
         }
+        formatIndex = fields.SendsCodeSeparately ? 0 : 1 + (int)fields.Format;
+        Formats = [Texts.FormatAsked, .. ProfileState.FormatNames(fields.Format == CodeFormat.Custom ? fields.Template : null).Select(format => string.Format(Texts.FormatTogether, format))];
         Secret = new SecretState(actions, saved?.Codes) { IsSaved = saved?.HasSecret == true, Code = saved?.Code, OptionalText = Texts.SecretOptionalAnyConnect };
         Secret.PropertyChanged += (_, _) => Changed();
     }
@@ -82,7 +86,7 @@ public sealed class AnyConnectState : FormState
     public string AskCodeWhy => (SendsCodeSeparately ? Texts.AskCodeWhyServer : Texts.AskCodeWhy) + (Profile is { HasCode: true } ? " " + Texts.AskCodeRemoves : "");
 
     /// The first is the server's own question, as most have it. Then the password and the code in one field, in the order of `CodeFormat`.
-    public IReadOnlyList<string> Formats { get; } = [Texts.FormatAsked, .. ProfileState.FormatNames.Select(format => string.Format(Texts.FormatTogether, format))];
+    public IReadOnlyList<string> Formats { get; }
     public int FormatIndex { get => formatIndex; set { if (value >= 0) Set(ref formatIndex, value); } }
     public bool SendsCodeSeparately => formatIndex == 0;
     public CodeFormat Format => (CodeFormat)Math.Max(0, formatIndex - 1);
@@ -106,6 +110,9 @@ public sealed class AnyConnectState : FormState
     public string SaveText => Profile == null ? Texts.AddProfile : Texts.Save;
     public bool CanDelete => Profile != null;
     public bool IsActive => Profile is { IsActive: true };
+
+    /// What applies when. A sign-in or a connection goes on with what it began with, so the server of that is named.
+    public string ActiveNote => Profile?.ServerInUse is { } now ? string.Format(Texts.EditInUse, now) : Texts.EditConnected;
 
     /// What is still to do. An editor has it all already, so only a new one says it.
     public string? NextStep => name.Trim().Length == 0 ? Texts.AddNameToFinish

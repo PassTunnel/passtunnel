@@ -32,6 +32,7 @@ public sealed record StoredProfile(
     /// The key of the server that is trusted, `pin-sha256:` and 44 characters, or empty.
     public string Pin => (string?)Data["server_cert"] ?? "";
     public bool TlsOnly => (bool?)Data["tls_only"] == true;
+    public SignInTarget Target => new(Host, Port, UserGroup, Group, UserName, Pin);
 
     // A Mac has them, and this version does not follow them. They stay as they are.
     public bool HasClientCertificate => Data["client_identity"] != null;
@@ -64,6 +65,8 @@ public sealed record ProfileChange
     public bool IsAccount { get; init; }
     public required string Name { get; init; }
     public required string UserName { get; init; }
+
+    /// Not `Custom`: that is the one that is there, and it stays.
     public CodeFormat? Format { get; init; }
 
     /// A new file, with where it came from.

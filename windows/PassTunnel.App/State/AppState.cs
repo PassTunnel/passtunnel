@@ -107,7 +107,11 @@ public sealed class AppState : Observable
 
     /// Those that are connected, about to be or just ending, the ones that are up first.
     public IReadOnlyList<ProfileState> Connections => [.. profiles.Where(profile => profile.IsActive).OrderBy(profile => !profile.IsUp)];
-    public bool IsAnyUp => profiles.Exists(profile => profile.IsUp);
+
+    /// Whether one works. One that is interrupted keeps its place and does nothing for the user.
+    public bool IsAnyUp => profiles.Exists(IsWorking);
+    private static bool IsWorking(ProfileState profile) => profile.Up is { IsBroken: false };
+    private static bool IsBroken(ProfileState profile) => profile.Up is { IsBroken: true };
 
     /// One has its own switch already.
     public bool CanDisconnectAll => profiles.Count(profile => profile is { IsActive: true, IsDisconnecting: false }) > 1;
@@ -121,13 +125,15 @@ public sealed class AppState : Observable
     public string TrayStatus => Connections switch
     {
         [] => Texts.NotConnected,
+        [{ Up.IsBroken: true } profile] => string.Format(Texts.BrokenTo, profile.Name),
         [{ IsUp: true } profile] => string.Format(Texts.ConnectedTo, profile.Name),
         [{ IsDisconnecting: true }] => Texts.Disconnecting,
         [{ Reconnect: not null } profile] => string.Format(Texts.ReconnectingTo, profile.Name),
         [_] => Texts.Connecting,
         var some => string.Join(Texts.ListSeparator, new[]
         {
-            Count(some, Texts.CountConnected, profile => profile.IsUp),
+            Count(some, Texts.CountConnected, IsWorking),
+            Count(some, Texts.CountBroken, IsBroken),
             Count(some, Texts.CountReconnecting, IsReconnecting),
             Count(some, Texts.CountConnecting, profile => profile is { IsUp: false, IsDisconnecting: false, Reconnect: null }),
             Count(some, Texts.CountDisconnecting, profile => profile.IsDisconnecting)
@@ -145,7 +151,8 @@ public sealed class AppState : Observable
         get
         {
             var some = Connections;
-            var (up, again) = (some.Where(profile => profile.IsUp).ToList(), some.Where(IsReconnecting).ToList());
+            var (up, again, broken) = (some.Where(IsWorking).ToList(), some.Where(IsReconnecting).ToList(), some.Where(IsBroken).ToList());
+            if (broken.Count > 0) return some.Count == 1 ? string.Format(Texts.TrayBroken, broken[0].Name) : string.Format(Texts.TrayMany, TrayStatus);
             if (up.Count + again.Count == 0) return Texts.TrayNotConnected;
             var tip = up.Count == 0 ? string.Format(Texts.TrayReconnecting, Names.Join(again))
                 : again.Count == 0 ? string.Format(Texts.TrayConnected, Names.Join(up))

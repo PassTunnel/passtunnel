@@ -58,7 +58,24 @@ internal static class AnyConnectChecks
         ("anyconnect: also when the server repeats them", Echoes),
         ("anyconnect: deleting and quitting end the sign-in", DeletesAndQuits),
         ("anyconnect: after a restart of the app the connection is found", Found),
-        ("anyconnect: OpenVPN never starts the program", OpenVpnAsBefore)
+        ("anyconnect: OpenVPN never starts the program", OpenVpnAsBefore),
+        ("anyconnect: a cancel while the program starts sends nothing", CancelsAtStart),
+        ("anyconnect: a code is as fresh as when it is written", FreshWhenWritten),
+        ("anyconnect: a program that is always too slow spends no code", AlwaysLate),
+        ("anyconnect: by itself it sends nothing once the network is gone", GoneAtStart),
+        ("anyconnect: nothing counts before the program has said who it is", TooEarly),
+        ("anyconnect: a second question gets another code", SecondQuestion),
+        ("anyconnect: a secret that Windows cannot read ends the sign-in", UnreadableAtStart),
+        ("anyconnect: the server's last words are on the page alone", LastWords),
+        ("anyconnect: a format that only a Mac can make stays", CustomFormat),
+        ("anyconnect and openvpn: a format that is none of the four stays", CustomFormatOfOpenVpn),
+        ("anyconnect: a question names the server that it is from", QuestionNames),
+        ("anyconnect: groups of another server are not taken", GroupStale),
+        ("anyconnect: what is changed counts from the next connect", EditsMeanwhile),
+        ("anyconnect: a fifth connection is refused before the sign-in", FourAlready),
+        ("anyconnect: without the adapter nobody signs in", NoAdapter),
+        ("anyconnect: what is said of a deleted profile goes with it", ForgetsDeleted),
+        ("anyconnect: names that Windows would refuse are not saved", HostNames)
     ];
 
     private const string Url = "https://vpn.example.com:8443/engineering", Typed = "typed Tr0ub4dor", OwnCode = "731264";
@@ -486,7 +503,10 @@ internal static class AnyConnectChecks
         program!.Ended("timeout", true, false);
         world.Loop.Settle();
         That(!world.App.HasDialog && question.Code == "", "the question is still there");
-        Same(FailureKind.Unreachable, Failed(office).Kind, "how it ended");
+        // The server was there, and it was the user who did not answer.
+        Same((FailureKind.CodeTooLate, true, false), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary), "how it ended");
+        That(office.Failure is { IsError: false } card && card.Message == Texts.CodeTooLateMessage && !Everything(world, office).Contains("60"), $"what is said: {office.Failure!.Message}");
+        Same("timeout", (string?)Row(world)["failure"]?["kind"], "in the command line");
         // One that is not on the screen yet does not come any more.
         world.App.Connect(office);
         var form = New(world);
@@ -977,7 +997,7 @@ internal static class AnyConnectChecks
             world.Pass(600);
             Same(1, world.SignIns.All.Count, $"{reason}: sign-ins");
             That(!office.IsActive, $"{reason}: it is {office.Connection}");
-            if (server?.Message is { } message) That(Failed(office).Reason!.Contains(message), $"the server's words: {Failed(office).Reason}");
+            if (server?.Message is { } message) That(office.Failure!.Message.Contains(message), $"the server's words: {office.Failure.Message}");
             That(!office.Failure!.Facts.Any(fact => fact.Title == Texts.ReconnectOffer), "it offers what would not help");
             if (server?.Limit is { } limit) That($"{office.Failure?.Message} {office.LastEnd?.Why}".Contains(limit == "idle" ? Texts.LimitIdle : Texts.LimitSession, StringComparison.OrdinalIgnoreCase), "the time that was up");
         }
@@ -1050,9 +1070,17 @@ internal static class AnyConnectChecks
         world.Service.Put(world.Service.Of("office")! with { Reconnecting = true });
         world.Pass(3);
         That(office is { IsUp: true, Sign: StatusSign.Waiting, RowStatus: var row } && row == Texts.BrokenRow, $"it says {office.RowStatus}");
+        Same(("Connection interrupted: Office", "PassTunnel, connection interrupted: Office", false, true), (world.App.TrayStatus, world.App.TrayTip, world.App.IsAnyUp, office.HoldsConnection), "at the clock");
+        // Beside one that works.
+        var work = world.Add("Work", null);
+        world.Service.Tunnels["work"] = new("10.9.0.6", ["10.9.0.0/24"], [], []);
+        world.Connect(work);
+        Same(("1 connected, 1 interrupted", "PassTunnel, 1 connected, 1 interrupted", true), (world.App.TrayStatus, world.App.TrayTip, world.App.IsAnyUp), "at the clock, beside another one");
+        world.Disconnect(work);
         world.Service.Put(world.Service.Of("office")! with { Reconnecting = null });
         world.Pass(3);
         That(office is { IsUp: true, Sign: StatusSign.On } && office.RowStatus != Texts.BrokenRow, $"it says {office.RowStatus}");
+        Same(("Connected to Office", "PassTunnel, connected to Office", true), (world.App.TrayStatus, world.App.TrayTip, world.App.IsAnyUp), "at the clock when it is back");
         Same(1, office.Activity.Count(entry => entry.Text == Texts.ActivityBroken), "lines about it");
         That(office.Activity[^1].Text == Texts.ActivityBack && world.SignIns.All.Count == 1, "the end of it");
     }
@@ -1225,5 +1253,530 @@ internal static class AnyConnectChecks
         That(work is { IsUp: true, IsAnyConnect: false, HasServerWords: false } && world.SignIns.All.Count == 0 && world.Service.Connects.Single().Original.AnyConnect == null, "another way");
         That(!world.Files.Contents.ContainsKey("sign-ins.json"), "a file of AnyConnect");
         Same("openvpn", (string?)Row(world, "work")["type"], "the type");
+    }
+
+    // MARK: a slow start
+
+    private static (World, ProfileState, TaskCompletionSource) Slow(bool isLaunch, Action<AnyConnectState>? change = null, string? secret = Secret)
+    {
+        var (world, office) = Ready(change ?? (form => form.FormatIndex = 1 + (int)CodeFormat.Append), secret);
+        var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (isLaunch) world.SignIns.Launch = wait;
+        else world.SignIns.Greeting = wait;
+        return (world, office, wait);
+    }
+
+    private static void CancelsAtStart()
+    {
+        foreach (var isLaunch in new[] { false, true })
+        {
+            var (world, office, wait) = Slow(isLaunch);
+            world.Connect(office);
+            That(office.Connection is Connection.Connecting && !world.Files.Contents.ContainsKey("used-codes"), $"before: {office.Connection}");
+            // Both at once: the program is ready in the moment in which the user gives up.
+            wait.SetResult();
+            world.Disconnect(office);
+            world.Pass(1);
+            Same((0, true, 1), (world.SignIns.Last.Lines.Count, world.SignIns.Last.IsClosed, world.SignIns.All.Count), $"lines, launch {isLaunch}");
+            That(office.Connection is Connection.None && !world.Files.Contents.ContainsKey("used-codes") && !world.Files.Contents.ContainsKey("sign-ins.json"), $"after: {office.Connection}, {string.Join(' ', world.Files.Contents.Keys)}");
+            That(!office.Activity.Any(entry => entry.Text.Contains(CodeState.Half(Code(Start)))), "it says that a code was sent");
+            // The code is still good.
+            world.SignIns.Reset();
+            world.Connect(office);
+            Same(Password + Code(Start), world.SignIns.Last["password"], "the code after it");
+        }
+    }
+
+    private static void FreshWhenWritten()
+    {
+        foreach (var isLaunch in new[] { false, true })
+        {
+            var (world, office, wait) = Slow(isLaunch);
+            world.Connect(office);
+            // Its code would have been another one when it began.
+            world.Pass(25);
+            wait.SetResult();
+            world.Loop.Settle();
+            That(office.IsUp, $"it is {office.Connection}");
+            Same((1, Password + Code(Start.AddSeconds(25))), (world.SignIns.All.Count, world.SignIns.Last["password"]), $"the field, launch {isLaunch}");
+            That(office.Activity.Any(entry => entry.Text.Contains(CodeState.Half(Code(Start.AddSeconds(25))))) && !office.Activity.Any(entry => entry.Text.Contains(CodeState.Half(Code(Start)))), "what it says was sent");
+            Same(world.Time.GetLocalNow(), office.Up!.CodeSentAt, "when it says so");
+        }
+        // It is ready when the code has 3 s left: that one is not sent, and the next start has the next one, with what the user typed.
+        var (late, typed, ready) = Slow(false, form => (form.AsksPassword, form.FormatIndex) = (true, 1 + (int)CodeFormat.Append));
+        late.Connect(typed);
+        Dialog<CredentialQuestion>(late).Password = Typed;
+        Dialog<CredentialQuestion>(late).Connect.Execute(null);
+        late.Loop.Settle();
+        late.Pass(17);
+        late.SignIns.Greeting = null;
+        ready.SetResult();
+        late.Loop.Settle();
+        That(typed.Connection is Connection.WaitingForCode && late.SignIns.Last is { Lines.Count: 0, IsClosed: true } && !late.Files.Contents.ContainsKey("used-codes"), $"it is {typed.Connection}");
+        That(!late.Files.Contents.ContainsKey("sign-ins.json"), "the command line says that it has failed");
+        late.Pass(4);
+        Same((2, Typed + Code(Start.AddSeconds(21))), (late.SignIns.All.Count, late.SignIns.Last["password"]), "the second start");
+        That(typed.IsUp, $"it is {typed.Connection}");
+    }
+
+    private static void AlwaysLate()
+    {
+        var (world, office) = Ready(form => (form.FormatIndex, form.Reconnects) = (1 + (int)CodeFormat.Append, true));
+        void Slowly(double seconds)
+        {
+            for (var i = 0; i < seconds; i++)
+            {
+                // Each one is ready 27 s after its code began.
+                if (world.SignIns.Greeting is { } wait && world.Time.GetUtcNow().Second % 30 == 27)
+                {
+                    world.SignIns.Greeting = new();
+                    wait.SetResult();
+                }
+                world.Pass(1);
+            }
+        }
+        world.SignIns.Greeting = new();
+        world.Connect(office);
+        Slowly(120);
+        Same((FailureKind.Other, false, Texts.ReasonSlowStart + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).Reason), "the end");
+        That(world.SignIns.All.Count == 3 && world.SignIns.All.All(program => program.Lines.Count == 0) && !world.Files.Contents.ContainsKey("used-codes"), $"{world.SignIns.All.Count} starts");
+        // By itself it is one of its tries, and the next one can be faster.
+        world.SignIns.Reset();
+        world.Connect(office);
+        That(office.IsUp, $"it is {office.Connection}");
+        world.Pass(5);
+        world.SignIns.Greeting = new();
+        Drop(world, office);
+        var count = world.SignIns.All.Count;
+        Slowly(90);
+        That(office.IsActive && world.SignIns.All.Count > count + 1 && world.SignIns.All.Skip(count).All(program => program.Lines.Count == 0), $"{world.SignIns.All.Count - count} tries, {office.Connection}");
+        world.SignIns.Greeting?.SetResult();
+        world.SignIns.Reset();
+        world.Pass(120);
+        That(office.IsUp, $"in the end it is {office.Connection}");
+    }
+
+    private static void GoneAtStart()
+    {
+        var (world, office) = Ready(form => form.Reconnects = true, secret: null);
+        world.Connect(office);
+        world.Pass(5);
+        var wait = new TaskCompletionSource();
+        world.SignIns.Greeting = wait;
+        Drop(world, office);
+        for (var i = 0; i < 60 && world.SignIns.All.Count < 2; i++) world.Pass(1);
+        Same(2, world.SignIns.All.Count, "tries");
+        world.Network.State = FakeNetwork.None;
+        world.SignIns.Greeting = null;
+        wait.SetResult();
+        world.Loop.Settle();
+        Same(0, world.SignIns.Last.Lines.Count, "what is sent into nothing");
+        That(office is { IsActive: true, IsUp: false }, $"it is {office.Connection}");
+        That(!world.Files.Contents.ContainsKey("sign-ins.json"), "the command line still says that it signs in");
+        world.Network.State = FakeNetwork.Home;
+        world.Pass(60);
+        That(office.IsUp && world.SignIns.All.Count == 3, $"{world.SignIns.All.Count} tries, {office.Connection}");
+    }
+
+    private static void TooEarly()
+    {
+        // Without `started`, and with one of another program.
+        foreach (var contract in new int?[] { null, 2 })
+        {
+            var (world, office) = Ready();
+            world.SignIns.Instead = program =>
+            {
+                program.Say(new { @event = "question", what = "code", message = "Code?" });
+                program.SignedIn();
+                if (contract is { } other) program.Say(new { @event = "started", contract = other });
+                program.Exit();
+            };
+            world.Connect(office);
+            Same((FailureKind.Other, false), (Failed(office).Kind, Failed(office).SignInSent), "the end");
+            That(!world.Service.Connects.Any() && !world.Files.Contents.ContainsKey("used-codes") && world.SignIns.Last is { Lines.Count: 0, Codes.Count: 0 }, "a session or a code of nobody");
+            That(!office.Activity.Any(entry => entry.Text == Texts.ActivityAsked), "the question counts");
+        }
+        // It first asks, and then says who it is: only what comes after that counts.
+        var (late, asked) = Ready();
+        late.SignIns.Instead = program =>
+        {
+            program.Say(new { @event = "question", what = "code", message = "Code?" });
+            program.Say(new { @event = "started", contract = 1 });
+        };
+        late.Connect(asked);
+        That(late.SignIns.Last is { Lines.Count: > 0, Codes.Count: 0 } && !late.Files.Contents.ContainsKey("used-codes"), "the code goes to a question from before");
+        // A second `started` after the password: what was sent stays sent.
+        var (twice, sent) = Ready(secret: null);
+        twice.SignIns.Script = program => { program.Say(new { @event = "started", contract = 2 }); program.Exit(); return Task.CompletedTask; };
+        twice.Connect(sent);
+        Same((true, Texts.ReasonProgramVersion + "."), (Failed(sent).SignInSent, Failed(sent).Reason), "after a second one");
+    }
+
+    private static void SecondQuestion()
+    {
+        var (world, office) = Ready();
+        world.SignIns.Script = async program =>
+        {
+            await program.Ask("Code?");
+            if (await program.Ask("The next code, please") != null) program.SignedIn();
+        };
+        world.Connect(office);
+        That(office.Connection is Connection.WaitingForCode && world.SignIns.Last.Codes.Count == 1, $"it is {office.Connection}, {world.SignIns.Last.Codes.Count} codes");
+        world.Pass(21);
+        That(office.IsUp, $"it is {office.Connection}");
+        Same($"{Code(Start)} {Code(Start.AddSeconds(21))}", string.Join(' ', world.SignIns.Last.Codes), "the codes");
+        // Typed ones: each question is one of its own.
+        var (typed, asks) = Asking();
+        typed.SignIns.Script = world.SignIns.Script;
+        typed.Connect(asks);
+        foreach (var code in new[] { OwnCode, "555123" })
+        {
+            Same("", Dialog<CodeQuestion>(typed).Code, "a new question");
+            Dialog<CodeQuestion>(typed).Code = code;
+            Dialog<CodeQuestion>(typed).Send.Execute(null);
+            typed.Loop.Settle();
+        }
+        Same((true, $"{OwnCode} 555123"), (asks.IsUp, string.Join(' ', typed.SignIns.Last.Codes)), "the typed ones");
+    }
+
+    private static void UnreadableAtStart()
+    {
+        // The secret is damaged after the app has read it, and the password is fine.
+        var (world, office) = Ready(form => form.FormatIndex = 1 + (int)CodeFormat.Append);
+        var wait = new TaskCompletionSource();
+        world.SignIns.Greeting = wait;
+        world.Connect(office);
+        world.Protector.Breaks = purpose => purpose.Contains("secret", StringComparison.OrdinalIgnoreCase) || purpose.Contains("code", StringComparison.OrdinalIgnoreCase);
+        wait.SetResult();
+        world.Loop.Settle();
+        Same((FailureKind.Unreadable, false), (Failed(office).Kind, Failed(office).SignInSent), "the end");
+        That(world.SignIns.Last.Lines.Count == 0 && !world.Files.Contents.ContainsKey("sign-ins.json"), $"it goes on for the command line: {string.Join(' ', world.Files.Contents.Keys)}");
+        That(world.Protector.GivenOut.All(ProfileChecks.IsWiped), "a secret is not wiped");
+    }
+
+    // MARK: what the server and other programs bring
+
+    private static void LastWords()
+    {
+        // The code was typed, and nobody knows it any more when the server repeats it.
+        foreach (var isUp in new[] { true, false })
+        {
+            var (world, office) = Asking();
+            var words = $"Goodbye {OwnCode}";
+            if (!isUp) world.Service.AnswerConnect(new("connect_failed", SignInSent: true, Reason: Reasons.SessionRefused, Server: new(words)));
+            world.Desktop.IsWindowVisible = false;
+            world.Connect(office);
+            Dialog<CodeQuestion>(world).Code = OwnCode;
+            Dialog<CodeQuestion>(world).Send.Execute(null);
+            world.Loop.Settle();
+            world.Desktop.IsWindowVisible = false;
+            if (isUp) Drop(world, office, Reasons.ServerEnded, new(words));
+            That(office.Failure!.Message.Contains($"The server says: “{words}”"), $"on the page: {office.Failure.Message}");
+            world.Actions.CopyDetails(office);
+            That(world.Clipboard.Text is { Length: > 0 } copied && !copied.Contains("Goodbye"), $"copied: {world.Clipboard.Text}");
+            That(office.Activity.Count > 2 && !office.Activity.Any(entry => entry.Text.Contains("Goodbye")), $"in the activity: {office.Activity[^1].Text}");
+            That(!world.Desktop.Notices.Any(notice => $"{notice}".Contains("Goodbye")), "in a notification");
+            That(!CommandChecks.Run(world, 0, "status", "--json").Contains("Goodbye"), "in the command line");
+            ProfileChecks.NotOnDisk(world, OwnCode, "Goodbye");
+        }
+        // Without a reason the words are there all the same.
+        var (bare, plain) = Ready(secret: null);
+        bare.Connect(plain);
+        Drop(bare, plain, null!, new("Goodbye"));
+        That(plain.Failure!.Message.StartsWith(Texts.DroppedMessage[..^1]) && plain.Failure.Message.Contains("The server says: “Goodbye”"), $"without a reason: {plain.Failure.Message}");
+    }
+
+    private const string MacFormat = "{password}#{otp}!";
+
+    private static void CustomFormat()
+    {
+        var (world, _) = Ready(form => form.FormatIndex = 1 + (int)CodeFormat.Append);
+        Put(world, "otp_template", MacFormat);
+        var office = world.Find("Office");
+        Same((CodeFormat.Custom, "", $"#{Code(Start)}!"), (office.Format, office.BeforePassword, office.AfterPassword), "on the page");
+        That(office.ReceivesNote.Contains("password#code! (custom)"), $"what it is called: {office.ReceivesNote}");
+        var form = Edit(world, office);
+        Same((form.Formats.Count - 1, string.Format(Texts.FormatTogether, "password#code! (custom)")), (form.FormatIndex, form.Formats[^1]), "in the form");
+        form.Group = "Staff";
+        Save(world, form);
+        Same((MacFormat, "Staff"), ((string?)Data(world)["otp_template"], (string?)Data(world)["authgroup"]), "after another change");
+        world.Connect(office);
+        Same($"{Password}#{Code(Start)}!", world.SignIns.Last["password"], "the field");
+        world.Disconnect(office);
+
+        // Shared, and added by somebody else: the form says it, and it stays.
+        var shared = SharedFile(world, office);
+        var other = new World();
+        Open(other, shared);
+        form = Form(other);
+        Same(string.Format(Texts.FormatTogether, "password#code! (custom)"), form.Formats[form.FormatIndex], "in the form of a file");
+        (form.UserName, form.Password) = ("bob", Password);
+        form.Secret.Text = Secret;
+        Save(other, form);
+        Same((MacFormat, "combined"), ((string?)Data(other)["otp_template"], (string?)Data(other)["otp_delivery"]), "after a file");
+
+        // It goes when the user chooses another one, and is not offered any more.
+        form = Edit(world, office);
+        form.FormatIndex = 1 + (int)CodeFormat.Comma;
+        Save(world, form);
+        Same("{password},{otp}", (string?)Data(world)["otp_template"], "after a choice");
+        Same(5, Edit(world, office).Formats.Count, "what is offered then");
+        world.App.Dialog = null;
+
+        // The code goes by itself now: the Mac's format stays for the day on which it does not.
+        Put(world, "otp_template", MacFormat);
+        office = world.Find("Office");
+        form = Edit(world, office);
+        form.FormatIndex = 0;
+        Save(world, form);
+        form = Edit(world, office);
+        That(form.FormatIndex == 0 && form.Formats[^1].Contains("custom"), "what is offered beside it");
+        form.FormatIndex = form.Formats.Count - 1;
+        Save(world, form);
+        Same((MacFormat, "combined"), ((string?)Data(world)["otp_template"], (string?)Data(world)["otp_delivery"]), "chosen again");
+        // One that nobody can use is as the library uses it.
+        Put(world, "otp_template", "");
+        Same(CodeFormat.Append, world.Find("Office").Format, "an empty one");
+    }
+
+    private static void CustomFormatOfOpenVpn()
+    {
+        var world = new World();
+        var work = world.Add();
+        Same((CodeFormat.Append, 4), (work.Format, new EditState(work, world.App, world.App.Actions).Formats.Count), "one of the four");
+        foreach (var (template, before, password, after, spoken) in new[]
+        {
+            (MacFormat, "", "••••••••", $"#{Code(Start)}!", $"hidden password # {string.Join(' ', Code(Start).ToCharArray())} !"),
+            ("{otp}", Code(Start), "", "", string.Join(' ', Code(Start).ToCharArray())),
+            ("{password}{otp}{password}", "", "••••••••", $"{Code(Start)}••••••••", $"{string.Join(' ', Code(Start).ToCharArray())}hidden password")
+        })
+        {
+            Put(world, "otp_template", template, "work");
+            work = world.Find("Work");
+            Same((CodeFormat.Custom, before, password, after), (work.Format, work.BeforePassword, work.PasswordShown, work.AfterPassword), $"{template} on the page");
+            That(work.ReceivesSpoken.Contains(spoken, StringComparison.OrdinalIgnoreCase), $"{template} for a screen reader: {work.ReceivesSpoken}");
+            work.Edit.Execute(null);
+            var form = Dialog<EditState>(world);
+            That(form.FormatIndex == 4 && form.Formats.Count == 5 && form.Formats[^1].EndsWith("(custom)"), $"{template} in the form: {form.FormatIndex} of {form.Formats.Count}");
+            form.UserName = "alice.smith";
+            form.Save.Execute(null);
+            world.Loop.Settle();
+            That(!world.App.HasDialog, $"not saved: {form.Problem}");
+            Same((template, "alice.smith"), ((string?)Data(world, "work")["otp_template"], (string?)Data(world, "work")["username"]), "after another change");
+        }
+        work.Edit.Execute(null);
+        Dialog<EditState>(world).FormatIndex = (int)CodeFormat.Prepend;
+        Dialog<EditState>(world).Save.Execute(null);
+        world.Loop.Settle();
+        Same(("{otp}{password}", CodeFormat.Prepend), ((string?)Data(world, "work")["otp_template"], work.Format), "after a choice");
+        // As long as somebody likes, and with whatever is in it.
+        Same("passwordxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (custom)", ProfileState.CustomName("{password}" + new string('x', 60) + "{otp}"), "a long name");
+        Same("password code (custom)", ProfileState.CustomName("{password}\n{otp}"), "a line break in the name");
+    }
+
+    // MARK: a profile that changes meanwhile
+
+    private static void QuestionNames()
+    {
+        var (world, office) = Asking();
+        FakeSignIn? program = null;
+        world.SignIns.Script = one => { program = one; return Task.CompletedTask; };
+        world.Connect(office);
+        var form = Edit(world, office);
+        (form.Server, form.UserName) = ("https://vpn2.example.com", "bob");
+        Save(world, form);
+        world.App.Selected = Add(world, name: "Branch", secret: null, url: "https://vpn3.example.com");
+        var answer = program!.Ask("Code?");
+        world.Loop.Settle();
+        var question = Dialog<CodeQuestion>(world);
+        Same(string.Format(Texts.CodeAskedNow, "vpn.example.com:8443/engineering", "alice"), question.Text, "whom the code is for");
+        That(question.Title.Contains("Office") && !question.Text.Contains("vpn2") && !question.Text.Contains("bob"), $"the title: {question.Title}");
+        question.Code = OwnCode;
+        question.Send.Execute(null);
+        world.Loop.Settle();
+        Same(OwnCode, answer.Result, "the code");
+        // The usual port, a group in the address, and an address of IPv6.
+        Same("vpn.example.com", new SignInTarget("vpn.example.com", 443, "", "", "", "").Address, "a plain one");
+        Same("[2001:db8::1]:444/staff", new SignInTarget("2001:db8::1", 444, "staff", "", "", "").Address, "one of IPv6");
+    }
+
+    private static void GroupStale()
+    {
+        foreach (var change in new Action<AnyConnectState>[] { form => form.Server = "https://vpn2.example.com:8443/engineering", form => form.Server = "https://vpn.example.com:8443/other", form => form.Pin = OtherPin, form => form.UserName = "bob", form => form.Group = "Guests" })
+        {
+            var (world, office) = Ready(secret: null);
+            Refuse(world, "group_needed", more: new { groups = new[] { "Staff" } });
+            world.Connect(office);
+            var question = Dialog<GroupQuestion>(world);
+            Same(string.Format(Texts.GroupQuestionText, "vpn.example.com:8443/engineering"), question.Text, "whose groups they are");
+            var form = Edit(world, office);
+            change(form);
+            Save(world, form);
+            var before = Data(world);
+            question.Chosen = "Staff";
+            question.Connect.Execute(null);
+            world.Loop.Settle();
+            Same((Texts.TrustStale, 1), (question.Problem, world.SignIns.All.Count), "what is said");
+            That(JsonNode.DeepEquals(before, Data(world)), "the group of one server is in the profile of another");
+        }
+        // Changed while it signs in: then the question does not even come by itself.
+        var (meanwhile, one) = Ready(secret: null);
+        FakeSignIn? program = null;
+        meanwhile.SignIns.Script = running => { program = running; return Task.CompletedTask; };
+        meanwhile.Connect(one);
+        var edit = Edit(meanwhile, one);
+        edit.Server = "https://vpn2.example.com";
+        Save(meanwhile, edit);
+        program!.Ended("group_needed", false, false, new { groups = new[] { "Staff" } });
+        meanwhile.Loop.Settle();
+        That(!meanwhile.App.HasDialog && Failed(one).Kind == FailureKind.GroupNeeded, $"it asks for the groups of another server: {meanwhile.App.Dialog}");
+    }
+
+    private static void EditsMeanwhile()
+    {
+        var (world, office) = Ready(secret: null);
+        FakeSignIn? program = null;
+        world.SignIns.Script = one => { program = one; return Task.CompletedTask; };
+        world.Connect(office);
+        var form = Edit(world, office);
+        Same(string.Format(Texts.EditInUse, "vpn.example.com:8443"), form.ActiveNote, "in the form");
+        form.Server = "https://vpn2.example.com";
+        Save(world, form);
+        That(office.LongStatus.Contains("vpn.example.com:8443") && office.ShownServer == "vpn.example.com:8443", $"while it signs in: {office.LongStatus}");
+        // Not the other server did not answer.
+        program!.Ended("no_connection", false, false);
+        world.Loop.Settle();
+        That(office.Failure!.Facts[0].Title.Contains("vpn.example.com:8443"), $"on the page: {office.Failure.Facts[0].Title}");
+        world.Actions.CopyDetails(office);
+        That(world.Clipboard.Text!.Contains("vpn.example.com:8443") && !world.Clipboard.Text.Contains("vpn2"), $"in the details: {world.Clipboard.Text}");
+        Same("vpn2.example.com:443", office.ShownServer, "after it");
+        world.SignIns.Reset();
+        world.Connect(office);
+        Same("vpn2.example.com", world.SignIns.Last["host"], "the next one");
+        That(office.IsUp && office.ShownServer == "vpn2.example.com:443", $"it is {office.Connection} with {office.ShownServer}");
+        world.Disconnect(office);
+        Same(null, office.ServerInUse, "without a connection");
+    }
+
+    // MARK: before the sign-in
+
+    private static void FourAlready()
+    {
+        void Fill(World world, int count, string code = "connected")
+        {
+            for (var i = 0; i < count; i++) world.Service.Put(new(code, ProfileId: $"other{i}", SessionId: $"other session {i}", Tunnel: code == "connected" ? new($"10.{40 + i}.0.6", [$"10.{40 + i}.0.0/24"], [], []) : null, Since: world.Time.GetUtcNow()));
+        }
+        foreach (var code in new[] { "connected", "connecting" })
+        {
+            var (world, office) = Ready(form => form.FormatIndex = 1);
+            Fill(world, 4, code);
+            world.Connect(office);
+            Same((FailureKind.Conflict, false, Texts.ConflictTooMany), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).Reason), $"four that are {code}");
+            That(world.SignIns.All.Count == 0 && !world.Files.Contents.ContainsKey("used-codes"), "it signs in before");
+            // Three leave room for it.
+            world.Service.End("other3");
+            world.Connect(office);
+            That(office.IsUp, $"beside three it is {office.Connection}");
+        }
+        // One that this app is just making, and that the service does not know of yet.
+        var (beside, third) = Ready(secret: null);
+        var work = beside.Add("Work", null);
+        Fill(beside, 3);
+        beside.Service.BeginsLate = true;
+        var never = new TaskCompletionSource<Reply>();
+        beside.Service.Connect = _ => never.Task;
+        beside.Connect(work);
+        That(work.Connection is Connection.Connecting, $"it is {work.Connection}");
+        beside.Connect(third);
+        Same((Texts.ConflictTooMany, 0), (Failed(third).Reason, beside.SignIns.All.Count), "beside one that begins");
+        // By itself, after others have taken its place.
+        var (again, lost) = Ready(form => (form.FormatIndex, form.Reconnects) = (1, true));
+        again.Connect(lost);
+        again.Pass(5);
+        Drop(again, lost);
+        Fill(again, 4);
+        again.Pass(60);
+        Same((Texts.ConflictTooMany, 1), (Failed(lost).Reason, again.SignIns.All.Count), "by itself");
+        // OpenVPN has the answer of the service, which it gives before anything is sent.
+        var plain = new World();
+        var own = plain.Add();
+        Fill(plain, 4);
+        plain.Connect(own);
+        Same(1, plain.Service.Connects.Count(), "for OpenVPN the service is asked");
+    }
+
+    private static void NoAdapter()
+    {
+        foreach (var (reason, text) in new[] { (Reasons.OtherDriver, Texts.Reason_adapter_missing_other_driver), (Reasons.NotAdded, Texts.Reason_adapter_missing_anyconnect), ("something_new", Texts.Reason_adapter_missing_anyconnect) })
+        {
+            var (world, office) = Ready(form => (form.FormatIndex, form.Reconnects) = (1, true));
+            var work = world.Add("Work", null);
+            world.Service.Tunnels["office"] = new("10.9.0.6", ["10.9.0.0/24"], [], []);
+            world.Service.AnyConnectProblem = reason;
+            world.Connect(office);
+            Same((FailureKind.Other, false, false, text + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary, Failed(office).Reason), $"{reason}: before");
+            That(world.SignIns.All.Count == 0 && !world.Service.Connects.Any() && !world.Files.Contents.ContainsKey("used-codes"), "it signs in before");
+            That(office.Failure!.Message.EndsWith(Texts.NotSent), $"on the page: {office.Failure.Message}");
+            // OpenVPN has an adapter of its own, and nothing is ended for a connection that cannot come up.
+            world.Service.Tunnels["work"] = new("10.8.0.6", ["10.8.0.0/24"], [], []);
+            world.Connect(work);
+            That(work.IsUp, $"OpenVPN is {work.Connection}");
+            world.Actions.Connect(office, instead: [work]);
+            world.Loop.Settle();
+            That(work.IsUp && Failed(office).Reason == text + ".", $"the other one is {work.Connection}");
+            // The setup of an update has made it.
+            world.Service.AnyConnectProblem = null;
+            world.Connect(office);
+            That(office.IsUp, $"with the adapter it is {office.Connection}");
+            // It goes away between the look and the connect: then only the service knows, after the sign-in.
+            world.Pass(31);
+            world.Disconnect(office);
+            world.Service.AnswerConnect(new(ConnectCodes.AdapterMissing, Reason: reason));
+            world.Connect(office);
+            Same((FailureKind.Other, true, false, text + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary, Failed(office).Reason), $"{reason}: after");
+        }
+        // A service that does not say why, and OpenVPN, whose words stay.
+        Same(Texts.Reason_adapter_missing_anyconnect + ".", Failures.Explain(new(ConnectCodes.AdapterMissing), true, false, isAnyConnect: true).Reason, "without a reason");
+        Same(Texts.Reason_adapter_missing + ".", Failures.Explain(new(ConnectCodes.AdapterMissing), false, false).Reason, "of OpenVPN");
+    }
+
+    private static void ForgetsDeleted()
+    {
+        var (world, office) = Ready(secret: null);
+        Refuse(world, "refused", true, false, new { what = "password", message = "Login failed." });
+        world.Connect(office);
+        Same("auth_rejected", (string?)Row(world)["failure"]?["kind"], "before");
+        office.Delete.Execute(null);
+        Dialog<DeleteQuestion>(world).Delete.Execute(null);
+        world.Loop.Settle();
+        That(world.App.Profiles.Count == 0 && !world.Files.Contents.ContainsKey("sign-ins.json"), "it is still there");
+        // The next one can have the same name, and with it the same id. So can one after a profile that was deleted before.
+        SignInRecord.Put(world.Files, "office", SignInRecord.New("office", world.Time.GetUtcNow()) with { Failure = "auth_rejected", Sent = true });
+        Add(world, secret: null);
+        That(Row(world)["failure"] == null, $"the refusal of another profile: {Row(world)}");
+    }
+
+    private static void HostNames()
+    {
+        foreach (var (host, problem) in new (string, string?)[]
+        {
+            ("vpn.example.com", null), ("vpn", null), ("vpn_1.example.com", null), ("10.0.0.1", null), ("3.example.com", null), ("xn--mnchen-3ya.example", null), ("2001:db8::1", null), (new string('a', 63) + ".example.com", null),
+            ("vpn.example.123", Texts.ServerHostNumber), ("10.0.1", Texts.ServerHostNumber), ("10.0.0.256", Texts.ServerHostNumber), ("10.0.0.01", Texts.ServerHostNumber), ("vpn.0x7f", Texts.ServerHostNumber), ("0x", Texts.ServerHostNumber),
+            ("vpn..example.com", Texts.ServerHostParts), ("vpn.example.com.", Texts.ServerHostParts), (".example.com", Texts.ServerHostParts), ("-vpn.example.com", Texts.ServerHostParts), ("vpn-.example.com", Texts.ServerHostParts),
+            (new string('a', 64) + ".example.com", Texts.ServerHostParts), (string.Join('.', Enumerable.Repeat(new string('a', 62), 4)) + ".a", null), (string.Join('.', Enumerable.Repeat(new string('a', 62), 4)) + ".ab", Texts.ServerHostParts)
+        })
+            Same(problem, Live.HostNames.Problem(host), host);
+        var world = new World();
+        var form = New(world);
+        (form.Name, form.UserName, form.Password) = ("Office", "alice", Password);
+        foreach (var (url, problem) in new[] { ("https://10.0.1", Texts.ServerHostNumber), ("https://vpn..example.com:8443/staff", Texts.ServerHostParts) })
+        {
+            form.Server = url;
+            form.Save.Execute(null);
+            That(world.App.Dialog == form && form.Problem == problem, $"{url}: {form.Problem}");
+        }
+        That(!world.Files.Contents.Keys.Any(name => name.StartsWith("profiles")), "something was saved");
+        form.Server = "https://10.0.0.1";
+        Save(world, form);
     }
 }

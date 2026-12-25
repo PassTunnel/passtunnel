@@ -13,6 +13,14 @@ public static class Failures
 
     public static Failure OneAnyConnect(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictOnlyOne, other ?? Texts.ConflictOther));
 
+    public static Failure TooMany(bool sent = false) => new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
+
+    /// The setup could not make the adapter for Cisco AnyConnect. It must not touch that of another program, so with `OtherDriver` it does not help to install
+    /// again alone.
+    /// <param name="reason">`Reasons.OtherDriver` or `Reasons.NotAdded`. Null from a service that does not say it.</param>
+    public static Failure NoAdapter(string? reason, bool sent = false) =>
+        new(FailureKind.Other, sent, (reason == Reasons.OtherDriver ? Texts.Reason_adapter_missing_other_driver : Texts.Reason_adapter_missing_anyconnect) + ".");
+
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>
     /// <param name="hasMoved">This PC has got another network, or lost its own, shortly before.</param>
@@ -27,6 +35,7 @@ public static class Failures
     /// Null for what is said of an OpenVPN connection in the same words. The user is signed in already, so none of these is about the sign-in.
     private static Failure? ExplainAnyConnect(Reply reply, bool sent, bool wasUp, bool hasMoved)
     {
+        if (reply.Code == ConnectCodes.AdapterMissing) return NoAdapter(reply.Reason, sent);
         if (reply.Code is not ("connect_failed" or "disconnected")) return null;
         // The next sign-in shows the key again, and asks the user about it then.
         if (reply.Reason == Reasons.KeyChanged) return new(FailureKind.NotTrusted, sent, Texts.KeyChangedMessage, Pin: reply.Server?.Pin, IsKeyChange: true);
@@ -42,9 +51,9 @@ public static class Failures
         var word = Words(reply.Detail);
         if (!wasUp && reply is { Code: "connect_failed", Reason: Reasons.NoConnection or Reasons.ServerLost or Reasons.Timeout }) return new(FailureKind.Unreachable, sent, why, Word: word);
         var says = WithoutStop(Words(reply.Server?.Message));
-        if (wasUp) return new(FailureKind.Dropped, sent, says == null ? why : string.Format(Texts.ReasonServerSays, why, says), Word: word);
+        if (wasUp) return new(FailureKind.Dropped, sent, why, Word: word, ServerSays: says);
         var text = why == null ? Texts.Reason_connect_failed_anyconnect : string.Format(Texts.ReasonBecause, Texts.Reason_connect_failed_anyconnect, why);
-        return new(FailureKind.Other, sent, says == null ? text + "." : string.Format(Texts.ReasonServerSays, text, says), Word: word);
+        return new(FailureKind.Other, sent, text + ".", Word: word, ServerSays: says);
     }
 
     /// The ones that are known to be harmless, so that whatever else the service says, now or later, is not tried again.
@@ -75,7 +84,7 @@ public static class Failures
             case ConnectCodes.FullTunnel when !wasUp: return BothTakeAllTraffic(other, sent);
             case ConnectCodes.SameNetwork when !wasUp: return SameNetwork(other, sent);
             case ConnectCodes.OneAnyConnect when !wasUp: return OneAnyConnect(other, sent);
-            case ConnectCodes.TooMany when !wasUp: return new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
+            case ConnectCodes.TooMany when !wasUp: return TooMany(sent);
             // Somebody else's session can only be there when this one is over.
             case ConnectCodes.InUse when !wasUp: return new(FailureKind.InUse, sent);
         }

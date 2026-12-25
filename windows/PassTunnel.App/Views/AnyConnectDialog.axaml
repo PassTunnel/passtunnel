@@ -6,6 +6,8 @@
     <StackPanel Margin="24,20,24,12" Spacing="4">
       <TextBlock Classes="dialogTitle" Text="{Binding Title}" MaxLines="2" TextTrimming="CharacterEllipsis" />
       <TextBlock Classes="quiet wrap" FontSize="13" Text="{Binding From}" IsVisible="{Binding IsShared}" />
+      <!-- Not at the end as for OpenVPN: here the server can be changed while a sign-in goes on. -->
+      <TextBlock Classes="quiet wrap" FontSize="13" Text="{Binding ActiveNote}" IsVisible="{Binding IsActive}" />
     </StackPanel>
     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="24,2,24,20" Spacing="14">
@@ -87,7 +89,6 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <TextBlock Classes="note" Text="{x:Static t:Texts.EditConnected}" IsVisible="{Binding IsActive}" />
       </StackPanel>
     </ScrollViewer>
     <Border Grid.Row="2" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">

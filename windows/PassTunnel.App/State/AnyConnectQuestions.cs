@@ -1,15 +1,27 @@
 namespace PassTunnel.App.State;
 
+/// Whom a sign-in to a Cisco AnyConnect server is for, as the profile was when it began. The user can change the profile meanwhile. So what comes of the
+/// sign-in, a question or an offer, names this one, and changes nothing in a profile that is about another.
+public sealed record SignInTarget(string Host, int Port, string UserGroup, string Group, string UserName, string Pin)
+{
+    /// "vpn.example.com:8443/engineering", without the usual port.
+    public string Address => (Host.Contains(':') ? $"[{Host}]" : Host) + (Port == 443 ? "" : $":{Port}") + (UserGroup.Length == 0 ? "" : "/" + UserGroup);
+
+    public bool IsSameAs(SignInTarget other) => string.Equals(Host, other.Host, StringComparison.OrdinalIgnoreCase) && this with { Host = "" } == other with { Host = "" };
+}
+
 /// The server of a Cisco AnyConnect profile asks for the one-time code, and the profile does not save a secret. The sign-in waits for the answer.
-/// <param name="Words">The server's own, or null.</param>
+/// <param name="target">Where the code goes.</param>
+/// <param name="words">The server's own, or null.</param>
 /// <param name="answer">Called once: with the code, or with null when the user gives up.</param>
-public sealed class CodeQuestion(ProfileState profile, string? words, Action<string?> answer) : DialogState
+public sealed class CodeQuestion(ProfileState profile, SignInTarget target, string? words, Action<string?> answer) : DialogState
 {
     private string code = "";
     private bool isAnswered;
 
     public ProfileState Profile => profile;
     public override string Title => string.Format(Texts.CodeFor, profile.Name);
+    public string Text => string.Format(Texts.CodeAskedNow, target.Address, target.UserName);
     public string? Words => words;
     public bool HasWords => !string.IsNullOrWhiteSpace(words);
     public string Code { get => code; set => Set(ref code, value); }
@@ -41,20 +53,25 @@ public sealed class CodeQuestion(ProfileState profile, string? words, Action<str
     public override Command Close => new(() => profile.App.Dialog = null);
 }
 
-/// What the user can trust after a sign-in that ended because of the server's certificate. Only for the server of the profile as it was then.
+/// What the user can trust after a sign-in that ended because of the server's certificate.
 /// <param name="Pin">The key that the server showed, `pin-sha256:` and 44 characters.</param>
-/// <param name="Replaces">The key that the profile trusted. Empty if it trusted none.</param>
-public sealed record TrustOffer(string Host, int Port, string UserGroup, string Pin, string Replaces)
+public sealed record TrustOffer(SignInTarget Target, string Pin)
 {
+    /// The key that the profile trusted. Empty if it trusted none.
+    public string Replaces => Target.Pin;
     public bool IsChange => Replaces.Length > 0;
 }
+
+/// The groups of the server, after a sign-in that ended for want of one.
+/// <param name="Names">As the server lists them. It can have said none.</param>
+public sealed record GroupOffer(SignInTarget Target, IReadOnlyList<string> Names);
 
 /// Before a profile trusts a key. Nothing is ever trusted without it.
 public sealed class TrustQuestion(ProfileState profile, TrustOffer offer, IAppActions actions) : DialogState
 {
     private string? problem;
 
-    public override string Title => string.Format(Texts.TrustQuestion, profile.Server);
+    public override string Title => string.Format(Texts.TrustQuestion, offer.Target.Address);
     public string Text => string.Format(offer.IsChange ? Texts.TrustReplaces : Texts.TrustText, profile.Name);
     public string Pin => offer.Pin;
     public string Replaces => offer.Replaces;
@@ -71,20 +88,20 @@ public sealed class TrustQuestion(ProfileState profile, TrustOffer offer, IAppAc
 }
 
 /// The server has several groups, and the profile names none of them.
-/// <param name="groups">As the server lists them.</param>
-public sealed class GroupQuestion(ProfileState profile, IReadOnlyList<string> groups, IAppActions actions) : DialogState
+public sealed class GroupQuestion(ProfileState profile, GroupOffer offer, IAppActions actions) : DialogState
 {
     private string? chosen, problem;
 
     public override string Title => string.Format(Texts.GroupQuestion, profile.Name);
-    public IReadOnlyList<string> Groups => groups;
+    public string Text => string.Format(Texts.GroupQuestionText, offer.Target.Address);
+    public IReadOnlyList<string> Groups => offer.Names;
     public string? Chosen { get => chosen; set => Set(ref chosen, value); }
     public bool CanConnect => chosen != null;
     public string? Problem { get => problem; private set => Set(ref problem, value); }
 
     public Command Connect => new(() =>
     {
-        if (chosen == null || (Problem = actions.UseGroup(profile, chosen)) != null) return;
+        if (chosen == null || (Problem = actions.UseGroup(profile, offer, chosen)) != null) return;
         var app = profile.App;
         app.Dialog = null;
         app.Connect(profile);

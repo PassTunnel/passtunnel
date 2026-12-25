@@ -110,7 +110,7 @@ internal static partial class WholeWay
         said.Add("made again by itself with the next code");
 
         var groups = Add("Groups", 4437, pin);
-        Same("Engineering Operations", string.Join(' ', (Fails(groups, FailureKind.GroupNeeded).Groups ?? []).Order()), "the groups");
+        Same("Engineering Operations", string.Join(' ', (Fails(groups, FailureKind.GroupNeeded).Groups?.Names ?? []).Order()), "the groups");
         app.Until(() => app.State.Dialog is GroupQuestion, "the question about the groups");
         var question = (GroupQuestion)app.State.Dialog!;
         question.Chosen = "Engineering";

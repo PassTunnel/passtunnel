@@ -227,6 +227,15 @@ public sealed class Library(PassTunnelCore core)
     public string Template(CodeFormat format) =>
         Text("codes/presets", Request(new { Preset = format.ToString().ToLowerInvariant() }), "template");
 
+    /// `Custom` for one that is none of the others. One that is empty or wrong counts as `Append`, as it does when the library uses it.
+    public CodeFormat FormatOf(string template)
+    {
+        foreach (var format in Enum.GetValues<CodeFormat>())
+            if (format != CodeFormat.Custom && Template(format) == template) return format;
+        try { return Read("codes/validate_template", Request(new { Template = template }), reply => (bool)JsonNode.Parse(reply)!["valid"]!) ? CodeFormat.Custom : CodeFormat.Append; }
+        catch (RefusedInput) { return CodeFormat.Append; }
+    }
+
     /// An id that `isTaken` does not have.
     public string NewId(string name, Func<string, bool> isTaken)
     {
