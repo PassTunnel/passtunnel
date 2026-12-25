@@ -82,7 +82,8 @@ may be missing or `null`.
 `codes/validate_template` `codes/compose` `ovpn-sanitizer/tokens` `ovpn-analyzer/analyze` `ovpn-inliner/inline`
 `ovpn-inliner/prepare` `ovpn-inliner/strip_credentials` `ovpn-import/review` `route-entries/parse_list`
 `tunnel-overlaps/find` `share-files/decode` `share-files/encode` `slugs/make` `slugs/suffixed` `slugs/is_valid` `profile-merge/merge`
-`profile-json/save` `profile-fields/set`
+`profile-json/save` `profile-json/check` `profile-fields/set` `anyconnect-servers/parse` `anyconnect-servers/problem`
+`anyconnect-servers/text`
 
 What differs from the fixtures:
 
@@ -110,10 +111,9 @@ What differs from the fixtures:
   `file_error` and `invalid_file`; `detail` is the name. A config that refers to files more than 256 times is
   `ovpn_not_allowed`, with the first line over the limit.
 
-Not here: Cisco AnyConnect and Palo Alto GlobalProtect addresses (`anyconnect-servers.json`,
-`globalprotect-servers.json`) and everything FortiGate and openconnect need to connect, because the first Windows version
-has only OpenVPN and codes. Nor what the Mac's `ProfileStore` does: which fields an import takes from a share file, checking
-the config in it (`ovpn-inliner/prepare` without `base_dir`), and storing files.
+Not here: Palo Alto GlobalProtect addresses (`globalprotect-servers.json`) and everything FortiGate and GlobalProtect need to
+connect, because Windows has only OpenVPN, Cisco AnyConnect and codes. Nor what the Mac's `ProfileStore` does: which fields an
+import takes from a share file, checking the config in it (`ovpn-inliner/prepare` without `base_dir`), and storing files.
 
 ## Secrets
 

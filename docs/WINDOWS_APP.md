@@ -10,16 +10,17 @@ Its installer is in [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md). [APP.md](APP.m
 | `windows/PassTunnel.App/Windows` | the calls to Windows: DPAPI, clipboard, notification area, registry |
 | `Tests/windows/app`, `app-pictures`, `app-start` | the checks |
 
-It is C#/.NET with Avalonia, and has two parts beside it:
+It is C#/.NET with Avalonia, and has three parts beside it:
 
 - `PassTunnelAppCore.dll`, built from the Mac app's Swift code ([WINDOWS_C_INTERFACE.md](WINDOWS_C_INTERFACE.md)). It reads `.ovpn` files,
   decides what a profile may contain, makes the codes and puts password and code together. The app has no rules of its own for any of this.
+- `connect\passtunnel-connect.exe`, which signs in to Cisco AnyConnect servers with the rights of the user ([below](#cisco-anyconnect)).
 - The service, which connects ([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)). The app has no administrator rights, and
   its user has to be in the group `PassTunnel Users`. If that is not so, or the service is missing or stopped, a page says it at the start.
   Somebody who is added can connect at once. Everything but connecting works without the service, too.
 
 The app itself uses the network for one thing: once a day it asks GitHub whether there is a newer version, if the setting is on, reads what the newest one has signed, and downloads a newer one, by itself or when the user clicks "Update"
-([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for that file and a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC.
+([Updates](WINDOWS_INSTALLER.md#updates)). It talks to `api.github.com` and, for that file and a download, to `*.githubusercontent.com`. Everything else goes through the service's pipe, which is on this PC, except the sign-in to a Cisco AnyConnect server.
 
 ## Process model
 
@@ -47,7 +48,7 @@ and neither are the words of a server, which can say anything.
 The JSON has the names and the meaning of the Mac's ([CLI-JSON.md](CLI-JSON.md)), with fewer fields, because the app for Windows can do less. It is a list in the order of the sidebar,
 empty without profiles. Without `--json` the same is there for people.
 
-- **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+- **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn`, `anyconnect` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
 - **`status`** asks the service once, about all connections, and gives up after 10 seconds. Any number of profiles can have the state `connected`: `auto_reconnect`, `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
 
 Only on Windows, because the service there remembers it:
@@ -70,6 +71,10 @@ After the app has given up, `reconnect` stays with the phase `stopped`, `stopped
 
 If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
 service's fixed word for it here, not a sentence.
+
+A sign-in to a Cisco AnyConnect server goes on in the app, before the service has anything of it. So the app writes it into `sign-ins.json`, and the command shows it: `state` is `connecting` as long as
+that app runs, and a sign-in that failed is a `failure` until the service has something newer. It also has the kinds `configuration`, `host_not_found`, `sso_required` and `host_scan_required`, a client certificate
+that the server wants being `configuration`, and `server_cert` with the key that the server showed. `credentials_sent` is always true once the service had the session: the sign-in came before it.
 
 | Exit code | |
 |---|---|
@@ -106,6 +111,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `session.json` | for an app that starts again while connected, for each connection: its name, when the sign-in was sent, whether the user asked for the end, and how often in a row it did not hold. Which ones there are, the service says |
 | `networks.json` | the address, networks and DNS that the last connection of each profile had, for [the question about an overlap](#several-at-once). What was left out the last time, beside another VPN for example, is kept from before. Gone with the profile, and when it gets another file |
 | `reconnect.json` | while lost connections are made again, and after that was given up: for each profile which try, when, why. For the command alone. The app deletes it at its start |
+| `sign-ins.json` | the sign-ins to Cisco AnyConnect servers that go on or failed: when, the kind of the failure, whether the password was sent, the server's key. For the command alone |
 | `settings.json` | the settings |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
 | `attempts.json` | which update did not work or was handed to the service, how often it failed or closed the app for nothing, and when it may be tried again |
@@ -186,6 +192,31 @@ Mac). The code format can still be chosen, except when the server has a field of
 An account is a name with a user name, a password, a one-time code, or any of them, and no VPN (type `code` in the library). "New account…" is on the page
 "Add a VPN". It is in the same list, with a person in the place of the status, and shows its code. It never connects and has no switch in the notification
 area. Each part has a button to copy it, the user name too, and all go [the same way as a code](#clipboard).
+
+## Cisco AnyConnect
+
+A profile has the fields of the Mac's ([ARCHITECTURE.md](ARCHITECTURE.md), "Cisco AnyConnect backend"), and the library checks them with the Mac's rules (`profile-json/check`,
+`anyconnect-servers/*`). It is made in a form, or from a shared file. An app before this version names it as damaged and leaves it alone.
+
+**Connecting has two parts.** The app starts `passtunnel-connect.exe signin` ([the contract](WINDOWS_CONNECT_PROGRAM.md)), and gives it server, user name and password. What comes of it is a session with a cookie, which the
+app gives the service. The service starts the tunnel, and never has the password.
+
+- Before the sign-in the app asks the service whether it is there and whether something is in the way. So no code is spent on a connect that cannot work.
+- **A code** is made or asked for when the server asks for it, unless the profile sends it with the password. A code is written down as used before it is sent. It is only taken back if the program says that it was not sent.
+  If the program ends without a word, it was sent.
+- **The user is asked for a code** in a dialog, which opens the window. A form that is open stays: the question comes after it. Closing the question ends the sign-in.
+- If the service was busy, or could not reach the server, and says that it did not send the cookie, the app gives it the same session again: up to 5 times, 2 seconds apart. Once the cookie was sent, only a new sign-in helps.
+- **A certificate that Windows does not trust** ends the sign-in before anything of the user is sent. The page shows the key of the server, and "Trust this server…" asks once more and saves the key in the profile. From then on only this key counts. If the server
+  shows another one, the page says so, and offers the new key in the same way. Nothing is ever trusted without the user, and an answer does not count if the server of the profile has changed since the question. A revoked certificate cannot be trusted.
+- **Groups**: if the server wants one and the profile has none, or one that is not there any more, the user chooses from the list of the server. It is saved in the profile.
+- **What the server says**, its banner too, stands on the page as its words. It is left out if the password or a code is in it. What it says at the end of a connection is only shown if the app can compare it with a saved password.
+- **One at a time.** A second AnyConnect connection is offered as "Switch to", before anything is sent. OpenVPN connections can be beside it, with [the usual question](#several-at-once).
+- **A lost connection** is made again as described [below](#a-lost-connection), with a new sign-in and a new code: when the server was lost, no longer knows the session or has changed its settings, or the program of the service ended. Not when the server has ended it, also because its time
+  was up, when its key changed, or when it refused anything. After a try that has sent the password there is no other one. While the service itself still tries to reach the server, the page says that the connection is interrupted.
+- **Shared files** (`.passtunnel`) are the Mac's, in both directions. User name, password, code secret and client certificate are never in them. Those of OpenVPN and other types are refused, with a word about what to do.
+
+Not in this version: single sign-on, a client certificate and a host scan. The app says so if the server asks for one of them. The settings of a Mac for its own DNS and routes and for a client certificate stay in the profile,
+do nothing here, and the form says that.
 
 ## A code is used once
 
@@ -293,19 +324,20 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 
 ## What it cannot do yet
 
-- FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect. It has OpenVPN and codes only.
+- FortiGate and Palo Alto GlobalProtect. It has OpenVPN, Cisco AnyConnect and codes only.
+- For Cisco AnyConnect: single sign-on, a client certificate, a host scan, two connections at once, and a Mac's settings for own DNS and routes.
 - Connect by itself at the start. A lost connection it can [make again](#a-lost-connection).
 - Make a connection again when the server asks for a new sign-in. The service's answer does not tell a server that only wants a new code from one that has refused the old session.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Keep the list of what happened to a profile. It is empty after a restart of the app.
-- Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
+- Share files (`.passtunnel`) of anything but Cisco AnyConnect, profile groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
 ## Checks
 
 | Where | What |
 |---|---|
-| `Tests/windows/app` with the library | the logic, with a made-up clock, service and clipboard. Runs on a Mac too |
+| `Tests/windows/app` with the library | the logic, with a made-up clock, service, program for the sign-in and clipboard. Runs on a Mac too |
 | the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance |
 | the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. Then it loses the connection and makes it again: `openvpn.exe` is killed, a route is taken away, the server goes silent, the process is held for 40 seconds, which is the closest a runner comes to sleep, and at the end the PC gets another gateway while the app waits. Each sign-in has a code of its own, and after Cancel none follows. With two connections at once: one ends, or loses its server and comes back by itself, while the other goes on; `status --json` has both, a new app finds both, and quitting ends both. Two in one network, and two with all traffic: the service refuses the second, and the next time the app knows it before it asks for anything. A user outside the group, and one whose service is stopped, get the right page |
 | `Tests/windows/app-pictures` | every view in light and dark, with example data, and what can be dropped on them |

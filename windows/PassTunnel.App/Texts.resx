@@ -258,8 +258,8 @@
   <!-- Add -->
   <data name="AddFirstVpn" xml:space="preserve"><value>Add your first VPN</value></data>
   <data name="AddIntro" xml:space="preserve"><value>PassTunnel works out the one-time code and sends it with your password when you connect. No sign-up. Your passwords and secrets stay on this PC.</value></data>
-  <data name="DropFile" xml:space="preserve"><value>Drop an .ovpn file here</value></data>
-  <data name="DropFileHint" xml:space="preserve"><value>The OpenVPN profile your IT team gave you, or one you downloaded from the VPN’s web page.</value></data>
+  <data name="DropFile" xml:space="preserve"><value>Drop an .ovpn or .passtunnel file here</value></data>
+  <data name="DropFileHint" xml:space="preserve"><value>The OpenVPN profile your IT team gave you, one you downloaded from the VPN’s web page, or a Cisco AnyConnect profile that somebody shared with you.</value></data>
   <data name="ChooseFile" xml:space="preserve"><value>Choose file…</value></data>
   <data name="HaveReady" xml:space="preserve"><value>Have these ready</value></data>
   <data name="ReadyUser" xml:space="preserve"><value>User name and password</value></data>
