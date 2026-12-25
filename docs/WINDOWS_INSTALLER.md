@@ -37,6 +37,7 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `scripts/assert-windows-icon.ps1` | fails if `PassTunnel.exe` has no icon in all sizes Windows asks for |
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
+| `Tests/windows/installer-proof-anyconnect.ps1` | the part with tunnels of Cisco AnyConnect |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
 | `Tests/windows/installer-proof-update.ps1`, `installer-proof-server.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
 | `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published*.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
@@ -229,7 +230,8 @@ What happens later:
 | OpenVPN is uninstalled | its uninstaller deletes every adapter with this driver, ours too, and the driver. The next installer of PassTunnel makes both again. Profiles with OpenVPN are not touched |
 | OpenVPN 2.7 is installed over an older one | the new driver can be there while its adapter stays on the old one. A new adapter would change that, so ours is left out |
 
-**The program for AnyConnect** comes into the folder `connect` later. The setup packs, checks and protects whatever the build script puts beside the other files, so that is one line there. It is closed and looked for like `openvpn.exe` already.
+**The program for AnyConnect** and its DLLs are in the folder `connect`. They are built on Linux ([WINDOWS_CONNECT_PROGRAM.md](WINDOWS_CONNECT_PROGRAM.md)), so the workflows do that in a job of their own, and `build-windows-installer.ps1` gets the folder with `-Connect`. It takes exactly the files that the
+build has listed, by their hashes, and puts their licenses and their source beside those of OpenVPN. The setup checks, protects, closes and looks for the program like `openvpn.exe`.
 
 ### .NET 10 and Visual C++ in the folder
 
@@ -584,6 +586,9 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
 8. OpenVPN 2.6.4 with tap-windows6 9.26 and without ovpn-dco: our adapter uses that driver, and theirs keeps its driver, its settings and who may open it. With 9.27 there too and unused, ours is left out. After OpenVPN was uninstalled, and our adapter with it, the installer makes it
    again with our driver, and the uninstaller leaves neither
+
+On a runner of its own, Cisco AnyConnect with nothing but what the installer has brought: a standard user signs in to ocserv with the installed program, and the installed service carries a split tunnel, one with all traffic, and one beside OpenVPN in both orders. The program and the service are killed.
+An update ends the connections and goes on with the same adapter, one that fails leaves the old version working, and the uninstaller, while connected, leaves the computer as before.
 
 On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
 thrown away. The script refuses both options for a build with its source, which is what others get. It also looks into the finished programs for keys and servers, and the workflow builds the version for others while the environment

@@ -1,6 +1,6 @@
 # Builds the installer for Windows, docs/WINDOWS_INSTALLER.md. On Windows only, with PowerShell 7, a .NET 10 SDK, Python 3 and Visual Studio's C++ tools:
 #
-#   ./scripts/build-windows-installer.ps1 -Version 1.9.0 -ServiceCore PassTunnelServiceCore.dll -AppCore PassTunnelAppCore.dll -Output out
+#   ./scripts/build-windows-installer.ps1 -Version 1.9.0 -ServiceCore PassTunnelServiceCore.dll -AppCore PassTunnelAppCore.dll -Connect connect -Output out
 #
 # makes in the folder -Output:
 #   PassTunnel-1.9.0-Windows-x64.exe
@@ -16,6 +16,8 @@ param(
     # Both built with --static-swift-stdlib.
     [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$ServiceCore,
     [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$AppCore,
+    # The folder that build-windows-connect.sh has made, on Linux.
+    [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$Connect,
     [Parameter(Mandatory, ParameterSetName = 'Installer')] [string]$Output,
     # Downloads and intermediate files. A second build with the same folder downloads nothing.
     [string]$Work = (Join-Path ([IO.Path]::GetTempPath()) 'passtunnel-installer-build'),
@@ -38,6 +40,7 @@ if (!$PackagesOnly) {
     if ($UpdateKey) { $UpdateKey = (Resolve-Path -LiteralPath $UpdateKey).Path }
     $ServiceCore = (Resolve-Path -LiteralPath $ServiceCore).Path
     $AppCore = (Resolve-Path -LiteralPath $AppCore).Path
+    $Connect = (Resolve-Path -LiteralPath $Connect).Path
     if ($SignWith) { $SignWith = (Resolve-Path -LiteralPath $SignWith).Path }
     $null = New-Item -ItemType Directory -Force -Path $Output
     $Output = (Resolve-Path -LiteralPath $Output).Path
@@ -234,7 +237,7 @@ foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
 }
 $runtimeVersion = (Get-Item -LiteralPath (Join-Path $payload 'vcruntime140.dll') -ErrorAction Ignore).VersionInfo.ProductVersion
 
-# ---------------------------------------------------------------- OpenVPN and the drivers
+# ---------------------------------------------------------------- OpenVPN
 
 $unpacked = New-EmptyFolder (Join-Path $build 'openvpn')
 Invoke-Part {
@@ -254,6 +257,26 @@ foreach ($name in 'openvpn.exe', 'tapctl.exe', 'libcrypto-3-x64.dll', 'libssl-3-
         Copy-Item -LiteralPath $file -Destination $openvpn
     }
 }
+
+# ---------------------------------------------------------------- the program for AnyConnect
+
+# Exactly the files that its build has listed.
+$listed = @(Get-Content -LiteralPath (Join-Path $Connect 'SHA256SUMS') | ForEach-Object {
+    if ($_ -cnotmatch '^([0-9a-f]{64}) [ *](?:\./)?(?:connect/)?([A-Za-z0-9._+-]+)$') { throw "SHA256SUMS of the program for AnyConnect has the line '$_'." }
+    [pscustomobject]@{ Hash = $Matches[1]; Name = $Matches[2] }
+})
+$there = @(Get-ChildItem -LiteralPath (Join-Path $Connect 'connect') -Recurse -Force)
+if (!$listed -or (($there.Name | Sort-Object) -join '|') -cne (($listed.Name | Sort-Object) -join '|')) { throw "The program for AnyConnect has other files than its list: $($there.Name -join ', ')." }
+$program = (New-Item -ItemType Directory -Path (Join-Path $payload 'connect')).FullName
+foreach ($file in $listed) {
+    Invoke-Part {
+        $from = Join-Path $Connect "connect/$($file.Name)"
+        if ((Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash -ne $file.Hash) { throw "$($file.Name) has another hash than in the list of its build." }
+        Copy-Item -LiteralPath $from -Destination $program
+    }
+}
+
+# ---------------------------------------------------------------- the drivers
 
 # Unpacking leaves the drivers out, because the package offers them only after a look at the Windows it is installed on. So they come from
 # their own releases, this one with the variants for both.
@@ -284,6 +307,10 @@ Invoke-Part {
 $licenses = (New-Item -ItemType Directory -Path (Join-Path $payload 'licenses')).FullName
 Copy-Item -Path "$root/packaging/windows/licenses/*.txt", "$root/packaging/linux/licenses/*.txt" -Destination $licenses
 Copy-Item -LiteralPath "$root/LICENSE" -Destination (Join-Path $licenses 'LICENSE.txt')
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $Connect 'licenses') -File) {
+    if (Test-Path -LiteralPath (Join-Path $licenses $file.Name)) { $problems.Add("There are two license texts $($file.Name).") }
+    Copy-Item -LiteralPath $file.FullName -Destination $licenses
+}
 
 function Copy-PackageLicense([string]$Package, [string]$File, [string]$Name) {
     Invoke-Part {
@@ -371,7 +398,7 @@ $dumpbin = Get-ChildItem -Path (Join-Path $studio 'VC\Tools\MSVC\*\bin\Hostx64\x
 if (!$dumpbin) { $problems.Add('Visual Studio has no dumpbin.exe.') } else {
     foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object Extension -in '.dll', '.exe') {
         $needed = & $dumpbin.FullName /nologo /dependents $file.FullName | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1] } }
-        foreach ($name in $needed | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|vcomp|vccorlib|swift|_?Foundation|BlocksRuntime|dispatch)' }) {
+        foreach ($name in $needed | Where-Object { $_ -match '^(lib|vcruntime|msvcp|concrt|vcomp|vccorlib|swift|_?Foundation|BlocksRuntime|dispatch)' }) {
             if (!(Test-Path -LiteralPath (Join-Path $file.DirectoryName $name))) { $problems.Add("$($file.Name) needs $name, which is not beside it.") }
         }
     }
@@ -398,7 +425,7 @@ Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payloa
 # Nothing is signed while a problem is known. Without signing the installer is still made, though not published, to hear what NSIS says.
 if ($SignWith) { Assert-NoProblem 'The files' }
 foreach ($name in 'PassTunnel.exe', 'bin/passtunnel.exe', 'PassTunnel.dll', 'PassTunnel.Service.exe', 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll', 'PassTunnel.Setup.exe',
-    'PassTunnelAppCore.dll', 'PassTunnelServiceCore.dll') { Invoke-Part { Add-Signature (Join-Path $payload $name) } }
+    'PassTunnelAppCore.dll', 'PassTunnelServiceCore.dll', 'connect/passtunnel-connect.exe') { Invoke-Part { Add-Signature (Join-Path $payload $name) } }
 if ($SignWith) { Assert-NoProblem 'The signatures' }
 
 $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
@@ -428,11 +455,13 @@ if (!$NoSource) {
     foreach ($name in $repositories.Keys) { Copy-Item -LiteralPath (Join-Path $sources "$name-$($repositories[$name][1].Substring(0, 12)).zip") -Destination $bundle }
     # Only the pinned one: an old work folder has others too. BUILT-WITH.txt begins with its version.
     Copy-Item -LiteralPath (Join-Path $nsisWork "nsis-$($nsisVersion.Split(',')[0])-src.tar.bz2") -Destination $bundle
+    Copy-Item -LiteralPath (Join-Path $Connect 'source') -Destination (Join-Path $bundle 'connect') -Recurse
     [IO.File]::WriteAllText((Join-Path $bundle 'README.txt'), @"
 Source code of the programs beside PassTunnel $Version for Windows, which it uses unchanged from the official releases:
 OpenVPN $openvpnVersion with LZO (GPL-2.0), LZ4 and pkcs11-helper, and the drivers ovpn-dco-win $driverVersion and tap-windows6 $tapVersion (GPL-2.0).
 openvpn-build has the scripts OpenVPN's package is built with, and vcpkg the ones for LZO and LZ4.
 nsis has the source of the installer's start file and plug-ins, which scripts/build-nsis-windows.ps1 of PassTunnel builds from it.
+connect has the source of the libraries of passtunnel-connect.exe, and the script that builds them all from it.
 "@)
     $archive = Join-Path $Output "PassTunnel-$Version-Windows-third-party-source.zip"
     Compress-Archive -Path "$bundle\*" -DestinationPath $archive -Force

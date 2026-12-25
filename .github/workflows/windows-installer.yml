@@ -5,6 +5,7 @@
 # 2. On another runner, as a computer without PassTunnel: installs, connects, updates, fails to update and uninstalls, compares the computer
 #    before and after, and takes pictures of the installer's windows.
 # 3. On a third runner, the same beside an OpenVPN 2.6 with an older driver.
+#    One more has tunnels of Cisco AnyConnect with what the installer brought (Tests/windows/installer-proof-anyconnect.ps1).
 # 4. On a fourth, updates from the app and with `passtunnel update`, from a server on that runner.
 # 5. On one more for each: updates that install themselves (Tests/windows/installer-proof-silent.ps1). A user sits in front of a screen there, by Remote
 #    Desktop from the runner's own Linux, and nothing may be seen. The app waits for minutes, so the parts run side by side.
@@ -28,7 +29,7 @@ on:
         required: false
         default: 0.9.2
       parts:
-        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published (both halves) client"
+        description: "Parts to run: all, none (only read the scripts), or some of: main anyconnect older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published (both halves) client"
         type: string
         required: false
         default: all
@@ -50,6 +51,7 @@ on:
       - scripts/assert-windows-icon.ps1
       - scripts/assert-windows-x64.ps1
       - scripts/build-nsis-windows.ps1
+      - scripts/build-windows-connect.sh
       - scripts/build-windows-installer.ps1
       - scripts/install-swift-windows.ps1
       - scripts/invoke-swift-windows.ps1
@@ -138,6 +140,7 @@ jobs:
         run: |
           $all = @(
             [ordered]@{ name = 'Install, update and uninstall'; part = 'main'; evidence = 'windows-installer-proof' }
+            [ordered]@{ name = 'Cisco AnyConnect'; part = 'anyconnect'; evidence = 'windows-installer-proof-anyconnect' }
             [ordered]@{ name = 'Beside an older OpenVPN driver'; part = 'older-driver'; evidence = 'windows-installer-proof-older-driver' }
             [ordered]@{ name = 'Update from the app and the command'; part = 'update'; evidence = 'windows-installer-proof-update' }
             [ordered]@{ name = 'An update with nothing to see'; part = 'silent'; evidence = 'windows-installer-proof-silent' }
@@ -182,9 +185,32 @@ jobs:
             "run=$env:FROM_RUN"
           ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
 
+  program:
+    name: Build the program for AnyConnect
+    needs: choose
+    if: needs.choose.outputs.build == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build it
+        shell: bash
+        run: scripts/build-windows-connect.sh "$RUNNER_TEMP/connect"
+
+      - name: Upload it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect/
+          if-no-files-found: error
+          retention-days: 3
+
   build:
     name: Build the installer
-    needs: choose
+    needs: [choose, program]
     if: needs.choose.outputs.build == 'yes'
     runs-on: windows-2025
     timeout-minutes: 120
@@ -232,6 +258,12 @@ jobs:
             "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
           }
 
+      - name: Get the program for AnyConnect
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect
+
       - name: Make a key for the updates of this run, and another one
         timeout-minutes: 5
         shell: bash
@@ -249,7 +281,7 @@ jobs:
           PassTunnelUpdateKey: ${{ runner.temp }}/keys/proof-public.pem
           PassTunnelUpdateServer: http://127.0.0.1:1
         run: |
-          ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE `
+          ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" `
             -Output "$env:RUNNER_TEMP/installer" -Work "$env:RUNNER_TEMP/installer-work"
 
       - name: Upload the installer
@@ -264,7 +296,7 @@ jobs:
         timeout-minutes: 5
         run: |
           foreach ($other in @{ UpdateKey = 'LICENSE' }, @{ UpdateServer = 'http://127.0.0.1:1' }) {
-            $refusal = try { ./scripts/build-windows-installer.ps1 -Version 0.9.3 -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Output "$env:RUNNER_TEMP/refused" @other } catch { "$_" }
+            $refusal = try { ./scripts/build-windows-installer.ps1 -Version 0.9.3 -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" -Output "$env:RUNNER_TEMP/refused" @other } catch { "$_" }
             if ("$refusal" -notlike '*only for a test build*') { throw "It was not refused: $refusal" }
           }
 
@@ -275,7 +307,7 @@ jobs:
           $null = New-Item -ItemType Directory -Force -Path (Split-Path $broken)
           [IO.File]::WriteAllBytes($broken, [byte[]]::new(4096))
           foreach ($test in @{ Version = $env:OLD_VERSION; Core = $env:SERVICE_CORE }, @{ Version = $env:BETA_VERSION; Core = $env:SERVICE_CORE }, @{ Version = $env:BROKEN_VERSION; Core = $broken }) {
-            ./scripts/build-windows-installer.ps1 -Version $test.Version -ServiceCore $test.Core -AppCore $env:APP_CORE `
+            ./scripts/build-windows-installer.ps1 -Version $test.Version -ServiceCore $test.Core -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" `
               -Output "$env:RUNNER_TEMP/installer-tests" -Work "$env:RUNNER_TEMP/installer-work" -NoSource `
               -UpdateKey "$env:RUNNER_TEMP/keys/proof-public.pem" -UpdateServer "http://127.0.0.1:$env:UPDATE_PORT"
           }
@@ -391,15 +423,23 @@ jobs:
             Pop-Location
           }
 
-      # Each with its own script, which has its own versions of everything. The last one is this code.
+      - name: Get the program for AnyConnect
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect
+
+      # Each with its own script, which has its own versions of everything. The published ones have no program for AnyConnect. The last one is this code.
       - name: Build all three
         timeout-minutes: 30
         run: |
-          foreach ($test in @{ Root = 'published'; Version = $env:FROM_VERSION; Cores = 'parts-published' }, @{ Root = 'published-silent'; Version = $env:SILENT_VERSION; Cores = 'parts-published-silent' }, @{ Root = '.'; Version = $env:NEXT_VERSION; Cores = 'parts' }) {
+          foreach ($test in @{ Root = 'published'; Version = $env:FROM_VERSION; Cores = 'parts-published' }, @{ Root = 'published-silent'; Version = $env:SILENT_VERSION; Cores = 'parts-published-silent' }, @{ Root = '.'; Version = $env:NEXT_VERSION; Cores = 'parts'; Connect = "$env:RUNNER_TEMP/connect" }) {
+            $more = @{}
+            if ($test.Connect) { $more.Connect = $test.Connect }
             $cores = Join-Path $env:RUNNER_TEMP $test.Cores
             & "$($test.Root)/scripts/build-windows-installer.ps1" -Version $test.Version -ServiceCore "$cores/PassTunnelServiceCore.dll" -AppCore "$cores/PassTunnelAppCore.dll" `
               -Output "$env:RUNNER_TEMP/installer-published" -Work "$env:RUNNER_TEMP/work-$($test.Version)" -NoSource `
-              -UpdateKey "$env:RUNNER_TEMP/parts/proof-public.pem" -UpdateServer "http://127.0.0.1:$env:UPDATE_PORT"
+              -UpdateKey "$env:RUNNER_TEMP/parts/proof-public.pem" -UpdateServer "http://127.0.0.1:$env:UPDATE_PORT" @more
           }
 
       - name: Upload them
@@ -452,7 +492,7 @@ jobs:
 
       - name: Install, connect, update and uninstall
         # The parts for updates need a stable version: they offer the one to try to an app that takes no betas.
-        if: matrix.part == 'main' || matrix.part == 'older-driver' || !contains(inputs.version, '-')
+        if: matrix.part == 'main' || matrix.part == 'anyconnect' || matrix.part == 'older-driver' || !contains(inputs.version, '-')
         timeout-minutes: 65
         run: |
           ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" `

@@ -7,9 +7,9 @@ param(
     [Parameter(Mandatory)] [string]$OldVersion,
     [Parameter(Mandatory)] [string]$NewVersion,
     [Parameter(Mandatory)] [string]$BrokenVersion,
-    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "update" installer-proof-update.ps1, and
+    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "anyconnect" installer-proof-anyconnect.ps1, "update" installer-proof-update.ps1, and
     # the others are in installer-proof-silent.ps1.
-    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published', 'published-updater')] [string]$Part = 'main',
+    [ValidateSet('main', 'anyconnect', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published', 'published-updater')] [string]$Part = 'main',
     # For the updates: a beta between the old and the new one, and where the old one and the beta look for updates.
     [string]$BetaVersion,
     [int]$UpdatePort,
@@ -69,7 +69,7 @@ function Step([string]$Title, [scriptblock]$Body) {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         if (Test-Path -LiteralPath $setupLog) { Get-Content -LiteralPath $setupLog -Tail 25 | ForEach-Object { Write-Evidence "  setup.log: $_" } }
-        foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log') {
+        foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log', 'connect.log') {
             $path = Join-Path $installDir "state\$name"
             if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
         }
@@ -98,13 +98,13 @@ function New-ProofUser([string]$Prefix) {
 }
 
 # Each start is a sign-in of its own, so the process has the groups the user is in at that moment.
-function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine) {
+function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine, [switch]$KeepsInput) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
-    $info.RedirectStandardInput = [bool]$InputLine
+    $info.RedirectStandardInput = $KeepsInput -or [bool]$InputLine
     $info.WorkingDirectory = $toolDir
     $info.UserName = $User.Name
     $info.Domain = $env:COMPUTERNAME
@@ -588,7 +588,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "WSL2 import failed ($LASTEXITCODE)." }
     $imported = $true
     $null = Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
-    $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn openssl python3 iproute2 tcpdump >/dev/null'
+    $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn ocserv openssl python3 iproute2 tcpdump >/dev/null'
     # Who sits in front of a screen comes by Remote Desktop.
     if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-obstacles', 'silent-click') {
         $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 400 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null'
@@ -649,6 +649,10 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
 
     if ($Part -eq 'older-driver') {
         . "$PSScriptRoot/installer-proof-older-driver.ps1"
+        return
+    }
+    if ($Part -eq 'anyconnect') {
+        . "$PSScriptRoot/installer-proof-anyconnect.ps1"
         return
     }
     if ($Part -eq 'update') {
