@@ -194,6 +194,24 @@ internal abstract record ConnectEvent
         catch (JsonException) { throw new ProgramException("a line that is no JSON"); }
     }
 
+    /// A line as the log gets it, without the server's words. They can repeat a password or a code, and this service never had those, so it could not find them in there. The owner alone gets them, in the reply.
+    public static string ForLog(string line)
+    {
+        // Not all of it is here, so nobody can say what is in it.
+        if (line.Length > ConnectProgram.MaxLine) return "a line that is too long";
+        try
+        {
+            using var document = JsonDocument.Parse(line, Json);
+            if (document.RootElement is not { ValueKind: JsonValueKind.Object } all || !all.EnumerateObject().Any(IsWords)) return line;
+            return $"{{{string.Join(',', all.EnumerateObject().Select(field => IsWords(field) ? $"\"{field.Name}\":\"[not logged]\"" : $"{field}"))}}}";
+        }
+        // The second for half of a surrogate pair in a name.
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return line; }
+
+        // `message` and `banner` are those of a tunnel. The others are in the same contract.
+        static bool IsWords(JsonProperty field) => field is { Name: "message" or "banner" or "text" or "groups", Value.ValueKind: not JsonValueKind.Null };
+    }
+
     private static int ReadMtu(Fields fields) => fields.Number("mtu", 576, 9000);
 
     private static ConnectSettings ReadSettings(Fields fields) => new(

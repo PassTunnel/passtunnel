@@ -349,6 +349,11 @@ function Assert-Installed([string]$Version, [ValidateSet('', 'other_driver', 'no
     $record = Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel'
     if ("$($record.TapAdapter)" -ne "$($tap.InterfaceGuid)") { throw "The record has $($record.TapAdapter) for AnyConnect, and the adapter is $($tap.InterfaceGuid)." }
     if ("$($record.TapProblem)" -cne $WithoutTap) { throw "The reason in the record is '$($record.TapProblem)', not '$WithoutTap'." }
+    # The service passes it on, to members alone. That of the first versions does not know it.
+    if (!$isFirst -and @(Get-LocalGroupMember -Name $groupName).Name -contains "$env:COMPUTERNAME\$($alice.Name)") {
+        $status = Invoke-Client $alice @('sessions')
+        if ($null -eq $status.sessions -or "$($status.anyConnectProblem)" -cne $WithoutTap) { throw "The service says $($status.code) and '$($status.anyConnectProblem)' of the adapter for AnyConnect, not '$WithoutTap'." }
+    }
     if ($tap) {
         if ($tap.InterfaceDescription -notlike 'TAP-Windows*') { throw "The adapter for AnyConnect is $($tap.InterfaceDescription)." }
         $open = "$(Get-TapOpen 'PassTunnel TAP') and $(Get-TapOpen 'PassTunnel TAP' $alice)"

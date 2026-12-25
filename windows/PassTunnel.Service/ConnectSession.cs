@@ -95,7 +95,8 @@ internal sealed class ConnectSession(string owner, ConnectTarget target, Connect
         catch (ProgramException) { }
         lines.Add(line);
         // It may be the only place that says what the server wanted.
-        var shown = target.Mask.Clean(line.Length > MaxLogged + ConnectTarget.MaxCookie ? line[..(MaxLogged + ConnectTarget.MaxCookie)] : line);
+        var shown = ConnectEvent.ForLog(line);
+        shown = target.Mask.Clean(shown.Length > MaxLogged + ConnectTarget.MaxCookie ? shown[..(MaxLogged + ConnectTarget.MaxCookie)] : shown);
         Note(shown.Length > MaxLogged ? shown[..MaxLogged] : shown);
     }
 

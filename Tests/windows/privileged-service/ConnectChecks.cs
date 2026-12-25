@@ -29,6 +29,7 @@ internal static class ConnectChecks
         Sessions();
         Ends();
         Hostile();
+        Logged();
         Together();
         Sizes();
     }
@@ -412,7 +413,7 @@ internal static class ConnectChecks
         {
             program.Start();
             program.Say($$"""{"log":"Got cookie {{Cookie}} and {{Secret}}"}""");
-            program.Say($$"""{"event":"weather","text":"{{Cookie}}"}""");
+            program.Say($$"""{"event":"weather","wind":"{{Cookie}}"}""");
             program.Say(UpFields());
             breaks.WaitOne(20000);
             program.Say("""{"event":"reconnecting"}""");
@@ -432,7 +433,7 @@ internal static class ConnectChecks
             var end = trial.End();
             Check($"it ends when somebody asks: {end}", end is { Code: "disconnected", Reason: Reasons.Requested, SignInSent: true } && trial.Program.Asked.WaitOne(0) && !trial.Program.IsKilled && trial.Ends.Count == 1);
             Check("and nothing is left", trial.IsClean && trial.World.Connections.Slots[^1].Journal.IsEmpty);
-            Check("no log has the cookie", trial.Logs is var logs && !logs.Contains(Secret) && logs.Contains("Got cookie [removed] and [removed]") && logs.Contains("\"text\":\"[removed]\"") && logs.Contains("passtunnel-connect.exe"));
+            Check("no log has the cookie", trial.Logs is var logs && !logs.Contains(Secret) && logs.Contains("Got cookie [removed] and [removed]") && logs.Contains("\"wind\":\"[removed]\"") && logs.Contains("passtunnel-connect.exe"));
         }
         using var world = new SeveralChecks.World();
         var wasThere = false;
@@ -494,6 +495,7 @@ internal static class ConnectChecks
             });
             var end = trial.Ended with { Since = null, ConnectMilliseconds = null };
             Check($"{what}{(isUp ? ", once it is up" : "")}: {end}", end == expected && trial.IsClean);
+            if (expected.Server?.Message is { } words) Check($"no log has the server's words, but why it ended{(isUp ? ", once it is up" : "")}", trial.Logs is var logs && !logs.Contains(words) && logs.Contains($"\"why\":\"{expected.Reason}\"") && logs.Contains("\"message\":\"[not logged]\""));
         }
         foreach (var isUp in new[] { false, true })
         {
@@ -514,6 +516,17 @@ internal static class ConnectChecks
         Is("the adapter", """ "why":"no_adapter","detail":"busy" """, new("adapter_not_usable", "busy", SignInSent: true));
         Is("bad input", """ "why":"bad_input","field":"host" """, new("connect_failed", "bad_input, logged out, host", Reason: Reasons.ProgramFailed));
         Is("the server's words are nobody else's", $$""" "why":"session_refused","message":"Pay here","pin":"{{OtherPin}}" """, new("connect_failed", SignInSent: true, Reason: Reasons.SessionRefused));
+    }
+
+    /// What goes into the log of a line that the program says.
+    private static void Logged()
+    {
+        void Is(string what, string line, string expected) => Check($"logged, {what}", ConnectEvent.ForLog(line) == expected);
+        Is("an end", """{"event":"ended","why":"server_ended","message":"No, 12\"34","limit":null}""", """{"event":"ended","why":"server_ended","message":"[not logged]","limit":null}""");
+        Is("a banner", """{"event":"up", "banner" : "Hi", "dns":["10.73.0.53"],"mtu":1390}""", """{"event":"up","banner":"[not logged]","dns":["10.73.0.53"],"mtu":1390}""");
+        Is("the same one twice, and in other letters", """{"message":"a","m\u0065ssage":"b","text":"c","groups":["d"]}""", """{"message":"[not logged]","message":"[not logged]","text":"[not logged]","groups":"[not logged]"}""");
+        foreach (var line in new[] { """{"event":"ended","why":"requested","message":null}""", """{"event":"up","search":["corp.example"]}""", "hello", "[1]", """{"\ud800":1}""" }) Is($"as it is: {line}", line, line);
+        Is("one that was cut", $$"""{"event":"up","banner":"{{new string('a', ConnectProgram.MaxLine)}}""", "a line that is too long");
     }
 
     private static void Hostile()
@@ -651,8 +664,13 @@ internal static class ConnectChecks
         Check("nor does it come as the fifth", Soon(Connect(alice, "acme")).Code == ConnectCodes.TooMany);
         world.End(alice, world.All(alice).Sessions![0].SessionId);
         _ = Connect(alice, "acme");
+        var log = Path.GetTempFileName();
+        Log.Path = log;
         world.Session!.End(new Reply("disconnected", Reason: Reasons.ServerEnded, Server: new("Bye", "idle")));
         world.Session.Ended.Wait(5000);
+        Log.Path = null;
+        Check("the service's log has the reason and the limit, and not the server's words", File.ReadAllText(log) is var said && !said.Contains("Bye") && said.Contains(Reasons.ServerEnded) && said.Contains("idle"));
+        File.Delete(log);
         Check("its end is there with the server's words", world.All(alice).Ends!.Last() is { ProfileId: "acme", Reason: Reasons.ServerEnded, Server: { Message: "Bye", Limit: "idle" } });
         _ = Connect(alice, "acme");
         tunnel = world.Session!;

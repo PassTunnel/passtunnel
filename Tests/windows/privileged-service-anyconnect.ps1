@@ -210,6 +210,10 @@ Step 'what a hostile program or server says is refused, and nothing is left' {
     Assert-StandInEnds @($startedLine, 'open', (Get-Up -Dns '127.0.0.1'), 'wait') 'dns_not_allowed' '*'
     Assert-StandInEnds @($startedLine, 'open', (Get-Up -Names 'a;b'), 'wait') 'dns_not_allowed' '*'
     Assert-StandInEnds @($startedLine, 'say {"event":"ended","why":"server_ended","logged_out":true,"message":"Closed for COOKIE","limit":"idle"}') 'connect_failed' 'server_ended'
+    # The owner hears them, and no log has them.
+    $server = @((Invoke-Client $alice @('sessions')).ends | Where-Object profileId -eq 'acme')[0].server
+    if ($server.message -cne 'Closed for [removed]' -or $server.limit -cne 'idle') { throw "The end has '$($server.message)' and '$($server.limit)'." }
+    Assert-NoTrace @('Closed for')
     Assert-CookieNowhere
 }
 Step 'the adapter is in use by somebody else, or is gone' {

@@ -239,7 +239,8 @@ internal sealed class SessionManager(
 
     private void Ended(string user, Current session, Reply end)
     {
-        Log.Write($"session ended: {end}");
+        // The owner alone gets the server's words (`ConnectEvent.ForLog`).
+        Log.Write($"session ended: {end with { Server = end.Server is { } server ? server with { Message = null } : null }}");
         lock (gate)
         {
             sessions.Remove(session);

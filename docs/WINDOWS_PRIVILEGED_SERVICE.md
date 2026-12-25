@@ -438,12 +438,16 @@ and the filter itself. The app has signed in before, as the user. All that is sa
 - **A break.** The program connects again with the same session, up to 90 seconds. Address, routes, DNS and the filter stay. Other settings than before end the session, because nothing of what is set would be right.
 - **The cookie** is as good as a password until the session ends. It goes to the program through its standard input, and the service wipes its own copy right after. To find it in what the program says, the service keeps its length and hash alone. It is replaced by `[removed]` in the
   log and in the server's words, and a name that contains it is refused. A server that wants its own cookie in our log can still spell it backwards.
+- **The server's words** go to the owner in the reply (`server.message`). They can repeat what was typed at the sign-in, and the service never had that, so it could not find it in them. Where an event has them, `connect.log` has `[not logged]`, also for a banner, and `service.log`
+  has only the reason and the limit. A `log` line of the program is still written as it is, without the cookie, and can quote the server: only the program knows where in it the words are.
 - **The end.** The service closes the program's standard input, so that it can tell the server, and gives it 6 seconds. Only when the process is gone are the settings undone.
 
 `connect.log` and `journal-tap.json` are its files in `state`. `openvpn.log` is open during these sessions too, as the sign for the setup.
 
 In run 51762133210 on 2026-12-25 all 28 steps passed, with 1187 of 1187 policy checks. The real program went to ocserv 1.2.4: a split tunnel, split DNS and all traffic, each alone and beside OpenVPN in both orders, a break of the connection, and a server that ended the session, had another
 key, was not there, sent settings that it may not, or fell silent for good.
+
+In run 51773866310 on the same day all steps passed, with 1202 of 1202 policy checks. New in it: the app hears why the installer has left no adapter, and an adapter that everybody may open is closed to users from the first session on, also after that session.
 
 ### Updates
 
