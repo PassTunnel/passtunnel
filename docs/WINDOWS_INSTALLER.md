@@ -18,6 +18,9 @@ Whether it starts on the PC of issue #408 is [open](#what-stays-open).
 **Four adapters** (issue #455): in run 51673916492 on 2026-12-24 an update from the published 1.9.1-beta.1 added the other three, and two profiles then connected at once. One that failed left the version before with its one adapter. An update and the uninstaller ended
 two connections and left the computer as before, and a silent update waited until the last of two was over. Beside ovpn-dco 1.3.3 all four adapters used that driver.
 
+**The adapter for AnyConnect** (issue #458): in run 51753925333 on 2026-12-25 the published 1.9.1-beta.1 and 1.9.2-beta.1 got the second driver and `PassTunnel TAP` with an update, also one that the service of the second did by itself with nothing to see. An update that failed, and one that was cut off,
+left the version before without them. In run 51759146840 our adapter worked on the tap-windows6 9.26 of OpenVPN 2.6.4, which stayed as it was.
+
 **Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
 that to 0.9.2.
 
@@ -408,7 +411,7 @@ signed, so no other true file of ours can be passed off as this version, and not
 ### One click
 
 1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, it says that too, and not who or with what: the service keeps that to itself, but Windows tells everybody which programs
-   run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
+   run, and there is one `openvpn.exe` of ours for each connection, or one `connect\passtunnel-connect.exe` in session 0 for AnyConnect. The same program in the session of a user is a sign-in and no connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
    A yes is for the end of all VPN connections on this PC, because the setup ends whatever there is, and the question says so. The app itself ends only those of this user that were there then, each by its name (`sessionId`). `disconnect` carries that name, and the service compares it in the step that ends the connection. If another one of this user has come since, that one goes on, and the update stops. This counts until an administrator approves in Windows: from then on everything ends, also what has begun meanwhile.
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
@@ -466,7 +469,7 @@ to ask for the end of a connection.
 
 **A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
 
-**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Each of several connections does so for itself, so the file is free only when none is left. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe`. If one of
+**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Each of several connections does so for itself, so the file is free only when none is left. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe` and, in session 0, `passtunnel-connect.exe`. If one of
 the two shows a connection, it stops with 27. Otherwise it keeps the file open and sends the ordinary stop, for which it waits a minute. Nobody can connect meanwhile: a connect that finds the file held is answered with `updating` and leaves nothing behind. `setup.log` says "Nobody is connected, and nobody can connect until the service has stopped"
 or "Somebody is connected or just connecting, so the service goes on". Every update without the word that a connection may end does it this way. The service of 1.9.1-beta.1 differs in two points. It answers `internal_error`. And it closes the file just before it undoes the tunnel. Setup can stop it in that moment, but then the connection is ending already, and the service
 undoes everything before it stops.
