@@ -43,6 +43,18 @@ internal sealed class FakeMachine : IMachine
     /// Adapters with these names stay when they are deleted, and nothing else but their name and number is right.
     public HashSet<string> StuckAdapters { get; } = [];
 
+    /// So many times Windows refuses to add or remove an adapter, because it is still busy with another one.
+    public int BusyTimes { get; set; }
+
+    private TimeSpan waited;
+
+    private void NeedDevices()
+    {
+        if (BusyTimes > 0 && BusyTimes-- > 0) throw new InvalidOperationException("tapctl.exe failed with 1: The data is invalid");
+    }
+
+    private void Wait(Exception problem) => waited += TimeSpan.FromSeconds(1);
+
     /// The adapter with this name is there, but making it ends with an error.
     public string? HalfMade { get; set; }
 
@@ -331,17 +343,28 @@ internal sealed class FakeMachine : IMachine
         var (id, driver) = (Guid.NewGuid(), DriverChoice.Best(DriverList)!);
         // Windows has one file for all: with another version it would change under the adapters of others.
         Need(!AdapterList.Any(adapter => DriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the driver of somebody else's adapter is replaced");
+        waited = default;
+        WindowsMachine.Added(() =>
+        {
+            NeedDevices();
+            return id;
+        }, () => { }, () => waited, Wait);
         Do(() => AdapterList.Add(new(id, name, true, true, driver.Name)));
         if (name == HalfMade) throw new InvalidOperationException("no answer from the driver");
         return id;
     }
 
-    public void DeleteAdapter(Guid id) => Do(() =>
+    public void DeleteAdapter(Guid id)
     {
-        Need(Exists(Place.Installed), "no program to delete an adapter with");
-        if (AdapterList.Any(adapter => adapter.Id == id && StuckAdapters.Contains(adapter.Name))) throw new InvalidOperationException("the device does not go");
-        AdapterList.RemoveAll(adapter => adapter.Id == id);
-    });
+        waited = default;
+        WindowsMachine.Removed(NeedDevices, () => AdapterList.Any(adapter => adapter.Id == id), () => waited, Wait);
+        Do(() =>
+        {
+            Need(Exists(Place.Installed), "no program to delete an adapter with");
+            if (AdapterList.Any(adapter => adapter.Id == id && StuckAdapters.Contains(adapter.Name))) throw new InvalidOperationException("the device does not go");
+            AdapterList.RemoveAll(adapter => adapter.Id == id);
+        });
+    }
 
     public bool HasGroup => Members != null;
     public void CreateGroup() => Do(() => Members = []);

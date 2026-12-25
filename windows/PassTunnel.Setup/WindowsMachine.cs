@@ -483,11 +483,71 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     public Guid CreateAdapter(string name)
     {
+        var clock = Stopwatch.StartNew();
+        return Added(() => MakeAdapter(name), () =>
+        {
+            foreach (var half in Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true } && adapter.Name == name)) DeleteAdapter(half.Id);
+        }, () => clock.Elapsed, Wait);
+    }
+
+    public void DeleteAdapter(Guid id)
+    {
+        var clock = Stopwatch.StartNew();
+        Removed(() => RemoveAdapter(id), () => Adapters.Any(adapter => adapter.Id == id), () => clock.Elapsed, Wait);
+    }
+
+    /// Windows can say no while it is still busy with the device before this one: "The data is invalid", less than a second after another adapter was
+    /// removed (run 51724436751).
+    private static readonly TimeSpan DevicePatience = TimeSpan.FromSeconds(10);
+
+    private void Wait(Exception problem)
+    {
+        say($"Windows did not do it yet, so once more: {problem.Message}");
+        Thread.Sleep(1000);
+    }
+
+    /// <param name="isThere">Whether anything is left of it. If not, it does not matter what the last try said.</param>
+    /// <param name="pause">Called with what went wrong, before the next try.</param>
+    internal static void Removed(Action remove, Func<bool> isThere, Func<TimeSpan> clock, Action<Exception> pause)
+    {
+        while (true)
+        {
+            try
+            {
+                remove();
+                return;
+            }
+            // One that hangs has had its time.
+            catch (Exception e) when (e is not TimeoutException)
+            {
+                if (!isThere()) return;
+                if (clock() >= DevicePatience) throw;
+                pause(e);
+            }
+        }
+    }
+
+    /// <param name="clear">Takes away what a try has left, so that the next one finds the name free.</param>
+    internal static Guid Added(Func<Guid> add, Action clear, Func<TimeSpan> clock, Action<Exception> pause)
+    {
+        while (true)
+        {
+            try { return add(); }
+            catch (Exception e) when (e is not TimeoutException && clock() < DevicePatience)
+            {
+                clear();
+                pause(e);
+            }
+        }
+    }
+
+    private Guid MakeAdapter(string name)
+    {
         var output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]);
         return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
     }
 
-    public void DeleteAdapter(Guid id)
+    private void RemoveAdapter(Guid id)
     {
         if (Adapters.FirstOrDefault(adapter => adapter.Id == id && adapter.IsThere) is { } there)
         {

@@ -182,6 +182,9 @@ is true for each of them, with one difference: they are never a reason to stop. 
 tries again. Each one is written down (`MoreAdapters`) as soon as it is there. Going back after an update that failed takes away those that it has made (`NewAdapters`), because the version before would not know them. The service uses only the adapters in this record.
 An extra adapter that does not work is deleted and made again. If Windows does not delete it, it stays in the record, the update goes on without it, and the next installer or the uninstaller tries again.
 
+**Windows can say no for a moment.** In run 51724436751 the uninstaller could not remove `PassTunnel 4`, in the second in which `PassTunnel 2` was removed: "The data is invalid". No connection had used that adapter, and the two after it went without a word.
+So for each adapter that is added or removed the setup goes on trying for 10 seconds, and looks each time whether it is still there. `setup.log` has every no. Only then it is a failure, and the uninstaller says to restart the computer.
+
 ### .NET 10 and Visual C++ in the folder
 
 - **.NET** is in the folder (self-contained), one copy for app and service. Nobody has to install it, and no other program can change its version.

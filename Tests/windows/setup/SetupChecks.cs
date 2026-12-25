@@ -54,6 +54,7 @@ internal static class SetupChecks
         ("a group that was there before stays", GroupStays),
         ("an uninstall that fails at any point can be repeated", UninstallAnywhere),
         ("an adapter that is broken and cannot be removed stops no update", StuckAdapter),
+        ("Windows gets some more tries at an adapter, and not for ever", BusyDevices),
         ("an update from a version with one adapter makes the others, and going back takes them away", MoreAdapters),
         ("without all adapters PassTunnel is installed all the same, and what others have stays as it is", FewerAdapters)
     ];
@@ -848,6 +849,52 @@ internal static class SetupChecks
         machine.StuckAdapters.Clear();
         new Setup(machine).Uninstall(forgets: false);
         Same(new FakeMachine().All, machine.All, "computer after the uninstall");
+    }
+
+    private static void BusyDevices()
+    {
+        // One no at the first adapter of each: to be removed, to be added, and to be made anew by an update.
+        var machine = Installed();
+        machine.BusyTimes = 1;
+        new Setup(machine).Uninstall(forgets: false);
+        Same(new FakeMachine().All, machine.All, "computer after the uninstall");
+        machine = new() { BusyTimes = 1 };
+        Same((ExitCode.Ok, 4), (Install(machine, V1, new("alice", "S-1-5-21-1")), machine.AdapterList.Count), "a new installation");
+        machine = Installed();
+        machine.AdapterList[0] = machine.AdapterList[0] with { IsThere = false, Driver = null };
+        machine.BusyTimes = 1;
+        Same((ExitCode.Ok, 4), (Install(machine, V2), machine.AdapterList.Count(adapter => adapter.IsThere)), "an update");
+
+        // It always says no: then the uninstaller says so, and is still there for the next time.
+        machine = Installed();
+        machine.BusyTimes = int.MaxValue;
+        Same(ExitCode.Failed, Code(() => new Setup(machine).Uninstall(forgets: false)), "a no for ever");
+        That(machine.Exists(Place.Installed) && machine.AdapterList.Count == 4 && int.MaxValue - machine.BusyTimes is > 4 and < 60, $"{int.MaxValue - machine.BusyTimes} tries");
+        machine.BusyTimes = 0;
+        new Setup(machine).Uninstall(forgets: false);
+        Same(new FakeMachine().All, machine.All, "computer after the next uninstall");
+
+        // What the tool says is not all: it can be gone, and what is left of a half one goes before the next try.
+        var (tries, waited) = (0, 0);
+        void Pause(Exception problem) => waited++;
+        TimeSpan Clock() => TimeSpan.FromSeconds(waited);
+        WindowsMachine.Removed(() => { tries++; throw new InvalidOperationException("no"); }, () => false, Clock, Pause);
+        Same((1, 0), (tries, waited), "one that is gone");
+        var isHalf = false;
+        var made = WindowsMachine.Added(() =>
+        {
+            That(!isHalf, "the name is taken");
+            isHalf = true;
+            return ++tries < 4 ? throw new InvalidOperationException("no") : FakeMachine.SomeAdapter;
+        }, () => isHalf = false, Clock, Pause);
+        Same((FakeMachine.SomeAdapter, 2), (made, waited), "one that is made at the third try");
+        // One that hangs has had three minutes already.
+        try
+        {
+            WindowsMachine.Removed(() => throw new TimeoutException(), () => true, Clock, Pause);
+            throw new CheckFailed("it is not said that it hangs");
+        }
+        catch (TimeoutException) { Same(2, waited, "waits for one that hangs"); }
     }
 
     private static void FewerAdapters()
