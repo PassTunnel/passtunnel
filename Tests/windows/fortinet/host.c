@@ -21,7 +21,7 @@
 static struct openconnect_info *vpn;
 static const char *pin, *address, *adapter;
 static char *name;
-static int forms, code_was_asked, has_reported;
+static int forms, code_was_asked, has_reported, has_no_adapter;
 static char *last_report;
 
 static char *utf8(const wchar_t *text)
@@ -241,8 +241,10 @@ static void set_up(void *data)
 	static char line[270000];
 	const char *cipher;
 	(void)data;
-	if (openconnect_setup_tun_device(vpn, NULL, adapter))
+	if (openconnect_setup_tun_device(vpn, NULL, adapter)) {
+		has_no_adapter = 1;
 		return;
+	}
 	last_report = strdup(describe());
 	cipher = openconnect_get_dtls_cipher(vpn);
 	line[0] = 0;
@@ -340,7 +342,7 @@ int wmain(int argc, wchar_t **argv)
 	openconnect_set_setup_tun_handler(vpn, set_up);
 	openconnect_set_reconnected_handler(vpn, reconnected);
 	result = openconnect_mainloop(vpn, 30, RECONNECT_INTERVAL_MIN);
-	event("ended", "why", result == -EINTR ? "requested" : result == -EPERM ? "session_refused" : result == -EPIPE ? "server_ended" : !has_reported ? "not_set_up" : "connection_lost");
+	event("ended", "why", result == -EINTR ? "requested" : has_no_adapter ? "no_adapter" : result == -EPERM ? "session_refused" : result == -EPIPE ? "server_ended" : !has_reported ? "not_set_up" : "connection_lost");
 	openconnect_vpninfo_free(vpn);
 	return result == -EINTR ? 0 : 1;
 }

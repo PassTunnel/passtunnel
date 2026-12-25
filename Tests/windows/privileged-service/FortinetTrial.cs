@@ -162,19 +162,19 @@ internal static class FortinetTrial
         });
         Step("Wintun as LOCAL SERVICE", () =>
         {
-            using var tunnel = new Tunnel(SignIn("alice"), [], adapter: "PassTunnel Wintun");
+            using var tunnel = new Tunnel(SignIn("alice"), [], adapter: "PassTunnel Wintun 2");
             return $"does not work, as expected: {tunnel.WaitFor("ended", 30).GetRawText()}; {tunnel.Log("intun")}";
         });
         Step("Wintun as SYSTEM", () =>
         {
-            using var tunnel = new Tunnel(SignIn("alice"), [], adapter: "PassTunnel Wintun", asSystem: true);
+            using var tunnel = new Tunnel(SignIn("alice"), [], adapter: "PassTunnel Wintun 3", asSystem: true);
             tunnel.WaitFor("up", 60);
-            var found = NetworkInterface.GetAllNetworkInterfaces().First(a => a.Name == "PassTunnel Wintun");
+            var found = NetworkInterface.GetAllNetworkInterfaces().First(a => a.Name == "PassTunnel Wintun 3");
             var id = Guid.Parse(found.Id);
             Win32.Check(Native.ConvertInterfaceGuidToLuid(ref id, out var luid));
             tunnel.SetUp(new TunnelAdapter(luid, id));
             var end = tunnel.Finish();
-            Expect(NetworkInterface.GetAllNetworkInterfaces().All(a => a.Name != "PassTunnel Wintun"), "the adapter is still there");
+            Expect(NetworkInterface.GetAllNetworkInterfaces().All(a => a.Name != "PassTunnel Wintun 3"), "the adapter is still there");
             return $"{found.Description}, gone after the end; {end}";
         });
         Say(Failures.Count == 0 ? "all steps passed" : $"{Failures.Count} steps failed: {string.Join(", ", Failures)}");

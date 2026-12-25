@@ -101,6 +101,8 @@ function Test-Stock([string]$Cookie, [string]$Adapter) {
         if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
         ($output.Result + $errors.Result).Replace($Cookie, '[cookie]') -replace 'SVPNCOOKIE=[^;\s]+', '[cookie]' | Set-Content $log
         Get-NetIPAddress -IPAddress 10.91.0.2 -ErrorAction Ignore | Remove-NetIPAddress -Confirm:$false
+        # The tap adapter stays, and so would this.
+        Get-NetRoute -DestinationPrefix 10.99.0.0/24 -ErrorAction Ignore | Remove-NetRoute -Confirm:$false
     }
 }
 
@@ -148,6 +150,7 @@ file.Close();
         if ($LASTEXITCODE -ne 0) { throw "tapctl ended with $LASTEXITCODE" }
         Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass = 'NET'" | Where-Object DeviceName -match 'TAP|Data Channel' |
             ForEach-Object { "$($_.DeviceName) $($_.DriverVersion) signed by $($_.Signer)" }
+        "tap0901.sys has $((Get-Item "$system32\drivers\tap0901.sys").Length) bytes"
     }
 
     # A second VPN beside it, over ovpn-dco.
@@ -155,7 +158,7 @@ file.Close();
     $fingerprint = ((Invoke-Linux openssl x509 -in /tmp/fortinet/server.crt -noout -fingerprint -sha256) -split '=')[1]
     $openvpn = Start-Process (Join-Path $openvpnBin 'openvpn.exe') -WorkingDirectory $root -PassThru -ArgumentList "--client --dev tun --proto udp4 --remote $address 11940 --nobind --cert client.crt --key client.key --peer-fingerprint $fingerprint --data-ciphers AES-256-GCM --verb 3 --log openvpn-client.log"
     Step 'OpenVPN beside it' {
-        for ($i = 0; $i -lt 30 -and !(Select-String (Join-Path $root 'openvpn-client.log') -SimpleMatch 'Initialization Sequence Completed' -Quiet -ErrorAction Ignore); $i++) { Start-Sleep 1 }
+        for ($i = 0; $i -lt 30 -and !(Select-String -Path (Join-Path $root 'openvpn-client.log') -Pattern 'Initialization Sequence Completed' -SimpleMatch -Quiet -ErrorAction Ignore); $i++) { Start-Sleep 1 }
         $index = (Get-NetIPAddress -IPAddress '10.77.0.*' | Select-Object -First 1).InterfaceIndex
         "connected over $((Get-NetAdapter -InterfaceIndex $index).InterfaceDescription)"
     }
