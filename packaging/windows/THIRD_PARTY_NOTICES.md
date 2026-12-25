@@ -17,8 +17,27 @@ aggregation). All files are the unchanged ones of OpenVPN's official releases fo
 | [pkcs11-helper](https://github.com/OpenSC/pkcs11-helper) | `openvpn\libpkcs11-helper-1.dll` | BSD-3-Clause or GPL-2.0 (dual) | `pkcs11-helper-COPYING.BSD.txt` |
 | [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | `driver` | MIT | `ovpn-dco-win-COPYRIGHT.MIT.txt` |
 
+## The program for Cisco AnyConnect
+
+`connect\passtunnel-connect.exe` is PassTunnel's own (MIT). It uses these libraries. Those under the LGPL are DLLs beside it, built by `scripts/build-windows-connect.sh`
+from the source as it is published; the script switches off HPKE in openconnect's `configure`. You may replace each by a version of your own with the same name
+and interface.
+
+| Component | Files | License | License text |
+|---|---|---|---|
+| [libopenconnect](https://www.infradead.org/openconnect/) | `connect\libopenconnect-5.dll` | LGPL-2.1 | `libopenconnect-LGPL-2.1.txt` |
+| [GnuTLS](https://www.gnutls.org), with libunistring in it | `connect\libgnutls-30.dll` | LGPL-2.1-or-later; libunistring LGPL-3.0-or-later or GPL-2.0-or-later | `GnuTLS-LGPL-2.1.txt`, `Nettle-and-GMP-LGPL-3.0.txt` |
+| [Nettle](https://www.lysator.liu.se/~nisse/nettle/) | `connect\libnettle-9.dll`, `connect\libhogweed-7.dll` | LGPL-3.0-or-later or GPL-2.0-or-later | `Nettle-and-GMP-LGPL-3.0.txt`, `GPL-3.0-that-LGPL-3.0-refers-to.txt` |
+| [GMP](https://gmplib.org) | `connect\libgmp-10.dll` | LGPL-3.0-or-later or GPL-2.0-or-later | the same |
+| [GNU Libtasn1](https://www.gnu.org/software/libtasn1/) | `connect\libtasn1-6.dll` | LGPL-2.1-or-later | `libtasn1-LGPL-2.1.txt` |
+| [libxml2](https://gitlab.gnome.org/GNOME/libxml2) | in `libopenconnect-5.dll` | MIT | `libxml2-MIT.txt` |
+| [zlib](https://zlib.net) | in `libopenconnect-5.dll` | Zlib | `zlib.txt` |
+| [MinGW-w64](https://www.mingw-w64.org) runtime | in all of them | ZPL-2.1 and other permissive terms | `mingw-w64-runtime.txt` |
+| [GCC](https://gcc.gnu.org) runtime | in all of them | GPL-3.0 with the GCC Runtime Library Exception | `GCC-runtime.txt` |
+
 **Source code.** `PassTunnel-X.Y.Z-Windows-third-party-source.zip` is published in the same place as the installer. It has the source of OpenVPN, LZO, LZ4,
-pkcs11-helper, ovpn-dco-win and NSIS at the versions used, and the scripts OpenVPN's package and the libraries in it are built with.
+pkcs11-helper, ovpn-dco-win, NSIS and the libraries of the program for Cisco AnyConnect at the versions used, and the scripts OpenVPN's package, the libraries in it and the
+program for Cisco AnyConnect are built with.
 
 ## Parts of PassTunnel's programs
 
