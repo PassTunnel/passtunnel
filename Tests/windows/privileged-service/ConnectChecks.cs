@@ -143,7 +143,7 @@ internal static class ConnectChecks
         foreach (var (name, value) in new (string, JsonNode?)[]
         {
             ("address", "10.74.0.2/24"), ("address", "fd00::2"), ("address", "10"), ("address", 1), ("prefix", 33), ("prefix", -1), ("mtu", 100), ("mtu", 99999), ("mtu", "1400"), ("full", "yes"), ("full", 1), ("include", "10.0.0.0/8"),
-            ("include", List(["10.0.0.1/8"])), ("include", List(["10.0.0.0/33"])), ("include", List(["10.0.0.0"])), ("include", List(["10.0.0.0/8 "])), ("include", new JsonArray(1)), ("include", List(Many(1025, i => $"10.{i / 256}.{i % 256}.0/24"))),
+            ("include", List(["10.0.0.1/8"])), ("include", List(["10.0.0.0/33"])), ("include", List(["10.0.0.0"])), ("include", List(["10.0.0.0/8 "])), ("include", List(["0x0a.0.0.0/8"])), ("include", List(["10.0.0.0/08"])), ("include", new JsonArray(1)), ("include", List(Many(1025, i => $"10.{i / 256}.{i % 256}.0/24"))),
             ("exclude", List(Many(1025, i => $"10.{i / 256}.{i % 256}.0/24"))), ("exclude", null), ("dns", List(Many(4, i => $"10.0.0.{i}"))), ("names", List(Many(257, i => $"d{i}"))), ("search", List(Many(65, i => $"d{i}"))),
             ("names", List([new string('a', 300)])), ("names", List([Secret])), ("search", List([$"a.{Secret}.example"])), ("all_names", null), ("udp_port", 0), ("udp_port", 65536), ("expires", -1), ("expires", "never")
         })
@@ -163,11 +163,11 @@ internal static class ConnectChecks
     private static readonly TunnelAdapter Tap = new(15, new Guid(5, 0, 0, new byte[8]));
     private static ConnectSettings Settings(JsonObject fields) => ((ConnectEvent.Up)ConnectEvent.Read(fields.ToJsonString(), NoMask)!).Settings;
 
-    private static TunnelSetup SetUp(JsonObject fields, string server = Text, Route[]? others = null)
+    private static TunnelSetup SetUp(JsonObject fields, string server = Text, Route[]? others = null, Route? toServer = null, Neighbour[]? beside = null)
     {
         var settings = Settings(fields);
         return TunnelSetup.Make(settings.Assigned, Tap, settings.RoutesFor(new(IPAddress.Parse(server), 443)), settings.ReadDns, [],
-            others ?? [Default, NetworkChecks.Way(1, "192.168.1.0/24"), NetworkChecks.Way(1, "192.168.1.5/32"), NetworkChecks.Way(9, "127.0.0.0/8")], Default, new NameResolution(new NetworkChecks.FakeRules()));
+            others ?? [Default, NetworkChecks.Way(1, "192.168.1.0/24"), NetworkChecks.Way(1, "192.168.1.5/32"), NetworkChecks.Way(9, "127.0.0.0/8")], toServer ?? Default, new NameResolution(new NetworkChecks.FakeRules()), beside);
     }
 
     private static string Told(TunnelSetup setup) =>
@@ -211,6 +211,10 @@ internal static class ConnectChecks
         Is("networks past a full tunnel", SetUp(UpFields(full: true, include: [], exclude: ["203.0.113.0/24", "192.168.0.0/16"])), "10.74.0.2; 0.0.0.0/0; 10.73.0.53; ; 203.0.113.0/24 192.168.0.0/16");
         Is("what never went into it is not said", SetUp(UpFields(full: true, include: [], exclude: ["0.0.0.0/32", "192.168.1.0/24", "224.0.0.0/4", $"{Text}/32"])), "10.74.0.2; 0.0.0.0/0; 10.73.0.53; ; ");
         Is("a network that is in and out stays out", SetUp(UpFields(include: ["10.73.0.0/16", "10.70.0.0/16"], exclude: ["10.70.0.0/16"])), "10.74.0.2; 10.73.0.0/16 10.74.0.0/24; 10.73.0.53; connect.example; 10.70.0.0/16");
+        Is("what a split tunnel does not have needs no way past it", SetUp(UpFields(exclude: ["10.70.0.0/16", "0.0.0.0/1", "10.73.9.0/24"])), "10.74.0.2; 10.73.0.0/16 10.74.0.0/24; 10.73.0.53; connect.example; 10.73.9.0/24");
+        var ofOther = NetworkChecks.Way(11, "0.0.0.0/0", "10.81.0.1");
+        var beside = SetUp(UpFields(exclude: ["10.73.9.0/24"]), others: [ofOther, Default], toServer: ofOther, beside: [new("other", 11, new(IPAddress.Parse("10.81.0.2"), 24))]);
+        Check("the way past it is never into another connection, whoever gave that one a default route", beside.Tunnel.Excluded == null && beside.LeftOut.Any(text => text.StartsWith("route 10.73.9.0/24 (past the tunnel of another VPN connection")) && beside.Changes.OfType<RouteChange>().All(route => route.Adapter == 15));
         Is("not everything goes past a full tunnel", SetUp(UpFields(full: true, include: [], exclude: ["0.0.0.0/1"])), "10.74.0.2; 0.0.0.0/0; 10.73.0.53; ; ", "route 0.0.0.0/1 (not allowed)");
         Is("IPv6 is left out", SetUp(UpFields(include: ["10.73.0.0/16", "fd00::/8"])), "10.74.0.2; 10.73.0.0/16 10.74.0.0/24; 10.73.0.53; connect.example; ", "route fd00::/8 (IPv6)");
         Check("and blocked where all of it was meant to go into the tunnel", SetUp(UpFields(include: ["10.73.0.0/16", "::/0"])).BlocksIpv6 && SetUp(UpFields(include: ["10.73.0.0/16", "2000::/3"])).BlocksIpv6);
@@ -392,6 +396,7 @@ internal static class ConnectChecks
         {
             program.Start();
             program.Say($$"""{"log":"Got cookie {{Cookie}} and {{Secret}}"}""");
+            program.Say($$"""{"event":"weather","text":"{{Cookie}}"}""");
             program.Say(UpFields());
             breaks.WaitOne(20000);
             program.Say("""{"event":"reconnecting"}""");
@@ -411,20 +416,23 @@ internal static class ConnectChecks
             var end = trial.End();
             Check($"it ends when somebody asks: {end}", end is { Code: "disconnected", Reason: Reasons.Requested, SignInSent: true } && trial.Program.Asked.WaitOne(0) && !trial.Program.IsKilled && trial.Ends.Count == 1);
             Check("and nothing is left", trial.IsClean && trial.World.Connections.Slots[^1].Journal.IsEmpty);
-            Check("no log has the cookie", trial.Logs is var logs && !logs.Contains(Secret) && logs.Contains("Got cookie [removed] and [removed]") && logs.Contains("passtunnel-connect.exe"));
+            Check("no log has the cookie", trial.Logs is var logs && !logs.Contains(Secret) && logs.Contains("Got cookie [removed] and [removed]") && logs.Contains("\"text\":\"[removed]\"") && logs.Contains("passtunnel-connect.exe"));
         }
+        using var world = new SeveralChecks.World();
+        var wasThere = false;
         using (var trial = new Trial(program =>
         {
             program.Start();
             program.Say(UpFields());
             program.Asked.WaitOne(20000);
             Thread.Sleep(300);
+            lock (world.Connections) wasThere = world.Computer.Everything != world.Before;
             return 0;
-        }))
+        }, world))
         {
             _ = trial.Connected;
             trial.Session.RequestStop(Reasons.SignedOut);
-            Check("the routes stay until the program is gone", trial.Program!.Asked.WaitOne(5000) && !trial.IsClean && trial.Ended.Reason == Reasons.SignedOut && trial.IsClean);
+            Check("the routes stay until the program is gone", trial.Ended.Reason == Reasons.SignedOut && wasThere && !trial.Program!.IsKilled && trial.IsClean);
         }
         using (var trial = new Trial(program =>
         {
@@ -571,10 +579,10 @@ internal static class ConnectChecks
         using var two = new SeveralChecks.World();
         two.Connect(All);
         Check("two with all traffic do not go together", two.Try(Full) == "full_tunnel_conflict all" && two.Problem() == null);
-        Check("nor does one with networks past its tunnel, which beside a full one it does without", two.Connect(Split with { Past = ["203.0.113.0/24"] }).Tunnel.Excluded == null && two.Problem() == null);
+        Check("nor does one with networks past its tunnel, which beside a full one it does without", two.Connect(Split with { Past = ["10.73.9.0/24"] }).Tunnel.Excluded == null && two.Problem() == null);
         two.End("all");
         two.End("split");
-        two.Connect(Split with { Past = ["203.0.113.0/24"] });
+        two.Connect(Split with { Past = ["10.73.9.0/24"] });
         Check("the other way round either", two.Try(All) == "full_tunnel_conflict split" && two.Problem() == null);
         two.Restart();
         Check("after a crash nothing of it is left", two.Computer.Everything == two.Before);

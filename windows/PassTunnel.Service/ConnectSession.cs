@@ -159,8 +159,8 @@ internal sealed class ConnectSession(string owner, ConnectTarget target, Connect
                         break;
                     case ConnectEvent.Reconnected again:
                         broken = null;
-                        isBroken = false;
                         connection.SetMtu(MtuFor(again.Mtu));
+                        isBroken = false;
                         break;
                     case ConnectEvent.Ended ended:
                         // The program does not use the cookie before it has seen the key.

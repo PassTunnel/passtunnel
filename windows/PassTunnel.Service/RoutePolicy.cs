@@ -109,9 +109,10 @@ internal static class RoutePolicy
         var gateway = reported.HasNoGateway ? IPAddress.Any : reported.VpnGateway is { } peer && tunnel.Network.Contains(peer) && !peer.Equals(tunnel.Address) ? peer : null;
         var networks = reported.Routes.Select(route => Network(route.Network, route.Netmask)).ToArray();
         bool GoesToGateway(string? to) => reported.HasNoGateway ? to == ReportedRoutes.IntoTunnel : gateway != null && gateway.Equals(Ipv4.Parse(to));
+        IPNetwork[] into = [.. networks.Where((network, i) => network != null && GoesToGateway(reported.Routes[i].Gateway)).Select(network => network!.Value)];
         // What the server means counts here, before anything is left out: otherwise a route less would make a full tunnel a split one.
         var isFull = reported.RedirectIpv4 == 1 || Covers(
-            [.. networks.Where((network, i) => network != null && GoesToGateway(reported.Routes[i].Gateway)).Select(network => network!.Value), .. Ipv4.Reserved],
+            [.. into, .. Ipv4.Reserved],
             IPNetwork.Parse("0.0.0.0/0"));
         if (isFull)
         {
@@ -147,14 +148,15 @@ internal static class RoutePolicy
             var isPastTunnel = !isThroughTunnel && (reported.HasNoGateway || reported.NetGateway is { } next && next.Equals(Ipv4.Parse(route.Gateway)));
             var uplink = !isPastTunnel ? null
                 // The way to the server is the one that Windows prefers, if it has several.
-                : reported.HasNoGateway ? others.Where(other => other.Prefix.PrefixLength == 0 && !IsNeighbours(other)).OrderBy(other => other == toServer ? 0 : 1).FirstOrDefault()
+                : reported.HasNoGateway ? others.Where(other => other.Prefix.PrefixLength == 0).OrderBy(other => other == toServer ? 0 : 1).FirstOrDefault()
                 : others.FirstOrDefault(other => other.Prefix.PrefixLength == 0 && other.NextHop.Equals(reported.NetGateway));
             // Windows never gets a default route from here: a full tunnel is the two halves, added below.
             if (isFull && isThroughTunnel && network.PrefixLength <= 1) { }
             else if (isThroughTunnel && network.IsInside(tunnel.Network)) { /* Comes with the address. */ }
             // It must not go into the tunnel, and the way to it is seen to below.
-            // Nor does this leave the networks this computer is in.
-            else if (reported.HasNoGateway && isPastTunnel && (Ipv4.IsReserved(network) || others.Any(other => other.IsOnLink && other.Prefix.PrefixLength > 0 && !IsNeighbours(other) && network.IsInside(other.Prefix))))
+            // Nor does this leave the networks this computer is in. What a split tunnel does not have needs no way past it either: such a route could only
+            // take the network from somebody else's VPN.
+            else if (reported.HasNoGateway && isPastTunnel && (Ipv4.IsReserved(network) || !isFull && !into.Any(wider => network.IsInside(wider)) || others.Any(other => other.IsOnLink && other.Prefix.PrefixLength > 0 && !IsNeighbours(other) && network.IsInside(other.Prefix))))
                 notNeeded.Add($"route {network} (past the tunnel anyway)");
             else if (network.PrefixLength == 32 && network.BaseAddress.Equals(reported.Server?.Address)) notNeeded.Add($"route {network} (the VPN server itself)");
             else if (WhyNot(network) is { } reason) leftOut.Add($"route {network} ({reason})");
