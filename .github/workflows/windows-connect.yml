@@ -1,0 +1,78 @@
+# The program for Cisco AnyConnect on Windows, docs/WINDOWS_CONNECT_PROGRAM.md.
+name: Windows connect program
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/458-anyconnect-program]
+    paths:
+      - .github/workflows/windows-connect.yml
+      - scripts/build-windows-connect.sh
+      - windows/PassTunnel.Connect/**
+      - Tests/windows/connect/**
+      - Tests/windows/run-connect-tests.ps1
+      - Tests/windows/privileged-service/ConnectTests.cs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-connect
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/build-windows-connect.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passtunnel-connect
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  sanitizers:
+    name: Hostile input with sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: Tests/windows/connect/run-linux-tests.sh
+
+  windows:
+    name: Sign-ins and tunnels on Windows
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: out
+      - name: Install and verify OpenVPN, for its tap driver
+        timeout-minutes: 10
+        run: ./Tests/windows/install-openvpn.ps1
+      - name: Try it
+        timeout-minutes: 60
+        run: ./Tests/windows/run-connect-tests.ps1 -Program out/connect
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: connect-tests
+          path: ${{ runner.temp }}/passtunnel-connect/evidence/
+          if-no-files-found: warn
+          retention-days: 14
