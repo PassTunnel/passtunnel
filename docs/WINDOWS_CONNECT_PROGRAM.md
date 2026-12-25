@@ -23,7 +23,8 @@ tunnel is not asked for either; the server itself can have an IPv6 address.
 - There is nothing on the command line but the word. Everything else goes through standard input, because every user can read a command line.
 - The program must get pipes for standard input and output. Standard error is not used, except by the C library when it aborts; it can be the same pipe as the output.
 - All its files (the program and the DLLs next to it) stay in one folder. It loads other DLLs from System32 only, reads no configuration file, no registry value of its own and
-  no environment variable, and writes no file. It uses no proxy, as on the Mac.
+  no environment variable, and writes no file. It uses no proxy, as on the Mac. GnuTLS does look at variables (`SSLKEYLOGFILE` makes it write the keys of the connection to a
+  file), and it does so before the program has a say: **start it with a small environment of your own** (`SystemRoot`, `windir`, `PATH`), not with that of your own process.
 - **Read the output until its end.** If nobody reads, the pipe fills up and the tunnel stands still.
 
 ### Input
@@ -152,7 +153,7 @@ question is refused as `bad_input`. A server can ask for a second code after the
 | `unexpected_answer` | what came back is not a sign-in of an AnyConnect server, or never ends | `detail` |
 | `bad_input`, `internal` | see the exit codes | `field`, `detail` |
 
-`detail` is a fixed text of the program or the library, for the log and not for people.
+`detail` is a text of the program, the library or Windows, never of the server, for the log and not for people. It can be null.
 
 With `certificate`: `problem` is `changed` (another key than `pin`), `unknown_issuer`, `wrong_name`, `expired`, `revoked` or `other`; `pin` is the key that was seen, which is what "Trust this server" would store; `subject` and `issuer` are the
 names in the certificate, up to 255 characters, or null, and anybody can have written them; `error` is the number of Windows, `0x800b0109`, or null.
@@ -209,6 +210,7 @@ adapter=PassTunnel AnyConnect
 | `left_out` | what the server sent and nobody can use, up to 20 entries of 64 characters, for the log |
 | `banner` | up to 2,048 characters, or null |
 | `udp` | true: DTLS is in use |
+| `udp_port` | the port of the server for DTLS, usually that of the input, or null if there is none. DTLS is tried before `up` and again after every break. It does not change while the program runs |
 | `tls`, `dtls` | how each is encrypted, or null |
 | `expires` | seconds until the server ends the session, or null |
 | `idle` | seconds without traffic after which it does, or null |
@@ -229,8 +231,8 @@ another address, the program ends with `settings_changed`, because what the serv
 | `requested` | standard input was closed | |
 | `session_refused` | the server does not know the session any more. A new sign-in is needed | |
 | `server_ended` | the server ended it: an administrator, a limit of time or of idleness | `message`: its words, up to 255 characters, or null. `limit`: `session` or `idle` if the time that the server named is up, else null |
-| `connection_lost` | the server did not come back within the time below | |
-| `no_connection` | nobody answered at the address, or the encryption did not come about | `detail` |
+| `connection_lost` | the server did not come back within the time below, or sent what cannot be understood | |
+| `no_connection` | nobody answered at the address, or the encryption did not come about. The cookie was not sent | `detail` |
 | `server_refused` | it answered, but gives no tunnel | `message`: its words, or null |
 | `certificate` | another key than `pin`. The cookie was not sent | `problem` is `changed`; `pin`: what was seen |
 | `no_adapter` | the adapter is missing, in use, or may not be opened | `detail` |
@@ -251,3 +253,28 @@ After `server_ended`, `session_refused`, `settings_changed` and `connection_lost
 | Stopping | at once, also while it connects. The program tells the server and is gone; if that hangs, it ends after 3 seconds with `logged_out` false. Give it 5, then kill it |
 
 Killed, it cannot tell the server anything: the session and the address in it stay taken until the server's limit.
+
+## The program itself
+
+The source is in `windows/PassTunnel.Connect`, and only `system-windows.c` has Windows in it:
+
+| File | |
+|---|---|
+| `connect.c` | the two uses, on the library's interface: forms, the server's key, the tunnel, deadlines, the end |
+| `input.c`, `settings.c`, `text.c` | what is read from standard input, what the server wants of the network, and what is written. They know nothing of the library's work, so that they can be tried with anything at all |
+| `system.h`, `system-windows.c` | what is needed of Windows: pipes, threads, the certificate check, the limit for memory |
+
+The library reports what happens in words. The program goes by the format of such a line, which is the library's own, never by what a server has put into it. **With a new
+version of openconnect, look at every string in `notice()` again.**
+
+`scripts/build-windows-connect.sh OUT` builds it with Docker on any computer, from pinned source and with the compiler of one day, so that a second build gives the same files. `OUT/connect` is
+what gets installed, all of it in one folder: `passtunnel-connect.exe`, `libopenconnect-5.dll`, `libgnutls-30.dll`, `libnettle-9.dll`, `libhogweed-7.dll`, `libgmp-10.dll` and `libtasn1-6.dll`. `OUT/licenses` and
+`OUT/source` go with it.
+
+### Tests
+
+`.github/workflows/windows-connect.yml` runs all of them.
+
+- `Tests/windows/connect/run-linux-tests.sh`: the program for Linux with the sanitizers of the compiler, against a server that behaves as badly as it is told to (`server.py`, `cases.py`), and a
+  fuzzer for `input.c`, `settings.c` and `text.c` (`fuzz.c`). It needs Docker only.
+- `Tests/windows/run-connect-tests.ps1`, on a runner: the real program against ocserv (`ocserv.sh`) and against the same bad server, both in WSL. The sign-ins run as a standard user, the tunnels as LOCAL SERVICE.

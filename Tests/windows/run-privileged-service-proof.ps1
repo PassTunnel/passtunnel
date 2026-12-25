@@ -7,8 +7,11 @@ param(
     [Parameter(Mandatory)] [string]$Token,
     # PassTunnelServiceCore.dll with the Swift runtime linked in.
     [Parameter(Mandatory)] [string]$Core,
-    # PassTunnelAppCore.dll, the same way.
-    [Parameter(Mandatory)] [string]$AppCore
+    # PassTunnelAppCore.dll, the same way. Not needed for "anyconnect".
+    [string]$AppCore,
+    # See run-openvpn-proof.ps1.
+    [ValidateSet('all', 'anyconnect')] [string]$Part = 'all',
+    [string]$Program
 )
 $ErrorActionPreference = 'Stop'
 
@@ -61,9 +64,9 @@ $removeNameRules = "Get-ChildItem -LiteralPath '$nameRules', '$policyRules' -Err
 
 # What the service and OpenVPN said last, so that the evidence alone explains a failure.
 function Write-LogTail {
-    foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log', 'openvpn-3.log', 'openvpn-4.log') {
+    foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log', 'openvpn-3.log', 'openvpn-4.log', 'connect.log') {
         $path = Join-Path $stateDir $name
-        if (!(Test-Path -LiteralPath $path)) { if ($name -notlike 'openvpn-*') { Write-Evidence "  no $name" }; continue }
+        if (!(Test-Path -LiteralPath $path)) { if ($name -notlike 'openvpn-*' -and $name -ne 'connect.log') { Write-Evidence "  no $name" }; continue }
         try { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
         catch { Write-Evidence "  ${name}: $($_.Exception.Message)" }
     }
@@ -79,6 +82,8 @@ function Step([string]$Title, [scriptblock]$Body) {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "service FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         Write-LogTail
+        # So that the next step does not fail for this one's session.
+        if ($Part -eq 'anyconnect') { try { $null = Invoke-Client $alice @('disconnect') } catch { Write-Evidence "  and it could not be disconnected: $($_.Exception.Message)" } }
     }
 }
 
@@ -371,7 +376,7 @@ function Wait-Clean {
 }
 
 function Save-ServiceLogs {
-    foreach ($name in 'openvpn.log', 'openvpn-2.log', 'openvpn-3.log', 'openvpn-4.log') {
+    foreach ($name in 'openvpn.log', 'openvpn-2.log', 'openvpn-3.log', 'openvpn-4.log', 'connect.log') {
         $source = Join-Path $stateDir $name
         if (Test-Path -LiteralPath $source) {
             Add-Content -LiteralPath (Join-Path $proofRoot 'service-openvpn.log') -Value (@("== $name") + @(Get-Content -LiteralPath $source))
@@ -682,7 +687,7 @@ function Assert-NoTrace([string[]]$Secrets) {
         foreach ($value in $wanted) { if ($text.Text.Contains($value)) { throw "A secret is in: $($text.Name)." } }
     }
     $names = @($files.Name | Sort-Object)
-    $unexpected = @($names | Where-Object { $_ -notmatch '^(journal(-[2-4])?\.json|openvpn(-[2-4])?\.log|service\.log)$' })
+    $unexpected = @($names | Where-Object { $_ -notmatch '^(journal(-[2-4]|-tap)?\.json|openvpn(-[2-4])?\.log|connect\.log|service\.log)$' })
     if ($unexpected.Count) { throw "Unexpected files: $($unexpected -join ', ')." }
     "no secret on $($texts.Count - $files.Count) command lines and in $($names -join ', ')"
 }
@@ -725,6 +730,7 @@ try {
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544'
     foreach ($target in @{ Project = "$PSScriptRoot/../../windows/PassTunnel.Service"; Folder = $installDir },
                         @{ Project = "$PSScriptRoot/privileged-service"; Folder = $toolDir }, @{ Project = "$PSScriptRoot/app"; Folder = $appDir }) {
+        if (!$AppCore -and $target.Folder -eq $appDir) { continue }
         & dotnet publish $target.Project -c Release --artifacts-path (Join-Path $proofRoot 'service-build') -o $target.Folder --nologo | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish of $($target.Project) failed with $LASTEXITCODE." }
     }
@@ -732,7 +738,7 @@ try {
     # The service only starts the OpenVPN in its own folder.
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $installDir 'openvpn')
     Copy-Item -Path "$openvpnBin\*" -Destination (Join-Path $installDir 'openvpn') -Recurse
-    Copy-Item -LiteralPath $AppCore -Destination (Join-Path $appDir 'PassTunnelAppCore.dll')
+    if ($AppCore) { Copy-Item -LiteralPath $AppCore -Destination (Join-Path $appDir 'PassTunnelAppCore.dll') }
     Invoke-Tool "$system32\icacls.exe" $installDir /setowner '*S-1-5-32-544' /T
     Step 'hostile inputs, without the service' {
         $output = & $exe policy-checks $installedCore
@@ -836,6 +842,11 @@ try {
     Write-Evidence "service: uplink $($uplink.ifIndex) $uplinkAddress, WSL $wslIndex, DNS server $oldServer replaced on $($oldDnsServers.Count) adapters"
 
     $baseline = Get-SettledState
+
+    if ($Part -eq 'anyconnect') {
+        . "$PSScriptRoot/privileged-service-anyconnect.ps1"
+        return
+    }
 
     # Names and folders somebody else has taken
     # The folder first: the service creates it at its first start that gets that far.
@@ -2241,6 +2252,7 @@ try {
     }
     $left = @(Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=TRUE' | Where-Object Name -in $users.Name)
     if ($left.Count) { $problems.Add("$($left.Count) test users remain") }
+    # In here, because one of the parts returns early.
+    if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
+    Write-Evidence "service: every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"
 }
-if ($problems.Count) { throw ("$($problems.Count) problems:`n" + ($problems -join "`n")) }
-Write-Evidence "service: every step passed$(if ($notShown.Count) { ", but this was not shown: $($notShown -join ', ')" })"

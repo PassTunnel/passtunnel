@@ -399,6 +399,9 @@ internal static class Native
     [DllImport("fwpuclnt")]
     public static extern uint FwpmSubLayerGetByKey0(IntPtr engine, ref Guid key, out IntPtr sublayer);
 
+    [DllImport("advapi32", SetLastError = true)]
+    public static extern bool SetKernelObjectSecurity(SafeHandle handle, uint what, IntPtr descriptor);
+
     [DllImport("fwpuclnt", CharSet = CharSet.Unicode)]
     public static extern uint FwpmGetAppIdFromFileName0(string file, out IntPtr id);
 

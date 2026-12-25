@@ -21,24 +21,37 @@ internal sealed record TunnelSetup(
         TunnelAddress tunnel, TunnelAdapter adapter, CheckedConfig config, ReportedRoutes reported, string[] pushed,
         IReadOnlyCollection<Route> others, Route? toServer, NameResolution resolution, IReadOnlyCollection<Neighbour>? neighbours = null)
     {
-        neighbours ??= [];
         // OpenVPN would have dropped these itself, had the service not been first.
         pushed = config.IgnoresPushedRoutes ? [] : [.. pushed.Where(option => PullFilters.LetThrough(config.PullFilters, option))];
         string[] Arguments(string name) =>
             [.. pushed.Where(option => option.StartsWith(name + " ")).Select(option => option.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1) ?? "")];
 
-        var plan = RoutePolicy.Plan(
-            tunnel, adapter.Luid, reported with { Ipv6Routes = [.. reported.Ipv6Routes, .. Arguments("route-ipv6")] }, others, toServer, neighbours);
-        var leftOut = new List<string>(plan.LeftOut);
-        leftOut.AddRange(Arguments("ifconfig-ipv6").Select(address => $"address {OpenVpnControl.Clean(address)} (IPv6)"));
+        return Make(
+            tunnel, adapter, reported with { Ipv6Routes = [.. reported.Ipv6Routes, .. Arguments("route-ipv6")] },
+            () => DnsPolicy.Read(config.DnsOptions, pushed.Where(option => option.StartsWith("dns ") || option.StartsWith("dhcp-option "))),
+            [.. Arguments("ifconfig-ipv6").Select(address => $"address {OpenVpnControl.Clean(address)} (IPv6)")], others, toServer, resolution, neighbours);
+    }
+
+    /// <param name="readDns">What the server wants of DNS, or null. Called once the routes are decided.</param>
+    /// <param name="alsoLeftOut">What the caller has left out.</param>
+    public static TunnelSetup Make(
+        TunnelAddress tunnel, TunnelAdapter adapter, ReportedRoutes reported, Func<DnsSettings?> readDns, string[] alsoLeftOut,
+        IReadOnlyCollection<Route> others, Route? toServer, NameResolution resolution, IReadOnlyCollection<Neighbour>? neighbours = null)
+    {
+        neighbours ??= [];
+        var plan = RoutePolicy.Plan(tunnel, adapter.Luid, reported, others, toServer, neighbours);
+        var leftOut = new List<string>([.. plan.LeftOut, .. alsoLeftOut]);
         var changes = new List<Change>(plan.Routes.Select(RouteChange.From));
         var summary = plan.IsFull ? "all IPv4 traffic" : $"{plan.Routes.Count(route => route.Adapter == adapter.Luid)} routes";
 
         string[] through = plan.IsFull ? ["0.0.0.0/0"]
-            : [$"{tunnel.Network}", .. plan.Routes.Where(route => route.Adapter == adapter.Luid).Select(route => $"{route.Prefix}")];
-        var info = new TunnelInfo($"{tunnel.Address}", through, [], []);
+            : [.. plan.Routes.Where(route => route.Adapter == adapter.Luid).Select(route => $"{route.Prefix}")];
+        // Its own network comes first, if it has one.
+        if (!plan.IsFull && (!tunnel.IsAlone || through.Length == 0)) through = [$"{tunnel.Network}", .. through];
+        string[] excluded = reported.HasNoGateway ? [.. plan.Routes.Where(route => route.Adapter != adapter.Luid && !plan.Ways.Contains(route)).Select(route => $"{route.Prefix}")] : [];
+        var info = new TunnelInfo($"{tunnel.Address}", through, [], [], excluded.Length == 0 ? null : excluded);
 
-        var dns = DnsPolicy.Read(config.DnsOptions, pushed.Where(option => option.StartsWith("dns ") || option.StartsWith("dhcp-option ")));
+        var dns = readDns();
         string[] kept = [];
         // It would be asked outside the tunnel for names that only it knows. A full tunnel uses none of these, see below.
         if (!plan.IsFull && dns?.Servers.Select(server => (Server: server, Reason: RoutePolicy.WhyNotAsked(server, tunnel, adapter.Luid, plan, others, neighbours)))
@@ -47,6 +60,17 @@ internal sealed record TunnelSetup(
             leftOut.AddRange([.. dns.LeftOut, .. lost.Select(one => $"DNS server {one.Server} ({one.Reason})")]);
             IPAddress[] left = [.. dns.Servers.Except(lost.Select(one => one.Server))];
             dns = left.Length == 0 ? null : dns with { Servers = left };
+        }
+        if (!plan.IsFull && dns is { OnlyThroughTunnel: true })
+        {
+            var outside = dns.Servers.Where(server => !RoutePolicy.GoesThroughTunnel(server, tunnel, adapter.Luid, plan, others)).ToArray();
+            leftOut.AddRange(outside.Select(server => $"DNS server {server} (not reached through the tunnel)"));
+            if (outside.Length == dns.Servers.Length)
+            {
+                leftOut.AddRange(dns.LeftOut);
+                dns = null;
+            }
+            else dns = dns with { Servers = [.. dns.Servers.Except(outside)] };
         }
         if (dns == null) summary += plan.IsFull ? "; no DNS server, so names do not resolve" : "; DNS as before";
         else
@@ -65,7 +89,7 @@ internal sealed record TunnelSetup(
                 summary += $"; outside the tunnel: {string.Join(", ", outside.AsEnumerable())}";
 
             // With a full tunnel, the servers of other adapters cannot be asked for the other names.
-            var isForAll = plan.IsFull || dns.Domains.Length == 0;
+            var isForAll = plan.IsFull || dns.IsForEveryName || dns.Domains.Length == 0;
             // With the dot a name stands for everything below it, without it for itself.
             static string[] Below(IEnumerable<string> domains) => [.. domains.Distinct().SelectMany(domain => new[] { domain, "." + domain })];
             // What it calls its own is the best guess at what only it knows. Beside "." it changes nothing for this connection, but a later one cannot have these names, nor all around them.

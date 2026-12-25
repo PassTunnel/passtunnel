@@ -22,7 +22,7 @@ internal sealed record TunnelAdapter(ulong Luid, Guid Id)
     internal static bool IsOurs(string id, string description, Func<string, object?> record) =>
         description.StartsWith(Driver) && Guid.TryParse(id, out var adapter) && AdapterDevice.Recorded(record).Contains(adapter);
 
-    private static object? Recorded(string name)
+    internal static object? Recorded(string name)
     {
         using var record = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key);
         return record?.GetValue(name);
@@ -61,7 +61,7 @@ internal sealed record TunnelAdapter(ulong Luid, Guid Id)
     }
 
     /// Windows itself gives an adapter without a connection a 169.254 address.
-    private static bool IsIdle(NetworkInterface adapter) =>
+    internal static bool IsIdle(NetworkInterface adapter) =>
         adapter.OperationalStatus != OperationalStatus.Up
         && !adapter.GetIPProperties().UnicastAddresses.Any(a =>
             a.Address.AddressFamily == AddressFamily.InterNetwork && !LinkLocal.Contains(a.Address));
@@ -155,6 +155,8 @@ internal static class IpHelper
     {
         var row = new Native.UnicastAddressRow { Address = ToSockAddr(tunnel.Address), InterfaceLuid = luid };
         if (Native.GetUnicastIpAddressEntry(ref row) != 0 || row.DadState != Preferred) return false;
+        // Its routes come later, and are looked at as those of any tunnel.
+        if (tunnel.IsAlone) return true;
         var peer = ToSockAddr(tunnel.Peer);
         return Native.GetBestRoute2(IntPtr.Zero, 0, IntPtr.Zero, ref peer, 0, out var route, out var source) == 0
             && route.InterfaceLuid == luid && source.Address == row.Address.Address;

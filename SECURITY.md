@@ -1228,12 +1228,15 @@ there is no option that connects a protected profile without the confirmation.
 
 ## Windows
 
-The app for Windows is a beta. It connects OpenVPN profiles only, up to four at once. Details are in
+The app for Windows is a beta. It connects OpenVPN and Cisco AnyConnect profiles, up to four at once, one of them AnyConnect. Details are in
 [docs/WINDOWS_PRIVILEGED_SERVICE.md](docs/WINDOWS_PRIVILEGED_SERVICE.md),
 [docs/WINDOWS_APP.md](docs/WINDOWS_APP.md) and [docs/WINDOWS_INSTALLER.md](docs/WINDOWS_INSTALLER.md).
 
 - **Privileges.** The app runs without administrator rights. A service that runs as LocalSystem starts OpenVPN and sets
   the address, routes and DNS. `openvpn.exe` itself runs as LOCAL SERVICE with few rights and may start no process.
+  So does `passtunnel-connect.exe`, which carries AnyConnect tunnels. The service checks everything it says as if the server had said it.
+- **Signing in to AnyConnect** is done by the app, as the user. The service gets no password and no code, only the session cookie, the server's
+  address and its key. The tunnel goes to that address and key or not at all. The cookie is in memory only, and in no log.
 - **Who may use the service.** Members of the local group `PassTunnel Users`, checked at each request. It accepts any
   program of such a user, not only PassTunnel: Windows does not protect a program from others of the same user, so a
   check of the app's signature would add no real boundary.

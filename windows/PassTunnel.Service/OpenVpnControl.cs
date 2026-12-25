@@ -311,15 +311,14 @@ internal sealed class ManagementListener : IDisposable
 /// Reads lines on a thread of its own until the other side closes, so that OpenVPN never waits for the service.
 internal sealed class LineReader
 {
-    private const int MaxLine = 8192;
     private readonly Thread thread;
 
-    /// `onLine` is called on the reader's thread. What is over 8 KiB of a line is left out.
-    public LineReader(Stream stream, Action<string> onLine)
+    /// `onLine` is called on the reader's thread. What is over `maxLine` bytes of a line is left out.
+    public LineReader(Stream stream, Action<string> onLine, int maxLine = 8192)
     {
         thread = new Thread(() =>
         {
-            var line = new byte[MaxLine];
+            var line = new byte[maxLine];
             var length = 0;
             var buffer = new byte[4096];
             try
@@ -332,7 +331,7 @@ internal sealed class LineReader
                             onLine(Encoding.UTF8.GetString(line, 0, length).TrimEnd('\r'));
                             length = 0;
                         }
-                        else if (length < MaxLine) line[length++] = value;
+                        else if (length < maxLine) line[length++] = value;
                     }
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException) { /* The end, too. */ }
@@ -377,7 +376,7 @@ internal sealed class LineQueue
     {
         lock (gate)
         {
-            if (isOver) throw new RefusedException("internal_error", "OpenVPN sent too much at once");
+            if (isOver) throw new RefusedException("internal_error", "the program sent too much at once");
             var taken = lines;
             lines = [];
             waiting = 0;

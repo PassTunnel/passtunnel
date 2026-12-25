@@ -177,6 +177,7 @@ internal sealed class Connections
         private TunnelAddress? address;
         private IPEndPoint? server;
         private TunnelSetup? setup;
+        private int? udpPort;
 
         /// What it has set besides the address. Not the list in `setup`: a way to a server can change.
         private readonly List<Change> changes = [];
@@ -187,14 +188,14 @@ internal sealed class Connections
 
         public Slot Slot => slot;
 
-        public FilterShare? Share => adapter == null ? null : new(adapter.Luid, server, setup is { IsFull: true }, setup is { BlocksIpv6: true });
+        public FilterShare? Share => adapter == null ? null : new(adapter.Luid, server, setup is { IsFull: true }, setup is { BlocksIpv6: true }, slot.Program, udpPort);
 
         public void Use(TunnelAdapter own)
         {
             lock (owner.gate) adapter = own;
         }
 
-        /// As soon as OpenVPN says where it connects to. From then on no other session gets in the way, neither with a route nor with the filter.
+        /// As soon as it is known where the program connects to. From then on no other session gets in the way, neither with a route nor with the filter.
         public void UseServer(IPEndPoint endpoint)
         {
             lock (owner.gate)
@@ -233,19 +234,35 @@ internal sealed class Connections
         }
 
         /// The routes, the filter and DNS. The filter comes first, so that nothing can get around the tunnel while the rest is set.
-        public TunnelSetup Apply(CheckedConfig config, ReportedRoutes reported, string[] pushed)
+        public TunnelSetup Apply(CheckedConfig config, ReportedRoutes reported, string[] pushed) =>
+            Apply(reported, (others, toServer, neighbours) => TunnelSetup.Make(address!, adapter!, config, reported, pushed, others, toServer, owner.names, neighbours));
+
+        /// The same for AnyConnect.
+        public TunnelSetup Apply(ConnectSettings settings)
+        {
+            var reported = settings.RoutesFor(server!);
+            udpPort = settings.UdpPort;
+            return Apply(reported, (others, toServer, neighbours) => TunnelSetup.Make(address!, adapter!, reported, settings.ReadDns, [], others, toServer, owner.names, neighbours));
+        }
+
+        private TunnelSetup Apply(ReportedRoutes reported, Func<List<Route>, Route?, Neighbour[], TunnelSetup> make)
         {
             lock (owner.gate)
             {
                 SetServer(reported.Server);
                 var others = owner.windows.Routes().Where(route => route.Adapter != adapter!.Luid).ToList();
-                setup = TunnelSetup.Make(address!, adapter!, config, reported, pushed, others, WayTo(reported.Server?.Address), owner.names, Neighbours());
+                setup = make(others, WayTo(reported.Server?.Address), Neighbours());
                 owner.UpdateFilter();
                 changes.AddRange(setup.Changes);
                 ways.UnionWith(setup.Ways);
                 slot.Journal.Make(setup.Changes);
                 return setup;
             }
+        }
+
+        public void SetMtu(int mtu)
+        {
+            lock (owner.gate) owner.windows.SetMtu(adapter!.Luid, mtu);
         }
 
         /// What is no longer as the session has set it, or null.

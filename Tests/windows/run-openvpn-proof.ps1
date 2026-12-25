@@ -2,8 +2,12 @@
 param(
     # PassTunnelServiceCore.dll for the privileged service.
     [Parameter(Mandatory)] [string]$Core,
-    # PassTunnelAppCore.dll for the app.
-    [Parameter(Mandatory)] [string]$AppCore
+    # PassTunnelAppCore.dll for the app. Not needed for "anyconnect".
+    [string]$AppCore,
+    # "anyconnect" is privileged-service-anyconnect.ps1 instead of all else, on a runner of its own.
+    [ValidateSet('all', 'anyconnect')] [string]$Part = 'all',
+    # The folder with passtunnel-connect.exe, for "anyconnect". Without it, only what a stand-in can show.
+    [string]$Program
 )
 
 $ErrorActionPreference = 'Stop'
@@ -206,12 +210,14 @@ try {
     if ($kernel -notmatch 'microsoft-standard') { throw 'Expected a WSL2 kernel.' }
     Write-Evidence 'Installing Linux server prerequisites'
     Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
-    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openvpn openssl python3 iproute2 tcpdump'
+    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openvpn ocserv openssl python3 iproute2 tcpdump'
     # For the last step of the service's proof, which does without it if need be. Now, because later the runner's DNS server is a decoy, and
     # apt-get then went on asking for 46 minutes.
-    Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 240 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null 2>&1 && echo Remote Desktop client installed || echo No Remote Desktop client' |
-        ForEach-Object { Write-Evidence $_ }
-    Invoke-Linux dpkg-query -W openvpn openssl python3 iproute2 tcpdump | ForEach-Object { Write-Evidence $_ }
+    if ($Part -eq 'all') {
+        Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 240 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null 2>&1 && echo Remote Desktop client installed || echo No Remote Desktop client' |
+            ForEach-Object { Write-Evidence $_ }
+    }
+    Invoke-Linux dpkg-query -W openvpn ocserv openssl python3 iproute2 tcpdump | ForEach-Object { Write-Evidence $_ }
 
     $shell = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wsl-server.sh'))
     [IO.File]::WriteAllText((Join-Path $proofRoot 'wsl-server.sh'), $shell.Replace("`r`n", "`n"))
@@ -256,7 +262,7 @@ $key
 
     # The privileged service, against the same server. It must leave the network as it was.
     try {
-        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core -AppCore $AppCore
+        & (Join-Path $PSScriptRoot 'run-privileged-service-proof.ps1') -ProfilePath $clientProfile -Token $token -Core $Core -AppCore $AppCore -Part $Part -Program $Program
     } catch {
         $failures.Add("privileged service phase failed: $($_.Exception.Message)")
         Write-Evidence "privileged service phase failed: $($_.Exception.Message)"
@@ -269,6 +275,7 @@ $key
         @{ Name = 'reconnect-2'; Notify = $false },
         @{ Name = 'kill'; Notify = $false }
     )) {
+        if ($Part -ne 'all') { break }
         try { Invoke-Trial $trial.Name $trial.Notify }
         catch {
             $message = "$($trial.Name) phase failed: $($_.Exception.Message)"
@@ -287,7 +294,7 @@ $key
                     if ($LASTEXITCODE -ne 0) { Write-Evidence 'Could not collect the Linux server log.' }
                 } catch { Write-Evidence "Linux server log unavailable: $($_.Exception.Message)" }
                 foreach ($name in 'sign-in-server.log', 'token-server.log', 'split-server.log', 'full-server.log', 'hostile-server.log',
-                    'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'tcp-server.log', 'overlap-server.log', 'second-full-server.log', 'greedy-server.log', 'much-server.log', 'leans-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
+                    'loopback-dns-server.log', 'narrow-server.log', 'app-server.log', 'tcp-server.log', 'overlap-server.log', 'second-full-server.log', 'greedy-server.log', 'much-server.log', 'leans-server.log', 'ac-split-server.log', 'ac-full-server.log', 'ac-names-server.log', 'ac-bad-server.log', 'ac-loop-server.log', 'sign-ins', 'dns-queries', 'first-packets', 'links') {
                     & wsl.exe -d $distro -u root --exec cat "$linuxRoot/$name" |
                         Set-Content -Encoding utf8 (Join-Path $proofRoot "$($name -replace '\.log$', '').log")
                 }

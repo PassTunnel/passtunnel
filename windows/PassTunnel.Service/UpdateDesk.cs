@@ -35,7 +35,7 @@ internal sealed class UpdateDesk(string? key, SessionManager sessions, string fo
     /// Refuses before the first byte of the installer whatever can be refused by then.
     public async Task<Reply> Handle(Caller caller, Request request, Stream pipe, CancellationToken stop)
     {
-        if (request is not { Statement: { } text, Config: null, Username: null, Secret: null, OneTime: null, ProfileId: null, SessionId: null, All: null }) return new("bad_request");
+        if (request is not { Statement: { } text, Config: null, Username: null, Secret: null, OneTime: null, ProfileId: null, SessionId: null, All: null, AnyConnect: null }) return new("bad_request");
         if (key == null || UpdateStatement.Read(text, key) is not { } about) return new(UpdateCodes.NotGenuine);
         if (!isNewer(about.Version)) return new(UpdateCodes.NotNewer);
         if (sessions.ObstacleToUpdate(caller.User) is { } obstacle) return obstacle;

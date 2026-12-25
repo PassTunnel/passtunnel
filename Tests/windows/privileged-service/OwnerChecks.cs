@@ -57,6 +57,9 @@ internal static class OwnerChecks
         /// The last one that was started.
         public FakeSession? Session { get; private set; }
 
+        /// What the last one of AnyConnect got.
+        public ConnectTarget? Target { get; private set; }
+
         /// The adapters, those that nobody uses first.
         public int[] Adapters { get; set; } = [1, 2, 3, 4];
         public bool AreSlow { get; set; }
@@ -73,7 +76,12 @@ internal static class OwnerChecks
             {
                 WhileChecking?.Invoke();
                 return Session = new FakeSession(owner, adapter) { IsSlow = AreSlow };
-            }, () => { WhileListing?.Invoke(); return Adapters; }, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled);
+            }, () => { WhileListing?.Invoke(); return Adapters; }, place => SignedIn.GetValueOrDefault(place, ""), () => Members, () => IsBeingInstalled,
+                (owner, target, _) =>
+                {
+                    Target = target;
+                    return Session = new FakeSession(owner, 0) { IsSlow = AreSlow };
+                });
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
@@ -168,7 +176,7 @@ internal static class OwnerChecks
         world = new World(core, by: Alice with { WindowsSession = 0 });
         world.Manager.CheckOwner();
         Check("so does one of a scheduled task, where nobody signs in", world.Session!.Stopped == null);
-        new SessionManager(core, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => null, () => false).CheckOwner();
+        new SessionManager(core, (_, _, _, _, _) => throw new InvalidOperationException(), () => [], _ => "", () => null, () => false, (_, _, _) => throw new InvalidOperationException()).CheckOwner();
 
         Several(core);
         OwnNames(core);

@@ -11,6 +11,9 @@ internal sealed record AdapterDevice(string Instance, bool IsOpenVpn, string? In
 {
     public const string HardwareId = "ovpn-dco", Networks = @"SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}";
 
+    /// What the installer calls the adapter of tap-windows6 for AnyConnect, and where its record has the GUID. Without the value there is none.
+    public const string TapName = "PassTunnel TAP", TapRecord = "TapAdapter";
+
     /// What the installer calls the adapters it makes, one for each connection that can be up at the same time. The first has the name from when there was only one.
     public static IReadOnlyList<string> Names { get; } = ["PassTunnel", "PassTunnel 2", "PassTunnel 3", "PassTunnel 4"];
 
