@@ -19,7 +19,7 @@ public static class Failures
     /// again alone.
     /// <param name="reason">`Reasons.OtherDriver` or `Reasons.NotAdded`. Null from a service that does not say it.</param>
     public static Failure NoAdapter(string? reason, bool sent = false) =>
-        new(FailureKind.Other, sent, (reason == Reasons.OtherDriver ? Texts.Reason_adapter_missing_other_driver : Texts.Reason_adapter_missing_anyconnect) + ".");
+        reason == Reasons.OtherDriver ? new(FailureKind.OldDriver, sent, Texts.Reason_adapter_missing_other_driver + ".") : new(FailureKind.Other, sent, Texts.Reason_adapter_missing_anyconnect + ".");
 
     /// <param name="sent">Whether the sign-in went to the server, or may have.</param>
     /// <param name="wasUp">It was connected before.</param>

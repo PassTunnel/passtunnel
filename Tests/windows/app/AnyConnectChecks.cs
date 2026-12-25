@@ -1722,9 +1722,13 @@ internal static class AnyConnectChecks
             world.Service.Tunnels["office"] = new("10.9.0.6", ["10.9.0.0/24"], [], []);
             world.Service.AnyConnectProblem = reason;
             world.Connect(office);
-            Same((FailureKind.Other, false, false, text + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary, Failed(office).Reason), $"{reason}: before");
+            var kind = reason == Reasons.OtherDriver ? FailureKind.OldDriver : FailureKind.Other;
+            Same((kind, false, false, text + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary, Failed(office).Reason), $"{reason}: before");
             That(world.SignIns.All.Count == 0 && !world.Service.Connects.Any() && !world.Files.Contents.ContainsKey("used-codes"), "it signs in before");
             That(office.Failure!.Message.EndsWith(Texts.NotSent), $"on the page: {office.Failure.Message}");
+            // A newer program alone is not always enough, and the user has to know which driver it is.
+            Same(kind == FailureKind.OldDriver ? $"{Texts.OldDriverProgramWhy} {Texts.OldDriverStillWhy}" : "", string.Join(' ', office.Failure.Facts.Select(fact => fact.Detail)), $"{reason}: what helps");
+            That(kind != FailureKind.OldDriver || (office.Failure.Message.Contains("TAP-Windows") && office.Failure.Facts[1].Detail!.Contains("“TAP-Windows”")), "the driver has no name");
             // OpenVPN has an adapter of its own, and nothing is ended for a connection that cannot come up.
             world.Service.Tunnels["work"] = new("10.8.0.6", ["10.8.0.0/24"], [], []);
             world.Connect(work);
@@ -1741,7 +1745,7 @@ internal static class AnyConnectChecks
             world.Disconnect(office);
             world.Service.AnswerConnect(new(ConnectCodes.AdapterMissing, Reason: reason));
             world.Connect(office);
-            Same((FailureKind.Other, true, false, text + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary, Failed(office).Reason), $"{reason}: after");
+            Same((kind, true, false, text + "."), (Failed(office).Kind, Failed(office).SignInSent, Failed(office).IsTemporary, Failed(office).Reason), $"{reason}: after");
         }
         // A service that does not say why, and OpenVPN, whose words stay.
         Same(Texts.Reason_adapter_missing_anyconnect + ".", Failures.Explain(new(ConnectCodes.AdapterMissing), true, false, isAnyConnect: true).Reason, "without a reason");

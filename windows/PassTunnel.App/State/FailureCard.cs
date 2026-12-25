@@ -180,6 +180,11 @@ public sealed class FailureCard
                 (Row, Long, Message) = (Texts.HostScanRow, Texts.HostScanLong, Texts.HostScanMessage + notSent);
                 Facts = [new(FactKind.Hint, Texts.AskItTeam, Texts.HostScanAskWhy)];
                 break;
+            case FailureKind.OldDriver:
+                (Row, Long, Message) = (Texts.OtherRow, Texts.OtherLong, failure.Reason + notSent);
+                // A newer program can leave its adapter on the old driver (docs/WINDOWS_INSTALLER.md).
+                Facts = [new(FactKind.Hint, Texts.OldDriverProgram, Texts.OldDriverProgramWhy), new(FactKind.Hint, Texts.OldDriverStill, Texts.OldDriverStillWhy)];
+                break;
             default:
                 (Row, Long) = (Texts.OtherRow, Texts.OtherLong);
                 Message = (WithWords(failure.Reason) + notSent).Trim();

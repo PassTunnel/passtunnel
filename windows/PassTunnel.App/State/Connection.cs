@@ -97,6 +97,8 @@ public enum FailureKind
     CodeWanted,
     /// The server asked for a code and got none in the time that it waits.
     CodeTooLate,
+    /// `adapter_missing` for Cisco AnyConnect, as another program has an older version of the driver.
+    OldDriver,
     /// The server wants something that this version does not do.
     SingleSignOn,
     ClientCertificate,
