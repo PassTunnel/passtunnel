@@ -340,6 +340,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 | `Tests/windows/app` with the library | the logic, with a made-up clock, service, program for the sign-in and clipboard. Runs on a Mac too |
 | the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance |
 | the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. Then it loses the connection and makes it again: `openvpn.exe` is killed, a route is taken away, the server goes silent, the process is held for 40 seconds, which is the closest a runner comes to sleep, and at the end the PC gets another gateway while the app waits. Each sign-in has a code of its own, and after Cancel none follows. With two connections at once: one ends, or loses its server and comes back by itself, while the other goes on; `status --json` has both, a new app finds both, and quitting ends both. Two in one network, and two with all traffic: the service refuses the second, and the next time the app knows it before it asks for anything. A user outside the group, and one whose service is stopped, get the right page |
+| `whole` with `anyconnect` | the same against ocserv, with the real `passtunnel-connect.exe`: a server that nobody trusts yet, its key after a yes, a code made when the server asks, one that is typed, a list of groups, beside OpenVPN, the question instead of a second one, the program of the tunnel is killed and the app signs in again with the next code, another key than the trusted one, a wrong password and a wrong code. Afterwards no cookie, password or secret is in a file or in the activity |
 | `Tests/windows/app-pictures` | every view in light and dark, with example data, and what can be dropped on them |
 | `Tests/windows/app-start` | the real window, for a new user and with a stored profile, in light and dark |
 
@@ -349,5 +350,5 @@ dotnet run --project Tests/windows/app -- LIBRARY
 dotnet run --project Tests/windows/app-pictures -- FOLDER
 ```
 
-The rest runs on GitHub: `whole` in the workflow "Windows OpenVPN tunnel", because it needs a server, and everything else in "Windows".
-**Not tried:** a real sleep, a real change from Wi-Fi to cable, and Windows ending the app for a sign-out or an update while it reconnects.
+The rest runs on GitHub: `whole` in the workflows "Windows OpenVPN tunnel" and "Windows AnyConnect tunnel", because it needs a server, and everything else in "Windows".
+**Not tried:** a real sleep, a real change from Wi-Fi to cable, and Windows ending the app for a sign-out or an update while it reconnects. With AnyConnect also: a server of Cisco itself, and a profile that a Mac has shared and Windows connects with.
