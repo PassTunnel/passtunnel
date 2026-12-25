@@ -1885,12 +1885,22 @@ try {
         Step 'all traffic in one, before a split one, and no second one with all traffic' {
             Invoke-WithFullTunnel {
                 $null = Connect-Named 'full'
-                Connect-Named 'split' $splitDetail
-                Assert-Several 'full', 'split'
+                # `corp.example` is the full one's own too, and it was first.
+                $said = Connect-Named 'split' '10.81.0.2/24, *; 1 routes; DNS as before'
+                $said
+                if ($said -cnotcontains 'left out: DNS for corp.example (another VPN connection has a rule for it)') { throw 'The reply does not say that the name stays with the first.' }
+                $assertBoth = {
+                    Assert-Sessions 'full', 'split'
+                    $null = Assert-Traffic $alice '10.82.0' '198.51.100.7'
+                    $null = Assert-Traffic $alice '10.81.0' '10.99.0.1'
+                    Assert-Name "$(New-Label).corp.example" '198.51.100.7' 'full'
+                }
+                & $assertBoth
                 "the other one: $(Assert-Reply (Invoke-Client $alice @('connect-as', 'second-full', (Join-Path $profileDir 'second-full.ovpn'))) 'full_tunnel_conflict' 'full')"
-                Assert-Several 'full', 'split'
+                & $assertBoth
                 Disconnect-Named 'full'
-                Assert-Several 'split'
+                Assert-Sessions 'split'
+                $null = Assert-Traffic $alice '10.81.0' '10.99.0.1'
                 Assert-NoFilter
                 if ((Get-PlainPage '[fd77:77::1]:18082') -cne 'plain') { throw 'IPv6 is still blocked.' }
                 Assert-Name "$(New-Label).proof.example" '192.0.2.99' 'decoy'
@@ -1909,7 +1919,7 @@ try {
                 Assert-Name "$(New-Label).corp.example" '198.51.100.7' 'full'
                 # Its server is on port 53 of an address that no tunnel has.
                 if (Test-Arrival '10.90.0.1') { throw 'Another program reaches port 53 of the VPN server past the tunnel.' }
-                "nobody else reaches it; Windows has blocked: $(Get-Blocked)"
+                'nobody else reaches its server'
             }
             Assert-AllUndone
         }
