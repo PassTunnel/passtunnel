@@ -2182,7 +2182,15 @@ try {
         { if ($recordMade) { Remove-Item -LiteralPath $recordKey -Recurse } }
         {
             foreach ($path in $profileDir, $unrelatedProfile, $otherProfile, $plantedElsewhere, $junctionTarget, $installDir, $toolDir) {
-                if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
+                # The programs of the proof work in one of them, and Windows can keep it a moment longer than the last of them runs (run 51700948838).
+                for ($i = 0; $path -and (Test-Path -LiteralPath $path); $i++) {
+                    try { Remove-Item -LiteralPath $path -Recurse -Force } catch {
+                        $running = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', '
+                        if ($i -ge 15) { throw "$($_.Exception.Message) Still running: $running" }
+                        if ($i -eq 0) { Write-Evidence "service: $path cannot be deleted yet; still running: $running" }
+                        Start-Sleep 1
+                    }
+                }
             }
         }
     )
