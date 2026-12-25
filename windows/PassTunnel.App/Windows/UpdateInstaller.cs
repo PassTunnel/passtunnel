@@ -49,7 +49,9 @@ internal sealed class UpdateInstaller : IUpdateInstaller
     /// As PassTunnel.Setup decides it too, which has the rights to. The service tells nobody about somebody else's connection, but Windows
     /// tells everybody which programs run.
     /// One question too many is better than none.
-    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"), ifUnknown: true);
+    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"), ifUnknown: true)
+        // The service starts it there. An app starts the same program for a sign-in, in the session of its user.
+        || Runs(Path.Combine(Folder, "connect", "passtunnel-connect.exe"), ifUnknown: true, process => process.SessionId == 0);
 
     public bool IsOpenElsewhere
     {

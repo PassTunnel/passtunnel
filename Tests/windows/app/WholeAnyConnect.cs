@@ -1,6 +1,7 @@
 using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.App.Windows;
 using PassTunnel.ServiceClient;
 using static PassTunnel.App.Checks.World;
 
@@ -66,6 +67,9 @@ internal static partial class WholeWay
         status = StatusOf(library)[office.Id];
         Same(("connected", office.Address), ((string?)status["state"], (string?)status["ip"]), "what the command says of the connection");
         var secrets = app.Cookies.ToList();
+        // What an update goes by, for everybody on the PC.
+        var installer = new UpdateInstaller();
+        That(installer.HasConnection, "an update would think that nobody is connected");
         said.Add("trusted after a question, and connected");
 
         // A new app finds it.
@@ -128,6 +132,7 @@ internal static partial class WholeWay
         edit.Save.Execute(null);
         app.Until(() => !app.State.HasDialog, "the other password in the profile");
         That(Fails(office, FailureKind.SignInRejected).SignInSent, "a wrong password counts as not sent");
+        That(!installer.HasConnection, "an update would think that somebody is connected");
         said.Add("a changed key and a wrong password refused");
 
         // Quitting while it signs in leaves nothing behind.
