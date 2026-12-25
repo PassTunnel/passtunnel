@@ -66,6 +66,8 @@ jobs:
   tunnel:
     name: AnyConnect tunnel and privileged service
     needs: program
+    # Without the program, the steps with the stand-in still say something.
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 140
     defaults:
