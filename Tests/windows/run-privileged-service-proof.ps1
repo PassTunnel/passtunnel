@@ -397,10 +397,13 @@ function Connect-Alice([string]$Path = $validProfile, [string]$Detail = '10.77.0
 # As the installer writes it. The service takes no other adapter, whatever its name.
 function Set-AdapterRecord([string[]]$More = @()) {
     if (!$recordMade -and (Test-Path -LiteralPath $recordKey)) { throw "$recordKey is there already." }
+    # As the installer does, only the values change: with -Force, New-Item would delete the key that the service reads. The adapters are not listed for their
+    # own GUIDs again, because Windows cannot always do that for a while after some were deleted (runs 51675064820 and 51724436773).
+    if (!$recordMade) { $null = New-Item -Path $recordKey }
     $script:recordMade = $true
-    $null = New-Item -Path $recordKey -Force
-    $null = New-ItemProperty -LiteralPath $recordKey -Name Adapter -PropertyType String -Value (Get-NetAdapter -Name $adapterName).InterfaceGuid
-    if ($More) { $null = New-ItemProperty -LiteralPath $recordKey -Name MoreAdapters -PropertyType MultiString -Value @($More | ForEach-Object { (Get-NetAdapter -Name $_).InterfaceGuid }) }
+    $null = New-ItemProperty -LiteralPath $recordKey -Name Adapter -PropertyType String -Value $adapterGuid -Force
+    if ($More) { $null = New-ItemProperty -LiteralPath $recordKey -Name MoreAdapters -PropertyType MultiString -Value @($More | ForEach-Object { (Get-NetAdapter -Name $_).InterfaceGuid }) -Force }
+    elseif ($null -ne (Get-Item -LiteralPath $recordKey).GetValue('MoreAdapters')) { Remove-ItemProperty -LiteralPath $recordKey -Name MoreAdapters }
 }
 
 # Routes, DNS and the filter. Every name is used once, so that no answer comes from a cache.
@@ -739,6 +742,7 @@ try {
 
     Invoke-Tool "$openvpnBin\tapctl.exe" create --name $adapterName --hwid ovpn-dco
     $adapterCreated = $true
+    $adapterGuid = (Get-NetAdapter -Name $adapterName).InterfaceGuid
     Set-AdapterRecord
     $adapterIndex = (Get-NetAdapter -Name $adapterName).ifIndex
     $group = $computer.Create('Group', $groupName)
@@ -1717,6 +1721,7 @@ try {
             if (!$adapterCreated) {
                 Invoke-Tool "$openvpnBin\tapctl.exe" create --name $adapterName --hwid ovpn-dco
                 $script:adapterCreated = $true
+                $script:adapterGuid = (Get-NetAdapter -Name $adapterName).InterfaceGuid
                 Set-AdapterRecord
                 $script:adapterIndex = (Get-NetAdapter -Name $adapterName).ifIndex
                 $script:baseline = Get-SettledState
@@ -2060,7 +2065,6 @@ try {
             try { if (!@(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object Name -in $moreAdapters).Count) { break } } catch { Write-Evidence "service: the adapters are not deleted yet: $($_.Exception.Message)" }
             Start-Sleep 1
         }
-        # It lists the adapters too (run 51706910781).
         Set-AdapterRecord
         if ($oldBaseline) { $baseline = Get-SettledState }
     }
