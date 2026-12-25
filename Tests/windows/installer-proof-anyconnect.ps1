@@ -73,10 +73,10 @@ Step 'a split tunnel' {
 }
 Step 'beside OpenVPN, in both orders' {
     Connect-Split
-    Connect-User $alice
+    Connect-User $alice 'openvpn'
     Assert-Page '10.73.0.80' $address
     Disconnect-All
-    Connect-User $alice
+    Connect-User $alice 'openvpn'
     Connect-Split
     Disconnect-All
     Assert-Same $network { Get-NetworkState } 60 $ofWindows
@@ -115,7 +115,7 @@ Step 'the program is killed, and then the service, which Windows starts again' {
 Step 'an update ends the connections, and AnyConnect goes on with the same adapter' {
     $adapter = (Get-NetAdapter -Name 'PassTunnel TAP').InterfaceGuid
     Connect-Split
-    Connect-User $alice
+    Connect-User $alice 'openvpn'
     Invoke-Installer $NewVersion 0
     Assert-Installed $NewVersion
     if (Get-Process -Name passtunnel-connect, openvpn -ErrorAction SilentlyContinue) { throw 'A program is left.' }

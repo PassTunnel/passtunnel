@@ -48,7 +48,6 @@ jobs:
 
       - name: Build passtunnel-connect.exe
         id: build
-        if: hashFiles('scripts/build-windows-connect.sh') != ''
         timeout-minutes: 50
         run: |
           scripts/build-windows-connect.sh "$RUNNER_TEMP/connect"

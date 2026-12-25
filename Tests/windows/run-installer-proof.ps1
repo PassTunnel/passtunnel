@@ -73,6 +73,8 @@ function Step([string]$Title, [scriptblock]$Body) {
             $path = Join-Path $installDir "state\$name"
             if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
         }
+        # Its connections would be in the way of the next steps.
+        if ($Part -ceq 'anyconnect') { try { $null = Invoke-Client $alice @('disconnect') } catch { Write-Evidence "  and it could not be disconnected: $($_.Exception.Message)" } }
     }
 }
 
@@ -164,9 +166,10 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
     "$($Reply.code) $said".Trim()
 }
 
-function Connect-User($User) {
+# With an ID beside other connections. Without one it has to be alone.
+function Connect-User($User, [string]$Id) {
     $began = [DateTime]::UtcNow.ToString('HH:mm:ss.fff')
-    $reply = Invoke-Client $User @('connect', $profilePath)
+    $reply = Invoke-Client $User $(if ($Id) { @('connect-as', $Id, $profilePath) } else { @('connect', $profilePath) })
     # All of it and each time: the next connect starts a new log.
     $log = Join-Path $installDir 'state\openvpn.log'
     "[$began] connect: $($reply.code) $($reply.reason)", $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }) | Add-Content -LiteralPath (Join-Path $results 'client.log')
