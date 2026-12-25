@@ -468,7 +468,9 @@ static void notice(int level, const char *format, const char *text)
 		keep_words(after(text, "Got inappropriate HTTP CONNECT response: "));
 	} else if (after(format, "VPN service unavailable; reason: ")) {
 		seen.is_refused = true;
-		keep_words(after(text, "VPN service unavailable; reason: "));
+		rest = after(text, "VPN service unavailable; reason: ");
+		/* The library's own word when the server gave no reason. */
+		keep_words(rest && !after(rest, "<unknown>") ? rest : "");
 	} else if (after(format, "Received server disconnect")) {
 		/* Received server disconnect: b0 'words' */
 		seen.server_ended = true;

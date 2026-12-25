@@ -349,6 +349,7 @@ def tunnels():
         tunnel(name, {"why": "bad_settings", "detail": lambda detail: bool(detail)})
     tunnel("refused", {"why": "session_refused", "logged_out": False})
     tunnel("unavailable", {"why": "server_refused", "message": "No free address"})
+    tunnel("no-reason", {"why": "server_refused", "message": None})
     tunnel("ends", {"why": "server_ended", "message": "Your. session \"is\" over", "limit": None}, up=normal)
     tunnel("terminates", {"why": "server_ended", "message": None, "limit": None}, up=normal)
     tunnel("session-limit", {"why": "server_ended", "limit": "session"}, up={"expires": lambda s: s <= 5})
