@@ -44,13 +44,29 @@ internal static class TrustedPath
 }
 
 /// One of the adapters, with the files of the session that uses it. A session has all of it for itself.
-/// The first one's files have the names from when there was only one, so what an older version has left is still undone.
-internal sealed class Slot(int number, string folder, INetwork network)
+internal sealed class Slot
 {
-    public int Number => number;
-    public string AdapterName => TunnelAdapter.NameOf(number);
-    public string LogPath { get; } = Path.Combine(folder, number == 1 ? "openvpn.log" : $"openvpn-{number}.log");
-    public Journal Journal { get; } = new(Path.Combine(folder, number == 1 ? "journal.json" : $"journal-{number}.json"), network);
+    public string AdapterName { get; }
+
+    /// What carries the tunnel.
+    public string Program { get; }
+    public string LogPath { get; }
+    public Journal Journal { get; }
+
+    private Slot(string adapterName, string program, string log, string journal, string folder, INetwork network)
+    {
+        (AdapterName, Program, LogPath) = (adapterName, program, Path.Combine(folder, log));
+        Journal = new(Path.Combine(folder, journal), network);
+    }
+
+    /// For OpenVPN. The first one's files have the names from when there was only one, so what an older version has left is still undone.
+    public Slot(int number, string folder, INetwork network) : this(
+        TunnelAdapter.NameOf(number), OpenVpnArguments.Program, number == 1 ? "openvpn.log" : $"openvpn-{number}.log", number == 1 ? "journal.json" : $"journal-{number}.json", folder, network) { }
+
+    public static Slot ForAnyConnect(string folder, INetwork network) => new(TapAdapter.Name, ConnectProgram.Path, "connect.log", "journal-tap.json", folder, network);
+
+    /// Those of OpenVPN by their number, and after them the one for AnyConnect.
+    public static Slot[] All(string folder, INetwork network) => [.. Enumerable.Range(1, TunnelAdapter.Most).Select(number => new Slot(number, folder, network)), ForAnyConnect(folder, network)];
 }
 
 /// Where the service keeps its logs and the journals; never a config or a password. It is below the
@@ -83,7 +99,7 @@ internal sealed class StateDirectory
         }
         TrustedPath.Check(directory, secret: true);
         Log.Path = Path.Combine(DirectoryPath, "service.log");
-        Connections = new Connections(new WindowsNetwork(), NameResolution.Windows, network => [.. Enumerable.Range(1, TunnelAdapter.Most).Select(number => new Slot(number, DirectoryPath, network))]);
+        Connections = new Connections(new WindowsNetwork(), NameResolution.Windows, network => Slot.All(DirectoryPath, network));
     }
 }
 

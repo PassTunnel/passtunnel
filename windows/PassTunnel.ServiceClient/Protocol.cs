@@ -99,7 +99,7 @@ public static class ConnectCodes
     /// <summary>This user is connected with this profile, or the request names none and this user has any connection.</summary>
     public const string AlreadyConnected = "already_connected";
 
-    /// <summary>Every network adapter that the installer has made has a connection of this user.</summary>
+    /// <summary>Every network adapter that the installer has made for OpenVPN has a connection of this user, or there are as many connections of all kinds.</summary>
     public const string TooMany = "too_many_connections";
 
     /// <summary>This user has an AnyConnect connection, and there is one at a time. The detail is its <c>ProfileId</c>, and nothing else. OpenVPN can go beside it.</summary>

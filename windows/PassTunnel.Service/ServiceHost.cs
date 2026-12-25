@@ -84,7 +84,8 @@ internal static class ServiceHost
 
         var manager = new SessionManager(
             core, (owner, config, credentials, adapter, profile) => new Session(owner, config, credentials, state, state.Connections.Slots[adapter - 1], profile),
-            TunnelAdapter.There, WindowsSession.UserOf, Membership.Read, () => UpdateDesk.IsBeingInstalled);
+            TunnelAdapter.There, WindowsSession.UserOf, Membership.Read, () => UpdateDesk.IsBeingInstalled,
+            (owner, target, profile) => new ConnectSession(owner, target, ConnectSurroundings.OfThisComputer(state), state.Connections.Slots[^1], profile));
         if (UpdateDesk.IsBeingInstalled) Log.Write("an installer is at work, so nobody connects until it is done");
         sessions = manager;
         var updates = UpdateDesk.OfThisComputer(manager, state);

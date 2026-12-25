@@ -214,7 +214,7 @@ internal static class NetworkChecks
     private static TunnelSetup SetUp(ReportedRoutes reported, string[] pushed, CheckedConfig? config = null, Route[]? others = null, FakeRules? rules = null) => TunnelSetup.Make(
         Address, Adapter, config ?? new CheckedConfig([], ["1.2"]), reported, pushed, others ?? Home, Default, new NameResolution(rules ?? new FakeRules()));
 
-    private static FilterRule[] Filter(TunnelSetup setup) => TunnelFilter.Rules(new FilterShare(Tunnel, Server, setup.IsFull, setup.BlocksIpv6));
+    private static FilterRule[] Filter(TunnelSetup setup) => TunnelFilter.Rules(new FilterShare(Tunnel, Server, setup.IsFull, setup.BlocksIpv6, OpenVpnArguments.Program));
 
     private static void Setup()
     {
@@ -282,12 +282,13 @@ internal static class NetworkChecks
     }
 
     /// What Windows does with the rules: of those that match, the highest weight decides, and without one the connection is allowed.
-    internal static bool Passes(FilterRule[] rules, string address, int port, ulong adapter, bool isOpenVpn = false)
+    internal static bool Passes(FilterRule[] rules, string address, int port, ulong adapter, bool isOpenVpn = false, string? program = null, bool isUdp = false)
     {
         var remote = IPAddress.Parse(address);
         bool Matches(Condition condition) => condition.Field switch
         {
-            Field.OpenVpn => isOpenVpn,
+            Field.Program => condition.Program == (isOpenVpn ? OpenVpnArguments.Program : program),
+            Field.Protocol => condition.Number == (isUdp ? 17ul : 6),
             Field.IsLoopback => IPAddress.IsLoopback(remote),
             Field.Adapter => condition.Number == adapter,
             Field.RemotePort => condition.Number == (ulong)port,
@@ -306,7 +307,7 @@ internal static class NetworkChecks
 
     private static void Filters()
     {
-        var full = TunnelFilter.Rules(new FilterShare(Tunnel, Server, BlocksDns: true, BlocksIpv6: true));
+        var full = TunnelFilter.Rules(new FilterShare(Tunnel, Server, BlocksDns: true, BlocksIpv6: true, OpenVpnArguments.Program));
         Check("DNS goes through the tunnel", Passes(full, "10.77.0.1", 53, Tunnel) && Passes(full, "198.51.100.7", 53, Tunnel));
         Check("and nowhere else", !Passes(full, "192.168.1.1", 53, Lan) && !Passes(full, "198.51.100.7", 53, Lan) && !Passes(full, "fe80::1", 53, Lan) && !Passes(full, "2001:db8::1", 53, Lan));
         Check("a resolver on this computer can be asked", Passes(full, "127.0.0.1", 53, 9) && Passes(full, "::1", 53, 9));
@@ -314,17 +315,17 @@ internal static class NetworkChecks
         Check("except to find neighbours", Passes(full, "fe80::1", 0, Lan) && Passes(full, "ff02::1", 0, Lan) && Passes(full, "::1", 443, 9));
         Check("other IPv4 is left to the routes", Passes(full, "192.168.1.20", 445, Lan) && Passes(full, "198.51.100.7", 443, Tunnel));
         Check("a VPN server on port 53 stays reachable, and only there",
-            Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.10", 53, Lan, isOpenVpn: true)
-            && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.11", 53, Lan, isOpenVpn: true) && !Passes(full, "192.0.2.10", 53, Lan, isOpenVpn: true));
-        Check("for openvpn.exe alone", !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "192.0.2.10", 53, Lan));
-        var ipv6Server = TunnelFilter.Rules(new FilterShare(Tunnel, new(IPAddress.Parse("2001:db8::9"), 1194), true, true));
+            Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true, OpenVpnArguments.Program)), "192.0.2.10", 53, Lan, isOpenVpn: true)
+            && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true, OpenVpnArguments.Program)), "192.0.2.11", 53, Lan, isOpenVpn: true) && !Passes(full, "192.0.2.10", 53, Lan, isOpenVpn: true));
+        Check("for openvpn.exe alone", !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true, OpenVpnArguments.Program)), "192.0.2.10", 53, Lan));
+        var ipv6Server = TunnelFilter.Rules(new FilterShare(Tunnel, new(IPAddress.Parse("2001:db8::9"), 1194), true, true, OpenVpnArguments.Program));
         Check("a VPN server with an IPv6 address, too", Passes(ipv6Server, "2001:db8::9", 1194, Lan, true) && !Passes(ipv6Server, "2001:db8::9", 1194, Lan) && !Passes(ipv6Server, "2001:db8::9", 443, Lan, true)
             && !Passes(ipv6Server, "2001:db8::a", 1194, Lan, true));
         Check("IPv4 from a socket for both kinds passes as other IPv4 does", Passes(full, "::ffff:198.51.100.7", 443, Tunnel) && Passes(full, "::ffff:192.168.1.20", 445, Lan)
-            && Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "::ffff:198.51.100.7", 443, Lan));
+            && Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true, OpenVpnArguments.Program)), "::ffff:198.51.100.7", 443, Lan));
         Check("and so does its DNS", !Passes(full, "::ffff:192.168.1.1", 53, Lan) && Passes(full, "::ffff:10.77.0.1", 53, Tunnel));
-        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true)), "::ffff:192.0.2.10", 53, Lan, isOpenVpn: true));
-        Check("IPv6 alone leaves DNS as it is", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "192.168.1.1", 53, Lan) && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true)), "2001:db8::1", 443, Lan));
+        Check("also to a VPN server on port 53", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, new(Server.Address, 53), true, true, OpenVpnArguments.Program)), "::ffff:192.0.2.10", 53, Lan, isOpenVpn: true));
+        Check("IPv6 alone leaves DNS as it is", Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true, OpenVpnArguments.Program)), "192.168.1.1", 53, Lan) && !Passes(TunnelFilter.Rules(new FilterShare(Tunnel, Server, false, true, OpenVpnArguments.Program)), "2001:db8::1", 443, Lan));
     }
 
     /// The rules in memory. What was done is in `Done`, in order.

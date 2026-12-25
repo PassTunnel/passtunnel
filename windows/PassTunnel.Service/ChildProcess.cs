@@ -5,10 +5,24 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
+/// A program that carries a tunnel, so that the checks can use something else.
+internal interface IProgramProcess : IDisposable
+{
+    int Id { get; }
+    WaitHandle Exited { get; }
+
+    /// Only once the process has ended.
+    uint ExitCode { get; }
+    Stream Input { get; }
+
+    /// What the process prints, errors included.
+    Stream Output { get; }
+}
+
 /// A process that is in a kill-on-close job from its first instruction. Only the service holds the job, so the
 /// process cannot outlive the service, however the service ends, and no process id is ever used to stop it.
 /// It has few rights (`LowRights`), can start no other process, and gets nothing of the service but two pipes.
-internal sealed class ChildProcess : IDisposable
+internal sealed class ChildProcess : IProgramProcess
 {
     private readonly SafeFileHandle job;
     private readonly AnonymousPipeServerStream input = new(PipeDirection.Out, HandleInheritability.Inheritable);
@@ -17,11 +31,8 @@ internal sealed class ChildProcess : IDisposable
     public int Id { get; }
     public WaitHandle Exited { get; }
     public Stream Input => input;
-
-    /// What the process prints, errors included.
     public Stream Output => output;
 
-    /// Only once the process has ended.
     public uint ExitCode
     {
         get
@@ -133,7 +144,7 @@ internal sealed class ChildProcess : IDisposable
     }
 }
 
-/// The account openvpn.exe runs as, so that a flaw in OpenVPN is not a way to SYSTEM.
+/// The account that openvpn.exe and passtunnel-connect.exe run as, so that a flaw in one of them is not a way to SYSTEM.
 internal static class LowRights
 {
     /// LOCAL SERVICE, which may do little more than a user, without its privileges (it could impersonate others who

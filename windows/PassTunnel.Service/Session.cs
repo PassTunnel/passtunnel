@@ -3,91 +3,27 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
-/// One run of openvpn.exe, from its start until nothing of it is left. Others can run beside it, each on an adapter of its own (`Connections`). A thread of its own does all of it, so
-/// that a dead process is cleaned up without anybody asking.
-internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state, Slot slot, string? profileId) : ISession
+/// One run of openvpn.exe, from its start until nothing of it is left. Others can run beside it, each on an adapter of its own (`Connections`).
+internal sealed class Session(string owner, CheckedConfig config, Credentials? credentials, StateDirectory state, Slot slot, string? profileId) : SessionThread(owner)
 {
-    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(PipeClient.ConnectSeconds);
-    private static readonly TimeSpan LossTimeout = TimeSpan.FromSeconds(3), OpenTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly Stopwatch connecting = new();
-    private readonly ManualResetEvent stopRequested = new(false);
-    private readonly TaskCompletionSource<Reply> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource<Reply> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private OpenVpnControl? control;
     private FileStream? sign;
     private OpenVpnLog? log;
     private Connections.Connection? connection;
-    private string? stopReason;
 
-    public string Owner => owner;
-    public Reply Status => connected.Task.IsCompleted ? connected.Task.Result : new Reply("connecting");
+    protected override bool MaySignInBeSent => control?.MayHaveSentSignIn ?? false;
 
-    public Task<Reply> Connected => connected.Task;
-    public Task<Reply> Ended => ended.Task;
-
-    public void RequestStop(string reason)
+    protected override void Wipe()
     {
-        Interlocked.CompareExchange(ref stopReason, reason, null);
-        stopRequested.Set();
-    }
-
-    private Reply Stopped => new("disconnected", Reason: stopReason);
-
-    public void Start(Action<Reply> onEnd) => new Thread(() =>
-    {
-        connecting.Start();
-        var end = Conclude(Run, CleanUp, () => control?.MayHaveSentSignIn ?? false);
         credentials?.Dispose();
         config.Wipe();
-        onEnd(end);
-        connected.TrySetResult(end);
-        ended.SetResult(end);
-    }) { IsBackground = true }.Start();
-
-    private void CleanUp() => CleanUp(() => connection?.End(), () => log?.Close(), () => sign?.Dispose());
-
-    /// The sign at the very end: by it the setup sees that it is over.
-    internal static void CleanUp(Action undo, Action closeLog, Action removeSign)
-    {
-        try { undo(); }
-        finally
-        {
-            try { closeLog(); }
-            finally { removeSign(); }
-        }
     }
 
-    /// However a session ends, its reply has the first reason, and says whether the sign-in was sent.
-    internal static Reply Conclude(Func<Reply> run, Action cleanUp, Func<bool> maySignInBeSent)
-    {
-        var end = Try(run);
-        var cleaned = Try(() => { cleanUp(); return end; });
-        if (cleaned != end)
-        {
-            Log.Write($"cleanup: {cleaned}");
-            if (end.Code != cleaned.Code) end = end with { Detail = $"{end.Detail}; {cleaned.Code} {cleaned.Detail}".TrimStart(' ', ';') };
-        }
-        return end with { SignInSent = maySignInBeSent() };
+    protected override void CleanUp() => CleanUp(() => connection?.End(), () => log?.Close(), () => sign?.Dispose());
 
-        static Reply Try(Func<Reply> action)
-        {
-            try { return action(); }
-            catch (RefusedException e) { return e.Reply; }
-            catch (System.ComponentModel.Win32Exception e)
-            {
-                Log.Write(e.ToString());
-                return new Reply("internal_error", $"Windows error {e.NativeErrorCode}");
-            }
-            catch (Exception e)
-            {
-                Log.Write(e.ToString());
-                return new Reply("internal_error", e.GetType().Name);
-            }
-        }
-    }
-
-    private Reply Run()
+    protected override Reply Run()
     {
         // From here to the end of `CleanUp`.
         sign = state.Sign();
@@ -236,8 +172,7 @@ internal sealed class Session(string owner, CheckedConfig config, Credentials? c
                 var detail = $"{address}, usable {(usable!.Value - added).TotalMilliseconds:0} ms after it was added; {setup.Summary}";
                 Log.Write($"connected: {detail}; completed at {completed}, added at {added}");
                 foreach (var line in setup.Log) Log.Write(line);
-                connected.TrySetResult(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel,
-                    Since: DateTimeOffset.UtcNow, ConnectMilliseconds: connecting.ElapsedMilliseconds));
+                ComeUp(new Reply("connected", detail, SignInSent: credentials != null, setup.LeftOut, setup.Tunnel));
             }
             else if (clock.Elapsed > ConnectTimeout) return new Reply("connect_failed", control.Step, Reason: Reasons.Timeout);
         }

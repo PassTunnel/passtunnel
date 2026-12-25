@@ -4,14 +4,16 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
+/// `PrefixLength` 32: only the address, with no network around it.
 internal sealed record TunnelAddress(IPAddress Address, int PrefixLength)
 {
     private uint Mask => uint.MaxValue << (32 - PrefixLength);
     public IPNetwork Network => new(Ipv4.FromBits(Ipv4.Bits(Address) & Mask), PrefixLength);
 
-    public bool IsHost => Ipv4.Bits(Address) != (Ipv4.Bits(Address) & Mask) && Ipv4.Bits(Address) != (Ipv4.Bits(Address) | ~Mask);
+    public bool IsAlone => PrefixLength == 32;
+    public bool IsHost => IsAlone || Ipv4.Bits(Address) != (Ipv4.Bits(Address) & Mask) && Ipv4.Bits(Address) != (Ipv4.Bits(Address) | ~Mask);
 
-    /// Some other address in the tunnel's network, to ask Windows which way it would send to it.
+    /// Some other address in the tunnel's network, to ask Windows which way it would send to it. There is none if it `IsAlone`.
     public IPAddress Peer
     {
         get
@@ -36,7 +38,7 @@ internal static class AddressPolicy
 
     public static void Check(TunnelAddress tunnel, IEnumerable<IPNetwork> routesOfOtherAdapters, IPAddress? server)
     {
-        if (tunnel.PrefixLength is < 16 or > 30 || !tunnel.IsHost
+        if (tunnel.PrefixLength is not (>= 16 and <= 30 or 32) || !tunnel.IsHost
             || !PrivateNetworks.Any(network => network.Contains(tunnel.Address)))
             throw new RefusedException("address_not_allowed", tunnel.ToString());
         if (server is { AddressFamily: AddressFamily.InterNetwork } && tunnel.Network.Contains(server))

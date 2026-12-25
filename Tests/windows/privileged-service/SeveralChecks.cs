@@ -9,9 +9,9 @@ namespace PassTunnel.Service.Tests;
 /// Several sessions at once, on a computer that is made up: it has a table of routes, name rules and a filter, and does with them what Windows does.
 internal static class SeveralChecks
 {
-    private const ulong Lan = 1;
+    internal const ulong Lan = 1;
 
-    private sealed class Computer : IWindowsNetwork, INameRules
+    internal sealed class Computer : IWindowsNetwork, INameRules
     {
         public List<Route> Table { get; } = [NetworkChecks.Way(Lan, "0.0.0.0/0", "192.168.1.1"), NetworkChecks.Way(Lan, "192.168.1.0/24"), NetworkChecks.Way(Lan, "192.168.1.5/32")];
         public Dictionary<string, NameRuleChange> Rules { get; } = [];
@@ -41,7 +41,8 @@ internal static class SeveralChecks
 
         public Route? WayTo(IPAddress address, IReadOnlySet<ulong>? without = null) =>
             Table.Where(route => route.Prefix.Contains(address) && without?.Contains(route.Adapter) != true).OrderByDescending(route => route.Prefix.PrefixLength).ThenBy(route => route.Adapter).FirstOrDefault();
-        public void SetMtu(ulong adapter, int mtu) { }
+        public Dictionary<ulong, int> Mtus { get; } = [];
+        public void SetMtu(ulong adapter, int mtu) => Mtus[adapter] = mtu;
 
         public IFilter OpenFilter(FilterRule[] rules)
         {
@@ -100,7 +101,8 @@ internal static class SeveralChecks
             Rules.Values.SelectMany(rule => rule.Names.Where(other => NameResolution.IsCovered(name, other) && (other.StartsWith('.') || other == name)).Select(other => (other.Length, rule.Servers)))
                 .OrderByDescending(found => found.Length).FirstOrDefault().Servers ?? "";
 
-        public bool Passes(string address, int port, bool isOpenVpn = false) => WayTo(IPAddress.Parse(address)) is { } way && (Current == null || NetworkChecks.Passes(Current.Rules, address, port, way.Adapter, isOpenVpn));
+        public bool Passes(string address, int port, bool isOpenVpn = false, string? program = null) =>
+            WayTo(IPAddress.Parse(address)) is { } way && (Current == null || NetworkChecks.Passes(Current.Rules, address, port, way.Adapter, isOpenVpn, program));
 
         /// Who carries what goes to this address.
         public ulong To(string address) => WayTo(IPAddress.Parse(address))?.Adapter ?? 0;
@@ -108,12 +110,16 @@ internal static class SeveralChecks
 
     /// A VPN as its server sends it. Its adapter's number is its slot's and ten, and its gateway the first address of its network.
     /// <param name="Past">Routes past the tunnel, to the gateway `NetGateway`.</param>
-    private sealed record Vpn(
+    /// <param name="IsConnect">Of AnyConnect: on the fifth slot, with an address and no network of its own.</param>
+    internal sealed record Vpn(
         string Name, int Slot, string Address, string Server, string[] Routes, string? Dns = null, string[]? Domains = null, bool IsFull = false, int Prefix = 24, string[]? Past = null,
-        string NetGateway = "192.168.1.1", int Port = 1194, string[]? Search = null)
+        string NetGateway = "192.168.1.1", int Port = 1194, string[]? Search = null, bool IsConnect = false)
     {
         public ulong Adapter => (ulong)Slot + 10;
-        public string Gateway => $"{new TunnelAddress(IPAddress.Parse(Address), Prefix).Peer}";
+        public string Program => IsConnect ? ConnectProgram.Path : OpenVpnArguments.Program;
+        public ConnectSettings Settings => new(
+            IPAddress.Parse(Address), Prefix, 1400, IsFull, [.. Routes.Select(IPNetwork.Parse)], [.. (Past ?? []).Select(IPNetwork.Parse)], Dns == null ? [] : [Dns], Search ?? [], Domains ?? [], false, null, null);
+        public string Gateway => IsConnect ? Address : $"{new TunnelAddress(IPAddress.Parse(Address), Prefix).Peer}";
         public ReportedRoutes Reported => new(
             new(IPAddress.Parse(Server), Port), IPAddress.Parse(Gateway), IPAddress.Parse(NetGateway), IsFull ? 1 : 0, false,
             [.. Routes.Select(route => ToGateway(route, Gateway)), .. (Past ?? []).Select(route => ToGateway(route, NetGateway))], []);
@@ -127,7 +133,7 @@ internal static class SeveralChecks
         }
     }
 
-    private sealed class World : IDisposable
+    internal sealed class World : IDisposable
     {
         private readonly string folder = Directory.CreateTempSubdirectory("passtunnel-several").FullName;
         public Computer Computer { get; } = new();
@@ -149,7 +155,7 @@ internal static class SeveralChecks
             Before = Computer.Everything;
         }
 
-        private Connections Service() => new(Computer, new NameResolution(Computer), network => [.. Enumerable.Range(1, 4).Select(number => new Slot(number, folder, network))]);
+        private Connections Service() => new(Computer, new NameResolution(Computer), network => Slot.All(folder, network));
 
         /// The service was killed and started again. The filter goes with its process.
         public void Restart()
@@ -185,8 +191,8 @@ internal static class SeveralChecks
         public TunnelSetup Finish(Connections.Connection connection, Vpn vpn)
         {
             servers[connection] = vpn.Server;
-            connection.TakeAddress(new(IPAddress.Parse(vpn.Address), vpn.Prefix), 1400, vpn.Reported.Server);
-            var setup = connection.Apply(new CheckedConfig([], ["1.2"]), vpn.Reported, vpn.Pushed);
+            connection.TakeAddress(vpn.IsConnect ? vpn.Settings.Assigned : new(IPAddress.Parse(vpn.Address), vpn.Prefix), 1400, vpn.Reported.Server);
+            var setup = vpn.IsConnect ? connection.Apply(vpn.Settings) : connection.Apply(new CheckedConfig([], ["1.2"]), vpn.Reported, vpn.Pushed);
             order.Add(vpn.Name);
             // Without its server it has no names.
             Up[vpn.Name] = (connection, setup.LeftOut.Any(text => text.StartsWith("DNS server")) ? vpn with { Dns = null, Domains = null } : vpn);
@@ -226,7 +232,7 @@ internal static class SeveralChecks
                 if (Computer.To(vpn.Gateway) != vpn.Adapter) return $"{name}: its own network goes elsewhere";
                 if (Computer.To(vpn.Server) == vpn.Adapter) return $"{name}: its server is asked through itself";
                 if (Computer.To(vpn.Server) is not Lan and var through && Up.Values.All(other => other.Vpn.Adapter != through)) return $"{name}: its server is behind a tunnel that is gone";
-                if (!Computer.Passes(vpn.Server, vpn.Port, isOpenVpn: true)) return $"{name}: the filter does not let it reach its server";
+                if (!Computer.Passes(vpn.Server, vpn.Port, program: vpn.Program)) return $"{name}: the filter does not let it reach its server";
                 if (vpn.Dns != null && DnsProblem(vpn, IPAddress.Parse(vpn.Dns)) is { } dns) return $"{name}: its DNS server {dns}";
                 // Those that came before it had their names already.
                 if (vpn is { IsFull: true, Dns: not null })
@@ -774,11 +780,14 @@ internal static class SeveralChecks
             new("outside", 0, "10.77.0.2", "192.0.2.72", [], "192.0.2.53", ["outside.example"]),
             new("every", 0, "10.93.0.2", "192.0.2.73", [], "10.93.0.1", Search: ["all.example"]),
             new("each", 0, "10.79.0.2", "192.0.2.74", [], "10.79.0.1", Search: ["all.example", "each.example"]),
-            new("target", 0, "10.78.0.2", "10.98.0.53", [])
+            new("target", 0, "10.78.0.2", "10.98.0.53", []),
+            new("connect", 5, "10.74.0.2", "192.0.2.90", ["10.73.0.0/16"], "10.73.0.53", ["connect.example"], Past: ["10.73.9.0/24", "203.0.113.0/24"], IsConnect: true),
+            new("connect-all", 5, "10.72.0.2", "192.0.2.91", [], "10.72.0.1", ["all.example", "connect.example"], IsFull: true, IsConnect: true),
+            new("connect-in", 5, "10.71.0.2", "10.99.0.7", ["10.98.0.0/15", "10.71.0.0/16"], "10.98.0.53", ["home.example"], IsConnect: true)
         ];
         // Of nobody, behind a tunnel, or another one's.
         string[] servers = ["192.0.2.80", "10.99.0.8", "10.98.3.4", "192.0.2.20", "10.84.0.53"];
-        string[][] together = [["home", "lure", "full"], ["every", "each", "full"], ["home", "target", "full"], ["byway", "nested", "work"], ["nested", "leans", "wide"]];
+        string[][] together = [["home", "lure", "full"], ["every", "each", "full"], ["home", "target", "full"], ["byway", "nested", "work"], ["nested", "leans", "wide"], ["connect", "past", "full"], ["connect-all", "nested", "work"], ["connect-in", "work", "home"]];
         var random = new Random(455);
         var (problems, steps, most) = (new List<string>(), 0, 0);
         for (var round = 0; round < 1500 && problems.Count == 0; round++)
@@ -820,7 +829,8 @@ internal static class SeveralChecks
                         world.End(begun.Connection);
                     }
                 }
-                else if (Enumerable.Range(1, 4).FirstOrDefault(slot => world.Up.Values.Concat(pending.Values).All(other => other.Vpn.Slot != slot)) is > 0 and var free)
+                else if (world.Up.Count + pending.Count < 4
+                    && (vpn.IsConnect ? [5] : Enumerable.Range(1, 4)).FirstOrDefault(slot => world.Up.Values.Concat(pending.Values).All(other => other.Vpn.Slot != slot)) is > 0 and var free)
                 {
                     story.Add($"?{vpn.Name}");
                     pending[vpn.Name] = (world.Begin(vpn with { Slot = free }), vpn with { Slot = free });

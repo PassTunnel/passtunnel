@@ -6,7 +6,14 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// The DNS of a tunnel, checked. `Domains` are the only names that go to the servers; empty means every name.
-internal sealed record DnsSettings(IPAddress[] Servers, string[] Search, string[] Domains, string[] LeftOut);
+internal sealed record DnsSettings(IPAddress[] Servers, string[] Search, string[] Domains, string[] LeftOut)
+{
+    /// Every name although it has `Domains`.
+    public bool IsForEveryName { get; init; }
+
+    /// A server that is not reached through the tunnel is not asked at all.
+    public bool OnlyThroughTunnel { get; init; }
+}
 
 /// Reads `dns` and `dhcp-option` as OpenVPN and PassTunnel on the Mac do (docs/ARCHITECTURE.md, docs/LINUX.md). The values
 /// come from the server or the profile, so they are hostile input: they end up in the registry and decide where names are asked.
@@ -14,6 +21,9 @@ internal static partial class DnsPolicy
 {
     /// As on Linux (`DNSSettings`).
     public const int MaxServers = 8, MaxDomains = 16;
+
+    /// What an AnyConnect server may name.
+    public const int MaxNames = 256, MaxSearch = 64;
 
     private sealed class Server
     {
@@ -78,6 +88,14 @@ internal static partial class DnsPolicy
         return Check(usable.Addresses, search, usable.Domains);
     }
 
+    /// What an AnyConnect server says, as the Mac takes it (`OpenConnectPlan`): its default domains belong to its servers as well as the names it sends there. Null without a server.
+    public static DnsSettings? Read(string[] servers, string[] search, string[] names, bool isForEveryName)
+    {
+        if (servers.Length == 0) return null;
+        var read = Check([.. servers], [.. search], [.. names], MaxSearch, MaxNames);
+        return read with { Domains = [.. read.Domains.Union(read.Search)], IsForEveryName = isForEveryName, OnlyThroughTunnel = true };
+    }
+
     /// Only plain words: OpenVPN's rules for quotes and escapes are not repeated here, and no address or domain needs them.
     private static string[] Words(string option)
     {
@@ -88,7 +106,7 @@ internal static partial class DnsPolicy
     private static int Port(string address) =>
         PortPattern().Match(address) is { Success: true } match ? int.Parse(match.Groups["port"].Value) : 53;
 
-    private static DnsSettings Check(List<string> addresses, List<string> search, List<string> domains)
+    private static DnsSettings Check(List<string> addresses, List<string> search, List<string> domains, int maxSearch = MaxDomains, int maxDomains = MaxDomains)
     {
         var servers = new List<IPAddress>();
         var leftOut = new List<string>();
@@ -103,10 +121,10 @@ internal static partial class DnsPolicy
         }
         if (servers.Count == 0) throw new RefusedException("dns_not_supported", "every DNS server has an IPv6 address");
         if (servers.Count > MaxServers) throw new RefusedException("dns_not_allowed", $"more than {MaxServers} DNS servers");
-        return new DnsSettings([.. servers.Distinct()], Normalize(search), Normalize(domains), [.. leftOut]);
+        return new DnsSettings([.. servers.Distinct()], Normalize(search, maxSearch), Normalize(domains, maxDomains), [.. leftOut]);
     }
 
-    private static string[] Normalize(List<string> names)
+    private static string[] Normalize(List<string> names, int most)
     {
         var domains = names.Select(name =>
         {
@@ -114,7 +132,7 @@ internal static partial class DnsPolicy
             if (domain.EndsWith('.')) domain = domain[..^1];
             return domain.Length <= 253 && DomainPattern().IsMatch(domain) ? domain : throw Refuse(["domain", name]);
         }).Distinct().ToArray();
-        return domains.Length <= MaxDomains ? domains : throw new RefusedException("dns_not_allowed", $"more than {MaxDomains} domains");
+        return domains.Length <= most ? domains : throw new RefusedException("dns_not_allowed", $"more than {most} domains");
     }
 
     private static RefusedException Refuse(string[] words) => new("dns_not_allowed", OpenVpnControl.Clean(string.Join(' ', words)));

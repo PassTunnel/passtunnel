@@ -3,7 +3,7 @@ using PassTunnel.ServiceClient;
 
 namespace PassTunnel.Service;
 
-/// One run of a tunnel (`Session`).
+//// One run of a tunnel (`Session`, `ConnectSession`).
 internal interface ISession
 {
     string Owner { get; }
@@ -20,13 +20,13 @@ internal interface ISession
     void Start(Action<Reply> onEnd);
 }
 
-/// The tunnels of the machine, as many as there are adapters for. All belong to the one user who started the first, and end when that user signs out of
+/// The tunnels of the machine, as many as there are adapters of OpenVPN for, and one of them can be of AnyConnect. All belong to the one user who started the first, and end when that user signs out of
 /// Windows: otherwise the next user of the computer could neither end them nor connect. They also end when that user may no longer use the service.
 /// `adapters` is `TunnelAdapter.There`, `userOf` is `WindowsSession.UserOf`, `members` is `Membership.Read`, and `isBeingInstalled` is
-/// `UpdateDesk.IsBeingInstalled`. `make` gets the owner, the number of the adapter and the profile besides what comes from the request.
+/// `UpdateDesk.IsBeingInstalled`. `make` gets the owner, the number of the adapter and the profile besides what comes from the request, and `makeConnect`, for AnyConnect, the owner and the profile.
 internal sealed class SessionManager(
     PassTunnelCore core, Func<string, CheckedConfig, Credentials?, int, string?, ISession> make, Func<int[]> adapters, Func<uint, string?> userOf,
-    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled)
+    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled, Func<string, ConnectTarget, string, ISession> makeConnect)
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
@@ -38,6 +38,9 @@ internal sealed class SessionManager(
         /// Its own, once it is over: another one can end at the same time.
         public SessionEnd? End { get; set; }
     }
+
+    /// In place of the number of an adapter of OpenVPN.
+    private const int ConnectAdapter = 0;
 
     /// The app's are at most 24 characters long.
     private const int MaxProfileId = 64;
@@ -104,10 +107,11 @@ internal sealed class SessionManager(
     internal static Reply Fit(Reply reply)
     {
         static string[]? Shorten(string[]? words) => words is { Length: > 1 } ? [words[0].Length > 100 ? words[0][..100] : words[0], $"{words.Length - 1} more"] : words;
+        static SessionEnd Shortest(SessionEnd end) => end with { Detail = null, Server = end.Server is { Message: not null } server ? server with { Message = null } : end.Server };
         Func<Reply, Reply>[] steps =
         [
-            whole => whole with { Ends = [.. whole.Ends!.SkipLast(8).Select(end => end with { Detail = null }), .. whole.Ends!.TakeLast(8)] },
-            whole => whole with { Ends = [.. whole.Ends!.Select(end => end with { Detail = null })] },
+            whole => whole with { Ends = [.. whole.Ends!.SkipLast(8).Select(Shortest), .. whole.Ends!.TakeLast(8)] },
+            whole => whole with { Ends = [.. whole.Ends!.Select(Shortest)] },
             // `Sessions` has it too.
             whole => whole.Sessions!.Length == 0 ? whole : whole with { Detail = null, LeftOut = null, Tunnel = null },
             whole => whole with { Detail = null, Sessions = [.. whole.Sessions!.Select(session => session with { Detail = null, LeftOut = Shorten(session.LeftOut) })] }
@@ -173,43 +177,56 @@ internal sealed class SessionManager(
         if (name != null && (name.Length != 32 || name.Any(c => !char.IsAsciiHexDigitLower(c)))) return new Reply("bad_request");
         // Before anything that takes time, in which the user could sign out.
         var signedIn = userOf(caller.WindowsSession);
+        if (request.AnyConnect != null)
+        {
+            ConnectTarget target;
+            try { target = ConnectTarget.From(request); }
+            finally { request.Wipe(); }
+            // There is one adapter for it.
+            return await Begin(() => sessions.FirstOrDefault(session => session.Adapter == ConnectAdapter) is { } other ? new Reply(ConnectCodes.OneAnyConnect, other.ProfileId) : null,
+                () => ConnectAdapter, _ => makeConnect(user, target, id!), target.Dispose);
+        }
         // Before the config is checked, which is the expensive part.
         lock (gate)
             if (Refusal() is { } refusal) return refusal;
         // Windows takes its time to list them.
         var there = adapters();
         lock (gate)
-            if (FreeOf(there) == null) return new Reply(ConnectCodes.TooMany);
+            if (IsFull || FreeOf(there) == null) return new Reply(ConnectCodes.TooMany);
         if (!checks.TryTake(user)) return new Reply("busy");
         CheckedConfig config;
         Credentials? credentials;
         try { (config, credentials) = Prepare(request, () => ConfigPolicy.Check(core, request.Config ?? [])); }
         finally { checks.Return(user); }
+        return await Begin(() => null, () => FreeOf(there), adapter => make(user, config, credentials, adapter, id), () =>
+        {
+            config.Wipe();
+            credentials?.Dispose();
+        });
 
-        Current? session = null;
-        try
+        // From its start on, the session does what `wipe` does.
+        async Task<Reply> Begin(Func<Reply?> obstacle, Func<int?> find, Func<int, ISession> create, Action wipe)
         {
-            lock (gate)
+            Current? session = null;
+            try
             {
-                if (Refusal() is { } refusal) return refusal;
-                if (FreeOf(there) is not { } adapter) return new Reply(ConnectCodes.TooMany);
-                var started = new Current(make(user, config, credentials, adapter, id), caller, signedIn, id, adapter, name);
-                started.Session.Start(end => Ended(user, started, end));
-                sessions.Add(started);
-                session = started;
+                lock (gate)
+                {
+                    if ((Refusal() ?? obstacle()) is { } refusal) return refusal;
+                    if (IsFull || find() is not { } adapter) return new Reply(ConnectCodes.TooMany);
+                    var started = new Current(create(adapter), caller, signedIn, id, adapter, name);
+                    started.Session.Start(end => Ended(user, started, end));
+                    sessions.Add(started);
+                    session = started;
+                }
             }
-        }
-        finally
-        {
-            // From its start on, the session wipes them.
-            if (session == null)
+            finally
             {
-                config.Wipe();
-                credentials?.Dispose();
+                if (session == null) wipe();
             }
+            Log.Write($"session started for {user}");
+            return For(user, session, await session.Session.Connected with { SessionId = session.Id });
         }
-        Log.Write($"session started for {user}");
-        return For(user, session, await session.Session.Connected with { SessionId = session.Id });
 
         Reply? Refusal() => name != null && IsKnown(user, name) ? new Reply("bad_request") : Obstacle(user, id);
     }
@@ -230,16 +247,19 @@ internal sealed class SessionManager(
             if (session.ProfileId is { } id)
             {
                 session.End = new(id, DateTimeOffset.UtcNow, end.Code, end.Reason, session.Session.Status.ConnectMilliseconds, end.SignInSent);
-                known = [.. known.Where(other => other.ProfileId != id).Append(session.End with { Detail = end.Detail, SessionId = session.Id }).TakeLast(MaxEnds)];
+                known = [.. known.Where(other => other.ProfileId != id).Append(session.End with { Detail = end.Detail, SessionId = session.Id, Server = end.Server }).TakeLast(MaxEnds)];
             }
             ends[user] = (end with { LastEnd = session.End }, known);
         }
     }
 
-    /// The number of the first adapter that no session has. Without any adapter, the first session says that it is missing.
+    /// As many of all kinds together as there can be with OpenVPN.
+    private bool IsFull => sessions.Count >= TunnelAdapter.Most;
+
+    /// The number of the first of OpenVPN's adapters that no session has. Without any, the first session says that it is missing.
     private int? FreeOf(int[] there)
     {
-        if (there.Length == 0 && sessions.Count == 0) return 1;
+        if (there.Length == 0 && sessions.All(session => session.Adapter == ConnectAdapter)) return 1;
         return there.Where(number => sessions.All(session => session.Adapter != number)).Select(number => (int?)number).FirstOrDefault();
     }
 

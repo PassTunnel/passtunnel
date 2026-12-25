@@ -32,6 +32,7 @@ internal static class PolicyChecks
             Sanitizer(core);
             NetworkChecks.Profile(core);
             OwnerChecks.Run(core);
+            ConnectChecks.Run(core);
             UpdateDeskChecks.Run(core);
         }
         Arguments();
@@ -43,6 +44,7 @@ internal static class PolicyChecks
         Adapter();
         NetworkChecks.Run();
         SeveralChecks.Run();
+        ConnectChecks.Run();
         Pipe();
         UpdateDeskChecks.Run();
         Files();
