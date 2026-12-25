@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   # Only until this workflow is on dev: before that, nobody can start it by hand.
   push:
-    branches: [feat/458-anyconnect-service]
+    branches: [feat/458-anyconnect-service, feat/458-anyconnect-app]
     paths: [.github/workflows/windows-anyconnect-tunnel.yml, Tests/windows/**, windows/**, scripts/**]
   pull_request:
     branches: [dev]
@@ -15,6 +15,8 @@ on:
       - .github/workflows/windows-anyconnect-tunnel.yml
       - scripts/*-windows.ps1
       - scripts/build-windows-connect.sh
+      - Sources/**
+      - Tests/windows/app/**
       - Tests/windows/connect-stand-in.cs
       - Tests/windows/install-openvpn.ps1
       - Tests/windows/privileged-service/**
@@ -22,6 +24,7 @@ on:
       - Tests/windows/run-openvpn-proof.ps1
       - Tests/windows/run-privileged-service-proof.ps1
       - Tests/windows/wsl-server.sh
+      - windows/PassTunnel.App/**
       - windows/PassTunnel.Connect/**
       - windows/PassTunnel.Service/**
       - windows/PassTunnel.ServiceClient/**
@@ -93,15 +96,17 @@ jobs:
         timeout-minutes: 15
         run: ./scripts/install-swift-windows.ps1
 
-      - name: Build the shared code for the service
+      - name: Build the shared code for the service and the app
         timeout-minutes: 50
         run: |
           $scratch = Join-Path $env:RUNNER_TEMP 'swift-core'
-          ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product PassTunnelServiceCore --static-swift-stdlib
-          if ($LASTEXITCODE -ne 0) { throw "swift build failed with $LASTEXITCODE" }
-          $dll = Get-ChildItem -LiteralPath $scratch -Filter PassTunnelServiceCore.dll -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (!$dll) { throw 'swift build made no PassTunnelServiceCore.dll' }
-          "SERVICE_CORE=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          foreach ($library in @{ Name = 'PassTunnelServiceCore'; Variable = 'SERVICE_CORE' }, @{ Name = 'PassTunnelAppCore'; Variable = 'APP_CORE' }) {
+            ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $library.Name --static-swift-stdlib
+            if ($LASTEXITCODE -ne 0) { throw "swift build of $($library.Name) failed with $LASTEXITCODE" }
+            $dll = Get-ChildItem -LiteralPath $scratch -Filter "$($library.Name).dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if (!$dll) { throw "swift build made no $($library.Name).dll" }
+            "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          }
 
       - name: Run the proof
         timeout-minutes: 60
@@ -109,7 +114,7 @@ jobs:
           BUILT: ${{ needs.program.outputs.built }}
         run: |
           $program = $env:BUILT -eq 'yes' ? (Join-Path $env:RUNNER_TEMP 'passtunnel-connect') : ''
-          ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE -Part anyconnect -Program $program
+          ./Tests/windows/run-openvpn-proof.ps1 -Core $env:SERVICE_CORE -AppCore $env:APP_CORE -Part anyconnect -Program $program
 
       - name: Remove private key material from logs
         if: always()

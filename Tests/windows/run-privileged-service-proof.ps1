@@ -7,7 +7,7 @@ param(
     [Parameter(Mandatory)] [string]$Token,
     # PassTunnelServiceCore.dll with the Swift runtime linked in.
     [Parameter(Mandatory)] [string]$Core,
-    # PassTunnelAppCore.dll, the same way. Not needed for "anyconnect".
+    # PassTunnelAppCore.dll, the same way. Without it, "anyconnect" leaves the app out.
     [string]$AppCore,
     # See run-openvpn-proof.ps1.
     [ValidateSet('all', 'anyconnect')] [string]$Part = 'all',
@@ -223,6 +223,7 @@ function Invoke-AppReconnect($User, [string]$Expected, [string]$From = $appProfi
             Write-Evidence "  $([int]$clock.Elapsed.TotalSeconds) s: $($line.Result)"
             switch -CaseSensitive ($line.Result) {
                 'please kill openvpn' { & $kill }
+                'please kill passtunnel-connect' { (Get-ConnectProgram).Kill() }
                 'please take the route' { Remove-NetRoute -DestinationPrefix '10.99.0.0/24' -InterfaceIndex $adapterIndex -Confirm:$false }
                 # It keeps its port and says nothing, as a server behind a network that is gone.
                 'please stop the server' { $isStopped = $true; Invoke-Linux pkill -STOP -f 'openvpn --config app-server.conf' }

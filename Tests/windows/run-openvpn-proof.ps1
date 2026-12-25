@@ -2,7 +2,7 @@
 param(
     # PassTunnelServiceCore.dll for the privileged service.
     [Parameter(Mandatory)] [string]$Core,
-    # PassTunnelAppCore.dll for the app. Not needed for "anyconnect".
+    # PassTunnelAppCore.dll for the app. Without it, "anyconnect" leaves the app out.
     [string]$AppCore,
     # "anyconnect" is privileged-service-anyconnect.ps1 instead of all else, on a runner of its own.
     [ValidateSet('all', 'anyconnect')] [string]$Part = 'all',

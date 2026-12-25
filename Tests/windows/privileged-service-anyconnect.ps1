@@ -431,6 +431,17 @@ Step 'a server with bad settings gets only what it may have' {
     Wait-AllClean
     Assert-AllUndone
 }
+if ($AppCore) {
+    # The app looks for the program beside itself, as it is installed.
+    Copy-Item -LiteralPath $Program -Destination (Join-Path $appDir 'connect') -Recurse
+    Step 'the app itself: signs in, trusts a key, makes a code, chooses a group, beside OpenVPN, and comes back by itself' {
+        Invoke-AppReconnect $alice 'anyconnect' "$serverAddress $pin $profileDir"
+        if (Get-ConnectProgram) { throw 'passtunnel-connect.exe is left.' }
+        Wait-AllClean
+        $known = @($password, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')
+        Assert-NoTrace $known
+    }
+} else { $notShown.Add('the app with AnyConnect') }
 Step 'the server is gone for good' {
     $null = Assert-Reply (Connect-Real 'ac-split') 'connected'
     # It keeps its port and says nothing.

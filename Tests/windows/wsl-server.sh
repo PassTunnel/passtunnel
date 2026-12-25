@@ -241,6 +241,25 @@ no-route = 10.73.9.0/255.255.255.0
 dns = 10.73.0.53
 default-domain = corp.example
 EOF2
+# For the app itself (WholeAnyConnect.cs): a one-time code, and a choice of groups.
+echo 'HOTP/T30/6 alice - 3132333435363738393031323334353637383930' > oath
+chmod 600 oath
+anyconnect_server ac-code 4436 10.70.0.0 <<'EOF2'
+route = 10.73.0.0/255.255.0.0
+dns = 10.73.0.53
+default-domain = corp.example
+EOF2
+sed -i "s#^auth = .*#auth = \"plain[passwd=$root/ocpasswd,otp=$root/oath]\"#" ac-code.conf
+anyconnect_server ac-groups 4437 10.69.0.0 <<'EOF2'
+route = 10.73.0.0/255.255.0.0
+dns = 10.73.0.53
+default-domain = corp.example
+select-group = eng[Engineering]
+select-group = ops[Operations]
+auto-select-group = false
+EOF2
+printf '%s\n%s\n' "$(cat password)" "$(cat password)" | ocpasswd -g eng,ops -c ocpasswd-groups alice
+sed -i "s#^auth = .*#auth = \"plain[passwd=$root/ocpasswd-groups]\"#" ac-groups.conf
 anyconnect_server ac-full 4432 10.72.0.0 <<'EOF2'
 route = default
 no-route = 203.0.113.0/255.255.255.0
@@ -444,7 +463,7 @@ done
 for ((i=0; i<30; i++)); do
     for pid in "${servers[@]}"; do kill -0 "$pid" || exit 1; done
     if [ "$(cat "${logs[@]}" 2>/dev/null | grep -c 'Initialization Sequence Completed')" = "${#logs[@]}" ] \
-        && [ "$(ss -Hltn | grep -cE '0\.0\.0\.0:443[1-5] ')" = "${#anyconnect[@]}" ]; then
+        && [ "$(ss -Hltn | grep -cE '0\.0\.0\.0:443[1-7] ')" = "${#anyconnect[@]}" ]; then
         python3 proof_server.py &
         # Keep WSL alive. Any child exiting invalidates the proof.
         wait -n
