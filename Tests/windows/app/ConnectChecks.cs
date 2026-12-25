@@ -42,7 +42,7 @@ internal static class ConnectChecks
         ("a service that is only slow does not", ServiceSlow),
         ("a user who is removed from the group loses the connection", Removed),
         ("a connection is found again after a restart", Adopted),
-        ("a connection that belongs to no profile is ended", Unknown),
+        ("a connection that belongs to no profile is shown, and only ended if the app made it", Unknown),
         ("each reply is explained", Explained),
         ("a reply with anything in it is survived", AnyReply),
         ("each failure of the pipe is explained", PipeFailures)
@@ -518,12 +518,25 @@ internal static class ConnectChecks
         That(world.Service.Of("other") != null, "the connection of another profile was ended");
         Same("connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
 
-        (world, work) = Ready();
-        // It ends before the app has seen it.
-        world.Service.AnswerConnect(new("already_connected"));
-        world.Connect(work);
-        world.Pass(60);
-        Same(2, world.Service.Connects.Count(), "it goes on for ever");
+        // It ends before the app has seen it, and the service may say how.
+        foreach (var isTold in new[] { true, false })
+        {
+            (world, work) = Ready();
+            world.Service.Connect = _ =>
+            {
+                if (isTold)
+                {
+                    world.Service.Put(FakeService.Connected with { ProfileId = work.Id, SessionId = "of another", Since = Start });
+                    world.Service.End(work.Id);
+                }
+                return Task.FromResult(new Reply("already_connected"));
+            };
+            world.Connect(work);
+            world.Pass(60);
+            Same(1, world.Service.Connects.Count(), $"told: {isTold}, sign-ins without a click");
+            Same((isTold ? FailureKind.Dropped : FailureKind.Other, (StopReason?)null), (Failed(work).Kind, Failed(work).Stopped), $"told: {isTold}");
+            That(!isTold || work.Failure!.Message.Contains("the server no longer answers"), work.Failure!.Message);
+        }
     }
 
     private static void NeverAnswers()
@@ -631,7 +644,27 @@ internal static class ConnectChecks
         world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
         world.Actions.CheckService();
         world.Loop.Settle();
-        That(world.Service.Of("gone") == null && work.IsUp && world.Service.Of(work.Id) != null, "what the service has");
+        That(world.Service.Of("gone") != null && work.IsUp && world.Service.Of(work.Id) != null, "one of another program was ended");
+        Same((true, "Connected, but not one of your VPNs here: gone (10.8.0.6)", "Disconnect"), (world.App.HasStrangers, world.App.StrangersText, world.App.EndStrangersText), "what is shown");
+        // The click is for the one on the screen, and not for one that came in its place.
+        world.Service.End("gone");
+        world.Service.Put(FakeService.Connected with { ProfileId = "gone", Since = Start.AddMinutes(1) });
+        world.App.EndStrangers.Execute(null);
+        world.Loop.Settle();
+        That(world.Service.Of("gone") != null && world.App.HasStrangers, "the next one was ended");
+        world.App.EndStrangers.Execute(null);
+        world.Loop.Settle();
+        That(world.Service.Of("gone") == null && !world.App.HasStrangers && work.IsUp && world.Service.Of(work.Id) != null, "it was not ended, or more than that");
+
+        // One that the app has made itself goes with its profile.
+        world = new World();
+        work = world.Add("Work");
+        world.Connect(work);
+        world.Files.Contents.Remove("profiles/work.json");
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(world.Service.Of("work") == null && !world.App.HasStrangers, "its own stays without a profile");
     }
 
     private static void Explained()

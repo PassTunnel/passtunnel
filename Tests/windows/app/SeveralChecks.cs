@@ -33,6 +33,10 @@ internal static class SeveralChecks
         ("several: another connection is known for one before it is up", ReplacedWhileConnecting),
         ("several: a cancel ends no connection that another program makes meanwhile", CancelReplaced),
         ("several: how another connection ended says nothing about this one", EndOfAnother),
+        ("several: what the service says is taken for all profiles, whichever asked", SeenByAnother),
+        ("several: a yes to both is for the connection in the question too", BothReplaced),
+        ("several: a route past the tunnel counts only as the service set it", PastTunnel),
+        ("several: deleting says what it ends", DeleteSays),
         ("several: deleting asks again when there is another connection", DeleteAsksAgain),
         ("several: quitting asks again about what the question did not name", QuitsAgain),
         ("several: a try goes by what the service has now", FreshReply),
@@ -960,7 +964,9 @@ internal static class SeveralChecks
         That(work.IsDisconnecting && Ended(world).Count() > 1 && Ended(world).All(ended => ended == name), $"{States(work)}: {string.Join(' ', Ended(world))}");
         reply.SetResult(new("connect_failed", null, true, Reason: Reasons.OpenVpnExited, SessionId: name));
         world.Pass(1);
-        Same(("None Up", "lab work"), (States(work, lab), Has(world)), "after the reply");
+        // The other one is there, so it is shown.
+        Same(("Up Up", "lab work"), (States(work, lab), Has(world)), "after the reply");
+        That(Ended(world).All(ended => ended == name), "it was ended");
     }
 
     private static void EndOfAnother()
@@ -978,6 +984,126 @@ internal static class SeveralChecks
             Same(("Failed Up", 1, StopReason.Unwanted), (States(work, lab), Connects(world, "work"), Failed(work).Stopped), reason);
             That(work.Failure!.Message.Contains("another program has used this VPN since"), work.Failure.Message);
         }
+    }
+
+    private static void SeenByAnother()
+    {
+        // The app only asks because Lab is up.
+        var (world, work, lab, _) = Three(reconnects: true);
+        Up(world, lab);
+        world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow() });
+        world.Service.Put(FakeService.Connected with { ProfileId = "gone", Since = world.Time.GetUtcNow() });
+        world.Pass(3);
+        Same(("Up Up", true), (States(work, lab), world.App.HasStrangers), "what another program has made");
+        world.Service.End("gone");
+        world.Pass(3);
+        That(!world.App.HasStrangers, "it is still shown after its end");
+
+        // The end of another one stops the wait at once, whatever became of it.
+        foreach (var isSent in new[] { true, false })
+        {
+            (world, work, lab, _) = Three(reconnects: true);
+            Up(world, work, lab);
+            world.Pass(600);
+            world.Service.Connect = _ => Task.FromException<Reply>(new ServiceFailure(ServiceState.NotRunning, mayHaveSent: false));
+            world.Service.End("work");
+            Until(world, () => work.Connection is Connection.Reconnecting { Seconds: > 25 }, "it does not wait for long");
+            world.Service.Reset();
+            var connects = Connects(world, "work");
+            world.Service.Put(FakeService.Connected with { ProfileId = "work", SessionId = "of another", Since = world.Time.GetUtcNow() });
+            world.Service.End("work", Reasons.OpenVpnExited, "connect_failed", wasUp: false, sent: isSent);
+            world.Pass(3);
+            Same(("Failed Up", isSent ? StopReason.InDoubt : StopReason.Unwanted), (States(work, lab), Failed(work).Stopped), $"sent: {isSent}");
+            Same("Could not reconnect Work", world.Desktop.Notices.Last().Title, "notification");
+            world.Pass(600);
+            Same(connects, Connects(world, "work"), "sign-ins after it");
+        }
+    }
+
+    private static void BothReplaced()
+    {
+        // The new one overlaps too, but the user has only said yes to the one before it.
+        var (world, work, lab, _) = Overlapping();
+        world.Connect(lab);
+        var first = Question(world);
+        var connects = Connects(world, "lab");
+        Replaced(world, "work");
+        world.Pass(3);
+        first.Both.Execute(null);
+        world.Loop.Settle();
+        That(!lab.IsActive && Connects(world, "lab") == connects && Question(world) != first, "the yes was taken for the next one");
+        Question(world).Both.Execute(null);
+        world.Loop.Settle();
+        Same("Up Up", States(work, lab), "after the second yes");
+    }
+
+    /// Work has a route past its tunnel, and Lab all traffic.
+    private static void PastTunnel()
+    {
+        const string left = "route 10.90.0.0/16 (past the tunnel of another VPN connection, which has all traffic)";
+        foreach (var isLeftOut in new[] { true, false })
+        foreach (var isManual in new[] { true, false })
+        {
+            var world = new World();
+            var work = world.Add("Work", text: Profile + "route 10.90.0.0 255.255.0.0 net_gateway\n");
+            var lab = world.Add("Lab", SecretOfLab, Profile + "redirect-gateway def1\n");
+            Reconnects(world, lab);
+            world.Service.Tunnels["lab"] = new("10.9.0.6", ["0.0.0.0/0"], [], []);
+            Up(world, lab);
+            world.Service.Connect = request => Task.FromResult(world.Service.Put(FakeService.Connected with
+            {
+                ProfileId = request.ProfileId, SessionId = request.SessionId, Since = world.Time.GetUtcNow(), Tunnel = new("10.8.0.6", ["10.8.0.0/24"], [], []), LeftOut = isLeftOut ? [left] : []
+            }));
+            world.Connect(work);
+            if (world.App.Dialog is OverlapQuestion) Question(world).Both.Execute(null);
+            world.Loop.Settle();
+            That(work.IsUp, $"Work is {work.Connection}");
+            world.Service.Reset();
+            world.Pass(600);
+            var connects = Connects(world, "lab");
+            var what = $"left out: {isLeftOut}, by hand: {isManual}";
+            if (isManual)
+            {
+                world.Disconnect(lab);
+                world.Pass(31);
+                world.Connect(lab);
+                if (world.App.Dialog is OverlapQuestion question)
+                {
+                    Same(isLeftOut, question.CanBoth, $"{what}: both");
+                    if (isLeftOut) question.Both.Execute(null);
+                    world.Loop.Settle();
+                }
+            }
+            else
+            {
+                world.Service.End("lab");
+                world.Pass(60);
+            }
+            Same((isLeftOut, isLeftOut ? 1 : 0), (lab.IsUp, Connects(world, "lab") - connects), what);
+        }
+    }
+
+    private static void DeleteSays()
+    {
+        var (world, work, _, _) = Three(reconnects: true);
+        string? Says()
+        {
+            work.Delete.Execute(null);
+            var question = (DeleteQuestion)world.App.Dialog!;
+            question.Close.Execute(null);
+            Same(question.Ends != null, question.HasEnds, "shown");
+            return question.Ends;
+        }
+        Same(null, Says(), "not connected");
+        Up(world, work);
+        Same(Texts.DeleteConnected, Says(), "connected");
+        world.Pass(600);
+        world.Service.End("work");
+        Until(world, () => work.Connection is Connection.Reconnecting, "the drop was not noticed", 5);
+        Same(Texts.DeleteConnecting, Says(), "waits for the next try");
+        world.Service.Connect = _ => new TaskCompletionSource<Reply>().Task;
+        Until(world, () => work.Connection is Connection.Connecting, "it does not try");
+        Same(Texts.DeleteConnecting, Says(), "connects");
     }
 
     private static void DeleteAsksAgain()
@@ -1109,7 +1235,7 @@ internal static class SeveralChecks
     private static void PartFirst()
     {
         var (world, work, _, _) = Three();
-        var branch = world.Add("Branch", null, Profile + "dhcp-option DNS 10.12.0.1\ndhcp-option DOMAIN-ROUTE corp.example.com\n");
+        var branch = world.Add("Branch", null, Profile + "dns server 0 address 10.12.0.1\ndns server 0 resolve-domains corp.example.com\n");
         Up(world, work);
         // Beside Work it gets no DNS.
         world.Service.Connect = request => Task.FromResult(world.Service.Put(FakeService.Connected with

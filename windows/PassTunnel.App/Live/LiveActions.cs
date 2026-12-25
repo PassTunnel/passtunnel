@@ -592,11 +592,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile)
     {
         var others = app.Connections.Where(other => other != profile).Select(other => (Other: other, Tunnel: TunnelOf(other))).Where(other => other.Tunnel != null).ToList();
-        return [.. Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!))]).Zip(others, (overlap, other) => overlap.With(other.Other, HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
+        return [.. Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!, other.Other.IsUp ? other.Other.NotSet : null))]).Zip(others, (overlap, other) => overlap.With(other.Other, HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
     }
 
     /// What the profile would take that each of these tunnels has, in their order.
-    private IReadOnlyList<TunnelOverlap> Compare(ProfileState profile, IReadOnlyList<(string? Profile, TunnelInfo Tunnel)> tunnels)
+    /// <param name="tunnels">Each with what the service has left out. Null for one that is not up: what that gets is decided when it comes.</param>
+    private IReadOnlyList<TunnelOverlap> Compare(ProfileState profile, IReadOnlyList<(string? Profile, TunnelInfo Tunnel, IReadOnlyList<string>? LeftOut)> tunnels)
     {
         if (tunnels.Count == 0 || store.Find(profile.Id) is not { IsAccount: false } stored) return [];
         byte[]? config = null;
@@ -604,22 +605,22 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             config = store.Config(stored);
             var last = networks.Find(profile.Id);
-            return [.. tunnels.Select(other => Compare(config, last, other.Profile, other.Tunnel))];
+            return [.. tunnels.Select(other => Compare(config, last, other.Profile, other.Tunnel, other.LeftOut))];
         }
         // Nothing to ask about then. The connect says what is wrong with the profile.
         catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException or InvalidDataException or System.Text.Json.JsonException) { return []; }
         finally { SecretBytes.Wipe(config); }
     }
 
-    private TunnelOverlap Compare(byte[] config, Networks.Last? last, string? other, TunnelInfo tunnel)
+    private TunnelOverlap Compare(byte[] config, Networks.Last? last, string? other, TunnelInfo tunnel, IReadOnlyList<string>? leftOut)
     {
-        // Its own lines say what goes past it. The service does not.
+        // Its own lines say what goes past it, if the service did not leave that out.
         byte[]? otherConfig = null;
         try
         {
-            try { otherConfig = other != null && store.Find(other) is { IsAccount: false } stored ? store.Config(stored) : null; }
+            try { otherConfig = leftOut != null && other != null && store.Find(other) is { IsAccount: false } stored ? store.Config(stored) : null; }
             catch (Exception e) when (e is CryptographicException or InvalidDataException) { }
-            return library.Overlap(config, last?.Tunnel, last is { IsWhole: false }, tunnel, otherConfig);
+            return library.Overlap(config, last?.Tunnel, last is { IsWhole: false }, tunnel, leftOut ?? [], otherConfig);
         }
         finally { SecretBytes.Wipe(otherConfig); }
     }
@@ -632,7 +633,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private Failure? Conflict(ProfileState profile, Reply reply)
     {
         var others = reply.Sessions!.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
-        foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!))]).Zip(others))
+        foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!, (IReadOnlyList<string>?)(session.LeftOut ?? [])))]).Zip(others))
         {
             var name = app.Profiles.FirstOrDefault(known => known.Id == other.ProfileId)?.Name;
             if (overlap.AddressNetwork != null) return Failures.SameNetwork(name);
@@ -648,47 +649,61 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         (isChecking, lastCheck) = (true, time.GetTimestamp());
         try
         {
-            // Something can begin or end while the service answers. Then the answer is an old one: a connection that is over must not be taken for one that
-            // is up.
-            int before;
             ServiceState state;
-            Reply? reply;
-            do
-            {
-                before = connector.Changes;
-                (state, reply) = await connector.Check();
-            }
-            while (reply != null && before != connector.Changes);
+            bool isOld;
+            do (state, _, isOld) = await connector.Check();
+            while (isOld);
             app.Settings.Service = state;
             if (state != ServiceState.Ready)
             {
                 // At the start, but not over what the user is doing by now.
                 if (!wasChecked && app is { Dialog: null, Page: ProfileState or AddState } || app.Page is SetupState shown && shown.Problem != state) app.ShowSetup(state);
             }
-            else
-            {
-                if (app.Page is SetupState) app.ShowProfile();
-                foreach (var session in reply!.Sessions!) Adopt(session);
-            }
+            else if (app.Page is SetupState) app.ShowProfile();
             wasChecked = true;
         }
         finally { isChecking = false; }
     }
 
-    private void Adopt(Reply session)
+    void IConnectorEvents.Seen(Reply reply)
     {
-        if (app.Profiles.FirstOrDefault(p => p.IsVpn && p.Id == session.ProfileId) is not { } profile)
+        var strangers = new List<Stranger>();
+        foreach (var session in reply.Sessions!)
         {
-            if (session.SessionId is { } name) connector.Clear(name);
+            if (app.Profiles.FirstOrDefault(p => p.IsVpn && p.Id == session.ProfileId) is not { } profile)
+            {
+                if (session.SessionId is not { } name) continue;
+                // Its profile was deleted, and nobody can want it any more.
+                if (connector.IsOwn(name)) _ = connector.Clear(name);
+                else strangers.Add(new(name, session switch
+                {
+                    { ProfileId: { } id, Tunnel.Address: { } address } => $"{id} ({address})",
+                    _ => session.ProfileId ?? session.Tunnel?.Address ?? Texts.Connecting
+                }));
+            }
+            else if (!connector.Has(profile))
+            {
+                reconnector.End(profile);
+                reconnector.Adopted(profile, connector.Adopt(profile, session));
+            }
         }
-        else if (!connector.Has(profile))
-        {
-            reconnector.End(profile);
-            reconnector.Adopted(profile, connector.Adopt(profile, session));
-        }
+        app.Strangers = strangers;
+        foreach (var profile in app.Profiles.Where(profile => profile.Connection is Connection.Reconnecting))
+            if (connector.Meanwhile(profile, reply) is { } news) ((IConnectorEvents)this).Failed(profile, news, wasUp: false);
     }
 
-    void IConnectorEvents.ServiceSeen(ServiceState state) => app.Settings.Service = state;
+    public async void Disconnect(IReadOnlyList<Stranger> strangers)
+    {
+        await Task.WhenAll(strangers.Select(stranger => connector.Clear(stranger.Session)));
+        // What is still there stays on the screen.
+        await connector.Check();
+    }
+
+    void IConnectorEvents.ServiceSeen(ServiceState state)
+    {
+        app.Settings.Service = state;
+        if (state != ServiceState.Ready) app.Strangers = [];
+    }
 
     /// The ends that were told last, and whether the network had just changed when each was told first.
     private Dictionary<string, (SessionEnd End, bool HasMoved)> ended = [];

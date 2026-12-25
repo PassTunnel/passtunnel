@@ -4,7 +4,7 @@
   <StackPanel>
     <StackPanel Margin="24,20,24,22" Spacing="12">
       <TextBlock Classes="dialogTitle" Text="{Binding Title}" />
-      <TextBlock Classes="wrap" Text="{x:Static t:Texts.DeleteConnected}" IsVisible="{Binding IsActive}" />
+      <TextBlock Classes="wrap" Text="{Binding Ends}" IsVisible="{Binding HasEnds}" />
       <TextBlock Classes="wrap" Text="{Binding Text}" />
     </StackPanel>
     <Border Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">

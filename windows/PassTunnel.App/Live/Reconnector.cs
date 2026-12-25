@@ -84,11 +84,11 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
 
     // MARK: what happens
 
-    /// The connection of `profile` ended with `failure`, or a try to make it again.
+    /// The connection of `profile` ended with `failure`, or a try to make it again. Or that is why none begins any more.
     public Followed After(ProfileState profile, Failure failure, bool wasUp)
     {
         var last = rounds.GetValueOrDefault(profile);
-        if (!wasUp && last?.Phase != Phase.Trying) return Followed.No;
+        if (!wasUp && last?.Phase is not (Phase.Trying or Phase.Waiting)) return Followed.No;
         if (store.Find(profile.Id) is not { Reconnects: true } || IsWithin(endingAt, Ending))
         {
             End(profile);

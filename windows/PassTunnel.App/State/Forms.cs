@@ -428,7 +428,10 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
 
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
     public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;
-    public bool IsActive => profile.HoldsConnection;
+
+    /// What that does to a connection. Null when there is none.
+    public string? Ends => profile.IsUp ? Texts.DeleteConnected : profile is { IsActive: true, IsDisconnecting: false } ? Texts.DeleteConnecting : null;
+    public bool HasEnds => Ends != null;
     public Command Delete => new(() => { app.Dialog = null; actions.Delete(profile, held); });
     public override Command Close => new(() => app.Dialog = null);
 }

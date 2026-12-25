@@ -169,13 +169,16 @@ public sealed class Library(PassTunnelCore core)
 
     /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time. `otherConfig` is null if it is not known.
     /// <param name="isPart">Whether the service has left something of `last` out.</param>
-    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, bool isPart, TunnelInfo other, byte[]? otherConfig)
+    /// <param name="leftOut">What it has left out of `other`.</param>
+    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, bool isPart, TunnelInfo other, IReadOnlyList<string> leftOut, byte[]? otherConfig)
     {
         var had = JsonSerializer.SerializeToNode(last, Json);
         if (isPart) had!["is_part"] = true;
+        var has = JsonSerializer.SerializeToNode(other, Json)!;
+        has["left_out"] = JsonSerializer.SerializeToNode(leftOut);
         using var request = new SecretJson();
         request.Raw("{"u8).Text("config"u8, config).Raw(Encoding.UTF8.GetBytes(
-            $",\"last\":{had?.ToJsonString() ?? "null"},\"other\":{JsonSerializer.Serialize(other, Json)}"));
+            $",\"last\":{had?.ToJsonString() ?? "null"},\"other\":{has.ToJsonString()}"));
         if (otherConfig != null) request.Text("other_config"u8, otherConfig);
         request.Raw("}"u8);
         return Read("tunnel-overlaps/find", request.Written, reply => JsonSerializer.Deserialize<TunnelOverlap>(reply, Json)!);

@@ -1072,8 +1072,8 @@ internal static class ReconnectChecks
         ("the same end, with less said of it", (world, _) => { world.Service.CutsDetails = true; return world.Service.Status; }, null),
         ("another profile", (world, _) => new("disconnected", null, true, Reason: Reasons.Requested,
             LastEnd: new("other", world.Time.GetUtcNow(), "disconnected", Reasons.Requested, 900, true)), null),
-        // Nobody signed in.
-        ("not sent", (world, work) => End(world, work, Reasons.OpenVpnExited, "connect_failed", wasUp: false, sent: false), null),
+        // Nobody signed in. But what came before it is not known.
+        ("not sent", (world, work) => End(world, work, Reasons.OpenVpnExited, "connect_failed", wasUp: false, sent: false), StopReason.Unwanted),
         ("not sent, unnamed", (_, _) => new("connect_failed", null, Reason: Reasons.OpenVpnExited), null)
     ];
 

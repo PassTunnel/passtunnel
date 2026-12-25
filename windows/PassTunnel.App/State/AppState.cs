@@ -19,6 +19,10 @@ public sealed class AddState(AppState app) : Observable
     }
 }
 
+/// A connection that another program has made, for no profile of this app.
+/// <param name="Session">The service's name for it.</param>
+public sealed record Stranger(string Session, string Name);
+
 /// What the window and the tray's flyout show.
 public sealed class AppState : Observable
 {
@@ -30,6 +34,7 @@ public sealed class AppState : Observable
     private DialogState? dialog;
     private string search = "";
     private IReadOnlyList<string> damaged = [];
+    private IReadOnlyList<Stranger> strangers = [];
 
     public AppState(Func<AppState, IAppActions> makeActions)
     {
@@ -87,6 +92,13 @@ public sealed class AppState : Observable
     public IReadOnlyList<string> Damaged { get => damaged; set => Set(ref damaged, value); }
     public bool HasDamaged => damaged.Count > 0;
     public string DamagedText => string.Format(damaged.Count == 1 ? Texts.DamagedFilesOne : Texts.DamagedFilesMany, string.Join(", ", damaged));
+
+    /// Connections of this user that no profile here belongs to. The app has not made them and does not end them by itself.
+    public IReadOnlyList<Stranger> Strangers { get => strangers; set { if (!strangers.SequenceEqual(value)) Set(ref strangers, value); } }
+    public bool HasStrangers => strangers.Count > 0;
+    public string StrangersText => string.Format(Texts.Strangers, string.Join(Texts.ListSeparator, strangers.Select(stranger => stranger.Name)));
+    public string EndStrangersText => strangers.Count == 1 ? Texts.Disconnect : Texts.DisconnectAll;
+    public Command EndStrangers => new(() => actions.Disconnect(strangers));
     public bool HasNoMatch => !IsEmpty && visible.Count == 0;
     public string NoMatchText => string.Format(Texts.NoMatch, search);
     public bool IsAddOpen => page is AddState or ReviewState;

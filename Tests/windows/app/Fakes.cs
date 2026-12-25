@@ -216,7 +216,7 @@ internal sealed class FakeService : IService
             if (value is { Code: "disconnected", Detail: null, Reason: null, LastEnd: null }) ended.Clear();
             else if (value is { LastEnd: null, Code: not "not_connected" } && sessions.FirstOrDefault() is { ProfileId: { } profile } was)
                 value = value with { LastEnd = new(profile, time.GetUtcNow(), value.Code, value.Reason, was.Code == "connected" ? 1200 : null, value.SignInSent, SessionId: was.SessionId) };
-            if (value.LastEnd is { } end) ended[end.ProfileId] = end with { Detail = value.Detail is { Length: > 0 } said ? said : "connection-reset", SessionId = Of(end.ProfileId)?.SessionId ?? (ended.GetValueOrDefault(end.ProfileId) is { } old && old.At == end.At ? old.SessionId : $"session {++count}") };
+            if (value.LastEnd is { } end) ended[end.ProfileId] = end with { Detail = value.Detail is { Length: > 0 } said ? said : "connection-reset", SessionId = Of(end.ProfileId)?.SessionId ?? asked.GetValueOrDefault(end.ProfileId) ?? (ended.GetValueOrDefault(end.ProfileId) is { } old && old.At == end.At ? old.SessionId : $"session {++count}") };
             sessions.Clear();
             last = value;
         }

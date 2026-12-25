@@ -10,6 +10,7 @@
   <data name="Profiles" xml:space="preserve"><value>Profiles</value></data>
   <data name="SearchProfiles" xml:space="preserve"><value>Search profiles</value></data>
   <data name="NoMatch" xml:space="preserve"><value>No profiles match “{0}”.</value></data>
+  <data name="Strangers" xml:space="preserve"><value>Connected, but not one of your VPNs here: {0}</value><comment>{0}: what another program calls it, with its address: “work (10.8.0.6)”</comment></data>
   <data name="DamagedFilesOne" xml:space="preserve"><value>Can’t be read, and left as it is: {0}</value><comment>{0}: file names</comment></data>
   <data name="DamagedFilesMany" xml:space="preserve"><value>Can’t be read, and left as they are: {0}</value><comment>{0}: file names</comment></data>
   <data name="NoProfilesYet" xml:space="preserve"><value>No profiles yet.</value></data>
@@ -392,6 +393,7 @@
   <data name="DeleteText" xml:space="preserve"><value>The profile, its configuration and its saved password and secret are removed. This cannot be undone.</value></data>
   <data name="DeleteAccountText" xml:space="preserve"><value>The account and its saved password and secret are removed. This cannot be undone.</value></data>
   <data name="DeleteConnected" xml:space="preserve"><value>It is connected now and will be disconnected.</value></data>
+  <data name="DeleteConnecting" xml:space="preserve"><value>It is about to connect. That will be stopped.</value></data>
   <data name="SwitchQuestion" xml:space="preserve"><value>{0} can’t be connected together with {1}</value></data>
   <data name="SwitchTo" xml:space="preserve"><value>Switch to {0}</value></data>
   <data name="SwitchHint" xml:space="preserve"><value>“Switch to {0}” disconnects {1} first.</value></data>

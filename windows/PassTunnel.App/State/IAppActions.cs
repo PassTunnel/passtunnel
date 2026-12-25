@@ -16,6 +16,9 @@ public interface IAppActions
     /// Also ends a connect that is under way. Other connections stay.
     void Disconnect(ProfileState profile);
 
+    /// Ends these, and no other.
+    void Disconnect(IReadOnlyList<Stranger> strangers);
+
     /// Reads an .ovpn file and shows its review, or why it cannot be added.
     void OpenFile(string path);
 

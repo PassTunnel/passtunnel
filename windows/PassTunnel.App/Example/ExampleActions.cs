@@ -24,6 +24,8 @@ public sealed class ExampleActions(AppState app) : IAppActions
         profile.Activity = [.. profile.Activity, new(profile.Now, Texts.ActivityDisconnected)];
     }
 
+    public void Disconnect(IReadOnlyList<Stranger> strangers) => app.Strangers = [];
+
     public void OpenFile(string path) => app.ShowReview(ExampleData.Review(app, Path.GetFileName(path), Folder(path)));
 
     private static string Folder(string path) => Path.GetFileName(Path.GetDirectoryName(path)) ?? "";

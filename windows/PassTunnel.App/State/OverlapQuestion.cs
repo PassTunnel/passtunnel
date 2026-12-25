@@ -17,14 +17,14 @@ public sealed record Overlap(
 }
 
 /// What the user has answered so far for one connect.
-/// <param name="Instead">Connections that end for it. They stay until there is all that this one needs. If one is replaced by another of its profile
-/// meanwhile, nobody has agreed to the end of that.</param>
-/// <param name="Beside">Connections that overlap with it and stay.</param>
-public sealed record Agreed(IReadOnlyList<(ProfileState Other, string? Held)> Instead, IReadOnlyList<ProfileState> Beside)
+/// <param name="Instead">Connections that end for it. They stay until there is all that this one needs.</param>
+/// <param name="Beside">Connections that overlap with it and stay. If one is replaced by another of its profile meanwhile, nobody has said anything
+/// about that, as with <paramref name="Instead"/>.</param>
+public sealed record Agreed(IReadOnlyList<(ProfileState Other, string? Held)> Instead, IReadOnlyList<(ProfileState Other, string? Held)> Beside)
 {
     public static readonly Agreed Nothing = new([], []);
 
-    public bool Covers(Overlap overlap) => Ends(overlap) || overlap.CanBoth && Beside.Contains(overlap.Other);
+    public bool Covers(Overlap overlap) => Ends(overlap) || overlap.CanBoth && Beside.Contains((overlap.Other, overlap.Held));
     public bool Ends(Overlap overlap) => Instead.Contains((overlap.Other, overlap.Held));
 }
 
@@ -95,8 +95,9 @@ public sealed class OverlapQuestion : DialogState
     public string SwitchText => string.Format(Texts.SwitchTo, profile.Name);
     public string BothText => others.Count == 1 ? Texts.ConnectBoth : Texts.ConnectAll;
 
-    public Command Switch => new(() => Answer(agreed with { Instead = [.. agreed.Instead, .. asked.Select(overlap => (overlap.Other, overlap.Held))] }));
-    public Command Both => new(() => { if (CanBoth) Answer(agreed with { Beside = [.. agreed.Beside, .. others] }); });
+    private IEnumerable<(ProfileState, string?)> Asked => asked.Select(overlap => (overlap.Other, overlap.Held));
+    public Command Switch => new(() => Answer(agreed with { Instead = [.. agreed.Instead, .. Asked] }));
+    public Command Both => new(() => { if (CanBoth) Answer(agreed with { Beside = [.. agreed.Beside, .. Asked] }); });
     public override Command Close => new(() => app.Dialog = null);
 
     private void Answer(Agreed next)

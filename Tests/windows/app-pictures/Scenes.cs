@@ -84,6 +84,12 @@ internal static class Scenes
         new("05-asks-both", () => Profile(p => Ask(p, true, true))),
         new("05-asks-code-separately", () => Profile(p => { Ask(p, false, true); p.SendsCodeSeparately = true; })),
         new("06-damaged-profile", () => App(app => app.Damaged = ["home.json"])),
+        new("06-stranger", () => App(app => app.Strangers = [new("1", "work (10.8.0.6)")])),
+        new("06-strangers-narrow", () => App(app =>
+        {
+            app.Damaged = ["home.json"];
+            app.Strangers = [new("1", "work (10.8.0.6)"), new("2", "a-very-long-name-of-a-profile (10.123.145.167)")];
+        }), Narrow),
         new("06-long-names", () => LongNames(), 1080),
         new("06-long-names-narrow", () => LongNames(), Narrow),
         new("07-add", () => App(app => app.StartAdd())),
@@ -207,6 +213,7 @@ internal static class Scenes
         })),
         new("10-delete", () => Profile(p => p.Delete.Execute(null))),
         new("10-delete-connected", () => Profile(p => { Connect(p); p.Delete.Execute(null); }), Narrow),
+        new("10-delete-connecting", () => Profile(p => { p.Connection = new Connection.Connecting(); p.Delete.Execute(null); })),
         new("11-overlap", () => Overlap(ExampleData.Overlap), Title: "Before two that overlap"),
         new("11-overlap-narrow", () => Overlap(ExampleData.Overlap), Narrow),
         new("11-overlap-many", () => Overlap(other => ExampleData.Overlap(other) with
