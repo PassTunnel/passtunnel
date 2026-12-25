@@ -534,6 +534,8 @@ internal static class ReconnectChecks
         var record = JsonNode.Parse(world.Files.Contents["session.json"])!.AsArray().Single()!.AsObject();
         record.Remove("IsUnwanted");
         record.Remove("Drops");
+        record.Remove("Target");
+        record.Remove("IsEdited");
         Same("Profile Session SentAt", string.Join(' ', record.Select(field => field.Key)), "fields");
         world.Files.Contents["session.json"] = Encoding.UTF8.GetBytes(record.ToJsonString());
         work = Restart(world);
@@ -664,7 +666,7 @@ internal static class ReconnectChecks
             };
             for (var i = 0; i < 60 && Connects(world) < 2; i++) world.Pass(0.25);
             That(work.Connection is Connection.Connecting && work.Reconnect != null, "no try is running");
-            if (isSwitch) world.Actions.Connect(lab, instead: [work]);
+            if (isSwitch) world.Actions.Connect(lab, instead: [(work, work.App.Actions.HeldBy(work))]);
             else work.Act.Execute(null);
             world.Loop.Settle();
             world.Pass(1);

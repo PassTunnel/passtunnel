@@ -14,7 +14,7 @@
           <ScrollViewer MaxHeight="160" HorizontalScrollBarVisibility="Disabled"><SelectableTextBlock Classes="wrap" Text="{Binding Words}" /></ScrollViewer>
         </StackPanel>
       </Border>
-      <StackPanel Spacing="5">
+      <StackPanel Spacing="5" IsVisible="{Binding TypesCode}">
         <Label Target="CodeField" Content="{x:Static t:Texts.OneTimeCode}" Padding="0" />
         <TextBox x:Name="CodeField" FontFamily="{DynamicResource MonoFont}" AutomationProperties.Name="{x:Static t:Texts.OneTimeCode}" Text="{Binding Code}"
                  PlaceholderText="123456" />
@@ -22,7 +22,8 @@
     </StackPanel>
     <Border Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
       <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-        <Button Classes="main" HorizontalAlignment="Stretch" Content="{x:Static t:Texts.SendCode}" Command="{Binding Send}" IsEnabled="{Binding CanSend}" IsDefault="True" />
+        <Button Classes="main" HorizontalAlignment="Stretch" Content="{Binding SendText}" Command="{Binding Send}" IsEnabled="{Binding CanSend}"
+                IsDefault="{Binding TypesCode}" />
         <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
       </Grid>
     </Border>

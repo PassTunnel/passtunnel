@@ -4,8 +4,9 @@ namespace PassTunnel.App.State;
 public interface IAppActions
 {
     /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
-    /// <param name="instead">Connections that end first, and are over before this one begins.</param>
-    void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null);
+    /// <param name="instead">Connections that end first, and are over before this one begins, each with the name of the one that the user has agreed to end
+    /// (`HeldBy`). If there is another one of that profile by then, it stays, and the user is asked again.</param>
+    void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<(ProfileState Other, string? Held)>? instead = null);
 
     /// The connections, also those that come up, end or are made again, that would take something this profile takes too.
     IReadOnlyList<Overlap> OverlapsOf(ProfileState profile);

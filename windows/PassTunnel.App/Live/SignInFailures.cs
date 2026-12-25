@@ -9,9 +9,9 @@ public static class SignInFailures
     /// <param name="secondsLeft">Of the code, when it was sent.</param>
     public static Failure Explain(SignInResult result, StoredProfile profile, int? secondsLeft)
     {
-        var sent = result.PasswordSent;
+        var sent = result.IsSent;
         Failure Other(string text) => new(FailureKind.Other, sent, text + ".");
-        Failure NoAnswer(string text) => new(FailureKind.Unreachable, sent, text, IsTemporary: !sent && !result.CodeSent);
+        Failure NoAnswer(string text) => new(FailureKind.Unreachable, sent, text, IsTemporary: !sent);
         return result.Why switch
         {
             "refused" => new(FailureKind.SignInRejected, sent, Failures.WithoutStop(result.Message), result.CodeSent || !profile.SendsCodeSeparately ? secondsLeft : null),
@@ -22,7 +22,7 @@ public static class SignInFailures
             "client_certificate" => new(FailureKind.ClientCertificate, sent),
             "host_scan" => new(FailureKind.HostScan, sent),
             "host_not_found" => NoAnswer(Texts.NoSuchHost),
-            "no_connection" => NoAnswer(Texts.NoServer) with { Word = result.Detail },
+            "no_connection" => NoAnswer(sent ? Texts.NoServerSent : Texts.NoServer) with { Word = result.Detail },
             // It had answered, and it was the user who did not.
             "timeout" when result.IsUnanswered => new(FailureKind.CodeTooLate, sent),
             "timeout" => NoAnswer(string.Format(Texts.TimedOut, 60)),
@@ -70,7 +70,7 @@ public static class SignInFailures
             _ => null
         };
         var offer = result is { Pin: { } pin, Problem: not "revoked" } ? new TrustOffer(profile.Target, pin) : null;
-        return new(FailureKind.NotTrusted, result.PasswordSent, reason, Word: says, Trust: offer, Pin: result.Pin, IsKeyChange: isChange);
+        return new(FailureKind.NotTrusted, result.IsSent, reason, Word: says, Trust: offer, Pin: result.Pin, IsKeyChange: isChange);
     }
 
     /// `failure.kind` in docs/CLI-JSON.md.
@@ -78,7 +78,7 @@ public static class SignInFailures
     public static string KindOf(Failure failure, string? why) => failure.Kind switch
     {
         FailureKind.SignInRejected => "auth_rejected",
-        FailureKind.NotTrusted or FailureKind.GroupNeeded or FailureKind.CodeWanted or FailureKind.ClientCertificate => "configuration",
+        FailureKind.NotTrusted or FailureKind.GroupNeeded or FailureKind.CodeWanted or FailureKind.ClientCertificate or FailureKind.WrongServerName => "configuration",
         FailureKind.SingleSignOn => "sso_required",
         FailureKind.HostScan => "host_scan_required",
         FailureKind.CodeTooLate => "timeout",

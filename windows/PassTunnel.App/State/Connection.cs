@@ -97,6 +97,8 @@ public enum FailureKind
     CodeWanted,
     /// The server asked for a code and got none in the time that it waits.
     CodeTooLate,
+    /// Windows and the program for the sign-in take no such name for a server. An older version has saved it.
+    WrongServerName,
     /// `adapter_missing` for Cisco AnyConnect, as another program has an older version of the driver.
     OldDriver,
     /// The server wants something that this version does not do.
@@ -121,10 +123,11 @@ public enum FailureKind
 /// <param name="ServerSays">Cisco AnyConnect: the server's own words at the end of a connection. They can repeat what an earlier sign-in had, and nobody can tell
 /// then. So they are for the page alone, and neither in the activity nor in what is copied.</param>
 /// <param name="Server">Cisco AnyConnect: the one it was about. The profile can have another by now.</param>
+/// <param name="IsUnclear">With `CodeWanted`: the server wants a code, or the password was wrong. It did not say which.</param>
 public sealed record Failure(
     FailureKind Kind, bool SignInSent = false, string? Reason = null, int? SecondsLeft = null, ProfileLine? Line = null, bool IsTemporary = false,
     StopReason? Stopped = null, string? Word = null, TrustOffer? Trust = null, string? Pin = null, GroupOffer? Groups = null, bool IsKeyChange = false,
-    string? ServerSays = null, string? Server = null);
+    string? ServerSays = null, string? Server = null, bool IsUnclear = false);
 
 /// <summary>A line of an OpenVPN profile that PassTunnel does not use.</summary>
 public sealed record ProfileLine(int Number, string Text)

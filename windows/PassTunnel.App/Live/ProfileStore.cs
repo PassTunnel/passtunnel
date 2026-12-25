@@ -156,6 +156,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             library.CheckProfile(data);
             if (profile.Host.Length == 0 || profile.UserName.Length == 0) throw new InvalidDataException("no server or no user name");
             _ = (profile.Port, profile.UserGroup, profile.Group, profile.Pin, profile.TlsOnly, profile.HasClientCertificate, profile.SetsDns, profile.SetsRoutes);
+            // What the page shows is where the sign-in goes, whatever else the file says.
+            profile = profile with { Server = Library.Address(profile.Host, profile.Port) };
         }
         // Everything is read from `Data` once here, where what is wrong with it is this file's damage, and not later in the middle of something.
         _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Reconnects, profile.Delivery, profile.Template);
@@ -167,7 +169,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
 
     public StoredProfile Add(ProfileChange change)
     {
-        var id = library.NewId(change.Name, IsTaken);
+        // What is said of a sign-in is said of the name. If it cannot be taken away from a profile that was deleted, the new one gets another name.
+        var id = library.NewId(change.Name, id => IsTaken(id) || change.AnyConnect != null && !SignInRecord.Forget(files, id));
         var last = profiles.Values.Select(profile => profile.Order).DefaultIfEmpty(-1).Max();
         var order = last == int.MaxValue ? last : last + 1;
         var data = change.AnyConnect?.Shared is { } shared ? Library.Kept(shared) : [];

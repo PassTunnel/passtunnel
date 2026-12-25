@@ -85,6 +85,9 @@ internal sealed class FakeSignIn : ISignInProcess
     /// It has all its lines, or false: the app does not want it any more.
     public Task<bool> Told => told.Task;
 
+    /// It has ended, and the app has not heard of it: what is written now goes nowhere.
+    public bool IsGone { get; set; }
+
     /// Whether it does what it is told: ends when its input ends.
     public bool Obeys { get; set; } = true;
 
@@ -98,6 +101,7 @@ internal sealed class FakeSignIn : ISignInProcess
 
     private void Take(byte[] bytes)
     {
+        if (IsGone) throw new IOException("The pipe has been ended.");
         raw.AddRange(bytes);
         while (raw.IndexOf((byte)'\n') is >= 0 and var end)
         {
@@ -142,11 +146,14 @@ internal sealed class FakeSignIn : ISignInProcess
     public void SayRaw(string text) => output.Add(Encoding.UTF8.GetBytes(text));
     public void Exit() => output.End();
 
-    /// The code, or null when there is none.
-    public Task<string?> Ask(string? words)
+    /// <param name="clear">Null: a program that does not have the field.</param>
+    /// <returns>The code, or null when there is none.</returns>
+    public Task<string?> Ask(string? words, bool? clear = null)
     {
         asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Say(new { @event = "question", what = "code", message = words, seconds = 300 });
+        var question = new Dictionary<string, object?> { ["event"] = "question", ["what"] = "code", ["message"] = words, ["seconds"] = 300 };
+        if (clear is { } isClear) question["clear"] = isClear;
+        Say(question);
         return IsClosed ? Task.FromResult<string?>(null) : asked.Task;
     }
 

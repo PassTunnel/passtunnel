@@ -64,7 +64,7 @@ public static class ExampleData
         var profile = new ProfileState(app, app.Actions)
         {
             IsAnyConnect = true, Name = name, Server = server, Transport = "TLS", UserName = "alice", Now = now, SendsCodeSeparately = true, HasSecret = hasCode,
-            Code = hasCode ? Code(name, now) : null
+            Code = hasCode ? Code(name, now) : null, Target = new(server.Split(':')[0], 443, "engineering", "", "alice", "")
         };
         app.Insert(profile);
         return profile;

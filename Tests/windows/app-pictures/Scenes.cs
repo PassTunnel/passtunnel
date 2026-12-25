@@ -648,7 +648,7 @@ internal static class Scenes
             p.App.Dialog = new AnyConnectState(p, new("https://vpn.example.com", "", Pin), p.App, p.App.Actions) { Notes = [Texts.NoteClientCertificate] };
         }, after: ScrollToEnd);
         yield return One("edit-custom-format", p => { Together(p); p.Edit.Execute(null); }, after: ScrollToEnd);
-        yield return One("edit-in-use", p => { Up(p); p.ServerInUse = "vpn.example.com:443"; p.Edit.Execute(null); }, height: 960);
+        yield return One("edit-in-use", p => { Up(p); p.InUse = For(); p.Edit.Execute(null); }, height: 960);
         yield return One("new-problem-number", p => New(p, form => { Fill(form); form.Server = "https://10.0.1"; form.Problem = Texts.ServerHostNumber; }), height: 900);
         yield return One("new-problem-parts", p => New(p, form => { Fill(form); form.Server = "https://vpn..example.com"; form.Problem = Texts.ServerHostParts; }), height: 900);
         yield return One("disconnected", _ => { });
@@ -659,13 +659,29 @@ internal static class Scenes
         yield return One("code", p =>
         {
             (p.AsksCode, p.Code, p.Connection) = (true, null, new Connection.Connecting());
-            p.App.Dialog = new CodeQuestion(p, For(), "Enter the code of your authenticator app.", _ => { });
+            p.App.Dialog = new CodeQuestion(p, new(For(), "Enter the code of your authenticator app."), _ => { });
         }, "The server asks for the code");
         yield return One("code-long", p =>
         {
             (p.AsksCode, p.Code, p.Connection) = (true, null, new Connection.Connecting());
-            p.App.Dialog = new CodeQuestion(p, new("remote-access.istanbul.vpn.example.com", 8443, "engineering-and-operations", "", "alice.smith@example.com", ""), null, _ => { });
+            p.App.Dialog = new CodeQuestion(p, new(new("remote-access.istanbul.vpn.example.com", 8443, "engineering-and-operations", "", "alice.smith@example.com", ""), null), _ => { });
         });
+        yield return One("code-unclear", p =>
+        {
+            (p.AsksCode, p.Code, p.Connection) = (true, null, new Connection.Connecting());
+            p.App.Dialog = new CodeQuestion(p, new(For(), "Login:", IsClear: false), _ => { });
+        }, "The server does not say clearly what it wants");
+        yield return One("code-unclear-makes", p =>
+        {
+            p.Connection = new Connection.Connecting();
+            p.App.Dialog = new CodeQuestion(p, new(For(), "Password or answer:", IsClear: false, MakesCode: true), _ => { });
+        }, "PassTunnel asks before it sends another code");
+        yield return One("asks", p =>
+        {
+            (p.AsksPassword, p.HasPassword) = (true, false);
+            p.App.Connect(p);
+        }, "The question before a connect");
+        yield return One("receives-changed", p => { Up(p); (p.InUse, p.IsEdited, p.UserName) = (For(), true, "bob"); });
         yield return One("trust", p => p.App.Dialog = new TrustQuestion(p, Offer(), p.App.Actions), "Trust a server");
         yield return One("trust-new-key", p => p.App.Dialog = new TrustQuestion(p, Offer(OldPin), p.App.Actions));
         yield return One("group", p => p.App.Dialog = new GroupQuestion(p, new(For(), ["Staff", "Engineering", "Contractors (two factors)", "Guests"]), p.App.Actions) { Chosen = "Engineering" }, "Choose a group");
@@ -685,6 +701,12 @@ internal static class Scenes
             ("host-scan", new(FailureKind.HostScan), Texts.ActivityNotDone),
             ("group-needed", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: new(For(), ["Staff", "Guests"])), Texts.GroupLong),
             ("code-wanted", new(FailureKind.CodeWanted, true), Texts.CodeWantedLong),
+            ("unclear", new(FailureKind.CodeWanted, true, IsUnclear: true, ServerSays: "Login:"), Texts.UnclearLong),
+            ("unclear-no-code", new(FailureKind.CodeWanted, true, IsUnclear: true, ServerSays: "Login:"), Texts.UnclearLong),
+            ("server-name", new(FailureKind.WrongServerName, Reason: Texts.ServerHostParts), Texts.ActivityFailed),
+            ("untrusted-in-the-middle", new(FailureKind.NotTrusted, true, Reason: Texts.UntrustedIssuer, Word: string.Format(Texts.CertificateIssuedBy, "vpn.example.com", "Acme Internal CA"), Trust: Offer(), Pin: Pin), Texts.ActivityUntrusted),
+            ("no-answer-in-the-middle", new(FailureKind.Unreachable, true, Texts.NoServerSent), Texts.UnreachableLong),
+            ("group-stale", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: new(For(), ["Staff", "Guests"])), Texts.GroupLong),
             ("rejected", new(FailureKind.SignInRejected, true, "Login failed", 21), Texts.ActivityRejected),
             ("ended", new(FailureKind.Dropped, true, Texts.Detail_server_ended, ServerSays: "The gateway restarts now"), string.Format(Texts.ActivityDropped, Texts.Detail_server_ended)),
             ("code-too-late", new(FailureKind.CodeTooLate, true), Texts.CodeTooLateLong),
@@ -696,8 +718,9 @@ internal static class Scenes
         })
             yield return One("error-" + name, p =>
             {
-                if (name == "code-wanted") (p.HasSecret, p.Code) = (false, null);
+                if (name is "code-wanted" or "unclear-no-code") (p.HasSecret, p.Code) = (false, null);
                 if (name == "code-too-late") (p.AsksCode, p.HasSecret, p.Code) = (true, false, null);
+                p.Target = name == "group-stale" ? For() with { Host = "vpn2.example.com" } : failure.Trust?.Target ?? failure.Groups?.Target ?? p.Target;
                 p.Connection = new Connection.Failed(failure);
                 p.Activity = [new(Now, text, Tone.Bad)];
             });

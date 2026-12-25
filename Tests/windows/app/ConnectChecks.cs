@@ -310,7 +310,7 @@ internal static class ConnectChecks
         var lab = world.Add("Lab", secret: null);
         world.Connect(work);
         world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
-        world.Actions.Connect(lab, instead: [work]);
+        world.Actions.Connect(lab, instead: [(work, work.App.Actions.HeldBy(work))]);
         world.Loop.Settle();
         That(work.IsUp && lab.HasFailure, "the switch worked");
         world.Service.Reset();
@@ -429,7 +429,7 @@ internal static class ConnectChecks
         var lab = world.Add("Lab", secret: null);
         world.Connect(work);
         world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
-        world.Actions.Connect(lab, instead: [work]);
+        world.Actions.Connect(lab, instead: [(work, work.App.Actions.HeldBy(work))]);
         world.Loop.Settle();
         That(work.IsUp && Failed(lab).Kind == FailureKind.Other, "the other one goes on");
         Same(1, world.Service.Connects.Count(), "connects");

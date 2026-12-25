@@ -5,9 +5,9 @@ namespace PassTunnel.App.Example;
 /// Answers every wish of the views at once and in memory. It reads no file, sends nothing and leaves the clipboard alone.
 public sealed class ExampleActions(AppState app) : IAppActions
 {
-    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null)
+    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<(ProfileState Other, string? Held)>? instead = null)
     {
-        foreach (var other in instead ?? []) Disconnect(other);
+        foreach (var (other, _) in instead ?? []) Disconnect(other);
         profile.Connection = ExampleData.Up(profile.Now);
         profile.Activity = ExampleData.ConnectedActivity(profile, profile.Now);
     }

@@ -49,6 +49,10 @@ public sealed class FailureCard
         WhyItStopped = failure.Stopped is { } stopped ? WhyStopped(stopped) : null;
         var edit = new Command(() => profile.App.StartEdit(profile));
         var notSent = failure.SignInSent ? "" : " " + Texts.NotSent;
+        // Usually these end a sign-in before anything of the user goes out. An AnyConnect sign-in takes several connections, so it can also be in the middle.
+        var whetherSent = failure.SignInSent && profile.IsAnyConnect ? " " + Texts.WasSent : notSent;
+        // What the server offered belongs to the profile as it was when the sign-in began.
+        bool IsStill(SignInTarget target) => profile.Target?.IsSameAs(target) != false;
         string? WithWords(string? text) => failure.ServerSays is { } says && text != null ? string.Format(Texts.ReasonServerSays, text.TrimEnd('.'), says) : text;
         IsError = true;
         CanCopyDetails = true;
@@ -70,7 +74,7 @@ public sealed class FailureCard
                 break;
             case FailureKind.Unreachable:
                 (Row, Long) = (Texts.UnreachableRow, Texts.UnreachableLong);
-                Message = Texts.NoAnswer + notSent;
+                Message = Texts.NoAnswer + whetherSent;
                 Facts =
                 [
                     new(FactKind.Bad, string.Format(Texts.DidNotAnswer, failure.Server ?? profile.Server), failure.Reason),
@@ -141,10 +145,11 @@ public sealed class FailureCard
             case FailureKind.NotTrusted:
                 var isChange = failure.IsKeyChange;
                 (Row, Long) = isChange ? (Texts.KeyChangedRow, Texts.KeyChangedLong) : (Texts.UntrustedRow, Texts.UntrustedLong);
-                Message = failure.Reason + notSent;
+                Message = failure.Reason + whetherSent;
                 var known = new List<Fact>();
                 if (failure.Pin is { } pin) known.Add(new(FactKind.Hint, Texts.ServersKey, failure.Word == null ? pin : $"{pin}\n{failure.Word}"));
-                if (failure.Trust is { } offer)
+                if (failure.Trust is { } gone && !IsStill(gone.Target)) known.Add(new(FactKind.Hint, Texts.TrustStale));
+                else if (failure.Trust is { } offer)
                     known.Add(new(FactKind.Warning, Texts.TrustCheckTitle, isChange ? Texts.KeyChangedCheck : Texts.TrustCheck, isChange ? Texts.TrustKeyMore : Texts.TrustServerMore,
                         new(() => profile.App.Dialog = new TrustQuestion(profile, offer, actions))));
                 Facts = known;
@@ -152,10 +157,26 @@ public sealed class FailureCard
             case FailureKind.GroupNeeded:
                 (Row, Long) = (Texts.GroupRow, Texts.GroupLong);
                 Message = failure.Reason + notSent;
-                Facts = [failure.Groups is { Names.Count: > 0 } groups
+                Facts = [failure.Groups is { } before && !IsStill(before.Target) ? new(FactKind.Hint, Texts.TrustStale)
+                    : failure.Groups is { Names.Count: > 0 } groups
                     ? new(FactKind.Hint, Texts.GroupChoose, null, Texts.GroupChooseMore, new(() => profile.App.Dialog = new GroupQuestion(profile, groups, actions)))
                     : new(FactKind.Hint, Texts.GroupHint, null, Texts.OpenProfile, edit)];
                 IsError = false;
+                break;
+            case FailureKind.CodeWanted when failure.IsUnclear:
+                (Row, Long) = (Texts.UnclearRow, Texts.UnclearLong);
+                Message = WithWords(Texts.UnclearMessage)!;
+                var ways = new List<Fact>();
+                if (!profile.AsksPassword) ways.Add(new(FactKind.Hint, Texts.ChangedPassword, null, Texts.UpdateIt, edit));
+                ways.Add(profile is { SendsCodeSeparately: true } and ({ HasSecret: true } or { AsksCode: true }) ? new(FactKind.Hint, Texts.ExpiredConnect, Texts.UnclearAgain)
+                    : new(FactKind.Hint, Texts.UnclearCode, profile.HasSecret || profile.AsksCode ? string.Format(Texts.CodeWantedChange, Texts.FormatAsked) : Texts.CodeWantedAdd, Texts.OpenProfile, edit));
+                Facts = ways;
+                IsError = false;
+                break;
+            case FailureKind.WrongServerName:
+                (Row, Long, Message) = (Texts.OtherRow, Texts.OtherLong, failure.Reason + notSent);
+                Facts = [new(FactKind.Hint, Texts.AddressRight, null, Texts.OpenProfile, edit)];
+                CanCopyDetails = false;
                 break;
             case FailureKind.CodeWanted:
                 (Row, Long) = (Texts.CodeWantedRow, Texts.CodeWantedLong);

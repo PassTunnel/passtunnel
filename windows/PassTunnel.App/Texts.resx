@@ -65,6 +65,7 @@
   <data name="FormatNext" xml:space="preserve"><value>Format: {0} · will send the next code</value></data>
   <data name="FormatSent" xml:space="preserve"><value>Format: {0} · sent at {1}</value></data>
   <data name="FormatAsks" xml:space="preserve"><value>Format: {0} · asks for the code when connecting</value></data>
+  <data name="ReceivesEdited" xml:space="preserve"><value>Changed since this connection began. This is for the next one.</value></data>
   <data name="PasswordOnly" xml:space="preserve"><value>Password only, no one-time code</value></data>
   <data name="FormatAppend" xml:space="preserve"><value>Append</value></data>
   <data name="FormatPrepend" xml:space="preserve"><value>Prepend</value></data>
@@ -130,6 +131,7 @@
 
   <!-- Failures -->
   <data name="NotSent" xml:space="preserve"><value>Your password and code were not sent.</value></data>
+  <data name="WasSent" xml:space="preserve"><value>Your password or a code had been sent before.</value></data>
   <data name="RejectedRow" xml:space="preserve"><value>Sign-in rejected</value></data>
   <data name="RejectedLong" xml:space="preserve"><value>Sign-in rejected by the server</value></data>
   <data name="RejectedMessage" xml:space="preserve"><value>The server didn’t accept the sign-in. PassTunnel stopped instead of retrying, so your account won’t get locked.</value></data>
@@ -342,6 +344,7 @@
   <data name="AskCodeRemoves" xml:space="preserve"><value>Save deletes the saved code secret.</value></data>
   <data name="ConnectTo" xml:space="preserve"><value>Connect to {0}</value></data>
   <data name="OnlyNotSaved" xml:space="preserve"><value>Only what is not saved is asked here.</value></data>
+  <data name="OnlyNotSavedFor" xml:space="preserve"><value>This is sent to {0}, for the user {1}. Only what is not saved is asked here.</value></data>
   <data name="SecretPlaceholder" xml:space="preserve"><value>Secret or otpauth:// link</value></data>
   <data name="SecretMissing" xml:space="preserve"><value>Missing. Scan the QR code, or paste the secret or the otpauth:// link.</value></data>
   <data name="SecretOptional" xml:space="preserve"><value>Optional. Add it when your VPN asks for a one-time code with the password.</value></data>
@@ -629,6 +632,9 @@
   <data name="ShareFrom" xml:space="preserve"><value>From {0}. A shared profile never has a user name, a password or a code secret.</value></data>
   <data name="CodeFor" xml:space="preserve"><value>One-time code for {0}</value></data>
   <data name="CodeAskedNow" xml:space="preserve"><value>{0} asks for it now, for the user {1}. Type a code that you have not used yet.</value></data>
+  <data name="CodeAskedUnclear" xml:space="preserve"><value>{0} wants something more, for the user {1}, and doesn’t clearly say what. Your password, or the code before, may have been wrong. Type a code only if the server wants one now.</value></data>
+  <data name="CodeAskedUnclearMakes" xml:space="preserve"><value>{0} wants something more, for the user {1}, and doesn’t clearly say what. Your password, or the code before, may have been wrong. PassTunnel sends a new code only if you say so.</value></data>
+  <data name="SendNewCode" xml:space="preserve"><value>Send a new code</value></data>
   <data name="ServerSays" xml:space="preserve"><value>The server says</value></data>
   <data name="SendCode" xml:space="preserve"><value>Send</value></data>
   <data name="TrustQuestion" xml:space="preserve"><value>Trust {0}?</value></data>
@@ -684,6 +690,11 @@
   <data name="CodeWantedNone" xml:space="preserve"><value>The server asked for a one-time code, and this profile has none.</value></data>
   <data name="CodeWantedTogether" xml:space="preserve"><value>The server asked for the one-time code by itself, and this profile sends it with the password.</value></data>
   <data name="CodeWantedAdd" xml:space="preserve"><value>Add the code secret, or have PassTunnel ask for the code</value></data>
+  <data name="UnclearRow" xml:space="preserve"><value>Sign-in not finished</value></data>
+  <data name="UnclearLong" xml:space="preserve"><value>The server wants something more for the sign-in</value></data>
+  <data name="UnclearMessage" xml:space="preserve"><value>The server wanted something more and didn’t clearly say what. Your password may have been wrong, or it wants a one-time code. PassTunnel stopped, so your account won’t get locked.</value></data>
+  <data name="UnclearAgain" xml:space="preserve"><value>If the server asks like this again, PassTunnel shows you its words, and you decide whether a code goes.</value></data>
+  <data name="UnclearCode" xml:space="preserve"><value>Does the server want a one-time code?</value></data>
   <data name="CodeWantedChange" xml:space="preserve"><value>Choose “{0}” in the profile</value></data>
   <data name="CodeTooLateRow" xml:space="preserve"><value>No code in time</value></data>
   <data name="CodeTooLateLong" xml:space="preserve"><value>The server got no one-time code in time</value></data>
@@ -695,6 +706,7 @@
   <data name="ActivityBroken" xml:space="preserve"><value>The server no longer answers. The service tries again</value></data>
   <data name="ActivityBack" xml:space="preserve"><value>The server answers again</value></data>
   <data name="ActivityAsked" xml:space="preserve"><value>The server asks for the code</value></data>
+  <data name="ActivityAskedUnclear" xml:space="preserve"><value>The server wants something more, and doesn’t clearly say what</value></data>
   <data name="ActivityCode" xml:space="preserve"><value>Sending the code {0} · {1} s left</value></data>
   <data name="ActivityTypedCode" xml:space="preserve"><value>Sending the code •••</value></data>
   <data name="ActivitySignedIn" xml:space="preserve"><value>Signed in. Starting the tunnel</value></data>
@@ -717,6 +729,7 @@
   <data name="Reason_connect_failed_anyconnect" xml:space="preserve"><value>The user is signed in, but the VPN did not start</value></data>
   <data name="NoSuchHost" xml:space="preserve"><value>There is no address for this name</value></data>
   <data name="NoServer" xml:space="preserve"><value>No server answers there</value></data>
+  <data name="NoServerSent" xml:space="preserve"><value>The connection ended before the server had answered</value></data>
   <data name="LimitSession" xml:space="preserve"><value>the time is up that the server gives a session</value></data>
   <data name="LimitIdle" xml:space="preserve"><value>there was no traffic for longer than the server allows</value></data>
   <data name="Detail_session_refused" xml:space="preserve"><value>the server does not know the session any more</value></data>

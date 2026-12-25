@@ -34,9 +34,13 @@ public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop
 /// <param name="Session">`Reply.SessionId`. Up to version 1.9.1 there was none.</param>
 /// <param name="IsUnwanted">The user asked for its end, and the service did not confirm it.</param>
 /// <param name="Drops">Set while it is new and was made without the user: how often in a row one before it did not hold.</param>
-public sealed record SessionRecord(string Profile, string? Session, DateTimeOffset SentAt, bool IsUnwanted = false, int? Drops = null)
+/// <param name="Target">Cisco AnyConnect: whom it is with. The profile can have another server by now. Up to version 1.9.2 there was none.</param>
+/// <param name="IsEdited">`ProfileState.IsEdited`.</param>
+public sealed record SessionRecord(
+    string Profile, string? Session, DateTimeOffset SentAt, bool IsUnwanted = false, int? Drops = null, SignInTarget? Target = null, bool IsEdited = false)
 {
     private const string FileName = "session.json";
+    private static readonly JsonSerializerOptions Strict = new() { RespectNullableAnnotations = true };
 
     public static Dictionary<string, SessionRecord> Load(IFiles files)
     {
@@ -44,7 +48,7 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
         {
             if (files.Read(FileName) is not { } data) return [];
             // Up to version 1.9.1 there was one, without a list around it.
-            var all = data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data)!] : JsonSerializer.Deserialize<SessionRecord[]>(data)!;
+            var all = data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data, Strict)!] : JsonSerializer.Deserialize<SessionRecord[]>(data, Strict)!;
             return all.DistinctBy(record => record.Profile).ToDictionary(record => record.Profile);
         }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { return []; }

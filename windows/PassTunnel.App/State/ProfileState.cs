@@ -16,7 +16,8 @@ public enum StatusSign { Off, Busy, Waiting, On, Error, Unreachable, Notice }
 public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 {
     private string name = "", server = "", transport = "UDP", fileName = "", userName = "", template = "";
-    private string? serverInUse;
+    private SignInTarget? target, inUse;
+    private bool isEdited;
     private CodeFormat format;
     private CodeState? code;
     private CodeSettings codes = new();
@@ -50,9 +51,16 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// "vpn.example.com:1194"
     public string Server { get => server; set => Set(ref server, value); }
 
-    /// Cisco AnyConnect: the server that the sign-in or the connection of now is with. An edit does not change it. Null without one, or if the app does not know.
-    public string? ServerInUse { get => serverInUse; set => Set(ref serverInUse, value); }
-    public string ShownServer => serverInUse ?? server;
+    /// Cisco AnyConnect: whom the next sign-in is for, as the profile is saved.
+    public SignInTarget? Target { get => target; set => Set(ref target, value); }
+
+    /// Cisco AnyConnect: whom the sign-in or the connection of now is with. An edit does not change it. Null without one, or if the app does not know.
+    public SignInTarget? InUse { get => inUse; set => Set(ref inUse, value); }
+    public string? ServerInUse => inUse?.Server;
+
+    /// Since that began, the profile was saved with another sign-in. What the page has of it is for the next connect.
+    public bool IsEdited { get => isEdited; set => Set(ref isEdited, value); }
+    public string ShownServer => ServerInUse ?? server;
     public string Transport { get => transport; set => Set(ref transport, value); }
     public string FileName { get => fileName; set => Set(ref fileName, value); }
     public string UserName { get => userName; set => Set(ref userName, value); }
@@ -266,7 +274,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool HasNoActivity => activity.Count == 0;
     public string NoActivityText => HasLastLine ? Texts.NothingYet : Texts.NotConnectedYet;
 
-    private bool SendsNext => connection is Connection.WaitingForCode;
+    private bool SendsNext => connection is Connection.WaitingForCode && !isEdited;
 
     /// What stands before and after the hidden password: "" and "482913".
     public string BeforePassword => Before(ShownCode);
@@ -302,7 +310,8 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     private string FormatText => sendsCodeSeparately ? Texts.FormatSeparate : format == CodeFormat.Custom ? CustomName(template) : FormatName(format);
 
-    public string ReceivesNote => !signsIn ? Texts.CertificateOnly
+    public string ReceivesNote => isEdited ? Texts.ReceivesEdited
+        : !signsIn ? Texts.CertificateOnly
         : asksCode ? string.Format(Texts.FormatAsks, FormatText)
         : code == null ? Texts.PasswordOnly
         : SendsNext ? string.Format(Texts.FormatNext, FormatText)

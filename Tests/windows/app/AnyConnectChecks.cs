@@ -8,7 +8,7 @@ using static PassTunnel.App.Checks.World;
 namespace PassTunnel.App.Checks;
 
 /// Cisco AnyConnect: the app signs in with its own program (docs/WINDOWS_CONNECT_PROGRAM.md), and gives the service the session.
-internal static class AnyConnectChecks
+internal static partial class AnyConnectChecks
 {
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
@@ -1733,7 +1733,7 @@ internal static class AnyConnectChecks
             world.Service.Tunnels["work"] = new("10.8.0.6", ["10.8.0.0/24"], [], []);
             world.Connect(work);
             That(work.IsUp, $"OpenVPN is {work.Connection}");
-            world.Actions.Connect(office, instead: [work]);
+            world.Actions.Connect(office, instead: [(work, work.App.Actions.HeldBy(work))]);
             world.Loop.Settle();
             That(work.IsUp && Failed(office).Reason == text + ".", $"the other one is {work.Connection}");
             // The setup of an update has made it.

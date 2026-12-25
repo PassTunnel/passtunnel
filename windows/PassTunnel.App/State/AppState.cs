@@ -197,7 +197,7 @@ public sealed class AppState : Observable
         else if (profile.AsksBefore && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
         // One that is just ending is waited for: its networks are taken until then.
         else actions.Connect(profile, typed?.Password, typed?.Code,
-            [.. overlaps.Where(overlap => agreed.Ends(overlap) || overlap.Other.IsDisconnecting).Select(overlap => overlap.Other)]);
+            [.. overlaps.Where(overlap => agreed.Ends(overlap) || overlap.Other.IsDisconnecting).Select(overlap => (overlap.Other, overlap.Held))]);
     }
 
     /// The connect may come from the tray, with the window hidden. A form that is open there keeps what was typed into it: the user sees it, and

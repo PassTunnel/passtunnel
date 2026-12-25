@@ -6,6 +6,7 @@ namespace PassTunnel.App.Live;
 /// app reads the file.
 /// <param name="Process">The app that wrote it, with its start: without that one, nobody signs in.</param>
 /// <param name="Failure">As `kind` in docs/CLI-JSON.md. Null while the sign-in goes on.</param>
+/// <param name="Sent">Whether the server got the password or a code, or may have.</param>
 /// <param name="ServerCert">The key that the server showed, if it is about that.</param>
 internal sealed record SignInRecord(
     string Profile, int Process, DateTimeOffset Started, DateTimeOffset At, string? Failure = null, bool Sent = false, string? ServerCert = null)
@@ -17,12 +18,25 @@ internal sealed record SignInRecord(
 
     public static IReadOnlyList<SignInRecord> Load(IFiles files)
     {
+        try { return Read(files); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// Nothing in one that is damaged: the command makes nothing of it either.
+    private static IReadOnlyList<SignInRecord> Read(IFiles files)
+    {
         try { return files.Read(FileName) is { } data ? JsonSerializer.Deserialize<SignInRecord[]>(data) ?? [] : []; }
-        catch (Exception e) when (ProfileStore.IsDamage(e)) { return []; }
+        catch (Exception e) when (e is not (IOException or UnauthorizedAccessException) && ProfileStore.IsDamage(e)) { return []; }
     }
 
     /// Of a profile that is deleted, or before a new one gets the name of one that was.
-    public static void Forget(IFiles files, string profile) => Put(files, profile, null);
+    /// <returns>Whether nothing of it is left.</returns>
+    public static bool Forget(IFiles files, string profile)
+    {
+        Put(files, profile, null);
+        try { return Read(files).All(record => record.Profile != profile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     /// Replaces what there is of this profile.
     /// <param name="next">Null: nothing to say.</param>

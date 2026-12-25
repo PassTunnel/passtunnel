@@ -22,7 +22,10 @@ public sealed record Notice(ProfileState Profile, string Title, string Text)
 
     /// Only while the window is not visible, as is `Failed`. After a drop always, because then nobody clicked.
     public static Notice Connected(ProfileState profile) =>
-        new(profile, string.Format(Texts.ConnectedTo, profile.Name), $"{profile.Address} · {profile.ShownServer.Split(':')[0]}");
+        new(profile, string.Format(Texts.ConnectedTo, profile.Name), $"{profile.Address} · {HostOf(profile.ShownServer)}");
+
+    /// "vpn.example.com" of "vpn.example.com:443", and "2001:db8::1" of "[2001:db8::1]:443".
+    private static string HostOf(string server) => (server.LastIndexOf(':') is > 0 and var at && at > server.LastIndexOf(']') ? server[..at] : server).Trim('[', ']');
 
     public static Notice Failed(ProfileState profile) =>
         new(profile, string.Format(Texts.NoticeFailed, profile.Name), profile.LongStatus);

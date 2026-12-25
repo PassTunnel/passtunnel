@@ -16,9 +16,6 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// The service refuses a larger one (`ConfigPolicy.MaxBytes`). Said here before the user fills in the form.
     private const int MaxProfile = 128 * 1024, MaxFile = 1024 * 1024;
 
-    /// `TunnelAdapter.Most` of the service: so many of one user at the same time, of all kinds together.
-    private const int MaxConnections = 4;
-
     private const string Repository = "https://github.com/PassTunnel/passtunnel";
     private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3), MaxReading = TimeSpan.FromSeconds(30);
 
@@ -106,6 +103,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         profile.Now = time.GetLocalNow();
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
+        profile.Target = stored.IsAnyConnect ? stored.Target : null;
         (profile.SignsIn, profile.SendsCodeSeparately) = (stored.SignsIn, stored.SendsCodeSeparately);
         profile.Reconnects = stored.Reconnects;
         (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (stored.AsksPassword, stored.AsksCode, stored.Password != null);
@@ -579,11 +577,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         };
         var stored = Store(change, old, problem => edit.Problem = problem);
         if (stored == null) return null;
-        if (edit.Profile is not { } profile)
-        {
-            SignInRecord.Forget(files, stored.Id);
-            return Insert(stored);
-        }
+        if (edit.Profile is not { } profile) return Insert(stored);
         Changed(profile, old!, stored);
         return profile;
     }
@@ -613,8 +607,11 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         if (!stored.Reconnects) reconnector.Cancel(profile);
         // Another server or another group can have other networks.
-        if ((old.Host, old.Port, old.UserGroup, old.Group) != (stored.Host, stored.Port, stored.UserGroup, stored.Group)) networks.Forget(profile.Id);
+        if (!old.Target.IsSameNetworkAs(stored.Target)) networks.Forget(profile.Id);
         Show(stored, profile);
+        // What "What the server receives" shows. A new secret is another array.
+        if ((old.UserName, old.Delivery, old.Template, old.AsksCode, old.Codes) != (stored.UserName, stored.Delivery, stored.Template, stored.AsksCode, stored.Codes) || old.CodeSecret != stored.CodeSecret)
+            connector.Edited(profile);
     }
 
     private static string? ServerProblem(string? problem) => problem switch
@@ -681,10 +678,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         desktop.ShowWindow();
     }
 
-    async Task<string?> IConnectorEvents.AskCode(ProfileState profile, SignInTarget target, string? words, CancellationToken gone)
+    async Task<string?> IConnectorEvents.AskCode(ProfileState profile, CodeRequest request, CancellationToken gone)
     {
         var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var question = new CodeQuestion(profile, target, words, answer.SetResult);
+        var question = new CodeQuestion(profile, request, answer.SetResult);
         using var end = gone.Register(() =>
         {
             question.Forget();
@@ -789,10 +786,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     // MARK: connecting
 
-    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null)
+    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<(ProfileState Other, string? Held)>? instead = null)
     {
         if (isLeaving) return;
-        foreach (var other in instead ?? []) reconnector.End(other);
         reconnector.End(profile);
         connector.Connect(profile, password, code, instead);
     }
@@ -853,17 +849,18 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains], up.Excluded is { } excluded ? [.. excluded] : null) : networks.Find(profile.Id)?.Tunnel;
 
     /// For a connect that nobody can be asked about any more. From what the service has just said: another program can have connected too.
-    private Failure? Conflict(ProfileState profile, Reply reply)
+    private Failure? Conflict(ProfileState profile, Reply reply, IReadOnlyCollection<(ProfileState Other, string? Held)> ending)
     {
+        var sessions = reply.Sessions!.Where(session => !ending.Any(end => end.Other.Id == session.ProfileId && end.Held == session.SessionId)).ToList();
         // An older service does not say it, and then it is only known after the sign-in.
         if (profile.IsAnyConnect && reply.AnyConnectProblem is { } problem) return Failures.NoAdapter(problem);
-        if (profile.IsAnyConnect && reply.Sessions!.Select(session => app.Profiles.FirstOrDefault(known => known.Id == session.ProfileId)).FirstOrDefault(known => known is { IsAnyConnect: true } && known != profile) is { } rival)
+        if (profile.IsAnyConnect && sessions.Select(session => app.Profiles.FirstOrDefault(known => known.Id == session.ProfileId)).FirstOrDefault(known => known is { IsAnyConnect: true } && known != profile) is { } rival)
             return Failures.OneAnyConnect(rival.Name);
         // The service would only say so after the sign-in. (For OpenVPN it says it before anything is sent.) Those that this app is just making count too.
-        if (profile.IsAnyConnect && reply.Sessions!.Count(session => session.ProfileId != profile.Id)
-            + app.Connections.Count(other => other is { IsUp: false, IsDisconnecting: false, HoldsConnection: true } && other != profile && reply.Sessions!.All(session => session.ProfileId != other.Id)) >= MaxConnections)
+        if (profile.IsAnyConnect && sessions.Count(session => session.ProfileId != profile.Id)
+            + app.Connections.Count(other => other is { IsUp: false, IsDisconnecting: false, HoldsConnection: true } && other != profile && !ending.Any(end => end.Other == other) && reply.Sessions!.All(session => session.ProfileId != other.Id)) >= Connector.MaxConnections)
             return Failures.TooMany();
-        var others = reply.Sessions!.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
+        var others = sessions.Where(session => session is { Code: "connected", Tunnel: not null } && session.ProfileId != profile.Id).ToList();
         foreach (var (overlap, other) in Compare(profile, [.. others.Select(session => (session.ProfileId, session.Tunnel!, (IReadOnlyList<string>?)(session.LeftOut ?? [])))]).Zip(others))
         {
             var name = app.Profiles.FirstOrDefault(known => known.Id == other.ProfileId)?.Name;
@@ -948,15 +945,26 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.CameUp(ProfileState profile, TunnelInfo? tunnel)
     {
-        if (tunnel != null) networks.Remember(profile.Id, tunnel, isWhole: profile.NotSet.Count == 0);
+        // With another server or group in the profile by now, these are not what the next connect gets. Nor if nobody knows whom this one is with.
+        var isItsOwn = !profile.IsAnyConnect || profile.InUse is { } now && profile.Target is { } next && now.IsSameNetworkAs(next);
+        if (tunnel != null && isItsOwn) networks.Remember(profile.Id, tunnel, isWhole: profile.NotSet.Count == 0);
         // After a drop nobody clicked. Then the setting alone decides, also while the window is hidden.
-        if (reconnector.CameUp(profile) ? preferences.NotifyOnDrop : !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
+        var tells = reconnector.CameUp(profile) ? preferences.NotifyOnDrop : !desktop.IsWindowVisible;
+        // One that is found while the server does not answer is not what "Connected" says.
+        if (tells && profile.Up is { IsBroken: false }) desktop.Notify(Notice.Connected(profile));
     }
 
     void IConnectorEvents.Postponed(ProfileState profile) => reconnector.Postponed(profile);
 
     /// As one that is found at the start: it is shown and not made again.
     void IConnectorEvents.Replaced(ProfileState profile) => reconnector.End(profile);
+
+    void IConnectorEvents.Ends(ProfileState profile) => reconnector.End(profile);
+
+    void IConnectorEvents.AskAgain(ProfileState profile)
+    {
+        if (!isLeaving) app.Connect(profile);
+    }
 
     void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp)
     {
