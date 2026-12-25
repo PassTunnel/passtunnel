@@ -591,7 +591,7 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
    again with our driver, and the uninstaller leaves neither
 
 On a runner of its own, Cisco AnyConnect with nothing but what the installer has brought: a standard user signs in to ocserv with the installed program, and the installed service carries a split tunnel, one with all traffic, and one beside OpenVPN in both orders. The program and the service are killed.
-An update ends the connections and goes on with the same adapter, one that fails leaves the old version working, and the uninstaller, while connected, leaves the computer as before.
+An update ends the connections and goes on with the same adapter, one that fails leaves the old version working, and the uninstaller, while connected, leaves the computer as before. All of it passed in run 51765872428 on 2026-12-25.
 
 On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
 thrown away. The script refuses both options for a build with its source, which is what others get. It also looks into the finished programs for keys and servers, and the workflow builds the version for others while the environment
