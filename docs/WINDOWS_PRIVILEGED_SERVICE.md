@@ -321,6 +321,9 @@ With `connect` the app says which profile it is (`profileId`: up to 64 small let
 
 - **Each user hears only of their own.** While somebody else is connected, `status` says `disconnected`, and nothing of the other's connection, profile or past. Only `connect` has to say `in_use`, and the app then says that
   another user of this PC is connected.
+- **The app can name the session** (`sessionId` with `connect`: 32 small hexadecimal digits, made at random). So it knows its own from the start, and can end it while it still connects. A `disconnect` that comes before the service has made the session
+  gets `not_connected`. Without the field the service makes a name. Any other text, and the name of a session or an end that the service still knows of the same user, is a `bad_request`. The name gives no right: whose a session is depends on the user alone,
+  and the answers are the same whether or not another user has the name.
 - **The last end** (`lastEnd`) is kept for each user until the service stops, and with `all` the last one of each profile (`ends`, 64 at most), in memory alone. In `ends` each has the `detail` of the reply that ended it. It can have words of the server in it, so the app may not show it as it is.
 - **`status` with `all`** has every session of this user in `sessions`, the oldest first, each as the reply about that one. Without it the reply is about the oldest.
   A message has 256 KiB at most. If servers have sent so much text that all of it does not fit, the oldest details in `ends` go first, then all of them, then what the reply itself says about the oldest session, and last the details and `leftOut` of the sessions, which is cut to its first entry. The routes and names in `tunnel` always stay.
@@ -338,7 +341,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `profileId` | with `connecting` and `connected`: what the app called the profile |
 | `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
-| `sessionId` | only in the reply to `status`, with `connecting` and `connected`: the name of this one connection. `disconnect` can carry it, and then ends no other: the answer is `not_connected`. Without it, `disconnect` ends all sessions of this user |
+| `sessionId` | with `connecting` and `connected`, in the reply to the `connect` that made the session however it went, and in each of `ends`: the name of this one connection. `disconnect` can carry it, and then ends no other: the answer is `not_connected`. Without it, `disconnect` ends all sessions of this user |
 | `sessions`, `ends` | only with `all`: see above |
 | `signInSent` | see below |
 
