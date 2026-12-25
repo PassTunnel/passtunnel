@@ -114,18 +114,18 @@ static const struct {
 	int modes, needed;
 	bool (*is_right)(const char *value);
 } lines[NAMES] = {
-	[PROTOCOL] = { "protocol", SIGN_IN | TUNNEL, SIGN_IN | TUNNEL, is_protocol },
-	[HOST] = { "host", SIGN_IN | TUNNEL, SIGN_IN | TUNNEL, is_host },
-	[PORT] = { "port", SIGN_IN | TUNNEL, SIGN_IN | TUNNEL, is_port },
-	[USER_GROUP] = { "user_group", SIGN_IN, 0, is_user_group },
-	[GROUP] = { "group", SIGN_IN, 0, is_short },
-	[USERNAME] = { "username", SIGN_IN, 0, is_short },
-	[PASSWORD] = { "password", SIGN_IN, SIGN_IN, is_password },
-	[PIN] = { "pin", SIGN_IN | TUNNEL, TUNNEL, is_pin },
-	[ADDRESS] = { "address", TUNNEL, TUNNEL, is_address },
-	[COOKIE] = { "cookie", TUNNEL, TUNNEL, is_cookie },
-	[ADAPTER] = { "adapter", TUNNEL, TUNNEL, is_short },
-	[UDP] = { "udp", TUNNEL, 0, is_yes_or_no },
+	[IN_PROTOCOL] = { "protocol", SIGN_IN | TUNNEL, SIGN_IN | TUNNEL, is_protocol },
+	[IN_HOST] = { "host", SIGN_IN | TUNNEL, SIGN_IN | TUNNEL, is_host },
+	[IN_PORT] = { "port", SIGN_IN | TUNNEL, SIGN_IN | TUNNEL, is_port },
+	[IN_USER_GROUP] = { "user_group", SIGN_IN, 0, is_user_group },
+	[IN_GROUP] = { "group", SIGN_IN, 0, is_short },
+	[IN_USERNAME] = { "username", SIGN_IN, 0, is_short },
+	[IN_PASSWORD] = { "password", SIGN_IN, SIGN_IN, is_password },
+	[IN_PIN] = { "pin", SIGN_IN | TUNNEL, TUNNEL, is_pin },
+	[IN_ADDRESS] = { "address", TUNNEL, TUNNEL, is_address },
+	[IN_COOKIE] = { "cookie", TUNNEL, TUNNEL, is_cookie },
+	[IN_ADAPTER] = { "adapter", TUNNEL, TUNNEL, is_short },
+	[IN_UDP] = { "udp", TUNNEL, 0, is_yes_or_no },
 };
 
 enum input_state input_line(struct input *input, const char *line, size_t length, const char **bad)

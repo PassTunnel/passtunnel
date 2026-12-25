@@ -95,9 +95,9 @@ static void try_input(enum mode mode, const char *data, const char *end)
 		data = stop ? stop + 1 : end;
 	}
 	if (state == INPUT_COMPLETE) {
-		CHECK(input.values[HOST] && input.values[PORT] && atoi(input.values[PORT]) > 0 && atoi(input.values[PORT]) < 65536);
-		CHECK(!strpbrk(input.values[HOST], "/@#?[] \r\n"));
-		CHECK(mode == SIGN_IN ? input.values[PASSWORD] != NULL : input.values[COOKIE] && input.values[PIN] && input.values[ADDRESS] && input.values[ADAPTER]);
+		CHECK(input.values[IN_HOST] && input.values[IN_PORT] && atoi(input.values[IN_PORT]) > 0 && atoi(input.values[IN_PORT]) < 65536);
+		CHECK(!strpbrk(input.values[IN_HOST], "/@#?[] \r\n"));
+		CHECK(mode == SIGN_IN ? input.values[IN_PASSWORD] != NULL : input.values[IN_COOKIE] && input.values[IN_PIN] && input.values[IN_ADDRESS] && input.values[IN_ADAPTER]);
 	}
 	input_free(&input);
 }
