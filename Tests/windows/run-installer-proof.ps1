@@ -7,15 +7,17 @@ param(
     [Parameter(Mandatory)] [string]$OldVersion,
     [Parameter(Mandatory)] [string]$NewVersion,
     [Parameter(Mandatory)] [string]$BrokenVersion,
-    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "update" installer-proof-update.ps1, and
+    # "older-driver" is installer-proof-older-driver.ps1 instead of the tests here, on a runner of its own, "anyconnect" installer-proof-anyconnect.ps1, "update" installer-proof-update.ps1, and
     # the others are in installer-proof-silent.ps1.
-    [ValidateSet('main', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published', 'published-updater')] [string]$Part = 'main',
+    [ValidateSet('main', 'anyconnect', 'older-driver', 'update', 'silent', 'silent-waits', 'silent-connections', 'silent-refused', 'silent-failures', 'silent-obstacles', 'silent-click', 'published', 'published-updater')] [string]$Part = 'main',
     # For the updates: a beta between the old and the new one, and where the old one and the beta look for updates.
     [string]$BetaVersion,
     [int]$UpdatePort,
     # For "published" and "published-updater": the source of the first published beta as a test build, older than the old one, and this code with a version above that beta.
     [string]$FromVersion,
-    [string]$NextVersion
+    [string]$NextVersion,
+    # And the second one, the first whose service installs updates.
+    [string]$SilentVersion
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -67,10 +69,12 @@ function Step([string]$Title, [scriptblock]$Body) {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         if (Test-Path -LiteralPath $setupLog) { Get-Content -LiteralPath $setupLog -Tail 25 | ForEach-Object { Write-Evidence "  setup.log: $_" } }
-        foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log') {
+        foreach ($name in 'service.log', 'openvpn.log', 'openvpn-2.log', 'connect.log') {
             $path = Join-Path $installDir "state\$name"
             if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 15 | ForEach-Object { Write-Evidence "  ${name}: $_" } }
         }
+        # Its connections would be in the way of the next steps.
+        if ($Part -ceq 'anyconnect') { try { $null = Invoke-Client $alice @('disconnect') } catch { Write-Evidence "  and it could not be disconnected: $($_.Exception.Message)" } }
     }
 }
 
@@ -96,13 +100,13 @@ function New-ProofUser([string]$Prefix) {
 }
 
 # Each start is a sign-in of its own, so the process has the groups the user is in at that moment.
-function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine) {
+function Start-As($User, [string]$File, [string[]]$Arguments, [string]$InputLine, [switch]$KeepsInput) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
-    $info.RedirectStandardInput = [bool]$InputLine
+    $info.RedirectStandardInput = $KeepsInput -or [bool]$InputLine
     $info.WorkingDirectory = $toolDir
     $info.UserName = $User.Name
     $info.Domain = $env:COMPUTERNAME
@@ -162,9 +166,10 @@ function Assert-Reply($Reply, [string]$Code, [string]$Detail = '*') {
     "$($Reply.code) $said".Trim()
 }
 
-function Connect-User($User) {
+# With an ID beside other connections. Without one it has to be alone.
+function Connect-User($User, [string]$Id) {
     $began = [DateTime]::UtcNow.ToString('HH:mm:ss.fff')
-    $reply = Invoke-Client $User @('connect', $profilePath)
+    $reply = Invoke-Client $User $(if ($Id) { @('connect-as', $Id, $profilePath) } else { @('connect', $profilePath) })
     # All of it and each time: the next connect starts a new log.
     $log = Join-Path $installDir 'state\openvpn.log'
     "[$began] connect: $($reply.code) $($reply.reason)", $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }) | Add-Content -LiteralPath (Join-Path $results 'client.log')
@@ -311,7 +316,17 @@ function Stop-ServiceAndWait([string]$Name) {
     if ($process -and !$process.WaitForExit(30000)) { throw "The service $Name is stopped, but its process $id did not end in 30 s." }
 }
 
-function Assert-Installed([string]$Version) {
+# "tap=0" if this script, or that user, may open an adapter with tap-windows6, and "tap=5" if not.
+function Get-TapOpen([string]$Adapter, $User) {
+    for ($i = 0; ; $i++) {
+        $said = "$(if ($User) { Wait-Output (Start-As $User $client @('tap', $Adapter)) } else { & $client tap $Adapter })".Trim()
+        # Its device is away for a moment after it was made.
+        if ($said -ne 'tap=2' -or $i -ge 20) { return $said }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Assert-Installed([string]$Version, [switch]$WithoutTap) {
     $service = Get-CimInstance Win32_Service -Filter "Name='PassTunnel'"
     if ($service.State -ne 'Running' -or $service.StartMode -ne 'Auto') { throw "The service is $($service.State), $($service.StartMode)." }
     if ($service.PathName -ne "`"$installDir\PassTunnel.Service.exe`"" -or $service.StartName -ne 'LocalSystem') { throw "The service is $($service.PathName) as $($service.StartName)." }
@@ -324,10 +339,19 @@ function Assert-Installed([string]$Version) {
     foreach ($left in "$installDir.new", "$installDir.old", "$installDir.undone") { if (Test-Path -LiteralPath $left) { throw "$left is left." } }
     $adapter = @(Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel')
     if ($adapter.Count -ne 1 -or $adapter[0].InterfaceDescription -notlike '*OpenVPN Data Channel Offload*') { throw "$($adapter.Count) adapters: $($adapter.InterfaceDescription)" }
-    # One for each connection. The first versions could have one connection.
+    # One for each connection, and one for AnyConnect. The first versions could have one connection.
+    $isFirst = $Version -in $FromVersion, $SilentVersion, '1.9.1-beta.1', '1.9.2-beta.1'
     $names = @(Get-NetAdapter -IncludeHidden | Where-Object Name -like 'PassTunnel*' | Sort-Object Name).Name -join ', '
-    $expected = $Version -in $FromVersion, '1.9.1-beta.1' ? 'PassTunnel' : 'PassTunnel, PassTunnel 2, PassTunnel 3, PassTunnel 4'
+    $expected = ($isFirst ? 'PassTunnel' : 'PassTunnel, PassTunnel 2, PassTunnel 3, PassTunnel 4') + ($isFirst -or $WithoutTap ? '' : ', PassTunnel TAP')
     if ($names -cne $expected) { throw "The adapters are $names." }
+    $tap = Get-NetAdapter -IncludeHidden | Where-Object Name -eq 'PassTunnel TAP'
+    $recorded = (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').TapAdapter
+    if ("$recorded" -ne "$($tap.InterfaceGuid)") { throw "The record has $recorded for AnyConnect, and the adapter is $($tap.InterfaceGuid)." }
+    if ($tap) {
+        if ($tap.InterfaceDescription -notlike 'TAP-Windows*') { throw "The adapter for AnyConnect is $($tap.InterfaceDescription)." }
+        $open = "$(Get-TapOpen 'PassTunnel TAP') and $(Get-TapOpen 'PassTunnel TAP' $alice)"
+        if ($open -ne 'tap=0 and tap=5') { throw "The adapter for AnyConnect, for an administrator and for a standard user: $open." }
+    }
     if (!(Test-Path -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PassTunnel.lnk'))) { throw 'There is no shortcut.' }
     "$Version runs, adapter $($adapter[0].InterfaceGuid)"
 }
@@ -366,7 +390,7 @@ function Get-MachineState {
         "service entry $($entry.PSChildName -replace '_[0-9a-f]{4,8}$', '') $($settings -join ' ')"
     } | Sort-Object -Unique
     Get-ChildItem "$env:SystemRoot\INF" -Filter 'oem*.inf' | ForEach-Object { "driver package $((Get-FileHash -LiteralPath $_.FullName).Hash) $($_.Name)" }
-    Get-ChildItem "$system32\DriverStore\FileRepository" -Directory -Filter 'ovpn*' | ForEach-Object { "driver folder $($_.Name)" }
+    Get-ChildItem "$system32\DriverStore\FileRepository" -Directory | Where-Object Name -match '^(ovpn|oemvista)' | ForEach-Object { "driver folder $($_.Name)" }
     Get-ChildItem "$system32\drivers" -File | Where-Object Name -match '^(ovpn|tap)' | ForEach-Object { "driver file $($_.Name) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
     Get-NetAdapter -IncludeHidden | ForEach-Object { "adapter $($_.InterfaceGuid) $($_.Name)" }
     Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}' | ForEach-Object { "adapter entry $($_.PSChildName)" }
@@ -507,10 +531,12 @@ function Remove-Rest {
 # With their own program, as their OpenVPN does it.
 $theirs = Join-Path $env:ProgramFiles 'OpenVPN\bin'
 function Assert-TheirDriver {
-    & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid ovpn-dco | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'OpenVPN cannot make an adapter with its driver any more.' }
-    & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
-    'an adapter with its driver'
+    foreach ($kind in 'ovpn-dco', 'root\tap0901') {
+        & "$theirs\tapctl.exe" create --name ProofOfTheirs --hwid $kind | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "OpenVPN cannot make an adapter with its driver $kind any more." }
+        & "$theirs\tapctl.exe" delete ProofOfTheirs | Out-Null
+    }
+    'an adapter with each of its drivers'
 }
 
 # A service with the name of OpenVPN's own, whose program belongs to another product.
@@ -543,7 +569,7 @@ function Remove-StandIn {
 try {
     # ---------------------------------------------------------------- what the tests need
 
-    foreach ($version in @($OldVersion, $NewVersion, $BrokenVersion) + @($BetaVersion, $FromVersion, $NextVersion | Where-Object { $_ })) {
+    foreach ($version in @($OldVersion, $NewVersion, $BrokenVersion) + @($BetaVersion, $FromVersion, $NextVersion, $SilentVersion | Where-Object { $_ })) {
         $expected = (Get-Content -LiteralPath (Join-Path $Installers "PassTunnel-$version-Windows-SHA256SUMS.txt") | Where-Object { $_ -like '*-x64.exe' }).Split(' ')[0]
         if ((Get-FileHash -LiteralPath (Get-Installer $version)).Hash -ne $expected) { throw "The installer of $version has another hash." }
     }
@@ -565,7 +591,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "WSL2 import failed ($LASTEXITCODE)." }
     $imported = $true
     $null = Invoke-Linux apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
-    $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn openssl python3 iproute2 tcpdump >/dev/null'
+    $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openvpn ocserv openssl python3 iproute2 tcpdump >/dev/null'
     # Who sits in front of a screen comes by Remote Desktop.
     if ($Part -in 'silent', 'silent-waits', 'silent-connections', 'silent-failures', 'silent-obstacles', 'silent-click') {
         $null = Invoke-Linux /bin/bash -c 'DEBIAN_FRONTEND=noninteractive timeout -k 10 400 apt-get install -y -qq --no-install-recommends freerdp3-x11 xvfb xauth >/dev/null'
@@ -626,6 +652,10 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
 
     if ($Part -eq 'older-driver') {
         . "$PSScriptRoot/installer-proof-older-driver.ps1"
+        return
+    }
+    if ($Part -eq 'anyconnect') {
+        . "$PSScriptRoot/installer-proof-anyconnect.ps1"
         return
     }
     if ($Part -eq 'update') {
@@ -914,6 +944,31 @@ while (!(Test-Path '$gate')) { Start-Sleep 1 }
             Assert-Same $with { Get-MachineState }
         }
     } finally { Remove-StandIn }
+    Remove-Rest
+
+    Step 'a computer that allows no adapter for AnyConnect: the rest works, and the next installer makes it' {
+        # As an administrator forbids a kind of device.
+        $policies = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows'
+        if (Test-Path -LiteralPath "$policies\DeviceInstall") { throw 'This runner has rules for devices already.' }
+        $null = New-Item -Path "$policies\DeviceInstall\Restrictions\DenyDeviceIDs" -Force
+        try {
+            $null = New-ItemProperty -LiteralPath "$policies\DeviceInstall\Restrictions" -Name DenyDeviceIDs -Value 1 -PropertyType DWord
+            $null = New-ItemProperty -LiteralPath "$policies\DeviceInstall\Restrictions\DenyDeviceIDs" -Name 1 -Value 'root\tap0901' -PropertyType String
+            foreach ($version in $OldVersion, $NewVersion) {
+                $new = Get-NewLog { Invoke-Installer $version 0 @(if ($version -eq $OldVersion) { "/USER=$($alice.Name)" }) }
+                $said = @($new -like '*PassTunnel TAP could not be added, so AnyConnect does not work*')
+                if ($said.Count -ne 1) { throw "The log says it $($said.Count) times." }
+                $said[0]
+                Assert-Installed $version -WithoutTap
+                Connect-User $alice
+                $null = Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
+            }
+        } finally { Remove-Item -LiteralPath "$policies\DeviceInstall" -Recurse }
+        Invoke-Installer $NewVersion 0
+        Assert-Installed $NewVersion
+        Invoke-UninstallerCopy 0
+        Assert-Same $clean { Get-MachineState }
+    }
     Remove-Rest
 
     # ---------------------------------------------------------------- 4. with the windows

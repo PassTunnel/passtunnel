@@ -52,8 +52,8 @@ internal static class ConnectChecks
         })
             Check($"{what} beside it is refused", Refusal(request) == "bad_request anyConnect goes alone");
         Check("without a profile's name it is refused", Refusal(Ask() with { ProfileId = null }) == "bad_request profileId");
-        foreach (var host in new[] { "192.0.2.10", "2001:db8::9", "a_b.example", "VPN.example.com", "localhost" }) Check($"host {host}", With(wanted => wanted with { Host = host }) == "ok");
-        foreach (var host in new[] { "", "vpn.example.com\nadapter=x", "a b", "[2001:db8::9]", "fe80::1%4", "-a.example", "a..b", "vpn.example.com/x", "a=b:c", new string('a', 64), string.Join('.', Enumerable.Repeat("abcdefg", 32)), "ex\u00E4mple" })
+        foreach (var host in new[] { "192.0.2.10", "2001:db8::9", "a_b.example", "VPN.example.com", "localhost", "7.example", "0x7g", "vpn.x7" }) Check($"host {host}", With(wanted => wanted with { Host = host }) == "ok");
+        foreach (var host in new[] { "", "vpn.example.com\nadapter=x", "a b", "[2001:db8::9]", "fe80::1%4", "-a.example", "a..b", "vpn.example.com/x", "a=b:c", new string('a', 64), "127.1", "0x7f.1", "1.0X7f", "vpn.123", "vpn.0x", "192.0.2.300", "192.0.2.010", string.Join('.', Enumerable.Repeat("abcdefg", 32)), "ex\u00E4mple" })
             Check($"no host {host.ReplaceLineEndings(" ")}", With(wanted => wanted with { Host = host }) == "bad_request host");
         foreach (var port in new[] { 0, -1, 65536 }) Check($"no port {port}", With(wanted => wanted with { Port = port }) == "bad_request port");
         Check("a server with an IPv6 address", With(wanted => wanted with { Address = "2001:db8::9" }) == "ok");
@@ -609,6 +609,8 @@ internal static class ConnectChecks
         var (alice, bob) = (OwnerChecks.Alice, OwnerChecks.Bob);
         var world = new OwnerChecks.World(core);
         Task<Reply> Connect(Caller caller, string profile, string? session = null) => world.Manager.Handle(caller, Ask(profile, session));
+        // One that is let in by mistake would wait for its tunnel.
+        static Reply Soon(Task<Reply> reply) => reply.Wait(5000) ? reply.Result : new Reply("let in");
         var first = world.Session!;
         var id = new string('c', 32);
         var connecting = Connect(alice, "acme", id);
@@ -616,16 +618,16 @@ internal static class ConnectChecks
         Check("it goes beside one of OpenVPN", tunnel != first && !connecting.IsCompleted && world.Target is { Host: "vpn.example.com", Server.Port: 443 });
         tunnel.ComeUp();
         Check("the reply names it", connecting.Wait(5000) && connecting.Result is { Code: "connected", ProfileId: "acme" } && connecting.Result.SessionId == id);
-        Check("there is one at a time", Connect(alice, "globex").Result == new Reply(ConnectCodes.OneAnyConnect, "acme") && world.Session == tunnel);
-        Check("of a profile, too", Connect(alice, "acme").Result.Code == ConnectCodes.AlreadyConnected && Connect(alice, "globex", id).Result.Code == "bad_request" && Connect(alice, "Globex").Result.Code == "bad_request");
-        Check("another user hears only that the computer is in use", Connect(bob, "acme").Result == new Reply(ConnectCodes.InUse) && world.All(bob).Sessions is []);
+        Check("there is one at a time", Soon(Connect(alice, "globex")) == new Reply(ConnectCodes.OneAnyConnect, "acme") && world.Session == tunnel);
+        Check("of a profile, too", Soon(Connect(alice, "acme")).Code == ConnectCodes.AlreadyConnected && Soon(Connect(alice, "globex", id)).Code == "bad_request" && Soon(Connect(alice, "Globex")).Code == "bad_request");
+        Check("another user hears only that the computer is in use", Soon(Connect(bob, "acme")) == new Reply(ConnectCodes.InUse) && world.All(bob).Sessions is []);
         world.Up(alice, "work");
         world.Up(alice, "home");
-        Check("four of all kinds are the most", world.Connect(alice, "other").Result.Code == ConnectCodes.TooMany && world.All(alice).Sessions!.Length == 4);
+        Check("four of all kinds are the most", Soon(world.Connect(alice, "other")).Code == ConnectCodes.TooMany && world.All(alice).Sessions!.Length == 4);
         Check("an update waits for it", world.End(alice, "x") is { Code: "not_connected" } && world.Manager.ObstacleToUpdate(alice.User)?.Code == ConnectCodes.AlreadyConnected && world.Manager.ObstacleToUpdate(bob.User)?.Code == ConnectCodes.InUse);
         Check("its name ends it alone", world.End(alice, id) is { Code: "disconnected", ProfileId: "acme" } && tunnel.Stopped == Reasons.Requested && first.Stopped == null);
         world.Up(alice, "other");
-        Check("nor does it come as the fifth", Connect(alice, "acme").Result.Code == ConnectCodes.TooMany);
+        Check("nor does it come as the fifth", Soon(Connect(alice, "acme")).Code == ConnectCodes.TooMany);
         world.End(alice, world.All(alice).Sessions![0].SessionId);
         _ = Connect(alice, "acme");
         world.Session!.End(new Reply("disconnected", Reason: Reasons.ServerEnded, Server: new("Bye", "idle")));
@@ -636,7 +638,7 @@ internal static class ConnectChecks
         world.Manager.SignedOut(alice.WindowsSession);
         Check("it ends when its user signs out", tunnel.Stopped == Reasons.SignedOut);
         world = new OwnerChecks.World(core, before: world => world.IsBeingInstalled = true, isUp: false);
-        Check("not while an installer is at work", Connect(alice, "acme").Result.Code == UpdateCodes.Updating);
+        Check("not while an installer is at work", Soon(Connect(alice, "acme")).Code == UpdateCodes.Updating);
         var request = Ask();
         _ = world.Manager.Handle(alice, request).Result;
         Check("the request is wiped, also when it is refused", request.AnyConnect!.Cookie.All(value => value == 0));

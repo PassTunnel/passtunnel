@@ -130,6 +130,7 @@ internal sealed class Setup(IMachine machine)
             machine.Record = record = record with { Adapter = machine.CreateAdapter(Name) };
         }
         AddMoreAdapters(ref record);
+        AddTapAdapter(ref record);
         var result = JoinGroup(user, isNamed, isConfirmed, ref record);
 
         if (service == ServiceState.Missing)
@@ -199,6 +200,76 @@ internal sealed class Setup(IMachine machine)
             if (id == null) return;
         }
     }
+
+    /// The one for AnyConnect, and its driver if nobody has brought one. No reason to fail either: without it OpenVPN works, and the next installer tries again.
+    private void AddTapAdapter(ref Record record)
+    {
+        const string name = AdapterDevice.TapName;
+        if (DriverChoice.WorkingTap(machine, record) is { } works)
+        {
+            // Another driver can have opened it again.
+            Try($"close the network adapter {name} to other accounts", () => machine.CloseTapAdapter(works.Id));
+            return;
+        }
+        if (record.TapAdapter is { } gone)
+        {
+            if (machine.Adapters.Any(adapter => adapter.Id == gone) && !Try($"remove the network adapter {name}, which does not work", () => machine.DeleteAdapter(gone)))
+            {
+                SayNoTap("the one that is there does not work");
+                return;
+            }
+            machine.Record = record = record with { TapAdapter = null };
+        }
+        if (machine.Adapters.Any(adapter => DriverChoice.IsNamed(adapter, name)))
+        {
+            SayNoTap("there is one with this name that this installer has not made");
+            return;
+        }
+        if (machine.TapDrivers.Count == 0 && !AddTapDriver(ref record)) return;
+        if (DriverChoice.RefusesTap(machine) is { } reason)
+        {
+            SayNoTap(reason);
+            return;
+        }
+        machine.Say($"Adding the network adapter {name}");
+        machine.Record = record = record with { AddsAdapter = name };
+        void Delete() { if (Named(name) is { } made) machine.DeleteAdapter(made.Id); }
+        undo.Push(($"remove the network adapter {name}", Delete));
+        Guid? own = null;
+        try
+        {
+            var made = machine.CreateTapAdapter(name);
+            machine.CloseTapAdapter(made);
+            own = made;
+        }
+        catch (Exception e)
+        {
+            SayNoTap(e.Message);
+            // Nobody else would remove it.
+            if (!Try($"remove the network adapter {name}", Delete)) own = Named(name)?.Id;
+        }
+        machine.Record = record = record with { TapAdapter = own, NewAdapters = own is { } id ? [.. record.NewAdapters, id] : record.NewAdapters, AddsAdapter = null };
+    }
+
+    private bool AddTapDriver(ref Record record)
+    {
+        machine.Say("Adding the driver tap-windows6");
+        var adding = machine.Record = record with { AddsDriver = machine.TapDriverOf(Place.Installed), DriversBefore = [.. machine.Drivers, .. machine.TapDrivers] };
+        void Delete() => DeleteDrivers([.. Added(adding)]);
+        undo.Push(("remove the driver tap-windows6", Delete));
+        var isAdded = true;
+        try { machine.AddTapDriver(Place.Installed); }
+        catch (Exception e)
+        {
+            SayNoTap(e.Message);
+            isAdded = false;
+            Try("remove the driver tap-windows6", Delete);
+        }
+        machine.Record = record = record with { Drivers = [.. record.Drivers.Union(Added(adding))] };
+        return isAdded;
+    }
+
+    private void SayNoTap(string reason) => machine.Say($"The network adapter {AdapterDevice.TapName} could not be added, so AnyConnect does not work: {reason}");
 
     /// Before anything is changed. The app and the service are not meant: they are closed.
     private void NeedFree()
@@ -285,10 +356,10 @@ internal sealed class Setup(IMachine machine)
     /// The one with our name. An installation only begins when no adapter of somebody else has it.
     private Adapter? OwnAdapter => Named(Name);
 
-    private Adapter? Named(string name) => machine.Adapters.FirstOrDefault(adapter => adapter.IsOpenVpn && adapter.Name == name);
+    private Adapter? Named(string name) => machine.Adapters.FirstOrDefault(adapter => (name == AdapterDevice.TapName ? adapter.IsTap : adapter.IsOpenVpn) && adapter.Name == name);
 
     /// What was added since the record was written: not what somebody else has added meanwhile, unless it is the very same.
-    private IEnumerable<Driver> Added(Record adding) => machine.Drivers.Except(adding.DriversBefore).Where(driver => driver.Version == adding.AddsDriver);
+    private IEnumerable<Driver> Added(Record adding) => machine.Drivers.Concat(machine.TapDrivers).Except(adding.DriversBefore).Where(driver => driver.Version == adding.AddsDriver);
 
     private void Move(Place from, Place to)
     {
@@ -349,7 +420,15 @@ internal sealed class Setup(IMachine machine)
         }
         // The version before would not remove them with the rest.
         var stays = record.NewAdapters.Where(id => machine.Adapters.Any(adapter => adapter.Id == id) && !Try("remove a network adapter", () => machine.DeleteAdapter(id))).ToArray();
-        machine.Record = record with { IsUnfinished = false, MoreAdapters = [.. record.MoreAdapters.Where(id => !record.NewAdapters.Contains(id) || stays.Contains(id))], NewAdapters = [] };
+        bool Stays(Guid id) => !record.NewAdapters.Contains(id) || stays.Contains(id);
+        var tap = record.TapAdapter is { } own && Stays(own) ? record.TapAdapter : null;
+        // Nor the driver of the one for AnyConnect.
+        if (tap == null) RemoveDriver(record with { TapAdapter = null }, isTap: true);
+        machine.Record = record with
+        {
+            IsUnfinished = false, MoreAdapters = [.. record.MoreAdapters.Where(Stays)], TapAdapter = tap, NewAdapters = [],
+            Drivers = [.. record.Drivers.Intersect(machine.Drivers.Concat(machine.TapDrivers))]
+        };
         DeleteOld();
         if (machine.Service == ServiceState.Stopped) Try("start the service", machine.StartService);
     }
@@ -362,7 +441,9 @@ internal sealed class Setup(IMachine machine)
         if (record.AddsAdapter is { } name)
         {
             // There was none with this name before.
-            if (Named(name) is { } more && !record.Owns(more.Id)) record = record with { MoreAdapters = [.. record.MoreAdapters, more.Id], NewAdapters = [.. record.NewAdapters.Union([more.Id])] };
+            if (Named(name) is not { } more || record.Owns(more.Id)) { }
+            else if (name == AdapterDevice.TapName) record = record with { TapAdapter = more.Id, NewAdapters = [.. record.NewAdapters.Union([more.Id])] };
+            else record = record with { MoreAdapters = [.. record.MoreAdapters, more.Id], NewAdapters = [.. record.NewAdapters.Union([more.Id])] };
             record = record with { AddsAdapter = null };
         }
         return record.AddsDriver == null ? record : record with { Drivers = [.. record.Drivers.Union(Added(record))], AddsDriver = null, DriversBefore = [] };
@@ -403,7 +484,7 @@ internal sealed class Setup(IMachine machine)
             machine.Say($"Removing the network adapter {adapter.Name}");
             isClean &= Try($"remove the network adapter {adapter.Name}", () => machine.DeleteAdapter(adapter.Id));
         }
-        isClean &= RemoveDrivers(record);
+        isClean &= RemoveDriver(record, isTap: false) & RemoveDriver(record, isTap: true);
         if (machine.HasGroup)
         {
             if (record.MadeGroup) isClean &= Try("remove the group", machine.DeleteGroup);
@@ -450,25 +531,28 @@ internal sealed class Setup(IMachine machine)
         if (machine.Exists(Place.Undone)) Try("delete the files of a version that was undone", () => machine.Delete(Place.Undone));
     }
 
-    private bool RemoveDrivers(Record record)
+    private bool RemoveDriver(Record record, bool isTap)
     {
-        var ours = machine.Drivers.Intersect(record.Drivers).ToList();
+        var name = isTap ? "driver tap-windows6" : "OpenVPN driver";
+        var ours = (isTap ? machine.TapDrivers : machine.Drivers).Intersect(record.Drivers).ToList();
         if (ours.Count == 0) return true;
-        if (DriverChoice.IsNeeded(machine, record, ours))
+        if (DriverChoice.IsNeeded(machine, record, ours, isTap))
         {
-            machine.Say("The OpenVPN driver stays: another program uses it");
+            machine.Say($"The {name} stays: another program uses it");
             return true;
         }
-        machine.Say("Removing the OpenVPN driver");
-        return Try("remove the driver", () => DeleteDrivers(ours));
+        machine.Say($"Removing the {name}");
+        return Try($"remove the {name}", () => DeleteDrivers(ours));
     }
 
+    /// <param name="drivers">All of the same.</param>
     private void DeleteDrivers(IReadOnlyList<Driver> drivers)
     {
         if (drivers.Count == 0) return;
+        var isTap = machine.TapDrivers.Any(drivers.Contains);
         foreach (var driver in drivers) machine.DeleteDriver(driver);
         // Harmless if it stays.
-        if (machine.Drivers.Count == 0) Try("remove the rest of the driver", machine.DeleteDriverRest);
+        if ((isTap ? machine.TapDrivers : machine.Drivers).Count == 0) Try("remove the rest of the driver", isTap ? machine.DeleteTapDriverRest : machine.DeleteDriverRest);
     }
 
     /// If something of it fails, the record goes on saying that the installation is not finished. So the next installer goes back to the version

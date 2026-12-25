@@ -2,7 +2,7 @@
 # updater installs a version with the new one, and that one the next by itself. The runner's own user, an administrator, clicks: the old way needs one.
 
 $seat = Open-OwnSeat
-Step 'an update from one adapter to four that fails leaves the one' {
+Step 'an update from one adapter to five that fails or is cut off leaves the one' {
     $null = Invoke-Installer $FromVersion 0 @("/USER=$env:USERNAME")
     Assert-Installed $FromVersion
     $with = @(Get-MachineState | Where-Object { $_ -match '^(adapter|adapter entry|network device|driver .*|service) ' })
@@ -11,6 +11,17 @@ Step 'an update from one adapter to four that fails leaves the one' {
     Assert-Installed $FromVersion
     Assert-Same $with { Get-MachineState | Where-Object { $_ -match '^(adapter|adapter entry|network device|driver .*|service) ' } }
     if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').MoreAdapters) { throw 'The record has more adapters.' }
+    # Ended when all of them are there. The next one goes back first, and then fails too.
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    $process = Start-Process -FilePath (Get-Installer $BrokenVersion) -ArgumentList '/S' -PassThru
+    $null = $process.Handle
+    for ($i = 0; $i -lt 6000 -and !(@(Get-Content -LiteralPath $setupLog | Select-Object -Skip $skip) -like '*Starting the service*'); $i++) { Start-Sleep -Milliseconds 20 }
+    $process.Kill($true)
+    if (!$process.WaitForExit(10000)) { throw 'It did not end.' }
+    if (@(Get-NetAdapter -IncludeHidden | Where-Object Name -like 'PassTunnel*').Count -ne 5) { throw 'It was ended too early or too late to show anything.' }
+    Invoke-Installer $BrokenVersion 30
+    Assert-Installed $FromVersion
+    Assert-Same $with { Get-MachineState | Where-Object { $_ -match '^(adapter|adapter entry|network device|driver .*|service) ' } }
 }
 Step 'the updater of the published beta installs a version with the new one' {
     $null = Invoke-Installer $FromVersion 0 @("/USER=$env:USERNAME")
@@ -42,4 +53,18 @@ Step 'and from there on it goes by itself, and the app comes back' {
     Assert-Updated $NewVersion
     if (!$before.Count -or ($before -join '|') -cne (@(Get-Mine) -join '|')) { throw 'The profiles or the settings have changed.' }
     Assert-NothingLeft
+}
+Step 'the service of the second published beta installs a version with the adapter for AnyConnect, with nothing to see' {
+    Stop-AppOf $seat
+    Invoke-Uninstaller
+    $null = Invoke-Installer $SilentVersion 0 @("/USER=$env:USERNAME")
+    Assert-Installed $SilentVersion
+    Publish-Update $OldVersion
+    Start-Watch $seat
+    Assert-Said (Invoke-Seat $seat 'run' $appStart (@('ask', 'update') + (Get-Shared $OldVersion) + '--background') 0 300).said 'send_installer, update_started'
+    Wait-Update $OldVersion 0
+    Assert-ByService $OldVersion
+    Assert-NothingSeen $seat 'the update by the service of the second published beta'
+    Assert-Installed $OldVersion
+    Assert-Updated $OldVersion
 }

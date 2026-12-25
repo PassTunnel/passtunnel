@@ -5,10 +5,11 @@
 # 2. On another runner, as a computer without PassTunnel: installs, connects, updates, fails to update and uninstalls, compares the computer
 #    before and after, and takes pictures of the installer's windows.
 # 3. On a third runner, the same beside an OpenVPN 2.6 with an older driver.
+#    One more has tunnels of Cisco AnyConnect with what the installer brought (Tests/windows/installer-proof-anyconnect.ps1).
 # 4. On a fourth, updates from the app and with `passtunnel update`, from a server on that runner.
 # 5. On one more for each: updates that install themselves (Tests/windows/installer-proof-silent.ps1). A user sits in front of a screen there, by Remote
 #    Desktop from the runner's own Linux, and nothing may be seen. The app waits for minutes, so the parts run side by side.
-# 6. Builds the source of the first published beta as a test build, and one with a version above it, and updates from both that build and the published installer.
+# 6. Builds the sources of the first two published betas as test builds, and one with a version above them, and updates from those builds and the published installers.
 # 7. Opens the installer on Windows 11, which GitHub has only for ARM64 (Tests/windows/installer-start.ps1).
 #
 # Next to all that, the scripts are read by PowerShell's own parser, which takes seconds. No other job waits for it.
@@ -28,7 +29,7 @@ on:
         required: false
         default: 0.9.2
       parts:
-        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published (both halves) client"
+        description: "Parts to run: all, none (only read the scripts), or some of: main anyconnect older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published (both halves) client"
         type: string
         required: false
         default: all
@@ -50,6 +51,7 @@ on:
       - scripts/assert-windows-icon.ps1
       - scripts/assert-windows-x64.ps1
       - scripts/build-nsis-windows.ps1
+      - scripts/build-windows-connect.sh
       - scripts/build-windows-installer.ps1
       - scripts/install-swift-windows.ps1
       - scripts/invoke-swift-windows.ps1
@@ -80,6 +82,9 @@ env:
   # The first published beta, whose updater is the older one: its source with a version below the others, and this code with one above it.
   PUBLISHED_TAG: v1.9.1-beta.1
   FROM_VERSION: 0.8.0
+  # The second one, the first whose service installs updates.
+  SILENT_TAG: v1.9.2-beta.1
+  SILENT_VERSION: 0.8.1
   NEXT_VERSION: 1.99.0
   # Always above the one to try: the check refuses a version that is not below it.
   BROKEN_VERSION: 0.99.0
@@ -135,6 +140,7 @@ jobs:
         run: |
           $all = @(
             [ordered]@{ name = 'Install, update and uninstall'; part = 'main'; evidence = 'windows-installer-proof' }
+            [ordered]@{ name = 'Cisco AnyConnect'; part = 'anyconnect'; evidence = 'windows-installer-proof-anyconnect' }
             [ordered]@{ name = 'Beside an older OpenVPN driver'; part = 'older-driver'; evidence = 'windows-installer-proof-older-driver' }
             [ordered]@{ name = 'Update from the app and the command'; part = 'update'; evidence = 'windows-installer-proof-update' }
             [ordered]@{ name = 'An update with nothing to see'; part = 'silent'; evidence = 'windows-installer-proof-silent' }
@@ -179,9 +185,32 @@ jobs:
             "run=$env:FROM_RUN"
           ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
 
+  program:
+    name: Build the program for AnyConnect
+    needs: choose
+    if: needs.choose.outputs.build == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build it
+        shell: bash
+        run: scripts/build-windows-connect.sh "$RUNNER_TEMP/connect"
+
+      - name: Upload it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect/
+          if-no-files-found: error
+          retention-days: 3
+
   build:
     name: Build the installer
-    needs: choose
+    needs: [choose, program]
     if: needs.choose.outputs.build == 'yes'
     runs-on: windows-2025
     timeout-minutes: 120
@@ -229,6 +258,12 @@ jobs:
             "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
           }
 
+      - name: Get the program for AnyConnect
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect
+
       - name: Make a key for the updates of this run, and another one
         timeout-minutes: 5
         shell: bash
@@ -246,7 +281,7 @@ jobs:
           PassTunnelUpdateKey: ${{ runner.temp }}/keys/proof-public.pem
           PassTunnelUpdateServer: http://127.0.0.1:1
         run: |
-          ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE `
+          ./scripts/build-windows-installer.ps1 -Version $env:NEW_VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" `
             -Output "$env:RUNNER_TEMP/installer" -Work "$env:RUNNER_TEMP/installer-work"
 
       - name: Upload the installer
@@ -261,7 +296,7 @@ jobs:
         timeout-minutes: 5
         run: |
           foreach ($other in @{ UpdateKey = 'LICENSE' }, @{ UpdateServer = 'http://127.0.0.1:1' }) {
-            $refusal = try { ./scripts/build-windows-installer.ps1 -Version 0.9.3 -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Output "$env:RUNNER_TEMP/refused" @other } catch { "$_" }
+            $refusal = try { ./scripts/build-windows-installer.ps1 -Version 0.9.3 -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" -Output "$env:RUNNER_TEMP/refused" @other } catch { "$_" }
             if ("$refusal" -notlike '*only for a test build*') { throw "It was not refused: $refusal" }
           }
 
@@ -272,7 +307,7 @@ jobs:
           $null = New-Item -ItemType Directory -Force -Path (Split-Path $broken)
           [IO.File]::WriteAllBytes($broken, [byte[]]::new(4096))
           foreach ($test in @{ Version = $env:OLD_VERSION; Core = $env:SERVICE_CORE }, @{ Version = $env:BETA_VERSION; Core = $env:SERVICE_CORE }, @{ Version = $env:BROKEN_VERSION; Core = $broken }) {
-            ./scripts/build-windows-installer.ps1 -Version $test.Version -ServiceCore $test.Core -AppCore $env:APP_CORE `
+            ./scripts/build-windows-installer.ps1 -Version $test.Version -ServiceCore $test.Core -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" `
               -Output "$env:RUNNER_TEMP/installer-tests" -Work "$env:RUNNER_TEMP/installer-work" -NoSource `
               -UpdateKey "$env:RUNNER_TEMP/keys/proof-public.pem" -UpdateServer "http://127.0.0.1:$env:UPDATE_PORT"
           }
@@ -319,11 +354,11 @@ jobs:
 
   # On its own, so that the other parts do not wait for it.
   build-published:
-    name: Build the published beta for the proof
+    name: Build the published betas for the proof
     needs: [choose, build]
     if: needs.choose.outputs.published == 'yes' && !contains(inputs.version, '-')
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -336,6 +371,13 @@ jobs:
           ref: ${{ env.PUBLISHED_TAG }}
           path: published
 
+      - name: Get the source of the second one
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SILENT_TAG }}
+          path: published-silent
+
       - name: Get the libraries and the public key
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -346,46 +388,61 @@ jobs:
         id: shared
         timeout-minutes: 5
         run: |
-          git diff --no-index --quiet published/Sources Sources
-          $isSame = $LASTEXITCODE -eq 0
-          "The shared code is $($isSame ? 'the same' : 'another one, so it is built from the tag')"
-          "same=$("$isSame".ToLowerInvariant())" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
-          $folder = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/old-parts").FullName
-          if ($isSame) { Copy-Item -Path "$env:RUNNER_TEMP/parts/*.dll" -Destination $folder }
+          $others = foreach ($root in 'published', 'published-silent') {
+            git diff --no-index --quiet "$root/Sources" Sources
+            $isSame = $LASTEXITCODE -eq 0
+            "The shared code of $root is $($isSame ? 'the same' : 'another one, so it is built from the tag')" | Out-Host
+            $folder = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/parts-$root").FullName
+            if ($isSame) { Copy-Item -Path "$env:RUNNER_TEMP/parts/*.dll" -Destination $folder } else { $root }
+          }
+          "others=$others" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
           # Of git, for which "different" is 1.
           exit 0
 
       - name: Install Swift 6.4.1
-        if: steps.shared.outputs.same != 'true'
+        if: steps.shared.outputs.others != ''
         timeout-minutes: 15
         run: ./scripts/install-swift-windows.ps1
 
-      - name: Build the shared code of the published beta
-        if: steps.shared.outputs.same != 'true'
-        timeout-minutes: 50
-        working-directory: published
+      - name: Build the shared code of the published betas
+        if: steps.shared.outputs.others != ''
+        timeout-minutes: 100
+        env:
+          OTHERS: ${{ steps.shared.outputs.others }}
         run: |
-          $scratch = Join-Path $env:RUNNER_TEMP 'swift-published'
-          foreach ($name in 'PassTunnelServiceCore', 'PassTunnelAppCore') {
-            ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $name --static-swift-stdlib
-            if ($LASTEXITCODE -ne 0) { throw "swift build of $name failed with $LASTEXITCODE" }
-            $dll = Get-ChildItem -LiteralPath $scratch -Filter "$name.dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if (!$dll) { throw "swift build made no $name.dll" }
-            Copy-Item -LiteralPath $dll.FullName -Destination "$env:RUNNER_TEMP/old-parts"
+          foreach ($root in -split $env:OTHERS) {
+            Push-Location $root
+            $scratch = Join-Path $env:RUNNER_TEMP "swift-$root"
+            foreach ($name in 'PassTunnelServiceCore', 'PassTunnelAppCore') {
+              ./scripts/invoke-swift-windows.ps1 -TimeoutSeconds 1400 build --configuration release --scratch-path $scratch --product $name --static-swift-stdlib
+              if ($LASTEXITCODE -ne 0) { throw "swift build of $name failed with $LASTEXITCODE" }
+              $dll = Get-ChildItem -LiteralPath $scratch -Filter "$name.dll" -File -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+              if (!$dll) { throw "swift build made no $name.dll" }
+              Copy-Item -LiteralPath $dll.FullName -Destination "$env:RUNNER_TEMP/parts-$root"
+            }
+            Pop-Location
           }
 
-      # With its own script, which has its own versions of everything. The other one is this code.
-      - name: Build both
+      - name: Get the program for AnyConnect
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect
+
+      # Each with its own script, which has its own versions of everything. The published ones have no program for AnyConnect. The last one is this code.
+      - name: Build all three
         timeout-minutes: 30
         run: |
-          foreach ($test in @{ Root = 'published'; Version = $env:FROM_VERSION; Cores = 'old-parts' }, @{ Root = '.'; Version = $env:NEXT_VERSION; Cores = 'parts' }) {
+          foreach ($test in @{ Root = 'published'; Version = $env:FROM_VERSION; Cores = 'parts-published' }, @{ Root = 'published-silent'; Version = $env:SILENT_VERSION; Cores = 'parts-published-silent' }, @{ Root = '.'; Version = $env:NEXT_VERSION; Cores = 'parts'; Connect = "$env:RUNNER_TEMP/connect" }) {
+            $more = @{}
+            if ($test.Connect) { $more.Connect = $test.Connect }
             $cores = Join-Path $env:RUNNER_TEMP $test.Cores
             & "$($test.Root)/scripts/build-windows-installer.ps1" -Version $test.Version -ServiceCore "$cores/PassTunnelServiceCore.dll" -AppCore "$cores/PassTunnelAppCore.dll" `
               -Output "$env:RUNNER_TEMP/installer-published" -Work "$env:RUNNER_TEMP/work-$($test.Version)" -NoSource `
-              -UpdateKey "$env:RUNNER_TEMP/parts/proof-public.pem" -UpdateServer "http://127.0.0.1:$env:UPDATE_PORT"
+              -UpdateKey "$env:RUNNER_TEMP/parts/proof-public.pem" -UpdateServer "http://127.0.0.1:$env:UPDATE_PORT" @more
           }
 
-      - name: Upload both
+      - name: Upload them
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-published
@@ -435,7 +492,7 @@ jobs:
 
       - name: Install, connect, update and uninstall
         # The parts for updates need a stable version: they offer the one to try to an app that takes no betas.
-        if: matrix.part == 'main' || matrix.part == 'older-driver' || !contains(inputs.version, '-')
+        if: matrix.part == 'main' || matrix.part == 'anyconnect' || matrix.part == 'older-driver' || !contains(inputs.version, '-')
         timeout-minutes: 65
         run: |
           ./Tests/windows/run-installer-proof.ps1 -Installers "$env:RUNNER_TEMP/installers" `
@@ -516,7 +573,7 @@ jobs:
         run: |
           ./Tests/windows/installer-proof-follow.ps1 -Begin @{
             Installers = "$env:RUNNER_TEMP/installers"; OldVersion = $env:OLD_VERSION; NewVersion = $env:NEW_VERSION; BrokenVersion = $env:BROKEN_VERSION
-            BetaVersion = $env:BETA_VERSION; UpdatePort = $env:UPDATE_PORT; FromVersion = $env:FROM_VERSION; NextVersion = $env:NEXT_VERSION; Part = '${{ matrix.part }}'
+            BetaVersion = $env:BETA_VERSION; UpdatePort = $env:UPDATE_PORT; FromVersion = $env:FROM_VERSION; NextVersion = $env:NEXT_VERSION; SilentVersion = $env:SILENT_VERSION; Part = '${{ matrix.part }}'
           }
 
       - name: Start Linux

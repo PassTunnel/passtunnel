@@ -2,7 +2,7 @@
 
 One file that a person downloads and runs: `PassTunnel-X.Y.Z-Windows-x64.exe` (issue #399). Afterwards the app starts and connects, and
 "Installed apps" in the Windows settings removes it again. What is installed: the app ([WINDOWS_APP.md](WINDOWS_APP.md)), the service
-([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)), the .NET and Visual C++ runtimes, OpenVPN 2.7.10 and its driver.
+([WINDOWS_PRIVILEGED_SERVICE.md](WINDOWS_PRIVILEGED_SERVICE.md)), the .NET and Visual C++ runtimes, OpenVPN 2.7.10 and its driver, and a second driver with [one adapter for AnyConnect](#the-second-driver-tap-windows6).
 
 **Status:** works on GitHub's `windows-2025` runner. In run 50970048016 on 2026-12-22 every step of the [proof](#checks) passed: a silent installation,
 a connection after a new sign-in, updates, one that fails, an older version refused, a repair, installing and uninstalling through the windows, an
@@ -17,6 +17,9 @@ Whether it starts on the PC of issue #408 is [open](#what-stays-open).
 
 **Four adapters** (issue #455): in run 51673916492 on 2026-12-24 an update from the published 1.9.1-beta.1 added the other three, and two profiles then connected at once. One that failed left the version before with its one adapter. An update and the uninstaller ended
 two connections and left the computer as before, and a silent update waited until the last of two was over. Beside ovpn-dco 1.3.3 all four adapters used that driver.
+
+**The adapter for AnyConnect** (issue #458): in run 51753925333 on 2026-12-25 the published 1.9.1-beta.1 and 1.9.2-beta.1 got the second driver and `PassTunnel TAP` with an update, also one that the service of the second did by itself with nothing to see. An update that failed, and one that was cut off,
+left the version before without them. In run 51759146840 our adapter worked on the tap-windows6 9.26 of OpenVPN 2.6.4, which stayed as it was.
 
 **Updates by the app and by `passtunnel update`** (issue #430): in run 51302370070 on 2026-12-23 every step of the [third part](#checks) passed. A click took 0.9.0 to 0.9.1-beta.1 in 17 seconds until the app was open again, and the command took
 that to 0.9.2.
@@ -37,6 +40,7 @@ a refused driver that comes after PassTunnel there is no session. Run 5101727938
 | `scripts/assert-windows-icon.ps1` | fails if `PassTunnel.exe` has no icon in all sizes Windows asks for |
 | `Tests/windows/setup` | checks of the logic on a computer that is not real, with a failure at every step. Runs on a Mac too |
 | `Tests/windows/run-installer-proof.ps1`, `installer-windows` | the proof on a real one, and the program that clicks through the windows |
+| `Tests/windows/installer-proof-anyconnect.ps1` | the part with tunnels of Cisco AnyConnect |
 | `Tests/windows/installer-proof-older-driver.ps1` | its second part, beside an OpenVPN with an older driver |
 | `Tests/windows/installer-proof-update.ps1`, `installer-proof-server.ps1`, `update-server.ps1` | its third part, updates from the app and the command, and what stands for GitHub |
 | `Tests/windows/installer-proof-silent*.ps1`, `installer-proof-published*.ps1`, `installer-proof-seat.ps1` | its other parts, updates that install themselves, and the users in front of a screen |
@@ -133,7 +137,7 @@ would go to `openvpn\ssl\modules`, where the service already [lets `openvpn.exe`
 
 **Licence.** OpenVPN is GPL-2.0 and a program of its own that the service starts, as on the Mac. Its licence text and those of its parts are in
 `%ProgramFiles%\PassTunnel\licenses`. The texts and versions are listed in [THIRD_PARTY_NOTICES.md](../packaging/windows/THIRD_PARTY_NOTICES.md) there. The build makes a second file, `PassTunnel-X.Y.Z-Windows-third-party-source.zip`, with the source of
-OpenVPN, LZO and the driver at the versions used, OpenVPN's own build scripts, and vcpkg's recipes for LZO and LZ4. It has to be published beside each installer: that is the
+OpenVPN, LZO and the two drivers at the versions used, OpenVPN's own build scripts, and vcpkg's recipes for LZO and LZ4. It has to be published beside each installer: that is the
 offer the GPL asks for ("equivalent access to copy the source code from the same place", section 3).
 
 ### The driver is shared with everybody
@@ -185,6 +189,53 @@ An extra adapter that does not work is deleted and made again. If Windows does n
 **Windows can say no for a moment.** In run 51724436751 the uninstaller could not remove `PassTunnel 4`, in the second in which `PassTunnel 2` was removed: "The data is invalid". No connection had used that adapter, and the two after it went without a word.
 So for each adapter that is added or removed the setup goes on trying for 10 seconds, and looks each time whether it is still there. `setup.log` has every no. Only then it is a failure, and the uninstaller says to restart the computer.
 
+### The second driver, tap-windows6
+
+Cisco AnyConnect (issue #458) will run on openconnect, which cannot use ovpn-dco. So the setup also adds the driver tap-windows6 and one adapter for it, `PassTunnel TAP`, on a new installation and with every update. It asks nothing, and nothing has to be
+restarted or closed. **The app does not use the adapter yet.**
+
+**The driver** is 9.27.0 from its official release (`dist.win10.zip`), with a pinned SHA-256 and Microsoft's signature. It is the version in OpenVPN's package too, but unpacking that leaves it out, as with ovpn-dco. `tapctl.exe`, which is there for ovpn-dco, makes this adapter as well.
+
+**It is never a reason to stop.** If the driver or the adapter cannot be added, `setup.log` has "The network adapter PassTunnel TAP could not be added, so AnyConnect does not work" with the reason, OpenVPN works, the exit code is 0, and the next installer tries again.
+The record has the GUID of the adapter in `HKLM\SOFTWARE\PassTunnel`, `TapAdapter`. The service reads it there. Without the value there is no such adapter.
+
+Windows has one `tap0901.sys` for all programs too, so the rules are those of ovpn-dco, but with a missing adapter in the place of a stop:
+
+| On the computer | What the installer does |
+|---|---|
+| no tap-windows6 | adds ours, and writes down under which name Windows keeps it |
+| one that somebody else brought, 9.21 or later | makes our adapter on that one and adds nothing |
+| two versions, and a new adapter would move the adapter of another program to the newer one | leaves ours out |
+| only one below 9.21 | leaves ours out: that is a driver for Windows XP with the same names |
+
+Another driver is never replaced, neither by a newer one nor by an older one. The uninstaller removes our adapter, and the driver only if the installer has added it, no adapter of another program uses it and OpenVPN is not installed with it. What Windows leaves of a deleted package, the
+entry of the kernel service `tap0901` and its file, goes too. Going back after a failure, a half-finished installation, Windows that says no for a moment and an adapter whose driver is gone are as for the three more adapters above. Going back to a version that does not know the
+adapter takes adapter and driver away.
+
+**Who may open it.** As the driver comes, every account of the computer may open such an adapter, and so read and write what goes through it. The driver looks for the value `AllowNonAdmin` in the settings of the device when that starts. This was tried on windows-2025 with 9.26 and 9.27
+(runs 51747760364 and 51748475668):
+
+| `AllowNonAdmin` | Who may open the adapter |
+|---|---|
+| `"1"`, as every adapter begins | everybody |
+| `"0"` | everybody: only that there is a text counts |
+| not there | SYSTEM and administrators. A newer driver writes `"1"` again |
+| there, but not a text | SYSTEM and administrators, also after a restart of the device, after the driver was unloaded and loaded, and after a newer driver |
+
+So the setup puts a value of the kind `REG_BINARY` there and restarts the device, right after it was made, and looks at it with each installation. A security descriptor on the device, which Windows has for this (`SPDRP_SECURITY`), changes nothing with this driver.
+The adapter is closed for good, and the service needs to open it for its own program only: an access list that SYSTEM sets on the open device lets `LOCAL SERVICE` in, and is gone with the next restart of the device.
+
+What happens later:
+
+| | |
+|---|---|
+| OpenVPN's installer comes after PassTunnel | it makes no TAP adapter of its own when there is one already, also when that is ours, which it cannot use. Whoever needs one for OpenVPN adds it with "Add a new TAP-Windows6 virtual network adapter" in the Start menu |
+| OpenVPN is uninstalled | its uninstaller deletes every adapter with this driver, ours too, and the driver. The next installer of PassTunnel makes both again. Profiles with OpenVPN are not touched |
+| OpenVPN 2.7 is installed over an older one | the new driver can be there while its adapter stays on the old one. A new adapter would change that, so ours is left out |
+
+**The program for AnyConnect** and its DLLs are in the folder `connect`. They are built on Linux ([WINDOWS_CONNECT_PROGRAM.md](WINDOWS_CONNECT_PROGRAM.md)), so the workflows do that in a job of their own, and `build-windows-installer.ps1` gets the folder with `-Connect`. It takes exactly the files that the
+build has listed, by their hashes, and puts their licenses and their source beside those of OpenVPN. The setup checks, protects, closes and looks for the program like `openvpn.exe`.
+
 ### .NET 10 and Visual C++ in the folder
 
 - **.NET** is in the folder (self-contained), one copy for app and service. Nobody has to install it, and no other program can change its version.
@@ -211,12 +262,12 @@ to pick another.
 2. Close the app of every user. It is asked first, as Windows does it for an update. Windows cannot ask in another session, so the person there gets a message for half a
    minute. Only then an app that still runs is ended. Stop the service, which ends every connection and takes back their routes and DNS.
 3. Put the new folder in the place of the old one, which is kept. The folder with the service's logs and its journal moves along.
-4. Driver, adapters, group, service. Those that are there stay.
+4. Driver, adapters, the second driver and its adapter, group, service. Those that are there stay.
 5. Start the service, and see that it keeps running. Put the command on the PATH.
 6. Write down the version, and delete the old folder.
 
 If anything from 2 on fails, everything is undone in the reverse order and the old version runs again, or nothing is left of a first
-installation. Only a newer driver stays, because the old version works with it. If the computer loses power in step 3 to 6, the service may not start until the
+installation. Only a newer ovpn-dco stays, because the old version works with it. If the computer loses power in step 3 to 6, the service may not start until the
 installer is run again, which first goes back to the old version. If only the installer was ended, [the program that waits for it](#by-itself) does it at once. An update does that too: the app offers it as soon as there is one, also the same version again if its files are there already, and it goes [by itself](#by-itself) if the service
 runs. Only if the power goes between the two renames of step 3, or between the two of going back, is there no installed folder, and nothing but the installer helps.
 Going back only renames too: the new version becomes `.undone`, the old one takes its place, and only then `.undone` is deleted. If a file in use keeps the new version from being renamed, it stays whole and goes on, and the next installer goes back. What cannot be deleted then, the next installer deletes.
@@ -299,7 +350,7 @@ Get-Content $env:SystemRoot\Logs\PassTunnel\installer.log
 
 ## Uninstalling
 
-It ends the app and all connections, and takes away the service, the rules for names, the adapters, the driver under the conditions above, the group if the
+It ends the app and all connections, and takes away the service, the rules for names, the adapters, the drivers under the conditions above, the group if the
 installer made it, the entry in the PATH, the folder with its logs, the shortcut and the entries. There are no firewall rules: the service's filters are gone when it stops. If something cannot be removed, the
 rest is, and the entry in "Installed apps" stays, so that it can be tried again. If another program has an installed file open, nothing is removed at all.
 
@@ -362,7 +413,7 @@ signed, so no other true file of ours can be passed off as this version, and not
 ### One click
 
 1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, it says that too, and not who or with what: the service keeps that to itself, but Windows tells everybody which programs
-   run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
+   run, and there is one `openvpn.exe` of ours for each connection, or one `connect\passtunnel-connect.exe` in session 0 for AnyConnect. The same program in the session of a user is a sign-in and no connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
    A yes is for the end of all VPN connections on this PC, because the setup ends whatever there is, and the question says so. The app itself ends only those of this user that were there then, each by its name (`sessionId`). `disconnect` carries that name, and the service compares it in the step that ends the connection. If another one of this user has come since, that one goes on, and the update stops. This counts until an administrator approves in Windows: from then on everything ends, also what has begun meanwhile.
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
@@ -420,7 +471,7 @@ to ask for the end of a connection.
 
 **A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
 
-**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Each of several connections does so for itself, so the file is free only when none is left. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe`. If one of
+**No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Each of several connections does so for itself, so the file is free only when none is left. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe` and, in session 0, `passtunnel-connect.exe`. If one of
 the two shows a connection, it stops with 27. Otherwise it keeps the file open and sends the ordinary stop, for which it waits a minute. Nobody can connect meanwhile: a connect that finds the file held is answered with `updating` and leaves nothing behind. `setup.log` says "Nobody is connected, and nobody can connect until the service has stopped"
 or "Somebody is connected or just connecting, so the service goes on". Every update without the word that a connection may end does it this way. The service of 1.9.1-beta.1 differs in two points. It answers `internal_error`. And it closes the file just before it undoes the tunnel. Setup can stop it in that moment, but then the connection is ending already, and the service
 undoes everything before it stops.
@@ -499,8 +550,8 @@ a release would have to do. As soon as one has the installer, the app tells its 
 dotnet run --project Tests/windows/setup
 ```
 
-The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Two more come from a job of their own
-([From the first published beta](#from-the-first-published-beta)). All parts below run at the same time, each on a fresh runner. A job beside them reads every script with PowerShell's own parser, in seconds.
+The workflow "Windows installer" builds four installers: an older version, a beta after it, this one, and one whose service cannot start. Three more come from a job of their own
+([From the published betas](#from-the-published-betas)). All parts below run at the same time, each on a fresh runner. A job beside them reads every script with PowerShell's own parser, in seconds.
 A run that is started by hand can take only some `parts`, or `none` for that job alone. With `installers-from` and the number of an earlier run it builds nothing and takes the installers of that one, which is for
 changes to the proof alone. Its summary says so, and which programs have changed since: such a run is no proof of them.
 
@@ -519,9 +570,12 @@ The first part:
    that user go and not those of the others
 8. the same while the desktop belongs to a standard user's process and the installer runs as another account: that person gets into the group, the app runs as
    that person, and that person's profiles go. A name after `/USER=` is on the first page
-9. install OpenVPN after PassTunnel, and before it: it must have the same files, driver, adapters and services after PassTunnel is gone
-10. a service named `OpenVPNServiceInteractive` whose program belongs to another product: the same process, settings and file after installing, updating and uninstalling
+9. install OpenVPN after PassTunnel, and before it: it must have the same files, driver, adapters and services after PassTunnel is gone,
+   and it can still make an adapter with each of its two drivers
+10. a computer whose administrator forbids devices with tap-windows6: PassTunnel is installed and updated without the adapter for AnyConnect, says so and connects. Without that rule the next installer makes it
+11. a service named `OpenVPNServiceInteractive` whose program belongs to another product: the same process, settings and file after installing, updating and uninstalling
 
+After each installation in all parts, the record names the adapter for AnyConnect, an administrator may open it, and a standard user may not.
 In between it looks that nothing installed is a 32-bit program, ends an installer in the middle to see what `installer.log` says, and that this file is there after each failure and gone after each success.
 
 On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
@@ -533,6 +587,11 @@ On another fresh runner, beside OpenVPN 2.6.19 with ovpn-dco 1.3.3:
 5. a newer package that nobody uses: the installer stops and changes nothing. An adapter of theirs with the device number that ours had: it stays, and ours is made anew
 6. uninstall OpenVPN 2.6 while PassTunnel is there: it still connects, after the service has restarted its adapter once. Then take the driver away by force: the app's service says that the adapter is missing, and the installer repairs it
 7. OpenVPN 2.6 after PassTunnel; and OpenVPN 2.6.12 with ovpn-dco 1.2.1: before PassTunnel, where the installer stops, and after it, where the service refuses to connect
+8. OpenVPN 2.6.4 with tap-windows6 9.26 and without ovpn-dco: our adapter uses that driver, and theirs keeps its driver, its settings and who may open it. With 9.27 there too and unused, ours is left out. After OpenVPN was uninstalled, and our adapter with it, the installer makes it
+   again with our driver, and the uninstaller leaves neither
+
+On a runner of its own, Cisco AnyConnect with nothing but what the installer has brought: a standard user signs in to ocserv with the installed program, and the installed service carries a split tunnel, one with all traffic, and one beside OpenVPN in both orders. The program and the service are killed.
+An update ends the connections and goes on with the same adapter, one that fails leaves the old version working, and the uninstaller, while connected, leaves the computer as before.
 
 On a third fresh runner, updates. The older version, the beta and the one that fails are test builds (`-NoSource` with `-UpdateKey` and `-UpdateServer`), which ask a server on that runner and take a key that is made for the run and
 thrown away. The script refuses both options for a build with its source, which is what others get. It also looks into the finished programs for keys and servers, and the workflow builds the version for others while the environment
@@ -566,14 +625,14 @@ starts and clicks for the proof, and writes down every window that becomes visib
 | `silent-obstacles` | the user turns it off while the service has the installer already: the app stays, and nothing is installed (28). Another program keeps a file open for good (25): the app closes for it four times, with pauses of 10 minutes, one hour and six, which are not waited for but set back, and then no more; when the file is closed and it starts anew, it is installed. Another installer is ended while its setup goes on: the update leaves files and service to that one, which installs its version. The setup is held after it has started the new service: nobody can connect for 150 seconds, and at once when it is done; if the new service is ended then, the one that Windows starts connects nobody either, and the setup goes back |
 | `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question. Without the service there is one, and without an answer nothing changes. While somebody else is connected, the command asks for a yes, and that connection stays |
 
-### From the first published beta
+### From the published betas
 
-Its updater takes only what our real key has signed, and that key is in no proof. So this is in two parts, `published` and `published-updater`, which run beside each other. To choose `published` runs both. Their jobs follow the proof in small steps
+Their updater takes only what our real key has signed, and that key is in no proof. So this is in two parts, `published` and `published-updater`, which run beside each other. To choose `published` runs both. Their jobs follow the proof in small steps
 (`installer-proof-follow.ps1`), so that a [lost runner](WINDOWS_PRIVILEGED_SERVICE.md#a-lost-runner) still tells how far it was:
 
-1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it, adds the other three adapters, and two profiles connect at once.
+1. the published installer of v1.9.1-beta.1 itself, by its hash, is installed. A test build of this code, 1.99.0, replaces it as that version's setup would start it, adds the other three adapters and the one for AnyConnect, and two profiles connect at once. The same with v1.9.2-beta.1, without a window.
    Then again, while a connection is up, being made or ending, which keeps the service from being stopped (27), and while somebody connects as it is being stopped
-2. the source of that tag as a test build, 0.8.0. An update that fails leaves it with its one adapter. Then it installs the older version of this code by a click, in its own way. From there on it goes by itself, with nothing to see. Here the user is the runner's own administrator, because the old way needs one
+2. the source of the first tag as a test build, 0.8.0. An update that fails, and one that is ended when all adapters are there, leave it with its one adapter and no second driver. Then it installs the older version of this code by a click, in its own way. From there on it goes by itself, with nothing to see. Here the user is the runner's own administrator, because the old way needs one. Last, the source of the second tag, 0.8.1, whose service installs this code by itself
 
 On Windows 11, which GitHub has only for ARM64, it opens the installer up to its first page. Without windows the installer stops there with the exit code 24, after its helper has run. Windows translates it there, so this says
 little about a PC with x64, and nothing is installed.
@@ -616,4 +675,6 @@ If the job ends with "The hosted runner lost communication with the server", see
 - A connection of another program through ovpn-dco while PassTunnel is installed or removed.
 - The driver gives the name `\\.\ovpn-dco` only to the first adapter. If that is ours and PassTunnel is uninstalled, the other OpenVPN does not find the driver until its adapter or Windows starts again, and
   works without data channel offload meanwhile, or not at all. This was read in the source. The uninstaller does not restart the adapter of another program.
-- Beside a driver that is refused, PassTunnel cannot be installed. An adapter with another driver (tap-windows6) would do, and is the next step.
+- Beside an ovpn-dco that is refused, PassTunnel cannot be installed, not even for AnyConnect alone.
+- tap-windows6: only 9.26 and 9.27 were tried. The runner cannot be restarted, so unloading the driver stands for that. There is no older one of ours yet, so replacing it by a newer one is not written.
+- Without `PassTunnel TAP` because of two versions of another program, the user has to bring that program's adapter to its newer driver, or remove it, and install PassTunnel again. Nothing but `setup.log` says so until the app has AnyConnect.

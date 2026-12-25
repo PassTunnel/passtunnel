@@ -19,7 +19,8 @@ enum input_state { INPUT_MORE, INPUT_COMPLETE, INPUT_BAD };
 enum input_state input_line(struct input *input, const char *line, size_t length, const char **bad);
 void input_free(struct input *input);
 
-bool is_plain_utf8(const char *value, size_t length);
+/* A copy of these bytes with an end, or null if they are not UTF-8 or have control characters. */
+char *copy_plain_utf8(const char *value, size_t length);
 bool is_cookie(const char *value);
 bool is_pin(const char *value);
 /* IPv4 as four numbers without needless zeros, or IPv6 without brackets and zone. */

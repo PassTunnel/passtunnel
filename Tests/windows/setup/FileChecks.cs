@@ -10,6 +10,7 @@ internal static class FileChecks
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
         ("a driver file is recognized by its hardware", DriverFiles),
+        ("a driver file of tap-windows6 is recognized too", TapDriverFiles),
         ("a device is only an adapter's if Windows says so", Devices),
         ("the list of files finds what is missing, different or too many", Lists),
         ("a version has three numbers, or is a beta of one, and nothing else", Versions),
@@ -97,6 +98,30 @@ internal static class FileChecks
             Same(expected, VersionOf(File.ReadAllText(path)), "version in UTF-16");
         }
         finally { File.Delete(path); }
+    }
+
+    private static void TapDriverFiles()
+    {
+        // As in release 9.27.0 of tap-windows6.
+        const string text = """
+            [Version]
+               Class = Net
+               DriverVer = 02/27/2024,9.27.0.0
+
+            [tap0901.NTamd64]
+               %DeviceDescription% = tap0901.ndi, root\tap0901 ; Root enumerated
+               %DeviceDescription% = tap0901.ndi, tap0901      ; Legacy
+
+            [tap0901.ndi.Services]
+               AddService = tap0901,        2, tap0901.service
+            """;
+        Same((new Version(9, 27, 0, 0), new DateOnly(2024, 2, 27)), DriverFile.ReadTap("oem1.inf", text) is { } driver ? (driver.Version, driver.Date) : default, "version and date");
+        var lines = text.Split('\n');
+        foreach (var other in new[] { "root", "Legacy" }) Same(true, DriverFile.ReadTap("oem1.inf", string.Join('\n', lines.Where(line => !line.Contains(other)))) != null, $"without the line with {other}");
+        Same(null, DriverFile.Read("oem1.inf", text), "it is not ovpn-dco");
+        // The same source with another name is another driver.
+        Same(null, DriverFile.ReadTap("oem1.inf", text.Replace("tap0901", "tap_acme")), "another name");
+        Same(null, DriverFile.ReadTap("oem1.inf", text.Replace("root\\tap0901", "root\\tap09012").Replace(", tap0901 ", ", tap09012 ")), "a longer name");
     }
 
     private static void Devices()

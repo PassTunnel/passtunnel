@@ -202,6 +202,8 @@ def tunnel(connection, cookie):
         return connection.sendall(b"HTTP/1.1 401 Unauthorized\r\n\r\n")
     if name == "unavailable":
         return connection.sendall(b"HTTP/1.1 503 Service Unavailable\r\nX-Reason: No free address\r\n\r\n")
+    if name == "no-reason":
+        return connection.sendall(b"HTTP/1.1 503 Service Unavailable\r\n\r\n")
     if name == "silent":
         return time.sleep(120)
     if name == "endless-headers":

@@ -27,8 +27,40 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
+  program:
+    name: Build the program for AnyConnect
+    outputs:
+      hashes: ${{ steps.hashes.outputs.hashes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build it
+        shell: bash
+        run: scripts/build-windows-connect.sh "$RUNNER_TEMP/connect"
+
+      # As with the installer below: the artifact could be replaced on its way.
+      - name: Tell the hashes
+        id: hashes
+        shell: bash
+        run: |
+          cat "$RUNNER_TEMP/connect/SHA256SUMS"
+          { echo 'hashes<<END-OF-HASHES'; cat "$RUNNER_TEMP/connect/SHA256SUMS"; echo END-OF-HASHES; } >> "$GITHUB_OUTPUT"
+
+      - name: Upload it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect/
+          if-no-files-found: error
+          retention-days: 3
+
   build:
     name: Build the installer
+    needs: program
     runs-on: windows-2025
     timeout-minutes: 120
     outputs:
@@ -60,11 +92,25 @@ jobs:
             "$($library.Variable)=$($dll.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
           }
 
+      - name: Get the program for AnyConnect
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: passtunnel-connect
+          path: ${{ runner.temp }}/connect
+
+      - name: Compare its hashes
+        timeout-minutes: 5
+        env:
+          HASHES: ${{ needs.program.outputs.hashes }}
+        run: |
+          # The script for the installer goes by this list.
+          if ([IO.File]::ReadAllText("$env:RUNNER_TEMP/connect/SHA256SUMS").Trim() -cne $env:HASHES.Replace("`r`n", "`n").Trim()) { throw 'The program for AnyConnect is another one than the job before has built.' }
+
       # The script looks into the finished programs: they must have the key windows/Shared/update-key.pem and no other, and ask GitHub alone.
       - name: Build the installer
         timeout-minutes: 20
         run: |
-          ./scripts/build-windows-installer.ps1 -Version $env:VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE `
+          ./scripts/build-windows-installer.ps1 -Version $env:VERSION -ServiceCore $env:SERVICE_CORE -AppCore $env:APP_CORE -Connect "$env:RUNNER_TEMP/connect" `
             -Output "$env:RUNNER_TEMP/installer" -Work "$env:RUNNER_TEMP/installer-work"
 
       - name: Tell the hashes

@@ -85,7 +85,7 @@ password=example-password
 | Line | Required | Rule |
 |---|---|---|
 | `protocol` | yes | `anyconnect`. Others will come |
-| `host` | yes | a host name, an IPv4 address or an IPv6 address without brackets and zone. At most 253 characters |
+| `host` | yes | a host name, an IPv4 address or an IPv6 address without brackets and zone. At most 253 characters. The last part of a name cannot be a number, because Windows reads `127.1` as an address |
 | `port` | yes | 1–65535 |
 | `user_group` | | the path in the address, as in `https://vpn.example.com/engineering`: up to 255 of `A–Z a–z 0–9 - _ . ~ /`, no `/` at the start, no `..` |
 | `group` | | the choice in the server's list of groups, up to 255 bytes: what the list shows (upper or lower case does not matter, and the start is enough if only one has it), or the group's own name |
