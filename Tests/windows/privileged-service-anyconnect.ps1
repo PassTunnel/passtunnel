@@ -111,7 +111,9 @@ Step 'a tunnel of AnyConnect: address, routes and names, by a program with few r
     Assert-CookieNowhere
     $status = Invoke-Client $alice @('status')
     if ($status.code -ne 'connected' -or !$status.expires) { throw 'The status does not say until when.' }
-    Assert-Reply (Invoke-Client $bob @('status')) 'in_use'
+    # Another user hears nothing of it.
+    if ((Invoke-Client $bob @('status')).code -ceq 'connected') { throw 'Another user sees the session.' }
+    Assert-Reply (Invoke-Client $bob @('connect-anyconnect', 'acme', '4431', $serverAddress, $pin) $standInCookie) 'in_use'
     Assert-Reply (Connect-AnyConnect 'globex' 4431 $standInCookie) 'anyconnect_connected' 'acme'
     Assert-Reply (Invoke-Client $alice @('disconnect')) 'disconnected' 'requested'
     Wait-AllClean
@@ -144,7 +146,9 @@ Step 'a program that does not end is killed' {
 Step 'a program that never stops talking' {
     Set-Plan @($startedLine, 'open', (Get-Up), 'flood')
     $reply = Connect-StandIn
+    if ($reply.code -cnotin 'connected', 'connect_failed') { throw "It says $($reply.code)." }
     "$($reply.code) $($reply.reason) $($reply.detail)"
+    Start-Sleep 5
     $null = Invoke-Client $alice @('disconnect')
     Wait-AllClean
     $size = [int]((Get-ChildItem -LiteralPath $stateDir -File | Measure-Object Length -Sum).Sum / 1MB)

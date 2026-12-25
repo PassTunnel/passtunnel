@@ -82,6 +82,8 @@ function Step([string]$Title, [scriptblock]$Body) {
         $problems.Add("${Title}: $($_.Exception.Message)")
         Write-Evidence "service FAIL ${Title}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         Write-LogTail
+        # So that the next step does not fail for this one's session.
+        if ($Part -eq 'anyconnect') { try { $null = Invoke-Client $alice @('disconnect') } catch { Write-Evidence "  and it could not be disconnected: $($_.Exception.Message)" } }
     }
 }
 
