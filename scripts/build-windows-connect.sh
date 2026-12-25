@@ -77,8 +77,8 @@ library libtasn1 libtasn1-4.21.0 $shared --disable-doc
 # No file with settings: its folder would be C:\etc, where every user can put one.
 library gnutls gnutls-3.8.14 $shared --with-included-unistring --with-system-priority-file= --without-p11-kit --without-idn --without-zlib --without-brotli \
     --without-zstd --without-tpm --without-tpm2 --disable-doc --disable-tools --disable-tests --disable-cxx --disable-nls --disable-libdane
-# These two are not LGPL, and go into libopenconnect. Of libxml2 only what reads and writes a document in memory.
-library libxml2 libxml2-2.15.4 --disable-shared --enable-static --with-minimum --with-output
+# These two are not LGPL, and go into libopenconnect. Of libxml2 only what reads and writes a document.
+library libxml2 libxml2-2.15.4 --disable-shared --enable-static --with-minimum --with-output --with-html
 cd "$work/src/zlib-1.4"
 step zlib make -f win32/Makefile.gcc PREFIX=$target- LOC="$CFLAGS" BINARY_PATH=$prefix/bin INCLUDE_PATH=$prefix/include LIBRARY_PATH=$prefix/lib libz.a install
 

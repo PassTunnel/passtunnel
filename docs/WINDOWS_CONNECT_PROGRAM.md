@@ -153,7 +153,7 @@ question is refused as `bad_input`. A server can ask for a second code after the
 | `unexpected_answer` | what came back is not a sign-in of an AnyConnect server, or never ends | `detail` |
 | `bad_input`, `internal` | see the exit codes | `field`, `detail` |
 
-`detail` is a fixed text of the program or the library, for the log and not for people.
+`detail` is a text of the program, the library or Windows, never of the server, for the log and not for people. It can be null.
 
 With `certificate`: `problem` is `changed` (another key than `pin`), `unknown_issuer`, `wrong_name`, `expired`, `revoked` or `other`; `pin` is the key that was seen, which is what "Trust this server" would store; `subject` and `issuer` are the
 names in the certificate, up to 255 characters, or null, and anybody can have written them; `error` is the number of Windows, `0x800b0109`, or null.
