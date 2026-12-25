@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using PassTunnel.CoreInterface;
 using PassTunnel.ServiceClient;
 using static PassTunnel.Service.Tests.PolicyChecks;
@@ -132,7 +133,12 @@ internal static class SeveralChecks
         public Computer Computer { get; } = new();
         public Connections Connections { get; private set; }
         public Dictionary<string, (Connections.Connection Connection, Vpn Vpn)> Up { get; } = [];
-        private readonly HashSet<string> servers = [];
+
+        /// The one that each uses now, also while it still connects.
+        private readonly Dictionary<Connections.Connection, string> servers = [];
+
+        /// The one that came up last is the last.
+        private readonly List<string> order = [];
 
         /// Before anything was connected.
         public string Before { get; }
@@ -150,6 +156,8 @@ internal static class SeveralChecks
         {
             Computer.Current?.Dispose();
             Up.Clear();
+            servers.Clear();
+            order.Clear();
             Connections = Service();
             Connections.UndoAll();
         }
@@ -158,15 +166,28 @@ internal static class SeveralChecks
         {
             var connection = Connections.Begin(Connections.Slots[vpn.Slot - 1], vpn.Name);
             connection.Use(new TunnelAdapter(vpn.Adapter, new Guid(vpn.Slot, 0, 0, new byte[8])));
-            connection.UseServer(vpn.Reported.Server!);
-            servers.Add(vpn.Server);
+            UseServer(connection, vpn);
             return connection;
+        }
+
+        public void UseServer(Connections.Connection connection, Vpn vpn)
+        {
+            connection.UseServer(vpn.Reported.Server!);
+            servers[connection] = vpn.Server;
+        }
+
+        public void End(Connections.Connection connection)
+        {
+            servers.Remove(connection);
+            connection.End();
         }
 
         public TunnelSetup Finish(Connections.Connection connection, Vpn vpn)
         {
+            servers[connection] = vpn.Server;
             connection.TakeAddress(new(IPAddress.Parse(vpn.Address), vpn.Prefix), 1400, vpn.Reported.Server);
             var setup = connection.Apply(new CheckedConfig([], ["1.2"]), vpn.Reported, vpn.Pushed);
+            order.Add(vpn.Name);
             // Without its server it has no names.
             Up[vpn.Name] = (connection, setup.LeftOut.Any(text => text.StartsWith("DNS server")) ? vpn with { Dns = null, Domains = null } : vpn);
             return setup;
@@ -181,7 +202,7 @@ internal static class SeveralChecks
             catch (RefusedException e)
             {
                 refusal = e.Reply;
-                connection?.End();
+                if (connection != null) End(connection);
                 return null;
             }
         }
@@ -192,7 +213,8 @@ internal static class SeveralChecks
         public void End(string name)
         {
             Up.Remove(name, out var ending);
-            ending.Connection.End();
+            order.Remove(name);
+            End(ending.Connection);
         }
 
         /// What is wrong with one of them, or null.
@@ -205,18 +227,33 @@ internal static class SeveralChecks
                 if (Computer.To(vpn.Server) == vpn.Adapter) return $"{name}: its server is asked through itself";
                 if (Computer.To(vpn.Server) is not Lan and var through && Up.Values.All(other => other.Vpn.Adapter != through)) return $"{name}: its server is behind a tunnel that is gone";
                 if (!Computer.Passes(vpn.Server, vpn.Port, isOpenVpn: true)) return $"{name}: the filter does not let it reach its server";
-                if (vpn.Dns != null && (Computer.To(vpn.Dns) != vpn.Adapter || !Computer.Passes(vpn.Dns, 53))) return $"{name}: its DNS server is not reached";
+                if (vpn.Dns != null && DnsProblem(vpn, IPAddress.Parse(vpn.Dns)) is { } dns) return $"{name}: its DNS server {dns}";
+                // Those that came before it had their names already.
+                if (vpn is { IsFull: true, Dns: not null })
+                    foreach (var asked in new[] { "www.example" }.Concat((vpn.Domains ?? []).Select(domain => $"files.{domain}")).Select(Computer.AsksAt))
+                        if (asked != vpn.Dns && order.Skip(order.IndexOf(name) + 1).Any(later => Up[later].Vpn.Dns == asked)) return $"{name}: a later one is asked for its names, at {asked}";
                 foreach (var domain in vpn.Domains ?? [])
                     if (!vpn.IsFull && Computer.AsksAt($"files.{domain}") != vpn.Dns) return $"{name}: {domain} is asked at \"{Computer.AsksAt($"files.{domain}")}\"";
             }
-            // Whatever a tunnel has goes into one, but for the servers and what its own server wants past it.
-            foreach (var past in Computer.Table.Where(route => route is { Adapter: Lan, IsOnLink: false, Prefix.PrefixLength: > 0 } && !(route.Prefix.PrefixLength == 32 && servers.Contains($"{route.Prefix.BaseAddress}"))))
+            // Whatever a tunnel has goes into one, but for the servers in use and what its own server wants past it.
+            foreach (var past in Computer.Table.Where(route => route is { Adapter: Lan, IsOnLink: false, Prefix.PrefixLength: > 0 } && !(route.Prefix.PrefixLength == 32 && servers.ContainsValue($"{route.Prefix.BaseAddress}"))))
                 if (Computer.Table.FirstOrDefault(route => route.Adapter > Lan && past.Prefix.IsInside(route.Prefix)
                     && !Up.Values.Any(up => up.Vpn.Adapter == route.Adapter && up.Vpn.Past?.Contains($"{past.Prefix}") == true)) is { } around) return $"{past.Prefix} goes around the tunnel that has {around.Prefix}";
             var isFull = Up.Values.Any(up => up.Vpn.IsFull);
             if (isFull != (Computer.Current != null)) return "the filter";
             if (isFull && (Computer.To("198.51.100.7") == Lan || Computer.Passes("192.168.1.1", 53) || NetworkChecks.Passes(Computer.Current!.Rules, "2001:db8::1", 443, Lan))) return "something goes around the full tunnel";
             return null;
+        }
+
+        /// It is asked in its own tunnel, or where it would be without any other one: outside, or with all else in a full tunnel.
+        private string? DnsProblem(Vpn vpn, IPAddress server)
+        {
+            var way = Computer.WayTo(server)!;
+            // Its VPN server is reached past its tunnel, also when it is alone.
+            if (vpn.Server == vpn.Dns) return null;
+            if (way.Adapter == vpn.Adapter) return Computer.Passes($"{server}", 53) ? null : "is blocked";
+            if (vpn.Routes.Append(vpn.Address + "/32").Any(route => IPNetwork.Parse(route).Contains(server))) return "is not asked in its tunnel";
+            return way.Adapter == Lan || way.Prefix.PrefixLength == 1 ? null : "is asked in the tunnel of another one";
         }
 
         public void Dispose() => Directory.Delete(folder, recursive: true);
@@ -233,6 +270,8 @@ internal static class SeveralChecks
         Servers();
         Conflicts();
         PastTheTunnel();
+        DnsServers();
+        OtherServer();
         MuchBesideAll();
         Names();
         Ports();
@@ -300,6 +339,14 @@ internal static class SeveralChecks
         Check($"the way to the server is found anew when the tunnel it led through ends: {world.Problem()}", world.Computer.To(captures.Server) == Lan && world.Computer.To("10.99.1.1") == Home.Adapter && world.Problem() == null);
         world.End("home");
         Check("nothing of that is left", world.Computer.Everything == world.Before);
+
+        // In the network of the other one, which goes with it.
+        world.Connect(Work);
+        world.Connect(Home with { Server = "10.81.0.77", Routes = ["10.0.0.0/8"] });
+        Check("a server in the network of another one is reached there", world.Computer.To("10.81.0.77") == Work.Adapter && world.Problem() == null);
+        world.End("work");
+        Check($"and not in its own tunnel after that: {world.Problem()}", world.Computer.To("10.81.0.77") == Lan && world.Problem() == null);
+        world.End("home");
 
         // Both with a full tunnel's need for a route to the same server.
         foreach (var isFullFirst in new[] { true, false })
@@ -407,6 +454,15 @@ internal static class SeveralChecks
         Check("which it keeps", world.Problem() == null && world.Computer.To(Full.Server) == Lan);
         Clear();
 
+        // The server of a third one.
+        world.Connect(Home with { Past = ["10.99.0.7/32"] });
+        world.Connect(Work with { Server = "10.99.0.7", Routes = [] });
+        Check("one to the server of a third one is none for this one", world.Try(Full) == "full_tunnel_conflict home" && world.Problem() == null);
+        var kept = world.Connect(Full with { IsFull = false, Routes = ["10.99.0.0/24"] });
+        world.End("work");
+        Check($"nor is it still there when that one is over: {string.Join(" | ", kept.LeftOut)}", world.Problem() == null && kept.LeftOut.Contains("route 10.99.0.0/24 (another VPN connection has the route 10.99.0.7/32 past its tunnel)"));
+        Clear();
+
         foreach (var (what, past) in new[] { ("a part of its route", "10.99.0.0/25"), ("its route", "10.99.0.0/24"), ("more than its route", "10.99.0.0/16"), ("its network", "10.81.0.0/24"), ("its gateway", "10.81.0.1/32"), ("its DNS server", "192.0.2.53/32") })
         {
             var there = Work with { Dns = "192.0.2.53", Routes = ["10.99.0.0/24"], Domains = null };
@@ -444,6 +500,68 @@ internal static class SeveralChecks
         var narrow = world.Connect(Home with { Routes = ["203.0.0.0/16"] });
         Check($"and nobody else says that it has it: {string.Join(" | ", narrow.LeftOut)}", narrow.LeftOut is ["route 203.0.0.0/16 (another VPN connection has the route 203.0.113.0/24 past its tunnel)"]);
         Clear();
+    }
+
+    /// Names are asked in the tunnel of the VPN they belong to, or not at all.
+    private static void DnsServers()
+    {
+        const string has = "another VPN connection has a route to it";
+        foreach (var (what, there, server, why) in new[]
+        {
+            ("a narrower route", Work with { Routes = ["10.98.0.0/24"] }, "10.98.0.53", has), ("a route for it alone", Work with { Routes = ["10.98.0.53/32"] }, "10.98.0.53", has),
+            ("the same route", Work with { Routes = ["10.98.0.0/16"] }, "10.98.0.53", has), ("its network", Work, "10.81.0.77", has), ("a route to one that is in no tunnel", Work with { Routes = ["192.0.2.32/27"] }, "192.0.2.53", has),
+            ("the address as its server's", Work with { Server = "10.98.0.53" }, "10.98.0.53", "it is the server of another VPN connection")
+        })
+        {
+            using var world = new World();
+            world.Connect(there);
+            var next = Home with { Dns = server };
+            var setup = world.Connect(next);
+            Check($"a DNS server is not asked when another connection has {what}: {string.Join(" | ", setup.LeftOut)}", world.Computer.AsksAt("files.home.example") == "" && setup.LeftOut.Contains($"DNS server {server} ({why})")
+                && setup.Tunnel is { DnsServers: [], DnsDomains: [] } && world.Problem() == null);
+            Check($"and with all traffic there is no connection without one: {what}", world.Try(Full with { Dns = server }) == "dns_not_reachable no DNS server is reached through the tunnel" && world.Problem() == null);
+        }
+        using var beside = new World();
+        beside.Connect(Full);
+        var outside = beside.Connect(Home with { Dns = "192.0.2.53" });
+        Check($"a full tunnel has it with all the rest: {string.Join(" | ", outside.LeftOut)}", outside.LeftOut is [] && outside.Tunnel.DnsServers is ["192.0.2.53"] && beside.Computer.AsksAt("files.home.example") == "192.0.2.53" && beside.Problem() == null);
+        beside.End("home");
+        beside.Connect(Work with { Routes = ["10.98.0.0/24"] });
+        Check("but not what another one has beside it", beside.Connect(Home).LeftOut.Contains($"DNS server 10.98.0.53 ({has})") && beside.Problem() == null);
+        using var two = new World();
+        two.Connect(Work with { Routes = ["10.98.0.0/24"] });
+        var some = two.Connections.Begin(two.Connections.Slots[1], "home");
+        some.Use(new TunnelAdapter(Home.Adapter, Guid.NewGuid()));
+        some.TakeAddress(new(IPAddress.Parse(Home.Address), 24), 1400, Home.Reported.Server);
+        var rest = some.Apply(new CheckedConfig([], ["1.2"]), Home.Reported, ["dns server 1 address 10.98.0.53 10.98.7.53", "dns server 1 resolve-domains home.example"]);
+        Check($"of two the other one is asked: {string.Join(" | ", rest.LeftOut)}", rest.Tunnel.DnsServers is ["10.98.7.53"] && two.Computer.AsksAt("files.home.example") == "10.98.7.53" && rest.LeftOut is [$"DNS server 10.98.0.53 ({has})"]);
+    }
+
+    /// As when the first server of a profile does not answer.
+    private static void OtherServer()
+    {
+        const string next = "192.0.2.99";
+        foreach (var isSaidLate in new[] { false, true })
+        {
+            using var world = new World();
+            var connecting = world.Begin(Home);
+            world.Connect(Full);
+            Check("the way to a server that is tried", world.Computer.To(Home.Server) == Lan);
+            if (!isSaidLate) world.UseServer(connecting, Home with { Server = next });
+            else connecting.TakeAddress(new(IPAddress.Parse(Home.Address), 24), 1400, new(IPAddress.Parse(next), 1194));
+            Check("goes when another one is", world.Computer.To(Home.Server) == Full.Adapter && (isSaidLate || world.Problem() == null) && world.Up["full"].Connection.Missing() == null);
+            world.End(connecting);
+            Check("and stays away", world.Problem() == null);
+            world.End("full");
+            Check("nothing is left of that", world.Computer.Everything == world.Before);
+        }
+        using var shared = new World();
+        var (one, two) = (shared.Begin(Home), shared.Begin(Work with { Server = Home.Server }));
+        shared.Connect(Full);
+        shared.UseServer(one, Home with { Server = next });
+        Check("not when a third one uses it", shared.Computer.To(Home.Server) == Lan);
+        shared.UseServer(two, Work with { Server = next });
+        Check("until that one goes on, too", shared.Computer.To(Home.Server) == Full.Adapter && shared.Problem() == null);
     }
 
     private static void MuchBesideAll()
@@ -538,7 +656,29 @@ internal static class SeveralChecks
         bool IsOurs(Guid id, string description = driver) => TunnelAdapter.IsOurs($"{id:B}".ToUpperInvariant(), description, Record);
         Check("the installer's adapters are the service's", IsOurs(first) && IsOurs(more, driver + " #2"));
         Check("no others with their names, nor others of the record", !IsOurs(other) && !IsOurs(first, "Wintun Userspace Tunnel") && !IsOurs(Guid.Empty) && !TunnelAdapter.IsOurs("PassTunnel", driver, Record));
+        NetworkInterface[] there = [new FakeAdapter("PassTunnel", first), new FakeAdapter("PassTunnel 2", other), new FakeAdapter("PassTunnel 3", more), new FakeAdapter("PassTunnel 4", more, "Wintun Userspace Tunnel")];
+        Check("the service counts no others", TunnelAdapter.There(() => there, Record).SequenceEqual([1, 3]));
+        foreach (var name in new[] { "PassTunnel 2", "PassTunnel 4", "PassTunnel 5" })
+        {
+            var refusal = "";
+            try { TunnelAdapter.FindIdle(name, () => there, Record); }
+            catch (RefusedException e) { refusal = $"{e.Reply.Code} {e.Reply.Detail}"; }
+            // Without Windows, one that is taken ends in another way.
+            catch (Exception e) { refusal = e.GetType().Name; }
+            Check($"nor does it use them: {refusal}", refusal == $"adapter_missing {name}{(name == "PassTunnel 5" ? "" : " is not the installer's")}");
+        }
         Check("without a record there are none", !TunnelAdapter.IsOurs($"{first:B}", driver, _ => null) && TunnelAdapter.IsOurs($"{first:B}", driver, name => name == "Adapter" ? $"{first:B}" : null));
+    }
+
+    private sealed class FakeAdapter(string name, Guid id, string description = "OpenVPN Data Channel Offload") : NetworkInterface
+    {
+        public override string Name => name;
+        public override string Id => $"{id:B}";
+        public override string Description => description;
+        // Nobody uses it.
+        public override OperationalStatus OperationalStatus => OperationalStatus.Down;
+        public override IPInterfaceProperties GetIPProperties() => Loopback.GetIPProperties();
+        private static readonly NetworkInterface Loopback = GetAllNetworkInterfaces().First(adapter => adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback);
     }
 
     private static void Names()
@@ -559,6 +699,17 @@ internal static class SeveralChecks
             && setup.LeftOut.Contains("DNS for every name (another VPN connection has a rule for it)"));
         world.End("work");
         Check("and is asked for every name when it is alone, by its adapter's servers", world.Computer.AsksAt("www.example") == "" && world.Computer.AdapterDns.Values.Single() == Full.Dns && world.Problem() == null);
+        setup = world.Connect(Home with { Domains = null, Search = ["all.example", "com", "home.example"] });
+        Check($"nor does a later one get them then: {string.Join(" | ", setup.LeftOut)}", world.Computer.AsksAt("www.example") == "" && world.Computer.AsksAt("www.shop.com") == "" && world.Computer.AsksAt("files.home.example") == Home.Dns
+            && setup.LeftOut.Contains("DNS for every name (another VPN connection has a rule for it)") && world.Problem() == null);
+        world.End("home");
+        world.End("full");
+        world.Connect(every with { Search = ["all.example"] });
+        world.Connect(Full);
+        world.End("work");
+        setup = world.Connect(Home with { Domains = ["all.example", "home.example"] });
+        Check($"nor those that it names itself: {string.Join(" | ", setup.LeftOut)}", world.Computer.AsksAt("files.all.example") == "" && setup.LeftOut is ["DNS for all.example (another VPN connection has a rule for it)"]);
+        world.End("home");
         world.End("full");
 
         world.Connect(Work);
@@ -571,7 +722,12 @@ internal static class SeveralChecks
     {
         using var world = new World();
         foreach (var vpn in new[] { Work, Full, Home }) world.Connect(vpn);
+        // Of the service, but in no journal. And another program's.
+        var (stray, foreign) = (NameResolution.NewRule([".stray.example"], "10.81.0.1"), new NameRuleChange("{other}", [".other.example"], "10.200.0.1"));
+        foreach (var rule in new[] { stray, foreign }) world.Computer.Rules[rule.Key] = rule;
         world.Restart();
+        Check("at its start the service removes its name rules that no journal has, and no others", world.Computer.Rules.Keys.SequenceEqual([foreign.Key]));
+        world.Computer.Rules.Clear();
         Check("after a crash everything of all sessions is undone", world.Computer.Everything == world.Before);
 
         world.Connect(Work);
@@ -598,7 +754,8 @@ internal static class SeveralChecks
         Check("without a filter there is no full tunnel", Throws<System.ComponentModel.Win32Exception>(() => world.Finish(world.Begin(Full), Full)) && world.Up.Count == 1);
     }
 
-    /// Every step of up to four sessions in any order, among them such that share a server, have one behind another, and have each other's networks.
+    /// Every step of up to four sessions in any order, among them such that share a server, have one behind another, have each other's networks, DNS servers and
+    /// names, and go on to another server.
     private static void AnyOrder()
     {
         Vpn[] all =
@@ -610,22 +767,41 @@ internal static class SeveralChecks
             new("host", 0, "10.88.0.2", "192.0.2.40", ["10.97.4.4/32", "10.99.0.7/32"]),
             new("deep", 0, "10.87.0.2", "10.97.4.4", ["10.96.0.0/15"], "10.87.0.1", ["deep.example"]),
             new("past", 0, "10.89.0.2", "192.0.2.50", ["10.95.0.0/16"], "10.89.0.1", ["past.example"], Past: ["203.0.113.0/24", "10.97.0.0/17", "10.81.0.0/25", "192.0.2.30/32", "10.99.0.7/32"]),
-            new("around", 0, "10.90.0.2", "192.0.2.60", ["10.94.0.0/16"], "10.90.0.1", ["around.example"], Past: ["10.98.0.0/15", "10.94.7.0/24", "192.0.2.0/24"])
+            new("around", 0, "10.90.0.2", "192.0.2.60", ["10.94.0.0/16"], "10.90.0.1", ["around.example"], Past: ["10.98.0.0/15", "10.94.7.0/24", "192.0.2.0/24"]),
+            new("byway", 0, "10.76.0.2", "192.0.2.75", [], Past: ["10.99.0.7/32"]),
+            new("lure", 0, "10.91.0.2", "192.0.2.70", ["10.98.0.0/24"]),
+            new("leans", 0, "10.92.0.2", "192.0.2.71", ["10.84.0.0/16"], "10.84.0.53", ["leans.example"]),
+            new("outside", 0, "10.77.0.2", "192.0.2.72", [], "192.0.2.53", ["outside.example"]),
+            new("every", 0, "10.93.0.2", "192.0.2.73", [], "10.93.0.1", Search: ["all.example"]),
+            new("each", 0, "10.79.0.2", "192.0.2.74", [], "10.79.0.1", Search: ["all.example", "each.example"]),
+            new("target", 0, "10.78.0.2", "10.98.0.53", [])
         ];
+        // Of nobody, behind a tunnel, or another one's.
+        string[] servers = ["192.0.2.80", "10.99.0.8", "10.98.3.4", "192.0.2.20", "10.84.0.53"];
         var random = new Random(455);
         var (problems, steps, most) = (new List<string>(), 0, 0);
-        for (var round = 0; round < 400 && problems.Count == 0; round++)
+        for (var round = 0; round < 1500 && problems.Count == 0; round++)
         {
             using var world = new World();
             var story = new List<string>();
+            // Few of them, so that the same ones meet again.
+            var some = random.GetItems(all, 6);
             var pending = new Dictionary<string, (Connections.Connection Connection, Vpn Vpn)>();
             for (var step = 0; step < 24; step++, steps++)
             {
-                var vpn = all[random.Next(all.Length)];
+                var vpn = some[random.Next(some.Length)];
                 if (world.Up.ContainsKey(vpn.Name))
                 {
                     story.Add($"-{vpn.Name}");
                     world.End(vpn.Name);
+                }
+                else if (pending.TryGetValue(vpn.Name, out var trying) && random.Next(3) == 0)
+                {
+                    // Known at once, or only when it is connected.
+                    var (now, isLate) = (trying.Vpn with { Server = servers[random.Next(servers.Length)] }, random.Next(3) == 0);
+                    story.Add($"{(isLate ? "~" : ">")}{vpn.Name}:{now.Server}");
+                    pending[vpn.Name] = (trying.Connection, now);
+                    if (!isLate) world.UseServer(trying.Connection, now);
                 }
                 else if (pending.Remove(vpn.Name, out var begun))
                 {
@@ -633,13 +809,13 @@ internal static class SeveralChecks
                     story.Add($"{(isStopped ? "x" : "+")}{vpn.Name}");
                     try
                     {
-                        if (isStopped) begun.Connection.End();
+                        if (isStopped) world.End(begun.Connection);
                         else world.Finish(begun.Connection, begun.Vpn);
                     }
                     catch (RefusedException e)
                     {
                         story.Add($"({e.Reply.Code} {e.Reply.Detail})");
-                        begun.Connection.End();
+                        world.End(begun.Connection);
                     }
                 }
                 else if (Enumerable.Range(1, 4).FirstOrDefault(slot => world.Up.Values.Concat(pending.Values).All(other => other.Vpn.Slot != slot)) is > 0 and var free)
@@ -657,7 +833,7 @@ internal static class SeveralChecks
             if (random.Next(2) == 0) world.Restart();
             else
             {
-                foreach (var (connection, _) in pending.Values) connection.End();
+                foreach (var (connection, _) in pending.Values) world.End(connection);
                 foreach (var name in world.Up.Keys.ToArray()) world.End(name);
             }
             if (world.Computer.Everything != world.Before) problems.Add($"{string.Join(' ', story)}: something is left:\n{world.Computer.Everything}");

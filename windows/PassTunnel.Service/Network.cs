@@ -22,29 +22,33 @@ internal sealed record TunnelAdapter(ulong Luid, Guid Id)
     internal static bool IsOurs(string id, string description, Func<string, object?> record) =>
         description.StartsWith(Driver) && Guid.TryParse(id, out var adapter) && AdapterDevice.Recorded(record).Contains(adapter);
 
-    private static bool IsOurs(NetworkInterface adapter)
+    private static object? Recorded(string name)
     {
         using var record = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key);
-        return IsOurs(adapter.Id, adapter.Description, name => record?.GetValue(name));
+        return record?.GetValue(name);
     }
 
     /// The numbers of those that are there. First the ones nobody uses, also no other OpenVPN.
-    public static int[] There()
+    public static int[] There() => There(NetworkInterface.GetAllNetworkInterfaces, Recorded);
+
+    internal static int[] There(Func<NetworkInterface[]> all, Func<string, object?> record)
     {
-        var adapters = NetworkInterface.GetAllNetworkInterfaces().Where(IsOurs).ToArray();
+        var adapters = all().Where(adapter => IsOurs(adapter.Id, adapter.Description, record)).ToArray();
         return [.. Enumerable.Range(1, Most).Select(number => (Number: number, Adapter: adapters.FirstOrDefault(adapter => adapter.Name == NameOf(number))))
             .Where(one => one.Adapter != null).OrderBy(one => IsIdle(one.Adapter!) ? 0 : 1).Select(one => one.Number)];
     }
 
     /// Another OpenVPN looks for any free adapter and may have taken this one: then it is left alone. Our own
     /// last session may have ended a moment ago, so there is some patience.
-    public static TunnelAdapter FindIdle(string name)
+    public static TunnelAdapter FindIdle(string name) => FindIdle(name, NetworkInterface.GetAllNetworkInterfaces, Recorded);
+
+    internal static TunnelAdapter FindIdle(string name, Func<NetworkInterface[]> all, Func<string, object?> record)
     {
         for (var attempt = 0; ; attempt++)
         {
-            var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(a => a.Name == name)
+            var adapter = all().FirstOrDefault(a => a.Name == name)
                 ?? throw new RefusedException("adapter_missing", name);
-            if (!IsOurs(adapter)) throw new RefusedException("adapter_missing", $"{name} is not the installer's");
+            if (!IsOurs(adapter.Id, adapter.Description, record)) throw new RefusedException("adapter_missing", $"{name} is not the installer's");
             if (IsIdle(adapter))
             {
                 var guid = Guid.Parse(adapter.Id);

@@ -49,7 +49,7 @@ public sealed record Request(
 /// <param name="Since">With <c>connected</c>: when it came up.</param>
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
-/// <param name="SessionId">With <c>connecting</c> and <c>connected</c>, and in the reply to the <c>connect</c> that made it however that went: this one session. Another one never gets the same.</param>
+/// <param name="SessionId">With <c>connecting</c> and <c>connected</c>, and in the reply to the <c>connect</c> that made it however that went: this one session. The service never gives the same to another one. A name that the app has made is refused as long as the service knows this user's session or end with it, and no longer.</param>
 /// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
 /// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
 public sealed record Reply(
