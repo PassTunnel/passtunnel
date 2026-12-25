@@ -612,6 +612,9 @@ internal static class AnyConnectChecks
             That(!sent || !failure.IsTemporary, $"{why}: what was sent may go again by itself");
             That(text == null || failure.Reason?.Contains(text) == true, $"{why}: {failure.Reason}");
             That(!office.Failure!.Message.Contains(".”"), $"two full stops: {office.Failure.Message}");
+            // The program can only guess it, and a server without a certificate in between is no false one.
+            That(why != "client_certificate" || office.Failure.Message.Contains("probably") && office.Failure.Long.Contains("probably"), $"said as a fact: {office.Failure.Message}");
+            That(text != Texts.UntrustedIssuer || office.Failure.Message.Contains("can’t confirm") && failure.Trust != null, $"it sounds like a false server: {office.Failure.Message}");
             That(office.Failure is { Message.Length: > 0, Row.Length: > 0, Long.Length: > 0 }, $"{why} has no card");
             That(!world.Service.Connects.Any(), $"{why}: the service was asked");
             world.Actions.CopyDetails(office);

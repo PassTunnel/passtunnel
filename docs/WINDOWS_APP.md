@@ -206,7 +206,7 @@ app gives the service. The service starts the tunnel, and never has the password
   If the program ends without a word, it was sent.
 - **The user is asked for a code** in a dialog, which opens the window. A form that is open stays: the question comes after it. Closing the question ends the sign-in.
 - If the service was busy, or could not reach the server, and says that it did not send the cookie, the app gives it the same session again: up to 5 times, 2 seconds apart. Once the cookie was sent, only a new sign-in helps.
-- **A certificate that Windows does not trust** ends the sign-in before anything of the user is sent. The page shows the key of the server, and "Trust this server…" asks once more and saves the key in the profile. From then on only this key counts. If the server
+- **A certificate that Windows cannot confirm** ends the sign-in before anything of the user is sent. That does not make it a false server, and the app does not say so: many leave out a certificate in between, which nobody fetches here. The page shows the key of the server, and "Trust this server…" asks once more and saves the key in the profile. From then on only this key counts. If the server
   shows another one, the page says so, and offers the new key in the same way. Nothing is ever trusted without the user, and an answer does not count if the server of the profile has changed since the question. A revoked certificate cannot be trusted.
 - **Groups**: if the server wants one and the profile has none, or one that is not there any more, the user chooses from the list of the server. It is saved in the profile.
 - **What the server says**, its banner too, stands on the page as its words. It is left out if the password or a code is in it. What it says at the end of a connection is only shown if the app can compare it with a saved password.
@@ -215,7 +215,7 @@ app gives the service. The service starts the tunnel, and never has the password
   was up, when its key changed, or when it refused anything. After a try that has sent the password there is no other one. While the service itself still tries to reach the server, the page says that the connection is interrupted.
 - **Shared files** (`.passtunnel`) are the Mac's, in both directions. User name, password, code secret and client certificate are never in them. Those of OpenVPN and other types are refused, with a word about what to do.
 
-Not in this version: single sign-on, a client certificate and a host scan. The app says so if the server asks for one of them. The settings of a Mac for its own DNS and routes and for a client certificate stay in the profile,
+Not in this version: single sign-on, a client certificate and a host scan. The app says so if the server asks for one of them; for the client certificate it says "probably", because a server that refuses for another reason can look the same. The settings of a Mac for its own DNS and routes and for a client certificate stay in the profile,
 do nothing here, and the form says that.
 
 ## A code is used once

@@ -634,13 +634,13 @@
   <data name="GroupQuestionText" xml:space="preserve"><value>The server lists these. PassTunnel saves the one you choose in the profile.</value></data>
   <data name="OverlapOnlyOne" xml:space="preserve"><value>{0} and {1} are both Cisco AnyConnect, and PassTunnel for Windows can have one of those connected at a time.</value></data>
   <data name="ConflictOnlyOne" xml:space="preserve"><value>{0} is connected with Cisco AnyConnect too, and PassTunnel for Windows can have one of those at a time.</value></data>
-  <data name="UntrustedRow" xml:space="preserve"><value>Server not trusted</value></data>
-  <data name="UntrustedLong" xml:space="preserve"><value>The server isn’t trusted</value></data>
-  <data name="UntrustedIssuer" xml:space="preserve"><value>Windows doesn’t know who issued the server’s certificate.</value></data>
+  <data name="UntrustedRow" xml:space="preserve"><value>Server not confirmed</value></data>
+  <data name="UntrustedLong" xml:space="preserve"><value>The server couldn’t be confirmed</value></data>
+  <data name="UntrustedIssuer" xml:space="preserve"><value>Windows can’t confirm who issued the server’s certificate. The server may have left out a certificate that goes with it, so a browser can still accept it.</value></data>
   <data name="UntrustedName" xml:space="preserve"><value>The server’s certificate is for another name.</value></data>
   <data name="UntrustedExpired" xml:space="preserve"><value>The server’s certificate has expired, or isn’t valid yet.</value></data>
   <data name="UntrustedRevoked" xml:space="preserve"><value>The server’s certificate was revoked. PassTunnel doesn’t connect to it.</value></data>
-  <data name="UntrustedOther" xml:space="preserve"><value>Windows doesn’t trust the server’s certificate.</value></data>
+  <data name="UntrustedOther" xml:space="preserve"><value>Windows can’t confirm the server’s certificate.</value></data>
   <data name="KeyChangedRow" xml:space="preserve"><value>The server’s key changed</value></data>
   <data name="KeyChangedLong" xml:space="preserve"><value>The server’s key changed</value></data>
   <data name="KeyChangedMessage" xml:space="preserve"><value>The server showed another key than the one this profile trusts.</value></data>
@@ -652,10 +652,10 @@
   <data name="SsoLong" xml:space="preserve"><value>The server requires single sign-on</value></data>
   <data name="SsoMessage" xml:space="preserve"><value>This server signs in on a web page (SAML). PassTunnel signs in only with a password and a one-time code.</value></data>
   <data name="SsoAskWhy" xml:space="preserve"><value>The server may offer a group that signs in with a password.</value></data>
-  <data name="NeedsCertificateRow" xml:space="preserve"><value>Client certificate needed</value></data>
-  <data name="NeedsCertificateLong" xml:space="preserve"><value>The server requires a client certificate</value></data>
-  <data name="NeedsCertificateMessage" xml:space="preserve"><value>This server accepts the sign-in only with a client certificate, which PassTunnel for Windows can’t use yet.</value></data>
-  <data name="NeedsCertificateAskWhy" xml:space="preserve"><value>The server may offer a group that signs in without one.</value></data>
+  <data name="NeedsCertificateRow" xml:space="preserve"><value>Certificate probably needed</value></data>
+  <data name="NeedsCertificateLong" xml:space="preserve"><value>The server probably requires a client certificate</value></data>
+  <data name="NeedsCertificateMessage" xml:space="preserve"><value>The server refused the sign-in without a clear reason. It probably wants a client certificate, which PassTunnel for Windows can’t use yet.</value></data>
+  <data name="NeedsCertificateAskWhy" xml:space="preserve"><value>They can tell what the server wants. It may offer a group that signs in without a certificate.</value></data>
   <data name="HostScanRow" xml:space="preserve"><value>Host scan needed</value></data>
   <data name="HostScanLong" xml:space="preserve"><value>The server requires a host scan</value></data>
   <data name="HostScanMessage" xml:space="preserve"><value>The server asked for a host scan (Cisco Secure Desktop). PassTunnel never runs it.</value></data>
@@ -682,7 +682,8 @@
   <data name="ActivityTypedCode" xml:space="preserve"><value>Sending the code •••</value></data>
   <data name="ActivitySignedIn" xml:space="preserve"><value>Signed in. Starting the tunnel</value></data>
   <data name="ActivityTrusted" xml:space="preserve"><value>You chose to trust the server’s key</value></data>
-  <data name="ActivityUntrusted" xml:space="preserve"><value>The server is not trusted</value></data>
+  <data name="ActivityUntrusted" xml:space="preserve"><value>The server could not be confirmed</value></data>
+  <data name="ActivityCertificate" xml:space="preserve"><value>The server probably wants a client certificate</value></data>
   <data name="ActivityNotDone" xml:space="preserve"><value>The server wants what PassTunnel does not do</value></data>
   <data name="Excluded" xml:space="preserve"><value>Not through the VPN</value></data>
   <data name="SessionEnds" xml:space="preserve"><value>Session ends</value></data>

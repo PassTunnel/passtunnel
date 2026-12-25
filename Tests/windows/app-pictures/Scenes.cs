@@ -654,7 +654,7 @@ internal static class Scenes
             ("key-changed", new(FailureKind.NotTrusted, Reason: Texts.KeyChangedMessage, Trust: Offer(OldPin), Pin: Pin, IsKeyChange: true), Texts.ActivityUntrusted),
             ("revoked", new(FailureKind.NotTrusted, Reason: Texts.UntrustedRevoked, Pin: Pin), Texts.ActivityUntrusted),
             ("sso", new(FailureKind.SingleSignOn), Texts.ActivityNotDone),
-            ("certificate", new(FailureKind.ClientCertificate), Texts.ActivityNotDone),
+            ("certificate", new(FailureKind.ClientCertificate), Texts.ActivityCertificate),
             ("host-scan", new(FailureKind.HostScan), Texts.ActivityNotDone),
             ("group-needed", new(FailureKind.GroupNeeded, Reason: Texts.GroupNeededMessage, Groups: ["Staff", "Guests"]), Texts.GroupLong),
             ("code-wanted", new(FailureKind.CodeWanted, true), Texts.CodeWantedLong),

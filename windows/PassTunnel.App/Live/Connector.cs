@@ -398,7 +398,8 @@ public sealed partial class Connector(
         FailureKind.Unreadable => (Texts.ActivityUnreadable, Tone.Bad),
         FailureKind.NotTrusted => (Texts.ActivityUntrusted, Tone.Bad),
         FailureKind.GroupNeeded or FailureKind.CodeWanted => (failure.Kind == FailureKind.GroupNeeded ? Texts.GroupLong : Texts.CodeWantedLong, Tone.Waiting),
-        FailureKind.SingleSignOn or FailureKind.ClientCertificate or FailureKind.HostScan => (Texts.ActivityNotDone, Tone.Bad),
+        FailureKind.ClientCertificate => (Texts.ActivityCertificate, Tone.Bad),
+        FailureKind.SingleSignOn or FailureKind.HostScan => (Texts.ActivityNotDone, Tone.Bad),
         FailureKind.Dropped => (string.Format(Texts.ActivityDropped, failure.Reason ?? Texts.ActivityNoService), Tone.Bad),
         _ => (Texts.ActivityFailed, Tone.Bad)
     };
