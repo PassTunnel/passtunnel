@@ -41,6 +41,10 @@ internal static class SeveralChecks
 
         public Route? WayTo(IPAddress address, IReadOnlySet<ulong>? without = null) =>
             Table.Where(route => route.Prefix.Contains(address) && without?.Contains(route.Adapter) != true).OrderByDescending(route => route.Prefix.PrefixLength).ThenBy(route => route.Adapter).FirstOrDefault();
+
+        /// The adapter with the lowest number is the one with the lowest metric, wherever its routes are in the table.
+        public Route? Uplink(IReadOnlySet<ulong> without) =>
+            Table.Where(route => route.Prefix.PrefixLength == 0 && !without.Contains(route.Adapter)).OrderBy(route => route.Adapter).FirstOrDefault();
         public Dictionary<ulong, int> Mtus { get; } = [];
         public void SetMtu(ulong adapter, int mtu) => Mtus[adapter] = mtu;
 

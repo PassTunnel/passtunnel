@@ -60,6 +60,9 @@ internal static class OwnerChecks
         /// What the last one of AnyConnect got.
         public ConnectTarget? Target { get; private set; }
 
+        /// Every one that came out of a request, also of one that was refused.
+        public List<ConnectTarget> Targets { get; } = [];
+
         /// Why there is no adapter for AnyConnect.
         public string? ConnectProblem { get; set; }
 
@@ -84,7 +87,11 @@ internal static class OwnerChecks
                 {
                     Target = target;
                     return Session = new FakeSession(owner, 0) { IsSlow = AreSlow };
-                }, () => ConnectProblem);
+                }, () => ConnectProblem, request =>
+                {
+                    Targets.Add(ConnectTarget.From(request));
+                    return Targets[^1];
+                });
             before?.Invoke(this);
             _ = Connect(by ?? Alice);
             if (isUp) Session!.ComeUp();
