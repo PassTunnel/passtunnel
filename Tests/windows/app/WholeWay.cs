@@ -272,7 +272,8 @@ internal static partial class WholeWay
         // On a thread of its own, because the command is a program without the loop that this one stops for it.
         var exit = Task.Run(() => CommandLine.Run(
             ["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library), new PipeService(ServiceManager.IsInstalled),
-            TimeProvider.System, output, output, () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)))).GetAwaiter().GetResult();
+            TimeProvider.System, output, output, () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)),
+            () => SignInRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)))).GetAwaiter().GetResult();
         That(exit == 0, $"the command ends with {exit}: {output}");
         return JsonNode.Parse(output.ToString())!.AsArray().ToDictionary(profile => (string)profile!["id"]!, profile => profile!);
     }
