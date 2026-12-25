@@ -6,9 +6,6 @@ namespace PassTunnel.App.Live;
 /// What the service's replies mean for the user (docs/WINDOWS_PRIVILEGED_SERVICE.md, "Sign-in").
 public static class Failures
 {
-    /// Why a connection cannot be beside another one that is up. The only place that has the service's words for it.
-    private const string FullTunnelConflict = "full_tunnel_conflict", AddressConflict = "address_conflict", TooMany = "too_many_connections";
-
     /// For what the app knows before it asks the service.
     /// <param name="other">The name of the profile that is in the way, if it is known.</param>
     public static Failure BothTakeAllTraffic(string? other, bool sent = false) => new(FailureKind.Conflict, sent, string.Format(Texts.ConflictAllTraffic, other ?? Texts.ConflictOther));
@@ -26,7 +23,7 @@ public static class Failures
         ? reply is { Code: "service_stopping" } || reply.Code == "disconnected" && IsLoss(reply.Reason)
             // A service that has just started and knows of no connection: the one before it ended without a word, and OpenVPN with it.
             || reply is { Code: "disconnected", Reason: null, Detail: null, LastEnd: null }
-        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "updating" or "already_connected" or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
+        : !sent && reply is { SignInSent: false, Code: "connect_failed" or "service_stopping" or "busy" or "updating" or ConnectCodes.AlreadyConnected or "adapter_missing" or "adapter_in_use" or "adapter_not_usable" };
 
     private static bool IsLoss(string? reason) => reason is
         Reasons.ServerLost or Reasons.OpenVpnExited or Reasons.AddressChanged or Reasons.RouteLost or Reasons.DnsLost or Reasons.FilterLost;
@@ -44,11 +41,11 @@ public static class Failures
             case "config_not_allowed" when reply.Line is { } line:
                 return new(FailureKind.ProfileRefused, sent, line.Reason, Line: new ProfileLine(line.Number, line.Directive));
             case "config_not_allowed" or "config_too_large": return new(FailureKind.ProfileRefused, sent, Shown(reply));
-            case FullTunnelConflict when !wasUp: return BothTakeAllTraffic(other, sent);
-            case AddressConflict when !wasUp: return SameNetwork(other, sent);
-            case TooMany when !wasUp: return new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
+            case ConnectCodes.FullTunnel when !wasUp: return BothTakeAllTraffic(other, sent);
+            case ConnectCodes.SameNetwork when !wasUp: return SameNetwork(other, sent);
+            case ConnectCodes.TooMany when !wasUp: return new(FailureKind.Conflict, sent, Texts.ConflictTooMany);
             // Somebody else's session can only be there when this one is over.
-            case "in_use" when !wasUp: return new(FailureKind.InUse, sent);
+            case ConnectCodes.InUse when !wasUp: return new(FailureKind.InUse, sent);
         }
         if (wasUp && reply is { Code: "disconnected", Reason: Reasons.ServerLost or Reasons.RouteLost })
             return new(FailureKind.Dropped, sent, WhyLost(reply.Reason, hasMoved), Word: Words(reply.Detail));

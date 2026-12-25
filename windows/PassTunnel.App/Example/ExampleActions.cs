@@ -16,6 +16,8 @@ public sealed class ExampleActions(AppState app) : IAppActions
     public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile) =>
         profile.Name == "Lab" && app.Profiles.FirstOrDefault(other => other is { Name: "Work", IsActive: true }) is { } work ? [ExampleData.Overlap(work)] : [];
 
+    public string? HeldBy(ProfileState profile) => profile.HoldsConnection ? profile.Id : null;
+
     public void Disconnect(ProfileState profile)
     {
         profile.Connection = new Connection.None();
@@ -68,7 +70,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
         return profile;
     }
 
-    public void Delete(ProfileState profile) => app.Remove(profile);
+    public void Delete(ProfileState profile, string? held) => app.Remove(profile);
     public void CopyCode(ProfileState profile) => ShowCopied(isCopied => profile.CodeCopied = isCopied);
     public void CopyUserName(ProfileState profile) => ShowCopied(isCopied => profile.UserNameCopied = isCopied);
     public void CopyPassword(ProfileState profile) => ShowCopied(isCopied => profile.PasswordAloneCopied = isCopied);

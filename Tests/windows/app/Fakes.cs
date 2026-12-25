@@ -215,17 +215,20 @@ internal sealed class FakeService : IService
             }
             if (value is { Code: "disconnected", Detail: null, Reason: null, LastEnd: null }) ended.Clear();
             else if (value is { LastEnd: null, Code: not "not_connected" } && sessions.FirstOrDefault() is { ProfileId: { } profile } was)
-                value = value with { LastEnd = new(profile, time.GetUtcNow(), value.Code, value.Reason, was.Code == "connected" ? 1200 : null, value.SignInSent) };
-            if (value.LastEnd is { } end) ended[end.ProfileId] = end with { Detail = value.Detail is { Length: > 0 } said ? said : "connection-reset" };
+                value = value with { LastEnd = new(profile, time.GetUtcNow(), value.Code, value.Reason, was.Code == "connected" ? 1200 : null, value.SignInSent, SessionId: was.SessionId) };
+            if (value.LastEnd is { } end) ended[end.ProfileId] = end with { Detail = value.Detail is { Length: > 0 } said ? said : "connection-reset", SessionId = Of(end.ProfileId)?.SessionId ?? (ended.GetValueOrDefault(end.ProfileId) is { } old && old.At == end.At ? old.SessionId : $"session {++count}") };
             sessions.Clear();
             last = value;
         }
     }
 
-    /// Another connection beside those that are there, or a change of the one of this profile.
+    /// The names of those that apps are just waiting for, by profile.
+    private readonly Dictionary<string, string> asked = [];
+
+    /// Another connection beside those that are there, or a change of the one of this profile. The one that an app has asked for, if a check does not name it.
     public Reply Put(Reply session)
     {
-        session = session with { SessionId = session.SessionId ?? $"session {++count}" };
+        session = session with { SessionId = session.SessionId ?? asked.GetValueOrDefault(session.ProfileId ?? "") ?? $"session {++count}" };
         var at = sessions.FindIndex(other => other.ProfileId == session.ProfileId);
         if (at < 0) sessions.Add(session);
         else sessions[at] = session;
@@ -235,10 +238,11 @@ internal sealed class FakeService : IService
     /// Ends the one of this profile, and no other.
     public SessionEnd End(string profile, string? reason = Reasons.ServerLost, string code = "disconnected", bool wasUp = true, bool sent = true)
     {
+        var name = Of(profile)?.SessionId;
         sessions.RemoveAll(session => session.ProfileId == profile);
         var end = new SessionEnd(profile, time.GetUtcNow(), code, reason, wasUp ? 1200 : null, sent);
         // As the real one: only there, and not in `LastEnd`.
-        ended[profile] = end with { Detail = "connection-reset" };
+        ended[profile] = end with { Detail = "connection-reset", SessionId = name };
         last = new(code, "", sent, Reason: reason, LastEnd: end);
         return end;
     }
@@ -275,21 +279,29 @@ internal sealed class FakeService : IService
         if (request.Op == "connect")
         {
             current = request.ProfileId;
+            // The app always gives one, and never the same again.
+            if (request.SessionId is not { Length: 32 } name || Sessions.Any(session => session.SessionId == name) || ended.Values.Any(end => end.SessionId == name)) return new("bad_request");
             // One that a check has made before any app was there.
             if (sessions.FindIndex(session => session.ProfileId == null) is >= 0 and var at) sessions[at] = sessions[at] with { ProfileId = current };
+            asked[request.ProfileId!] = name;
         }
-        var result = await (request.Op switch
+        Reply result;
+        try
         {
-            "connect" => Begin(request),
-            "disconnect" => End(request),
-            _ => Looked(request.All == true)
-        });
+            result = await (request.Op switch
+            {
+                "connect" => Begin(request),
+                "disconnect" => End(request),
+                _ => Looked(request.All == true)
+            });
+        }
+        finally { if (request.Op == "connect") asked.Remove(request.ProfileId!); }
         if (request.Op == "connect" && result.Code == "connected")
         {
             since = time.GetUtcNow();
             // The one of a check that has not said when.
-            if (Of(request.ProfileId!) is { } made) result = Put(made with { Code = "connected", Since = result.Since ?? made.Since ?? since });
-            result = result with { Since = result.Since ?? since, ProfileId = request.ProfileId };
+            if (Of(request.ProfileId!) is { } made) result = Put(made with { Code = "connected", SessionId = request.SessionId, Since = result.Since ?? made.Since ?? since });
+            result = result with { Since = result.Since ?? since, ProfileId = request.ProfileId, SessionId = request.SessionId };
         }
         // As it comes out of the pipe: what the service leaves out must not be missed.
         return Frame.Parse<Reply>(Encoding.UTF8.GetBytes(Frame.ToJson(result)));
@@ -302,7 +314,7 @@ internal sealed class FakeService : IService
     {
         var going = Connect(request);
         if (going.IsCompleted || BeginsLate || request.ProfileId is not { } id || Of(id) != null) return await going;
-        var name = Put(new("connecting", ProfileId: id)).SessionId;
+        var name = Put(new("connecting", ProfileId: id, SessionId: request.SessionId)).SessionId;
         try { return await going; }
         finally { sessions.RemoveAll(session => session.SessionId == name && session.Code == "connecting"); }
     }
@@ -316,7 +328,7 @@ internal sealed class FakeService : IService
         if (isThere && AnswersStatus == null) reply = reply with { LastEnd = reply.LastEnd ?? last.LastEnd };
         if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
         if (!all || reply.Sessions != null) return reply;
-        var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
+        var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null, SessionId = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
         return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
     }
 
@@ -336,7 +348,7 @@ internal sealed class FakeService : IService
         {
             if (request.ProfileId is { } id && Of(id) != null) return Task.FromResult(new Reply("already_connected"));
             if (sessions.Count >= Limit) return Task.FromResult(new Reply("too_many_connections"));
-            return Task.FromResult(Put(Connected with { ProfileId = request.ProfileId, Since = time.GetUtcNow(), Tunnel = Tunnels.GetValueOrDefault(request.ProfileId ?? "", Connected.Tunnel!) }));
+            return Task.FromResult(Put(Connected with { ProfileId = request.ProfileId, SessionId = request.SessionId, Since = time.GetUtcNow(), Tunnel = Tunnels.GetValueOrDefault(request.ProfileId ?? "", Connected.Tunnel!) }));
         };
         Disconnect = () =>
         {

@@ -11,16 +11,19 @@ public struct TunnelNetwork: Decodable, Sendable {
     public var dnsServers: [String]
     /// The only names the DNS servers are asked for. Empty: every name.
     public var dnsDomains: [String]
+    /// The service has left something out, because of another tunnel for example.
+    public var isPart: Bool?
 
-    public init(address: String, routes: [String], dnsServers: [String] = [], dnsDomains: [String] = []) {
+    public init(address: String, routes: [String], dnsServers: [String] = [], dnsDomains: [String] = [], isPart: Bool? = nil) {
         self.address = address
         self.routes = routes
         self.dnsServers = dnsServers
         self.dnsDomains = dnsDomains
+        self.isPart = isPart
     }
 
     public var claims: NetworkClaims {
-        NetworkClaims(routes: routes.compactMap { CIDR($0) }, dnsServers: dnsServers, dnsDomains: dnsDomains)
+        NetworkClaims(routes: routes.compactMap { CIDR($0) }, dnsServers: dnsServers, dnsDomains: dnsDomains, maxRoutes: .max)
     }
 
     /// The network the address is in. The address alone when all traffic goes through the tunnel, because then nobody says it.
@@ -61,14 +64,14 @@ public struct TunnelOverlap: Equatable, Sendable {
     public init(config: String, last: TunnelNetwork?, other: TunnelNetwork, otherConfig: String? = nil) {
         let written = OVPNAnalyzer.networkClaims(config)
         let had = last?.claims
-        // The server has the last word about DNS. A route that was left out the last time is still one of the profile's.
-        let dns = had ?? written
+        // The server has the last word about DNS, if all of that was set. A route that was left out the last time is still one of the profile's.
+        let dns = last?.isPart == true ? Self.together(had, written) : had ?? written
         let mine = NetworkClaims(
             routes: written.ipv4Routes + (had?.ipv4Routes ?? []), fullTunnel: written.fullTunnel || had?.fullTunnel == true,
-            dnsServers: dns.dnsServers, dnsDomains: dns.dnsDomains)
+            dnsServers: dns.dnsServers, dnsDomains: dns.dnsDomains, maxRoutes: .max)
         let theirs = NetworkClaims(
             routes: other.claims.ipv4Routes, fullTunnel: other.claims.fullTunnel, dnsServers: other.claims.dnsServers,
-            dnsDomains: other.claims.dnsDomains)
+            dnsDomains: other.claims.dnsDomains, maxRoutes: .max)
 
         let summary = OverlapSummary(mine.overlaps(with: theirs))
         routes = summary.routes
@@ -125,13 +128,21 @@ public struct TunnelOverlap: Equatable, Sendable {
         return size
     }
 
+    /// The DNS of both. Without a name it is for every name.
+    private static func together(_ had: NetworkClaims?, _ written: NetworkClaims) -> NetworkClaims {
+        guard let had, !had.dnsServers.isEmpty else { return written }
+        guard !written.dnsServers.isEmpty else { return had }
+        let isForAll = takesEveryName(had) || takesEveryName(written)
+        return NetworkClaims(dnsServers: had.dnsServers, dnsDomains: isForAll ? [] : had.dnsDomains + written.dnsDomains)
+    }
+
     private static func takesEveryName(_ claims: NetworkClaims) -> Bool { !claims.dnsServers.isEmpty && claims.dnsDomains.isEmpty }
 }
 
 /// The `route … net_gateway` lines of a config: what the computer reaches as if there was no tunnel.
 private struct RoutesPastTunnel {
     let all: [CIDR]
-    /// Without the way to the profile's own server. A server with a name can have any address, so then a single address counts as that.
+    /// Without the way to the profile's own server. One with a name can have any address, so for each of those one single address counts as that.
     let exceptToServer: [CIDR]
 
     init(_ config: String) {
@@ -149,6 +160,7 @@ private struct RoutesPastTunnel {
             }
         }
         let servers = lines.filter { $0[0] == "remote" && $0.count > 1 }.map { CIDR.host($0[1]) }
-        exceptToServer = all.filter { route in !route.isHost || !servers.contains { $0 == nil || $0 == route } }
+        let others = Set(all).subtracting(servers.compactMap { $0 })
+        exceptToServer = others.filter { !$0.isHost } + others.filter(\.isHost).sorted().dropFirst(servers.filter { $0 == nil }.count)
     }
 }

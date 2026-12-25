@@ -6,10 +6,10 @@ namespace PassTunnel.App.State;
 /// <param name="TakesAllTraffic">This profile does, and meets something of the other. `OtherTakesAllTraffic` the other way round.</param>
 /// <param name="TrafficConflict">One carries all traffic, and the other does too, or takes a large part of the internet. Or this profile does, and the other has routes past its tunnel.</param>
 /// <param name="AddressNetwork">One has its address in it, and the other uses it too. Or null.</param>
-/// <param name="Held">Stands for the one connection of the other profile that is there now, as `IAppActions.HeldBy`.</param>
+/// <param name="Held">The one connection of the other profile that is there now, as `IAppActions.HeldBy`.</param>
 public sealed record Overlap(
     ProfileState Other, IReadOnlyList<string> Routes, IReadOnlyList<string> Domains, bool EveryName = false, bool TakesAllTraffic = false,
-    bool OtherTakesAllTraffic = false, bool TrafficConflict = false, string? AddressNetwork = null, string? DnsServer = null, string? OtherDnsServer = null, object? Held = null)
+    bool OtherTakesAllTraffic = false, bool TrafficConflict = false, string? AddressNetwork = null, string? DnsServer = null, string? OtherDnsServer = null, string? Held = null)
 {
     /// Otherwise the service refuses the second one.
     public bool CanBoth => !TrafficConflict && AddressNetwork == null;
@@ -20,7 +20,7 @@ public sealed record Overlap(
 /// <param name="Instead">Connections that end for it. They stay until there is all that this one needs. If one is replaced by another of its profile
 /// meanwhile, nobody has agreed to the end of that.</param>
 /// <param name="Beside">Connections that overlap with it and stay.</param>
-public sealed record Agreed(IReadOnlyList<(ProfileState Other, object? Held)> Instead, IReadOnlyList<ProfileState> Beside)
+public sealed record Agreed(IReadOnlyList<(ProfileState Other, string? Held)> Instead, IReadOnlyList<ProfileState> Beside)
 {
     public static readonly Agreed Nothing = new([], []);
 

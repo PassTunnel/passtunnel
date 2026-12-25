@@ -55,7 +55,7 @@ public sealed record ReportCertificate(string Name, string? File);
 public sealed record TunnelOverlap(
     string[] Routes, string[] Domains, bool EveryName, bool TakesAllTraffic, bool OtherTakesAllTraffic, bool TrafficConflict, string? AddressNetwork, string[] DnsServers, string[] OtherDnsServers)
 {
-    public Overlap With(ProfileState other, object? held) =>
+    public Overlap With(ProfileState other, string? held) =>
         new(other, Routes, Domains, EveryName, TakesAllTraffic, OtherTakesAllTraffic, TrafficConflict, AddressNetwork, DnsServers.FirstOrDefault(), OtherDnsServers.FirstOrDefault(), held);
 }
 
@@ -168,11 +168,14 @@ public sealed class Library(PassTunnelCore core)
     }
 
     /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time. `otherConfig` is null if it is not known.
-    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, TunnelInfo other, byte[]? otherConfig)
+    /// <param name="isPart">Whether the service has left something of `last` out.</param>
+    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, bool isPart, TunnelInfo other, byte[]? otherConfig)
     {
+        var had = JsonSerializer.SerializeToNode(last, Json);
+        if (isPart) had!["is_part"] = true;
         using var request = new SecretJson();
         request.Raw("{"u8).Text("config"u8, config).Raw(Encoding.UTF8.GetBytes(
-            $",\"last\":{JsonSerializer.Serialize(last, Json)},\"other\":{JsonSerializer.Serialize(other, Json)}"));
+            $",\"last\":{had?.ToJsonString() ?? "null"},\"other\":{JsonSerializer.Serialize(other, Json)}"));
         if (otherConfig != null) request.Text("other_config"u8, otherConfig);
         request.Raw("}"u8);
         return Read("tunnel-overlaps/find", request.Written, reply => JsonSerializer.Deserialize<TunnelOverlap>(reply, Json)!);

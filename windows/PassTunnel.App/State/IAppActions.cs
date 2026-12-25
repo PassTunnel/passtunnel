@@ -10,6 +10,9 @@ public interface IAppActions
     /// The connections, also those that come up, end or are made again, that would take something this profile takes too.
     IReadOnlyList<Overlap> OverlapsOf(ProfileState profile);
 
+    /// The name of the connection that the user sees of this profile now, and can agree to end. Another one has another. Null when there is none.
+    string? HeldBy(ProfileState profile);
+
     /// Also ends a connect that is under way. Other connections stay.
     void Disconnect(ProfileState profile);
 
@@ -42,7 +45,8 @@ public interface IAppActions
 
     /// Adds the account or changes it. Null when it could not be saved. Then `edit` says why.
     ProfileState? Save(AccountState edit);
-    void Delete(ProfileState profile);
+    /// <param name="held">`HeldBy` when the user was asked. If there is another connection by now, they are asked again.</param>
+    void Delete(ProfileState profile, string? held);
     void CopyUserName(ProfileState profile);
 
     /// The saved password alone.

@@ -423,18 +423,21 @@ public sealed class EditState : FormState
 
 public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActions actions) : DialogState
 {
+    /// The connection that ends with it, and no other.
+    private readonly string? held = actions.HeldBy(profile);
+
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
     public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;
     public bool IsActive => profile.HoldsConnection;
-    public Command Delete => new(() => { app.Dialog = null; actions.Delete(profile); });
+    public Command Delete => new(() => { app.Dialog = null; actions.Delete(profile, held); });
     public override Command Close => new(() => app.Dialog = null);
 }
 
 /// Before the app ends with connections up.
 /// <param name="held">The connections that the question is about, by profile. No other one ends with a yes.</param>
-public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState app, IAppActions actions, IReadOnlyDictionary<ProfileState, object?>? held = null) : DialogState
+public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState app, IAppActions actions, IReadOnlyDictionary<ProfileState, string?>? held = null) : DialogState
 {
-    public IReadOnlyDictionary<ProfileState, object?> Held => held ?? profiles.ToDictionary(profile => profile, _ => (object?)null);
+    public IReadOnlyDictionary<ProfileState, string?> Held => held ?? profiles.ToDictionary(profile => profile, _ => (string?)null);
 
     private bool isDisconnecting;
     private IReadOnlyList<ProfileState> stillUp = [];

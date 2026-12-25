@@ -10,29 +10,33 @@ public sealed class Networks
     private const string FileName = "networks.json";
 
     private readonly IFiles files;
-    private readonly Dictionary<string, TunnelInfo> known = [];
+    private readonly Dictionary<string, Last> known = [];
+
+    /// <param name="IsWhole">Whether it has all that the server wanted, together with what is known from before. Otherwise the file of the profile can have more.</param>
+    public sealed record Last(TunnelInfo Tunnel, bool IsWhole);
 
     public Networks(IFiles files)
     {
         this.files = files;
         try
         {
-            if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, TunnelInfo>>(data, Strict) ?? [];
+            if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, Last>>(data, Strict) ?? [];
         }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { /* Then nobody is asked until the next connect. */ }
     }
 
     private static readonly JsonSerializerOptions Strict = new() { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 
-    public TunnelInfo? Find(string profile) => known.GetValueOrDefault(profile);
+    public Last? Find(string profile) => known.GetValueOrDefault(profile);
 
     /// <param name="isWhole">Whether it has all that the server wanted. Otherwise what it had before still counts: a route or a name is left out because
     /// of another connection, for example, and that is what the question is about.</param>
     public void Remember(string profile, TunnelInfo tunnel, bool isWhole)
     {
-        if (!isWhole && Find(profile) is { } before) tunnel = Together(tunnel, before);
-        if (Find(profile) is { } last && IsSame(last, tunnel)) return;
-        known[profile] = tunnel;
+        var before = Find(profile);
+        if (!isWhole && before != null) (tunnel, isWhole) = (Together(tunnel, before.Tunnel), before.IsWhole);
+        if (before != null && before.IsWhole == isWhole && IsSame(before.Tunnel, tunnel)) return;
+        known[profile] = new(tunnel, isWhole);
         Save();
     }
 

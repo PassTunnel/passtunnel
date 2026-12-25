@@ -18,9 +18,6 @@ internal sealed record TunnelStatus(string State, DateTimeOffset? Since, string?
 
     public static SessionEnd? EndOf(string profile, Reply reply) => reply.Ends?.FirstOrDefault(end => end.ProfileId == profile);
 
-    /// The service gives the detail of an end only in `Ends`, and not always.
-    public static bool IsSame(SessionEnd one, SessionEnd? other) => one with { Detail = null } == (other == null ? null : other with { Detail = null });
-
     public static TunnelStatus For(StoredProfile profile, Reply reply)
     {
         if (profile.IsAccount) return new("disconnected", null, null, null, null);

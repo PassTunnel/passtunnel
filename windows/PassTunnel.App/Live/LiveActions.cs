@@ -478,8 +478,13 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         return profile;
     }
 
-    public async void Delete(ProfileState profile)
+    public async void Delete(ProfileState profile, string? held)
     {
+        if (IsOther(profile, held))
+        {
+            app.Dialog = new DeleteQuestion(profile, app, this);
+            return;
+        }
         reconnector.End(profile);
         // While it may still be connected it stays, so that the user can try again.
         if (!await connector.Stop(profile) || connector.Has(profile)) return;
@@ -579,10 +584,15 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         _ = connector.Stop(profile);
     }
 
+    public string? HeldBy(ProfileState profile) => connector.HeldBy(profile);
+
+    /// Whether there is a connection of this profile that a question was not about.
+    private bool IsOther(ProfileState profile, string? held) => profile.HoldsConnection && held != HeldBy(profile);
+
     public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile)
     {
         var others = app.Connections.Where(other => other != profile).Select(other => (Other: other, Tunnel: TunnelOf(other))).Where(other => other.Tunnel != null).ToList();
-        return [.. Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!))]).Zip(others, (overlap, other) => overlap.With(other.Other, connector.HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
+        return [.. Compare(profile, [.. others.Select(other => (other.Other.Id, other.Tunnel!))]).Zip(others, (overlap, other) => overlap.With(other.Other, HeldBy(other.Other))).Where(overlap => !overlap.IsEmpty)];
     }
 
     /// What the profile would take that each of these tunnels has, in their order.
@@ -601,7 +611,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         finally { SecretBytes.Wipe(config); }
     }
 
-    private TunnelOverlap Compare(byte[] config, TunnelInfo? last, string? other, TunnelInfo tunnel)
+    private TunnelOverlap Compare(byte[] config, Networks.Last? last, string? other, TunnelInfo tunnel)
     {
         // Its own lines say what goes past it. The service does not.
         byte[]? otherConfig = null;
@@ -609,14 +619,14 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             try { otherConfig = other != null && store.Find(other) is { IsAccount: false } stored ? store.Config(stored) : null; }
             catch (Exception e) when (e is CryptographicException or InvalidDataException) { }
-            return library.Overlap(config, last, tunnel, otherConfig);
+            return library.Overlap(config, last?.Tunnel, last is { IsWhole: false }, tunnel, otherConfig);
         }
         finally { SecretBytes.Wipe(otherConfig); }
     }
 
     /// What the connection of a profile has, or had the last time if it is not up now: one that is about to come up takes that again.
     private TunnelInfo? TunnelOf(ProfileState profile) => profile.Up is { Routes: { } routes, DnsServers: { } servers } up
-        ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id);
+        ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id)?.Tunnel;
 
     /// For a connect that nobody can be asked about any more. From what the service has just said: another program can have connected too.
     private Failure? Conflict(ProfileState profile, Reply reply)
@@ -776,13 +786,13 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private void AskToQuit()
     {
         var profiles = app.Connections.Where(profile => profile.HoldsConnection).ToList();
-        app.Dialog = new QuitQuestion(profiles, app, this, profiles.ToDictionary(profile => profile, connector.HeldBy));
+        app.Dialog = new QuitQuestion(profiles, app, this, profiles.ToDictionary(profile => profile, HeldBy));
         desktop.ShowWindow();
     }
 
     /// Whether there is a connection that the question did not name: one that has come since, also of the same profile.
     private bool HasOther(QuitQuestion question) =>
-        app.Connections.Any(profile => profile.HoldsConnection && !(question.Held.TryGetValue(profile, out var held) && held == connector.HeldBy(profile)));
+        app.Connections.Any(profile => IsOther(profile, question.Held.GetValueOrDefault(profile)));
 
     public async void DisconnectAndQuit(QuitQuestion question)
     {

@@ -530,11 +530,11 @@ internal static class ReconnectChecks
     private static void Found()
     {
         var (world, work) = Up();
-        // As version 0.9.6 wrote it, when there was one.
+        // In the form of the first versions, when there was one.
         var record = JsonNode.Parse(world.Files.Contents["session.json"])!.AsArray().Single()!.AsObject();
         record.Remove("IsUnwanted");
         record.Remove("Drops");
-        Same("Profile Since SentAt", string.Join(' ', record.Select(field => field.Key)), "fields for 0.9.6");
+        Same("Profile Session SentAt", string.Join(' ', record.Select(field => field.Key)), "fields");
         world.Files.Contents["session.json"] = Encoding.UTF8.GetBytes(record.ToJsonString());
         work = Restart(world);
         Drop(world, work);
@@ -606,7 +606,7 @@ internal static class ReconnectChecks
                 That(world.Desktop.HasExited, "the app does not end");
             }),
             ("the switch in the editor", (world, work) => Switch(world, work, false)),
-            ("delete", (world, work) => world.Actions.Delete(work)),
+            ("delete", (world, work) => world.Actions.Delete(work, world.Actions.HeldBy(work))),
             ("Windows", (world, work) => world.Actions.WindowsEnds())
         })
         {
@@ -1023,18 +1023,23 @@ internal static class ReconnectChecks
 
     private static void TakesWhatIsThere()
     {
-        // At the look before the try, and in the moment after it.
+        // Of another program, at the look before the try, and in the moment after it.
         foreach (var isLate in new[] { false, true })
         {
             var (world, work) = Up();
             Drop(world, work);
-            var there = FakeService.Connected with { ProfileId = work.Id, Since = world.Time.GetUtcNow() };
+            var there = FakeService.Connected with { ProfileId = work.Id, SessionId = "of another", Since = world.Time.GetUtcNow() };
             if (!isLate) world.Service.Status = there;
             else world.Service.Connect = _ => { world.Service.Status = there; return Task.FromResult(new Reply("already_connected")); };
             world.Pass(12);
             That(work.IsUp, $"it is {work.Connection}");
             Same(isLate ? 2 : 1, Connects(world), "connects");
             That(!world.Service.Ops.Contains("disconnect"), "it ended a connection");
+            // Nobody has asked this app for that one.
+            Drop(world, work);
+            world.Pass(3600);
+            Stopped(work, StopReason.Unwanted);
+            Same(isLate ? 2 : 1, Connects(world), "connects after the drop of the other one");
         }
     }
 

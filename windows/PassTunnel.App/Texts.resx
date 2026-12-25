@@ -111,6 +111,7 @@
   <data name="ActivityDropped" xml:space="preserve"><value>The connection ended: {0}</value></data>
   <data name="ActivityFound" xml:space="preserve"><value>PassTunnel started again. This connection was still up</value></data>
   <data name="ActivityReplaced" xml:space="preserve"><value>The connection ended, and another program has made a new one</value></data>
+  <data name="ActivityTaken" xml:space="preserve"><value>This VPN was already connected</value></data>
   <data name="ActivityUnreadable" xml:space="preserve"><value>The saved sign-in could not be read</value></data>
   <data name="ActivityStillUp" xml:space="preserve"><value>The service did not answer. The connection may still be up</value></data>
   <data name="ActivityUsed" xml:space="preserve"><value>Code {0} was already sent, waiting for the next one</value></data>
@@ -239,6 +240,7 @@
   <data name="Reason_disconnected" xml:space="preserve"><value>The connection ended</value></data>
   <data name="Detail_server_lost" xml:space="preserve"><value>the server no longer answers</value><comment>These stand inside a sentence.</comment></data>
   <data name="DetailNetworkChanged" xml:space="preserve"><value>the network of this PC changed</value></data>
+  <data name="DetailOther" xml:space="preserve"><value>another program has used this VPN since</value></data>
   <data name="Detail_openvpn_exited" xml:space="preserve"><value>OpenVPN has ended</value></data>
   <data name="Detail_openvpn_not_started" xml:space="preserve"><value>OpenVPN did not start</value></data>
   <data name="Detail_requested" xml:space="preserve"><value>another program ended it</value></data>

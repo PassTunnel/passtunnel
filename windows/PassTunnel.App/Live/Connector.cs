@@ -26,7 +26,8 @@ public interface IConnectorEvents
 /// else can come in between.
 ///
 /// The service can have a connection for each profile. So whatever it says is looked up by the profile, and an end is only asked for by the
-/// name of the one connection (`Reply.SessionId`): a request without it would end all of them.
+/// name of the one connection (`Reply.SessionId`): a request without it would end all of them. The app itself makes the name of one that it asks for.
+/// So it always knows which connection, and which end, is its own. One of another program is shown, and never made again.
 ///
 /// A one-time code is written down as used before the service gets it, and only taken back when the service says that it was not sent.
 /// Nothing is tried again here: that is up to the user, or to `Reconnector` for a connection that was lost.
@@ -57,18 +58,14 @@ public sealed class Connector(
         /// The only session that may end. Null: the one that this app shows.
         public string? Meant { get; set; }
 
-        /// What the service calls the connection, as soon as it is known.
-        public string? Session { get; set; }
-
-        /// Stands for this one connection, also before the service has a name for it. Another one never gets the same.
-        public object Held { get; private set; } = new();
+        /// The name of the connection. Another one never gets the same.
+        public string Session { get; set; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
 
         /// It was so at some time, or this app does not know. Then its end is never followed by another connect.
         public bool WasUnwanted { get; set; }
 
         /// As in `SessionRecord`.
         public int? Drops { get; set; }
-        public DateTimeOffset Since { get; set; }
 
         /// Nobody clicked: it makes a lost connection again. Then it takes no risk that a user could take. Says whether it may begin at this moment.
         public Func<bool>? MayBegin { get; init; }
@@ -119,13 +116,14 @@ public sealed class Connector(
             stop = new();
             var stopping = Stopping;
             (Stopping, Meant) = (null, null);
+            if (profile.IsDisconnecting) profile.Connection = (Connection?)Up ?? new Connection.Connecting();
             stopping?.SetResult(isOver);
         }
 
         /// From here on it is about another connection, which this app did not make and nobody has said anything about.
-        public void Replace()
+        public void Replace(string session)
         {
-            (Held, Session, Up, SentAt, EndedAt, SecondsLeft, Drops) = (new(), null, null, default, null, null, null);
+            (Session, Up, SentAt, EndedAt, SecondsLeft, Drops) = (session, null, default, null, null, null);
             (IsSent, IsUnwanted, WasUnwanted) = (true, false, true);
         }
     }
@@ -138,9 +136,8 @@ public sealed class Connector(
     /// Connections that no profile belongs to, while they are being ended.
     private readonly HashSet<string> clearing = [];
 
-    /// For each profile, the last end that is this app's own, as the service told it. The service gives each a time, which only serves to tell one from
-    /// another: a clock can be set back.
-    private readonly Dictionary<string, SessionEnd?> known = [];
+    /// The names of the connections that this app has asked for, or went on with after a new start.
+    private readonly HashSet<string> own = [];
 
     /// How the last connection of each profile ended, with the number of the question that was the last one before the answer.
     private readonly Dictionary<string, (SessionEnd End, int Asked)> ends = [];
@@ -151,7 +148,7 @@ public sealed class Connector(
     public bool Has(ProfileState profile) => Find(profile) != null;
 
     /// What the user sees of this profile now and can agree to end: the same as long as it is the same connection. Null when there is none.
-    public object? HeldBy(ProfileState profile) => Find(profile)?.Held;
+    public string? HeldBy(ProfileState profile) => Find(profile)?.Session;
     private Attempt? Find(ProfileState profile) => attempts.Find(attempt => attempt.Profile == profile);
 
     /// Changes with each attempt that begins or ends. What the service said before that can be over.
@@ -230,29 +227,27 @@ public sealed class Connector(
         if (attempt.IsStopped) throw new OperationCanceledException();
         var answer = await asking;
         if (answer.Reply is not { } reply) return (true, Failures.Explain(answer.Failure!, sent: false));
-        if (TunnelStatus.SessionOf(stored.Id, reply) is { } own)
-        {
-            attempt.IsSent = stored.SignsIn;
-            return (true, await Follow(attempt, own));
-        }
+        if (TunnelStatus.SessionOf(stored.Id, reply) is { } there) return (true, await Follow(attempt, there));
         // From this very answer, before a sign-in is spent: what the window shows can be older.
         var news = Meanwhile(stored, reply) ?? conflict(attempt.Profile, reply);
         return (news != null, news);
     }
 
-    /// The service only remembers the last end of each profile. If that is not the one this app knows, another program has connected since the connection
-    /// was lost, whatever became of that. Then no sign-in follows by itself, unless it is certain that the other one sent none.
+    /// The service only remembers the last end of each profile. If that is not one of this app's, another program has connected since the connection was
+    /// lost, whatever became of that. Then no sign-in follows by itself, unless it is certain that the other one sent none.
     private Failure? Meanwhile(StoredProfile stored, Reply reply)
     {
         // Without `LastEnd` it is a service that has just started, or the program did not say which profile it was.
         var isUnnamed = reply is { Sessions: [], LastEnd: null } && (reply.SignInSent || reply.Code == "sign_in_refused");
         var last = TunnelStatus.EndOf(stored.Id, reply);
-        if (!isUnnamed && (last == null || TunnelStatus.IsSame(last, known.GetValueOrDefault(stored.Id)))) return null;
+        if (!isUnnamed && (last == null || IsOwn(last))) return null;
         var (code, isSent, wasUp) = isUnnamed ? (reply.Code, reply.SignInSent, false) : (last!.Code, last.SignInSent, last.ConnectMilliseconds != null);
         if (code == "sign_in_refused") return new(FailureKind.SignInRejected, true);
         if (wasUp) return new(FailureKind.Dropped, true, Failures.Explain(last!)!.Why, Stopped: StopReason.NotLost);
         return isSent ? new(FailureKind.Other, true) : null;
     }
+
+    private bool IsOwn(SessionEnd end) => end.SessionId != null && own.Contains(end.SessionId);
 
     /// <param name="meant">`Reply.SessionId`, when no other connection may end.</param>
     /// <returns>True when it is over, false when the service did not confirm it: then the connection may still be up.</returns>
@@ -293,13 +288,14 @@ public sealed class Connector(
     public int? Adopt(ProfileState profile, Reply session)
     {
         if (Has(profile)) return null;
-        // The record of another connection says nothing about this one. While it is still connecting, the service has no time to compare.
-        if (records.GetValueOrDefault(profile.Id) is not { } record || session.Since != null && record.Since != session.Since) record = null;
+        // The record of another connection says nothing about this one.
+        if (records.GetValueOrDefault(profile.Id) is not { Session: { } known } record || known != session.SessionId) record = null;
+        else own.Add(known);
         // Without a record nobody knows whether the user still wants it.
         var attempt = new Attempt(profile)
         {
-            SentAt = record is { SentAt: var sent } && sent != default ? sent.ToLocalTime() : default, IsSent = true, HasRecord = true,
-            WasUnwanted = record is null or { IsUnwanted: true }, Drops = record?.Drops, Since = record?.Since ?? default
+            Session = session.SessionId ?? "", SentAt = record is { SentAt: var sent } && sent != default ? sent.ToLocalTime() : default, IsSent = true, HasRecord = true,
+            WasUnwanted = record is null or { IsUnwanted: true }, Drops = record?.Drops
         };
         Begin(attempt);
         profile.Connection = new Connection.Connecting();
@@ -400,12 +396,11 @@ public sealed class Connector(
             var (answer, refusal) = await SignIn(attempt, stored, ready);
             // Made by another program, or by this app before it lost it. Nobody has agreed to its end, and it is what the user wants. This sign-in was not
             // looked at, let alone sent.
-            var isThere = !attempt.IsStopped && !attempt.IsAutomatic && answer?.Reply?.Code == "already_connected";
+            var isThere = !attempt.IsStopped && !attempt.IsAutomatic && answer?.Reply?.Code == ConnectCodes.AlreadyConnected;
             if (isThere && (await Status()).Reply is { } now && TunnelStatus.SessionOf(stored.Id, now) is { } there)
             {
                 attempt.Forget();
                 if (attempt.IsStopped) throw new OperationCanceledException();
-                (attempt.SentAt, attempt.IsSent) = (default, stored.SignsIn);
                 return await Follow(attempt, there);
             }
             // It has ended since.
@@ -415,23 +410,18 @@ public sealed class Connector(
             if (answer!.Reply is not { } reply)
             {
                 // Nothing may be left that nobody knows of.
-                if (answer.Failure!.MayHaveSent && await FindOwn(attempt) is { } own)
-                {
-                    if (attempt.IsAutomatic) return await Follow(attempt, own);
-                    attempt.Session = own.SessionId;
-                    await End(attempt);
-                }
+                if (answer.Failure!.MayHaveSent && !attempt.IsAutomatic) await End(attempt);
+                else if (answer.Failure.MayHaveSent && await Find(stored) is { } found) return await Follow(attempt, found);
                 // The app does not know a code that the user types next, so it cannot wait for another one.
                 return Failures.Explain(answer.Failure, attempt.IsSent, stored.AsksCode ? Texts.ReasonNoReplyAsks : null);
             }
-            if (reply.LastEnd is { } last && last.ProfileId == stored.Id) known[stored.Id] = last;
             if (reply.Code == "connected")
             {
                 ShowUp(attempt, reply);
                 return await Follow(attempt, null);
             }
             // It came up in the moment since the app looked.
-            if (attempt.IsAutomatic && reply.Code == "already_connected")
+            if (attempt.IsAutomatic && reply.Code == ConnectCodes.AlreadyConnected)
                 return await Look(attempt, stored) is var (isOver, failure) && isOver ? failure : Failures.Explain(reply, attempt.IsSent, wasUp: false);
             if (!isLost) return Failures.Explain(reply, attempt.IsSent, wasUp: false, attempt.SecondsLeft, other: NameOf(reply.Detail));
         }
@@ -442,44 +432,31 @@ public sealed class Connector(
 
     /// Asks for the end of this one connection, and of no other. The code is `not_connected` when it is gone, also if there is another one of this
     /// profile by now: nobody has agreed to the end of that.
-    private async Task<Answer> End(Attempt attempt)
-    {
-        if ((attempt.Meant ?? attempt.Session) is not { } session)
-        {
-            var there = await Status();
-            if (there.Reply is not { } reply) return there;
-            if (TunnelStatus.SessionOf(attempt.Profile.Id, reply) is not { } own || IsAnother(attempt, own)) return new(new Reply("not_connected"));
-            // Without a name it would be the end of all of them.
-            if (own.SessionId is not { } name) return new(null, new ServiceFailure(null, mayHaveSent: true));
-            attempt.Session = session = name;
-        }
-        return await Ask(new Request("disconnect", SessionId: session), DisconnectLimit);
-    }
+    private Task<Answer> End(Attempt attempt) => Ask(new Request("disconnect", SessionId: attempt.Meant ?? attempt.Session), DisconnectLimit);
 
-    /// Whether this is not the connection that the attempt is about, but one that came after it. The reply to `connect` has no name, but the time.
-    private static bool IsAnother(Attempt attempt, Reply session) => attempt.Session is { } name ? session.SessionId != name
-        : attempt.Up is { } up && session.Since is { } since && since != up.Since;
-
-    private void Replace(Attempt attempt)
+    /// The connection of the profile is this one. If it is not the one before, another program has made it.
+    /// <returns>Whether it is another one.</returns>
+    private bool See(Attempt attempt, Reply session)
     {
-        attempt.Replace();
+        if (session.SessionId == attempt.Session) return false;
+        var text = attempt.Up == null ? Texts.ActivityTaken : Texts.ActivityReplaced;
+        attempt.Replace(session.SessionId ?? "");
         events.Replaced(attempt.Profile);
-        attempt.HasRecord = true;
         Save(attempt);
         attempt.Profile.NotSet = [];
         attempt.Profile.Connection = new Connection.Connecting();
-        attempt.Profile.Log(time.GetLocalNow(), Texts.ActivityReplaced);
+        attempt.Profile.Log(time.GetLocalNow(), text);
+        return true;
     }
 
-    /// What the service has of a connect that got no reply. It may be that the service only begins, so it is asked more than once,
-    /// but not while somebody who has clicked waits for the answer.
-    private async Task<Reply?> FindOwn(Attempt attempt)
+    /// What the service has after a connect that got no reply. It may be that it only begins, so it is asked more than once.
+    private async Task<Reply?> Find(StoredProfile stored)
     {
-        for (var i = 0; i < (attempt.IsAutomatic ? 3 : 1); i++)
+        for (var i = 0; i < 3; i++)
         {
             if (i > 0) await Task.Delay(Poll, time);
             var answer = await Status();
-            if (answer.Reply is { } reply && TunnelStatus.SessionOf(attempt.Profile.Id, reply) is { } own) return own;
+            if (answer.Reply is { } reply && TunnelStatus.SessionOf(stored.Id, reply) is { } there) return there;
             if (answer.Failure?.State is not null) return null;
         }
         return null;
@@ -520,11 +497,12 @@ public sealed class Connector(
             attempt.SecondsLeft = code == null ? null : (int)Math.Ceiling(code.Code.SecondsLeft(attempt.SentAt));
             // In doubt it was sent: whatever goes wrong from here on, only the service's word changes that.
             attempt.IsSent = stored.SignsIn;
-            Remember(attempt, attempt.SentAt);
+            own.Add(attempt.Session);
+            Save(attempt);
             profile.Connection = new Connection.Connecting();
             if (stored.SignsIn) profile.Log(attempt.SentAt, Sending(stored, code?.Code.Current, attempt.SecondsLeft));
 
-            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id));
+            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id, SessionId: attempt.Session));
             if (answer.Reply is { } said) answer = answer with { Reply = Echo.Without(said, password, sent, secret) };
             attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
             if (code != null && !attempt.IsSent)
@@ -586,16 +564,10 @@ public sealed class Connector(
         await Task.WhenAny(asking, attempt.Stopped);
         while (!asking.IsCompleted)
         {
-            var end = await End(attempt);
-            // The service may still be looking at the profile. Then there is nothing to end yet. The connection gets its name later, so it is looked up each time.
-            if (end.Reply?.Code is null or "not_connected")
-            {
-                attempt.Session = null;
-                await Task.WhenAny(asking, Task.Delay(Retry, time));
-            }
+            // The service may still be looking at the profile. Then there is nothing to end yet.
+            if ((await End(attempt)).Reply?.Code is null or "not_connected") await Task.WhenAny(asking, Task.Delay(Retry, time));
             else await asking;
         }
-        if (attempt.IsStopped) attempt.Session = null;
         return await asking;
     }
 
@@ -613,7 +585,7 @@ public sealed class Connector(
                 if (isOver && other == null) return null;
                 if (other != null)
                 {
-                    Replace(attempt);
+                    See(attempt, other);
                     attempt.GoOn(isOver: true);
                     found = other;
                 }
@@ -625,13 +597,8 @@ public sealed class Connector(
             if (session != null)
             {
                 silent = 0;
-                // The one before has ended between two looks. If its end was wanted, that is done, unless one was named (`Meant`): then the service is asked.
-                if (IsAnother(attempt, session) && !(attempt.IsStopped && attempt.Meant != null))
-                {
-                    Replace(attempt);
-                    if (attempt.IsStopped) attempt.GoOn(isOver: true);
-                }
-                attempt.Session = session.SessionId;
+                // The one before has ended between two looks. If its end was wanted, that is done, and nobody meant this one, unless it was named.
+                if (See(attempt, session) && attempt.IsStopped && attempt.Meant != attempt.Session) attempt.GoOn(isOver: true);
                 if (session.Code != "connected" || attempt.IsStopped) continue;
                 if (attempt.Up == null) ShowUp(attempt, session);
                 // It outlived the wish to end it. If it ends now, that is news.
@@ -640,7 +607,13 @@ public sealed class Connector(
             else if (answer!.Reply is { } all)
             {
                 var last = TunnelStatus.EndOf(attempt.Profile.Id, all);
-                (known[attempt.Profile.Id], attempt.EndedAt) = (last, last?.At);
+                if (last != null && last.SessionId != attempt.Session)
+                {
+                    // Another one has come and gone since, and the service only has the end of that. So nobody knows whether this one was lost.
+                    attempt.WasUnwanted = true;
+                    return new Failure(FailureKind.Dropped, attempt.IsSent, Texts.DetailOther, IsTemporary: true);
+                }
+                attempt.EndedAt = last?.At;
                 // Beside other connections the reply itself is about one of those, and so is its detail.
                 var detail = last?.Detail ?? (all.Sessions is [] && last == all.LastEnd ? all.Detail : null);
                 var end = last == null ? new Reply("disconnected") : new Reply(last.Code, detail, last.SignInSent, Reason: last.Reason, LastEnd: last);
@@ -653,7 +626,6 @@ public sealed class Connector(
             else if (answer.Failure!.State is ServiceState.NotRunning or ServiceState.NotInstalled)
             {
                 if (++silent < 2) continue;
-                known.Remove(attempt.Profile.Id);
                 return new Failure(
                     attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong,
                     IsTemporary: attempt.Up != null && answer.Failure.State == ServiceState.NotRunning);
@@ -671,7 +643,6 @@ public sealed class Connector(
         if (isOver)
             return (true, answer.Reply?.Code == "not_connected" && (await Status()).Reply is { } now ? TunnelStatus.SessionOf(attempt.Profile.Id, now) : null);
         attempt.Profile.Log(time.GetLocalNow(), Texts.ActivityStillUp, Tone.Bad);
-        attempt.Profile.Connection = (Connection?)attempt.Up ?? new Connection.Connecting();
         attempt.GoOn(isOver: false);
         return (false, null);
     }
@@ -683,7 +654,7 @@ public sealed class Connector(
         attempt.Up = new Connection.Up(
             since, attempt.SentAt == default ? null : attempt.SentAt, tunnel?.Address ?? Texts.NotReported, tunnel?.Routes, tunnel?.DnsServers, tunnel?.DnsDomains ?? [],
             reply.ConnectMilliseconds);
-        Remember(attempt, since);
+        Save(attempt);
         attempt.Profile.Log(time.GetLocalNow(), string.Format(Texts.ActivityConnected, attempt.Up.Address), Tone.Good);
         // Somebody may already want the end.
         if (attempt.IsStopped) return;
@@ -692,15 +663,10 @@ public sealed class Connector(
         events.CameUp(attempt.Profile, tunnel);
     }
 
-    private void Remember(Attempt attempt, DateTimeOffset since)
-    {
-        (attempt.HasRecord, attempt.Since) = (true, since);
-        Save(attempt);
-    }
-
     private void Save(Attempt attempt)
     {
-        records[attempt.Profile.Id] = new(attempt.Profile.Id, attempt.Since, attempt.SentAt, attempt.WasUnwanted, attempt.Drops);
+        attempt.HasRecord = true;
+        records[attempt.Profile.Id] = new(attempt.Profile.Id, attempt.Session, attempt.SentAt, attempt.WasUnwanted, attempt.Drops);
         SaveRecords();
     }
 

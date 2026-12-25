@@ -148,7 +148,7 @@ public sealed class SilentUpdate
                 case { Code: UpdateCodes.Started }:
                     Started(update.Version, isByUser: false);
                     break;
-                case { Code: "already_connected" or "in_use" or "busy" or "service_stopping" or UpdateCodes.AppOpen or UpdateCodes.Later or UpdateCodes.InProgress or UpdateCodes.Updating }:
+                case { Code: ConnectCodes.AlreadyConnected or ConnectCodes.InUse or "busy" or "service_stopping" or UpdateCodes.AppOpen or UpdateCodes.Later or UpdateCodes.InProgress or UpdateCodes.Updating }:
                 case { Code: UpdateCodes.Failed, Detail: "25" or "27" or "28" }:
                     Later(update.Version);
                     break;

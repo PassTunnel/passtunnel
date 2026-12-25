@@ -226,6 +226,8 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
             connector.Held(mine.Profile);
             return;
         }
+        // It was gone when the wait began, and back before `Observe` saw that.
+        if (mine is { Phase: Phase.Waiting, Due: null } && seen is { IsOnline: true }) Comes(mine);
         if (mine is { Phase: Phase.Waiting, Due: { } due })
         {
             if (time.GetTimestamp() < due) ShowSeconds(mine);
@@ -281,9 +283,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         {
             if (now is { IsOnline: true } && mine.Phase != Phase.Up)
             {
-                quietUntil = Math.Max(quietUntil, From(AfterNetwork));
-                mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
-                StartOver(mine, AfterNetwork);
+                Comes(mine);
             }
             else if (mine.Phase == Phase.Waiting)
             {
@@ -294,6 +294,14 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     }
 
     // MARK: one round
+
+    /// There is a network again, or another one.
+    private void Comes(Round mine)
+    {
+        quietUntil = Math.Max(quietUntil, From(AfterNetwork));
+        mine.Profile.Log(time.GetLocalNow(), Texts.ActivityNetwork);
+        StartOver(mine, AfterNetwork);
+    }
 
     private bool IsWithin(long? start, TimeSpan length) => start is { } at && time.GetElapsedTime(at) < length;
     private long From(TimeSpan delay) => time.GetTimestamp() + (long)(delay.TotalSeconds * time.TimestampFrequency);
