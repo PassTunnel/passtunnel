@@ -124,6 +124,7 @@ jobs:
       client: ${{ steps.choose.outputs.client }}
       build: ${{ steps.choose.outputs.build }}
       run: ${{ steps.choose.outputs.run }}
+      trial: ${{ steps.choose.outputs.trial }}
     steps:
       - name: Choose
         id: choose
@@ -147,6 +148,7 @@ jobs:
           )
           $names = @($all.part) + 'published', 'client'
           $chosen = @(-split $env:PARTS)
+          if ("$chosen" -ceq 'tap-trial') { 'trial=yes', 'parts=[]', 'published=no', 'client=no', 'build=no', 'run=' | Add-Content -LiteralPath $env:GITHUB_OUTPUT; return }
           if ($chosen -ccontains 'all') { $chosen = $names } elseif ($chosen -ccontains 'none') { $chosen = @() }
           # What was typed is not printed.
           if ($chosen | Where-Object { $names -cnotcontains $_ }) { throw "The parts are: all, none, $($names -join ', ')." }
@@ -178,6 +180,24 @@ jobs:
             "build=$(($chosen -and !$env:FROM_RUN) ? 'yes' : 'no')"
             "run=$env:FROM_RUN"
           ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+
+  tap-trial:
+    name: Trial of the tap driver
+    needs: choose
+    if: needs.choose.outputs.trial == 'yes'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./Tests/windows/tap-trial.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tap-trial
+          path: |
+            ${{ runner.temp }}/tap-trial/*.log
 
   build:
     name: Build the installer
