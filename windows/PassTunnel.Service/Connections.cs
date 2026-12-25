@@ -12,6 +12,9 @@ internal interface IWindowsNetwork : INetwork
 
     /// The route Windows would use now, or would use without the routes of some adapters. Null when there is none.
     Route? WayTo(IPAddress address, IReadOnlySet<ulong>? without = null);
+
+    /// The default route Windows would use without the routes of some adapters. Null when there is none.
+    Route? Uplink(IReadOnlySet<ulong> without);
     void SetMtu(ulong adapter, int mtu);
     IFilter OpenFilter(FilterRule[] rules);
 }
@@ -242,7 +245,9 @@ internal sealed class Connections
         {
             var reported = settings.RoutesFor(server!);
             udpPort = settings.UdpPort;
-            return Apply(reported, (others, toServer, neighbours) => TunnelSetup.Make(address!, adapter!, reported, settings.ReadDns, [], others, toServer, owner.names, neighbours));
+            return Apply(reported, (others, toServer, neighbours) => TunnelSetup.Make(
+                address!, adapter!, reported with { Uplink = owner.windows.Uplink(neighbours.Select(other => other.Adapter).Append(adapter!.Luid).ToHashSet()) }, settings.ReadDns, [],
+                others, toServer, owner.names, neighbours));
         }
 
         private TunnelSetup Apply(ReportedRoutes reported, Func<List<Route>, Route?, Neighbour[], TunnelSetup> make)

@@ -9,7 +9,8 @@ namespace PassTunnel.Service;
 internal sealed class WindowsNetwork : IWindowsNetwork
 {
     public List<Route> Routes() => IpHelper.Routes();
-    public Route? WayTo(IPAddress address, IReadOnlySet<ulong>? without = null) => without == null ? IpHelper.BestRoute(address) : IpHelper.BestRoute(address, without);
+    public Route? WayTo(IPAddress address, IReadOnlySet<ulong>? without = null) => without == null ? IpHelper.BestRoute(address) : IpHelper.BestRoute(new IPNetwork(address, 32), without);
+    public Route? Uplink(IReadOnlySet<ulong> without) => IpHelper.BestRoute(IPNetwork.Parse("0.0.0.0/0"), without);
     public void SetMtu(ulong adapter, int mtu) => IpHelper.SetMtu(adapter, mtu);
     public IFilter OpenFilter(FilterRule[] rules) => new TunnelFilter(rules);
 

@@ -189,14 +189,14 @@ internal static class IpHelper
         return Native.GetBestRoute2(IntPtr.Zero, 0, IntPtr.Zero, ref destination, 0, out var route, out _) == 0 ? ToRoute(route) : null;
     }
 
-    /// The same without the routes of these adapters, for the moment in which one of them goes: the longest prefix wins, then the lowest metric.
-    public static Route? BestRoute(IPAddress address, IReadOnlySet<ulong> without)
+    /// The same for all of a network, without the routes of these adapters, for the moment in which one of them goes: the longest prefix wins, then the lowest metric.
+    public static Route? BestRoute(IPNetwork network, IReadOnlySet<ulong> without)
     {
         var ways = new List<(Route Route, uint Metric)>();
         foreach (var row in Rows())
         {
             var route = ToRoute(row);
-            if (without.Contains(route.Adapter) || !route.Prefix.Contains(address)) continue;
+            if (without.Contains(route.Adapter) || !network.IsInside(route.Prefix)) continue;
             var adapter = new Native.InterfaceRow { Family = Ipv4, InterfaceLuid = route.Adapter };
             if (Native.GetIpInterfaceEntry(ref adapter) == 0 && adapter.Connected != 0) ways.Add((route, row.Metric + adapter.Metric));
         }

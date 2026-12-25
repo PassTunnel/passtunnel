@@ -24,10 +24,11 @@ internal interface ISession
 /// Windows: otherwise the next user of the computer could neither end them nor connect. They also end when that user may no longer use the service.
 /// `adapters` is `TunnelAdapter.There`, `userOf` is `WindowsSession.UserOf`, `members` is `Membership.Read`, and `isBeingInstalled` is
 /// `UpdateDesk.IsBeingInstalled`. `make` gets the owner, the number of the adapter and the profile besides what comes from the request, and `makeConnect`, for AnyConnect, the owner and the profile.
-/// `connectProblem` is `TapAdapter.Problem`.
+/// `connectProblem` is `TapAdapter.Problem`, and `readTarget` is `ConnectTarget.From`, unless the checks want to keep what it returns.
 internal sealed class SessionManager(
     PassTunnelCore core, Func<string, CheckedConfig, Credentials?, int, string?, ISession> make, Func<int[]> adapters, Func<uint, string?> userOf,
-    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled, Func<string, ConnectTarget, string, ISession> makeConnect, Func<string?> connectProblem)
+    Func<IReadOnlySet<string>?> members, Func<bool> isBeingInstalled, Func<string, ConnectTarget, string, ISession> makeConnect, Func<string?> connectProblem,
+    Func<Request, ConnectTarget>? readTarget = null)
 {
     /// <param name="Owner">With the Windows session it was started in.</param>
     /// <param name="SignedIn">Who was signed in there then. Empty for one without a sign-in, as that of a service or a scheduled task.</param>
@@ -182,7 +183,7 @@ internal sealed class SessionManager(
         if (request.AnyConnect != null)
         {
             ConnectTarget target;
-            try { target = ConnectTarget.From(request); }
+            try { target = (readTarget ?? ConnectTarget.From)(request); }
             finally { request.Wipe(); }
             // There is one adapter for it.
             return await Begin(() => sessions.FirstOrDefault(session => session.Adapter == ConnectAdapter) is { } other ? new Reply(ConnectCodes.OneAnyConnect, other.ProfileId) : null,
