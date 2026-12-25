@@ -158,7 +158,8 @@ file.Close();
     $fingerprint = ((Invoke-Linux openssl x509 -in /tmp/fortinet/server.crt -noout -fingerprint -sha256) -split '=')[1]
     $openvpn = Start-Process (Join-Path $openvpnBin 'openvpn.exe') -WorkingDirectory $root -PassThru -ArgumentList "--client --dev tun --proto udp4 --remote $address 11940 --nobind --cert client.crt --key client.key --peer-fingerprint $fingerprint --data-ciphers AES-256-GCM --verb 3 --log openvpn-client.log"
     Step 'OpenVPN beside it' {
-        for ($i = 0; $i -lt 30 -and !(Select-String -Path (Join-Path $root 'openvpn-client.log') -Pattern 'Initialization Sequence Completed' -SimpleMatch -Quiet -ErrorAction Ignore); $i++) { Start-Sleep 1 }
+        $log = Join-Path $root 'openvpn-client.log'
+        for ($i = 0; $i -lt 30 -and !((Test-Path $log) -and (Select-String -Path $log -Pattern 'Initialization Sequence Completed' -SimpleMatch -Quiet)); $i++) { Start-Sleep 1 }
         $index = (Get-NetIPAddress -IPAddress '10.77.0.*' | Select-Object -First 1).InterfaceIndex
         "connected over $((Get-NetAdapter -InterfaceIndex $index).InterfaceDescription)"
     }

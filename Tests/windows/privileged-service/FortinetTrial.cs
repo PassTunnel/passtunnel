@@ -96,10 +96,22 @@ internal static class FortinetTrial
             try
             {
                 Switch("on/cut");
-                tunnel.WaitFor("settings_changed", 30);
-                return $"noticed; {tunnel.Finish()}";
+                return $"openconnect ends it: {tunnel.WaitFor("ended", 30).GetRawText()}, {tunnel.Log("different")}";
             }
             finally { Switch("address/10.91.0.2"); }
+        });
+        Step("after a cut the server gives other routes", () =>
+        {
+            using var tunnel = new Tunnel(SignIn("alice"), []);
+            tunnel.SetUp();
+            Switch("on/full");
+            try
+            {
+                Switch("on/cut");
+                tunnel.WaitFor("settings_changed", 30);
+                return $"host.exe notices; {tunnel.Finish()}";
+            }
+            finally { Switch("off/full"); }
         });
         Step("after a cut the server wants a new sign-in", () =>
         {
@@ -291,7 +303,7 @@ internal static class FortinetTrial
         private readonly Stack<Change> changes = new();
         private readonly WindowsNetwork network = new();
         private readonly string secret;
-        private bool hasEnded;
+        private bool hasEnded, isKilled;
 
         public Tunnel(string cookie, string[] options, string? expected = null, string adapter = "PassTunnel TAP", bool asSystem = false)
         {
@@ -404,13 +416,14 @@ internal static class FortinetTrial
         public void Kill()
         {
             child!.Dispose();
+            isKilled = true;
             Undo();
         }
 
         public void Dispose()
         {
             Undo();
-            child?.Dispose();
+            if (!isKilled) child?.Dispose();
             if (process is { HasExited: false }) process.Kill();
             process?.Dispose();
         }
