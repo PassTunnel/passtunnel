@@ -28,7 +28,7 @@ def server_log(what="log"):
 class Run:
     def __init__(self, text, arguments=None):
         self.start, self.events, self.logs, self.problems, self.times = time.monotonic(), [], [], [], {}
-        self.process = subprocess.Popen([program] + (arguments or ["tunnel" if mode == "tunnel" else "signin"]), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.process = subprocess.Popen([program] + (["tunnel" if mode == "tunnel" else "signin"] if arguments is None else arguments), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.changed = threading.Condition()
         self.reader.start()
@@ -297,7 +297,7 @@ runs = 0
 
 
 def tunnel(name, expected, title=None, up=None, others=(), stop_after=None, close_after=None, seconds=30, goodbye=None, check=None, within=1.5, input=None, **more):
-    """`stop_after` counts from `up`, `close_after` from the start. `others` are the events between `up` and the end."""
+    """`stop_after` counts from `up`, `close_after` from the start. `others` are the events between `up` and the end; None if they do not matter."""
     global runs
     title = title or name
     if only and title not in only:
@@ -325,7 +325,7 @@ def tunnel(name, expected, title=None, up=None, others=(), stop_after=None, clos
         need(run, len(ups) == 1, "not up once")
         compare(run, ups[0] if ups else {}, up)
     between = [e["event"] for e in run.events if e["event"] not in ("started", "up", "ended")]
-    need(run, between == list(others), f"in between: {between}")
+    need(run, others is None or between == list(others), f"in between: {between}")
     if check:
         check(run)
     if goodbye is not None:
@@ -362,7 +362,8 @@ def tunnels():
     tunnel("gone-silent", {"why": "requested"}, up=normal, stop_after=85, others=("reconnecting", "reconnected"), goodbye=True)
     tunnel("odd-packets", {"why": "requested"}, up=normal, stop_after=5)
     for name in ("wrong-length", "no-packets"):
-        tunnel(name, {"why": "connection_lost"}, up=normal)
+        # The end of the connection can overtake the packet; then there is a second try.
+        tunnel(name, {"why": "connection_lost"}, up=normal, others=None)
     tunnel("silent", {"why": "requested", "logged_out": False}, "stopped while it connects", close_after=2)
     tunnel("silent", {"why": "timeout", "logged_out": False}, seconds=66)
     tunnel("endless-headers", {"why": lambda why: why in ("timeout", "server_refused", "bad_settings")}, seconds=66)

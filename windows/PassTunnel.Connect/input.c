@@ -9,15 +9,24 @@ static bool is_letter_or_digit(char c)
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
-bool is_plain_utf8(const char *value, size_t length)
+char *copy_plain_utf8(const char *value, size_t length)
 {
-	const unsigned char *place = (const unsigned char *)value, *end = place + length;
+	char *result = malloc(length + 1);
+	const unsigned char *place = (const unsigned char *)result, *end = place + length;
+
+	if (!result)
+		return NULL;
+	memcpy(result, value, length);
+	result[length] = 0;
 	while (place < end) {
 		long character = utf8_next(&place);
-		if (character < 0x20 || (character >= 0x7f && character < 0xa0))
-			return false;
+		if (character < 0x20 || (character >= 0x7f && character < 0xa0)) {
+			wipe(result, length);
+			free(result);
+			return NULL;
+		}
 	}
-	return true;
+	return result;
 }
 
 static bool is_short(const char *value)
@@ -39,8 +48,7 @@ bool is_address(const char *value)
 static bool is_host(const char *value)
 {
 	size_t length = strlen(value), label = 0;
-	bool has_letter = false;
-	const char *c;
+	const char *c, *last;
 
 	if (is_address(value))
 		return true;
@@ -55,10 +63,11 @@ static bool is_host(const char *value)
 		}
 		if ((!is_letter_or_digit(*c) && *c != '_' && (*c != '-' || !label)) || ++label > 63)
 			return false;
-		has_letter |= *c < '0' || *c > '9';
 	}
-	/* Numbers alone would be read as an address of another form. */
-	return label && c[-1] != '-' && has_letter;
+	/* If the last part is a number, 7 or 0x7, Windows reads the whole as an address of another form. */
+	last = c - label;
+	return label && c[-1] != '-' && strspn(last, "0123456789") != label
+		&& (last[0] != '0' || (last[1] | 0x20) != 'x' || strspn(last + 2, "0123456789abcdefABCDEF") != label - 2);
 }
 
 static bool is_port(const char *value)
@@ -153,14 +162,10 @@ enum input_state input_line(struct input *input, const char *line, size_t length
 	*bad = lines[i].name;
 	value++;
 	value_length = length - name_length - 1;
-	if (input->values[i] || !value_length || length > LINE_MOST || !is_plain_utf8(value, value_length))
+	if (input->values[i] || !value_length || length > LINE_MOST)
 		return INPUT_BAD;
-	input->values[i] = malloc(value_length + 1);
-	if (!input->values[i])
-		return INPUT_BAD;
-	memcpy(input->values[i], value, value_length);
-	input->values[i][value_length] = 0;
-	if (!lines[i].is_right(input->values[i]))
+	input->values[i] = copy_plain_utf8(value, value_length);
+	if (!input->values[i] || !lines[i].is_right(input->values[i]))
 		return INPUT_BAD;
 	*bad = NULL;
 	return INPUT_MORE;

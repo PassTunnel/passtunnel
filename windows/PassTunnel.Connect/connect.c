@@ -353,6 +353,7 @@ static void watch_clock(void)
 static void take_line(const char *line, size_t length)
 {
 	const char *bad;
+	char *code = NULL;
 	bool is_complete, is_wanted;
 
 	system_lock(STATE);
@@ -376,14 +377,12 @@ static void take_line(const char *line, size_t length)
 	/* A tunnel has no questions. */
 	if (input.mode == TUNNEL)
 		return;
-	if (!is_wanted || length < 6 || length > 5 + ANSWER_MOST || memcmp(line, "code=", 5) || !is_plain_utf8(line + 5, length - 5))
+	if (is_wanted && length > 5 && length <= 5 + ANSWER_MOST && !memcmp(line, "code=", 5))
+		code = copy_plain_utf8(line + 5, length - 5);
+	if (!code)
 		refuse_input("code", is_wanted ? "not an answer" : "nobody has asked for it");
 	system_lock(STATE);
-	state.code = malloc(length - 4);
-	if (state.code) {
-		memcpy(state.code, line + 5, length - 5);
-		state.code[length - 5] = 0;
-	}
+	state.code = code;
 	state.wants_code = false;
 	system_change();
 	system_unlock(STATE);
@@ -984,13 +983,15 @@ static void set_up(void *data)
 		refuse_adapter();
 		return;
 	}
+	seen.problem[0] = 0;
 	tunnel.opens_adapter = true;
 	has_failed = openconnect_setup_tun_device(vpn, NULL, input.values[IN_ADAPTER]) != 0;
 	tunnel.opens_adapter = false;
 	if (has_failed) {
 		static char problem[sizeof(seen.problem)];
 		memcpy(problem, seen.problem, sizeof(problem));
-		tunnel.detail = problem;
+		/* The library says it only when it found the adapter. */
+		tunnel.detail = problem[0] ? problem : "no TAP adapter with this name";
 		stop("no_adapter");
 		refuse_adapter();
 		return;

@@ -338,8 +338,10 @@ internal static class ConnectTests
         {
             var clock = Stopwatch.StartNew();
             child.Input.Dispose();
-            var text = End("requested", 6);
-            return $"stopped in {clock.ElapsedMilliseconds} ms, {text}";
+            Expect(child.Exited.WaitOne(6000), "the process stays");
+            var time = clock.ElapsedMilliseconds;
+            Expect(time < 1500, $"stopping took {time} ms");
+            return $"stopped in {time} ms, {End("requested", 1)}";
         }
 
         public string Finish()
