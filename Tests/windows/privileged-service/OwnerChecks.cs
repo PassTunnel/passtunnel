@@ -134,6 +134,28 @@ internal static class OwnerChecks
         Check("a profile's name is short and has nothing but letters, digits and dashes", new[] { "", new string('a', 65), "Work", "a/b", "a\n", "é" }
             .All(id => world.Manager.Handle(Alice, new Request("connect", ProfileId: id)).Result.Code == "bad_request"));
 
+        var path = Path.GetTempFileName();
+        Log.Path = path;
+        try
+        {
+            // What a server says of a sign-in can repeat it.
+            foreach (var end in new Reply[] { new("sign_in_refused", "no account alice with Tr0ub4dor", true), new("connect_failed", "Tr0ub4dor", Reason: Reasons.ServerLost) })
+            {
+                world = new World(core, isUp: false);
+                world.Session!.End(end);
+                world.Session.Ended.Wait();
+                Check("the user hears the server's words", world.Ask(Alice, "status").Detail == end.Detail);
+            }
+            var log = File.ReadAllText(path);
+            Check("the log says how a session ended, without the server's words", !log.Contains("Tr0ub4dor") && log.Contains(" session ended: sign_in_refused, the sign-in was sent\n")
+                && log.Contains($" session ended: connect_failed, reason {Reasons.ServerLost}, the sign-in was not sent\n"));
+        }
+        finally
+        {
+            Log.Path = null;
+            File.Delete(path);
+        }
+
         world = new World(core);
         world.Ask(Alice, "disconnect");
         var old = world.ConnectUnnamed(Alice);
