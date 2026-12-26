@@ -55,7 +55,7 @@ passtunnel help       [COMMAND]
 The names, options, answers, JSON and exit codes are the Mac's, so [CLI-JSON.md](CLI-JSON.md) holds here too, and so do its short forms (`ls`, `on`, `up`, `off`, `down`, `otp`, `logs`), `--no-input` and `PASSTUNNEL_NO_INPUT`.
 What is different on Windows is on this page. The JSON has fewer fields, because the app for Windows can do less.
 
-The argument is the **id** of a profile, as on the Mac: `work` for the profile "Work". Somebody who types the name instead hears the id. Without an id the command takes the only profile that there is, because Windows has no default profile yet;
+The argument is the **id** of a profile, as on the Mac: `work` for the profile "Work". Somebody who types the name instead hears the id. Without an id the command takes the only profile that there is, because there is no default profile on Windows;
 with several it says so (exit code 2). `code` takes the only one with codes.
 
 - **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
@@ -154,7 +154,7 @@ Nothing to disconnect is no error. `--all` is for all profiles that are here. A 
 
 - **`code`** prints the code and the seconds that are left, and to a file or a program the code alone. It does not count as used by that: the app does not know what becomes of it. `code -c` and `copy` put it on the clipboard as [the app does](#clipboard). The command is over long before it has to go from there again, so a second
   `passtunnel` without a window stays for that time. A silent update [waits](WINDOWS_INSTALLER.md#by-itself) for it, as for every `passtunnel`.
-- **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `is_default`, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: there is no default profile yet, everything is encrypted, and the configuration is no file that somebody could open.
+- **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `is_default`, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: there is no default profile, everything is encrypted, and the configuration is no file that somebody could open.
 - **`log`** prints what PassTunnel did for a profile: connecting, codes, the sign-in, the reason for an end, by the app and by the command. That is what the Mac shows with `--activity`, which is accepted here and changes nothing. `source` is always `activity`. `--follow` works with it, unlike on the Mac.
   OpenVPN's own log, which is the Mac's `raw`, belongs to the service, and only administrators can read it: `%ProgramFiles%\PassTunnel\state\openvpn.log`.
 - **`version`** has `version` and `app_path`. There is no build number on Windows, and the service always comes with the same installer.
@@ -389,7 +389,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 - Make a connection again when the server asks for a new sign-in. The service's answer does not tell a server that only wants a new code from one that has refused the old session.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Show what happened to a profile before the app was started. The list in the window begins anew with each start; `passtunnel log` has all of it.
-- The Mac's commands `add`, `import`, `export`, `set`, `rm`, `secret`, `default`, `pin`, `route`, `diagnose` and `completion`. They come next (issue #466).
+- Add, change or delete a profile with `passtunnel`. The app does that. The commands that are there are [above](#command-line).
 - Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
