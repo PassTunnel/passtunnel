@@ -8,7 +8,8 @@ The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`
 `HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
 For accounts, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
-On Windows there are only `list`, `status` and `update`, with fewer fields and some of their own ([WINDOWS_APP.md](WINDOWS_APP.md#command-line)).
+On Windows there are `status`, `connect`, `disconnect`, `toggle`, `code`, `copy`, `list`, `show`, `log`, `update`, `version` and `help`, with fewer fields and some of their own. What is different there is in
+[WINDOWS_APP.md](WINDOWS_APP.md#command-line).
 
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
 Only `code --json` returns a one-time code in JSON. The MCP server has no such tool.
@@ -27,12 +28,13 @@ Only `code --json` returns a one-time code in JSON. The MCP server has no such t
 | `--json` | JSON result on stdout; failures as `{"error": …}` (also for usage errors). |
 | `--no-input` | Never read standard input and never ask on the terminal (user name, password, code, `rm` confirmation, `secret`). Fails with `input_required` instead. Also set by `PASSTUNNEL_NO_INPUT=1` in the environment. |
 | `--no-auth-prompt` | Never show the Touch ID / Mac password prompt. A protected profile fails with `auth_unavailable` instead. For unattended scripts. |
-| `--no-app` | Skip opening PassTunnel in the menu bar from `connect` or `toggle` on macOS. |
+| `--no-app` | Skip opening PassTunnel in the menu bar (macOS) or the notification area (Windows) from `connect` or `toggle`. |
 | `--wait` | `connect`, `disconnect`: return only once connected / stopped, or failed. |
 | `--timeout SECONDS` | Limit for `--wait` (default 60, implies `--wait`). For `connect` it counts from after the Touch ID confirmation. |
 
 On macOS, starting a VPN connection from the CLI or MCP opens PassTunnel in the menu bar if it is
-closed. Set `PASSTUNNEL_NO_APP=1` to skip this for either.
+closed. Set `PASSTUNNEL_NO_APP=1` to skip this for either. On Windows the CLI opens it in the
+notification area in the same way.
 
 `--no-input` and `--no-auth-prompt` are accepted anywhere on the command line (before `--`).
 Without them, a Touch ID prompt is still shown when a protected profile connects: that is the
@@ -278,7 +280,8 @@ not), `all_traffic`: the profiles (ids) among the two that send all traffic thro
 does (that meets whatever the other takes over). What a tunnel takes over comes from the profile's
 `route`, `redirect-gateway`, `dhcp-option` and `dns` lines and from what its server pushed (or, for
 FortiGate, handed out and routed) the last time it connected, so a profile that has not connected yet is
-compared by its own lines only. New kinds may be added.
+compared by its own lines only. `all_names` (`true`, Windows only): both look up every name that no other
+tunnel has through theirs. New kinds may be added.
 
 ### ConnectionFailure
 
@@ -616,12 +619,12 @@ session) and `activity` for `log ID --activity` / `get_logs` with `source: "acti
 activity log, what PassTunnel did and saw, also for sessions the app or another terminal started. Then
 `lines` words each event in the user's language with its local time ("2026-10-25 09:41:02  Connecting
 to vpn.example.com:1194 (UDP)") and `events` has the same events as [ActivityEvent](#activityevent)
-objects, oldest first. `truncated`: the log has more lines (or events) than were returned. In both,
+objects, oldest first. On Windows it is always `activity`. `truncated`: the log has more lines (or events) than were returned. In both,
 anything that looks like a credential is replaced by `<redacted>`.
 
 ### ActivityEvent
 
-One event of the activity log (`profiles/<id>/activity.jsonl`, the last 500 events): `at` (ISO 8601),
+One event of the activity log (`profiles/<id>/activity.jsonl`, on Windows `activity\<id>.jsonl`, the last 500 events): `at` (ISO 8601),
 `event`, and the fields of that event.
 
 ```json
@@ -772,9 +775,9 @@ command with `config_invalid` instead, its message listing every such line.
 `connect`, `disconnect` and `toggle` always waited for the result; `--wait` makes that explicit and
 `--timeout` bounds it. A `connect` that runs out of time stops the half-started connection and
 fails with `timeout`; a connection that was already on its way (started in the app or another
-terminal) is left alone. `log --json` drops OpenVPN's notes about PassTunnel's own management
+terminal) is left alone. The same goes for Ctrl-C on Windows. `log --json` drops OpenVPN's notes about PassTunnel's own management
 polls and replaces anything that looks like a credential with `<redacted>`; `log -f` cannot be
-combined with `--json` or `--activity`. `helper install` and `helper uninstall` have no JSON output.
+combined with `--json` or, except on Windows, `--activity`. `helper install` and `helper uninstall` have no JSON output.
 
 ### Cisco AnyConnect profiles
 
