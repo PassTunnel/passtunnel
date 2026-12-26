@@ -16,10 +16,30 @@ internal sealed class Loop : SynchronizationContext
 
     public override void Post(SendOrPostCallback callback, object? state) => posted.Add((callback, state));
 
+    /// Commands that run at the same time, each in a process of its own.
+    public List<Loop> Beside { get; init; } = [];
+
+    /// Of a command: its process has ended, and nothing of it goes on.
+    public Func<bool> IsOver { get; set; } = () => false;
+
     /// Everything that can happen without time passing.
     public void Settle()
     {
-        while (posted.TryTake(out var next)) next.Item1(next.Item2);
+        while (Turn() | Beside.ToList().Exists(command => command.Turn())) { }
+        Beside.RemoveAll(command => command.IsOver());
+    }
+
+    private bool Turn()
+    {
+        var before = Current;
+        SetSynchronizationContext(this);
+        try
+        {
+            var hasRun = false;
+            for (; !IsOver() && posted.TryTake(out var next); hasRun = true) next.Item1(next.Item2);
+            return hasRun;
+        }
+        finally { SetSynchronizationContext(before); }
     }
 
     /// For what is done on another thread. This is real time.
@@ -30,6 +50,7 @@ internal sealed class Loop : SynchronizationContext
         {
             if (clock.Elapsed.TotalSeconds > 20) throw new CheckFailed($"waited for: {what}");
             if (posted.TryTake(out var next, 20)) next.Item1(next.Item2);
+            Settle();
         }
         Settle();
     }
@@ -132,6 +153,17 @@ internal sealed class FakeFiles : IFiles
     {
         if (Fails(name)) throw new UnauthorizedAccessException();
         Contents.Remove(name);
+    }
+
+    /// The app and the command line of a check share one thread, so nobody can come in between. Whoever is a moment faster does this, once.
+    public Action? Before { get; set; }
+
+    public IDisposable Alone()
+    {
+        var before = Before;
+        Before = null;
+        before?.Invoke();
+        return new MemoryStream();
     }
 
     public FakeFiles Copy()

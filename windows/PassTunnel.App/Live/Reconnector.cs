@@ -21,7 +21,7 @@ public enum Followed
 ///
 /// What the user does has the last word: `End` and `Cancel`. It only counts for the profile it is about. After a restart of the app no wait and no try goes on. A connection that is still up is
 /// followed as before (`SessionRecord`).
-public sealed class Reconnector(Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time)
+public sealed class Reconnector(Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time, ActivityLog log)
 {
     public const int MaxTries = Reconnect.MaxTries;
 
@@ -91,6 +91,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         if (!wasUp && last?.Phase is not (Phase.Trying or Phase.Waiting)) return Followed.No;
         if (store.Find(profile.Id) is not { Reconnects: true } || IsWithin(endingAt, Ending))
         {
+            if (wasUp) log.Add(profile.Id, ActivityEvent.Dropped(willReconnect: false));
             End(profile);
             return Followed.No;
         }
@@ -102,6 +103,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         StopReason? stop = !failure.IsTemporary ? failure.Stopped ?? ReasonOf(failure, wasUp)
             : last!.Drops >= MaxShort ? StopReason.Unstable
             : last.Tries >= MaxTries ? StopReason.TriesUsed : null;
+        if (wasUp) log.Add(profile.Id, ActivityEvent.Dropped(willReconnect: stop == null));
         if (stop is { } reason)
         {
             GiveUp(last!, failure, reason);
@@ -328,6 +330,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         mine.Profile.Log(
             time.GetLocalNow(), mine.Due is null ? Texts.ActivityNoNetwork : string.Format(Texts.ActivityReconnecting, Seconds(mine), mine.Tries + 1, MaxTries),
             Tone.Waiting);
+        if (Seconds(mine) is { } seconds) log.Add(mine.Profile.Id, ActivityEvent.NextTry(time.GetUtcNow().AddSeconds(seconds)));
     }
 
     private int? Seconds(Round mine) => mine.Due is { } due
@@ -387,6 +390,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         mine.Tries++;
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
+        log.Add(mine.Profile.Id, ActivityEvent.Reconnecting(mine.Tries, MaxTries));
         if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops)) End(mine.Profile);
     }
 

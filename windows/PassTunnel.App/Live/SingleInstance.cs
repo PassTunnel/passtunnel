@@ -6,7 +6,8 @@ using System.Text;
 namespace PassTunnel.App.Live;
 
 /// One app for each user, whatever session it runs in. The file that only one process can have open decides; the pipe only tells the first
-/// app to show its window, or to end for an update. Another user can reach neither: the file is in this user's folder, and the pipe checks who is at the other end.
+/// app to show its window, to end for an update, or what the command line does. Another user can reach neither: the file is in this user's folder, and the
+/// pipe checks who is at the other end.
 public sealed class SingleInstance : IDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3);
@@ -14,13 +15,13 @@ public sealed class SingleInstance : IDisposable
     private readonly FileStream file;
     private readonly CancellationTokenSource stop = new();
 
-    /// What the pipe can say.
-    private const byte Show = 1, Leave = 2;
+    /// What the pipe can say. After `End` comes a byte with a length, and so many bytes of text: see `CommandNews`.
+    private const byte Show = 1, Leave = 2, Look = 3, End = 4;
 
-    private SingleInstance(FileStream file, string pipe, Action onSecond, Action? onUpdate)
+    private SingleInstance(FileStream file, string pipe, Action onSecond, Action? onUpdate, Action<CommandNews>? onCommand)
     {
         this.file = file;
-        _ = Task.Run(() => Listen(pipe, onSecond, onUpdate, stop.Token));
+        _ = Task.Run(() => Listen(pipe, onSecond, onUpdate, onCommand, stop.Token));
     }
 
     /// It has nothing of the user in it, because every user can list the pipes.
@@ -30,29 +31,60 @@ public sealed class SingleInstance : IDisposable
     /// Null when the app runs already. Then that one was told to show its window, unless this one would show none either.
     /// <param name="onSecond">Called on any thread when the app is started again.</param>
     /// <param name="onUpdate">Called on any thread when an installer waits for the app to end.</param>
-    public static SingleInstance? Start(string folder, Action onSecond, Action? onUpdate = null, bool isInBackground = false)
+    /// <param name="onCommand">Called on any thread when the command line has something to say.</param>
+    public static SingleInstance? Start(string folder, Action onSecond, Action? onUpdate = null, bool isInBackground = false, Action<CommandNews>? onCommand = null)
     {
         Directory.CreateDirectory(folder);
         var pipe = PipeOf(folder);
         FileStream file;
-        try { file = new FileStream(Path.Combine(folder, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException)
+        for (var hasWaited = false; ; hasWaited = true)
         {
-            if (!isInBackground) Tell(pipe, Show);
-            return null;
+            try
+            {
+                file = new FileStream(Path.Combine(folder, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                break;
+            }
+            catch (IOException) when (!hasWaited)
+            {
+                // `IsRunning` has it open for a moment. An app has it until it ends.
+                Thread.Sleep(50);
+            }
+            catch (IOException)
+            {
+                if (!isInBackground) Tell(pipe, [Show]);
+                return null;
+            }
         }
-        return new SingleInstance(file, pipe, onSecond, onUpdate);
+        return new SingleInstance(file, pipe, onSecond, onUpdate, onCommand);
+    }
+
+    /// Whether an app of this user runs, in any session.
+    public static bool IsRunning(string folder)
+    {
+        try
+        {
+            using var file = new FileStream(Path.Combine(folder, "running"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return false;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) { return false; }
+        catch (IOException) { return true; }
     }
 
     /// If one runs.
     public static void LeaveForUpdate(string folder)
     {
-        try { using var file = new FileStream(Path.Combine(folder, "running"), FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
-        catch (IOException) { Tell(PipeOf(folder), Leave); }
+        if (IsRunning(folder)) Tell(PipeOf(folder), [Leave]);
     }
 
-    private static void Tell(string pipe, byte what)
+    /// If one runs. It does not matter to the command line whether that worked.
+    public static void Tell(string folder, CommandNews news)
+    {
+        if (!IsRunning(folder)) return;
+        var text = Encoding.UTF8.GetBytes($"{news.Profile}\n{news.Session}");
+        Tell(PipeOf(folder), !news.IsEnd ? [Look] : [End, checked((byte)text.Length), .. text]);
+    }
+
+    private static void Tell(string pipe, byte[] what)
     {
         try
         {
@@ -62,12 +94,12 @@ public sealed class SingleInstance : IDisposable
             client.Connect(Patience);
             // On Windows a write ends when the other side reads. One that hangs, or has only taken the name, never does.
             using var limit = new CancellationTokenSource(Patience);
-            client.WriteAsync(new[] { what }, limit.Token).AsTask().GetAwaiter().GetResult();
+            client.WriteAsync(what, limit.Token).AsTask().GetAwaiter().GetResult();
         }
         catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException) { /* It is about to end, or hangs. */ }
     }
 
-    private static async Task Listen(string name, Action onSecond, Action? onUpdate, CancellationToken stop)
+    private static async Task Listen(string name, Action onSecond, Action? onUpdate, Action<CommandNews>? onCommand, CancellationToken stop)
     {
         NamedPipeServerStream? pipe = null;
         while (!stop.IsCancellationRequested)
@@ -83,7 +115,25 @@ public sealed class SingleInstance : IDisposable
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 limit.CancelAfter(Patience);
                 var what = new byte[1];
-                if (await pipe.ReadAsync(what, limit.Token) == 1) (what[0] == Leave ? onUpdate : onSecond)?.Invoke();
+                if (await pipe.ReadAsync(what, limit.Token) == 1)
+                    switch (what[0])
+                    {
+                        case Leave:
+                            onUpdate?.Invoke();
+                            break;
+                        case Look:
+                            onCommand?.Invoke(new());
+                            break;
+                        case End:
+                            await pipe.ReadExactlyAsync(what, limit.Token);
+                            var text = new byte[what[0]];
+                            await pipe.ReadExactlyAsync(text, limit.Token);
+                            if (Encoding.UTF8.GetString(text).Split('\n') is [var profile, var session]) onCommand?.Invoke(new(IsEnd: true, profile, session));
+                            break;
+                        default:
+                            onSecond();
+                            break;
+                    }
             }
             catch (OperationCanceledException) { }
             // Also when somebody else has the name. The app works without it, and gets it when it is free.
@@ -104,3 +154,10 @@ public sealed class SingleInstance : IDisposable
         file.Dispose();
     }
 }
+
+/// What `passtunnel` says to an app that runs. It never waits for an answer: the service knows what is connected, and both ask it.
+/// <param name="IsEnd">The user wants the end of something, as with a click on "Disconnect". Otherwise there is a new connection, or one less.</param>
+/// <param name="Profile">Which one ends. Empty: all of them.</param>
+/// <param name="Session">The only connection that may end, as `Reply.SessionId`. Empty: whatever the app does with this profile, also a wait for a code or
+/// for the next try.</param>
+public sealed record CommandNews(bool IsEnd = false, string Profile = "", string Session = "");

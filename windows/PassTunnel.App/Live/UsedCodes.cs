@@ -7,6 +7,8 @@ namespace PassTunnel.App.Live;
 /// Which codes went to a server, or may have. On disk before a code is sent, so that it also counts after a restart of the app. It belongs
 /// to the secret and not to the profile: two profiles for the same account have the same codes. With another period a secret has other codes,
 /// so a period that is put right does not make the user wait for a code that was never sent.
+///
+/// The app and the command line both send codes, perhaps at the same moment. So what counts is on the disk, and is read again each time.
 public sealed class UsedCodes
 {
     private const string FileName = "used-codes", Purpose = "used codes";
@@ -20,19 +22,31 @@ public sealed class UsedCodes
 
     private readonly IFiles files;
     private readonly IProtector protector;
+    private readonly TimeProvider time;
     private Content content = new(long.MinValue, []);
+    private bool isDamaged;
 
-    public UsedCodes(IFiles files, IProtector protector, DateTimeOffset now)
+    public UsedCodes(IFiles files, IProtector protector, TimeProvider time)
     {
-        (this.files, this.protector) = (files, protector);
+        (this.files, this.protector, this.time) = (files, protector, time);
+        Read();
+    }
+
+    private void Read()
+    {
         try
         {
+            // If it is gone, what this process knows still counts.
             if (files.Read(FileName) is { } data)
                 content = JsonSerializer.Deserialize<Content>(protector.Unprotect(data, Purpose), Strict) ?? throw new InvalidDataException("empty");
+            isDamaged = false;
         }
         catch (Exception e) when (ProfileStore.IsDamage(e))
         {
-            content = content with { DoubtUntil = now.ToUnixTimeSeconds() };
+            // Once: one that stays damaged must not move the doubt on and on, or no code could ever be sent.
+            if (isDamaged) return;
+            isDamaged = true;
+            content = content with { DoubtUntil = time.GetUtcNow().ToUnixTimeSeconds() };
             // At once, because the clock could be another one at the next start.
             try { Save(content); }
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or CryptographicException) { /* Then the file is as it was. */ }
@@ -49,7 +63,13 @@ public sealed class UsedCodes
 
     private static string Key(string secret, CodeMoment code) => $"{secret} {code.Period}";
 
-    public bool IsUsed(string secret, CodeMoment code) => IsInDoubt(code) || (content.Used.GetValueOrDefault(Key(secret, code))?.Contains(code.End) ?? false);
+    public bool IsUsed(string secret, CodeMoment code)
+    {
+        Read();
+        return IsKnown(secret, code);
+    }
+
+    private bool IsKnown(string secret, CodeMoment code) => IsInDoubt(code) || (content.Used.GetValueOrDefault(Key(secret, code))?.Contains(code.End) ?? false);
 
     /// Only back to a few days before, or a file that was damaged while the clock was years ahead would keep every code from being sent.
     private bool IsInDoubt(CodeMoment code) => code.End - code.Period <= content.DoubtUntil && code.End > content.DoubtUntil - KeptSeconds;
@@ -59,12 +79,24 @@ public sealed class UsedCodes
     public bool IsInDoubt(DateTimeOffset now) =>
         content.DoubtUntil != long.MinValue && Math.Abs(now.ToUnixTimeSeconds() - content.DoubtUntil) <= KeptSeconds;
 
-    /// <exception cref="IOException">It could not be written down. Then the code must not be sent.</exception>
-    public void Add(string secret, CodeMoment code) =>
+    /// <returns>False when it was used by now: the app, or the command line, has been faster. Then this one must not be sent.</returns>
+    /// <exception cref="IOException">It could not be written down. Then the code must not be sent either.</exception>
+    public bool Add(string secret, CodeMoment code)
+    {
+        using var alone = files.Alone();
+        Read();
+        if (IsKnown(secret, code)) return false;
         Change(Key(secret, code), ends => [.. ends.Where((end, i) => i > ends.Count - KeptForEach || end > code.End - KeptSeconds), code.End]);
+        return true;
+    }
 
     /// The service says that this one was not sent.
-    public void Remove(string secret, CodeMoment code) => Change(Key(secret, code), ends => [.. ends.Where(end => end != code.End)]);
+    public void Remove(string secret, CodeMoment code)
+    {
+        using var alone = files.Alone();
+        Read();
+        Change(Key(secret, code), ends => [.. ends.Where(end => end != code.End)]);
+    }
 
     private void Change(string key, Func<List<long>, List<long>> change) =>
         Save(content with { Used = new(content.Used) { [key] = change(content.Used.GetValueOrDefault(key) ?? []) } });

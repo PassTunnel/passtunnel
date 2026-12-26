@@ -72,7 +72,7 @@ public sealed class App : Application
         window.Activated += (_, _) => actions.CheckService();
         actions.CheckService();
 
-        (showWindow, leaveForUpdate) = (windows.ShowWindow, actions.LeaveForUpdate);
+        (showWindow, leaveForUpdate, hear) = (windows.ShowWindow, actions.LeaveForUpdate, actions.Hear);
         if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow)) windows.ShowWindow();
         else if (!tray.IsThere)
         {
@@ -84,6 +84,7 @@ public sealed class App : Application
     }
 
     private static volatile Action? showWindow, leaveForUpdate;
+    private static volatile Action<CommandNews>? hear;
     private static volatile bool wantsWindow;
 
     /// The app was started again. Called on any thread, and perhaps before this one is ready: the dispatcher must not be touched then,
@@ -98,6 +99,12 @@ public sealed class App : Application
     public static void LeaveForUpdate()
     {
         if (leaveForUpdate is { } leave) Dispatcher.UIThread.Post(leave);
+    }
+
+    /// Called on any thread too. One that is not ready yet asks the service anyway, as soon as it is.
+    public static void Hear(CommandNews news)
+    {
+        if (hear is { } tell) Dispatcher.UIThread.Post(() => tell(news));
     }
 
     private static byte[] TrayImage(AppState state)

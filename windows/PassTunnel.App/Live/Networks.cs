@@ -10,7 +10,10 @@ public sealed class Networks
     private const string FileName = "networks.json";
 
     private readonly IFiles files;
-    private readonly Dictionary<string, Last> known = [];
+    private Dictionary<string, Last> known = [];
+
+    /// This process knows more than the disk, because it could not write it.
+    private bool isUnsaved;
 
     /// <param name="IsWhole">Whether it has all that the server wanted, together with what is known from before. Otherwise the file of the profile can have more.</param>
     public sealed record Last(TunnelInfo Tunnel, bool IsWhole);
@@ -18,6 +21,13 @@ public sealed class Networks
     public Networks(IFiles files)
     {
         this.files = files;
+        Read();
+    }
+
+    /// The app and the command line both write it.
+    private void Read()
+    {
+        if (isUnsaved) return;
         try
         {
             if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, Last>>(data, Strict) ?? [];
@@ -33,6 +43,8 @@ public sealed class Networks
     /// of another connection, for example, and that is what the question is about.</param>
     public void Remember(string profile, TunnelInfo tunnel, bool isWhole)
     {
+        using var alone = Alone();
+        Read();
         var before = Find(profile);
         if (!isWhole && before != null) (tunnel, isWhole) = (Together(tunnel, before.Tunnel), before.IsWhole);
         if (before != null && before.IsWhole == isWhole && IsSame(before.Tunnel, tunnel)) return;
@@ -43,7 +55,15 @@ public sealed class Networks
     /// The profile is gone, or its file is another one.
     public void Forget(string profile)
     {
+        using var alone = Alone();
+        Read();
         if (known.Remove(profile)) Save();
+    }
+
+    private IDisposable? Alone()
+    {
+        try { return files.Alone(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static TunnelInfo Together(TunnelInfo tunnel, TunnelInfo before)
@@ -63,7 +83,12 @@ public sealed class Networks
 
     private void Save()
     {
-        try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(known)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
+        try
+        {
+            files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(known));
+            isUnsaved = false;
+        }
+        // It holds until the app ends.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { isUnsaved = true; }
     }
 }

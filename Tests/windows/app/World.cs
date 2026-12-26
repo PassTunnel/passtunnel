@@ -79,11 +79,21 @@ internal sealed class World
     /// The old app is simply gone, as after a crash: nobody turns its loop any more.
     public void Restart()
     {
-        Loop = new();
-        SynchronizationContext.SetSynchronizationContext(Loop);
+        Close();
+        IsOpen = true;
         Desktop = new();
         App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network));
         Loop.Settle();
+    }
+
+    /// Whether an app runs. `Close` ends it, and what commands do goes on.
+    public bool IsOpen { get; private set; }
+
+    public void Close()
+    {
+        IsOpen = false;
+        Loop = new() { Beside = Loop.Beside };
+        SynchronizationContext.SetSynchronizationContext(Loop);
     }
 
     /// The PC sleeps: time goes on, and the app does not.
@@ -93,7 +103,7 @@ internal sealed class World
         Pass(0.25);
     }
 
-    public void Pass(double seconds) => Time.Pass(seconds, Actions.Tick);
+    public void Pass(double seconds) => Time.Pass(seconds, IsOpen ? Actions.Tick : null);
 
     public static string Write(string name, string text) => Write(name, Encoding.UTF8.GetBytes(text));
 

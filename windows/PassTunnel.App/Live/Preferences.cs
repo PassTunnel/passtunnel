@@ -29,8 +29,8 @@ public sealed record Preferences(bool WaitForFreshCode = true, bool NotifyOnDrop
     public void Save(IFiles files) => files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
 }
 
-/// What an app that starts again has to know of a connection that is still up. The file has a list of
-/// them, one for each profile.
+/// What an app that starts again has to know of a connection that is still up, and what the app and the command line have to know of each other's. The
+/// file has a list of them. Both can begin with the same profile at the same moment, and then the service takes one: so each writes only its own.
 /// <param name="Session">`Reply.SessionId`. Up to version 1.9.1 there was none.</param>
 /// <param name="IsUnwanted">The user asked for its end, and the service did not confirm it.</param>
 /// <param name="Drops">Set while it is new and was made without the user: how often in a row one before it did not hold.</param>
@@ -38,23 +38,41 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
 {
     private const string FileName = "session.json";
 
-    public static Dictionary<string, SessionRecord> Load(IFiles files)
+    public static IReadOnlyList<SessionRecord> Load(IFiles files)
     {
         try
         {
             if (files.Read(FileName) is not { } data) return [];
             // Up to version 1.9.1 there was one, without a list around it.
-            var all = data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data)!] : JsonSerializer.Deserialize<SessionRecord[]>(data)!;
-            return all.DistinctBy(record => record.Profile).ToDictionary(record => record.Profile);
+            return data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data)!] : JsonSerializer.Deserialize<SessionRecord[]>(data)!;
         }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { return []; }
     }
 
-    public static void Save(IFiles files, IReadOnlyCollection<SessionRecord> all)
-    {
-        if (all.Count == 0) files.Delete(FileName);
-        else files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
-    }
+    /// Of this one connection. That of another one says nothing about it.
+    public static SessionRecord? Find(IFiles files, string profile, string? session) =>
+        session == null ? null : Load(files).FirstOrDefault(record => record.Profile == profile && record.Session == session);
 
-    public static void Delete(IFiles files) => files.Delete(FileName);
+    /// <param name="isUp">The service has one connection for each profile. So once this one is up, any other is over.</param>
+    public void Save(IFiles files, bool isUp) => Change(files, record => record.Profile == Profile && (isUp || record.Session == Session), this);
+    public static void Forget(IFiles files, string profile, string? session) => Change(files, record => record.Profile == profile && record.Session == session);
+
+    private static void Change(IFiles files, Predicate<SessionRecord> isOver, SessionRecord? next = null)
+    {
+        try
+        {
+            using var alone = files.Alone();
+            var before = Load(files);
+            var all = before.Where(record => !isOver(record)).ToList();
+            if (next != null) all.Add(next);
+            if (all.Count == 0) files.Delete(FileName);
+            else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
+        }
+        catch (Exception)
+        {
+            // Only an app that starts again misses them. It must not take a connection for an earlier one.
+            try { files.Delete(FileName); }
+            catch (Exception) { /* The next start asks the service before it believes a record. */ }
+        }
+    }
 }

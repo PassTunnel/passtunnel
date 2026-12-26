@@ -15,7 +15,10 @@ internal static class DiskChecks
         ("a write that fails leaves the old file", FailedWrite),
         ("a write that is cut off leaves a whole file", CutOff),
         ("whoever only reads keeps nobody from writing", ReadAndWrite),
+        ("many at the same moment: each code is given out once, and nothing of the others is lost", SameMoment),
+        ("whoever does not get the files says so", FilesKept),
         ("one app at a time, and the second shows the first", OneInstance),
+        ("an app hears what the command line does", Hears),
         ("a second start is never lost, however many there are", ManyStarts),
         ("the app starts when somebody else has the name of its pipe", NameTaken),
         ("the app can start again after a crash", AfterCrash),
@@ -88,6 +91,90 @@ internal static class DiskChecks
         for (var i = 1; i <= 100; i++) files.Write(Name, Enumerable.Repeat((byte)i, Length).ToArray());
         stop.Cancel();
         That(reading.GetAwaiter().GetResult() > 0, "nothing was read");
+    }
+
+    /// The app and commands, each with files of its own, as in processes of their own.
+    private static void SameMoment()
+    {
+        const int others = 6, codes = 12;
+        var folder = NewFolder();
+        var time = new FakeTime(() => new Loop(), Start);
+        var given = new int[codes];
+        var problems = new List<Exception>();
+        using var start = new Barrier(others);
+        var threads = Enumerable.Range(0, others).Select(number => new Thread(() =>
+        {
+            try
+            {
+                var files = new DiskFiles(folder);
+                var (used, log) = (new UsedCodes(files, new FakeProtector(), time), new ActivityLog(files, time));
+                start.SignalAndWait();
+                for (var i = 0; i < codes; i++)
+                {
+                    // An hour apart, as nobody has them so soon after each other.
+                    if (used.Add("secret", new("123456", "654321", Start.ToUnixTimeSeconds() + i * 30, 30))) Interlocked.Increment(ref given[i]);
+                    log.Add("work", Live.ActivityEvent.Reconnecting(number * codes + i, 1000));
+                }
+                new SessionRecord($"profile{number}", $"session{number}", Start).Save(files, isUp: true);
+            }
+            catch (Exception e) { lock (problems) problems.Add(e); }
+        })).ToList();
+        foreach (var thread in threads) thread.Start();
+        foreach (var thread in threads) thread.Join();
+        if (problems.Count > 0) throw problems[0];
+        That(given.All(times => times == 1), $"each code went out so often: {string.Join(' ', given)}");
+        var all = new DiskFiles(folder);
+        Same(others * codes, new ActivityLog(all, time).Load("work").Select(what => what.Attempt).Distinct().Count(), "events in the log");
+        Same(string.Join(' ', Enumerable.Range(0, others).Select(number => $"profile{number}")), string.Join(' ', SessionRecord.Load(all).Select(record => record.Profile).Order()), "records");
+    }
+
+    private static void FilesKept()
+    {
+        var folder = NewFolder();
+        var used = new UsedCodes(new DiskFiles(folder), new FakeProtector(), new FakeTime(() => new Loop(), Start));
+        using (new DiskFiles(folder).Alone())
+        {
+            try
+            {
+                used.Add("secret", new("123456", "654321", Start.ToUnixTimeSeconds(), 30));
+                throw new CheckFailed("a code is given out that nobody could write down");
+            }
+            catch (IOException) { }
+        }
+        That(used.Add("secret", new("123456", "654321", Start.ToUnixTimeSeconds(), 30)), "it is kept for ever");
+    }
+
+    private static void Hears()
+    {
+        var folder = NewFolder();
+        var heard = new System.Collections.Concurrent.BlockingCollection<CommandNews>();
+        That(!SingleInstance.IsRunning(folder), "one runs already");
+        // Nobody is there, and nobody waits for that.
+        var clock = Stopwatch.StartNew();
+        SingleInstance.Tell(folder, new());
+        That(clock.ElapsedMilliseconds < 1000, "it waits for an app that is not there");
+        var shows = 0;
+        using (SingleInstance.Start(folder, () => shows++, onCommand: heard.Add))
+        {
+            That(SingleInstance.IsRunning(folder), "it does not run");
+            foreach (var news in new CommandNews[] { new(), new(IsEnd: true), new(IsEnd: true, "work"), new(IsEnd: true, "work", new string('a', 32)), new() })
+            {
+                SingleInstance.Tell(folder, news);
+                That(heard.TryTake(out var what, 5000), $"nothing was heard of {news}");
+                Same(news, what, "what was heard");
+            }
+            Same(0, shows, "windows shown");
+            // The look whether one runs has the file for a moment, and must not keep an app from starting.
+            for (var i = 0; i < 50; i++) That(SingleInstance.IsRunning(folder), "it does not run");
+        }
+        That(!SingleInstance.IsRunning(folder), "it still runs");
+        using var stop = new CancellationTokenSource();
+        var looking = Task.Run(() => { while (!stop.IsCancellationRequested) { SingleInstance.IsRunning(folder); Thread.Sleep(5); } });
+        for (var i = 0; i < 20; i++)
+            using (var next = SingleInstance.Start(folder, () => { }))
+                That(next != null, "a look has kept the app from starting");
+        stop.Cancel();
+        looking.Wait();
     }
 
     private static void CutOff()

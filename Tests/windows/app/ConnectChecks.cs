@@ -292,7 +292,7 @@ internal static class ConnectChecks
     private static void ListIsShort()
     {
         var files = new FakeFiles();
-        var used = new UsedCodes(files, new FakeProtector(), Start);
+        var used = new UsedCodes(files, new FakeProtector(), new World().Time);
         CodeMoment At(int i) => new("", "", Start.ToUnixTimeSeconds() + i * 3600L, 30);
         for (var i = 0; i < 1000; i++) used.Add("a", At(i));
         // Encrypted, it has nothing but the length to look at.
@@ -327,7 +327,7 @@ internal static class ConnectChecks
         world.Connect(work);
         world.Restart();
         world.Service.Status = new("not_connected");
-        var isDelete = false;
+        var isDelete = true;
         world.Files.Fails = name => name == "session.json" && !(isDelete = !isDelete);
         world.Connect(world.Find("Lab"));
         That(!world.Files.Contents.ContainsKey("session.json"), "another profile's record is there");
