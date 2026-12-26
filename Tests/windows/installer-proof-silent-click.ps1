@@ -14,22 +14,45 @@ function Assert-OnlyOurs([string]$Title, [switch]$Message) {
     }
     $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class)" }
     if ($seen.Count) { throw "She saw: $($words -join '; ')" }
-    if ($Message -and $said.Count -ne 1) { throw "The message was there $($said.Count) times." }
+    if ($Message -and $said.Count -notin 1, 2) { throw "The message was there $($said.Count) times." }
     "no question of Windows, and no window but the app$(if ($Message) { ' and its message' })"
 }
 
 # The setup unpacks and looks at everything first, and nothing else shows that it works. So the app stays until it is in the way (issue #462).
-function Assert-StaysUntilAsked([int]$Skip) {
-    $null = Wait-Logged $Skip 'The installer has started' 300
-    Start-Sleep 3
-    # In this order: whoever is gone before the setup waits has left too early.
-    $isThere = @(Get-App $seat).Count -eq 1
-    $isAsked = @(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip) -like '*Waiting until PassTunnel is closed*'
-    if (!$isThere -and !$isAsked) { throw 'The app has left before the setup waits for it.' }
-    if (!$isThere) { $notShown.Add('that the app stays while the setup unpacks, which was too fast') }
-    Wait-SetupWaits $Skip
-    for ($i = 0; $i -lt 100 -and @(Get-App $seat).Count; $i++) { Start-Sleep -Milliseconds 200 }
-    if (@(Get-App $seat).Count) { throw 'The app stays, and the setup waits for it.' }
+# By its process: the setup can be done, and the next app there, before this looks again.
+function Assert-StaysUntilAsked([int]$Skip, $Sent) {
+    $old = $null
+    for ($clock = [Diagnostics.Stopwatch]::StartNew(); ; Start-Sleep -Milliseconds 100) {
+        if ($clock.Elapsed.TotalSeconds -gt 390) { throw "The setup did not get that far. $(Get-SetupLogEnd)" }
+        # In this order: whoever is gone before the setup says that it waits has left too early.
+        $isGone = $old -and $old.HasExited
+        $log = @(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip)
+        if ($log -like '*Waiting until PassTunnel is closed*') { break }
+        # It has ended without an update.
+        if ((Test-Path -LiteralPath "$($Sent.Path).reply") -and !($log -like '*Updating PassTunnel*')) { throw 'No update began.' }
+        if ($log -like '*The installer has started*') {
+            if (!$old) { throw 'No app was there when the installer started.' }
+            if ($isGone) { throw 'The app has left before the setup waits for it.' }
+        } elseif (!$old -or $isGone) {
+            # The clicks start it, or it is there already.
+            $old = Get-App $seat | Select-Object -First 1 | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+            # Without it nobody learns later whether it has ended.
+            if ($old) { $null = $old.Handle }
+        }
+    }
+    if (!$old) { throw 'The app was not seen.' }
+    if (!$old.WaitForExit(20000)) { throw 'The app stays, and the setup waits for it.' }
+}
+# What starts the update runs meanwhile, because it can end before the installer has unpacked. What it says comes first.
+function Invoke-Begin([string]$Program, [string[]]$Words, [int]$Expected, [int]$Seconds) {
+    $skip = @(Get-Content -LiteralPath $setupLog).Count
+    $sent = Send-Seat $seat 'run' $Program $Words $Seconds
+    $problem = $null
+    try { Assert-StaysUntilAsked $skip $sent } catch { $problem = $_ }
+    $reply = Get-Said $sent
+    if ($reply.code -ne $Expected) { throw "$($sent.What): $($reply.code), expected ${Expected}: $($reply.said)" }
+    if ($problem) { throw $problem }
+    $reply
 }
 
 Step 'when the service does not run, Windows asks for an administrator, and without an answer nothing changes' {
@@ -77,17 +100,9 @@ Step 'somebody else is connected: without a yes nothing happens, nor without an 
 }
 Step 'one click in the window, and Windows asks nothing' {
     Set-Releases (New-Release $BetaVersion)
-    $skip = @(Get-Content -LiteralPath $setupLog).Count
     Start-Watch $seat
-    try {
-        $sent = Send-Seat $seat 'run' $appStart @('update', $app, $seat.Folder, $BetaVersion, 'betas') 420
-        $problem = $null
-        # What the clicks say about it comes first.
-        try { $null = Assert-StaysUntilAsked $skip } catch { $problem = $_ }
-        $reply = Get-Said $sent
-        if ($reply.code) { throw "The clicks: $($reply.said)" }
-        if ($problem) { throw $problem }
-    } finally { Get-ChildItem -LiteralPath $seat.Folder -Filter '*.png' | Move-Item -Destination $pictures -Force }
+    try { $reply = Invoke-Begin $appStart @('update', $app, $seat.Folder, $BetaVersion, 'betas') 0 420 }
+    finally { Get-ChildItem -LiteralPath $seat.Folder -Filter '*.png' | Move-Item -Destination $pictures -Force }
     $reply.said -split '\r?\n' | ForEach-Object { Write-Evidence "  $_" }
     Wait-Update $BetaVersion 0
     Assert-ByService $BetaVersion
@@ -109,18 +124,23 @@ Step 'the command, while the user is connected and the app is open. An app that 
     $hanging = Start-HangingCommand $alice
     try {
         # 10: it has begun.
-        $reply = Invoke-Seat $seat 'run' $command @('update', '--yes', '--json') 10 240
+        $reply = Invoke-Begin $command @('update', '--yes', '--json') 10 240
         if ($reply.said -notmatch '"installing"') { throw "It says $($reply.said)." }
-        Assert-StaysUntilAsked $skip
         $null = Invoke-Seat $seat 'start' $app
         Start-Sleep 5
         if (@(Get-App $seat).Count) { throw 'The app that was opened meanwhile is in the way of the setup.' }
         if ($hanging.HasExited -or (Get-LastUpdate) -notlike "$NewVersion - *") { throw "It was too late to show anything: $(Get-LastUpdate)" }
     } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
+    # And once more shortly before the end. It says so too, or stays, and then nobody has to open another one.
+    $null = Wait-Logged $skip 'Starting the service' 120
+    $null = Invoke-Seat $seat 'start' $app
     Wait-Update $NewVersion 0
     Assert-ByService $NewVersion
     for ($i = 0; $i -lt 60 -and !@(Get-App $seat).Count; $i++) { Start-Sleep 1 }
-    if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened again.' }
+    Invoke-Window $seat 'wait'
+    $id = @(Get-App $seat).ProcessId
+    Start-Sleep 10
+    if (@($id).Count -ne 1 -or "$(@(Get-App $seat).ProcessId)" -ne "$id") { throw 'The app was not opened again, or did not stay.' }
     Assert-OnlyOurs 'the command' -Message
     Assert-Installed $NewVersion
     if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN still runs.' }

@@ -24,6 +24,7 @@ internal static class UpdateChecks
         ("nobody can change the installer until it is over", Held),
         ("the copy gets the word to start only in time, and after it nobody ends the copy", Led),
         ("when the installer has ended, everything comes back, whatever goes wrong with one step", ComesBack),
+        ("the app is opened again, also when one runs that is about to end, and not beside one that stays", OpensAgain),
         ("an installer that was ended in the middle leaves the version before, and it runs", EndedInTheMiddle),
         ("a service that is still stopping is started again", StillStopping),
         ("another installer is waited for, also its setup when that goes on alone", WaitsForOthers),
@@ -323,6 +324,18 @@ internal static class UpdateChecks
         Update.After(still, V2, () => -1, true, code => Same(0, code, "what is there counts"), () => { }, () => { });
         Update.After(still, V1, () => 0, false, code => Same(1, code, "a version that is not there"), () => { }, () => { });
         Same(ServiceState.Stopped, still.State, "a service that did not run");
+    }
+
+    private static void OpensAgain()
+    {
+        // How often it is seen, whether it is started then, and how long that takes at most.
+        foreach (var (seen, isStarted) in new[] { (0, true), (1, true), (20, true), (int.MaxValue, false) })
+        {
+            var (looks, starts, waited) = (0, 0, TimeSpan.Zero);
+            Update.OpenAgain(() => looks++ < seen, () => starts++, pause => waited += pause);
+            Same(isStarted ? 1 : 0, starts, $"seen {seen} times");
+            Same(isStarted ? TimeSpan.FromMilliseconds(250) * seen : TimeSpan.FromSeconds(10), waited, $"seen {seen} times: the wait");
+        }
     }
 
     private static void EndedInTheMiddle()

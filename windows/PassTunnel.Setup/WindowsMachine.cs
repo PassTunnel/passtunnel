@@ -275,7 +275,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         var commands = ProcessesOf(Command);
         if (running.Count + commands.Count == 0) return;
         using var self = Process.GetCurrentProcess();
-        if (running.Any(process => process.SessionId == self.SessionId)) Update.NoteApp();
+        Update.NoteApp(running.Select(process => process.SessionId).Where(session => session == self.SessionId));
         AskToClose(running.Where(process => process.SessionId == self.SessionId));
         foreach (var session in running.Select(process => process.SessionId).Where(session => session != self.SessionId && session != 0).Distinct()) Tell((uint)session);
         // Whoever did not listen. The windows and files of other people belong to other users.
@@ -295,6 +295,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public bool AppEnds()
     {
         Person.ReachOthers();
+        Update.NoteApp(ProcessesOf(App).Select(process => process.SessionId));
         using var key = Registry.LocalMachine.OpenSubKey(RecordKey, writable: true);
         key?.SetValue(UpdateResult.WaitsForApp, 1);
         try

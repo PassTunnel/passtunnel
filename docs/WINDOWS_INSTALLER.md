@@ -426,7 +426,9 @@ second after a click, and every five seconds otherwise, and ends when it is ther
 The app that does this is the installed one, so it begins with the update after the first version that has it. An older app ends at once, as before.
 
 **An app that is opened while the files are exchanged** ends at once, before it opens anything, if `LastUpdate` says that an update is at work and its programs run. Otherwise it would be one of the programs that Setup waits for. "PassTunnel is being updated" is then shown by Windows, not by a program of ours, for a
-minute at most. At the start of Windows (`--background`) nothing is shown. If the app was open when the update began, it is opened again as always.
+minute at most. At the start of Windows (`--background`) nothing is shown.
+
+**The app is opened again** if it was open when Setup began to wait for it. Whoever ends it before that, while the installer unpacks, has ended it. An app that runs when the result is written down may be one that was opened a moment before and is about to end. So Setup looks for ten seconds, and opens one as soon as none is there.
 
 **No connection is lost in the last moment.** The service opens `state\openvpn.log` to write before it does anything for a connection, and closes it when the last of the tunnel is undone. Each of several connections does so for itself, so the file is free only when none is left. Setup opens the same file so that nobody else can write to it, and looks for our `openvpn.exe`. If one of
 the two shows a connection, it stops with 27. Otherwise it keeps the file open and sends the ordinary stop, for which it waits a minute. Nobody can connect meanwhile: a connect that finds the file held is answered with `updating` and leaves nothing behind. `setup.log` says "Nobody is connected, and nobody can connect until the service has stopped"
