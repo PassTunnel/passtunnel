@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using PassTunnel.App.Checks;
 using PassTunnel.App.Live;
+using PassTunnel.App.Windows;
 using PassTunnel.CoreInterface;
 
 // PassTunnel.App.Checks LIBRARY [WORD]     what the app does, with everything around it made up
 // PassTunnel.App.Checks windows [WORD]     the calls that only Windows has; changes the clipboard and an entry of this user's registry
 // PassTunnel.App.Checks whole LIBRARY PROFILE connected|reconnected|moved|NoAccess|NotRunning     the app with the real service; the password on standard input
 // PassTunnel.App.Checks whole LIBRARY FOLDER several|conflicts|full     the same with two connections; the profiles are in the folder
-// Five more are for the checks themselves: they start this program again.
+// The others are for the checks themselves: they start this program again.
 switch (args)
 {
     case ["write", var folder]: return DiskChecks.WriteForever(folder);
@@ -15,8 +16,13 @@ switch (args)
     case ["name", var folder]: return DiskChecks.TakeName(folder);
     case ["copy", var text]: return WindowsChecks.Copy(text);
     case ["hold"]: return WindowsChecks.Hold();
+    case ["ask", var file]: return ConsoleChecks.Ask(file);
+    case ["leave", var file]: return ConsoleChecks.Leave(file);
+    case ["stay", var file]: return ConsoleChecks.Stay(file);
+    case ["copy-code", var code, var seconds]: return ConsoleChecks.CopyCode(code, seconds);
+    case [ClipboardHelper.Argument, var pipe]: return ClipboardHelper.Run(pipe);
     case ["whole", var library, var profile, var expected]: return WholeWay.Run(library, profile, expected);
-    case ["windows", .. var words]: return Run(WindowsChecks.All, words);
+    case ["windows", .. var words]: return Run([.. WindowsChecks.All, .. ConsoleChecks.All], words);
     case [var library, .. var words]:
         World.Library = new Library(new PassTunnelCore(Path.GetFullPath(library)));
         try { return Run([.. CommandChecks.All, .. ShellChecks.All, .. ShellConnectChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. ReconnectChecks.All, .. SeveralChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. SilentUpdateChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }

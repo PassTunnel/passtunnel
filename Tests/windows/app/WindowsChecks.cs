@@ -64,9 +64,9 @@ internal static class WindowsChecks
         var clipboard = new WindowsClipboard();
         That(clipboard.Put("482913", isSecret: true) != null, "it was not copied");
         Same("482913", clipboard.Text, "text");
-        foreach (var mark in WindowsClipboard.SecretMarks) That(IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"no {mark}");
+        foreach (var mark in WindowsClipboard.SecretMarks) That(IsMarked(mark), $"no {mark}");
         That(clipboard.Put("Profile: Work", isSecret: false) != null, "it was not copied");
-        foreach (var mark in WindowsClipboard.SecretMarks) That(!IsClipboardFormatAvailable(RegisterClipboardFormatW(mark)), $"{mark} for what is no secret");
+        foreach (var mark in WindowsClipboard.SecretMarks) That(!IsMarked(mark), $"{mark} for what is no secret");
     }
 
     /// For `Clears`: another program that copies something.
@@ -87,7 +87,8 @@ internal static class WindowsChecks
     }
 
     /// Asked without opening the clipboard, so that one that cannot be opened is not taken for an empty one.
-    private static bool HasText => IsClipboardFormatAvailable(13);
+    internal static bool HasText => IsClipboardFormatAvailable(13);
+    internal static bool IsMarked(string mark) => IsClipboardFormatAvailable(RegisterClipboardFormatW(mark));
 
     private static object PutCode(WindowsClipboard clipboard) => clipboard.Put("482913", isSecret: true) ?? throw new CheckFailed("the code was not copied");
 
