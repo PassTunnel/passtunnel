@@ -301,7 +301,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         catch (ServiceFailure) { return installer.Last is { ExitCode: null } running && running.Version == about.Version ? new(UpdateCodes.Started) : null; }
     }
 
-    /// For a silent update: downloads it and keeps it. Without the statement, which the daily look has read already: that is counted.
+    /// For a silent update: downloads it and keeps it. Without the statement if a daily look has read that already: it is counted.
     /// <exception cref="UpdateFailed">Nothing is there.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
     public async Task<UpdateStatement> Fetch(Release release, CancellationToken cancel)

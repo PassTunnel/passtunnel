@@ -174,7 +174,8 @@ public sealed class Updates
     /// <param name="Newer">The tag of the newer version that was there, so that it is still shown after a restart.</param>
     /// <param name="Installs">Whether this app could install it.</param>
     /// <param name="Newest">The installed version, when an answer said that there is nothing newer.</param>
-    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false, string? Newest = null);
+    /// <param name="Installer">With the two after it: what `Found` is made of again.</param>
+    private sealed record Seen(DateTimeOffset At, string? Newer, bool Installs = false, string? Newest = null, long Installer = 0, long Statement = 0, byte[]? Proof = null);
 
     private const string FileName = "updates.json";
     private static readonly TimeSpan Day = TimeSpan.FromDays(1), AfterStart = TimeSpan.FromMinutes(1);
@@ -198,15 +199,22 @@ public sealed class Updates
         last = seen.At;
         shown.LastUpdateCheck = seen.At.ToLocalTime();
         if (Release.OfTag(seen.Newer) is { } version && updater.IsNews(version) && (withBetas || !version.IsBeta))
+        {
             (shown.NewVersion, shown.InstallsUpdates, shown.Update) = (version, updater.CanInstall && seen.Installs, UpdateState.Available);
+            if (seen is { Installer: > 0, Statement: > 0 }) Found = new(version, seen.Installer, seen.Statement) { Proof = seen.Proof };
+        }
         // What was downloaded before was taken back then.
         else if (seen.Newest == updater.Own.ToString()) shown.Update = UpdateState.UpToDate;
     }
 
-    /// The newer version that the last daily look has found, with its proof. Not after a restart: the next look finds it again.
-    public Release? Proven { get; private set; }
+    /// The newer version that the last look has found, whoever wanted that look, if it can be installed. With its proof, if a daily look has read that.
+    /// Also after a restart: the next look may be a day away (issue #462).
+    public Release? Found { get; private set; }
 
-    /// Several times a second. Not at once after the start, when Windows may just be connecting to the network.
+    /// Not at once after the start, when Windows may just be connecting to the network.
+    public bool MayAsk => time.GetElapsedTime(start) >= AfterStart;
+
+    /// Several times a second.
     public void Tick()
     {
         // An answer that is on its way sees by itself that it was another question.
@@ -214,7 +222,7 @@ public sealed class Updates
         // The version that is shown is the one that is being installed.
         if (shown.Step != UpdateStep.None) return;
         if (shown.GetsBetas != withBetas) ChooseBetas();
-        if (!shown.CheckForUpdates || time.GetElapsedTime(start) < AfterStart) return;
+        if (!shown.CheckForUpdates || !MayAsk) return;
         // Also when the clock was set back, and the last time is far ahead.
         if (last is { } before && (time.GetUtcNow() - before).Duration() < Day) return;
         Daily();
@@ -263,7 +271,8 @@ public sealed class Updates
         }
         shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
         shown.NewVersion = found?.Version;
-        if (found?.Proof != null || found?.Version != Proven?.Version) Proven = found?.Proof != null ? found : null;
+        // What was read before is not read again.
+        Found = found is { Statement: { } statement } ? found with { Proof = found.Proof ?? (Found?.Statement == statement ? Found.Proof : null) } : null;
         shown.InstallsUpdates = updater.CanInstall && found is not { Statement: null };
         shown.Update = shown.HasNewVersion ? UpdateState.Available : UpdateState.UpToDate;
         Save();
@@ -273,7 +282,9 @@ public sealed class Updates
     private void Save()
     {
         if (last is not { } at) return;
-        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates, shown.Update == UpdateState.UpToDate ? updater.Own.ToString() : null);
+        var known = Found?.Version == shown.NewVersion ? Found : null;
+        var seen = new Seen(at, shown.NewVersion is { } version ? $"v{version}" : null, shown.InstallsUpdates, shown.Update == UpdateState.UpToDate ? updater.Own.ToString() : null,
+            known?.Installer ?? 0, known?.Statement ?? 0, known?.Proof);
         try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(seen)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
     }

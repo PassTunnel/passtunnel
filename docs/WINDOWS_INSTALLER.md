@@ -385,7 +385,7 @@ somebody has to read. Until that is closed, `update --check` says `installing`, 
 
 Issue #449. No question of Windows, no window, no message. The service does what needs an administrator.
 
-**When.** The app downloads the update right after the daily look that has found it, checks it, and keeps it in `%LOCALAPPDATA%\PassTunnel\update`, across restarts too. It asks the service to install it as soon as all of this has held for two minutes:
+**When.** The app downloads the update right after the daily look that has found it, or, when the user has looked for it, as soon as the window is closed. It checks it, and keeps it in `%LOCALAPPDATA%\PassTunnel\update`, across restarts too. It asks the service to install it as soon as all of this has held for two minutes:
 
 - "Check for updates automatically" and "Install updates automatically" are on
 - the app's window and its flyout are closed (a minimized window is open), and there is no dialog and no profile that is just being added
@@ -394,8 +394,8 @@ Issue #449. No question of Windows, no window, no message. The service does what
 - the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed. If Setup has begun and then found files in use or a connection (25, 27), or the app has closed and Setup gave up all the same (28), it is 10 minutes, 1 and 6 hours. After it
   has worked for nothing four times, whatever the reasons were, the app does not try that version by itself any more, so that something that stays in the way does not keep the PC busy again and again. When the app itself was in the way, because the user has opened the window, that does not count. A newer version or a click starts anew
 
-The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row, or when it has given up, the settings say so in a quiet line, and nothing else does. The `.update` file of the daily look is used again and
-not downloaded a second time, so the number of its downloads means what it meant before. If the installer cannot be downloaded, it is tried again after an hour. The download is deleted when it is not wanted any more: one of the two settings is off, betas are off, or the
+The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row, or when it has given up, the settings say so in a quiet line, and nothing else does. What the last look has found is in `updates.json`, so a restart in between, or a look by the user, which puts off the daily one, does not
+put off the update for a day. Up to 1.9.2-beta.2 it did (issue #462). The `.update` file of the daily look is used again and not downloaded a second time, also after a restart. After a look by the user it is downloaded with the installer, once for a version, so the number of its downloads means nearly what it meant before. If the installer cannot be downloaded, it is tried again after an hour. The download is deleted when it is not wanted any more: one of the two settings is off, betas are off, or the
 newest release is another one. If a click comes during the download, the click has the last word.
 
 **The request.** `{"op":"update","statement":"…","background":true}` on the pipe of the service, which knows the user as with [every request](WINDOWS_PRIVILEGED_SERVICE.md#updates). `statement` is the `.update` file. There is no path, no word for a command line and no way

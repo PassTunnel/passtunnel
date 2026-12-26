@@ -82,8 +82,10 @@ public sealed class SilentUpdate
         }
         if (kept != null && (!IsWanted || IsOutdated(kept.Version))) Drop();
         if (!IsWanted || shown.Step != UpdateStep.None || shown.Update == UpdateState.Checking) return;
-        if (updates.Proven is { } release && release.Version != kept?.Version && !IsOutdated(release.Version))
+        if (updates.Found is { } release && release.Version != kept?.Version && !IsOutdated(release.Version))
         {
+            // Without the proof the user has just looked for it, and may click the button.
+            if (!updates.MayAsk || release.Proof == null && desktop.IsWindowOpen) return;
             if (IsPaused(release.Version) || noAnswerAt is { } at && time.GetElapsedTime(at) < NoAnswer) return;
             download = Download(release);
             return;
