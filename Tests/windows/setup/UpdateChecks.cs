@@ -332,12 +332,10 @@ internal static class UpdateChecks
         foreach (var (seen, isStarted) in new[] { (0, true), (1, true), (20, true), (int.MaxValue, false) })
         {
             var (looks, starts, waited) = (0, 0, TimeSpan.Zero);
-            Update.OpenAgain(() => false, () => looks++ < seen, () => starts++, pause => waited += pause);
+            Update.OpenAgain(() => looks++ < seen, () => starts++, pause => waited += pause);
             Same(isStarted ? 1 : 0, starts, $"seen {seen} times");
             Same(isStarted ? TimeSpan.FromMilliseconds(250) * seen : TimeSpan.FromSeconds(10), waited, $"seen {seen} times: the wait");
         }
-        // It did not end for the setup, but the person ends it just now.
-        Update.OpenAgain(() => true, () => false, () => throw new CheckFailed("it is opened against the person's will"), _ => { });
     }
 
     private static void EndedInTheMiddle()

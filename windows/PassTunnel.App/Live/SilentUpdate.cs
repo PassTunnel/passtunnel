@@ -107,9 +107,8 @@ public sealed class SilentUpdate
         return true;
     }
 
-    /// Not wanted any more, or taken back, perhaps only its signature. When nobody answers, what was found before still holds.
-    private bool IsOutdated(ReleaseVersion? version) =>
-        version is { IsBeta: true } && !shown.GetsBetas || shown.Update is UpdateState.UpToDate || shown.Update is UpdateState.Available && (shown.NewVersion != version || !shown.InstallsUpdates);
+    /// Not wanted any more, or taken back.
+    private bool IsOutdated(ReleaseVersion? version) => version is { IsBeta: true } && !shown.GetsBetas || updates.IsTakenBack(version);
 
     private bool IsPaused(ReleaseVersion version) =>
         // Longer than the longest pause: the clock was set back.

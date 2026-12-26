@@ -295,7 +295,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     public bool AppEnds()
     {
         Person.ReachOthers();
-        Update.NoteApp(ProcessesOf(App).Select(process => process.SessionId));
+        var running = ProcessesOf(App).Select(process => (Process: process, Session: process.SessionId)).ToList();
+        Update.NoteApp(running.Select(app => app.Session));
         using var key = Registry.LocalMachine.OpenSubKey(RecordKey, writable: true);
         key?.SetValue(UpdateResult.WaitsForApp, 1);
         try
@@ -303,7 +304,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
             {
                 if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
-                if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
+                if (clock.Elapsed <= TimeSpan.FromMinutes(1)) continue;
+                Update.ForgetApp(running.Where(app => !app.Process.HasExited).Select(app => app.Session));
+                return false;
             }
         }
         finally { key?.DeleteValue(UpdateResult.WaitsForApp, throwOnMissingValue: false); }
@@ -320,14 +323,6 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     }
 
     public static bool RunsAppIn(int session) => ProcessesOf(App).Any(process => process.SessionId == session);
-
-    /// <param name="since">In UTC. One that was started later does not count.</param>
-    public static bool RunsAppIn(int session, DateTime since) => ProcessesOf(App).Any(process =>
-    {
-        try { return process.SessionId == session && process.StartTime.ToUniversalTime() <= since; }
-        // It has just ended.
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
-    });
     public static bool RunsAppBeside(int session) => ProcessesOf(App).Any(process => process.SessionId != session);
 
     private static List<Process> ProcessesOf(string program) =>

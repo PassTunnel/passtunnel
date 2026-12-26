@@ -251,13 +251,26 @@ internal static class SilentUpdateChecks
         }
     }
 
+    private static void TakenBack(World world, string answer)
+    {
+        foreach (var one in new[] { answer, null })
+        {
+            world.Releases.Answer = one;
+            world.App.Settings.CheckNow.Execute(null);
+            world.Loop.Settle();
+        }
+        Same(UpdateState.Failed, world.App.Settings.Update, "the second look");
+    }
+
     private static void NotWanted()
     {
         foreach (var (what, change) in new (string, Action<World>)[]
         {
             ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
             ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); }),
-            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); })
+            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); }),
+            ("taken back, and then no answer", w => TakenBack(w, "[]")),
+            ("without its signature, and then no answer", w => TakenBack(w, w.Releases.Answer!.Replace(".update", ".other")))
         })
         {
             foreach (var isLate in new[] { false, true })
@@ -417,7 +430,9 @@ internal static class SilentUpdateChecks
         {
             ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
             ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); }),
-            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); })
+            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); }),
+            ("taken back, and then no answer", w => TakenBack(w, "[]")),
+            ("without its signature, and then no answer", w => TakenBack(w, w.Releases.Answer!.Replace(".update", ".other")))
         })
         {
             var world = Closed();
@@ -645,6 +660,14 @@ internal static class SilentUpdateChecks
             Pass(world, 20 * 60);
             Same(("6 5 5", 1), (Downloads(world), Tried(world)), "after an hour");
         }
+        // A click before that does not count again either.
+        var clicked = Closed();
+        clicked.Releases.Assets.Remove(5);
+        Pass(clicked, 120);
+        clicked.Releases.Assets[5] = UpdateChecks.Installer;
+        UpdateChecks.Click(clicked);
+        Pass(clicked, 5);
+        Same(("6 5 5", 1), (Downloads(clicked), Tried(clicked)), "a click after a download that failed");
         // Not even the small file: once by the daily look, and once for the download.
         var without = Closed();
         without.Releases.Assets.Remove(6);

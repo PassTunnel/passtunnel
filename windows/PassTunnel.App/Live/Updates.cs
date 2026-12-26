@@ -186,7 +186,7 @@ public sealed class Updates
     private readonly SettingsState shown;
     private readonly long start;
     private DateTimeOffset? last;
-    private bool withBetas;
+    private bool withBetas, hasAnswer;
 
     /// `files` keeps when it was asked, and what it said.
     public Updates(Updater updater, IFiles files, TimeProvider time, SettingsState shown)
@@ -202,14 +202,19 @@ public sealed class Updates
         {
             (shown.NewVersion, shown.InstallsUpdates, shown.Update) = (version, updater.CanInstall && seen.Installs, UpdateState.Available);
             if (seen is { Installer: > 0, Statement: > 0 }) Found = new(version, seen.Installer, seen.Statement) { Proof = seen.Proof };
+            // Up to 1.9.2-beta.2 the numbers were not kept.
+            hasAnswer = Found != null || !seen.Installs;
         }
         // What was downloaded before was taken back then.
-        else if (seen.Newest == updater.Own.ToString()) shown.Update = UpdateState.UpToDate;
+        else if (seen.Newest == updater.Own.ToString()) (shown.Update, hasAnswer) = (UpdateState.UpToDate, true);
     }
 
     /// The newer version that the last look has found, whoever wanted that look, if it can be installed. With its proof, if a daily look has read that.
     /// Also after a restart: the next look may be a day away (issue #462).
     public Release? Found { get; private set; }
+
+    /// The last answer did not name it any more, or not its signature. When nobody answers, the one before still holds.
+    public bool IsTakenBack(ReleaseVersion? version) => hasAnswer && Found?.Version != version;
 
     /// Not at once after the start, when Windows may just be connecting to the network.
     public bool MayAsk => time.GetElapsedTime(start) >= AfterStart;
@@ -232,7 +237,7 @@ public sealed class Updates
     private void ChooseBetas()
     {
         withBetas = shown.GetsBetas;
-        last = null;
+        (last, hasAnswer) = (null, false);
         DropBeta();
     }
 
@@ -272,7 +277,8 @@ public sealed class Updates
         shown.LastUpdateCheck = last?.ToLocalTime() ?? shown.LastUpdateCheck;
         shown.NewVersion = found?.Version;
         // What was read before is not read again.
-        Found = found is { Statement: { } statement } ? found with { Proof = found.Proof ?? (Found?.Statement == statement ? Found.Proof : null) } : null;
+        if (found is { Statement: { } statement, Proof: null } && Found?.Statement == statement) found = found with { Proof = Found.Proof };
+        (Found, hasAnswer) = (found is { Statement: not null } ? found : null, true);
         shown.InstallsUpdates = updater.CanInstall && found is not { Statement: null };
         shown.Update = shown.HasNewVersion ? UpdateState.Available : UpdateState.UpToDate;
         Save();
