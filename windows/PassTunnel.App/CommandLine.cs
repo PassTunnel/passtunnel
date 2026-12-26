@@ -78,7 +78,7 @@ internal static class CommandLine
         {
             var store = open();
             store.Load();
-            if (store.Damaged.Count != 0) errors.WriteLine("Some profiles could not be read.");
+            if (store.Damaged.Count != 0) errors.WriteLine(SomeDamaged);
             var profiles = store.All;
             if (args[0] == "list")
             {
@@ -124,7 +124,7 @@ internal static class CommandLine
         catch (Exception) { return Error(1, "file_error", NoProfiles); }
     }
 
-    internal const string NoProfiles = "Could not read PassTunnel profiles.";
+    internal const string NoProfiles = "Could not read PassTunnel profiles.", SomeDamaged = "Some profiles could not be read.";
     private const string NoReport = "The PassTunnel service could not report the connection.";
 
     /// Why the service does not say what is connected.

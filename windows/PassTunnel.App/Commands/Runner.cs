@@ -71,11 +71,9 @@ internal sealed partial class Runner
         catch (CommandProblem e)
         {
             if (json) WriteError(output, e.Code, e.Message, e.Failure);
-            else
-            {
-                errors.WriteLine($"passtunnel: {e.Message}");
-                foreach (var line in new[] { e.Detail, e.Hint }.OfType<string>()) errors.WriteLine(line);
-            }
+            else errors.WriteLine($"passtunnel: {e.Message}");
+            // The JSON has no place for all of it, so that it is always said here.
+            foreach (var line in new[] { e.Detail, e.Hint }.OfType<string>()) errors.WriteLine(line);
             return e.Exit;
         }
         catch (OperationCanceledException) when (from.Cancel.IsCancellationRequested)
@@ -152,6 +150,7 @@ internal sealed partial class Runner
 
     private int Quiet()
     {
+        if (store.Damaged.Count != 0) Say(CommandLine.SomeDamaged);
         foreach (var profile in store.All) WriteLine(profile.Id);
         return 0;
     }
@@ -266,15 +265,16 @@ internal sealed partial class Runner
     private async Task<int> Log()
     {
         var profile = Find(asked.Id);
+        var redactor = RedactorOf(profile);
         var events = log.Load(profile.Id);
         var count = asked.Lines ?? int.MaxValue;
         if (asked.Json)
         {
-            var shown = events.TakeLast(Math.Min(count, MaxLines)).ToList();
+            var shown = events.TakeLast(Math.Min(count, MaxLines)).Select(redactor.Redact).ToList();
             WriteJson(new { events = shown.Select(what => what.ToJson()), id = profile.Id, lines = shown.Select(LineOf), source = "activity", truncated = shown.Count < events.Count });
             return 0;
         }
-        foreach (var what in events.TakeLast(count)) WriteLine(LineOf(what));
+        foreach (var what in events.TakeLast(count)) WriteLine(LineOf(redactor.Redact(what)));
         if (events.Count == 0) Say("There is no activity for this profile yet.");
         if (!asked.Follow) return 0;
         while (true)
@@ -283,10 +283,29 @@ internal sealed partial class Runner
             var now = log.Load(profile.Id);
             // The file only keeps so many, so the oldest go while others come.
             var gone = Enumerable.Range(0, events.Count + 1).First(gone => events.Skip(gone).SequenceEqual(now.Take(events.Count - gone)));
-            foreach (var what in now.Skip(events.Count - gone)) WriteLine(LineOf(what));
+            foreach (var what in now.Skip(events.Count - gone)) WriteLine(LineOf(redactor.Redact(what)));
             events = now;
         }
     }
 
     private string LineOf(ActivityEvent what) => what.Line(from.Time.LocalTimeZone);
+
+    /// With what is saved for this profile.
+    private Redactor RedactorOf(StoredProfile profile)
+    {
+        var secrets = new List<string>();
+        foreach (var read in new Func<StoredProfile, byte[]?>[] { store.Password, store.CodeSecret })
+        {
+            byte[]? secret = null;
+            try
+            {
+                secret = read(profile);
+                if (secret != null) secrets.Add(Encoding.UTF8.GetString(secret));
+            }
+            // Over SSH, for example. Then what looks like a credential still goes.
+            catch (CryptographicException) { }
+            finally { SecretBytes.Wipe(secret); }
+        }
+        return new(secrets);
+    }
 }
