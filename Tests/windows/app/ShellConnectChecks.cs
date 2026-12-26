@@ -640,6 +640,19 @@ internal static class ShellConnectChecks
             Shell.Start(world, "disconnect", "work").Ends(0);
             world.Pass(40);
         }
+
+        // Servers for names without a domain are for all of them.
+        world = new World();
+        (work, lab) = (world.Add(), world.Add("Lab", "MFRGGZDFMZTWQ2LK"));
+        world.Service.Tunnels["work"] = new("10.8.0.6", ["10.8.0.0/24"], ["10.8.0.1"], []);
+        world.Service.Tunnels["lab"] = new("10.9.0.6", ["10.9.0.0/24"], ["10.9.0.1"], []);
+        world.Connect(work);
+        world.Disconnect(work);
+        world.Connect(lab);
+        world.Pass(40);
+        var names = Shell.Start(world, "connect", "work", "--json");
+        Same("""[{"all_names":true,"all_traffic":[],"domains":[],"kind":"overlap","name":"Lab","routes":[],"with":"lab"}]""", names.Json(0)["warnings"]!.ToJsonString(), "every name");
+        That(names.Errors.Contains("\n  Both look up all other names through their tunnel.\n"), names.Errors);
     }
 
     private static void EndedElsewhere()
