@@ -94,7 +94,7 @@ human confirmation, and a script cannot answer it.
 | `credentials_rejected` | The server refused the sign-in (not retried) |
 | `credentials_missing` | No saved password or TOTP secret |
 | `other_vpn_active` | Another VPN already routes all traffic (`connect --force` overrides) |
-| `destination_changed` | The server settings changed after you confirmed: connect again and confirm |
+| `destination_changed` | The server settings changed after you confirmed: connect again and confirm. On Windows: the profile was changed while the command waited, and nothing was sent |
 | `timeout` | `--timeout` passed, or the VPN tool's own limit; `update`: PassTunnel did not close in time to be replaced |
 | `update_failed` | Looking for the update, downloading, checking or installing it failed (no network, a wrong signature, a lock file that cannot be opened). The installed version stays, unless `message` says that the command only stopped waiting |
 | `update_unavailable` | This copy cannot be updated from here: no desktop session, not an installed app, a disk image or another place that cannot be written, `sudo`, or the new version does not run on this system. Nothing was changed |

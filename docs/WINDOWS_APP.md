@@ -91,13 +91,13 @@ The [exit codes](CLI-JSON.md#exit-codes) are the Mac's. On Windows they mean thi
 | Exit code | |
 |---|---|
 | 0 | it worked. For `status` without an id, whether something is connected or not |
-| 1 | the profiles could not be read (`file_error`; `list` and `status` leave out single files that are damaged, with a word about it on stderr), the profile is damaged or has a line that the service refuses (`config_invalid`), Windows cannot decrypt what is saved (`keychain_error`), or the clipboard is in use (`internal`) |
+| 1 | the profiles could not be read (`file_error`; `list` and `status` leave out single files that are damaged, with a word about it on stderr), the profile is damaged, which a profile with codes and without its code secret is too, or has a line that the service refuses (`config_invalid`), Windows cannot decrypt what is saved (`keychain_error`), or the clipboard is in use (`internal`) |
 | 2 | another command or option, or something that this profile does not have (`invalid_argument`) |
 | 3 | there is no such profile (`profile_not_found`). `status ID`: it is not connected |
 | 4 | something has to be typed, and nobody can (`input_required`) |
 | 5 | there is no service (`helper_not_installed`), or it does not run, does not answer, or refuses this user (`helper_unavailable`). Also if `status` finds a connection of a profile that is not here: better no answer than a wrong "disconnected" |
-| 6 | it did not connect: `credentials_rejected`, `server_unreachable`, `credentials_missing`, `other_vpn_active` ([below](#connect-and-disconnect)), or `connect_failed` |
-| 7 | the time of `--timeout` was over, or the VPN did not connect within a minute (`timeout`) |
+| 6 | it did not connect: `credentials_rejected`, `server_unreachable`, also if the VPN did not connect within a minute and the sign-in was not sent by then, `credentials_missing`, `other_vpn_active` or `destination_changed` ([below](#connect-and-disconnect)), or `connect_failed` |
+| 7 | the VPN did not connect within a minute, and the sign-in was sent, or the time of `--timeout` was over, sent or not (`timeout`) |
 | 8, 9, 10 | [`update`](#updating) |
 | 130 | Ctrl-C |
 
@@ -118,6 +118,7 @@ So there can be two programs of one user that connect, or more: the app and any 
 - **A code is written down before it is sent**, by whoever sends it, and the one who comes second sees that and does not send it. It looks at the service once more, because the other one is probably connecting this very profile.
 - **Two that begin with one profile at the same moment**: the service takes the first and refuses the second (`already_connected`) before it has sent anything. The second then waits for the connection of the first and says how that went.
 - **Two profiles at the same moment**: the service looks at each once more after its sign-in, as with two clicks.
+- **A sign-in of a command that was refused stops the app too**, as [its own](#a-lost-connection) does, whether the command still runs, has ended or was killed. The same goes for any other try of a command that did not come up: nobody but the user begins the next one. Two programs that each try once more could lock an account.
 - **An open app hears of it** through the pipe of its second start: that there is something new to look at, and before `passtunnel disconnect` ends something, that the user wants this. It asks the service then. A command never waits for an answer and never depends on it. An app that has heard nothing sees the connection
   within two seconds if it shows one already, and otherwise when its window is opened. It knows from the service that an end was asked for, and does not take it for a loss.
 
@@ -138,24 +139,26 @@ The app is not opened, and one line says so, while the connection stays:
    - Two that cannot be together: `other_vpn_active`, exit code 6, and nothing was sent. If that is known only from the last time this profile was connected, `--force` tries it anyway. What the profile's own file says stays a no. `--force` never ends another connection. That is a matter for `passtunnel disconnect`.
    - Networks or names that both would take: a warning on stderr, and in the JSON [`warnings`](CLI-JSON.md#connectwarning). It connects.
 3. It asks for what the profile [does not keep](#asked-at-each-connect), at the terminal, and nothing that is typed can be seen. With `--no-input`, or if the input or stderr is no terminal, it ends with `input_required`. A password or code can never be given as an argument, because every program of this user can read those.
-4. It connects, and waits for a fresh code first if one is needed.
+4. It connects, and waits for a fresh code first if one is needed. Right before the sign-in goes out it reads the profile once more. If the app has changed it or deleted it since the command began, nothing is sent: `destination_changed`, or `profile_not_found`.
 
-**Ctrl-C and `--timeout` end what this command has begun, and nothing else.** A connection of the app or another terminal goes on, also if it began a moment earlier than this command noticed. If the service does not confirm the end within 10 seconds, the command says that. A second Ctrl-C ends the command at once, and whatever it has begun
+**Ctrl-C and `--timeout` end what this command has begun, and nothing else.** From that moment on nothing is sent any more, also if the command was waiting for a code or for a file. A connection of the app or another terminal goes on, also if it began a moment earlier than this command noticed. If the service does not confirm the end within 10 seconds, the command says that on stderr, with `--json` too. A second Ctrl-C ends the command at once, and whatever it has begun
 goes on without it. The time of `--timeout` begins after everything was typed.
 
 `disconnect` ends a connection of this profile whoever made it, also one that is being made, and stops the app's [tries](#a-lost-connection) to make it again. It succeeds only when the service has confirmed the end: otherwise it is `helper_unavailable`, or `timeout` after `--timeout` seconds (60 if none are given).
-Nothing to disconnect is no error. `--all` is for all profiles that are here. A connection without a profile, of another program, stays, as in the app, and so does what begins while the command runs. A command in another terminal that is only waiting for a code is not known to anybody, and goes on. Ctrl-C there ends it.
+It means what there was when it asked the service: a connection by its name, and whatever the app had begun by then or does by itself. If somebody clicks "Connect" a moment later, that goes on.
+Nothing to disconnect is no error. `--all` is for all profiles that are here. A connection without a profile, of another program, stays, as in the app, and so does what somebody begins while the command runs. A command in another terminal that is only waiting for a code is not known to anybody, and goes on. Ctrl-C there ends it.
 
 `toggle` ends a connection that is there, or being made, and makes one otherwise.
 
-**The words of others** are never among ours. What a server answers, and the words of OpenVPN, are on a line of their own, in quotation marks, and in the JSON in `reply` or `reason`. Characters that could change something in a terminal are left out everywhere, from the names of profiles too.
+**The words of others** are never among ours. What a server answers, and the words of OpenVPN, are on a line of their own, in quotation marks, and in the JSON in `reply` or `reason`. A quotation mark in them cannot end ours. Whatever looks like a credential is `<redacted>` there, as [in the log](#code-copy-show-and-log). Characters that could change something in a terminal are left out everywhere, from the names of profiles too.
 
 ### `code`, `copy`, `show` and `log`
 
 - **`code`** prints the code and the seconds that are left, and to a file or a program the code alone. It does not count as used by that: the app does not know what becomes of it. `code -c` and `copy` put it on the clipboard as [the app does](#clipboard). The command is over long before it has to go from there again, so a second
-  `passtunnel` without a window stays for that time. A silent update [waits](WINDOWS_INSTALLER.md#by-itself) for it, as for every `passtunnel`.
+  `passtunnel` without a window stays for that time, and up to five minutes longer if another program does not let go of the clipboard. A silent update [waits](WINDOWS_INSTALLER.md#by-itself) for it, as for every `passtunnel`.
 - **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `is_default`, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: there is no default profile, everything is encrypted, and the configuration is no file that somebody could open.
 - **`log`** prints what PassTunnel did for a profile: connecting, codes, the sign-in, the reason for an end, by the app and by the command. That is what the Mac shows with `--activity`, which is accepted here and changes nothing. `source` is always `activity`. `--follow` works with it, unlike on the Mac.
+  Whatever looks like a credential comes out as `<redacted>`, in the text and in the JSON: the saved password and code secret of the profile, tokens and answers to a challenge of OpenVPN, and what stands behind `password=`, `otp:` and the like. Where Windows cannot decrypt what is saved, over SSH for example, only the last two.
   OpenVPN's own log, which is the Mac's `raw`, belongs to the service, and only administrators can read it: `%ProgramFiles%\PassTunnel\state\openvpn.log`.
 - **`version`** has `version` and `app_path`. There is no build number on Windows, and the service always comes with the same installer.
 
@@ -205,7 +208,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another
   program of the same user can: Windows has no boundary there.
 - A file is written beside the old one and then takes its place, so it is always the old one or the new one.
-- **The app and `passtunnel` write the same files.** Whoever changes `used-codes`, `session.json`, `networks.json` or the activity has `changing` open meanwhile, and reads the file anew first, so nothing of the other one is lost. If one does not get it within 5 seconds, it sends no code: a code that cannot be written down is not sent.
+- **The app and `passtunnel` write the same files.** Whoever changes `used-codes`, `session.json`, `networks.json` or the activity has `changing` open meanwhile, and reads the file anew first, so nothing of the other one is lost. If one does not get it within 5 seconds, it sends no code: a code that cannot be written down is not sent. The other files it leaves as they are. Then a line is missing in the activity, the next start asks once more about an overlap, or the app takes a connection for one of another program: it shows it, and does not make it again when it is lost.
 - **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
 - Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account, and a profile that asks for something, as damaged and leaves it alone. Such a
   profile has `"version": 2` for that: 0.9.2 would send its password without the code. All other files keep version 1.
