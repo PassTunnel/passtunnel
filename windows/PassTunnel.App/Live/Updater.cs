@@ -57,7 +57,7 @@ public enum Started
     /// It closes the app and shows a window.
     ByAdministrator,
 
-    /// It waits a minute for the app to end by itself, and shows nothing.
+    /// It shows nothing. When it has unpacked and looked at everything, it waits a minute for the app to end by itself.
     ByService
 }
 
@@ -75,6 +75,9 @@ public interface IUpdateInstaller
 
     /// Whether the app is open in the Windows session of somebody else. A silent update does not close it.
     bool IsOpenElsewhere { get; }
+
+    /// Whether the setup of a silent update has nothing left to do before the app ends. Until then it can still give up, and nobody has to miss the app.
+    bool WaitsForApp { get; }
 
     /// The version before, if the installation of this one was cut off, for example by a loss of power. Null otherwise.
     ReleaseVersion? Unfinished { get; }
@@ -221,7 +224,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     }
 
     /// <returns>Without the statement when this copy could not install the release with it, for example because the key has changed. Then only its page is offered.</returns>
-    private async Task<Release> Prove(Release release, CancellationToken cancel)
+    public async Task<Release> Prove(Release release, CancellationToken cancel)
     {
         if (key == null || release.Statement == null) return release;
         using var text = new MemoryStream();
@@ -298,7 +301,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         catch (ServiceFailure) { return installer.Last is { ExitCode: null } running && running.Version == about.Version ? new(UpdateCodes.Started) : null; }
     }
 
-    /// For a silent update: downloads it and keeps it. Without the statement, which the daily look has read already: that is counted.
+    /// For a silent update: downloads it and keeps it. Without the statement, which was read before.
     /// <exception cref="UpdateFailed">Nothing is there.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
     public async Task<UpdateStatement> Fetch(Release release, CancellationToken cancel)
@@ -324,7 +327,8 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         {
             using var held = folder.Open();
             if (held == null || installer.Last is { ExitCode: null }) return new(UpdateCodes.InProgress);
-            if (!await IsWhole(about)) return new(UpdateCodes.NotGenuine);
+            // Also when only the statement is gone or another one: then it is downloaded anew.
+            if (Kept != about || !await IsWhole(about)) return new(UpdateCodes.NotGenuine);
             return mayStart() ? await Hand(about, inBackground: true) : new(UpdateCodes.Later);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }

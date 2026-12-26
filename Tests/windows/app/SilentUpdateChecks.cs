@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.Shared;
@@ -15,8 +16,11 @@ internal static class SilentUpdateChecks
         ("silent update: the signed file is read once a day, as without it", ReadsOnce),
         ("silent update: it waits for a good moment, and for two minutes of it", Waits),
         ("silent update: the download stays over a restart, and is not made again", Stays),
+        ("silent update: what the user has looked for is installed too, without waiting for the next daily look", AfterCheck),
+        ("silent update: what a look has found is still known after a restart", KnownAfterRestart),
         ("silent update: what is not wanted any more is deleted", NotWanted),
         ("silent update: a file that was changed on the disk goes nowhere", Changed),
+        ("silent update: a file that somebody has deleted is downloaded again", Gone),
         ("silent update: another genuine version that takes its place at the last moment goes nowhere", OtherChoice),
         ("silent update: Windows never asks, whatever the service says", NeverAsks),
         ("silent update: a bad moment is no failure, and is tried again after ten minutes", BadMoments),
@@ -28,6 +32,7 @@ internal static class SilentUpdateChecks
         ("silent update: failures are tried again after 1, 6 and 24 hours, and said after three", Spacing),
         ("silent update: how it ended is known after a restart", AfterRestart),
         ("silent update: the app stays when the user is back", StaysOpen),
+        ("silent update: the app stays until the setup waits for nothing else, and what is in its way is not tried for ever", StaysUntilAsked),
         ("silent update: an app that was started meanwhile does not leave", OtherApp),
         ("silent update: a click has the last word", ClickWins),
         ("silent update: the settings say when it was updated last", LastUpdated),
@@ -171,12 +176,101 @@ internal static class SilentUpdateChecks
         Same((1, "6 5", 1), (Tried(world), Downloads(world), world.Releases.Asked), "after the restarts");
     }
 
+    private static void AfterCheck()
+    {
+        // The daily look is then a day away.
+        var world = Closed();
+        world.Desktop.IsWindowVisible = true;
+        world.App.Settings.CheckNow.Execute(null);
+        Pass(world, 900);
+        Same(("", 0, 1), (Downloads(world), Tried(world), world.Releases.Asked), "while the window is open");
+        world.Desktop.IsWindowVisible = false;
+        Pass(world, 90);
+        Same("6 5", Downloads(world), "after it was closed");
+        Pass(world, 150);
+        Same((1, "6 5", 1, true), (Tried(world), Downloads(world), world.Releases.Asked, world.Desktop.HasExited), "after two quiet minutes");
+
+        // A click whose setup gave up, because the app was opened again. As it was on a real PC.
+        world = Closed();
+        world.Desktop.IsWindowVisible = true;
+        world.App.Settings.CheckNow.Execute(null);
+        world.Loop.Settle();
+        UpdateChecks.Click(world);
+        Pass(world, 5);
+        Same((1, UpdateStep.Installing), (Tried(world), world.App.Settings.Step), "the click");
+        world.Installer.Last = new(Newer, UpdateResult.AppOpen, world.Time.GetUtcNow());
+        Restart(world);
+        Answers(world, "update_started");
+        Pass(world, 8 * 60);
+        Same(1, Tried(world), "in the pause after it");
+        Pass(world, 6 * 60);
+        Same((2, true, true), (Tried(world), world.Installer.Handed[^1].InBackground, world.Desktop.HasExited), "after the pause");
+
+        // Not when it is turned off, nor when this copy cannot install it.
+        foreach (var isOff in new[] { true, false })
+        {
+            world = Closed();
+            if (isOff) world.App.Settings.InstallsAutomatically = false;
+            else world.Releases.Answer = world.Releases.Answer!.Replace(".update", ".other");
+            world.App.Settings.CheckNow.Execute(null);
+            Pass(world, 900);
+            Same(("", 0, UpdateState.Available), (Downloads(world), Tried(world), world.App.Settings.Update), isOff ? "turned off" : "without a signature");
+        }
+    }
+
+    private static void KnownAfterRestart()
+    {
+        // The PC is turned off before the download is done. The small file is not read again, because it is counted.
+        foreach (var isDaily in new[] { true, false })
+        {
+            var world = Closed();
+            world.Releases.Assets.Remove(5);
+            if (!isDaily) world.App.Settings.CheckNow.Execute(null);
+            Pass(world, 90);
+            Same("6 5", Downloads(world), "before");
+            world.Releases.Assets[5] = UpdateChecks.Installer;
+            Restart(world);
+            Pass(world, 50);
+            Same("6 5", Downloads(world), "right after the start, when there may be no network yet");
+            Pass(world, 190);
+            Same(("6 5 5", 1, 1), (Downloads(world), Tried(world), world.Releases.Asked), isDaily ? "after a daily look" : "after one of the user");
+        }
+        // Whoever changes the file gets nothing installed that is not ours.
+        foreach (var (what, from, to) in new[] { ("no numbers", "\"Installer\":5", "\"Installer\":-5"), ("another file", "\"Statement\":6", "\"Statement\":5"), ("another version", "v9.8.7", "v9.8.8") })
+        {
+            var world = Closed();
+            world.Desktop.IsWindowVisible = true;
+            world.App.Settings.CheckNow.Execute(null);
+            world.Loop.Settle();
+            var text = Encoding.UTF8.GetString(world.Files.Read("updates.json")!);
+            That(text.Contains(from), $"{what}: {text}");
+            world.Files.Write("updates.json", Encoding.UTF8.GetBytes(text.Replace(from, to)));
+            Restart(world);
+            Pass(world, 900);
+            Same((0, 1), (Tried(world), world.Releases.Asked), what);
+        }
+    }
+
+    private static void TakenBack(World world, string answer)
+    {
+        foreach (var one in new[] { answer, null })
+        {
+            world.Releases.Answer = one;
+            world.App.Settings.CheckNow.Execute(null);
+            world.Loop.Settle();
+        }
+        Same(UpdateState.Failed, world.App.Settings.Update, "the second look");
+    }
+
     private static void NotWanted()
     {
         foreach (var (what, change) in new (string, Action<World>)[]
         {
             ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
-            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); })
+            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); }),
+            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); }),
+            ("taken back, and then no answer", w => TakenBack(w, "[]")),
+            ("without its signature, and then no answer", w => TakenBack(w, w.Releases.Answer!.Replace(".update", ".other")))
         })
         {
             foreach (var isLate in new[] { false, true })
@@ -222,9 +316,32 @@ internal static class SilentUpdateChecks
             // A signature can end in an A already.
             var file = world.UpdateFolder.Files[name];
             world.UpdateFolder.Files[name] = [.. file[..^2], (byte)(file[^2] == 'A' ? 'B' : 'A'), 10];
-            if (name == UpdateFolder.Statement) Restart(world);
+            if (name == UpdateFolder.Installer)
+            {
+                Pass(world, 200);
+                Same((0, 0), (Tried(world), world.UpdateFolder.Files.Count), name);
+                continue;
+            }
+            // A start does not take it for an update, and it is downloaded anew.
+            Restart(world);
+            Same(0, world.UpdateFolder.Files.Count, $"{name}: after the start");
             Pass(world, 200);
-            Same((0, 0), (Tried(world), world.UpdateFolder.Files.Count), name);
+            Same((1, "6 5 5"), (Tried(world), Downloads(world)), name);
+            That(world.Installer.Handed[0].Statement.SequenceEqual(world.Releases.Assets[6]), $"{name}: what the service got");
+        }
+    }
+
+    private static void Gone()
+    {
+        foreach (var name in new[] { UpdateFolder.Installer, UpdateFolder.Statement })
+        {
+            var world = Closed();
+            Pass(world, 90);
+            world.UpdateFolder.Files.Remove(name);
+            Pass(world, 200);
+            Same((0, "6 5"), (Tried(world), Downloads(world)), name);
+            Pass(world, 70 * 60);
+            Same((1, "6 5 5"), (Tried(world), Downloads(world)), $"{name}: later");
         }
     }
 
@@ -312,7 +429,10 @@ internal static class SilentUpdateChecks
         foreach (var (what, change) in new (string, Action<World>)[]
         {
             ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
-            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); })
+            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); }),
+            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); }),
+            ("taken back, and then no answer", w => TakenBack(w, "[]")),
+            ("without its signature, and then no answer", w => TakenBack(w, w.Releases.Answer!.Replace(".update", ".other")))
         })
         {
             var world = Closed();
@@ -447,6 +567,38 @@ internal static class SilentUpdateChecks
         Same((2, true), (Tried(world), world.Desktop.HasExited), "later");
     }
 
+    private static void StaysUntilAsked()
+    {
+        foreach (var code in new[] { 25, 27, 30, 28 })
+        {
+            var world = Closed();
+            world.Installer.WaitsForApp = false;
+            Pass(world, 400);
+            Same((1, false), (Tried(world), world.Desktop.HasExited), $"{code}: while the setup is at work");
+            var tries = 1;
+            // The setup has worked for nothing, although nobody has missed the app. With 28 the user had the window open, and that says nothing about the next time.
+            foreach (var minutes in code switch { 28 => [10, 10, 10, 10, 10], 30 => new[] { 60, 6 * 60, 24 * 60 }, _ => [10, 60, 6 * 60] })
+            {
+                world.Installer.Last = new(Newer, code, Start);
+                Pass(world, 10);
+                world.Time.Set(world.Time.GetUtcNow().AddMinutes(minutes - 4));
+                Pass(world, 200);
+                Same(tries, Tried(world), $"{code}: too early for {minutes} minutes");
+                Pass(world, 400);
+                Same((++tries, false), (Tried(world), world.Desktop.HasExited), $"{code}: after {minutes} minutes");
+            }
+            world.Installer.Last = new(Newer, code, Start);
+            Pass(world, 10);
+            Same(code != 28, world.App.Settings.ShowsCannotUpdate, $"{code}: whether it has given up");
+        }
+        var good = Closed();
+        good.Installer.WaitsForApp = false;
+        Pass(good, 400);
+        good.Installer.WaitsForApp = true;
+        Pass(good, 10);
+        That(good.Desktop.HasExited, "the setup waits for it");
+    }
+
     private static void OtherApp()
     {
         var world = Closed();
@@ -497,12 +649,32 @@ internal static class SilentUpdateChecks
 
     private static void NoAnswer()
     {
-        var world = Closed();
-        world.Releases.Assets.Remove(5);
-        Pass(world, 50 * 60);
-        Same("6 5", Downloads(world), "in the first hour");
-        world.Releases.Assets[5] = UpdateChecks.Installer;
-        Pass(world, 20 * 60);
-        Same(("6 5 5", 1), (Downloads(world), Tried(world)), "after an hour");
+        foreach (var isDaily in new[] { true, false })
+        {
+            var world = Closed();
+            world.Releases.Assets.Remove(5);
+            if (!isDaily) world.App.Settings.CheckNow.Execute(null);
+            Pass(world, 50 * 60);
+            Same("6 5", Downloads(world), "in the first hour");
+            world.Releases.Assets[5] = UpdateChecks.Installer;
+            Pass(world, 20 * 60);
+            Same(("6 5 5", 1), (Downloads(world), Tried(world)), "after an hour");
+        }
+        // A click before that does not count again either.
+        var clicked = Closed();
+        clicked.Releases.Assets.Remove(5);
+        Pass(clicked, 120);
+        clicked.Releases.Assets[5] = UpdateChecks.Installer;
+        UpdateChecks.Click(clicked);
+        Pass(clicked, 5);
+        Same(("6 5 5", 1), (Downloads(clicked), Tried(clicked)), "a click after a download that failed");
+        // Not even the small file: once by the daily look, and once for the download.
+        var without = Closed();
+        without.Releases.Assets.Remove(6);
+        Pass(without, 50 * 60);
+        Same("6 6", Downloads(without), "without the small file");
+        without.Releases.Assets[6] = UpdateChecks.Signed(Newer.ToString(), UpdateChecks.Installer);
+        Pass(without, 20 * 60);
+        Same(("6 6 6 5", 1), (Downloads(without), Tried(without)), "without the small file, after an hour");
     }
 }

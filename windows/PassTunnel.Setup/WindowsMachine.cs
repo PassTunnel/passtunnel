@@ -275,7 +275,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         var commands = ProcessesOf(Command);
         if (running.Count + commands.Count == 0) return;
         using var self = Process.GetCurrentProcess();
-        if (running.Any(process => process.SessionId == self.SessionId)) Update.NoteApp();
+        Update.NoteApp(running.Select(process => process.SessionId).Where(session => session == self.SessionId));
         AskToClose(running.Where(process => process.SessionId == self.SessionId));
         foreach (var session in running.Select(process => process.SessionId).Where(session => session != self.SessionId && session != 0).Distinct()) Tell((uint)session);
         // Whoever did not listen. The windows and files of other people belong to other users.
@@ -291,24 +291,34 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    /// Those of the silent update itself have a minute: the app ends when the installer has started, and `passtunnel update` too.
+    /// Those of the silent update itself have a minute: `passtunnel update` has ended when the installer began, and the app ends when it reads that this waits for it.
     public bool AppEnds()
     {
         Person.ReachOthers();
-        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+        var running = ProcessesOf(App).Select(process => (Process: process, Session: process.SessionId)).ToList();
+        Update.NoteApp(running.Select(app => app.Session));
+        using var key = Registry.LocalMachine.OpenSubKey(RecordKey, writable: true);
+        key?.SetValue(UpdateResult.WaitsForApp, 1);
+        try
         {
-            if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
-            if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
+            for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+            {
+                if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
+                if (clock.Elapsed <= TimeSpan.FromMinutes(1)) continue;
+                Update.ForgetApp(running.Where(app => !app.Process.HasExited).Select(app => app.Session));
+                return false;
+            }
         }
+        finally { key?.DeleteValue(UpdateResult.WaitsForApp, throwOnMissingValue: false); }
     }
 
-    /// In the Windows session where this runs, not in that of somebody else.
-    public static bool IsAppRunning
+    /// The Windows session where this runs.
+    public static int OwnSession
     {
         get
         {
             using var self = Process.GetCurrentProcess();
-            return RunsAppIn(self.SessionId);
+            return self.SessionId;
         }
     }
 

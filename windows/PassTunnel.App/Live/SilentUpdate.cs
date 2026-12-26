@@ -13,7 +13,7 @@ public sealed class SilentUpdate
     /// <param name="IsRunning">The service has taken it. How it ended, only the next app learns, unless this one could not leave.</param>
     /// <param name="IsByUser">The button did it, and the user wants to know.</param>
     /// <param name="HasLeft">The app has ended for it.</param>
-    /// <param name="Leaves">How often it has ended for nothing, whatever the reason was.</param>
+    /// <param name="Leaves">How often the setup has worked for nothing, whatever the reason was. Not when the app was in its way.</param>
     private sealed record Tries(string Version, int Failures = 0, DateTimeOffset NotBefore = default, bool IsRunning = false, bool IsByUser = false, bool HasLeft = false, int Leaves = 0);
 
     private const string FileName = "attempts.json";
@@ -21,7 +21,7 @@ public sealed class SilentUpdate
     /// So often it has to fail before the settings say so.
     private const int Many = 3;
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(5), Quiet = TimeSpan.FromMinutes(2), Asleep = TimeSpan.FromSeconds(30), BadMoment = TimeSpan.FromMinutes(10), NoAnswer = TimeSpan.FromHours(1);
-    private static readonly TimeSpan[] Pauses = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)], AfterLeaving = [BadMoment, TimeSpan.FromHours(1), TimeSpan.FromHours(6)];
+    private static readonly TimeSpan[] Pauses = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)], AfterNothing = [BadMoment, TimeSpan.FromHours(1), TimeSpan.FromHours(6)];
 
     private readonly AppState app;
     private readonly Updates updates;
@@ -74,16 +74,18 @@ public sealed class SilentUpdate
         {
             if (!IsTime()) return;
             Settle();
-            // The setup waits a minute for it. Whoever has opened the window meanwhile, or does not want the update any more, keeps the app, and the setup gives up.
-            if (!hasHanded || tries is not { IsRunning: true, IsByUser: false } running || !IsIdle || !IsWanted || IsOutdated(ReleaseVersion.Parse(running.Version))) return;
+            // Whoever has opened the window meanwhile, or does not want the update any more, keeps the app, and the setup gives up after a minute.
+            if (!hasHanded || tries is not { IsRunning: true, IsByUser: false } running || !updater.Installer.WaitsForApp || !IsIdle || !IsWanted || IsOutdated(ReleaseVersion.Parse(running.Version))) return;
             Keep(running with { HasLeft = true });
             leave();
             return;
         }
         if (kept != null && (!IsWanted || IsOutdated(kept.Version))) Drop();
         if (!IsWanted || shown.Step != UpdateStep.None || shown.Update == UpdateState.Checking) return;
-        if (updates.Proven is { } release && release.Version != kept?.Version && !IsOutdated(release.Version))
+        if (updates.Found is { } release && release.Version != kept?.Version && !IsOutdated(release.Version))
         {
+            // Without the proof the user has just looked for it, and may click the button.
+            if (!updates.MayAsk || release.Proof == null && desktop.IsWindowOpen) return;
             if (IsPaused(release.Version) || noAnswerAt is { } at && time.GetElapsedTime(at) < NoAnswer) return;
             download = Download(release);
             return;
@@ -105,16 +107,15 @@ public sealed class SilentUpdate
         return true;
     }
 
-    /// Not wanted any more, or taken back. When nobody answers, what was found before still holds.
-    private bool IsOutdated(ReleaseVersion? version) =>
-        version is { IsBeta: true } && !shown.GetsBetas || shown.Update is UpdateState.UpToDate or UpdateState.Available && shown.NewVersion != version;
+    /// Not wanted any more, or taken back.
+    private bool IsOutdated(ReleaseVersion? version) => version is { IsBeta: true } && !shown.GetsBetas || updates.IsTakenBack(version);
 
     private bool IsPaused(ReleaseVersion version) =>
         // Longer than the longest pause: the clock was set back.
         tries is { } last && last.Version == version.ToString() && (HasGivenUp || last.NotBefore - time.GetUtcNow() is var left && left > TimeSpan.Zero && left <= Pauses[^1]);
 
-    /// Whatever is in the way seems to stay, and each try would close the app again. Until there is another version, or a click.
-    private bool HasGivenUp => tries is { } last && last.Leaves > AfterLeaving.Length;
+    /// Whatever is in the way seems to stay, and each try unpacks everything and may close the app. Until there is another version, or a click.
+    private bool HasGivenUp => tries is { } last && last.Leaves > AfterNothing.Length;
 
     private void Drop()
     {
@@ -128,7 +129,7 @@ public sealed class SilentUpdate
         try
         {
             (kept, loading) = (null, release.Version);
-            kept = await updater.Fetch(release, stop.Token);
+            kept = await updater.Fetch(await updates.Prove(release, stop.Token), stop.Token);
             (goodSince, noAnswerAt) = (null, null);
         }
         catch (OperationCanceledException) { }
@@ -161,7 +162,7 @@ public sealed class SilentUpdate
         finally { isAsking = false; }
     }
 
-    /// The service has it, and its setup waits until this app has ended. A click starts anew.
+    /// The service has it, and its setup will wait until this app has ended. A click starts anew.
     public void Started(ReleaseVersion version, bool isByUser)
     {
         hasHanded = true;
@@ -184,30 +185,32 @@ public sealed class SilentUpdate
         if (version == null || last?.Version == version && last.ExitCode == null) return;
         var code = last?.Version == version ? last.ExitCode!.Value : 1;
         hasHanded = false;
+        // The app was in its way when it has not left, and the user will have closed the window by the next time.
+        var isForNothing = running.HasLeft || !running.IsByUser && code != UpdateResult.AppOpen;
         if (code == 0) Keep(null);
-        else if (UpdateResult.IsOnlyLater(code)) Later(version, running.HasLeft);
-        else Failed(version, running.HasLeft);
+        else if (UpdateResult.IsOnlyLater(code)) Later(version, isForNothing);
+        else Failed(version, isForNothing);
         if (code != 0 && running.IsByUser) shown.Problem = UpdateProblem.Failed;
     }
 
     /// What is known of its tries, for the next one.
-    /// <param name="hasLeft">The app has just ended for nothing.</param>
-    private Tries Of(ReleaseVersion version, bool hasLeft = false)
+    /// <param name="isForNothing">The setup has just worked for nothing.</param>
+    private Tries Of(ReleaseVersion version, bool isForNothing = false)
     {
         var known = tries?.Version == version.ToString() ? tries with { IsRunning = false, IsByUser = false, HasLeft = false } : new(version.ToString());
-        return hasLeft ? known with { Leaves = known.Leaves + 1 } : known;
+        return isForNothing ? known with { Leaves = known.Leaves + 1 } : known;
     }
 
-    /// <param name="hasLeft">Then the icon was gone for a moment. If what is in the way stays, that must not happen every ten minutes, nor for ever.</param>
-    private void Later(ReleaseVersion version, bool hasLeft = false)
+    /// <param name="isForNothing">Then the PC had work for a minute or two, and perhaps the icon was gone. If what is in the way stays, that must not happen every ten minutes, nor for ever.</param>
+    private void Later(ReleaseVersion version, bool isForNothing = false)
     {
-        var next = Of(version, hasLeft);
-        Keep(next with { NotBefore = time.GetUtcNow() + (hasLeft ? Pause(AfterLeaving, next.Leaves) : BadMoment) });
+        var next = Of(version, isForNothing);
+        Keep(next with { NotBefore = time.GetUtcNow() + (isForNothing ? Pause(AfterNothing, next.Leaves) : BadMoment) });
     }
 
-    private void Failed(ReleaseVersion version, bool hasLeft = false)
+    private void Failed(ReleaseVersion version, bool isForNothing = false)
     {
-        var next = Of(version, hasLeft);
+        var next = Of(version, isForNothing);
         next = next with { Failures = next.Failures + 1 };
         Keep(next with { NotBefore = time.GetUtcNow() + Pause(Pauses, next.Failures) });
     }

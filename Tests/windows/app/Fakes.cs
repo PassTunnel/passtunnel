@@ -518,6 +518,9 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
     public ReleaseVersion? Unfinished { get; set; }
     public bool IsOpenElsewhere { get; set; }
 
+    /// Usually it is so far at once.
+    public bool WaitsForApp { get; set; } = true;
+
     /// Of the service, one after the other, and the last one again and again. Null: it does not run.
     public Queue<Reply?> Replies { get; } = new([null]);
 

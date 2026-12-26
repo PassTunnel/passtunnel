@@ -460,7 +460,8 @@
   <data name="UpdateDownloading" xml:space="preserve"><value>Downloading version {0}</value></data>
   <data name="UpdateStarting" xml:space="preserve"><value>Preparing version {0}</value></data>
   <data name="UpdateAsking" xml:space="preserve"><value>Windows asks for administrator rights</value></data>
-  <data name="UpdateInstalling" xml:space="preserve"><value>The installer is running. PassTunnel closes and opens again when it is done</value></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>Installing the update. PassTunnel closes at the end and opens again by itself</value></data>
+  <data name="UpdateAtWork" xml:space="preserve"><value>PassTunnel is being updated. That takes a minute or two. If it does not open by itself then, open it again.</value></data>
   <data name="UpdateCut" xml:space="preserve"><value>The download did not finish. Nothing was changed. Check the internet connection and try again.</value></data>
   <data name="UpdateNotGenuine" xml:space="preserve"><value>The download is not the update it should be, so it is not installed. Nothing was changed.</value></data>
   <data name="UpdateNoRoom" xml:space="preserve"><value>There is not enough space on the disk for the update. Nothing was changed.</value></data>

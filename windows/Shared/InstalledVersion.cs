@@ -42,6 +42,12 @@ public static class UpdateResult
     /// `Last`: of the last one that was started. `Done`: version and time of the last one that worked.
     public const string Last = "LastUpdate", Done = "Updated";
 
+    /// There as long as the setup of a silent update has looked at everything and waits only for the app to end, which then ends itself (issue #462).
+    public const string WaitsForApp = "WaitsForApp";
+
+    /// The setup's exit code when the app or the command did not end for it.
+    public const int AppOpen = 28;
+
     /// The setup's exit codes for a bad moment: files in use, a connection, an open app. Nothing has failed and nothing was changed then.
-    public static bool IsOnlyLater(int code) => code is 25 or 27 or 28;
+    public static bool IsOnlyLater(int code) => code is 25 or 27 or AppOpen;
 }

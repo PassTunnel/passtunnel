@@ -175,8 +175,6 @@ internal static class Update
         {
             offspring = new();
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
-            // The app closes itself as soon as it hears that the installer runs.
-            if (chosen.By is { } by && WindowsMachine.RunsAppIn(by.Session)) NoteApp();
             var start = new ProcessStartInfo(Installer, Words(chosen)) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
             // The usual one belongs to the person, whose programs could change what the installer puts there.
             (start.Environment["TEMP"], start.Environment["TMP"]) = (temporary, temporary);
@@ -194,8 +192,14 @@ internal static class Update
         void OpenApp()
         {
             if (!File.Exists(AppMark)) return;
-            if (chosen.By is not { } by) { if (!WindowsMachine.IsAppRunning) Person.Start(WindowsMachine.App); }
-            else if (!WindowsMachine.RunsAppIn(by.Session)) Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, WordsForApp(by));
+            var session = chosen.By?.Session ?? WindowsMachine.OwnSession;
+            if (File.ReadAllLines(AppMark).Contains($"{session}")) OpenAgain(() => WindowsMachine.RunsAppIn(session), Start, Thread.Sleep);
+
+            void Start()
+            {
+                if (chosen.By is { } by) Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, WordsForApp(by));
+                else Person.Start(WindowsMachine.App);
+            }
         }
 
         FileStream Take()
@@ -261,6 +265,18 @@ internal static class Update
         }
     }
 
+    /// An app that was started just before the result was written down has read that an update is at work, and is about to end.
+    /// So the one that runs is only the one that is wanted if it is still there after ten seconds.
+    internal static void OpenAgain(Func<bool> runs, Action start, Action<TimeSpan> pause)
+    {
+        for (var looks = 0; runs(); looks++)
+        {
+            if (looks == 40) return;
+            pause(TimeSpan.FromMilliseconds(250));
+        }
+        start();
+    }
+
     /// For the installer and the setup that it runs, which goes on alone when somebody ends the installer. That of another installer is none of ours.
     /// <param name="isSilent">Then it has a limit. Another one can show a message that somebody has to read, and until then nobody knows how it ended.</param>
     /// <returns>The exit code of the installer.</returns>
@@ -289,10 +305,21 @@ internal static class Update
     /// For the installer. From the service without windows, which nobody would see, and never with the word that a connection may end.
     internal static string Words(Chosen chosen) => chosen.By != null ? "/S /UPDATE" : chosen.EndsConnection ? "/UPDATE /ENDS" : "/UPDATE";
 
-    /// The installer closes the app now. If the person had ended it before, it would not be opened again.
-    public static void NoteApp()
+    /// The app is closed now, or asked to end. If the person had ended it before, also while the installer was unpacking, it is not opened again.
+    /// Up to 1.9.2-beta.2 the copy notes it as soon as the installer starts, because the app ends then. It only looks whether the file is there.
+    /// <param name="sessions">The Windows sessions where it runs.</param>
+    public static void NoteApp(IEnumerable<int> sessions)
     {
-        try { if (Directory.Exists(Folder)) File.WriteAllBytes(AppMark, []); }
+        var lines = sessions.Distinct().Select(session => $"{session}").ToArray();
+        try { if (lines.Length > 0 && Directory.Exists(Folder)) File.WriteAllLines(AppMark, lines); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// The app has not ended there for the setup, which gives up. If the person ends it from now on, it is not opened again.
+    /// The file stays: it can also be from a copy that only looks whether it is there.
+    public static void ForgetApp(IEnumerable<int> sessions)
+    {
+        try { if (File.Exists(AppMark)) File.WriteAllLines(AppMark, File.ReadAllLines(AppMark).Except(sessions.Select(session => $"{session}")).ToArray()); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
@@ -323,6 +350,8 @@ internal static class Update
     {
         using var key = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key, writable: true);
         var now = string.Create(CultureInfo.InvariantCulture, $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}");
+        // Left by a setup that was ended while it waited.
+        key?.DeleteValue(UpdateResult.WaitsForApp, throwOnMissingValue: false);
         key?.SetValue(UpdateResult.Last, string.Create(CultureInfo.InvariantCulture, $"{version} {(code is { } known ? known : "-")} {now}"));
         if (code == 0) key?.SetValue(UpdateResult.Done, $"{version} {now}");
     }

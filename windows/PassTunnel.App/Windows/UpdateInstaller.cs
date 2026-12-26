@@ -121,6 +121,11 @@ internal sealed class UpdateInstaller : IUpdateInstaller
     public LastUpdate? Last => Recorded(values => LastUpdate.Read(() => values(UpdateResult.Last) as string,
         () => new[] { "PassTunnel.Setup.exe", "installer.exe" }.Any(program => Runs(Path.Combine(Folder + ".update", program), ifUnknown: false))));
 
+    public bool WaitsForApp => Recorded(values => values(UpdateResult.WaitsForApp)) != null;
+
+    /// For an app that has just been started. It would be in the way of the files, and the update would fail.
+    public static bool IsAtWork => new UpdateInstaller() is { IsInstalled: true, Last.ExitCode: null };
+
     public LastUpdate? Updated => Recorded(values => LastUpdate.ReadDone(values(UpdateResult.Done) as string));
 
     /// Not while an installer is still at it.
