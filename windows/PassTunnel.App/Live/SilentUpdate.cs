@@ -107,9 +107,9 @@ public sealed class SilentUpdate
         return true;
     }
 
-    /// Not wanted any more, or taken back. When nobody answers, what was found before still holds.
+    /// Not wanted any more, or taken back, perhaps only its signature. When nobody answers, what was found before still holds.
     private bool IsOutdated(ReleaseVersion? version) =>
-        version is { IsBeta: true } && !shown.GetsBetas || shown.Update is UpdateState.UpToDate or UpdateState.Available && shown.NewVersion != version;
+        version is { IsBeta: true } && !shown.GetsBetas || shown.Update is UpdateState.UpToDate || shown.Update is UpdateState.Available && (shown.NewVersion != version || !shown.InstallsUpdates);
 
     private bool IsPaused(ReleaseVersion version) =>
         // Longer than the longest pause: the clock was set back.
@@ -130,7 +130,7 @@ public sealed class SilentUpdate
         try
         {
             (kept, loading) = (null, release.Version);
-            kept = await updater.Fetch(release, stop.Token);
+            kept = await updater.Fetch(await updates.Prove(release, stop.Token), stop.Token);
             (goodSince, noAnswerAt) = (null, null);
         }
         catch (OperationCanceledException) { }

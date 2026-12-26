@@ -224,7 +224,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
     }
 
     /// <returns>Without the statement when this copy could not install the release with it, for example because the key has changed. Then only its page is offered.</returns>
-    private async Task<Release> Prove(Release release, CancellationToken cancel)
+    public async Task<Release> Prove(Release release, CancellationToken cancel)
     {
         if (key == null || release.Statement == null) return release;
         using var text = new MemoryStream();
@@ -301,7 +301,7 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         catch (ServiceFailure) { return installer.Last is { ExitCode: null } running && running.Version == about.Version ? new(UpdateCodes.Started) : null; }
     }
 
-    /// For a silent update: downloads it and keeps it. Without the statement if a daily look has read that already: it is counted.
+    /// For a silent update: downloads it and keeps it. Without the statement, which was read before.
     /// <exception cref="UpdateFailed">Nothing is there.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
     public async Task<UpdateStatement> Fetch(Release release, CancellationToken cancel)
@@ -327,7 +327,8 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         {
             using var held = folder.Open();
             if (held == null || installer.Last is { ExitCode: null }) return new(UpdateCodes.InProgress);
-            if (!await IsWhole(about)) return new(UpdateCodes.NotGenuine);
+            // Also when only the statement is gone or another one: then it is downloaded anew.
+            if (Kept != about || !await IsWhole(about)) return new(UpdateCodes.NotGenuine);
             return mayStart() ? await Hand(about, inBackground: true) : new(UpdateCodes.Later);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }

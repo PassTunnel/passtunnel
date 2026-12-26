@@ -20,6 +20,7 @@ internal static class SilentUpdateChecks
         ("silent update: what a look has found is still known after a restart", KnownAfterRestart),
         ("silent update: what is not wanted any more is deleted", NotWanted),
         ("silent update: a file that was changed on the disk goes nowhere", Changed),
+        ("silent update: a file that somebody has deleted is downloaded again", Gone),
         ("silent update: another genuine version that takes its place at the last moment goes nowhere", OtherChoice),
         ("silent update: Windows never asks, whatever the service says", NeverAsks),
         ("silent update: a bad moment is no failure, and is tried again after ten minutes", BadMoments),
@@ -219,7 +220,7 @@ internal static class SilentUpdateChecks
 
     private static void KnownAfterRestart()
     {
-        // The PC is turned off before the download is done. What a daily look has read is not read again, because it is counted.
+        // The PC is turned off before the download is done. The small file is not read again, because it is counted.
         foreach (var isDaily in new[] { true, false })
         {
             var world = Closed();
@@ -232,7 +233,7 @@ internal static class SilentUpdateChecks
             Pass(world, 50);
             Same("6 5", Downloads(world), "right after the start, when there may be no network yet");
             Pass(world, 190);
-            Same((isDaily ? "6 5 5" : "6 5 6 5", 1, 1), (Downloads(world), Tried(world), world.Releases.Asked), isDaily ? "after a daily look" : "after one of the user");
+            Same(("6 5 5", 1, 1), (Downloads(world), Tried(world), world.Releases.Asked), isDaily ? "after a daily look" : "after one of the user");
         }
         // Whoever changes the file gets nothing installed that is not ours.
         foreach (var (what, from, to) in new[] { ("no numbers", "\"Installer\":5", "\"Installer\":-5"), ("another file", "\"Statement\":6", "\"Statement\":5"), ("another version", "v9.8.7", "v9.8.8") })
@@ -255,7 +256,8 @@ internal static class SilentUpdateChecks
         foreach (var (what, change) in new (string, Action<World>)[]
         {
             ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
-            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); })
+            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); }),
+            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); })
         })
         {
             foreach (var isLate in new[] { false, true })
@@ -313,6 +315,20 @@ internal static class SilentUpdateChecks
             Pass(world, 200);
             Same((1, "6 5 5"), (Tried(world), Downloads(world)), name);
             That(world.Installer.Handed[0].Statement.SequenceEqual(world.Releases.Assets[6]), $"{name}: what the service got");
+        }
+    }
+
+    private static void Gone()
+    {
+        foreach (var name in new[] { UpdateFolder.Installer, UpdateFolder.Statement })
+        {
+            var world = Closed();
+            Pass(world, 90);
+            world.UpdateFolder.Files.Remove(name);
+            Pass(world, 200);
+            Same((0, "6 5"), (Tried(world), Downloads(world)), name);
+            Pass(world, 70 * 60);
+            Same((1, "6 5 5"), (Tried(world), Downloads(world)), $"{name}: later");
         }
     }
 
@@ -400,7 +416,8 @@ internal static class SilentUpdateChecks
         foreach (var (what, change) in new (string, Action<World>)[]
         {
             ("turned off", w => w.App.Settings.InstallsAutomatically = false), ("looking turned off", w => w.App.Settings.CheckForUpdates = false),
-            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); })
+            ("taken back", w => { w.Releases.Answer = "[]"; w.App.Settings.CheckNow.Execute(null); }),
+            ("without its signature", w => { w.Releases.Answer = w.Releases.Answer!.Replace(".update", ".other"); w.App.Settings.CheckNow.Execute(null); })
         })
         {
             var world = Closed();
@@ -617,12 +634,24 @@ internal static class SilentUpdateChecks
 
     private static void NoAnswer()
     {
-        var world = Closed();
-        world.Releases.Assets.Remove(5);
-        Pass(world, 50 * 60);
-        Same("6 5", Downloads(world), "in the first hour");
-        world.Releases.Assets[5] = UpdateChecks.Installer;
-        Pass(world, 20 * 60);
-        Same(("6 5 5", 1), (Downloads(world), Tried(world)), "after an hour");
+        foreach (var isDaily in new[] { true, false })
+        {
+            var world = Closed();
+            world.Releases.Assets.Remove(5);
+            if (!isDaily) world.App.Settings.CheckNow.Execute(null);
+            Pass(world, 50 * 60);
+            Same("6 5", Downloads(world), "in the first hour");
+            world.Releases.Assets[5] = UpdateChecks.Installer;
+            Pass(world, 20 * 60);
+            Same(("6 5 5", 1), (Downloads(world), Tried(world)), "after an hour");
+        }
+        // Not even the small file: once by the daily look, and once for the download.
+        var without = Closed();
+        without.Releases.Assets.Remove(6);
+        Pass(without, 50 * 60);
+        Same("6 6", Downloads(without), "without the small file");
+        without.Releases.Assets[6] = UpdateChecks.Signed(Newer.ToString(), UpdateChecks.Installer);
+        Pass(without, 20 * 60);
+        Same(("6 6 6 5", 1), (Downloads(without), Tried(without)), "without the small file, after an hour");
     }
 }

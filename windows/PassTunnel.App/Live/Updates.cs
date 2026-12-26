@@ -279,6 +279,22 @@ public sealed class Updates
         return found;
     }
 
+    /// `Found` with its proof. That is read once and kept, because it is counted.
+    /// <exception cref="UpdateFailed">There is no answer, or this copy cannot install it.</exception>
+    /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
+    public async Task<Release> Prove(Release release, CancellationToken cancel)
+    {
+        if (release.Proof != null) return release;
+        var proven = await updater.Prove(release, cancel);
+        if (proven.Proof == null) throw new UpdateFailed(proven.Statement == null ? UpdateProblem.NotGenuine : UpdateProblem.NoAnswer);
+        if (Found == release)
+        {
+            Found = proven;
+            Save();
+        }
+        return proven;
+    }
+
     private void Save()
     {
         if (last is not { } at) return;

@@ -15,6 +15,8 @@ function Assert-OnlyOurs([string]$Title, [switch]$Message) {
     $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class)" }
     if ($seen.Count) { throw "She saw: $($words -join '; ')" }
     if ($Message -and $said.Count -notin 1, 2) { throw "The message was there $($said.Count) times." }
+    # The second one came when the update was over, and simply stayed.
+    if ($Message -and $said.Count -eq 1) { $notShown.Add('that an app which is opened shortly before the end of an update leaves one behind') }
     "no question of Windows, and no window but the app$(if ($Message) { ' and its message' })"
 }
 
@@ -27,7 +29,8 @@ function Assert-StaysUntilAsked([int]$Skip, $Sent) {
         # In this order: whoever is gone before the setup says that it waits has left too early.
         $isGone = $old -and $old.HasExited
         $log = @(Get-Content -LiteralPath $setupLog | Select-Object -Skip $Skip)
-        if ($log -like '*Waiting until PassTunnel is closed*') { break }
+        $asked = $log -like '*Waiting until PassTunnel is closed*' | Select-Object -First 1
+        if ($asked) { break }
         # It has ended without an update.
         if ((Test-Path -LiteralPath "$($Sent.Path).reply") -and !($log -like '*Updating PassTunnel*')) { throw 'No update began.' }
         if ($log -like '*The installer has started*') {
@@ -42,6 +45,8 @@ function Assert-StaysUntilAsked([int]$Skip, $Sent) {
     }
     if (!$old) { throw 'The app was not seen.' }
     if (!$old.WaitForExit(20000)) { throw 'The app stays, and the setup waits for it.' }
+    # Both can have come since the last look. The log has whole seconds.
+    if ($old.ExitTime.ToUniversalTime() -lt [DateTimeOffset]::Parse($asked.Split(' ')[0]).UtcDateTime) { throw "The app has left at $($old.ExitTime.ToUniversalTime().ToString('HH:mm:ss.fff')), before the setup waits for it: $asked" }
 }
 # What starts the update runs meanwhile, because it can end before the installer has unpacked. What it says comes first.
 function Invoke-Begin([string]$Program, [string[]]$Words, [int]$Expected, [int]$Seconds) {

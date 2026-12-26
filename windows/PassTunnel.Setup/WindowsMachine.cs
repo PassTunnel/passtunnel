@@ -309,17 +309,25 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         finally { key?.DeleteValue(UpdateResult.WaitsForApp, throwOnMissingValue: false); }
     }
 
-    /// In the Windows session where this runs, not in that of somebody else.
-    public static bool IsAppRunning
+    /// The Windows session where this runs.
+    public static int OwnSession
     {
         get
         {
             using var self = Process.GetCurrentProcess();
-            return RunsAppIn(self.SessionId);
+            return self.SessionId;
         }
     }
 
     public static bool RunsAppIn(int session) => ProcessesOf(App).Any(process => process.SessionId == session);
+
+    /// <param name="since">In UTC. One that was started later does not count.</param>
+    public static bool RunsAppIn(int session, DateTime since) => ProcessesOf(App).Any(process =>
+    {
+        try { return process.SessionId == session && process.StartTime.ToUniversalTime() <= since; }
+        // It has just ended.
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+    });
     public static bool RunsAppBeside(int session) => ProcessesOf(App).Any(process => process.SessionId != session);
 
     private static List<Process> ProcessesOf(string program) =>

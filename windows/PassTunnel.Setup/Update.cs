@@ -192,9 +192,15 @@ internal static class Update
         void OpenApp()
         {
             if (!File.Exists(AppMark)) return;
-            if (chosen.By is not { } by) OpenAgain(() => WindowsMachine.IsAppRunning, () => Person.Start(WindowsMachine.App), Thread.Sleep);
-            else if (File.ReadAllLines(AppMark).Contains($"{by.Session}"))
-                OpenAgain(() => WindowsMachine.RunsAppIn(by.Session), () => Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, WordsForApp(by)), Thread.Sleep);
+            var (session, noted) = (chosen.By?.Session ?? WindowsMachine.OwnSession, File.GetLastWriteTimeUtc(AppMark));
+            if (!File.ReadAllLines(AppMark).Contains($"{session}")) return;
+            OpenAgain(() => WindowsMachine.RunsAppIn(session, since: noted), () => WindowsMachine.RunsAppIn(session), Start, Thread.Sleep);
+
+            void Start()
+            {
+                if (chosen.By is { } by) Person.StartIn((uint)by.Session, by.Sid, WindowsMachine.App, WordsForApp(by));
+                else Person.Start(WindowsMachine.App);
+            }
         }
 
         FileStream Take()
@@ -261,9 +267,11 @@ internal static class Update
     }
 
     /// An app that was started just before the result was written down has read that an update is at work, and is about to end.
-    /// So the one that runs is only the one that is wanted if it is still there after ten seconds.
-    internal static void OpenAgain(Func<bool> runs, Action start, Action<TimeSpan> pause)
+    /// So one that was started meanwhile is only the one that is wanted if it is still there after ten seconds.
+    /// <param name="stayed">The one from before has not ended for the setup. If the person ends it now, it is not opened again.</param>
+    internal static void OpenAgain(Func<bool> stayed, Func<bool> runs, Action start, Action<TimeSpan> pause)
     {
+        if (stayed()) return;
         for (var looks = 0; runs(); looks++)
         {
             if (looks == 40) return;
