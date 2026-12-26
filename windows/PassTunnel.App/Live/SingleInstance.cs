@@ -15,7 +15,7 @@ public sealed class SingleInstance : IDisposable
     private readonly FileStream file;
     private readonly CancellationTokenSource stop = new();
 
-    /// What the pipe can say. After `End` comes a byte with a length, and so many bytes of text: see `CommandNews`.
+    /// What the pipe can say. After `End` come two bytes with a length, and so many bytes of text: see `CommandNews`.
     private const byte Show = 1, Leave = 2, Look = 3, End = 4;
 
     private SingleInstance(FileStream file, string pipe, Action onSecond, Action? onUpdate, Action<CommandNews>? onCommand)
@@ -80,8 +80,8 @@ public sealed class SingleInstance : IDisposable
     public static void Tell(string folder, CommandNews news)
     {
         if (!IsRunning(folder)) return;
-        var text = Encoding.UTF8.GetBytes($"{news.Profile}\n{news.Session}");
-        Tell(PipeOf(folder), !news.IsEnd ? [Look] : [End, checked((byte)text.Length), .. text]);
+        var text = Encoding.UTF8.GetBytes($"{news.Profile}\n{news.Sessions}\n{news.At?.UtcTicks}");
+        Tell(PipeOf(folder), !news.IsEnd ? [Look] : [End, (byte)text.Length, checked((byte)(text.Length >> 8)), .. text]);
     }
 
     private static void Tell(string pipe, byte[] what)
@@ -125,10 +125,12 @@ public sealed class SingleInstance : IDisposable
                             onCommand?.Invoke(new());
                             break;
                         case End:
-                            await pipe.ReadExactlyAsync(what, limit.Token);
-                            var text = new byte[what[0]];
+                            var length = new byte[2];
+                            await pipe.ReadExactlyAsync(length, limit.Token);
+                            var text = new byte[length[0] | length[1] << 8];
                             await pipe.ReadExactlyAsync(text, limit.Token);
-                            if (Encoding.UTF8.GetString(text).Split('\n') is [var profile, var session]) onCommand?.Invoke(new(IsEnd: true, profile, session));
+                            if (Encoding.UTF8.GetString(text).Split('\n') is [var profile, var sessions, var at])
+                                onCommand?.Invoke(new(IsEnd: true, profile, sessions, long.TryParse(at, out var ticks) ? new DateTimeOffset(ticks, TimeSpan.Zero) : null));
                             break;
                         default:
                             onSecond();
@@ -157,7 +159,11 @@ public sealed class SingleInstance : IDisposable
 
 /// What `passtunnel` says to an app that runs. It never waits for an answer: the service knows what is connected, and both ask it.
 /// <param name="IsEnd">The user wants the end of something, as with a click on "Disconnect". Otherwise there is a new connection, or one less.</param>
-/// <param name="Profile">Which one ends. Empty: all of them.</param>
-/// <param name="Session">The only connection that may end, as `Reply.SessionId`. Empty: whatever the app does with this profile, also a wait for a code or
-/// for the next try.</param>
-public sealed record CommandNews(bool IsEnd = false, string Profile = "", string Session = "");
+/// <param name="Profile">Which one it is about. Empty: all of them.</param>
+/// <param name="Sessions">The connections that are to end, by `Reply.SessionId`, with a space between two.</param>
+/// <param name="At">When the command asked the service which there are. Whatever the app has been doing since before then ends too, also a wait for a code or for
+/// the next try, which the service knows nothing of. What somebody has begun after it goes on. Null: only the connections that are named.</param>
+public sealed record CommandNews(bool IsEnd = false, string Profile = "", string Sessions = "", DateTimeOffset? At = null)
+{
+    public bool Names(string session) => Sessions.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(session);
+}

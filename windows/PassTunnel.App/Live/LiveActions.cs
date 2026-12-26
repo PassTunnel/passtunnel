@@ -607,12 +607,15 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id)?.Tunnel;
 
     /// Whether the service can be used. Also finds a connection that was up before the app started.
-    public async void CheckService()
+    public void CheckService() => CheckService(hasNews: false);
+
+    /// <param name="hasNews">Something has changed just now, and an answer that is on its way can be from before. Otherwise that answer will do: the setup page
+    /// asks every few seconds, and a slow service would never be done with it.</param>
+    private async void CheckService(bool hasNews)
     {
         if (isChecking)
         {
-            // The answer that is on its way can be from before.
-            checksAgain = true;
+            checksAgain |= hasNews;
             return;
         }
         (isChecking, lastCheck) = (true, time.GetTimestamp());
@@ -643,11 +646,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         if (!news.IsEnd)
         {
-            CheckService();
+            CheckService(hasNews: true);
             return;
         }
         foreach (var profile in app.Profiles.Where(profile => profile.IsVpn && (news.Profile == "" || news.Profile == profile.Id)).ToList())
-            if (news.Session == "" ? profile.IsActive : news.Session == HeldBy(profile)) Disconnect(profile);
+            if (HeldBy(profile) is { } held && news.Names(held) || news.At is { } at && (profile.Connection is Connection.Reconnecting || connector.HasSince(profile, at)))
+                Disconnect(profile);
     }
 
     void IConnectorEvents.Seen(Reply reply)

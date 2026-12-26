@@ -45,9 +45,11 @@ internal sealed partial class Runner
         var comparison = new Comparison(store, from.Library.Value, networks, knowsLast: !asked.Force);
         var connecting = new Connecting(profile, from, store, networks, reply => comparison.Conflict(profile.Id, reply), log, Say);
         IReadOnlyList<(Reply Other, TunnelOverlap Overlap)> overlaps = [];
+        Task? limit = null;
         if (TunnelStatus.SessionOf(profile.Id, reply) is { } there)
         {
             Say(Connecting.Elsewhere(NameOf(profile)));
+            limit = Limit();
             connecting.Follow(there);
         }
         else
@@ -58,13 +60,14 @@ internal sealed partial class Runner
             foreach (var (other, overlap) in overlaps) Warn(NameOf(profile), NameOf(other), overlap);
             var (password, code) = await AskForNeeds(profile);
             Say($"Connecting {NameOf(profile)}…");
-            connecting.Begin(password, code);
+            limit = Limit();
+            connecting.Begin(password, code, limit);
         }
 
         var stopped = Stopped;
-        await Task.WhenAny(connecting.Over, stopped, asked.Timeout is { } seconds ? Task.Delay(TimeSpan.FromSeconds(seconds), from.Time) : stopped);
+        await Task.WhenAny(connecting.Over, stopped, limit ?? stopped);
         if (!connecting.Over.IsCompleted) await GiveUp(profile, connecting);
-        if (await connecting.Over is { } failure) throw await Explain(profile, failure, networks);
+        if (await connecting.Over is { } failure) throw connecting.Problem ?? await Explain(profile, failure, networks);
 
         var up = connecting.Up!;
         if (asked.Json)
@@ -80,6 +83,8 @@ internal sealed partial class Runner
         if (from.App.IsRunning) await from.App.Tell(new());
         else if (!asked.NoApp && from.App.Open() is { } reason) Say(reason);
         return 0;
+
+        Task? Limit() => asked.Timeout is { } seconds ? Task.Delay(TimeSpan.FromSeconds(seconds), from.Time) : null;
     }
 
     /// Ctrl-C.
@@ -96,9 +101,10 @@ internal sealed partial class Runner
     /// The time is over, or the user does not want it any more. What the app or another terminal has begun goes on.
     private async Task GiveUp(StoredProfile profile, Connecting connecting)
     {
-        var isCancelled = from.Cancel.IsCancellationRequested;
-        if (isCancelled && connecting.IsOwn) Say("Cancelling…");
-        var isOver = await connecting.Stop();
+        var (isCancelled, isOwn) = (from.Cancel.IsCancellationRequested, connecting.IsOwn);
+        var stopping = connecting.Stop();
+        if (isCancelled && isOwn) Say("Cancelling…");
+        var isOver = await stopping;
         const string mayBeUp = "The PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.";
         if (!isCancelled) throw new CommandProblem("timeout", $"{NameOf(profile)} did not connect within {asked.Timeout} seconds.") { Detail = isOver ? null : mayBeUp };
         if (!isOver) Say(mayBeUp);
@@ -173,7 +179,7 @@ internal sealed partial class Runner
         var seeLog = $"“passtunnel log {profile.Id}” shows what happened.";
         var notSent = failure.SignInSent ? "" : " Your sign-in was not sent.";
         // The line of the profile that the service does not take.
-        var reason = failure.Line is { } line ? $"{line.Label}: {line.Text}" + (failure.Reason == null ? "" : $" ({failure.Reason})") : failure.Reason;
+        var reason = RedactorOf(profile).Redact(failure.Line is { } line ? $"{line.Label}: {line.Text}" + (failure.Reason == null ? "" : $" ({failure.Reason})") : failure.Reason);
         var (code, message, hint) = (failure.Kind, kind) switch
         {
             (_, "cancelled") => ("connect_failed", "The connection attempt was cancelled.", null),
@@ -253,10 +259,13 @@ internal sealed partial class Runner
     /// <returns>Whether there was anything to end.</returns>
     private async Task<bool> End(IReadOnlyList<StoredProfile> profiles)
     {
+        var at = from.Time.GetUtcNow();
         var reply = await Ask();
         var waiting = profiles.Where(profile => IsReconnecting(profile.Id)).ToList();
-        // First the app. It would take the end for a loss, and it can be about to make the connection again.
-        await from.App.Tell(new(IsEnd: true, asked.All ? "" : profiles[0].Id));
+        // First the app. It would take the end for a loss, and it can be about to make the connection again. It can take a while to hear this, so it is also told
+        // which connections are meant: what somebody begins there meanwhile is not.
+        var meant = profiles.Select(profile => TunnelStatus.SessionOf(profile.Id, reply)?.SessionId).OfType<string>();
+        await from.App.Tell(new(IsEnd: true, asked.All ? "" : profiles[0].Id, string.Join(' ', meant), at));
 
         var limit = Task.Delay(TimeSpan.FromSeconds(asked.Timeout ?? Invocation.DefaultTimeout), from.Time);
         var hadAny = await End(profiles, reply, limit);

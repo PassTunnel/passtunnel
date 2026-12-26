@@ -58,8 +58,8 @@ internal static class ClipboardHelper
         catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException) { return 1; }
         Thread.Sleep(TimeSpan.FromSeconds(Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(what.AsSpan(HashLength)), 1, 600)));
         var clipboard = new WindowsClipboard();
-        // Another program can have it open.
-        for (var attempt = 0; attempt < 30; attempt++)
+        // Another program can have it open. Five minutes, because nobody else takes the secret away again.
+        for (var attempt = 0; attempt < 300; attempt++)
         {
             if (clipboard.Clear(what[..HashLength])) return 0;
             Thread.Sleep(1000);

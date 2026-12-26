@@ -12,28 +12,33 @@ internal sealed class Connecting : IConnectorEvents
     /// The app shows "Connecting" when it hears of it. Before this moment the service would not know of it yet.
     private static readonly TimeSpan UntilItIsKnown = TimeSpan.FromSeconds(1);
 
+    /// For the end of it, and for an app that has to hear of that after the end is there.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10), ForTheApp = TimeSpan.FromSeconds(1);
+
     private readonly Around from;
     private readonly Action<string> say;
     private readonly string name;
+    private readonly ProfileStore store;
     private readonly Networks networks;
     private readonly Connector connector;
     private readonly ProfileState state;
     private readonly TaskCompletionSource<Failure?> over = new();
+    private Task? limit;
     private string? mine;
-    private bool isReplaced;
+    private bool isReplaced, isRefused;
     private Connection? last;
 
     /// <param name="conflict">As in `Connector`.</param>
     /// <param name="say">Tells the user what is going on.</param>
     public Connecting(StoredProfile profile, Around from, ProfileStore store, Networks networks, Func<Reply, Failure?> conflict, ActivityLog log, Action<string> say)
     {
-        (this.from, this.networks, this.say, name) = (from, networks, say, Plain.Line(profile.Name) ?? "");
+        (this.from, this.store, this.networks, this.say, name) = (from, store, networks, say, Plain.Line(profile.Name) ?? "");
         var preferences = Preferences.Load(from.Files);
         state = ProfileState.WithoutWindow(profile.Id);
         state.PropertyChanged += Changed;
         connector = new(
             from.Service, store, from.Library.Value, new UsedCodes(from.Files, from.Protector, from.Time), from.Files, from.Time, () => preferences.WaitForFreshCode, this,
-            () => false, (_, reply) => conflict(reply), log);
+            () => false, (_, reply) => Changed() ?? conflict(reply), log, () => from.Cancel.IsCancellationRequested || limit is { IsCompleted: true });
     }
 
     /// The app, another terminal or another program has begun it, and may be the one to end it.
@@ -49,8 +54,13 @@ internal sealed class Connecting : IConnectorEvents
     /// Whether the connection that there is, or will be, is the one that this command has asked for. Only such a one may it end.
     public bool IsOwn => mine != null && !isReplaced && connector.HeldBy(state) == mine;
 
-    public void Begin(string? password, string? code)
+    /// Why it came to nothing, if that is the profile itself.
+    public CommandProblem? Problem { get; private set; }
+
+    /// <param name="limit">Over when nothing may be sent any more.</param>
+    public void Begin(string? password, string? code, Task? limit)
     {
+        this.limit = limit;
         connector.Connect(state, password, code, looks: true);
         mine = connector.HeldBy(state);
     }
@@ -62,11 +72,24 @@ internal sealed class Connecting : IConnectorEvents
     public async Task<bool> Stop()
     {
         if (!IsOwn) return true;
-        // The app may show it by now, and must not take its end for a loss.
-        await from.App.Tell(new(IsEnd: true, state.Id, mine!));
+        // Before anything else, so that nothing is sent from here on.
         var stopping = connector.Stop(state, mine);
-        await Task.WhenAny(stopping, Task.Delay(TimeSpan.FromSeconds(10), from.Time));
-        return stopping.IsCompleted && await stopping;
+        var patience = Task.Delay(Patience, from.Time);
+        // The app may show it by now, and must not take its end for a loss. One that hangs keeps nobody from the end.
+        var telling = from.App.Tell(new(IsEnd: true, state.Id, mine!));
+        await Task.WhenAny(stopping, patience);
+        await Task.WhenAny(telling, Task.Delay(ForTheApp, from.Time));
+        return stopping.IsCompleted && await stopping && !isRefused;
+    }
+
+    /// The app can have changed the profile, or deleted it, while somebody typed a password here or while this waited for a code. Asked right before each sign-in.
+    private Failure? Changed()
+    {
+        var isSame = store.IsAsRead(state.Id);
+        if (isSame == true) return null;
+        Problem = isSame == null ? new("profile_not_found", $"Profile “{state.Id}” was deleted meanwhile. Your sign-in was not sent.")
+            : new("destination_changed", $"Profile “{state.Id}” was changed meanwhile. Your sign-in was not sent. Run the command again.");
+        return new(FailureKind.Other);
     }
 
     private void Changed(object? sender, PropertyChangedEventArgs change)
@@ -98,7 +121,9 @@ internal sealed class Connecting : IConnectorEvents
         say(Elsewhere(name));
     }
     void IConnectorEvents.Postponed(ProfileState profile) { }
-    void IConnectorEvents.ServiceSeen(ServiceState service) { }
+
+    /// The service no longer answers a user who is not in the group any more. It ends the connections then, but nobody has said so.
+    void IConnectorEvents.ServiceSeen(ServiceState service) => isRefused = service == ServiceState.NoAccess;
     void IConnectorEvents.Ended(IReadOnlyCollection<SessionEnd> last) { }
     void IConnectorEvents.Seen(Reply reply) { }
 }
@@ -107,6 +132,7 @@ internal sealed class Connecting : IConnectorEvents
 internal sealed class Ending : IConnectorEvents
 {
     private readonly Connector connector;
+    private bool isRefused;
 
     public Ending(Around from, ProfileStore store) => connector = new(
         from.Service, store, from.Library.Value, new UsedCodes(from.Files, from.Protector, from.Time), from.Files, from.Time, () => false, this, () => false, (_, _) => null, log: null);
@@ -122,14 +148,17 @@ internal sealed class Ending : IConnectorEvents
             connector.Adopt(state, session);
             meant[state] = session.SessionId ?? "";
         }
-        return [.. (await connector.StopAll(meant.Keys, meant)).Select(state => state.Id)];
+        var stillUp = await connector.StopAll(meant.Keys, meant);
+        return [.. (isRefused ? [.. meant.Keys] : stillUp).Select(state => state.Id)];
     }
 
     void IConnectorEvents.CameUp(ProfileState profile, TunnelInfo? tunnel) { }
     void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp) { }
     void IConnectorEvents.Replaced(ProfileState profile) { }
     void IConnectorEvents.Postponed(ProfileState profile) { }
-    void IConnectorEvents.ServiceSeen(ServiceState service) { }
+
+    /// As in `Connecting`.
+    void IConnectorEvents.ServiceSeen(ServiceState service) => isRefused |= service == ServiceState.NoAccess;
     void IConnectorEvents.Ended(IReadOnlyCollection<SessionEnd> last) { }
     void IConnectorEvents.Seen(Reply reply) { }
 }

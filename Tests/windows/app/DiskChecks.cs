@@ -99,6 +99,8 @@ internal static class DiskChecks
         const int others = 6, codes = 12;
         var folder = NewFolder();
         var time = new FakeTime(() => new Loop(), Start);
+        // Of a profile that is gone there is no log.
+        new DiskFiles(folder).Write("profiles/work.json", "{}"u8);
         var given = new int[codes];
         var problems = new List<Exception>();
         using var start = new Barrier(others);
@@ -157,7 +159,8 @@ internal static class DiskChecks
         using (SingleInstance.Start(folder, () => shows++, onCommand: heard.Add))
         {
             That(SingleInstance.IsRunning(folder), "it does not run");
-            foreach (var news in new CommandNews[] { new(), new(IsEnd: true), new(IsEnd: true, "work"), new(IsEnd: true, "work", new string('a', 32)), new() })
+            foreach (var news in new CommandNews[] { new(), new(IsEnd: true), new(IsEnd: true, "work"), new(IsEnd: true, "work", new string('a', 32)),
+                new(IsEnd: true, "", string.Join(' ', Enumerable.Range(0, 9).Select(number => new string($"{number}"[0], 32))), Start), new() })
             {
                 SingleInstance.Tell(folder, news);
                 That(heard.TryTake(out var what, 5000), $"nothing was heard of {news}");

@@ -58,7 +58,7 @@ internal sealed class CommandProblem(string code, string message) : Exception(me
         "profile_not_found" or "not_connected" => 3,
         "input_required" or "cancelled" => 4,
         "helper_not_installed" or "helper_unavailable" => 5,
-        "connect_failed" or "server_unreachable" or "credentials_rejected" or "credentials_missing" or "other_vpn_active" => 6,
+        "connect_failed" or "server_unreachable" or "credentials_rejected" or "credentials_missing" or "other_vpn_active" or "destination_changed" => 6,
         "timeout" => 7,
         _ => 1
     };

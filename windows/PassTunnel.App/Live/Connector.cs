@@ -39,9 +39,10 @@ public interface IConnectorEvents
 /// with the same profile, the service takes one and refuses the other before it looks at the sign-in, and that one then follows what is there.
 /// <param name="conflict">Why a profile cannot be beside the connections in this reply to `status`, if that is certain before the service tries.</param>
 /// <param name="log">Null for one that only ends connections.</param>
+/// <param name="isCancelled">Whether nobody wants a connection any more, although `Stop` was not called yet. Asked right before a sign-in goes out.</param>
 public sealed class Connector(
     IService service, ProfileStore store, Library library, UsedCodes used, IFiles files, TimeProvider time, Func<bool> waitsForFreshCode,
-    IConnectorEvents events, Func<bool> hasMoved, Func<ProfileState, Reply, Failure?> conflict, ActivityLog? log)
+    IConnectorEvents events, Func<bool> hasMoved, Func<ProfileState, Reply, Failure?> conflict, ActivityLog? log, Func<bool>? isCancelled = null)
 {
     /// Longer than `PipeClient` waits, which is longer than the service takes.
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(95), DisconnectLimit = TimeSpan.FromSeconds(30);
@@ -83,6 +84,9 @@ public sealed class Connector(
 
         /// It was no time to begin, so nothing was sent.
         public bool IsPostponed { get; set; }
+
+        /// Since when somebody wants this connection, or this app knows of it. Null for one that begins by itself: that is still the one before.
+        public DateTimeOffset? Since { get; set; }
         public Connection.Up? Up { get; set; }
         public long? CodeEnd { get; set; }
         public DateTimeOffset SentAt { get; set; }
@@ -132,8 +136,9 @@ public sealed class Connector(
 
         /// From here on it is about another connection, which this process did not make.
         /// <param name="record">Of the command line, or of the app, if one of them has. Without it nobody has said anything about this connection.</param>
-        public void Replace(string session, SessionRecord? record)
+        public void Replace(string session, SessionRecord? record, DateTimeOffset now)
         {
+            Since = now;
             (Session, Up, SentAt, EndedAt, SecondsLeft, Drops) = (session, null, When(record), null, null, record?.Drops);
             (IsSent, IsUnwanted, WasUnwanted, IsOthers) = (true, false, record is null or { IsUnwanted: true }, record != null);
         }
@@ -152,6 +157,9 @@ public sealed class Connector(
     /// The names of the connections that this app has asked for, or went on with after a new start.
     private readonly HashSet<string> own = [];
 
+    /// Those of them whose sign-in this very process has sent.
+    private readonly HashSet<string> signedIn = [];
+
     /// How the last connection of each profile ended, with the number of the question that was the last one before the answer.
     private readonly Dictionary<string, (SessionEnd End, int Asked)> ends = [];
     private int asked;
@@ -167,8 +175,12 @@ public sealed class Connector(
     /// Changes with each attempt that begins or ends.
     private int changes;
 
+    /// Whether what goes on with this profile is no newer than this. What the app does by itself never is.
+    public bool HasSince(ProfileState profile, DateTimeOffset at) => Find(profile) is { } attempt && (attempt.Since is not { } since || since <= at);
+
     private void Begin(Attempt attempt)
     {
+        if (!attempt.IsAutomatic) attempt.Since = time.GetUtcNow();
         attempts.Add(attempt);
         changes++;
     }
@@ -255,12 +267,15 @@ public sealed class Connector(
 
     /// Why no sign-in may follow by itself, if there is a reason. The service only remembers the last end of each profile. If that is not one of this app's,
     /// another program has tried to connect since the connection was lost. Nobody knows what came before that one, so it does not matter how it ended.
+    ///
+    /// The command line is another program too, until its connection is up: a sign-in of it that was refused counts like any other, also while its record
+    /// is still there.
     public Failure? Meanwhile(ProfileState profile, Reply reply)
     {
         // Without `LastEnd` it is a service that has just started, or the program did not say which profile it was.
         var isUnnamed = reply is { Sessions: [], LastEnd: null } && (reply.SignInSent || reply.Code == "sign_in_refused");
         var last = TunnelStatus.EndOf(profile.Id, reply);
-        if (!isUnnamed && (last == null || last.SessionId is { } name && IsOwn(name))) return null;
+        if (!isUnnamed && (last == null || last.SessionId is { } name && (signedIn.Contains(name) || last.ConnectMilliseconds != null && IsOwn(name)))) return null;
         var (code, isSent, wasUp) = isUnnamed ? (reply.Code, reply.SignInSent, false) : (last!.Code, last.SignInSent, last.ConnectMilliseconds != null);
         if (code == "sign_in_refused") return new(FailureKind.SignInRejected, true);
         if (wasUp) return new(FailureKind.Dropped, true, Failures.Explain(last!)!.Why, Stopped: StopReason.NotLost);
@@ -457,7 +472,7 @@ public sealed class Connector(
         var text = attempt.Up == null ? Texts.ActivityTaken : record != null ? Texts.ActivityCommand : Texts.ActivityReplaced;
         // The service has one connection for each profile, so that one is over.
         if (attempt.HasRecord) Forget(attempt);
-        attempt.Replace(session.SessionId ?? "", record);
+        attempt.Replace(session.SessionId ?? "", record, time.GetUtcNow());
         events.Replaced(attempt.Profile);
         Save(attempt);
         attempt.Profile.NotSet = [];
@@ -520,6 +535,7 @@ public sealed class Connector(
             // In doubt it was sent: whatever goes wrong from here on, only the service's word changes that.
             attempt.IsSent = stored.SignsIn;
             own.Add(attempt.Session);
+            signedIn.Add(attempt.Session);
             Save(attempt);
             profile.Connection = new Connection.Connecting();
             log?.Add(profile.Id, ActivityEvent.Connecting(stored.Server, stored.Transport));
@@ -590,6 +606,12 @@ public sealed class Connector(
     /// code was sent.
     private async Task<Answer> Send(Attempt attempt, Request connect)
     {
+        // This thread hears of Ctrl-C only after what it is doing, and that can have waited for a file of the app.
+        if (isCancelled?.Invoke() == true)
+        {
+            _ = attempt.RequestStop();
+            return new(null, new ServiceFailure(null, mayHaveSent: false));
+        }
         var asking = Ask(connect, ConnectLimit);
         await Task.WhenAny(asking, attempt.Stopped);
         while (!asking.IsCompleted)
@@ -606,6 +628,7 @@ public sealed class Connector(
     private async Task<Failure?> Follow(Attempt attempt, Reply? found)
     {
         var silent = 0;
+        var start = time.GetTimestamp();
         while (true)
         {
             if (found == null) await Task.WhenAny(attempt.Stopped, Task.Delay(Poll, time));
@@ -647,7 +670,11 @@ public sealed class Connector(
                 // Beside other connections the reply itself is about one of those, and so is its detail.
                 var detail = last?.Detail ?? (all.Sessions is [] && last == all.LastEnd ? all.Detail : null);
                 var end = last == null ? new Reply("disconnected") : new Reply(last.Code, detail, last.SignInSent, Reason: last.Reason, LastEnd: last);
-                return Failures.Explain(Echo.WithoutServer(end), attempt.IsSent, attempt.Up != null, attempt.SecondsLeft, hasMoved(), NameOf(end.Detail));
+                // Of one that never came up, the service knows whether the sign-in was sent. Whoever only waited for it does not.
+                var isSent = attempt.Up == null && last != null ? last.SignInSent : attempt.IsSent;
+                var failure = Failures.Explain(Echo.WithoutServer(end), isSent, attempt.Up != null, attempt.SecondsLeft, hasMoved(), NameOf(end.Detail));
+                // That is for the user to read. No other sign-in follows from it by itself.
+                return attempt.Up == null && attempt.IsSent ? failure with { IsTemporary = false } : failure;
             }
             // The service ends the connection of a user who was removed from the group, but does not answer that user any more.
             else if (answer.Failure!.State == ServiceState.NoAccess)
@@ -660,6 +687,9 @@ public sealed class Connector(
                     attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong,
                     IsTemporary: attempt.Up != null && answer.Failure.State == ServiceState.NotRunning);
             }
+            // It does not answer at all. A connect of this process does not wait longer for its reply either. One that is up goes on until the service says more.
+            else if (answer.Failure.State == null && attempt.Up == null && time.GetElapsedTime(start) >= ConnectLimit)
+                return Failures.Explain(answer.Failure, attempt.IsSent);
         }
     }
 

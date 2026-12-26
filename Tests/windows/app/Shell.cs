@@ -13,15 +13,21 @@ internal sealed class Shell : ITerminal, IOpenApp
     private readonly StringWriter output = new() { NewLine = "\r\n" }, errors = new() { NewLine = "\r\n" };
     private readonly CancellationTokenSource stop = new();
     private Task<int> running = null!;
+    private bool isKilled;
 
     /// What somebody would type. A question that is not in it is waited at.
     public Dictionary<string, string?> Answers { get; init; } = [];
     public bool CanAsk { get; init; }
+
+    /// What happens while somebody thinks about the answer.
+    public Action? WhileAsked { get; init; }
     public bool ShowsOutput { get; init; } = true;
     public Dictionary<string, string> Variables { get; init; } = [];
 
     /// Why the app cannot be opened from here.
     public string? KeepsClosed { get; init; }
+    /// The app hangs, and hears what it is told so many seconds later.
+    public double HearsAfter { get; init; }
     public bool HasLibrary { get; init; } = true;
     public bool HasClipboard { get; init; } = true;
 
@@ -40,7 +46,7 @@ internal sealed class Shell : ITerminal, IOpenApp
             world.Files, world.Protector, new(() => HasLibrary ? World.Library : throw new DllNotFoundException()), world.Service, world.Time, this, this,
             (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", stop.Token);
         world.Loop.Beside.Add(own);
-        own.IsOver = () => running is { IsCompleted: true };
+        own.IsOver = () => isKilled || running is { IsCompleted: true };
         SynchronizationContext.SetSynchronizationContext(own);
         try { running = Runner.Run(args, from, Variables.GetValueOrDefault, (asked, _) => Task.FromResult(asked.Check ? 8 : 0)); }
         finally { SynchronizationContext.SetSynchronizationContext(before); }
@@ -62,10 +68,16 @@ internal sealed class Shell : ITerminal, IOpenApp
     /// Ctrl-C.
     public Shell Cancel()
     {
-        stop.Cancel();
+        Press();
         world.Loop.Settle();
         return this;
     }
+
+    /// Ctrl-C while its thread is busy with something else.
+    public void Press() => stop.Cancel();
+
+    /// Its process is gone, and what it has written down stays.
+    public void Kill() => isKilled = true;
 
     /// <returns>What it wrote to the output, without the end of the line.</returns>
     public string Ends(int exit, string what = "", bool showsCode = false)
@@ -100,6 +112,7 @@ internal sealed class Shell : ITerminal, IOpenApp
     Task<string?> ITerminal.Ask(string question)
     {
         errors.Write(question);
+        WhileAsked?.Invoke();
         if (!Answers.TryGetValue(question, out var answer)) return new TaskCompletionSource<string?>().Task;
         errors.WriteLine();
         return Task.FromResult(answer);
@@ -107,11 +120,11 @@ internal sealed class Shell : ITerminal, IOpenApp
 
     bool IOpenApp.IsRunning => world.IsOpen;
 
-    Task IOpenApp.Tell(CommandNews news)
+    async Task IOpenApp.Tell(CommandNews news)
     {
         Told.Add(news);
+        if (HearsAfter > 0) await Task.Delay(TimeSpan.FromSeconds(HearsAfter), world.Time);
         if (world.IsOpen) world.Loop.Post(_ => world.Actions.Hear(news), null);
-        return Task.CompletedTask;
     }
 
     string? IOpenApp.Open()
