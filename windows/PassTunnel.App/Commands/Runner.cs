@@ -38,7 +38,7 @@ internal sealed partial class Runner
             switch (asked.Command)
             {
                 case "help":
-                    output.WriteLine(Help.Text(asked.Topic));
+                    WriteHelp(output, asked.Topic);
                     return 0;
                 case "version":
                     // Neither a build number, which only the Mac has, nor a version of the service: that always comes with the same installer.
@@ -59,7 +59,7 @@ internal sealed partial class Runner
             else
             {
                 errors.WriteLine($"passtunnel: {e.Message}");
-                if (e.Unknown is not { } unknown) errors.WriteLine(Help.Text(e.Command));
+                if (e.Unknown is not { } unknown) WriteHelp(errors, e.Command);
                 else
                 {
                     if (Invocation.Suggestion(unknown) is { } meant) errors.WriteLine($"Did you mean '{meant}'?");
@@ -97,6 +97,12 @@ internal sealed partial class Runner
 
     private static void WriteError(TextWriter output, string code, string message, object? failure = null) =>
         output.WriteLine(JsonSerializer.Serialize(new { error = new { code, failure, message } }, CommandLine.Json));
+
+    /// Line by line, so that all of them end as Windows wants it.
+    private static void WriteHelp(TextWriter writer, string? topic)
+    {
+        foreach (var line in Help.Text(topic).Split('\n')) writer.WriteLine(line);
+    }
 
     private void WriteLine(string text) => from.Terminal.Output.WriteLine(text);
     private void Say(string text) => from.Terminal.Errors.WriteLine(text);

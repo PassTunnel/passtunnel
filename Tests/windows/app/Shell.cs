@@ -9,7 +9,8 @@ namespace PassTunnel.App.Checks;
 internal sealed class Shell : ITerminal, IOpenApp
 {
     private readonly World world;
-    private readonly StringWriter output = new(), errors = new();
+    // The ends of lines of Windows, also where these checks run on another system.
+    private readonly StringWriter output = new() { NewLine = "\r\n" }, errors = new() { NewLine = "\r\n" };
     private readonly CancellationTokenSource stop = new();
     private Task<int> running = null!;
 
@@ -48,8 +49,15 @@ internal sealed class Shell : ITerminal, IOpenApp
     }
 
     public bool IsOver => running.IsCompleted;
-    public string Output => output.ToString();
-    public string Errors => errors.ToString();
+    public string Output => Lines(output);
+    public string Errors => Lines(errors);
+
+    private static string Lines(StringWriter writer)
+    {
+        var parts = writer.ToString().Split("\r\n");
+        That(!parts.Any(part => part.Contains('\n')), "a line does not end as the others");
+        return string.Join('\n', parts);
+    }
 
     /// Ctrl-C.
     public Shell Cancel()
