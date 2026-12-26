@@ -175,7 +175,7 @@ internal static class Update
         {
             offspring = new();
             var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
-            // The app closes itself as soon as it hears that the installer runs.
+            // The app closes itself when the setup waits for nothing else. Up to 1.9.2-beta.2 it does so as soon as it hears that the installer runs.
             if (chosen.By is { } by && WindowsMachine.RunsAppIn(by.Session)) NoteApp();
             var start = new ProcessStartInfo(Installer, Words(chosen)) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
             // The usual one belongs to the person, whose programs could change what the installer puts there.
@@ -323,6 +323,8 @@ internal static class Update
     {
         using var key = Registry.LocalMachine.OpenSubKey(InstalledVersion.Key, writable: true);
         var now = string.Create(CultureInfo.InvariantCulture, $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}");
+        // Left by a setup that was ended while it waited.
+        key?.DeleteValue(UpdateResult.WaitsForApp, throwOnMissingValue: false);
         key?.SetValue(UpdateResult.Last, string.Create(CultureInfo.InvariantCulture, $"{version} {(code is { } known ? known : "-")} {now}"));
         if (code == 0) key?.SetValue(UpdateResult.Done, $"{version} {now}");
     }

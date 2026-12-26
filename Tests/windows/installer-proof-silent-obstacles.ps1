@@ -57,7 +57,7 @@ Step 'the user turns it off while the service has the installer already: the app
     if (Test-Path -LiteralPath (Join-Path $download 'installer.exe')) { throw 'The download is still there.' }
     Stop-AppOf $seat
 }
-Step 'a program keeps a file open for good: the app closes for it four times, each after a longer pause, and then no more' {
+Step 'a program keeps a file open for good: the app stays, tries it four times, each after a longer pause, and then no more' {
     Start-App $seat
     Invoke-Window $seat 'switch', 'Install updates automatically', 'on'
     Invoke-Window $seat 'close'
@@ -71,21 +71,21 @@ Step 'a program keeps a file open for good: the app closes for it four times, ea
     if ($holder.StandardOutput.ReadLine() -ne 'open') { throw 'He could not open the file.' }
     try {
         Start-Watch $seat
-        $leaves = 0
+        $count = 0
         # After the last one it gives up, and the pause counts for nothing.
         foreach ($minutes in 10, 60, 360, 0) {
             Start-App $seat '--background'
             $id, $service = (Get-App $seat)[0].ProcessId, (Get-ServiceId)
             Wait-Next $BetaVersion 25
             Assert-InTray $seat
-            if ((Get-App $seat)[0].ProcessId -eq $id) { throw 'The app had not left, so this does not show the pauses after that.' }
+            if ((Get-App $seat)[0].ProcessId -ne $id) { throw 'The app has left, and the setup had found the file open before it needed that.' }
             if ((Get-ServiceId) -ne $service) { throw 'The service was stopped.' }
             $tries = Get-Attempts
             $pause = ([DateTimeOffset]$tries.NotBefore - [DateTimeOffset]::UtcNow).TotalMinutes
-            if ($tries.Leaves -ne ++$leaves -or ($minutes -and ($pause -gt $minutes -or $pause -lt $minutes - 3))) { throw "After $leaves times: $($tries.Leaves), and a pause of $($pause.ToString('0')) minutes, not $minutes." }
-            "after $leaves times it waits for $($pause.ToString('0')) minutes"
+            if ($tries.Leaves -ne ++$count -or ($minutes -and ($pause -gt $minutes -or $pause -lt $minutes - 3))) { throw "After $count times: $($tries.Leaves), and a pause of $($pause.ToString('0')) minutes, not $minutes." }
+            "after $count times it waits for $($pause.ToString('0')) minutes"
             # That it holds.
-            if ($leaves -eq 1) { Assert-Waits 'the pause' 240 }
+            if ($count -eq 1) { Assert-Waits 'the pause' 240 }
             Stop-AppOf $seat
             Set-PauseOver
         }

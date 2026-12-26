@@ -291,15 +291,21 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    /// Those of the silent update itself have a minute: the app ends when the installer has started, and `passtunnel update` too.
+    /// Those of the silent update itself have a minute: `passtunnel update` has ended when the installer began, and the app ends when it reads that this waits for it.
     public bool AppEnds()
     {
         Person.ReachOthers();
-        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+        using var key = Registry.LocalMachine.OpenSubKey(RecordKey, writable: true);
+        key?.SetValue(UpdateResult.WaitsForApp, 1);
+        try
         {
-            if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
-            if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
+            for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(500))
+            {
+                if (ProcessesOf(App).Count + ProcessesOf(Command).Count == 0) return true;
+                if (clock.Elapsed > TimeSpan.FromMinutes(1)) return false;
+            }
         }
+        finally { key?.DeleteValue(UpdateResult.WaitsForApp, throwOnMissingValue: false); }
     }
 
     /// In the Windows session where this runs, not in that of somebody else.

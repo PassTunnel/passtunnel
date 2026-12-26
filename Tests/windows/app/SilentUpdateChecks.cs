@@ -28,6 +28,7 @@ internal static class SilentUpdateChecks
         ("silent update: failures are tried again after 1, 6 and 24 hours, and said after three", Spacing),
         ("silent update: how it ended is known after a restart", AfterRestart),
         ("silent update: the app stays when the user is back", StaysOpen),
+        ("silent update: the app stays until the setup waits for nothing else, and what is in its way is not tried for ever", StaysUntilAsked),
         ("silent update: an app that was started meanwhile does not leave", OtherApp),
         ("silent update: a click has the last word", ClickWins),
         ("silent update: the settings say when it was updated last", LastUpdated),
@@ -445,6 +446,38 @@ internal static class SilentUpdateChecks
         world.Installer.Works = null;
         Pass(world, 720);
         Same((2, true), (Tried(world), world.Desktop.HasExited), "later");
+    }
+
+    private static void StaysUntilAsked()
+    {
+        foreach (var code in new[] { 25, 27, 30, 28 })
+        {
+            var world = Closed();
+            world.Installer.WaitsForApp = false;
+            Pass(world, 400);
+            Same((1, false), (Tried(world), world.Desktop.HasExited), $"{code}: while the setup is at work");
+            var tries = 1;
+            // The setup has worked for nothing, although nobody has missed the app. With 28 the user had the window open, and that says nothing about the next time.
+            foreach (var minutes in code switch { 28 => [10, 10, 10, 10, 10], 30 => new[] { 60, 6 * 60, 24 * 60 }, _ => [10, 60, 6 * 60] })
+            {
+                world.Installer.Last = new(Newer, code, Start);
+                Pass(world, 10);
+                world.Time.Set(world.Time.GetUtcNow().AddMinutes(minutes - 4));
+                Pass(world, 200);
+                Same(tries, Tried(world), $"{code}: too early for {minutes} minutes");
+                Pass(world, 400);
+                Same((++tries, false), (Tried(world), world.Desktop.HasExited), $"{code}: after {minutes} minutes");
+            }
+            world.Installer.Last = new(Newer, code, Start);
+            Pass(world, 10);
+            Same(code != 28, world.App.Settings.ShowsCannotUpdate, $"{code}: whether it has given up");
+        }
+        var good = Closed();
+        good.Installer.WaitsForApp = false;
+        Pass(good, 400);
+        good.Installer.WaitsForApp = true;
+        Pass(good, 10);
+        That(good.Desktop.HasExited, "the setup waits for it");
     }
 
     private static void OtherApp()

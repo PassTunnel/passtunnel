@@ -57,7 +57,7 @@ public enum Started
     /// It closes the app and shows a window.
     ByAdministrator,
 
-    /// It waits a minute for the app to end by itself, and shows nothing.
+    /// It shows nothing. When it has unpacked and looked at everything, it waits a minute for the app to end by itself.
     ByService
 }
 
@@ -75,6 +75,9 @@ public interface IUpdateInstaller
 
     /// Whether the app is open in the Windows session of somebody else. A silent update does not close it.
     bool IsOpenElsewhere { get; }
+
+    /// Whether the setup of a silent update has nothing left to do before the app ends. Until then it can still give up, and nobody has to miss the app.
+    bool WaitsForApp { get; }
 
     /// The version before, if the installation of this one was cut off, for example by a loss of power. Null otherwise.
     ReleaseVersion? Unfinished { get; }
