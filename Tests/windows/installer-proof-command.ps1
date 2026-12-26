@@ -1,0 +1,206 @@
+# The part "command" (installer-proof-silent.ps1): the installed `passtunnel` connects and disconnects (issue #466), with the app closed and with it open, in
+# front of a screen, at a terminal and from another program.
+
+$null = Invoke-Installer $OldVersion 0 @("/USER=$($alice.Name)")
+Set-Releases @()
+$command = Join-Path $installDir 'bin\passtunnel.exe'
+$password = Invoke-Linux cat "$linuxRoot/password"
+
+Step 'profiles for the command, as the app stores them' {
+    # Nobody answers there.
+    $slow = Join-Path $shareDir 'slow.ovpn'
+    [IO.File]::WriteAllText($slow, $text.Replace(' 11940', ' 11955'))
+    $line = (Wait-Output (Start-As $alice $appChecks @('whole', "$installDir\PassTunnelAppCore.dll", $shareDir, 'stored') $password)) -split '\r?\n' | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
+    if (!$line) { throw 'The app said nothing.' }
+    Assert-Reply (ConvertFrom-Json $line) 'stored' 'asks second slow work'
+}
+$seat = Open-Seat $alice 'alice'
+
+# As another program runs it, with pipes. The seat hears nothing if somebody else still has them after the command has ended.
+function Read-Said([string]$What, [string]$Said, [switch]$Json) {
+    $lines = @($Said -split '\r?\n')
+    $value = $null
+    if ($Json) {
+        if (!$lines[0]) { throw "${What}: the output has nothing, or does not end with the command." }
+        $value = ConvertFrom-Json -InputObject $lines[0] -NoEnumerate
+        $lines = @($lines | Select-Object -Skip 1)
+    }
+    [pscustomobject]@{ Value = $value; Lines = $lines -join "`n" }
+}
+function Invoke-PassTunnel([string]$Words, [int]$Expected = 0, [int]$Seconds = 100) {
+    Read-Said $Words (Invoke-Seat $seat 'run' $command (-split $Words) $Expected $Seconds).said -Json:($Words -like '*--json*')
+}
+# At a terminal, in a sign-in of its own that has no desktop.
+function Invoke-Terminal([string[]]$How, [string]$Words, [int]$Expected, [string]$Line) {
+    $said = Wait-Output (Start-As $alice $appStart (@('console') + $How + $command + (-split $Words)) $Line) 150
+    if ($said.Contains($password)) { throw "$Words shows the password." }
+    if ($said -cnotmatch "\nexit $Expected$") { throw "${Words}: $said, expected $Expected." }
+    $said
+}
+function Get-SignIns { @(Invoke-Linux cat "$linuxRoot/sign-ins").Count }
+function Get-TunnelCount { @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count }
+function Assert-NoTunnel([string]$When) { if (Get-TunnelCount) { throw "$(Get-TunnelCount) connections are there $When." } }
+function Assert-Work($Status) {
+    if ($Status.id -cne 'work' -or $Status.state -cne 'connected' -or $Status.ip -cnotlike '10.86.0.2*' -or !$Status.since) { throw "It says $(ConvertTo-Json -Compress -InputObject $Status)." }
+}
+# A page behind the server, in front of her screen.
+function Assert-Page {
+    for ($i = 1; $i -le 15; $i++) {
+        $reply = Get-Said (Send-Seat $seat 'run' "$system32\curl.exe" @('-q', '--noproxy', '*', '--connect-timeout', '3', '--max-time', '5', '--silent', 'http://10.99.0.1:18080/') 20)
+        if ($reply.said -ceq "token=$token;source=10.86.0.2") { return }
+        Start-Sleep 1
+    }
+    throw 'The connection carries nothing.'
+}
+
+Step 'with the app closed it connects, says so, and disconnects' {
+    $signIns = Get-SignIns
+    Assert-Work (Invoke-PassTunnel 'connect work --no-app --json').Value
+    $tunnel = Get-Tunnel
+    Assert-Page
+    if (@(Get-App $seat).Count) { throw 'It has opened the app.' }
+    Assert-Work (Invoke-PassTunnel 'status work --json').Value
+    if (@((Invoke-PassTunnel 'status --json').Value | Where-Object state -ceq 'connected').id -cne 'work') { throw 'Of all profiles, it does not say that this one is connected.' }
+    $again = Invoke-PassTunnel 'connect work --no-app'
+    if ($again.Lines -cne 'Work is already connected.' -or (Get-Tunnel) -ne $tunnel) { throw "A second connect says $($again.Lines)" }
+    if ((Get-SignIns) -ne $signIns + 1) { throw "It has signed in $((Get-SignIns) - $signIns) times." }
+    $down = (Invoke-PassTunnel 'disconnect work --json').Value
+    if ($down.state -cne 'disconnected' -or $down.last_end.reason -cne 'requested') { throw "After the end it says $(ConvertTo-Json -Compress -InputObject $down)." }
+    Assert-NoTunnel 'after the end'
+    if ((Invoke-PassTunnel 'status work --json' 3).Value.state -cne 'disconnected') { throw 'It is still connected.' }
+    if ((Invoke-PassTunnel 'disconnect work').Lines -cne 'Work is not connected.') { throw 'A second disconnect says something else.' }
+    'one sign-in, a page behind the server, and nothing left'
+}
+Step 'who types something wrong hears what to do, and nothing is sent' {
+    $signIns = Get-SignIns
+    foreach ($case in @('connect nobody --json', 3, 'profile_not_found'), @('connect Second! --json', 3, 'profile_not_found'), @('connect asks --json', 4, 'input_required'), @('connect asks --no-input --json', 4, 'input_required'),
+        @('connect --json', 2, 'invalid_argument'), @('conect work --json', 2, 'invalid_argument')) {
+        $said = (Invoke-PassTunnel $case[0] $case[1]).Value
+        if ($said.error.code -cne $case[2]) { throw "$($case[0]): $($said.error)" }
+    }
+    Assert-NoTunnel 'after commands that connect nothing'
+    if ((Get-SignIns) -ne $signIns) { throw 'Something was sent.' }
+}
+Step 'it opens the app in the notification area, and that one keeps the connection' {
+    Start-Watch $seat
+    Assert-Work (Invoke-PassTunnel 'connect work --json').Value
+    Assert-InTray $seat
+    Assert-Page
+    $null = Assert-NothingSeen $seat 'the command connects and opens the app'
+    $app = (Get-App $seat)[0].ProcessId
+    # The app has not made it, but makes it again when it is lost.
+    $tunnel = Get-Tunnel
+    Stop-Process -Id $tunnel -Force
+    for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 150; Start-Sleep 1) {
+        $reply = Get-Said (Send-Seat $seat 'run' $command @('status', 'work', '--json'))
+        if ($reply.code -eq 0 -and (Get-TunnelCount) -eq 1 -and (Get-Tunnel) -ne $tunnel) { break }
+    }
+    Assert-Work (Invoke-PassTunnel 'status work --json').Value
+    Assert-Page
+    "the app made it again after $($clock.Elapsed.TotalSeconds.ToString('0')) s"
+    $log = (Invoke-PassTunnel 'log work --json').Value
+    $log.lines | ForEach-Object { Write-Evidence "  $_" }
+    if ($log.source -cne 'activity' -or @($log.events.event) -cnotcontains 'reconnecting') { throw "What happened: $(@($log.events.event) -join ', ')" }
+    if ("$($log.lines)" -match [regex]::Escape($password)) { throw 'The password is among what happened.' }
+    # And not when it was ended on purpose.
+    if ((Invoke-PassTunnel 'disconnect work --json').Value.state -cne 'disconnected') { throw 'It is still connected.' }
+    Start-Sleep 15
+    Assert-NoTunnel '15 s after `passtunnel disconnect`'
+    if ("$((Get-App $seat).ProcessId)" -ne "$app") { throw 'It is not the same app any more.' }
+}
+Step 'with the app open: two connections, what they both want, and the end of all' {
+    $app = (Get-App $seat)[0].ProcessId
+    $second = (Invoke-PassTunnel 'connect second --json').Value
+    if ($second.state -cne 'connected' -or $second.ip -cnotlike '10.81.0.2*') { throw "The second one: $(ConvertTo-Json -Compress -InputObject $second)" }
+    $both = Invoke-PassTunnel 'connect work --json'
+    Assert-Work $both.Value
+    $warning = @($both.Value.warnings)
+    if ($warning.Count -ne 1 -or $warning[0].with -cne 'second' -or $warning[0].routes -cnotcontains '10.99.0.0/24' -or $both.Lines -cnotlike '*overlaps with Second*') { throw "The warning: $(ConvertTo-Json -Compress -InputObject $warning) $($both.Lines)" }
+    if ((Get-TunnelCount) -ne 2) { throw "There are $(Get-TunnelCount) connections." }
+    # One of the two alone.
+    $null = Invoke-PassTunnel 'toggle second'
+    $null = Get-Tunnel
+    Assert-Work (Invoke-PassTunnel 'status work --json').Value
+    $null = Invoke-PassTunnel 'toggle second'
+    if ((Get-TunnelCount) -ne 2) { throw "There are $(Get-TunnelCount) connections after the second toggle." }
+    $all = (Invoke-PassTunnel 'disconnect --all --json').Value
+    if ($all.Count -ne 4 -or @($all | Where-Object state -cne 'disconnected').Count) { throw "After the end of all: $(ConvertTo-Json -Compress -InputObject $all)" }
+    Start-Sleep 15
+    Assert-NoTunnel '15 s after `passtunnel disconnect --all`'
+    if ("$((Get-App $seat).ProcessId)" -ne "$app") { throw 'It is not the same app any more.' }
+}
+Step 'two commands at the same moment make one connection and use one code' {
+    $signIns = Get-SignIns
+    $sent = 1..2 | ForEach-Object { Send-Seat $seat 'run' $command @('connect', 'work', '--json') 100 }
+    foreach ($one in $sent) {
+        $reply = Get-Said $one
+        if ($reply.code -ne 0) { throw "One of them ended with $($reply.code): $($reply.said)" }
+        Assert-Work (Read-Said $one.What $reply.said -Json).Value
+    }
+    $null = Get-Tunnel
+    if ((Get-SignIns) -ne $signIns + 1) { throw "They have signed in $((Get-SignIns) - $signIns) times." }
+    $null = Invoke-PassTunnel 'disconnect work'
+    Assert-NoTunnel 'after the end'
+    'one connection and one sign-in'
+}
+Stop-AppOf $seat
+Step 'the time that was given ends what the command began, and nothing else' {
+    $said = (Invoke-PassTunnel 'connect slow --no-app --timeout 5 --json' 7).Value
+    if ($said.error.code -cne 'timeout') { throw "It says $($said.error)." }
+    Assert-NoTunnel 'after the time was over'
+    $first = Send-Seat $seat 'run' $command @('connect', 'slow', '--no-app', '--json') 100
+    for ($i = 0; $i -lt 100 -and !(Get-TunnelCount); $i++) { Start-Sleep -Milliseconds 100 }
+    $tunnel = Get-Tunnel
+    $other = Invoke-PassTunnel 'connect slow --no-app --timeout 3 --json' 7
+    if ($other.Lines -cnotlike 'Already connecting Slow*' -or (Get-Tunnel) -ne $tunnel) { throw "The second one has ended the first: $($other.Lines)" }
+    $null = Invoke-PassTunnel 'disconnect slow'
+    $reply = Get-Said $first
+    if ($reply.code -ne 6 -or (Read-Said $first.What $reply.said -Json).Value.error.failure.kind -cne 'cancelled') { throw "The first one ended with $($reply.code): $($reply.said)" }
+    Assert-NoTunnel 'after the end'
+}
+Step 'at a terminal: a password that nobody sees, and Ctrl-C' {
+    $signIns = Get-SignIns
+    # The app of this user is closed, and there is no desktop to open it on.
+    $said = Invoke-Terminal 'type' 'connect asks' 0 $password
+    if ($said -cnotmatch '(?m)^Password:$' -or $said -cnotlike '*Connected: Asks (10.86.0.2*' -or $said -cnotlike '*PassTunnel was not opened in the notification area*') { throw "At the terminal is: $said" }
+    if (@(Get-Process -Name PassTunnel -ErrorAction SilentlyContinue).Count) { throw 'The app was opened.' }
+    if ((Get-SignIns) -ne $signIns + 1) { throw "It has signed in $((Get-SignIns) - $signIns) times." }
+    # Begun in another sign-in, ended from her desktop.
+    Assert-Page
+    $null = Invoke-PassTunnel 'disconnect asks'
+    Assert-NoTunnel 'after the end'
+    $said = Invoke-Terminal 'stop', '8' 'connect slow --no-app' 130
+    if ($said -cnotlike '*Connecting Slow*Cancelling*') { throw "After Ctrl-C the terminal has: $said" }
+    Assert-NoTunnel 'after Ctrl-C'
+    'connected with a typed password, and Ctrl-C ended what it had begun'
+}
+Step 'a code comes alone, and is cleared from the clipboard after the command has ended' {
+    $code = (Invoke-PassTunnel 'code work').Lines
+    # The words of a failure must not have it.
+    if ($code -cnotmatch '\A\d{6}\z') { throw 'What it prints for a program is not a code alone.' }
+    $value = (Invoke-PassTunnel 'code work -c --json').Value
+    $paste = @('-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard')
+    $shell = "$system32\WindowsPowerShell\v1.0\powershell.exe"
+    $pasted = (Invoke-Seat $seat 'run' $shell $paste).said
+    if ($value.code -cnotmatch '\A\d{6}\z' -or $pasted -cne $value.code) { throw 'The code is not on the clipboard.' }
+    # The app's setting says 60 s.
+    for ($clock = [Diagnostics.Stopwatch]::StartNew(); $clock.Elapsed.TotalSeconds -lt 100; Start-Sleep 5) {
+        if (!(Invoke-Seat $seat 'run' $shell $paste).said) { break }
+    }
+    if ($clock.Elapsed.TotalSeconds -ge 100) { throw 'The code stays on the clipboard.' }
+    for ($i = 0; $i -lt 10 -and @(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count; $i++) { Start-Sleep 1 }
+    if ($i -eq 10) { throw 'A command goes on.' }
+    "cleared after $($clock.Elapsed.TotalSeconds.ToString('0')) s"
+}
+Step 'over a remote shell the service refuses, and the command says why' {
+    $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-580').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    Add-LocalGroupMember -Name $members -Member $alice.Name
+    & "$system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command 'Enable-PSRemoting -SkipNetworkProfileCheck -Force' | Out-Null
+    $who = [pscredential]::new("$env:COMPUTERNAME\$($alice.Name)", $alice.Password)
+    $said = @(Invoke-Command -ComputerName localhost -Credential $who -ScriptBlock { & $using:command connect second --no-app --json; $LASTEXITCODE })
+    if ($said[-1] -ne 5) { throw "It says $said" }
+    $problem = (ConvertFrom-Json $said[0]).error
+    if ($problem.code -cne 'helper_unavailable' -or $problem.message -cnotlike '*over SSH*') { throw "It says $problem" }
+    Assert-NoTunnel 'over a remote shell'
+    $problem.message
+}
