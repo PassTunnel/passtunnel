@@ -42,7 +42,7 @@ internal static class ShellConnectChecks
 
     private static readonly TunnelInfo everything = new("10.9.0.6", ["0.0.0.0/0"], [], []);
 
-    private static (World, ProfileState) Ready(bool isOpen = true, string? secret = Secret, bool reconnects = false)
+    internal static (World, ProfileState) Ready(bool isOpen = true, string? secret = Secret, bool reconnects = false)
     {
         var world = new World();
         var work = world.Add(secret: secret);
@@ -54,7 +54,7 @@ internal static class ShellConnectChecks
     }
 
     /// A server that takes its time. What it says in the end is set by the check.
-    private static TaskCompletionSource<Reply> Slow(World world)
+    internal static TaskCompletionSource<Reply> Slow(World world)
     {
         var reply = new TaskCompletionSource<Reply>();
         world.Service.Connect = request => world.Service.Of(request.ProfileId!) == null ? reply.Task : Task.FromResult(new Reply("already_connected"));
@@ -74,7 +74,7 @@ internal static class ShellConnectChecks
         world.Pass(3);
     }
 
-    private static int Connects(World world) => world.Service.Connects.Count();
+    internal static int Connects(World world) => world.Service.Connects.Count();
 
     /// The codes that went to a server, each at most once.
     private static void NoCodeTwice(World world)
@@ -83,7 +83,7 @@ internal static class ShellConnectChecks
         Same(codes.Count, codes.Distinct().Count(), "different codes");
     }
 
-    private static string Events(World world, string profile = "work") => string.Join(' ', new ActivityLog(world.Files, world.Time).Load(profile).Select(what => what.Event));
+    internal static string Events(World world, string profile = "work") => string.Join(' ', new ActivityLog(world.Files, world.Time).Load(profile).Select(what => what.Event));
 
     // MARK: who does it
 
@@ -253,7 +253,7 @@ internal static class ShellConnectChecks
         That(state.IsUp, $"the app: {state.Connection}");
     }
 
-    private static void InApp(World world, Action what)
+    internal static void InApp(World world, Action what)
     {
         var before = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(world.Loop);
@@ -426,7 +426,7 @@ internal static class ShellConnectChecks
 
     private const string Typed = "typed Tr0ub4dor", TypedCode = "731264";
 
-    private static World Asking(bool password, bool code)
+    internal static World Asking(bool password, bool code)
     {
         var world = new World();
         var review = world.Review();
@@ -511,6 +511,8 @@ internal static class ShellConnectChecks
                 "The server vpn.example.com:1194 could not be reached. Your sign-in was not sent.", "Reason: “TLS key negotiation failed”"),
             (new("connect_failed", null, true, Reason: Reasons.ServerLost), 6, "connect_failed", "failed", "The server stopped answering after the sign-in was sent.", null),
             (new("connect_failed", null, true, Reason: Reasons.Timeout), 7, "timeout", "timeout", "The VPN did not connect within 60 seconds.", null),
+            // As on the Mac: the time was over before anything was sent, so it was the server.
+            (new("connect_failed", null, false, Reason: Reasons.Timeout), 6, "server_unreachable", "unreachable", "The server vpn.example.com:1194 could not be reached. Your sign-in was not sent.", null),
             (new("sign_in_expired", null, true), 6, "connect_failed", "failed", "The server asked for another sign-in. A code is never sent twice, so the connection ended.", null),
             (new("route_conflict", "10.20.0.0/16", true), 6, "connect_failed", "failed", "The VPN connection could not be established.", "Reason: “A route of the VPN conflicts with another network of this PC (10.20.0.0/16).”"),
             (new("internal_error", null, false), 6, "connect_failed", "failed", "The VPN connection could not be established. Your sign-in was not sent.", null),
@@ -534,6 +536,7 @@ internal static class ShellConnectChecks
             world.Service.AnswerConnect(reply);
             shell = Shell.Start(world, "connect", "work", "--json");
             That(shell.Fails(exit, code, reply.Code).StartsWith(message), $"{reply.Code}: message");
+            if (detail != null) That(shell.Errors.Split('\n')[1].StartsWith(detail, StringComparison.OrdinalIgnoreCase), $"{reply.Code}: {shell.Errors}");
             var failure = shell.Json(exit)["error"]!["failure"]!;
             Same((kind, reply.SignInSent, reply.SignInSent), ((string?)failure["kind"], (bool)failure["credentials_sent"]!, (bool)failure["code_sent"]!), $"{reply.Code}: failure");
             Same("2026-12-21T09:41:10Z", (string?)failure["at"], "when");
@@ -590,6 +593,7 @@ internal static class ShellConnectChecks
             Same(!isCertain, shell.Errors.Contains("“passtunnel connect work --force” tries it anyway."), "the hint");
             var json = Shell.Start(world, "connect", "work", "--json");
             json.Fails(6, "other_vpn_active");
+            Same(!isCertain, json.Errors.Contains("“passtunnel connect work --force” tries it anyway."), "the hint beside the JSON");
             That(json.Json(6)["error"]!["failure"] == null, "a failure of a connect that never began");
             Shell.Start(world, "toggle", "work").Ends(6);
             Same(before, Connects(world), "connects");

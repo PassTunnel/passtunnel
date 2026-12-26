@@ -182,6 +182,12 @@ internal static class ShellChecks
         var bad = world.Files.Contents["profiles/lab.json"][..40];
         world.Files.Contents["profiles/lab.json"] = bad;
         Same("The file of profile “lab” cannot be read.", Shell.Start(world, "connect", "lab", "--json").Fails(1, "config_invalid"), "a damaged file");
+        // Without its code secret it would send the password alone.
+        world.Add("Lab Two");
+        var file = JsonNode.Parse(world.Files.Contents["profiles/lab-two.json"])!;
+        file["code_secret"] = null;
+        world.Files.Contents["profiles/lab-two.json"] = Encoding.UTF8.GetBytes(file.ToJsonString());
+        Same("The file of profile “lab-two” cannot be read.", Shell.Start(world, "connect", "lab-two", "--json").Fails(1, "config_invalid"), "without its code secret");
         That(Shell.Start(world, "connect", "\u001b]0;x\a").Errors.StartsWith("passtunnel: Profile “]0;x” was not found."), "control characters");
     }
 
@@ -214,6 +220,13 @@ internal static class ShellChecks
         Same("work\nacme-office", Shell.Start(world, "list", "--quiet").Ends(0), "ids");
         Same(2, Shell.Start(world, "ls", "--json").Json(0).AsArray().Count, "ls");
         That(Shell.Start(world, "ls").Ends(0).Contains("Acme Office"), "names");
+        world.Files.Contents["profiles/lab.json"] = [1];
+        foreach (var args in new string[][] { ["list", "-q"], ["list"], ["list", "--json"] })
+        {
+            var shell = Shell.Start(world, args);
+            That(shell.Ends(0).Contains("acme-office") && !shell.Output.Contains("lab"), "ids");
+            Same("Some profiles could not be read.\n", shell.Errors, string.Join(' ', args));
+        }
     }
 
     // MARK: codes
