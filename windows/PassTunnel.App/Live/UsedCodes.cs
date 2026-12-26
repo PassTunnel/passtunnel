@@ -34,23 +34,44 @@ public sealed class UsedCodes
 
     private void Read()
     {
+        // Once: one that stays damaged must not move the doubt on and on, or no code could ever be sent.
+        if (IsRead() || isDamaged) return;
+        // At once, because the clock could be another one at the next start.
+        try
+        {
+            using var alone = files.Alone();
+            ReadAlone();
+        }
+        // Then the file is as it was.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Doubt(); }
+    }
+
+    /// For whoever holds the files. Somebody else can have written a good one by now, with a code that is about to be sent, and that one stays.
+    private void ReadAlone()
+    {
+        if (IsRead() || isDamaged) return;
+        Doubt();
+        try { Save(content); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { }
+    }
+
+    private bool IsRead()
+    {
         try
         {
             // If it is gone, what this process knows still counts.
             if (files.Read(FileName) is { } data)
                 content = JsonSerializer.Deserialize<Content>(protector.Unprotect(data, Purpose), Strict) ?? throw new InvalidDataException("empty");
             isDamaged = false;
+            return true;
         }
-        catch (Exception e) when (ProfileStore.IsDamage(e))
-        {
-            // Once: one that stays damaged must not move the doubt on and on, or no code could ever be sent.
-            if (isDamaged) return;
-            isDamaged = true;
-            content = content with { DoubtUntil = time.GetUtcNow().ToUnixTimeSeconds() };
-            // At once, because the clock could be another one at the next start.
-            try { Save(content); }
-            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or CryptographicException) { /* Then the file is as it was. */ }
-        }
+        catch (Exception e) when (ProfileStore.IsDamage(e)) { return false; }
+    }
+
+    private void Doubt()
+    {
+        isDamaged = true;
+        content = content with { DoubtUntil = time.GetUtcNow().ToUnixTimeSeconds() };
     }
 
     private static readonly JsonSerializerOptions Strict = new()
@@ -76,15 +97,18 @@ public sealed class UsedCodes
 
     /// Whether codes of this time can have been sent although nothing says so: the file could not be read, and the clock may have been ahead before that.
     /// A user who connects takes that risk once, and sees what comes of it. Nothing does it by itself.
-    public bool IsInDoubt(DateTimeOffset now) =>
-        content.DoubtUntil != long.MinValue && Math.Abs(now.ToUnixTimeSeconds() - content.DoubtUntil) <= KeptSeconds;
+    public bool IsInDoubt(DateTimeOffset now)
+    {
+        Read();
+        return content.DoubtUntil != long.MinValue && Math.Abs(now.ToUnixTimeSeconds() - content.DoubtUntil) <= KeptSeconds;
+    }
 
     /// <returns>False when it was used by now: the app, or the command line, has been faster. Then this one must not be sent.</returns>
     /// <exception cref="IOException">It could not be written down. Then the code must not be sent either.</exception>
     public bool Add(string secret, CodeMoment code)
     {
         using var alone = files.Alone();
-        Read();
+        ReadAlone();
         if (IsKnown(secret, code)) return false;
         Change(Key(secret, code), ends => [.. ends.Where((end, i) => i > ends.Count - KeptForEach || end > code.End - KeptSeconds), code.End]);
         return true;
@@ -94,7 +118,7 @@ public sealed class UsedCodes
     public void Remove(string secret, CodeMoment code)
     {
         using var alone = files.Alone();
-        Read();
+        ReadAlone();
         Change(Key(secret, code), ends => [.. ends.Where(end => end != code.End)]);
     }
 

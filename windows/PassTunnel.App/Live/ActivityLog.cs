@@ -95,14 +95,14 @@ public sealed record ActivityEvent
         "unreachable" => Because("No answer"),
         "next_try" => $"Next try in {Math.Max(0, (int)Math.Ceiling(((Plain.Time(NextAt) ?? default) - (Plain.Time(At) ?? default)).TotalSeconds))} s",
         // In quotation marks, unlike on the Mac: these are the words of somebody else.
-        "rejected" => (Reply == null ? "Sign-in rejected" : $"Sign-in rejected: “{Reply}”") + ". Stopped. Not retrying, to avoid a lockout",
+        "rejected" => (Plain.Quote(Reply) is { } reply ? $"Sign-in rejected: {reply}" : "Sign-in rejected") + ". Stopped. Not retrying, to avoid a lockout",
         "failed" => Because(Failure switch { "configuration" => "Configuration or certificate refused", "timeout" => "Did not connect in time", _ => "Could not connect" }),
         StoppedByUser => "Stopped by you",
         ByUser => "Disconnected by you",
         _ => Event
     };
 
-    private string Because(string text) => Reason == null ? text : $"{text} ({Reason})";
+    private string Because(string text) => Plain.Quote(Reason) is { } reason ? $"{text} ({reason})" : text;
 
     private string Masked
     {
@@ -135,6 +135,8 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
         try
         {
             using var alone = files.Alone();
+            // Deleted meanwhile, and its log with it. A new profile can get the same name.
+            if (files.Read(ProfileStore.FileOf(profile)) == null) return;
             var lines = Lines(profile);
             var last = lines.Count > 0 ? Parse(lines[^1]) : null;
             what = what with { At = Plain.Utc(at ?? time.GetUtcNow()) };
@@ -149,10 +151,16 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
     /// The oldest first.
     public IReadOnlyList<ActivityEvent> Load(string profile) => [.. Lines(profile).Select(Parse).OfType<ActivityEvent>()];
 
+    /// After the profile itself, so that nobody writes it anew.
     public void Delete(string profile)
     {
-        try { files.Delete(FileOf(profile)); }
+        IDisposable? alone = null;
+        try { alone = files.Alone(); }
+        // It goes all the same. Who the user was there is in it.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        using (alone)
+            try { files.Delete(FileOf(profile)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private IReadOnlyList<string> Lines(string profile) =>

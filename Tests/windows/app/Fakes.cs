@@ -145,12 +145,14 @@ internal sealed class FakeFiles : IFiles
 
     public void Write(string name, ReadOnlySpan<byte> content)
     {
+        Guard(name);
         if (Fails(name)) throw new IOException("There is not enough space on the disk.");
         Contents[name] = content.ToArray();
     }
 
     public void Delete(string name)
     {
+        Guard(name);
         if (Fails(name)) throw new UnauthorizedAccessException();
         Contents.Remove(name);
     }
@@ -158,12 +160,32 @@ internal sealed class FakeFiles : IFiles
     /// The app and the command line of a check share one thread, so nobody can come in between. Whoever is a moment faster does this, once.
     public Action? Before { get; set; }
 
+    /// As the real one: whoever holds the files already does not get them a second time. `Fails` for `Lock` is somebody who does not let go of them.
     public IDisposable Alone()
     {
         var before = Before;
         Before = null;
         before?.Invoke();
-        return new MemoryStream();
+        if (isHeld) Interlocked.Increment(ref Unguarded);
+        if (isHeld || Fails(Lock)) throw new IOException("Somebody else has it.");
+        isHeld = true;
+        return new Held(this);
+    }
+
+    public const string Lock = "changing";
+    private bool isHeld;
+
+    /// Of all checks: a file that the app and the command both change was changed by somebody who does not hold the files, or who takes them twice.
+    public static int Unguarded;
+
+    private void Guard(string name)
+    {
+        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" || name.StartsWith("activity/"))) Interlocked.Increment(ref Unguarded);
+    }
+
+    private sealed class Held(FakeFiles files) : IDisposable
+    {
+        public void Dispose() => files.isHeld = false;
     }
 
     public FakeFiles Copy()

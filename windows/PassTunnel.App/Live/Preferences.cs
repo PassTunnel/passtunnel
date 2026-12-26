@@ -59,20 +59,24 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
 
     private static void Change(IFiles files, Predicate<SessionRecord> isOver, SessionRecord? next = null)
     {
-        try
-        {
-            using var alone = files.Alone();
-            var before = Load(files);
-            var all = before.Where(record => !isOver(record)).ToList();
-            if (next != null) all.Add(next);
-            if (all.Count == 0) files.Delete(FileName);
-            else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
-        }
-        catch (Exception)
-        {
-            // Only an app that starts again misses them. It must not take a connection for an earlier one.
-            try { files.Delete(FileName); }
-            catch (Exception) { /* The next start asks the service before it believes a record. */ }
-        }
+        IDisposable alone;
+        try { alone = files.Alone(); }
+        // The records of everybody are in it, so whoever does not get the files leaves it as it is. A connection without a record counts as one of a stranger.
+        catch (Exception) { return; }
+        using (alone)
+            try
+            {
+                var before = Load(files);
+                var all = before.Where(record => !isOver(record)).ToList();
+                if (next != null) all.Add(next);
+                if (all.Count == 0) files.Delete(FileName);
+                else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
+            }
+            catch (Exception)
+            {
+                // Only an app that starts again misses them. It must not take a connection for an earlier one.
+                try { files.Delete(FileName); }
+                catch (Exception) { /* The next start asks the service before it believes a record. */ }
+            }
     }
 }
