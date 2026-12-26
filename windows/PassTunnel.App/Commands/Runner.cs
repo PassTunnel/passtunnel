@@ -1,0 +1,286 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PassTunnel.App.Live;
+using PassTunnel.App.State;
+using PassTunnel.CoreInterface;
+using PassTunnel.ServiceClient;
+
+namespace PassTunnel.App.Commands;
+
+/// The commands. What they say is the contract of docs/CLI-JSON.md: a result as JSON goes to the output, everything that is said on the way to the errors.
+internal sealed partial class Runner
+{
+    private readonly Invocation asked;
+    private readonly Around from;
+    private readonly ProfileStore store;
+    private readonly ActivityLog log;
+
+    private Runner(Invocation asked, Around from)
+    {
+        (this.asked, this.from) = (asked, from);
+        store = new(from.Files, from.Protector, from.Library.Value);
+        log = new(from.Files, from.Time);
+        store.Load();
+    }
+
+    /// <param name="variable">Of the environment.</param>
+    /// <param name="update">Does `passtunnel update`.</param>
+    /// <returns>The exit code.</returns>
+    public static async Task<int> Run(string[] args, Around from, Func<string, string?> variable, Func<Invocation, Around, Task<int>> update)
+    {
+        var (output, errors) = (from.Terminal.Output, from.Terminal.Errors);
+        var json = Invocation.WantsJson(args);
+        try
+        {
+            var asked = Invocation.Parse(args, IsYes(variable("PASSTUNNEL_NO_INPUT")), variable("PASSTUNNEL_NO_APP") == "1");
+            switch (asked.Command)
+            {
+                case "help":
+                    output.WriteLine(Help.Text(asked.Topic));
+                    return 0;
+                case "version":
+                    // Neither a build number, which only the Mac has, nor a version of the service: that always comes with the same installer.
+                    output.WriteLine(json ? JsonSerializer.Serialize(new { app_path = from.AppPath, version = from.Version }) : $"PassTunnel {from.Version}");
+                    return 0;
+                case "update":
+                    return await update(asked, from);
+            }
+            Runner runner;
+            try { runner = new(asked, from); }
+            // Without the library nothing can be read, and without rights for the folder neither.
+            catch (Exception) { throw new CommandProblem("file_error", CommandLine.NoProfiles); }
+            return await runner.Run();
+        }
+        catch (UsageProblem e)
+        {
+            if (json) WriteError(output, "invalid_argument", e.Message);
+            else
+            {
+                errors.WriteLine($"passtunnel: {e.Message}");
+                if (e.Unknown is not { } unknown) errors.WriteLine(Help.Text(e.Command));
+                else
+                {
+                    if (Invocation.Suggestion(unknown) is { } meant) errors.WriteLine($"Did you mean '{meant}'?");
+                    errors.WriteLine("Run 'passtunnel help' for the list of commands.");
+                }
+            }
+            return 2;
+        }
+        catch (CommandProblem e)
+        {
+            if (json) WriteError(output, e.Code, e.Message, e.Failure);
+            else
+            {
+                errors.WriteLine($"passtunnel: {e.Message}");
+                foreach (var line in new[] { e.Detail, e.Hint }.OfType<string>()) errors.WriteLine(line);
+            }
+            return e.Exit;
+        }
+        catch (OperationCanceledException) when (from.Cancel.IsCancellationRequested)
+        {
+            if (json) WriteError(output, "cancelled", "Cancelled.");
+            return CommandProblem.Interrupted;
+        }
+        // The kind only: a message could have something of a profile in it.
+        catch (Exception e)
+        {
+            var message = $"PassTunnel has a defect: {e.GetType().Name}.";
+            if (json) WriteError(output, "internal", message);
+            else errors.WriteLine($"passtunnel: {message}");
+            return 1;
+        }
+    }
+
+    private static bool IsYes(string? text) => text?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
+
+    private static void WriteError(TextWriter output, string code, string message, object? failure = null) =>
+        output.WriteLine(JsonSerializer.Serialize(new { error = new { code, failure, message } }, CommandLine.Json));
+
+    private void WriteLine(string text) => from.Terminal.Output.WriteLine(text);
+    private void Say(string text) => from.Terminal.Errors.WriteLine(text);
+    private void WriteJson(object value) => WriteLine(JsonSerializer.Serialize(value, CommandLine.Json));
+
+    private Task<int> Run() => asked.Command switch
+    {
+        "status" => CommandLine.Run([.. asked.Json ? ["status", "--json"] : (string[])["status"]], () => store, from.Service, from.Time, from.Terminal.Output, from.Terminal.Errors,
+            () => ReconnectRecord.Load(from.Files), asked.Id == null ? null : Find(asked.Id).Id).WaitAsync(from.Cancel),
+        "list" when asked.Quiet => Task.FromResult(Quiet()),
+        "list" => CommandLine.Run([.. asked.Json ? ["list", "--json"] : (string[])["list"]], () => store, from.Service, from.Time, from.Terminal.Output, from.Terminal.Errors),
+        "connect" => Connect(),
+        "disconnect" => Disconnect(),
+        "toggle" => Toggle(),
+        "code" => Task.FromResult(ShowCode()),
+        "copy" => Task.FromResult(Copy()),
+        "show" => Task.FromResult(Show()),
+        "log" => Log(),
+        _ => throw new InvalidOperationException()
+    };
+
+    // MARK: which profile
+
+    /// The one that is named, or the only one that there is.
+    private StoredProfile Find(string? id)
+    {
+        if (id != null) return store.Find(id) ?? throw NotFound(id);
+        return store.All switch
+        {
+            [] => throw new CommandProblem("profile_not_found", "There are no profiles yet. Add one in PassTunnel."),
+            [var one] => one,
+            _ => throw new CommandProblem("invalid_argument", "There is more than one profile. Give the id of one: “passtunnel list” shows them.")
+        };
+    }
+
+    /// Somebody who sees the app knows the name of a profile and not its id.
+    private CommandProblem NotFound(string id)
+    {
+        if (store.Damaged.Contains($"{id}.json", StringComparer.OrdinalIgnoreCase)) return new("config_invalid", $"The file of profile “{Shown(id)}” cannot be read.");
+        var meant = store.All.Where(profile => string.Equals(profile.Name.Trim(), id.Trim(), StringComparison.CurrentCultureIgnoreCase) || string.Equals(profile.Id, id.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        var ids = string.Join(" or ", meant.Select(profile => $"“{profile.Id}”"));
+        return new("profile_not_found", $"Profile “{Shown(id)}” was not found." + (meant.Count > 0 ? $" A profile is meant by its id: use {ids}." : " “passtunnel list” shows the ids."));
+    }
+
+    private static string Shown(string? text) => Plain.Line(text) ?? "";
+    private static string NameOf(StoredProfile profile) => Shown(profile.Name);
+
+    private int Quiet()
+    {
+        foreach (var profile in store.All) WriteLine(profile.Id);
+        return 0;
+    }
+
+    // MARK: codes and copying
+
+    /// Without an id, the only profile that has codes.
+    private StoredProfile FindCode()
+    {
+        if (asked.Id != null) return Find(asked.Id);
+        return store.All.Where(profile => profile.HasCodes).ToList() is [var one] ? one : Find(null);
+    }
+
+    private CodeMoment CodeOf(StoredProfile profile)
+    {
+        if (!profile.HasCodes)
+            throw new CommandProblem("invalid_argument", profile.IsAccount ? $"Profile “{profile.Id}” has no one-time code." : $"Profile “{profile.Id}” does not make codes from a saved secret.");
+        var secret = Open(profile, () => store.CodeSecret(profile)) ?? throw new CommandProblem("credentials_missing", $"No code secret is saved for “{profile.Id}”.");
+        try { return from.Library.Value.Codes(secret, profile.Codes, from.Time.GetUtcNow()); }
+        finally { SecretBytes.Wipe(secret); }
+    }
+
+    private static T Open<T>(StoredProfile profile, Func<T> read)
+    {
+        try { return read(); }
+        catch (CryptographicException) { throw Unreadable(profile); }
+    }
+
+    private static CommandProblem Unreadable(StoredProfile profile) =>
+        new("keychain_error", $"Windows could not decrypt what is saved for “{profile.Id}”. Enter it again in PassTunnel.");
+
+    private int ShowCode()
+    {
+        var profile = FindCode();
+        var code = CodeOf(profile);
+        var left = (int)Math.Ceiling(code.SecondsLeft(from.Time.GetUtcNow()));
+        if (asked.Copy) ToClipboard(code.Current);
+        if (asked.Json) WriteJson(new { code = code.Current, period = code.Period, profile = profile.Id, remaining = left });
+        else if (from.Terminal.ShowsOutput) WriteLine($"{CodeState.Group(code.Current)}  {left} s left{(asked.Copy ? "  copied" : "")}");
+        // For a program that reads it. Copying alone says nothing.
+        else if (!asked.Copy) WriteLine(code.Current);
+        return 0;
+    }
+
+    private int Copy()
+    {
+        var profile = Find(asked.Id);
+        if (asked.Field != "code" && !profile.IsAccount) throw new CommandProblem("invalid_argument", "Only accounts support copying a user name or password.");
+        if (asked.Field == "code") ToClipboard(CodeOf(profile).Current);
+        else if (asked.Field == "username")
+        {
+            if (profile.UserName.Length == 0) throw new CommandProblem("invalid_argument", $"Profile “{profile.Id}” has no user name.");
+            ToClipboard(profile.UserName);
+        }
+        else
+        {
+            var password = Open(profile, () => store.Password(profile)) ?? throw new CommandProblem("credentials_missing", $"No password is saved for “{profile.Id}”.");
+            try { ToClipboard(Encoding.UTF8.GetString(password)); }
+            finally { SecretBytes.Wipe(password); }
+        }
+        return 0;
+    }
+
+    private void ToClipboard(string secret)
+    {
+        if (!from.Copy(secret, Preferences.Load(from.Files).ClearCodeSeconds))
+            throw new CommandProblem("internal", "The clipboard cannot be used just now. Nothing was copied.");
+    }
+
+    // MARK: settings
+
+    /// The keys of a profile that has none of its own, in the order of the Mac's `show`.
+    private static readonly string[] keys =
+    [
+        "name", "badge", "icon", "badge_style", "pinned", "group", "order", "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "otp_delivery", "otp_template",
+        "require_auth", "session_limit_min", "auto_reconnect", "connect_at_login", "health_host", "set_routes", "vpn_routes", "bypass_routes"
+    ];
+
+    private int Show()
+    {
+        var profile = Find(asked.Id);
+        var (hasPassword, hasSecret) = (profile.Password != null, profile.CodeSecret != null);
+        if (asked.Json)
+        {
+            WriteJson(new
+            {
+                password_saved = hasPassword, profile = profile.Data.OrderBy(field => field.Key, StringComparer.Ordinal).ToDictionary(field => field.Key, field => field.Value),
+                remote = profile.IsAccount ? null : profile.Server, totp_saved = hasSecret
+            });
+            return 0;
+        }
+        const string saved = "saved, encrypted by Windows for this user", missing = "not saved";
+        var rows = new List<(string Key, string Value)> { ("id", profile.Id), ("type", CommandLine.TypeOf(profile)) };
+        foreach (var key in keys)
+            if ((profile.Data[key] ?? profile.Data["totp"]?[key]) is { } value) rows.Add((key, value is JsonArray list ? string.Join(", ", list) : value.ToString()));
+        if (!profile.IsAccount || hasPassword) rows.Add(("password", hasPassword ? saved : missing));
+        if (profile.HasCodes) rows.Add(("totp_secret", hasSecret ? saved : missing));
+        if (!profile.IsAccount)
+        {
+            rows.Add(("config", saved));
+            rows.Add(("remote", $"{profile.Server} ({profile.Transport})"));
+        }
+        var width = rows.Max(row => row.Key.Length) + 2;
+        foreach (var (key, value) in rows) WriteLine(key.PadRight(width) + Shown(value));
+        return 0;
+    }
+
+    // MARK: log
+
+    private const int MaxLines = 500;
+
+    private async Task<int> Log()
+    {
+        var profile = Find(asked.Id);
+        var events = log.Load(profile.Id);
+        var count = asked.Lines ?? int.MaxValue;
+        if (asked.Json)
+        {
+            var shown = events.TakeLast(Math.Min(count, MaxLines)).ToList();
+            WriteJson(new { events = shown.Select(what => what.ToJson()), id = profile.Id, lines = shown.Select(LineOf), source = "activity", truncated = shown.Count < events.Count });
+            return 0;
+        }
+        foreach (var what in events.TakeLast(count)) WriteLine(LineOf(what));
+        if (events.Count == 0) Say("There is no activity for this profile yet.");
+        if (!asked.Follow) return 0;
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(500), from.Time, from.Cancel);
+            var now = log.Load(profile.Id);
+            // The file only keeps so many, so the oldest go while others come.
+            var gone = Enumerable.Range(0, events.Count + 1).First(gone => events.Skip(gone).SequenceEqual(now.Take(events.Count - gone)));
+            foreach (var what in now.Skip(events.Count - gone)) WriteLine(LineOf(what));
+            events = now;
+        }
+    }
+
+    private string LineOf(ActivityEvent what) => what.Line(from.Time.LocalTimeZone);
+}

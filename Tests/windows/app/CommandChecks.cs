@@ -82,7 +82,6 @@ internal static class CommandChecks
         Json(world, expected: 5);
         world.Service.Fail(ServiceState.NotInstalled);
         That((string?)Json(world, expected: 5)["error"]!["code"] == "helper_not_installed", "missing service");
-        Json(world, "untrusted", 2);
     }
 
     private static void Ended()

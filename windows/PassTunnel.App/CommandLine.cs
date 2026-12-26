@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PassTunnel.App.Commands;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.App.Windows;
@@ -10,10 +11,10 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.App;
 
 /// `passtunnel status` and `passtunnel list`, for people and, with `--json`, for programs (docs/WINDOWS_APP.md). They read the profiles and ask the
-/// service, and change nothing. `passtunnel update` is in `UpdateCommand`.
+/// service, and change nothing. `passtunnel update` is in `UpdateCommand`, and all the others in `Commands`.
 internal static class CommandLine
 {
-    private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    internal static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     /// `bin\passtunnel.exe` runs the same program as `PassTunnel.exe`, but from a console and one folder further down.
     public static bool IsMeant => string.Equals(
@@ -21,55 +22,49 @@ internal static class CommandLine
 
     public static int Start(string[] args)
     {
-        if (args is ["update", ..]) return Update(args);
-        var (output, errors) = (new StringWriter(), new StringWriter());
-        var exit = Run(args, () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(),
-            new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))),
-            new PipeService(ServiceManager.IsInstalled), TimeProvider.System, output, errors,
-            () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot))).GetAwaiter().GetResult();
+        if (args is [ClipboardHelper.Argument, var pipe]) return ClipboardHelper.Run(pipe);
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, press) =>
+        {
+            // The second one ends the program, whatever it does.
+            press.Cancel = !stop.IsCancellationRequested;
+            stop.Cancel();
+        };
         // The code page is the terminal's, and stays after this program has ended.
         var before = Console.OutputEncoding;
         try
         {
             Console.OutputEncoding = new UTF8Encoding(false);
-            Console.Out.Write(output);
-            Console.Error.Write(errors);
+            var files = new DiskFiles(DiskFiles.DefaultRoot);
+            var around = new Around(
+                files, new Dpapi(), new(() => new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))), new PipeService(ServiceManager.IsInstalled),
+                TimeProvider.System, new ConsoleTerminal(), new OpenApp(DiskFiles.DefaultRoot), ClipboardHelper.Copy, UpdateInstaller.OfThisBuild.Own.ToString(),
+                Path.Combine(AppContext.BaseDirectory, "PassTunnel.exe"), stop.Token);
+            return OneThread.Run(() => Runner.Run(args, around, Environment.GetEnvironmentVariable, Update));
         }
         finally { Console.OutputEncoding = before; }
-        return exit;
     }
 
-    /// It takes a while, so what it says is shown at once.
-    private static int Update(string[] args)
+    private static Task<int> Update(Invocation asked, Around from)
     {
-        using var stop = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, press) =>
-        {
-            press.Cancel = true;
-            stop.Cancel();
-        };
-        var before = Console.OutputEncoding;
-        try
-        {
-            Console.OutputEncoding = new UTF8Encoding(false);
-            var updater = UpdateInstaller.OfThisBuild;
-            return UpdateCommand.Run(args, updater, () => Preferences.Load(new DiskFiles(DiskFiles.DefaultRoot)).GetsBetas(updater.Own), new PipeService(ServiceManager.IsInstalled),
-                TimeProvider.System, Console.Out, Console.Error, Ask, () => SingleInstance.LeaveForUpdate(DiskFiles.DefaultRoot), stop.Token).GetAwaiter().GetResult();
-        }
-        finally { Console.OutputEncoding = before; }
+        var updater = UpdateInstaller.OfThisBuild;
+        string[] args = ["update", .. asked.Check ? ["--check"] : (string[])[], .. asked.Yes ? ["--yes"] : (string[])[], .. asked.Json ? ["--json"] : (string[])[]];
+        return UpdateCommand.Run(args, updater, () => Preferences.Load(from.Files).GetsBetas(updater.Own), from.Service, from.Time, from.Terminal.Output, from.Terminal.Errors, Ask,
+            () => SingleInstance.LeaveForUpdate(DiskFiles.DefaultRoot), from.Cancel);
 
-        static bool? Ask(string question)
+        bool? Ask(string question)
         {
-            if (Console.IsInputRedirected) return null;
+            if (asked.NoInput || !from.Terminal.CanAsk) return null;
             // Not into the output, which can go to a file.
             Console.Error.Write(question);
             return Console.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes";
         }
     }
 
+    /// <param name="only">The id of a profile that there is: `status` of that one alone.</param>
     /// <returns>The exit code, as on the Mac (docs/CLI-JSON.md).</returns>
     internal static async Task<int> Run(string[] args, Func<ProfileStore> open, IService service, TimeProvider time,
-        TextWriter output, TextWriter errors, Func<IReadOnlyList<ReconnectRecord>>? reconnects = null)
+        TextWriter output, TextWriter errors, Func<IReadOnlyList<ReconnectRecord>>? reconnects = null, string? only = null)
     {
         var json = args.Contains("--json");
         int Error(int exit, string code, string message)
@@ -79,8 +74,6 @@ internal static class CommandLine
             return exit;
         }
 
-        if (args is not (["list" or "status"] or ["list" or "status", "--json"]))
-            return Error(2, "invalid_argument", $"Usage: passtunnel status|list [--json], or {UpdateCommand.Usage}");
         try
         {
             var store = open();
@@ -100,52 +93,60 @@ internal static class CommandLine
             {
                 Reply reply;
                 try { reply = await TunnelStatus.Read(service, time).ConfigureAwait(false); }
-                catch (ServiceFailure e) when (e.State == ServiceState.NoAccess)
+                catch (Exception e)
                 {
-                    return Error(5, "helper_unavailable", "Access denied. Check membership in PassTunnel Users.");
+                    var problem = Explain(e);
+                    return Error(problem.Exit, problem.Code, problem.Message);
                 }
-                catch (ServiceFailure e) when (e.State == ServiceState.NotInstalled)
-                {
-                    return Error(5, "helper_not_installed", "The PassTunnel service is not installed.");
-                }
-                catch (ServiceFailure e) when (e.State == ServiceState.NotRunning)
-                {
-                    return Error(5, "helper_unavailable", "The PassTunnel service is not running.");
-                }
-                catch (Exception) { return Unavailable(); }
 
                 var rows = profiles.Select(p => (Profile: p, Status: TunnelStatus.For(p, reply), Reconnect: (ReconnectRecord?)null)).ToList();
                 // Better no answer than a wrong "disconnected": there is a connection, but of no profile that is here.
                 if (reply.Sessions is { Length: > 0 } sessions
                     ? !sessions.All(session => rows.Any(row => row.Profile.Id == session.ProfileId && row.Status.State == session.Code))
                     : reply.Code != "disconnected" && reply.LastEnd == null)
-                    return Unavailable();
+                    return Error(5, "helper_unavailable", NoReport);
                 var now = time.GetUtcNow();
                 // The service knows of a connection better than the app's file, and a file of an app that has ended says nothing of what comes.
                 foreach (var record in reconnects?.Invoke() ?? [])
                     if (record.IsAlive && rows.FindIndex(row => row.Profile.Id == record.Profile) is >= 0 and var at && rows[at].Status.State != "connected")
                         rows[at] = rows[at] with { Reconnect = record };
+                if (only != null && rows.Find(row => row.Profile.Id == only) is { Profile: not null } one)
+                {
+                    output.WriteLine(json ? JsonSerializer.Serialize(Report(one.Profile, one.Status, one.Reconnect, now), Json) : Describe(one.Profile, one.Status, one.Reconnect, now));
+                    return one.Status.State == "connected" ? 0 : 3;
+                }
                 if (json) output.WriteLine(JsonSerializer.Serialize(rows.Select(row => Report(row.Profile, row.Status, row.Reconnect, now)), Json));
                 else foreach (var (profile, status, reconnect) in rows) output.WriteLine(Describe(profile, status, reconnect, now));
             }
             if (!json && profiles.Count == 0) output.WriteLine("No profiles.");
             return 0;
         }
-        catch (Exception) { return Error(1, "file_error", "Could not read PassTunnel profiles."); }
-
-        int Unavailable() => Error(5, "helper_unavailable", "The PassTunnel service could not report the connection.");
+        catch (Exception) { return Error(1, "file_error", NoProfiles); }
     }
 
-    private static string TypeOf(StoredProfile p) => p.IsAccount ? "code" : "openvpn";
-    private static string Label(StoredProfile p) => $"{p.Id}  {new string(p.Name.Select(c => char.IsControl(c) ? ' ' : c).ToArray())}  {TypeOf(p)}";
+    internal const string NoProfiles = "Could not read PassTunnel profiles.";
+    private const string NoReport = "The PassTunnel service could not report the connection.";
+
+    /// Why the service does not say what is connected.
+    internal static CommandProblem Explain(Exception e) => (e as ServiceFailure)?.State switch
+    {
+        ServiceState.NoAccess => new("helper_unavailable", OwnToken.IsRemote
+            ? "Access denied. The PassTunnel service does not answer over SSH or another remote shell. Use a terminal on the desktop of this PC."
+            : "Access denied. Check membership in PassTunnel Users."),
+        ServiceState.NotInstalled => new("helper_not_installed", "The PassTunnel service is not installed."),
+        ServiceState.NotRunning => new("helper_unavailable", "The PassTunnel service is not running."),
+        _ => new("helper_unavailable", NoReport)
+    };
+
+    internal static string TypeOf(StoredProfile p) => p.IsAccount ? "code" : "openvpn";
+    private static string Label(StoredProfile p) => $"{p.Id}  {Plain.Harmless(p.Name)}  {TypeOf(p)}";
     private static long? Duration(TunnelStatus s, DateTimeOffset now) =>
         s.Since is { } since ? Math.Max(0, (long)(now - since).TotalSeconds) : null;
 
-    private static string Utc(DateTimeOffset time) =>
-        time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+    private static string Utc(DateTimeOffset time) => Plain.Utc(time);
 
     /// Field by field, so that nothing else of a profile or a reply gets out: `Detail` can have the server's own words.
-    private static object Report(StoredProfile p, TunnelStatus s, ReconnectRecord? r, DateTimeOffset now) => new
+    internal static object Report(StoredProfile p, TunnelStatus s, ReconnectRecord? r, DateTimeOffset now) => new
     {
         auto_reconnect = p.Reconnects,
         connect_milliseconds = s.ConnectMilliseconds,
