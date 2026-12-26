@@ -39,7 +39,8 @@ public sealed class Updating
         if (isBeta && !shown.GetsBetas) Cancel();
         if (shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
         lastLook = time.GetTimestamp();
-        if (waitsForApp && !IsTyping && updater.Installer.Last is { ExitCode: null })
+        // Not sooner: the setup needs a minute or two, in which nothing would be left to say that it works, and it can still find something in the way.
+        if (waitsForApp && !IsTyping && updater.Installer is { WaitsForApp: true, Last.ExitCode: null })
         {
             leave();
             return;

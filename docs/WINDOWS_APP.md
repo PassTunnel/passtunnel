@@ -89,7 +89,7 @@ connected. It also shows how long connecting took and, when nothing is connected
 - **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`,
   also beside `error` when GitHub does not answer.
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
-- **Windows asks nothing**, unless the service cannot do it. The app of this user closes for it when nothing is being typed there, and opens again.
+- **Windows asks nothing**, unless the service cannot do it. The app of this user closes for it when the setup waits for nothing else and nothing is being typed there, and opens again.
 - **It ends all VPN connections on this PC**, also those of another user, so it asks first. `--yes` answers that question and no other. This user's own connections are compared by their names once more before anything ends: if one has begun since the download was done, it does not end, and the update stops.
   Of another user nobody learns how many there are, or that there is one more. And once an administrator has agreed to the question of Windows, the setup ends whatever there is by then. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.

@@ -47,6 +47,7 @@ internal static class UpdateChecks
         ("with automatic updates turned off, nothing is downloaded or installed without a click", NeverAlone),
         ("an installer that ends without replacing the app is noticed", InstallerEnds),
         ("a click gives the update to the service, and the app leaves when nobody types", ByService),
+        ("after a click the app stays and says that it installs, until the setup waits for nothing else", StaysUntilAsked),
         ("the user's own connection ends only when the service wants nothing else", ByServiceConnected),
         ("a yes to the end of a connection is for that one and for no later one", OneYes),
         ("that there is nothing newer is still known after a restart", NothingNewerStays),
@@ -907,6 +908,42 @@ internal static class UpdateChecks
         world.App.Dialog = null;
         world.Pass(5);
         That(world.Desktop.HasExited, "the app stays, and the setup waits for it");
+    }
+
+    private static void StaysUntilAsked()
+    {
+        foreach (var isCommand in new[] { false, true })
+        {
+            World Handed()
+            {
+                var world = Found();
+                Answers(world, "update_started");
+                world.Installer.WaitsForApp = false;
+                if (isCommand)
+                {
+                    world.Installer.Last = new(Newer, null, Start);
+                    ((LiveActions)world.App.Actions).LeaveForUpdate();
+                }
+                else Click(world);
+                // It unpacks, and asks Windows who has the files open.
+                world.Pass(180);
+                Same((false, UpdateStep.Installing), (world.Desktop.HasExited, world.App.Settings.Step), $"command {isCommand}: while the setup is at work");
+                return world;
+            }
+            var good = Handed();
+            good.Installer.WaitsForApp = true;
+            good.Pass(2);
+            That(good.Desktop.HasExited, $"command {isCommand}: the app stays, and the setup waits for it");
+            // Another program has a file open, for example. Nobody has missed the app then.
+            var bad = Handed();
+            bad.Installer.Last = new(Newer, 25, Start);
+            bad.Pass(2);
+            Same((false, UpdateStep.None, UpdateProblem.Failed), (bad.Desktop.HasExited, bad.App.Settings.Step, bad.App.Settings.Problem), $"command {isCommand}: after the setup has given up");
+            // Left by a setup that was ended, long ago.
+            bad.Installer.WaitsForApp = true;
+            bad.Pass(60);
+            That(!bad.Desktop.HasExited, $"command {isCommand}: it leaves for nothing");
+        }
     }
 
     private static void ByServiceConnected()
