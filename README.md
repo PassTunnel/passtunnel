@@ -593,9 +593,9 @@ share the `.ovpn` itself.
 <details>
 <summary><b>Does PassTunnel work on Windows?</b></summary>
 
-Yes, as a [beta](https://passtunnel.github.io/windows/). It connects OpenVPN profiles, fills in the one-time code and
-can reconnect after a drop, on Windows 11 and Windows 10 (version 1809 or later) with an x64 processor. FortiGate, Cisco
-AnyConnect, Palo Alto GlobalProtect, several VPNs at once and the MCP server are only in the Mac app for now.
+Yes, as a [beta](https://passtunnel.github.io/windows/). It connects OpenVPN profiles, up to four at once, fills in the
+one-time code and can reconnect after a drop, on Windows 11 and Windows 10 (version 1809 or later) with an x64 processor.
+FortiGate, Cisco AnyConnect, Palo Alto GlobalProtect and the MCP server are only in the Mac app for now.
 </details>
 
 <details>

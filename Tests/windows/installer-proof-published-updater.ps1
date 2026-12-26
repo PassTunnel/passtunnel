@@ -2,6 +2,16 @@
 # updater installs a version with the new one, and that one the next by itself. The runner's own user, an administrator, clicks: the old way needs one.
 
 $seat = Open-OwnSeat
+Step 'an update from one adapter to four that fails leaves the one' {
+    $null = Invoke-Installer $FromVersion 0 @("/USER=$env:USERNAME")
+    Assert-Installed $FromVersion
+    $with = @(Get-MachineState | Where-Object { $_ -match '^(adapter|adapter entry|network device|driver .*|service) ' })
+    Invoke-Installer $BrokenVersion 30
+    Get-SetupLogEnd
+    Assert-Installed $FromVersion
+    Assert-Same $with { Get-MachineState | Where-Object { $_ -match '^(adapter|adapter entry|network device|driver .*|service) ' } }
+    if ($null -ne (Get-ItemProperty 'HKLM:\SOFTWARE\PassTunnel').MoreAdapters) { throw 'The record has more adapters.' }
+}
 Step 'the updater of the published beta installs a version with the new one' {
     $null = Invoke-Installer $FromVersion 0 @("/USER=$env:USERNAME")
     Assert-Installed $FromVersion

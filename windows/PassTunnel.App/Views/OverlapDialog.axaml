@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:s="using:PassTunnel.App.State" xmlns:t="using:PassTunnel.App"
+             x:Class="PassTunnel.App.Views.OverlapDialog" x:DataType="s:OverlapQuestion">
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="24,20,24,22" Spacing="12">
+        <TextBlock Classes="dialogTitle" Text="{Binding Title}" />
+        <TextBlock Classes="wrap" Text="{Binding Text}" />
+        <ItemsControl ItemsSource="{Binding Tables}" IsVisible="{Binding CanBoth}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="12" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="s:OverlapTable">
+              <Border Classes="inset" Padding="14,10">
+                <StackPanel Spacing="6">
+                  <!-- A row says all of itself, so the heads would only be read twice. -->
+                  <Grid ColumnDefinitions="*,132,132" ColumnSpacing="12" AutomationProperties.AccessibilityView="Raw">
+                    <TextBlock Classes="note" Text="{x:Static t:Texts.OverlapSent}" />
+                    <TextBlock Grid.Column="1" Classes="note" Text="{Binding Theirs}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Theirs}" />
+                    <TextBlock Grid.Column="2" Classes="note" Text="{Binding Mine}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Mine}" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding Rows}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="s:OverlapRow">
+                        <Grid ColumnDefinitions="*,132,132" ColumnSpacing="12" AutomationProperties.Name="{Binding Spoken}" AutomationProperties.ControlTypeOverride="ListItem">
+                          <TextBlock Classes.mono="{Binding IsCode}" FontSize="13" Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                          <TextBlock Grid.Column="1" FontSize="13" Text="{Binding Theirs}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Theirs}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                          <TextBlock Grid.Column="2" FontSize="13" Text="{Binding Mine}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Mine}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Classes="note" Text="{Binding More}" IsVisible="{Binding HasMore}" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Classes="note" Text="{Binding Hint}" />
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="1" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
+      <!-- The name of the profile is in the first one, so it gets the room. -->
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <Button Classes="main" HorizontalAlignment="Stretch" Command="{Binding Switch}" IsDefault="True">
+          <TextBlock Text="{Binding SwitchText}" TextTrimming="CharacterEllipsis" />
+        </Button>
+        <Button Grid.Column="1" MinWidth="140" Margin="8,0,0,0" Content="{Binding BothText}" Command="{Binding Both}" IsVisible="{Binding CanBoth}" />
+        <Button Grid.Column="2" MinWidth="140" Margin="8,0,0,0" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

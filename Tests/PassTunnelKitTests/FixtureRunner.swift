@@ -102,6 +102,9 @@ enum FixtureRunner {
         "route-entries.json": [
             "parse_list": Group(inputs: ["lines", "outside"], run: routeEntries)
         ],
+        "tunnel-overlaps.json": [
+            "find": Group(inputs: ["config", "last", "other", "other_config"], run: findOverlap)
+        ],
         "share-files.json": [
             "decode": Group(inputs: ["file"], run: shareDecode),
             "encode": Group(inputs: ["profile", "files"], run: shareEncode)
@@ -307,6 +310,28 @@ enum FixtureRunner {
             "remotes": .array(a.remotes.map { .string($0) }),
             "server_description": .string(OVPNAnalyzer.serverDescription(text)),
             "redirects_gateway": OVPNAnalyzer.redirectsGateway(text).map { .bool($0) } ?? .null
+        ]
+    }
+
+    static func findOverlap(_ c: [String: JSON]) throws -> [String: JSON] {
+        func tunnel(_ value: JSON?) throws -> TunnelNetwork? {
+            guard let value, value != .null else { return nil }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(TunnelNetwork.self, from: value.data())
+        }
+        guard let other = try tunnel(c["other"]) else { throw FixtureError("other must be a tunnel") }
+        let otherConfig = c["other_config"] == nil ? nil : try str(c, "other_config")
+        let overlap = TunnelOverlap(
+            config: try str(c, "config"), last: try tunnel(c["last"]), other: other, otherConfig: otherConfig)
+        return [
+            "routes": .array(overlap.routes.map { .string($0.description) }), "domains": .array(overlap.domains.map { .string($0) }),
+            "every_name": .bool(overlap.everyName), "takes_all_traffic": .bool(overlap.takesAllTraffic),
+            "other_takes_all_traffic": .bool(overlap.otherTakesAllTraffic),
+            "traffic_conflict": .bool(overlap.trafficConflict),
+            "address_network": overlap.addressNetwork.map { .string($0.description) } ?? .null,
+            "dns_servers": .array(overlap.dnsServers.map { .string($0) }),
+            "other_dns_servers": .array(overlap.otherDNSServers.map { .string($0) })
         ]
     }
 

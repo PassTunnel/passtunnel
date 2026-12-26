@@ -232,7 +232,7 @@ public struct NetworkClaims: Equatable, Sendable {
 
     public init(
         routes: [CIDR] = [], fullTunnel: Bool = false, fullTunnelIPv6: Bool = false, dnsServers: [String] = [],
-        dnsDomains: [String] = [], searchDomains: [String] = []
+        dnsDomains: [String] = [], searchDomains: [String] = [], maxRoutes: Int = Self.maxRoutes
     ) {
         self.routes = []
         self.fullTunnel = fullTunnel
@@ -240,7 +240,7 @@ public struct NetworkClaims: Equatable, Sendable {
         self.dnsServers = []
         self.dnsDomains = []
         self.searchDomains = []
-        routes.forEach { addRoute($0) }
+        routes.forEach { addRoute($0, max: maxRoutes) }
         dnsServers.forEach { addDNSServer($0) }
         dnsDomains.forEach { addDNSDomain($0) }
         searchDomains.forEach { addSearchDomain($0) }
@@ -263,12 +263,12 @@ public struct NetworkClaims: Equatable, Sendable {
 
     /// Adds a route. `/0` and the two `/1` halves of an address family (and IPv6's `2000::/3`, all
     /// global addresses) turn on the family's full tunnel instead.
-    public mutating func addRoute(_ route: CIDR) {
+    public mutating func addRoute(_ route: CIDR, max: Int = Self.maxRoutes) {
         if route.prefixLength == 0 || (route.isIPv6 && route == Self.globalUnicast) {
             if route.isIPv6 { fullTunnelIPv6 = true } else { fullTunnel = true }
             return
         }
-        guard !routes.contains(route), routes.count < Self.maxRoutes else { return }
+        guard !routes.contains(route), routes.count < max else { return }
         routes.append(route)
         routes.sort()
         if route.prefixLength == 1 { mergeHalves(isIPv6: route.isIPv6) }

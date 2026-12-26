@@ -20,10 +20,12 @@ namespace PassTunnel.ServiceClient;
 /// <param name="ProfileId">With <c>connect</c>: which profile it is. The service only gives it back, to the same user.</param>
 /// <param name="Statement">With <c>update</c>: the signed file about the installer (<c>UpdateStatement</c>). It has the version and the hash.</param>
 /// <param name="Background">With <c>update</c>: whether the app is opened again without its window.</param>
-/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, from the reply to <c>status</c>. Without it, whichever there is.</param>
+/// <param name="SessionId">With <c>disconnect</c>: the only one that may end, also while it still connects. Without it, all of this user.
+/// With <c>connect</c>: the name of the new session, 32 small hexadecimal digits that the app has made at random. Without it the service makes one. Any other text, and a name that the service still knows of this user, is a <c>bad_request</c>.</param>
+/// <param name="All">With <c>status</c>: every session of this user, in <c>Sessions</c> and <c>Ends</c>. Without it, the oldest alone.</param>
 public sealed record Request(
     string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
-    byte[]? Statement = null, bool? Background = null, string? SessionId = null)
+    byte[]? Statement = null, bool? Background = null, string? SessionId = null, bool? All = null)
 {
     public void Wipe()
     {
@@ -47,20 +49,51 @@ public sealed record Request(
 /// <param name="Since">With <c>connected</c>: when it came up.</param>
 /// <param name="ConnectMilliseconds">With <c>connected</c>: how long that took.</param>
 /// <param name="LastEnd">How this user's last session ended, since the service has started.</param>
-/// <param name="SessionId">With <c>status</c>, <c>connecting</c> and <c>connected</c>: this one session. Another one never gets the same.</param>
+/// <param name="SessionId">With <c>connecting</c> and <c>connected</c>, and in the reply to the <c>connect</c> that made it however that went: this one session. The service never gives the same to another one. A name that the app has made is refused as long as the service knows this user's session or end with it, and no longer.</param>
+/// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
+/// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
-    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null);
+    long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
+    Reply[]? Sessions = null, SessionEnd[]? Ends = null);
 
-/// <summary>The end of a session. Only fixed text, nothing that the server said.</summary>
+/// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
 /// <param name="SignInSent">As in the reply.</param>
+/// <param name="Detail">In <c>Ends</c> only, as in the reply that ended it. It can have words of the server in it, also ones that repeat the sign-in, so nobody may show it as it is.</param>
+/// <param name="SessionId">In <c>Ends</c> only: which session it was.</param>
 public sealed record SessionEnd(
-    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false);
+    string ProfileId, DateTimeOffset At, string Code, string? Reason = null, long? ConnectMilliseconds = null, bool SignInSent = false, string? Detail = null,
+    string? SessionId = null);
 
 /// <param name="Reason">For people.</param>
 public sealed record ConfigLine(int Number, string Directive, string Reason);
+
+/// <summary>What <c>Reply.Code</c> can be for a <c>connect</c> that does not go together with a connection that is there.</summary>
+public static class ConnectCodes
+{
+    /// <summary>This user is connected with this profile, or the request names none and this user has any connection.</summary>
+    public const string AlreadyConnected = "already_connected";
+
+    /// <summary>Every network adapter that the installer has made has a connection of this user.</summary>
+    public const string TooMany = "too_many_connections";
+
+    /// <summary>Somebody else is connected.</summary>
+    public const string InUse = "in_use";
+
+    /// <summary>
+    /// Both VPNs carry all traffic, or one does and the other a large part of the internet. The detail is the <c>ProfileId</c> of the other one, and
+    /// nothing else. Known only once the server has let the user in.
+    /// </summary>
+    public const string FullTunnel = "full_tunnel_conflict";
+
+    /// <summary>
+    /// The VPN's own network, in which this computer gets its address, overlaps that of the other one, or has its server or DNS server in it. The detail is
+    /// the <c>ProfileId</c> of the other one, and nothing else. Known only once the server has let the user in.
+    /// </summary>
+    public const string SameNetwork = "address_conflict";
+}
 
 /// <summary>What <c>Reply.Reason</c> can be. Fixed text, as <c>Code</c>.</summary>
 public static class Reasons
@@ -192,13 +225,16 @@ internal static class Frame
     };
 
     /// A newer service may say more than this app knows. A request with something unknown in it is refused.
-    private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+    /// It is deeper too: a list of sessions, each with its tunnel and the lists in that.
+    private static readonly JsonSerializerOptions ReplyJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip, MaxDepth = 6 };
 
-    public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, Json);
+    public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, value is Reply ? ReplyJson : Json);
+
+    public static bool Fits(Reply reply) => JsonSerializer.SerializeToUtf8Bytes(reply, ReplyJson).Length <= MaxBytes;
 
     public static async Task Write<T>(Stream stream, T value, CancellationToken cancel)
     {
-        var body = JsonSerializer.SerializeToUtf8Bytes(value, Json);
+        var body = JsonSerializer.SerializeToUtf8Bytes(value, value is Reply ? ReplyJson : Json);
         var message = GC.AllocateArray<byte>(4 + body.Length, pinned: true);
         try
         {

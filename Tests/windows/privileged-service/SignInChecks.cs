@@ -155,7 +155,7 @@ internal static class SignInChecks
             var arguments = OpenVpnArguments.For(config, adapter: null, listener.Port, signsIn: true);
             using var client = Start(arguments);
             var logPath = $"{folder}/client.log";
-            var log = new OpenVpnLog(logPath);
+            var log = OpenVpnLog.Open(logPath);
             var pushed = new PushedOptions();
             var output = new LineReader(client.StandardOutput.BaseStream, line => { pushed.Observe(line); log.Write(line); });
             using (var input = client.StandardInput.BaseStream) input.Write(config.Text);

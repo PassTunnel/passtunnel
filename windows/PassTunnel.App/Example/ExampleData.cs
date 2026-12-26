@@ -62,6 +62,9 @@ public static class ExampleData
     public static Connection.Up Up(DateTimeOffset since) => new(
         since, since.AddSeconds(-2), "10.8.0.6", ["10.8.0.0/24", "10.20.0.0/16"], ["10.8.0.1"], ["corp.example.com"], 1340);
 
+    public static Overlap Overlap(ProfileState other) =>
+        new(other, ["10.20.0.0/16", "10.8.4.0/24"], ["corp.example.com"], DnsServer: "10.40.0.53", OtherDnsServer: "10.8.0.1");
+
     public static IReadOnlyList<ActivityEntry> ConnectedActivity(ProfileState profile, DateTimeOffset since) =>
     [
         new(since.AddSeconds(-3), string.Format(Texts.ActivityConnecting, profile.Server, profile.Transport)),

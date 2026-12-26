@@ -5,17 +5,26 @@ namespace PassTunnel.App.Example;
 /// Answers every wish of the views at once and in memory. It reads no file, sends nothing and leaves the clipboard alone.
 public sealed class ExampleActions(AppState app) : IAppActions
 {
-    public void Connect(ProfileState profile, string? password = null, string? code = null)
+    public void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null)
     {
+        foreach (var other in instead ?? []) Disconnect(other);
         profile.Connection = ExampleData.Up(profile.Now);
         profile.Activity = ExampleData.ConnectedActivity(profile, profile.Now);
     }
+
+    /// "Lab" overlaps with "Work".
+    public IReadOnlyList<Overlap> OverlapsOf(ProfileState profile) =>
+        profile.Name == "Lab" && app.Profiles.FirstOrDefault(other => other is { Name: "Work", IsActive: true }) is { } work ? [ExampleData.Overlap(work)] : [];
+
+    public string? HeldBy(ProfileState profile) => profile.HoldsConnection ? profile.Id : null;
 
     public void Disconnect(ProfileState profile)
     {
         profile.Connection = new Connection.None();
         profile.Activity = [.. profile.Activity, new(profile.Now, Texts.ActivityDisconnected)];
     }
+
+    public void Disconnect(IReadOnlyList<Stranger> strangers) => app.Strangers = [];
 
     public void OpenFile(string path) => app.ShowReview(ExampleData.Review(app, Path.GetFileName(path), Folder(path)));
 
@@ -63,7 +72,7 @@ public sealed class ExampleActions(AppState app) : IAppActions
         return profile;
     }
 
-    public void Delete(ProfileState profile) => app.Remove(profile);
+    public void Delete(ProfileState profile, string? held) => app.Remove(profile);
     public void CopyCode(ProfileState profile) => ShowCopied(isCopied => profile.CodeCopied = isCopied);
     public void CopyUserName(ProfileState profile) => ShowCopied(isCopied => profile.UserNameCopied = isCopied);
     public void CopyPassword(ProfileState profile) => ShowCopied(isCopied => profile.PasswordAloneCopied = isCopied);

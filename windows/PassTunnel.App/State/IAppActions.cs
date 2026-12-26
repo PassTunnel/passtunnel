@@ -4,10 +4,20 @@ namespace PassTunnel.App.State;
 public interface IAppActions
 {
     /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
-    void Connect(ProfileState profile, string? password = null, string? code = null);
+    /// <param name="instead">Connections that end first, and are over before this one begins.</param>
+    void Connect(ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null);
 
-    /// Also ends a connect that is under way.
+    /// The connections, also those that come up, end or are made again, that would take something this profile takes too.
+    IReadOnlyList<Overlap> OverlapsOf(ProfileState profile);
+
+    /// The name of the connection that the user sees of this profile now, and can agree to end. Another one has another. Null when there is none.
+    string? HeldBy(ProfileState profile);
+
+    /// Also ends a connect that is under way. Other connections stay.
     void Disconnect(ProfileState profile);
+
+    /// Ends these, and no other.
+    void Disconnect(IReadOnlyList<Stranger> strangers);
 
     /// Reads an .ovpn file and shows its review, or why it cannot be added.
     void OpenFile(string path);
@@ -38,7 +48,8 @@ public interface IAppActions
 
     /// Adds the account or changes it. Null when it could not be saved. Then `edit` says why.
     ProfileState? Save(AccountState edit);
-    void Delete(ProfileState profile);
+    /// <param name="held">`HeldBy` when the user was asked. If there is another connection by now, they are asked again.</param>
+    void Delete(ProfileState profile, string? held);
     void CopyUserName(ProfileState profile);
 
     /// The saved password alone.
@@ -54,7 +65,7 @@ public interface IAppActions
     /// Asks GitHub now. The settings show the answer.
     void CheckForUpdates();
 
-    /// Downloads the new version, checks it and starts its installer. Asks before it ends a connection. The settings show how it goes.
+    /// Downloads the new version, checks it and starts its installer. Asks before it ends connections. The settings show how it goes.
     void InstallUpdate();
 
     /// Only while it downloads.

@@ -15,20 +15,36 @@ namespace PassTunnel.App.Checks;
 /// Tests/windows/run-privileged-service-proof.ps1, whose server is asked for here. The clipboard and the desktop are made up: that user has none.
 internal static class WholeWay
 {
+    /// The real one, and how often it was asked for a connection.
+    private sealed class Counted : IService
+    {
+        private readonly PipeService service = new(ServiceManager.IsInstalled);
+        public int Connects { get; private set; }
+
+        public Task<PassTunnel.ServiceClient.Reply> Send(PassTunnel.ServiceClient.Request request)
+        {
+            if (request.Op == "connect") Connects++;
+            return service.Send(request);
+        }
+    }
+
     private sealed class App
     {
         private readonly Loop loop = new();
         private readonly FakeDesktop desktop = new();
         private readonly WindowsNetwork network = new();
+        private readonly Counted service = new();
         public AppState State { get; }
         public LiveActions Actions => (LiveActions)State.Actions;
         public bool HasExited => desktop.HasExited;
+        public int Connects => service.Connects;
+        public ProfileState Named(string name) => State.Profiles.Single(profile => profile.Name == name);
 
         public App(Library library)
         {
             SynchronizationContext.SetSynchronizationContext(loop);
             State = LiveActions.Start(new(
-                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, new PipeService(ServiceManager.IsInstalled), desktop, new FakeClipboard(), TimeProvider.System, new Updater(new FakeReleases(), new FakeUpdateFolder(), new FakeInstaller(new()), null, SettingsState.AppVersion), network));
+                new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library, service, desktop, new FakeClipboard(), TimeProvider.System, new Updater(new FakeReleases(), new FakeUpdateFolder(), new FakeInstaller(new()), null, SettingsState.AppVersion), network));
             Actions.CheckService();
         }
 
@@ -55,6 +71,45 @@ internal static class WholeWay
             return State.Page as ProfileState ?? throw new CheckFailed($"not added: {review.NextStep}");
         }
 
+        /// One whose server asks for no sign-in.
+        public ProfileState Import(string path, string name)
+        {
+            var before = State.Page;
+            Actions.OpenFile(path);
+            Until(() => State.Page is ReviewState && State.Page != before || State.Page is AddState { HasError: true }, $"the review of {name}");
+            var review = State.Page as ReviewState ?? throw new CheckFailed($"{name} was refused: {((AddState)State.Page).ErrorText}");
+            review.Name = name;
+            review.Add.Execute(null);
+            return State.Page as ProfileState ?? throw new CheckFailed($"{name} was not added: {review.NextStep}");
+        }
+
+        /// The service refuses it because of the other one. The app did not know that before.
+        public string IsRefused(ProfileState profile, ProfileState other)
+        {
+            var before = Connects;
+            State.Connect(profile);
+            That(!State.HasDialog, $"{profile.Name}: it asks, so it did know");
+            Until(() => profile.IsUp || profile.HasFailure, $"the refusal of {profile.Name}", 60);
+            That(profile.HasFailure && Failed(profile).Kind == FailureKind.Conflict, $"{profile.Name} was not refused for {other.Name}: {profile.LongStatus} {profile.Failure?.Message}");
+            var said = profile.Failure!.Message;
+            That(said.Contains(other.Name) && !said.Contains(other.Id), $"the refusal does not name {other.Name}: {said}");
+            Same((before + 1, true), (Connects, other.IsUp), $"connects of {profile.Name}, and whether {other.Name} is still up");
+            return said;
+        }
+
+        /// By now it does, and asks the service for nothing.
+        public OverlapQuestion IsKnown(ProfileState profile, ProfileState other)
+        {
+            var before = Connects;
+            State.Connect(profile);
+            var question = State.Dialog as OverlapQuestion ?? throw new CheckFailed($"{profile.Name} beside {other.Name}: it does not ask");
+            That(!question.CanBoth && question.Text.Contains(other.Name), $"{profile.Name} beside {other.Name}: {question.Text}");
+            var end = DateTime.UtcNow.AddSeconds(3);
+            Until(() => DateTime.UtcNow > end, "nothing");
+            Same((before, false, true), (Connects, profile.IsActive, other.IsUp), $"connects while the question about {profile.Name} is open, whether that is active, and whether {other.Name} is up");
+            return question;
+        }
+
         public void Connect(ProfileState profile)
         {
             State.Connect(profile);
@@ -77,9 +132,18 @@ internal static class WholeWay
         var (code, detail) = ("failed", "");
         try
         {
-            That(Directory.Exists(DiskFiles.DefaultRoot) == expected is "reconnected" or "moved", "this user has the app already, or not yet");
+            That(Directory.Exists(DiskFiles.DefaultRoot) == expected is "reconnected" or "several" or "conflicts" or "full" or "moved", "this user has the app already, or not yet");
             var core = new Library(new(library));
-            detail = expected == "connected" ? Connects(core, profile, password) : expected == "reconnected" ? Reconnects(core) : expected == "moved" ? Moves(core) : Refused(core, profile, password, Enum.Parse<ServiceState>(expected));
+            detail = expected switch
+            {
+                "connected" => Connects(core, profile, password),
+                "reconnected" => Reconnects(core),
+                "several" => Several(core, profile),
+                "conflicts" => Conflicts(core, profile),
+                "full" => AllTraffic(core),
+                "moved" => Moves(core),
+                _ => Refused(core, profile, password, Enum.Parse<ServiceState>(expected))
+            };
             code = expected;
         }
         catch (CheckFailed e) { detail = e.Message; }
@@ -163,14 +227,8 @@ internal static class WholeWay
         app.Connect(work);
         Ask("kill openvpn");
         Lost("openvpn");
-        var output = new StringWriter();
-        // On a thread of its own, because the command is a program without the loop that this one stops for it.
-        var exit = Task.Run(() => CommandLine.Run(
-            ["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library), new PipeService(ServiceManager.IsInstalled),
-            TimeProvider.System, output, output, () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)))).GetAwaiter().GetResult();
-        That(exit == 0, $"the command ends with {exit}: {output}");
-        var status = JsonNode.Parse(output.ToString())![0]!;
-        That((string?)status["state"] == "disconnected" && (string?)status["reconnect"]?["phase"] == "waiting" && (int?)status["reconnect"]?["attempt"] == 1, $"the command says: {output}");
+        var status = StatusOf(library)[work.Id];
+        That((string?)status["state"] == "disconnected" && (string?)status["reconnect"]?["phase"] == "waiting" && (int?)status["reconnect"]?["attempt"] == 1, $"the command says: {status}");
         UpAgain("openvpn.exe was killed");
         Ask("take the route");
         Lost("the route");
@@ -201,12 +259,127 @@ internal static class WholeWay
         return string.Join(", ", said) + ", and not after a cancel";
     }
 
+    /// What `passtunnel status --json` prints, by the id of the profile.
+    private static Dictionary<string, JsonNode> StatusOf(Library library)
+    {
+        var output = new StringWriter();
+        // On a thread of its own, because the command is a program without the loop that this one stops for it.
+        var exit = Task.Run(() => CommandLine.Run(
+            ["status", "--json"], () => new ProfileStore(new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), library), new PipeService(ServiceManager.IsInstalled),
+            TimeProvider.System, output, output, () => ReconnectRecord.Load(new DiskFiles(DiskFiles.DefaultRoot)))).GetAwaiter().GetResult();
+        That(exit == 0, $"the command ends with {exit}: {output}");
+        return JsonNode.Parse(output.ToString())!.AsArray().ToDictionary(profile => (string)profile!["id"]!, profile => profile!);
+    }
+
+    /// Two connections at once: with the profile that `Reconnects` has left, which connects again by itself, and one from `folder`.
+    private static string Several(Library library, string folder)
+    {
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var (work, lab) = (app.Named("Work"), app.Import(Path.Combine(folder, "valid.ovpn"), "Lab"));
+        That(work.Reconnects, "it was not saved that Work reconnects");
+        void BothWork(string when)
+        {
+            That(work.IsUp && lab.IsUp, $"{when}: Work: {work.LongStatus} {work.Failure?.Message}, Lab: {lab.LongStatus} {lab.Failure?.Message}");
+            Same(("10.86.0.2", "10.77.0.2"), (work.Address, lab.Address), $"addresses {when}");
+            Uses();
+            Reaches("10.77.0.1", "10.77.0.2");
+        }
+
+        // At the same moment.
+        app.State.Connect(work);
+        app.State.Connect(lab);
+        // A code that was sent has to run out first.
+        app.Until(() => (work.IsUp || work.HasFailure) && (lab.IsUp || lab.HasFailure), "both connections", 130);
+        BothWork("at first");
+        var status = StatusOf(library);
+        foreach (var profile in new[] { work, lab })
+            Same(("connected", profile.Address), ((string?)status[profile.Id]["state"], (string?)status[profile.Id]["ip"]), $"what the command says of {profile.Name}");
+
+        var since = work.Up!.Since;
+        app.Disconnect(lab);
+        Uses();
+        var end = DateTime.UtcNow.AddSeconds(5);
+        app.Until(() => DateTime.UtcNow > end, "nothing more");
+        Same((true, since), (work.IsUp, work.Up?.Since), "whether Work is still up, and since when, after the end of Lab");
+        status = StatusOf(library);
+        Same(("connected", "disconnected"), ((string?)status[work.Id]["state"], (string?)status[lab.Id]["state"]), "what the command says after the end of Lab");
+
+        app.Connect(lab);
+        since = lab.Up!.Since;
+        Console.WriteLine("please stop the server");
+        app.Until(() => !work.IsUp, "the end of Work by the silent server", 90);
+        That(work.Reconnect != null, $"Work does not reconnect: {work.LongStatus} {work.Failure?.Message}");
+        Reaches("10.77.0.1", "10.77.0.2");
+        app.Until(() => work.Reconnect is { Try: 2 } || work.HasFailure, "a try without an answer", 120);
+        That(!work.HasFailure && lab.IsUp, $"Work: {work.LongStatus} {work.Failure?.Message}, Lab: {lab.LongStatus}");
+        Reaches("10.77.0.1", "10.77.0.2");
+        Console.WriteLine("please continue the server");
+        app.Until(() => work.IsUp || work.HasFailure, "Work by itself", 200);
+        BothWork("after the silent server");
+        Same(since, lab.Up!.Since, "since when Lab is up, after Work was lost and came back");
+
+        app = new App(library);
+        (work, lab) = (app.Named("Work"), app.Named("Lab"));
+        app.Until(() => work.IsUp && lab.IsUp, "both connections after a new start of the app");
+        BothWork("after a new start of the app");
+        Same((since, 0), (lab.Up!.Since, app.Connects), "since when Lab is up, and connects of the new app");
+        app.Actions.Quit();
+        var question = app.State.Dialog as QuitQuestion ?? throw new CheckFailed("it ends without a question");
+        That(question.Text.Contains("Work") && question.Text.Contains("Lab"), $"the question does not name both: {question.Text}");
+        question.Quit.Execute(null);
+        app.Until(() => app.HasExited, "the end of the app");
+        status = StatusOf(library);
+        Same("disconnected disconnected", $"{status[work.Id]["state"]} {status[lab.Id]["state"]}", "what the command says after quitting");
+        return "two at the same moment, one disconnects, one loses its server and comes back by itself, each time the other goes on; the command says both, a new app finds both, and quitting ends both";
+    }
+
+    /// Two whose addresses are in one network. With the profiles that `Several` has left.
+    private static string Conflicts(Library library, string folder)
+    {
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var (lab, inside) = (app.Named("Lab"), app.Import(Path.Combine(folder, "overlap.ovpn"), "Inside"));
+        // For `AllTraffic`, which has little time.
+        app.Import(Path.Combine(folder, "full.ovpn"), "Everything");
+        app.Import(Path.Combine(folder, "second-full.ovpn"), "Everything too");
+        app.Connect(lab);
+        var said = app.IsRefused(inside, lab);
+        Reaches("10.77.0.1", "10.77.0.2");
+        app.Disconnect(lab);
+        app.Connect(inside);
+        var question = app.IsKnown(lab, inside);
+        var asked = question.Text;
+        question.Switch.Execute(null);
+        app.Until(() => lab.IsUp || lab.HasFailure, "the other one instead", 60);
+        That(lab.IsUp && !inside.IsActive, $"it did not switch: Lab: {lab.LongStatus} {lab.Failure?.Message}, Inside: {inside.LongStatus}");
+        Reaches("10.77.0.1", "10.77.0.2");
+        app.Disconnect(lab);
+        return $"by the service: {said} By the app: {asked}";
+    }
+
+    /// Two that want all traffic. The runner is cut off meanwhile, so this only does what it has to. With the profiles that `Conflicts` has left.
+    private static string AllTraffic(Library library)
+    {
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var (one, two) = (app.Named("Everything"), app.Named("Everything too"));
+        app.Connect(one);
+        var said = app.IsRefused(two, one);
+        app.Disconnect(one);
+        app.Connect(two);
+        var question = app.IsKnown(one, two);
+        question.Close.Execute(null);
+        app.Disconnect(two);
+        return $"by the service: {said} By the app: {question.Text}";
+    }
+
     /// While it waits for the next try, the network is another one. With the profile that `Reconnects` has left.
     private static string Moves(Library library)
     {
         var app = new App(library);
         app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
-        var work = app.State.Profiles.Single();
+        var work = app.Named("Work");
         That(work.Reconnects, "it was not saved that it reconnects");
         app.Connect(work);
         Console.WriteLine("please stop the server");
@@ -226,17 +399,21 @@ internal static class WholeWay
 
     /// The network behind the server, by a name that only its DNS server knows. Several tries: the server's own link comes and goes
     /// (wsl-server.sh). That the first packet arrives is shown elsewhere.
-    private static void Uses(bool isByName = true)
+    private static void Uses(bool isByName = true) =>
+        Reaches(!isByName ? "10.99.0.1" : $"n{RandomNumberGenerator.GetInt32(1_000_000, 10_000_000)}.corp.example", "10.86.0.2", "10.99.0.1");
+
+    /// <param name="source">Whom the server sees.</param>
+    /// <param name="address">What the name stands for, if it is one.</param>
+    private static void Reaches(string name, string source, string? address = null)
     {
-        var name = !isByName ? "10.99.0.1" : $"n{RandomNumberGenerator.GetInt32(1_000_000, 10_000_000)}.corp.example";
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(4) };
         for (var end = DateTime.UtcNow.AddSeconds(30); ;)
         {
             try
             {
-                Same("10.99.0.1", string.Join(' ', Dns.GetHostAddresses(name).Select(address => address.ToString())), "address of a name behind the server");
+                Same(address ?? name, string.Join(' ', Dns.GetHostAddresses(name).Select(found => found.ToString())), "address of a name behind the server");
                 var page = client.GetStringAsync($"http://{name}:18080/").GetAwaiter().GetResult();
-                That(page.TrimEnd().EndsWith(";source=10.86.0.2"), "the page was not asked for through the tunnel");
+                That(page.TrimEnd().EndsWith($";source={source}"), "the page was not asked for through the tunnel");
                 return;
             }
             catch (Exception) when (DateTime.UtcNow < end) { Thread.Sleep(500); }

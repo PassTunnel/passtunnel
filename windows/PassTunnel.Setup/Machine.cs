@@ -47,6 +47,15 @@ internal sealed record Record
     /// From before the folders change until the new version runs. If it is found at the start, somebody pulled the plug.
     public bool IsUnfinished { get; init; }
     public Guid? Adapter { get; init; }
+
+    /// Those for a second connection and more, as many as could be made.
+    public IReadOnlyList<Guid> MoreAdapters { get; init; } = [];
+
+    /// While it is unfinished: which of these are new, and the name of the one that is being made. The version before knows nothing of them.
+    public IReadOnlyList<Guid> NewAdapters { get; init; } = [];
+    public string? AddsAdapter { get; init; }
+
+    public bool Owns(Guid adapter) => adapter == Adapter || MoreAdapters.Contains(adapter);
     public IReadOnlyList<Driver> Drivers { get; init; } = [];
 
     /// The version of the one that is being added, and what was there before. Whatever else is there then is not ours.
@@ -143,7 +152,7 @@ internal interface IMachine
     bool HasOpenVpn { get; }
 
     IReadOnlyList<Adapter> Adapters { get; }
-    Guid CreateAdapter();
+    Guid CreateAdapter(string name);
 
     /// Also one that has lost its driver.
     void DeleteAdapter(Guid id);

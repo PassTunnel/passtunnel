@@ -1,8 +1,8 @@
 namespace PassTunnel.App.State;
 
 /// Before a connect: what the profile does not save. It is used for this connect alone.
-/// <param name="agreed">The connection that the user has agreed to end for this one.</param>
-public sealed class CredentialQuestion(ProfileState profile, ProfileState? agreed, AppState app) : DialogState
+/// <param name="agreed">What the user has answered before about other connections.</param>
+public sealed class CredentialQuestion(ProfileState profile, Agreed agreed, AppState app) : DialogState
 {
     private string password = "", code = "";
 

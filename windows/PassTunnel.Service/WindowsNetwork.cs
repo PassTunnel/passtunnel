@@ -6,8 +6,13 @@ using PassTunnel.ServiceClient;
 namespace PassTunnel.Service;
 
 /// Makes and undoes the changes of a `Journal`, with Windows' own functions only.
-internal sealed class WindowsNetwork : INetwork
+internal sealed class WindowsNetwork : IWindowsNetwork
 {
+    public List<Route> Routes() => IpHelper.Routes();
+    public Route? WayTo(IPAddress address, IReadOnlySet<ulong>? without = null) => without == null ? IpHelper.BestRoute(address) : IpHelper.BestRoute(address, without);
+    public void SetMtu(ulong adapter, int mtu) => IpHelper.SetMtu(adapter, mtu);
+    public IFilter OpenFilter(FilterRule[] rules) => new TunnelFilter(rules);
+
     public bool Apply(Change change)
     {
         switch (change)
@@ -120,7 +125,7 @@ internal sealed class NameResolution(INameRules rules)
         catch (Win32Exception e) { Log.Write($"name rule {key} is deleted, but error {e.NativeErrorCode} came after that"); }
     }
 
-    /// Removes the service's rules that the journal does not know. There should be none.
+    /// Removes the service's rules that no journal knows. There should be none.
     public void RemoveStrays(IReadOnlyCollection<string> known)
     {
         foreach (var key in rules.Read().Keys.Where(key => IsOwn(key) && !known.Contains(key)))

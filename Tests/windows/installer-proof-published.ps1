@@ -19,6 +19,7 @@ Step 'the published beta itself, updated to this code' {
     Assert-Installed $NextVersion
     Assert-NothingInTheWay
     Connect-User $alice
+    Connect-Second $alice
     $null = Invoke-Client $alice @('disconnect')
     Assert-NothingInTheWay
     Invoke-Uninstaller
@@ -31,6 +32,34 @@ function Install-Published {
     $code = Invoke-Program $original @('/S', "/USER=$($alice.Name)")
     if ($code -ne 0) { throw "The published installer ended with $code. $(Get-SetupLogEnd)" }
 }
+Step 'what a crash of the published service has left is removed by the new one' {
+    if (!(Test-Path -LiteralPath $installDir)) { Install-Published }
+    # It has a route and a rule for names.
+    $null = Assert-Reply (Invoke-Client $alice @('connect', $secondProfile)) 'connected' '10.81.0.2/24, *'
+    $journal = Join-Path $installDir 'state\journal.json'
+    $rules = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig'
+    $null = & "$system32\sc.exe" failure PassTunnel reset= 0 actions= ''
+    $id = (Get-CimInstance Win32_Service -Filter "Name='PassTunnel'").ProcessId
+    Stop-Process -Id $id -Force
+    for ($i = 0; $i -lt 50 -and (Get-Process -Name openvpn, PassTunnel.Service -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+    if ((Get-Service PassTunnel).Status -ne 'Stopped') { throw 'The service is running again, so this shows nothing.' }
+    $left = [IO.File]::ReadAllText($journal)
+    if (!@(Get-ChildItem -LiteralPath $rules -ErrorAction SilentlyContinue | Where-Object PSChildName -like 'PassTunnel-*').Count) { throw 'No rule for names was left, so this shows nothing.' }
+    "left behind: $($left.Length) characters, $($left -replace '\s+', ' ')"
+    $code = Invoke-Program (Get-Installer $NextVersion) @('/UPDATE')
+    if ($code -ne 0) { throw "The update ended with $code. $(Get-SetupLogEnd)" }
+    Assert-Installed $NextVersion
+    if (Test-Path -LiteralPath $journal) { throw 'The journal is still there.' }
+    if (@(Get-NetRoute -DestinationPrefix '10.99.0.0/24' -ErrorAction SilentlyContinue).Count) { throw 'The route is still there.' }
+    Assert-NothingInTheWay
+    Connect-User $alice
+    Connect-Second $alice
+    $null = Invoke-Client $alice @('disconnect')
+    Assert-NothingInTheWay
+    Invoke-Uninstaller
+}
+Remove-Rest
+
 function Start-Next {
     $installer = Start-Process -FilePath (Get-Installer $NextVersion) -ArgumentList '/S', '/UPDATE' -PassThru
     $null = $installer.Handle

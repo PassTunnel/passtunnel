@@ -51,6 +51,14 @@ public sealed record WindowsLines(ReportLine[] LeftOut, ReportLine[] Refused, Re
 public sealed record ReportServer(string Host, string Port, bool Tcp);
 public sealed record ReportCertificate(string Name, string? File);
 
+/// <summary>As `tunnel-overlaps` in fixtures/README.md.</summary>
+public sealed record TunnelOverlap(
+    string[] Routes, string[] Domains, bool EveryName, bool TakesAllTraffic, bool OtherTakesAllTraffic, bool TrafficConflict, string? AddressNetwork, string[] DnsServers, string[] OtherDnsServers)
+{
+    public Overlap With(ProfileState other, string? held) =>
+        new(other, Routes, Domains, EveryName, TakesAllTraffic, OtherTakesAllTraffic, TrafficConflict, AddressNetwork, DnsServers.FirstOrDefault(), OtherDnsServers.FirstOrDefault(), held);
+}
+
 /// The operations of PassTunnelAppCore.dll that the app uses (docs/WINDOWS_C_INTERFACE.md). All rules about profiles, codes and
 /// secrets are there and nowhere here.
 public sealed class Library(PassTunnelCore core)
@@ -157,6 +165,23 @@ public sealed class Library(PassTunnelCore core)
             ["set"] = new JsonArray([.. fields.Select(field => new JsonObject { ["key"] = field.Key, ["value"] = field.Value })])
         };
         return Read("profile-json/save", Encoding.UTF8.GetBytes(request.ToJsonString()), reply => (JsonObject)JsonNode.Parse(reply)!["saved"]!.DeepClone());
+    }
+
+    /// What a profile and a tunnel that is up would both take. `last` is what the profile's own tunnel had the last time. `otherConfig` is null if it is not known.
+    /// <param name="isPart">Whether the service has left something of `last` out.</param>
+    /// <param name="leftOut">What it has left out of `other`.</param>
+    public TunnelOverlap Overlap(byte[] config, TunnelInfo? last, bool isPart, TunnelInfo other, IReadOnlyList<string> leftOut, byte[]? otherConfig)
+    {
+        var had = JsonSerializer.SerializeToNode(last, Json);
+        if (isPart) had!["is_part"] = true;
+        var has = JsonSerializer.SerializeToNode(other, Json)!;
+        has["left_out"] = JsonSerializer.SerializeToNode(leftOut);
+        using var request = new SecretJson();
+        request.Raw("{"u8).Text("config"u8, config).Raw(Encoding.UTF8.GetBytes(
+            $",\"last\":{had?.ToJsonString() ?? "null"},\"other\":{has.ToJsonString()}"));
+        if (otherConfig != null) request.Text("other_config"u8, otherConfig);
+        request.Raw("}"u8);
+        return Read("tunnel-overlaps/find", request.Written, reply => JsonSerializer.Deserialize<TunnelOverlap>(reply, Json)!);
     }
 
     public string Template(CodeFormat format) =>

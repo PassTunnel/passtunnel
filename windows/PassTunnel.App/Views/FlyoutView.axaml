@@ -38,6 +38,8 @@
       <Border Grid.Row="2" Margin="0,6,0,0" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="8">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
           <Button Classes="plain" Padding="8,0" Content="{x:Static t:Texts.OpenApp}" Command="{Binding OpenWindow}" />
+          <Button Grid.Column="1" Classes="plain" Padding="8,0" HorizontalAlignment="Right" Content="{x:Static t:Texts.DisconnectAll}" Command="{Binding DisconnectAll}"
+                  IsVisible="{Binding CanDisconnectAll}" />
           <Button Grid.Column="2" Classes="plain" Padding="8,0" Command="{Binding OpenSettingsWindow}"
                   ToolTip.Tip="{x:Static t:Texts.Settings}" AutomationProperties.Name="{x:Static t:Texts.Settings}">
             <c:Glyph Data="{StaticResource IconSettings}" />

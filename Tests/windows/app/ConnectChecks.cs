@@ -29,20 +29,20 @@ internal static class ConnectChecks
         ("a password without a code can be sent again at once", OnlyPassword),
         ("nothing is retried by itself", NoRetry),
         ("a connection that drops is not made again by itself", NoReconnect),
-        ("one connection at a time", OneAtATime),
+        ("a switch ends the one before", Switches),
         ("a connection that may be up blocks another", StillUp),
         ("a wait for a code can be cancelled", CancelWait),
         ("a connect can be cancelled", CancelConnect),
         ("a connect that is cancelled too late is ended", CancelTooLate),
         ("a cancelled connect does not use up a code that was not sent", CancelNotSent),
-        ("a connection the app has lost is ended first", AlreadyConnected),
+        ("a connection the app has lost is taken as it is", AlreadyConnected),
         ("a service that never answers does not hold up the app", NeverAnswers),
         ("a disconnect that is not confirmed is said", DisconnectUnconfirmed),
         ("a service that goes away ends the connection", ServiceGone),
         ("a service that is only slow does not", ServiceSlow),
         ("a user who is removed from the group loses the connection", Removed),
         ("a connection is found again after a restart", Adopted),
-        ("a connection that belongs to no profile is ended", Unknown),
+        ("a connection that belongs to no profile is shown, and only ended if the app made it", Unknown),
         ("each reply is explained", Explained),
         ("a reply with anything in it is survived", AnyReply),
         ("each failure of the pipe is explained", PipeFailures)
@@ -310,7 +310,7 @@ internal static class ConnectChecks
         var lab = world.Add("Lab", secret: null);
         world.Connect(work);
         world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
-        world.Actions.Connect(lab);
+        world.Actions.Connect(lab, instead: [work]);
         world.Loop.Settle();
         That(work.IsUp && lab.HasFailure, "the switch worked");
         world.Service.Reset();
@@ -400,23 +400,22 @@ internal static class ConnectChecks
         Same((1, FailureKind.SignInExpired), (world.Service.Connects.Count(), Failed(work).Kind), "the server asks again");
     }
 
-    private static void OneAtATime()
+    private static void Switches()
     {
         var (world, work) = Ready();
-        var lab = world.Add("Lab", secret: null);
+        var lab = world.Add("Lab", secret: null, text: Overlapping);
         world.Connect(work);
         world.Connect(lab);
-        That(world.App.Dialog is SwitchQuestion && work.IsUp && !lab.IsActive, "the user is not asked");
-        ((SwitchQuestion)world.App.Dialog!).Switch.Execute(null);
+        That(world.App.Dialog is OverlapQuestion && work.IsUp && !lab.IsActive, "the user is not asked");
+        ((OverlapQuestion)world.App.Dialog!).Switch.Execute(null);
         world.Loop.Settle();
         That(!work.IsActive && lab.IsUp, "it does not switch");
         Same("connect disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
 
-        // Also when something does not ask.
-        world.Actions.Connect(work);
+        world.Disconnect(lab);
+        world.Connect(work);
         world.Pass(31);
-        That(work.IsUp && !lab.IsActive, "two at a time");
-        Same("disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status").TakeLast(2)), "requests without the question");
+        That(work.IsUp, "the first one does not come back");
 
         // Twice the same.
         world.Actions.Connect(work);
@@ -430,7 +429,7 @@ internal static class ConnectChecks
         var lab = world.Add("Lab", secret: null);
         world.Connect(work);
         world.Service.Disconnect = () => Task.FromException<Reply>(new ServiceFailure(null, true));
-        world.Actions.Connect(lab);
+        world.Actions.Connect(lab, instead: [work]);
         world.Loop.Settle();
         That(work.IsUp && Failed(lab).Kind == FailureKind.Other, "the other one goes on");
         Same(1, world.Service.Connects.Count(), "connects");
@@ -455,10 +454,10 @@ internal static class ConnectChecks
         var reply = new TaskCompletionSource<Reply>();
         var asked = 0;
         world.Service.Connect = _ => reply.Task;
-        // The first ones come before the service has begun.
+        world.Service.BeginsLate = true;
         world.Service.Disconnect = () =>
         {
-            if (++asked < 4) return Task.FromResult(new Reply("not_connected"));
+            asked++;
             reply.TrySetResult(new("disconnected", null, SignInSent: true));
             return Task.FromResult(new Reply("disconnected"));
         };
@@ -467,7 +466,10 @@ internal static class ConnectChecks
         world.Disconnect(work);
         That(work.IsDisconnecting && !work.CanAct, "disconnecting is shown");
         world.Pass(2);
-        That(work.Connection is Connection.None && asked == 4, $"it is {work.Connection} after {asked} requests");
+        That(work.IsDisconnecting && asked == 0, "there was nothing to end yet");
+        world.Service.Put(new("connecting", ProfileId: work.Id));
+        world.Pass(1);
+        That(work.Connection is Connection.None && asked == 1, $"it is {work.Connection} after {asked} requests");
         world.Service.Reset();
         world.Connect(work);
         That(work.Connection is Connection.WaitingForCode, "the code was sent, and is sent again");
@@ -509,22 +511,32 @@ internal static class ConnectChecks
     private static void AlreadyConnected()
     {
         var (world, work) = Ready();
-        var first = true;
-        world.Service.Connect = _ =>
-        {
-            var reply = first ? new Reply("already_connected") : FakeService.Connected;
-            first = false;
-            return Task.FromResult(world.Service.Status = reply);
-        };
+        world.Service.Put(FakeService.Connected with { ProfileId = "other", Since = Start });
+        world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
         world.Connect(work);
-        That(work.IsUp, "it does not connect");
-        Same("connect disconnect connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
+        That(work is { IsUp: true, Up: { CodeSentAt: null } up } && up.Since == Start, "it is not shown");
+        That(world.Service.Of("other") != null, "the connection of another profile was ended");
+        Same("connect", string.Join(' ', world.Service.Ops.Where(op => op != "status")), "requests");
 
-        (world, work) = Ready();
-        world.Service.AnswerConnect(new("already_connected"));
-        world.Connect(work);
-        world.Pass(60);
-        Same(2, world.Service.Connects.Count(), "it goes on for ever");
+        // It ends before the app has seen it, and the service may say how.
+        foreach (var isTold in new[] { true, false })
+        {
+            (world, work) = Ready();
+            world.Service.Connect = _ =>
+            {
+                if (isTold)
+                {
+                    world.Service.Put(FakeService.Connected with { ProfileId = work.Id, SessionId = "of another", Since = Start });
+                    world.Service.End(work.Id);
+                }
+                return Task.FromResult(new Reply("already_connected"));
+            };
+            world.Connect(work);
+            world.Pass(60);
+            Same(1, world.Service.Connects.Count(), $"told: {isTold}, sign-ins without a click");
+            Same((isTold ? FailureKind.Dropped : FailureKind.Other, (StopReason?)null), (Failed(work).Kind, Failed(work).Stopped), $"told: {isTold}");
+            That(!isTold || work.Failure!.Message.Contains("the server no longer answers"), work.Failure!.Message);
+        }
     }
 
     private static void NeverAnswers()
@@ -627,10 +639,32 @@ internal static class ConnectChecks
     private static void Unknown()
     {
         var world = new World();
-        world.Service.Status = FakeService.Connected;
+        var work = world.Add("Work");
+        world.Service.Put(FakeService.Connected with { ProfileId = "gone", Since = Start });
+        world.Service.Put(FakeService.Connected with { ProfileId = work.Id, Since = Start });
         world.Actions.CheckService();
         world.Loop.Settle();
-        Same("not_connected", world.Service.Status.Code, "what the service has");
+        That(world.Service.Of("gone") != null && work.IsUp && world.Service.Of(work.Id) != null, "one of another program was ended");
+        Same((true, "Connected, but not one of your VPNs here: gone (10.8.0.6)", "Disconnect"), (world.App.HasStrangers, world.App.StrangersText, world.App.EndStrangersText), "what is shown");
+        // The click is for the one on the screen, and not for one that came in its place.
+        world.Service.End("gone");
+        world.Service.Put(FakeService.Connected with { ProfileId = "gone", Since = Start.AddMinutes(1) });
+        world.App.EndStrangers.Execute(null);
+        world.Loop.Settle();
+        That(world.Service.Of("gone") != null && world.App.HasStrangers, "the next one was ended");
+        world.App.EndStrangers.Execute(null);
+        world.Loop.Settle();
+        That(world.Service.Of("gone") == null && !world.App.HasStrangers && work.IsUp && world.Service.Of(work.Id) != null, "it was not ended, or more than that");
+
+        // One that the app has made itself goes with its profile.
+        world = new World();
+        work = world.Add("Work");
+        world.Connect(work);
+        world.Files.Contents.Remove("profiles/work.json");
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(world.Service.Of("work") == null && !world.App.HasStrangers, "its own stays without a profile");
     }
 
     private static void Explained()
