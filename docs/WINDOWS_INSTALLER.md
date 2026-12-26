@@ -590,7 +590,7 @@ The part `command`, with a seat of the same kind. No update happens in it. A sta
 6. `--timeout` ends what the command has begun, and not what another one has
 7. at a terminal, in a sign-in without a desktop: a password that is typed and not shown, and Ctrl-C
 8. `code` prints the code alone for a program. `code -c` copies it, and it is gone from the clipboard after the time in the settings
-9. over PowerShell remoting the service refuses, and the command says why
+9. over SSH the service refuses, also a user who may connect, and the command says why
 
 ### From the first published beta
 

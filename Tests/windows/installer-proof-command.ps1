@@ -87,7 +87,7 @@ Step 'it opens the app in the notification area, and that one keeps the connecti
     Assert-InTray $seat
     Assert-Page
     $null = Assert-NothingSeen $seat 'the command connects and opens the app'
-    $app = (Get-App $seat)[0].ProcessId
+    $id = (Get-App $seat)[0].ProcessId
     # The app has not made it, but makes it again when it is lost.
     $tunnel = Get-Tunnel
     Stop-Process -Id $tunnel -Force
@@ -106,10 +106,10 @@ Step 'it opens the app in the notification area, and that one keeps the connecti
     if ((Invoke-PassTunnel 'disconnect work --json').Value.state -cne 'disconnected') { throw 'It is still connected.' }
     Start-Sleep 15
     Assert-NoTunnel '15 s after `passtunnel disconnect`'
-    if ("$((Get-App $seat).ProcessId)" -ne "$app") { throw 'It is not the same app any more.' }
+    if ("$((Get-App $seat).ProcessId)" -ne "$id") { throw 'It is not the same app any more.' }
 }
 Step 'with the app open: two connections, what they both want, and the end of all' {
-    $app = (Get-App $seat)[0].ProcessId
+    $id = (Get-App $seat)[0].ProcessId
     $second = (Invoke-PassTunnel 'connect second --json').Value
     if ($second.state -cne 'connected' -or $second.ip -cnotlike '10.81.0.2*') { throw "The second one: $(ConvertTo-Json -Compress -InputObject $second)" }
     $both = Invoke-PassTunnel 'connect work --json'
@@ -127,7 +127,7 @@ Step 'with the app open: two connections, what they both want, and the end of al
     if ($all.Count -ne 4 -or @($all | Where-Object state -cne 'disconnected').Count) { throw "After the end of all: $(ConvertTo-Json -Compress -InputObject $all)" }
     Start-Sleep 15
     Assert-NoTunnel '15 s after `passtunnel disconnect --all`'
-    if ("$((Get-App $seat).ProcessId)" -ne "$app") { throw 'It is not the same app any more.' }
+    if ("$((Get-App $seat).ProcessId)" -ne "$id") { throw 'It is not the same app any more.' }
 }
 Step 'two commands at the same moment make one connection and use one code' {
     $signIns = Get-SignIns
@@ -192,15 +192,37 @@ Step 'a code comes alone, and is cleared from the clipboard after the command ha
     if ($i -eq 10) { throw 'A command goes on.' }
     "cleared after $($clock.Elapsed.TotalSeconds.ToString('0')) s"
 }
-Step 'over a remote shell the service refuses, and the command says why' {
+Step 'over SSH the service refuses, and the command says why' {
+    # She may use the service now. It is only the way she comes.
     $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-580').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
     Add-LocalGroupMember -Name $members -Member $alice.Name
-    & "$system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command 'Enable-PSRemoting -SkipNetworkProfileCheck -Force' | Out-Null
-    $who = [pscredential]::new("$env:COMPUTERNAME\$($alice.Name)", $alice.Password)
-    $said = @(Invoke-Command -ComputerName localhost -Credential $who -ScriptBlock { & $using:command connect second --no-app --json; $LASTEXITCODE })
-    if ($said[-1] -ne 5) { throw "It says $said" }
+    if (!(Get-Service -Name sshd -ErrorAction SilentlyContinue)) { $null = Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' }
+    # Where this group is, the server lets nobody else in.
+    if (Get-LocalGroup -Name 'OpenSSH Users' -ErrorAction SilentlyContinue) { Add-LocalGroupMember -Name 'OpenSSH Users' -Member $alice.Name }
+    $sid = (Get-LocalUser -Name $alice.Name).SID.Value
+    $keys = Join-Path (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath '.ssh'
+    # In a folder of this user alone, or the client does not take it.
+    $key = Join-Path ([IO.Path]::GetTempPath()) "passtunnel-proof-$([guid]::NewGuid().ToString('N'))"
+    try {
+        & "$system32\OpenSSH\ssh-keygen.exe" -q -t ed25519 -N '' -C proof -f $key
+        if ($LASTEXITCODE -ne 0) { throw "ssh-keygen ended with $LASTEXITCODE." }
+        $null = New-Item -ItemType Directory -Force -Path $keys
+        Copy-Item -LiteralPath "$key.pub" -Destination (Join-Path $keys 'authorized_keys')
+        Start-Service -Name sshd
+        $said = @(& "$system32\OpenSSH\ssh.exe" -i $key -l $alice.Name -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 127.0.0.1 `
+                'passtunnel connect second --no-app --json' 2> "$key.err")
+        $exit = $LASTEXITCODE
+        if ($exit -ne 5 -or !$said) {
+            Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 10 -ErrorAction SilentlyContinue | ForEach-Object { Write-Evidence "  $($_.Message)" }
+            throw "It ended with ${exit}: $said $(Get-Content -LiteralPath "$key.err" -Raw)"
+        }
+    }
+    finally {
+        Stop-Service -Name sshd -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $key, "$key.pub", "$key.err", $keys -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $problem = (ConvertFrom-Json $said[0]).error
     if ($problem.code -cne 'helper_unavailable' -or $problem.message -cnotlike '*over SSH*') { throw "It says $problem" }
-    Assert-NoTunnel 'over a remote shell'
+    Assert-NoTunnel 'over SSH'
     $problem.message
 }
