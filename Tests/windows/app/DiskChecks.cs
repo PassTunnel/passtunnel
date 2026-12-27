@@ -17,6 +17,7 @@ internal static class DiskChecks
         ("whoever only reads keeps nobody from writing", ReadAndWrite),
         ("many at the same moment: each code is given out once, and nothing of the others is lost", SameMoment),
         ("whoever does not get the files says so", FilesKept),
+        ("the waits for somebody who does not let go of the files do not add up", WaitsOnce),
         ("one app at a time, and the second shows the first", OneInstance),
         ("an app hears what the command line does", Hears),
         ("a second start is never lost, however many there are", ManyStarts),
@@ -144,6 +145,29 @@ internal static class DiskChecks
             catch (IOException) { }
         }
         That(used.Add("secret", new("123456", "654321", Start.ToUnixTimeSeconds(), 30)), "it is kept for ever");
+    }
+
+    private static void WaitsOnce()
+    {
+        var folder = NewFolder();
+        var files = new DiskFiles(folder, patience: TimeSpan.FromSeconds(1));
+        long Wait()
+        {
+            var clock = Stopwatch.StartNew();
+            try { files.Alone().Dispose(); }
+            catch (IOException) { return clock.ElapsedMilliseconds; }
+            return -1;
+        }
+        using (new DiskFiles(folder).Alone())
+        {
+            That(Wait() >= 900, "it does not wait for somebody who is just writing");
+            // One connect takes them six times or more.
+            var clock = Stopwatch.StartNew();
+            for (var i = 0; i < 6; i++) That(Wait() is >= 0 and < 900, "each of them waits as long as the first");
+            That(clock.ElapsedMilliseconds < 3000, $"six more take {clock.ElapsedMilliseconds} ms");
+        }
+        Same(-1L, Wait(), "when they are free again");
+        using (new DiskFiles(folder).Alone()) That(Wait() >= 900, "it has not forgotten the one before");
     }
 
     private static void Hears()
