@@ -1,3 +1,4 @@
+using System.Net;
 using PassTunnel.App.Live;
 
 namespace PassTunnel.App.Commands;
@@ -8,7 +9,7 @@ namespace PassTunnel.App.Commands;
 /// <param name="Cancel">Ctrl-C.</param>
 internal sealed record Around(
     IFiles Files, IProtector Protector, Lazy<Library> Library, IService Service, TimeProvider Time, ITerminal Terminal, IOpenApp App,
-    Func<string, int, bool> Copy, string Version, string AppPath, CancellationToken Cancel);
+    Func<string, int, bool> Copy, IComputer Computer, string Version, string AppPath, CancellationToken Cancel);
 
 /// Who started the command: a person at a terminal, or another program.
 internal interface ITerminal
@@ -23,8 +24,13 @@ internal interface ITerminal
     /// Whether somebody can type an answer.
     bool CanAsk { get; }
 
-    /// What is typed is not shown. Null if nothing comes.
-    Task<string?> Ask(string question);
+    /// Null if nothing comes.
+    /// <param name="isShown">What is typed can be seen.</param>
+    Task<string?> Ask(string question, bool isShown = false);
+
+    /// Whether the input is a file or another program, and all of it. Null if that is longer than any secret.
+    bool HasInput { get; }
+    Task<byte[]?> ReadInput();
 }
 
 /// The app of this user, which can be open or not. No command depends on it: it hears what happens and can always ask the service itself.
@@ -39,6 +45,32 @@ internal interface IOpenApp
     /// <returns>Why that is not possible here, as a sentence. Null when it was started.</returns>
     string? Open();
 }
+
+/// What Windows knows of this PC and its networks. Nothing of it needs administrator rights.
+internal interface IComputer
+{
+    /// "10.0.26100"
+    string WindowsVersion { get; }
+
+    /// Whether there is a way out of this PC, apart from the VPN's own. Null if Windows does not say.
+    bool? IsOnline { get; }
+
+    /// Which way Windows would send something to this address now. Null if there is none.
+    /// <exception cref="System.ComponentModel.Win32Exception">Windows does not say.</exception>
+    Route? RouteTo(IPAddress address);
+
+    /// <exception cref="System.Net.Sockets.SocketException">There is no such name.</exception>
+    Task<IReadOnlyList<IPAddress>> Resolve(string name, CancellationToken stop);
+
+    /// The time server that Windows is set up with, and how far its clock is ahead of the one here.
+    /// <exception cref="IOException">There is no answer that can be used.</exception>
+    Task<(string Server, TimeSpan Ahead)> AskTime(CancellationToken stop);
+}
+
+/// <param name="Adapter">As Windows shows it to people.</param>
+/// <param name="Addresses">Of this adapter.</param>
+/// <param name="IsTunnel">Of a VPN, of PassTunnel or of another program.</param>
+internal sealed record Route(string Adapter, IReadOnlyList<IPAddress> Addresses, bool IsTunnel, IPAddress? Gateway, IPAddress Destination, int PrefixLength);
 
 /// Why a command does not do what it was asked for, with the code and the exit code of docs/CLI-JSON.md.
 internal sealed class CommandProblem(string code, string message) : Exception(message)

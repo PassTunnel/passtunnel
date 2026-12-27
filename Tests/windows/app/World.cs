@@ -51,6 +51,7 @@ internal sealed class World
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
     public FakeNetwork Network { get; } = new();
+    public FakeComputer Computer { get; } = new();
     public FakeUpdateFolder UpdateFolder { get; } = new();
     public FakeInstaller Installer { get; }
 

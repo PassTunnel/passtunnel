@@ -23,9 +23,25 @@ internal sealed record Invocation(string Command)
     /// Of `disconnect`.
     public bool All { get; init; }
 
-    /// Of `code`, and what `copy` copies.
+    /// Of `code`, and what `copy` copies or `secret` saves.
     public bool Copy { get; init; }
     public string? Field { get; init; }
+
+    /// Of `add` and `import`: what the new profile is called, and what kind of one it is.
+    public string? Name { get; init; }
+    public string? Type { get; init; }
+
+    /// What `import` reads, and where `export` writes.
+    public string? File { get; init; }
+
+    /// Of `set`. A value can be private, so no message has one.
+    public IReadOnlyList<(string Key, string Value)> Settings { get; init; } = [];
+
+    /// Of `route`: an address, a network or a name.
+    public string? Target { get; init; }
+
+    /// Of `diagnose`: asks a time server too.
+    public bool CheckClock { get; init; }
 
     /// Of `list`: the ids alone.
     public bool Quiet { get; init; }
@@ -34,7 +50,7 @@ internal sealed record Invocation(string Command)
     public bool Follow { get; init; }
     public int? Lines { get; init; }
 
-    /// Of `update`.
+    /// Of `update`. The second one also of `rm`.
     public bool Check { get; init; }
     public bool Yes { get; init; }
 
@@ -45,9 +61,12 @@ internal sealed record Invocation(string Command)
     public const int DefaultTimeout = 60;
     private const int MaxTimeout = 86_400;
 
+    public static IReadOnlyDictionary<string, string> Aliases => aliases;
+
     private static readonly Dictionary<string, string> aliases = new()
     {
-        ["ls"] = "list", ["on"] = "connect", ["up"] = "connect", ["off"] = "disconnect", ["down"] = "disconnect", ["otp"] = "code", ["logs"] = "log"
+        ["ls"] = "list", ["on"] = "connect", ["up"] = "connect", ["off"] = "disconnect", ["down"] = "disconnect", ["otp"] = "code", ["logs"] = "log",
+        ["remove"] = "rm", ["delete"] = "rm"
     };
 
     /// <param name="noInput">`PASSTUNNEL_NO_INPUT` is set.</param>
@@ -76,10 +95,11 @@ internal sealed record Invocation(string Command)
             case ["--json", ..]: return Read(["status", .. args]);
         }
         var name = aliases.GetValueOrDefault(args[0], args[0]);
+        if (Help.Elsewhere(name) is { } why) throw new UsageProblem(why) { IsWhole = true };
         if (!Help.Commands.Contains(name)) throw new UsageProblem($"unknown command '{Shown(args[0])}'") { Unknown = args[0] };
         var options = new Options(args.Skip(1), name);
         if (options.Has("--help", "-h")) return new("help") { Topic = name };
-        var read = new Invocation(name) { Json = name is not ("copy" or "help") && options.Has("--json") };
+        var read = new Invocation(name) { Json = name is not ("copy" or "help" or "completion") && options.Has("--json") };
         switch (name)
         {
             case "connect":
@@ -113,6 +133,38 @@ internal sealed record Invocation(string Command)
                 read = read with { Id = options.Needs("profile") };
                 if (read is { Follow: true, Json: true }) throw new UsageProblem("--follow cannot be combined with --json.", name);
                 break;
+            case "set":
+                read = read with { Id = options.Needs("profile"), Settings = SettingsIn(options) };
+                break;
+            case "add":
+                read = read with { Type = TypeOf(options.Value("--type", "-t") ?? throw new UsageProblem("Missing --type code.", name)), Name = string.Join(' ', options.Rest()).Trim() };
+                if (read.Name == "") throw new UsageProblem("Missing profile name.", name);
+                break;
+            case "import":
+                read = read with { Name = options.Value("--name", "-n"), File = options.Needs("file") };
+                break;
+            case "export":
+                read = read with { File = options.Value("--output", "-o"), Id = options.Needs("profile") };
+                break;
+            case "rm":
+                read = read with { Yes = options.Has("--yes", "-y", "--force", "-f"), Id = options.Needs("profile") };
+                break;
+            case "secret":
+                read = read with { Id = options.Needs("profile"), Field = options.Needs("password|totp").ToLowerInvariant() };
+                if (read.Field == "certificate") throw new UsageProblem("There is no certificate to save on Windows: that of an OpenVPN profile is in its file.") { IsWhole = true };
+                break;
+            case "default":
+                read = read with { Id = options.Next() };
+                break;
+            case "route":
+                read = read with { Target = options.Needs("route target") };
+                break;
+            case "diagnose":
+                read = read with { CheckClock = options.Has("--check-clock") };
+                break;
+            case "completion":
+                if (options.Needs("powershell").ToLowerInvariant() is not ("powershell" or "pwsh")) throw new UsageProblem("On Windows there is a completion for PowerShell: “passtunnel completion powershell”.", name);
+                break;
             case "update":
                 read = read with { Check = options.Has("--check"), Yes = options.Has("--yes", "-y") };
                 break;
@@ -122,8 +174,25 @@ internal sealed record Invocation(string Command)
         }
         options.End();
         if (read is { Command: "copy", Field: not ("username" or "password" or "code") }) throw new UsageProblem("Give username, password or code after the profile.", name);
+        // What is there instead can be the secret itself.
+        if (read is { Command: "secret", Field: not ("password" or "totp") }) throw new UsageProblem("Give password or totp after the profile. The command asks for the secret then: it is never an argument.", name);
         return read;
     }
+
+    private static IReadOnlyList<(string, string)> SettingsIn(Options options)
+    {
+        var settings = options.Rest().Select((word, at) => word.IndexOf('=') is > 0 and var end ? (word[..end], word[(end + 1)..])
+            // Where it is, and not what: it can be a password that somebody typed without its key. The profile is the first.
+            : throw new UsageProblem($"Argument {at + 2} is not in key=value form.", options.Command)).ToList();
+        return settings.Count > 0 ? settings : throw new UsageProblem("Give at least one key=value.", options.Command);
+    }
+
+    private static string TypeOf(string typed) => typed.ToLowerInvariant() switch
+    {
+        "code" or "openvpn" => typed.ToLowerInvariant(),
+        "forti" or "fortigate" or "anyconnect" or "globalprotect" => "other",
+        _ => throw new UsageProblem($"Unknown profile type “{Shown(typed)}” (use code, or “passtunnel import FILE” for a VPN).", "add")
+    };
 
     /// `--timeout`, which means `--wait` too.
     private static int? Limit(Options options)
@@ -210,6 +279,14 @@ internal sealed record Invocation(string Command)
             return first;
         }
 
+        /// All that is left.
+        public IReadOnlyList<string> Rest()
+        {
+            var rest = new List<string>();
+            while (Next() is { } word) rest.Add(word);
+            return rest;
+        }
+
         public string Needs(string what) => Next() ?? throw new UsageProblem($"Missing {what}.", Command);
 
         /// What is too much is not repeated: it could be a password that somebody thought belongs there.
@@ -234,4 +311,7 @@ internal sealed class UsageProblem(string message, string? command = null) : Exc
 
     /// The first word, if there is no such command.
     public string? Unknown { get; init; }
+
+    /// Nothing else has to be said.
+    public bool IsWhole { get; init; }
 }

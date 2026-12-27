@@ -55,6 +55,7 @@ internal sealed partial class Runner
         else
         {
             // Before anything is asked for.
+            if (profile.IsUserNameMissing) throw new CommandProblem("credentials_missing", $"No user name is saved for “{profile.Id}”. Set it with: passtunnel set {profile.Id} username=alice");
             if (comparison.Conflict(profile.Id, reply) is { } conflict) throw await Explain(profile, conflict, networks, reply);
             overlaps = [.. comparison.With(profile.Id, reply).Where(other => HasAny(other.Overlap))];
             foreach (var (other, overlap) in overlaps) Warn(NameOf(profile), NameOf(other), overlap);
@@ -138,11 +139,16 @@ internal sealed partial class Runner
 
     private async Task<string> Ask(string question, string missing, Func<string, string>? clean = null)
     {
-        var (asking, stopped) = (from.Terminal.Ask(question), Stopped);
+        var typed = await Typed(question);
+        return (clean?.Invoke(typed) ?? typed) is { Length: > 0 } answer ? answer : throw new CommandProblem("credentials_missing", missing);
+    }
+
+    private async Task<string> Typed(string question, bool isShown = false)
+    {
+        var (asking, stopped) = (from.Terminal.Ask(question, isShown), Stopped);
         await Task.WhenAny(asking, stopped);
         from.Cancel.ThrowIfCancellationRequested();
-        var typed = await asking ?? "";
-        return (clean?.Invoke(typed) ?? typed) is { Length: > 0 } answer ? answer : throw new CommandProblem("credentials_missing", missing);
+        return await asking ?? "";
     }
 
     // MARK: overlaps
@@ -331,6 +337,6 @@ internal sealed partial class Runner
     private JsonObject StatusOf(StoredProfile profile, TunnelStatus status)
     {
         var reconnect = status.State == "connected" ? null : ReconnectRecord.Load(from.Files).FirstOrDefault(record => record.Profile == profile.Id && record.IsAlive);
-        return JsonSerializer.SerializeToNode(CommandLine.Report(profile, status, reconnect, from.Time.GetUtcNow()), CommandLine.Json)!.AsObject();
+        return JsonSerializer.SerializeToNode(CommandLine.Report(profile, status, reconnect, from.Time.GetUtcNow(), profile.Id == Standard), CommandLine.Json)!.AsObject();
     }
 }

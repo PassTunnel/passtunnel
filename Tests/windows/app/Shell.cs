@@ -19,6 +19,12 @@ internal sealed class Shell : ITerminal, IOpenApp
     public Dictionary<string, string?> Answers { get; init; } = [];
     public bool CanAsk { get; init; }
 
+    /// The questions whose answer everybody can read who looks at the screen.
+    public List<string> Shown { get; } = [];
+
+    /// What another program or a file gives it. Null: there is only a keyboard.
+    public byte[]? Input { get; init; }
+
     /// What happens while somebody thinks about the answer.
     public Action? WhileAsked { get; init; }
     public bool ShowsOutput { get; init; } = true;
@@ -44,7 +50,7 @@ internal sealed class Shell : ITerminal, IOpenApp
         var (before, own) = (SynchronizationContext.Current, new Loop());
         var from = new Around(
             world.Files, world.Protector, new(() => HasLibrary ? World.Library : throw new DllNotFoundException()), world.Service, world.Time, this, this,
-            (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", stop.Token);
+            (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, world.Computer, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", stop.Token);
         world.Loop.Beside.Add(own);
         own.IsOver = () => isKilled || running is { IsCompleted: true };
         SynchronizationContext.SetSynchronizationContext(own);
@@ -109,9 +115,13 @@ internal sealed class Shell : ITerminal, IOpenApp
     TextWriter ITerminal.Output => output;
     TextWriter ITerminal.Errors => errors;
 
-    Task<string?> ITerminal.Ask(string question)
+    bool ITerminal.HasInput => Input != null;
+    Task<byte[]?> ITerminal.ReadInput() => Task.FromResult(Input is { Length: <= 64 * 1024 } ? Input.ToArray() : null);
+
+    Task<string?> ITerminal.Ask(string question, bool isShown)
     {
         errors.Write(question);
+        if (isShown) Shown.Add(question);
         WhileAsked?.Invoke();
         if (!Answers.TryGetValue(question, out var answer)) return new TaskCompletionSource<string?>().Task;
         errors.WriteLine();

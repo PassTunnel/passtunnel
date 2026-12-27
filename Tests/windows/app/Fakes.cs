@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.App.Live;
@@ -229,6 +231,22 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
     }
 
     private byte[] Key(string purpose) => SHA256.HashData(Encoding.UTF8.GetBytes($"{user} {purpose}"));
+}
+
+/// One adapter in an office network, and whatever a check adds.
+internal sealed class FakeComputer : Commands.IComputer
+{
+    public static readonly Commands.Route Office = new("Ethernet", [IPAddress.Parse("192.0.2.7")], false, IPAddress.Parse("192.0.2.1"), IPAddress.Any, 0);
+
+    public string WindowsVersion => "10.0.26100";
+    public bool? IsOnline { get; set; } = true;
+    public Func<IPAddress, Commands.Route?> Route { get; set; } = address => address.AddressFamily == AddressFamily.InterNetwork ? Office : null;
+    public Func<string, Task<IReadOnlyList<IPAddress>>> Names { get; set; } = _ => throw new SocketException((int)SocketError.HostNotFound);
+    public Func<Task<(string, TimeSpan)>> Clock { get; set; } = () => Task.FromResult(("time.example.com", TimeSpan.Zero));
+
+    public Commands.Route? RouteTo(IPAddress address) => Route(address);
+    public Task<IReadOnlyList<IPAddress>> Resolve(string name, CancellationToken stop) => Names(name);
+    public Task<(string Server, TimeSpan Ahead)> AskTime(CancellationToken stop) => Clock();
 }
 
 /// What the service was asked, copied before the app wipes it.
