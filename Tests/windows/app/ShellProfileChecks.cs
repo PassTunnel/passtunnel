@@ -32,6 +32,7 @@ internal static class ShellProfileChecks
         ("shell import: an app that looks at the same moment does not end the connection", ImportsAndConnects),
         ("shell export: comes back as the same profile, without a secret", Exports),
         ("shell export: a file of the Mac", FromMac),
+        ("shell import: a shared file cannot take in files of this PC", TakesNothing),
         ("shell rm: asks, and takes everything with it", Removes),
         ("shell rm: ends the connection first", RemovesConnected),
         ("shell rm: a profile that is edited or waits for its code", RemovesInUse),
@@ -501,6 +502,25 @@ internal static class ShellProfileChecks
         Same("Imported “Acme” as acme.", shell.Ends(0), "import");
         That(shell.Errors.StartsWith("The file has settings that PassTunnel does not use on Windows: require_auth, health_host, set_routes.\n"), shell.Errors);
         Same("60 ask", $"{Stored(world, "acme").Data["totp"]!["period"]} {Stored(world, "acme").Data["otp_mode"]}", "codes");
+    }
+
+    private static void TakesNothing()
+    {
+        var world = new World();
+        var own = Write("own.txt", "something of this user");
+        // Beside it and by its whole path. There is a person who would agree to everything.
+        foreach (var name in new[] { "own.txt", own })
+        {
+            var share = new JsonObject
+            {
+                ["passtunnel_profile"] = 1, ["profile"] = new JsonObject { ["name"] = "Work", ["type"] = "openvpn" },
+                ["files"] = new JsonObject { ["config.ovpn"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(Profile + $"tls-auth \"{name.Replace("\\", "\\\\")}\" 1\n")) }
+            };
+            var shell = new Shell(world) { CanAsk = true, Answers = { ["Import it? [y/N] "] = "y" } }.Run("import", Write("share.passtunnel", share.ToJsonString()));
+            Same("", shell.Ends(1, name), $"{name}: output");
+            That(shell.Errors.Contains("tls-auth") && !shell.Errors.Contains("something of this user"), $"{name}: {shell.Errors}");
+            Same(0, world.App.Profiles.Count, $"{name}: profiles");
+        }
     }
 
     // MARK: rm
