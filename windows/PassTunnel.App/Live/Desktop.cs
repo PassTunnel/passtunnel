@@ -11,6 +11,12 @@ public interface IDesktop
     bool IsWindowOpen { get; }
     void ShowWindow();
 
+    /// Something to see in the place of the window while an update exchanges the files of the app (issue #482). Returns when it is there, or cannot be shown.
+    Task ShowUpdate();
+
+    /// The app stays after all.
+    void HideUpdate();
+
     /// Ends the app.
     void Exit();
     void Notify(Notice notice);

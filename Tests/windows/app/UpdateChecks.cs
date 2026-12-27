@@ -934,6 +934,24 @@ internal static class UpdateChecks
             good.Installer.WaitsForApp = true;
             good.Pass(2);
             That(good.Desktop.HasExited, $"command {isCommand}: the app stays, and the setup waits for it");
+            Same((1, true), (good.Desktop.UpdatesShown, good.Desktop.ShowsUpdate), $"command {isCommand}: what is left in the place of the window");
+            // Nobody sees the app, so nobody misses it.
+            var closed = Handed();
+            closed.Desktop.IsWindowVisible = false;
+            closed.Installer.WaitsForApp = true;
+            closed.Pass(2);
+            Same((true, 0), (closed.Desktop.HasExited, closed.Desktop.UpdatesShown), $"command {isCommand}: with the window closed");
+            // The app does not end before there is something else to see, nor for a setup that has given up until then.
+            var slow = Handed();
+            slow.Desktop.DrawsUpdate = new();
+            slow.Installer.WaitsForApp = true;
+            slow.Pass(5);
+            Same((false, 1), (slow.Desktop.HasExited, slow.Desktop.UpdatesShown), $"command {isCommand}: while the other window is not drawn");
+            (slow.Installer.WaitsForApp, slow.Installer.Last) = (false, new(Newer, 28, Start));
+            slow.Desktop.DrawsUpdate.SetResult();
+            slow.Loop.Settle();
+            slow.Pass(2);
+            Same((false, false, UpdateStep.None), (slow.Desktop.HasExited, slow.Desktop.ShowsUpdate, slow.App.Settings.Step), $"command {isCommand}: after the setup has not waited so long");
             // Another program has a file open, for example. Nobody has missed the app then.
             var bad = Handed();
             bad.Installer.Last = new(Newer, 25, Start);
