@@ -597,6 +597,18 @@ internal static class ShellProfileChecks
             That(world.Service.Of("work") == null && world.Service.Of("lab") != null, "it came back, or the other one is gone");
             That(!world.Files.Contents.ContainsKey("activity/work.jsonl"), "the log came back");
         }
+
+        // Somebody else had read the profile a moment before, and connects it just as its file goes.
+        var late = new World();
+        late.Add();
+        late.Close();
+        late.Files.Fails = name =>
+        {
+            if (name == "profiles/work.json" && late.Service.Of("work") == null) late.Service.Put(FakeService.Connected with { ProfileId = "work" });
+            return false;
+        };
+        Shell.Start(late, "rm", "work", "-y").Ends(0);
+        That(!late.Files.Contents.ContainsKey("profiles/work.json") && late.Service.Of("work") == null, "a connection without a profile is left");
     }
 
     private static void RemovesInUse()
