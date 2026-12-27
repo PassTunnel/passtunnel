@@ -229,6 +229,11 @@ internal static class TogetherChecks
         ReconnectChecks.Drop(other, mine);
         other.Pass(60);
         That(mine.IsUp && Connects(other) == 2, $"it is not made again: {mine.Connection}");
+
+        // Neither does a command, which looks before every sign-in.
+        (other, _) = Ready(secret: null);
+        Shell.Start(other, "connect", "work").Ends(0);
+        That(other.Service.Connects.Last().Original.After == null, "a command says what it knows of");
     }
 
     private static void DoubtElsewhere()
