@@ -61,7 +61,7 @@ public sealed record ProfileChange
     public CodeKey? CodeKey { get; init; }
 
     /// Other than those of `CodeKey`, or for the secret that is saved: it stays encrypted as it is.
-    public CodeSettings? Codes { get; init; }
+    public CodeChange? Codes { get; init; }
     public bool RemovesCode { get; init; }
 
     /// What is asked at each connect is not kept, even if it is given here or was saved before.
@@ -237,8 +237,12 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             profile = profile with { Password = protector.Protect(bytes, PasswordPurpose) };
             SecretBytes.Wipe(bytes);
         }
-        if ((change.Codes ?? change.CodeKey?.Settings) is { } codes)
-            fields.AddRange([("digits", $"{codes.Digits}"), ("period", $"{codes.Period}"), ("algorithm", codes.Algorithm)]);
+        if ((change.Codes ?? CodeChange.All(change.CodeKey?.Settings)) is { } codes)
+        {
+            if (codes.Digits is { } digits) fields.Add(("digits", $"{digits}"));
+            if (codes.Period is { } period) fields.Add(("period", $"{period}"));
+            if (codes.Algorithm is { } algorithm) fields.Add(("algorithm", algorithm));
+        }
         if (asksCode) profile = profile with { CodeSecret = null };
         else if (change.CodeKey is { } key) profile = profile with { CodeSecret = protector.Protect(key.Hex, CodePurpose) };
         else if (change.RemovesCode) profile = profile with { CodeSecret = null };

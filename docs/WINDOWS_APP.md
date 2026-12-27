@@ -184,6 +184,7 @@ What each of them does here:
 - **`export`** writes `ID.passtunnel` in the current folder, or the file after `-o`, over one that is there, as on the Mac. User name, password and code secret are not in it. **The private key of the VPN is**, because nobody could connect without it.
 - **`rm`** asks, or needs `--yes`. It ends the connection of the profile first. If the service does not say whether there is one, nothing is deleted (`helper_unavailable`), because a connection without its profile would be hard to end. Without the service there is none. The file, what was saved, the activity and the entry as the default go together.
 - **`secret`** asks at the terminal, and what is typed is not shown. With a file or another program as its input it takes all of that, without the end of the line: `Get-Content secret.txt | passtunnel secret work totp`, or `passtunnel secret work totp < secret.txt` in the old command prompt. It has to be UTF-8.
+  A code secret alone keeps the digits, the period and the algorithm that the profile has. An `otpauth://` link brings its own.
   Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards, so such a password is better typed. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. After a code secret a person at a terminal sees the current code, to compare it.
 - **`default`** is only for the command line. The window does not show it.
 
@@ -275,7 +276,7 @@ that only the service leaves out on Windows. The files the profile names are tak
 A profile can name **files outside its own folder**. One from somebody else could take any file of the user that way, and send it to its server. The page
 shows their full paths, and the profile can only be added once the user allows it. The app has read these files by then, but has stored and sent nothing.
 
-A code secret alone makes codes as nearly every server has them: 6 digits, 30 seconds, SHA-1. An `otpauth://` link, also one in a QR code, brings its own settings. Under
+A code secret alone makes codes as nearly every server has them: 6 digits, 30 seconds, SHA-1. In a profile that has other settings already they stay as they are, as on the Mac. An `otpauth://` link, also one in a QR code, brings its own settings. Under
 "Advanced", below the code, the user can choose them, here and in the editor: 6 to 8 digits, a period of 1 to 600 seconds, SHA-1, SHA-256 or SHA-512, as in
 the library. It is open from the start when they are not the usual ones. The code changes at once, to compare it with an authenticator app. For a saved profile
 that needs no secret from the user: the app decrypts the saved one for each code that it shows, as for the profile's page, and saves only the settings.

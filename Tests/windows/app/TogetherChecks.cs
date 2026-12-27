@@ -145,7 +145,7 @@ internal static class TogetherChecks
             world.Files.Reading = name =>
             {
                 if (name != "used-codes" || ++count != moment || world.Files.IsHeld) return;
-                isUsed = new UsedCodes(world.Files, world.Protector, world.Time).Add(UsedCodes.NameOf(key.Hex), World.Library.Codes(key.Hex, key.Settings, Start));
+                isUsed = new UsedCodes(world.Files, world.Protector, world.Time).Add(UsedCodes.NameOf(key.Hex), World.Library.Codes(key.Hex, new(), Start));
             };
             var shell = Shell.Start(world, "connect", "work", "--json");
             world.Files.Reading = null;

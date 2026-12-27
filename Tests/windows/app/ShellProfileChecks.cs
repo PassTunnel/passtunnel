@@ -38,6 +38,7 @@ internal static class ShellProfileChecks
         ("shell rm: a profile that is edited or waits for its code", RemovesInUse),
         ("shell rm: without an answer of the service nothing is deleted", RemovesNothing),
         ("shell secret: typed or from another program, and in no output", Secrets),
+        ("shell secret: a secret alone keeps the digits and the period of the profile", KeepsCodes),
         ("shell secret: what cannot be saved", BadSecrets),
         ("shell default: is meant where no id is", Defaults),
         ("shell profiles: whoever does not get the files changes nothing", NoFiles),
@@ -745,6 +746,35 @@ internal static class ShellProfileChecks
         var disk = string.Join('\n', world.Files.Contents.Values.Select(Encoding.UTF8.GetString));
         foreach (var text in new[] { other, Password, Secret }) That(!disk.Contains(text), "it is on disk as it was typed");
         That(world.Protector.GivenOut.All(ProfileChecks.IsWiped), "something was not wiped");
+    }
+
+    /// As on the Mac: only a link says how its codes are made.
+    private static void KeepsCodes()
+    {
+        var world = new World();
+        world.Add();
+        Set(world, "work", "digits=8", "period=60", "algorithm=sha256");
+        var path = Path.Combine(Folder, "codes.passtunnel");
+        Shell.Start(world, "export", "work", "-o", path).Ends(0);
+        Shell.Start(world, "import", path, "--name", "Lab").Ends(0);
+        var link = $"otpauth://totp/Acme:alice?secret={Secret}&digits=8&period=60&algorithm=SHA256";
+        string Codes(string id) => $"{Stored(world, id).Data["totp"]!["digits"]} {Stored(world, id).Data["totp"]!["period"]} {Stored(world, id).Data["totp"]!["algorithm"]}";
+        var shell = Gives(world, Secret).Run("secret", "lab", "totp");
+        var code = Code(world.Time.GetUtcNow(), link);
+        Same($"TOTP secret saved, encrypted by Windows for this user.\nCurrent code: {code[..4]} {code[4..]} (compare it with your authenticator app)", shell.Ends(0, showsCode: true), "a secret alone");
+        Same("8 60 sha256", Codes("lab"), "settings");
+        world.Pass(0.5);
+        Same(code, world.Find("Lab").Code!.Current, "the code in the app");
+        // What somebody sets meanwhile stays too.
+        shell = new Shell(world)
+        {
+            CanAsk = true, Answers = { ["TOTP secret or otpauth:// link for Lab: "] = Secret }, WhileAsked = () => Shell.Start(world, "set", "lab", "digits=7").Ends(0)
+        }.Run("secret", "lab", "totp", "--json");
+        shell.Json(0);
+        Same("7 60 sha256", Codes("lab"), "settings that were changed meanwhile");
+        // A link has all of them, also those that it does not name.
+        Gives(world, $"otpauth://totp/Acme:alice?secret={Secret}&digits=8").Run("secret", "lab", "totp", "--json").Json(0);
+        Same("8 30 sha1", Codes("lab"), "settings of a link");
     }
 
     private static void BadSecrets()

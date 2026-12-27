@@ -708,7 +708,7 @@ internal static class ProfileChecks
             Same(Takes($"period={period}"), CodeSettings.ReadPeriod($"{period}") != null, $"a period of {period} s");
         Same(string.Join(' ', Enumerable.Range(0, 20).Where(digits => Takes($"digits={digits}"))), string.Join(' ', CodeSettings.AllDigits), "digits");
         foreach (var algorithm in CodeSettings.AllAlgorithms)
-            Same(algorithm, World.Library.ReadSecret(Link($"algorithm={CodeSettings.NameOf(algorithm)}")).Settings.Algorithm, "algorithm");
+            Same(algorithm, World.Library.ReadSecret(Link($"algorithm={CodeSettings.NameOf(algorithm)}")).Settings!.Algorithm, "algorithm");
     }
 
     private static void OtherPeriod()
@@ -755,13 +755,27 @@ internal static class ProfileChecks
         edit.Save.Execute(null);
         Same(60, world.Find("Office").Codes.Period, "period");
 
-        // A new secret alone does not get those of the old one.
+        // A new secret alone says nothing about them, so those of the profile stay, as on the Mac.
         world.Find("Office").Edit.Execute(null);
         edit = (EditState)world.App.Dialog!;
         edit.Secret.Remove.Execute(null);
         edit.Secret.Text = Secret;
+        Same((true, "60", Code(world.Time.GetUtcNow(), link)), (edit.Secret.ShowsSettings, edit.Secret.Period, edit.Secret.Code!.Current), "what the editor shows of a new secret");
+        // Nor does it get those of a link that was tried before it.
+        edit.Secret.Remove.Execute(null);
+        edit.Secret.Text = Link("digits=8&period=20");
+        Same(new CodeSettings(8, 20), edit.Secret.Settings, "settings of the link");
+        edit.Secret.Remove.Execute(null);
+        edit.Secret.Text = Secret;
         edit.Save.Execute(null);
-        Same(new CodeSettings(), world.Find("Office").Codes, "settings of a new secret");
+        Same(new CodeSettings(Period: 60), world.Find("Office").Codes, "settings of a new secret");
+        // A link brings all of its own, also those that nobody wrote into it.
+        world.Find("Office").Edit.Execute(null);
+        edit = (EditState)world.App.Dialog!;
+        edit.Secret.Remove.Execute(null);
+        edit.Secret.Text = Link("digits=8");
+        edit.Save.Execute(null);
+        Same(new CodeSettings(8), world.Find("Office").Codes, "settings of a new link");
     }
 
     private static void CodeFollows()

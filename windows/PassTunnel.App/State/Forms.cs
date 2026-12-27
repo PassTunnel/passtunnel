@@ -8,7 +8,7 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     private bool isWrong, isRequired;
     private CodeSettings settings = saved ?? new();
     private string period = $"{(saved ?? new()).Period}";
-    private bool isOpen = IsUnusual(saved ?? new());
+    private bool isOpen = IsUnusual(saved ?? new()), isOfLink;
     private string? wrongText;
 
     /// A secret that is typed is only read when the user says that it is complete: every 2 letters are a secret, too. One that
@@ -38,11 +38,13 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     /// The secret itself, for whoever read it.
     public IDisposable? Key { get; private set; }
 
-    public void Accept(IDisposable key, CodeState first, CodeSettings codes)
+    /// <param name="ofLink">What a link says about the codes. Null for a secret alone: then it is as the profile has it.</param>
+    public void Accept(IDisposable key, CodeState first, CodeSettings? ofLink)
     {
         reading = null;
         Key?.Dispose();
-        (Key, text, isWrong, IsRemoved) = (key, "", false, false);
+        (Key, text, isWrong, IsRemoved, isOfLink) = (key, "", false, false, ofLink != null);
+        var codes = ofLink ?? Saved;
         (settings, period, isOpen) = (codes, $"{codes.Period}", IsUnusual(codes));
         Code = first;
     }
@@ -110,6 +112,14 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
             Changed();
         }
     }
+
+    /// Those of the profile, or the usual ones for a new one.
+    public CodeSettings Saved { get; } = saved ?? new();
+
+    /// What of them is to be saved: all that a link says, and otherwise only what was changed here. `passtunnel set` can have changed the others meanwhile.
+    public CodeChange? NewSettings => !IsAdded ? null : new CodeChange(
+        isOfLink || settings.Digits != Saved.Digits ? settings.Digits : null, isOfLink || settings.Period != Saved.Period ? settings.Period : null,
+        isOfLink || settings.Algorithm != Saved.Algorithm ? settings.Algorithm : null);
 
     /// Few users ever need them. Those who do have them in view.
     public bool ShowsSettings => IsAdded && (isOpen || IsPeriodWrong);
@@ -319,7 +329,7 @@ public sealed class EditState : FormState
     private int formatIndex;
 
     /// What the user has seen first. The profile can have changed since: `passtunnel set` does that too.
-    private readonly (string Name, string UserName, int Format, bool AsksPassword, bool AsksCode, bool Reconnects, CodeSettings Codes) before;
+    private readonly (string Name, string UserName, int Format, bool AsksPassword, bool AsksCode, bool Reconnects) before;
 
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
@@ -327,7 +337,7 @@ public sealed class EditState : FormState
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
-        before = (name, userName, formatIndex, asksPassword, asksCode, reconnects, profile.Codes);
+        before = (name, userName, formatIndex, asksPassword, asksCode, reconnects);
         Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
@@ -381,7 +391,6 @@ public sealed class EditState : FormState
     public string? NewName => name.Trim() is var now && now != before.Name ? now : null;
     public string? NewUserName => userName.Trim() is var now && now != before.UserName ? now : null;
     public int? NewFormat => formatIndex != before.Format ? formatIndex : null;
-    public CodeSettings? NewCodes => Secret.IsAdded && (Secret.Key != null || Secret.Settings != before.Codes) ? Secret.Settings : null;
 
     /// Whoever enters one wants it to be saved.
     public bool? NewAsksPassword => asksPassword != before.AsksPassword || password.Length > 0 ? asksPassword : null;

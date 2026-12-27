@@ -8,13 +8,13 @@ public sealed class AccountState : FormState
     private string name, userName, password = "";
     private bool removesPassword;
     private string? problem;
-    private readonly (string Name, string UserName, CodeSettings? Codes) seen;
+    private readonly (string Name, string UserName) seen;
 
     public AccountState(ProfileState? profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName) = (profile?.Name ?? "", profile?.UserName ?? "");
-        seen = (name, userName, profile?.Codes);
+        seen = (name, userName);
         Secret = new SecretState(actions, profile?.Codes) { IsSaved = profile?.HasSecret == true, Code = profile?.Code, OptionalText = Texts.SecretOptionalAccount };
         Secret.PropertyChanged += (_, _) => Changed();
     }
@@ -27,7 +27,6 @@ public sealed class AccountState : FormState
     /// As in `EditState`: null if the user has not changed it.
     public string? NewName => name.Trim() is var now && (Profile == null || now != seen.Name) ? now : null;
     public string? NewUserName => userName.Trim() is var now && (Profile == null || now != seen.UserName) ? now : null;
-    public CodeSettings? NewCodes => Secret.IsAdded && (Secret.Key != null || Secret.Settings != seen.Codes) ? Secret.Settings : null;
 
     /// Empty: a saved one stays.
     public string Password { get => password; set => Set(ref password, value); }

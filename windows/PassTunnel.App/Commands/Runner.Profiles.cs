@@ -392,7 +392,7 @@ internal sealed partial class Runner
         if (isPassword ? before.AsksPassword : before.AsksCode) Say($"The {(isPassword ? "password" : "one-time code")} is no longer asked for.");
         // For a person who can compare it. `code` is there for programs.
         if (key != null && from.Terminal.ShowsOutput)
-            WriteLine($"Current code: {CodeState.Group(Library.Codes(key.Hex, key.Settings, from.Time.GetUtcNow()).Current)} (compare it with your authenticator app)");
+            WriteLine($"Current code: {CodeState.Group(Library.Codes(key.Hex, profile.Codes, from.Time.GetUtcNow()).Current)} (compare it with your authenticator app)");
         return 0;
     }
 

@@ -15,7 +15,8 @@ public sealed class RefusedInput(string kind, string? detail = null) : Exception
 }
 
 /// A code secret as the library reads it: its bytes in hex, as UTF-8.
-public sealed record CodeKey(byte[] Hex, CodeSettings Settings) : IDisposable
+/// <param name="Settings">Only a link brings some. Null for the secret alone, which says nothing about them.</param>
+public sealed record CodeKey(byte[] Hex, CodeSettings? Settings) : IDisposable
 {
     public void Dispose() => SecretBytes.Wipe(Hex);
 }
@@ -113,7 +114,7 @@ public sealed class Library(PassTunnelCore core)
                 else if (name == "period") period = reader.GetInt32();
                 else if (name == "algorithm") algorithm = reader.GetString()!;
             });
-            return new CodeKey(hex ?? throw new InvalidDataException("no secret in the reply"), new CodeSettings(digits, period, algorithm));
+            return new CodeKey(hex ?? throw new InvalidDataException("no secret in the reply"), isLink ? new CodeSettings(digits, period, algorithm) : null);
         });
     }
 

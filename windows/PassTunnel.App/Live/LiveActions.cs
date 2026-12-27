@@ -437,14 +437,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             var key = library.ReadSecret(text);
             var now = time.GetUtcNow();
-            secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings);
+            secret.Accept(key, library.Codes(key.Hex, key.Settings ?? secret.Saved, now).ToState(now), key.Settings);
             return null;
         }
         catch (RefusedInput e) { return e.Kind == "hotp_not_supported" ? Texts.SecretCounter : wrong; }
         catch (CoreException) { return wrong; }
     }
-
-    private static CodeSettings? Codes(SecretState secret) => secret.IsAdded ? secret.Settings : null;
 
     public ProfileState? Add(ReviewState review)
     {
@@ -453,7 +451,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         review.Problem = Problem(() => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
-            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex,
+            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = review.Secret.NewSettings, Format = (CodeFormat)review.FormatIndex,
             AsksPassword = review.AsksPassword, AsksCode = review.AsksCode
         }));
         return review.Problem == null ? Insert(stored!) : null;
@@ -466,7 +464,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         edit.Problem = Problem(() => stored = store.Change(profile.Id, new ProfileChange
         {
             Name = edit.NewName, UserName = edit.NewUserName, Report = edit.Source as ImportReport, FileName = edit.File,
-            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = edit.NewCodes, RemovesCode = edit.Secret.IsRemoved,
+            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved,
             Format = (CodeFormat?)edit.NewFormat, AsksPassword = edit.NewAsksPassword, AsksCode = edit.NewAsksCode, Reconnects = edit.NewReconnects
         }));
         if (edit.Problem != null) return false;
@@ -479,7 +477,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var change = new ProfileChange
         {
             IsAccount = true, Name = edit.NewName, UserName = edit.NewUserName, Password = edit.Password, RemovesPassword = edit.RemovesPassword && edit.Password.Length == 0,
-            CodeKey = edit.Secret.Key as CodeKey, Codes = edit.NewCodes, RemovesCode = edit.Secret.IsRemoved
+            CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved
         };
         StoredProfile? stored = null;
         edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(old.Id, change) : store.Add(change));
