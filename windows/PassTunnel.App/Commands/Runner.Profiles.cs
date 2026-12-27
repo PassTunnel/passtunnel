@@ -409,6 +409,9 @@ internal sealed partial class Runner
             return isPassword ? new() { Password = typed, AsksPassword = false } : new() { CodeKey = key, AsksCode = false };
         });
         await Tell();
+        // What it was before is gone when it comes in here, so this is all that can be said.
+        if (isPassword && from.Terminal.HasInput && typed.Contains('?'))
+            Say("Windows PowerShell turns letters such as “ğ” or “é” into “?” before a program gets them. If the password has such letters, save it again: “passtunnel help secret” says how.");
         if (asked.Json)
         {
             WriteJson(new { id = profile.Id, saved = true, secret = asked.Field });
