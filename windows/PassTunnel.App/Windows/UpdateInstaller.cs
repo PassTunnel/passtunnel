@@ -89,13 +89,21 @@ internal sealed class UpdateInstaller : IUpdateInstaller
 
     public async Task<Reply> Hand(byte[] statement, bool inBackground, Stream installer)
     {
-        try { return await Task.Run(() => PipeClient.Update(statement, inBackground, installer)); }
+        try
+        {
+            return await Task.Run(() =>
+            {
+                UpdateWindow.Prepare();
+                return PipeClient.Update(statement, inBackground, installer);
+            });
+        }
         catch (Exception e) { throw PipeService.Explain(e, ServiceManager.IsInstalled); }
     }
 
     public Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection) => Task.Run(() =>
     {
         const int cancelled = 1223, wrongFile = 23, notNewer = 20, inUse = 25;
+        UpdateWindow.Prepare();
         try
         {
             using var setup = Process.Start(new ProcessStartInfo(Setup, $"update {chosen.Version} {chosen.Sha256}{(endsConnection ? " --ends-connection" : "")}")

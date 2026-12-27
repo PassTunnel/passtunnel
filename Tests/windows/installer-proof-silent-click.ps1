@@ -6,24 +6,16 @@ $command = Join-Path $installDir 'bin\passtunnel.exe'
 
 # Our window may be there. Nothing else, and no question.
 # -Window: and the one that stays during the update, which must have been there once.
-# -Message: but what an app says that is opened during an update. Windows shows it, because that app has to end.
-function Assert-OnlyOurs([string]$Title, [switch]$Message, [switch]$Window) {
+function Assert-OnlyOurs([string]$Title, [switch]$Window) {
     $seen = @(Stop-Watch $seat $Title | Where-Object program -ne 'PassTunnel')
     if ($Window) {
         $between = @($seen | Where-Object program -eq 'PassTunnel.Update')
         if ($between.Count -ne 1) { throw "The window of the update was there $($between.Count) times." }
         $seen = @($seen | Where-Object program -ne 'PassTunnel.Update')
     }
-    if ($Message) {
-        $said = @($seen | Where-Object { $_.program -eq 'csrss' -and $_.title -ceq 'PassTunnel' })
-        $seen = @($seen | Where-Object { $_ -notin $said })
-    }
     $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class)" }
     if ($seen.Count) { throw "She saw: $($words -join '; ')" }
-    if ($Message -and $said.Count -notin 1, 2) { throw "The message was there $($said.Count) times." }
-    # The second one came when the update was over, and simply stayed.
-    if ($Message -and $said.Count -eq 1) { $notShown.Add('that an app which is opened shortly before the end of an update leaves one behind') }
-    "no question of Windows, and no window but the app$(if ($Window) { ', and the one of the update between the two' })$(if ($Message) { ' and its message' })"
+    "no question of Windows, and no window but the app$(if ($Window) { ', and the one of the update between the two' })"
 }
 
 # The setup unpacks and looks at everything first, and nothing else shows that it works. So the app stays until it is in the way (issue #462).
@@ -123,7 +115,7 @@ Step 'one click in the window, and Windows asks nothing' {
     Assert-Updated $BetaVersion
     Invoke-Window $seat 'close'
 }
-Step 'the command, while the user is connected and the app is open. An app that is opened while the setup waits says so and ends, and the update goes on' {
+Step 'the command, while the user is connected and the app is open. An app that is opened while the setup waits opens the window of the update and ends, and the update goes on' {
     Set-Releases (New-Release $NewVersion)
     $before = @(Get-Mine)
     $tunnel = Connect-Seat $seat
@@ -141,9 +133,11 @@ Step 'the command, while the user is connected and the app is open. An app that 
         $null = Invoke-Seat $seat 'start' $app
         Start-Sleep 5
         if (@(Get-App $seat).Count) { throw 'The app that was opened meanwhile is in the way of the setup.' }
+        $shown = @(Get-Process -Name 'PassTunnel.Update' -ErrorAction SilentlyContinue)
+        if ($shown.Count -ne 1 -or $shown[0].MainModule.FileName -notlike '*\AppData\Local\PassTunnel\update-window\*') { throw "The window of the update does not run from its own folder: $($shown.Count)" }
         if ($hanging.HasExited -or (Get-LastUpdate) -notlike "$NewVersion - *") { throw "It was too late to show anything: $(Get-LastUpdate)" }
     } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
-    # And once more shortly before the end. It says so too, or stays, and then nobody has to open another one.
+    # And once more shortly before the end. It brings that window to the front, or stays, and then nobody has to open another one.
     $null = Wait-Logged $skip 'Starting the service' 120
     $null = Invoke-Seat $seat 'start' $app
     Wait-Update $NewVersion 0
@@ -153,7 +147,7 @@ Step 'the command, while the user is connected and the app is open. An app that 
     $id = @(Get-App $seat).ProcessId
     Start-Sleep 10
     if (@($id).Count -ne 1 -or "$(@(Get-App $seat).ProcessId)" -ne "$id") { throw 'The app was not opened again, or did not stay.' }
-    Assert-OnlyOurs 'the command' -Message
+    Assert-OnlyOurs 'the command' -Window
     Assert-Installed $NewVersion
     if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN still runs.' }
     if (($before -join '|') -cne (@(Get-Mine) -join '|')) { throw 'The profiles or the settings have changed.' }
@@ -169,5 +163,12 @@ Step 'when nobody opens the app after an update, the window that is left says so
     finally { Get-ChildItem -LiteralPath $seat.Folder -Filter '*.png' | Move-Item -Destination $pictures -Force }
     if ($reply.code -ne 0) { throw $reply.said }
     if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened.' }
+    $reply.said
+    # And the one that an app has opened which was started during an update: nobody has to click there.
+    Get-App $seat | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    $reply = Get-Said (Send-Seat $seat 'run' $appStart @('alone', $copy) 120)
+    if ($reply.code -ne 0) { throw $reply.said }
+    if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened by itself.' }
     $reply.said
 }

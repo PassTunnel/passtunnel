@@ -9,7 +9,8 @@ namespace PassTunnel.UpdateWindow;
 
 /// `PassTunnel.Update.exe WINDOW light|dark`, started by the app (`Windows/UpdateWindow.cs` there) when the setup of an update waits for it to end. Opens a
 /// window right behind that one, in the same place and size, and says on its output when it is drawn. Then the app ends, and this is what is left.
-/// The new app takes the place over and closes this one. `WINDOW` is a number, or 0 for a window in the middle of the screen.
+/// The new app takes the place over and closes this one. `WINDOW` is a number. It is 0 when the user has opened the app during an update: then this is in the
+/// middle of the screen, as the app would be, and opens it at the end if nobody else does.
 internal static unsafe class Program
 {
     /// How the app finds it.
@@ -19,7 +20,7 @@ internal static unsafe class Program
     private const int OpenButton = 100;
 
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
-    private static readonly Watch Watch = new();
+    private static Watch watch = new(opensApp: false);
     private static nint window, app, title, text, button, titleFont, textFont, background, icon;
     private static bool isDark, isHighContrast, moves, appWasInFront, isDrawn;
     private static int dpi = 96, iconSize;
@@ -35,6 +36,7 @@ internal static unsafe class Program
             return 0;
         }
         (app, isDark) = ((nint)handle, args[1] == "dark");
+        watch = new(opensApp: app == 0);
         ChooseColors();
         int animates;
         moves = !SystemParametersInfoW(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, &animates, 0) || animates != 0;
@@ -102,8 +104,9 @@ internal static unsafe class Program
             if (IsZoomed(app) && GetWindowPlacement(app, ref placement)) return (OnScreen(placement.Normal), true);
             if (GetWindowRect(app, out var area) && area is { Width: > 0, Height: > 0 }) return (area, false);
         }
+        // As large as a new window of the app (MainWindow.axaml), which takes this place.
         var scale = GetDpiForSystem();
-        var (width, height) = ((int)(720 * scale / 96), (int)(480 * scale / 96));
+        var (width, height) = (Math.Min((int)(1080 * scale / 96), GetSystemMetrics(0)), Math.Min((int)(720 * scale / 96), GetSystemMetrics(1) * 9 / 10));
         var (left, top) = ((GetSystemMetrics(0) - width) / 2, (GetSystemMetrics(1) - height) / 2);
         return (new() { Left = left, Top = top, Right = left + width, Bottom = top + height }, false);
     }
@@ -191,8 +194,9 @@ internal static unsafe class Program
 
     private static void Next()
     {
-        var now = Watch.Look(Last, FindWindowW(AppClass, null) != 0, SetupRuns, Clock.Elapsed);
+        var now = watch.Look(Last, FindWindowW(AppClass, null) != 0, SetupRuns, Clock.Elapsed);
         if (now == Stage.Over) DestroyWindow(window);
+        else if (now == Stage.OpensApp) OpenApp();
         else if (now != stage) Show(now);
     }
 

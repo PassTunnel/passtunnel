@@ -22,6 +22,7 @@ using PassTunnel.App.Start;
 // it should, logs an error or has a wrong title bar. A desktop that allows no picture is no failure.
 // The profile goes where the app of this user keeps its own, so this does not run for somebody who uses the app.
 if (args is ["between", var program, var file]) return UpdateClicks.Between(program, file);
+if (args is ["alone", var alone]) return UpdateClicks.Alone(alone);
 if (args is ["update", ..]) return UpdateClicks.Run(args[1..]);
 if (args is ["seat", var seat]) return Seat.Run(seat);
 if (args is ["ask", ..]) return Ask.Run(args[1..]);

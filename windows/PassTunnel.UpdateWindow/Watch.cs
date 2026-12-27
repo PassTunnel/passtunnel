@@ -10,6 +10,9 @@ public enum Stage
     /// The setup is done, or has gone back, and opens the app.
     Opening,
 
+    /// Nobody has opened the app, and this program does it, because the user wanted it open.
+    OpensApp,
+
     /// Nobody has opened the app. The user can.
     Installed, NotInstalled,
 
@@ -22,10 +25,14 @@ public enum Stage
 
 /// Where the update is, from what the setup writes down for everybody and whether the app runs. The app that opens closes this program itself as soon as it
 /// can be seen, so the times here are only for when it does not.
-public sealed class Watch
+/// <param name="opensApp">The user has opened the app while the setup was at work. The setup does not know of that one, which had to end.</param>
+public sealed class Watch(bool opensApp)
 {
     /// Setup looks for ten seconds whether the app is there, and Windows can take its time with a new program.
     public static readonly TimeSpan UntilOpen = TimeSpan.FromSeconds(40);
+
+    /// The setup has opened the app by then if it is going to.
+    public static readonly TimeSpan UntilOpenedBySetup = TimeSpan.FromSeconds(12);
 
     /// For an app that runs and has not closed this program.
     public static readonly TimeSpan UntilSeen = TimeSpan.FromSeconds(30);
@@ -37,6 +44,7 @@ public sealed class Watch
     public static readonly TimeSpan Limit = TimeSpan.FromMinutes(40);
 
     private TimeSpan? endedAt, runsSince, goneSince;
+    private bool hasOpened;
 
     /// <param name="last">`UpdateResult.Last` of the registry: `1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
     /// <param name="appRuns">In this Windows session.</param>
@@ -59,6 +67,11 @@ public sealed class Watch
             return now - runsSince > UntilSeen ? Stage.Over : Stage.Opening;
         }
         runsSince = null;
+        if (opensApp && !hasOpened && now - endedAt > UntilOpenedBySetup)
+        {
+            (hasOpened, endedAt) = (true, now);
+            return Stage.OpensApp;
+        }
         return now - endedAt <= UntilOpen ? Stage.Opening : code == 0 ? Stage.Installed : Stage.NotInstalled;
     }
 

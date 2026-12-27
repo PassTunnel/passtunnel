@@ -147,8 +147,8 @@ internal static class UpdateClicks
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(program, ["0", "dark"]) { UseShellExecute = false, RedirectStandardOutput = true })!;
-            if (process.StandardOutput.ReadLine() != "drawn") throw new InvalidOperationException("the window of the update was not drawn");
+            // No window has this number, so it is one that an app has left behind.
+            using var process = Drawn(program, "1");
             var window = FindWindowW(BetweenClass, null);
             var page = AutomationElement.FromHandle(window);
             Wait(page, ControlType.Button, "Open PassTunnel", "the button");
@@ -156,9 +156,7 @@ internal static class UpdateClicks
             Click(page, "Open PassTunnel");
             // By itself it would close 30 seconds after the app runs.
             if (!process.WaitForExit(TimeSpan.FromSeconds(25))) throw new InvalidOperationException("the app does not close the window of the update");
-            using var self = Process.GetCurrentProcess();
-            using var app = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.SessionId == self.SessionId) ?? throw new InvalidOperationException("the app does not run");
-            if (!IsWindowVisible(Window(app))) throw new InvalidOperationException("the app shows no window");
+            SeesApp();
             Console.WriteLine("the window of the update offered to open the app, and closed when it was there");
             return 0;
         }
@@ -167,6 +165,39 @@ internal static class UpdateClicks
             Console.WriteLine($"FAILED: {e.Message}");
             return 1;
         }
+    }
+
+    /// `PassTunnel.App.Start alone PROGRAM`: the same window as an app opens it that is started during an update. It opens the app by itself.
+    public static int Alone(string program)
+    {
+        try
+        {
+            using var process = Drawn(program, "0");
+            // It waits 12 seconds for the setup to do it. By itself it would close 30 seconds after the app runs.
+            if (!process.WaitForExit(TimeSpan.FromSeconds(38))) throw new InvalidOperationException("the window of the update stays");
+            SeesApp();
+            Console.WriteLine("the window of the update opened the app by itself, and closed when it was there");
+            return 0;
+        }
+        catch (InvalidOperationException e)
+        {
+            Console.WriteLine($"FAILED: {e.Message}");
+            return 1;
+        }
+    }
+
+    private static Process Drawn(string program, string number)
+    {
+        var process = Process.Start(new ProcessStartInfo(program, [number, "dark"]) { UseShellExecute = false, RedirectStandardOutput = true })!;
+        if (process.StandardOutput.ReadLine() != "drawn") throw new InvalidOperationException("the window of the update was not drawn");
+        return process;
+    }
+
+    private static void SeesApp()
+    {
+        using var self = Process.GetCurrentProcess();
+        using var app = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.SessionId == self.SessionId) ?? throw new InvalidOperationException("the app does not run");
+        if (!IsWindowVisible(Window(app))) throw new InvalidOperationException("the app shows no window");
     }
 
     private const string BetweenClass = "PassTunnel.UpdateWindow";
