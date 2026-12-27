@@ -136,7 +136,7 @@ available only to screen readers.
    and shareable `.passtunnel` profiles that never contain passwords, TOTP secrets or user names (Mac only).
    **Mac and Windows** (`#platforms`): a table of what each version does today. Update it, and the "Mac only"
    notes, with every Windows release that adds one of these features.
-4. **CLI & MCP.** The lead says what the command does on Windows (`list`, `status`, `update`). CLI card (same features, `--json`, stable exit codes, copyable example block:
+4. **CLI & MCP.** The lead says what the command does on Windows (connections, profiles, status, codes, log). CLI card (same features, `--json`, stable exit codes, copyable example block:
    `passtunnel connect work`, `passtunnel code work -c`, `passtunnel status --json`). MCP card:
    `passtunnel mcp` works with Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, VS Code and
    other MCP clients to check status, read logs and diagnose; read-only by default, connecting needs
