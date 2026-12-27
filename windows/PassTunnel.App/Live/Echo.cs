@@ -111,12 +111,13 @@ public static partial class Echo
     /// The letters and digits alone.
     private static char[] Bare(ReadOnlySpan<char> text)
     {
-        var bare = Plain(text);
+        var plain = Plain(text);
+        var bare = GC.AllocateArray<char>(plain.Count(char.IsLetterOrDigit), pinned: true);
         var length = 0;
-        foreach (var letter in bare)
+        foreach (var letter in plain)
             if (char.IsLetterOrDigit(letter)) bare[length++] = letter;
-        Array.Clear(bare, length, bare.Length - length);
-        return bare.Length == length ? bare : bare[..length];
+        Array.Clear(plain);
+        return bare;
     }
 
     /// `\u00e9`, and any other sign after a backslash.
