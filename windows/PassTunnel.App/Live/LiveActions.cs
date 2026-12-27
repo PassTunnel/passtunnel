@@ -139,11 +139,21 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void Change(ProfileState profile, StoredProfile stored)
     {
-        if (!stored.Reconnects) reconnector.Cancel(profile);
-        // With another file it can be another VPN.
-        if (!shown[profile].Config.AsSpan().SequenceEqual(stored.Config)) networks.Forget(profile.Id);
+        // The command line has deleted it, and given its id to another one, before this app has looked.
+        var isOther = shown[profile].Mark != stored.Mark;
+        if (isOther || !stored.Reconnects) reconnector.Cancel(profile);
+        if (isOther)
+        {
+            app.CloseAbout(profile);
+            profile.Activity = [];
+        }
+        // With another file it can be another VPN. What is known of another profile is of that one.
+        else if (!shown[profile].Config.AsSpan().SequenceEqual(stored.Config)) networks.Forget(profile.Id);
         Show(stored, profile);
     }
+
+    /// The profile as this app shows it, whatever has its id by now.
+    private StoredProfile Meant(ProfileState profile) => shown.GetValueOrDefault(profile) ?? throw new ProfileGone(isReplaced: false);
 
     /// Somebody else has deleted it, and ended its connection before. One that has begun since has to go too: nobody could end it here any more.
     private async void Leave(ProfileState profile)
@@ -259,7 +269,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         try { action(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException) { return Texts.CannotSave; }
         catch (Exception e) when (e is RefusedInput or CoreException) { return Texts.CannotSaveText; }
-        catch (ProfileGone) { return Texts.ProfileGone; }
+        catch (ProfileGone e) { return e.IsReplaced ? Texts.ProfileReplaced : Texts.ProfileGone; }
         return null;
     }
 
@@ -461,7 +471,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         var profile = edit.Profile;
         StoredProfile? stored = null;
-        edit.Problem = Problem(() => stored = store.Change(profile.Id, new ProfileChange
+        edit.Problem = Problem(() => stored = store.Change(Meant(profile), new ProfileChange
         {
             Name = edit.NewName, UserName = edit.NewUserName, Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved,
@@ -480,7 +490,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved
         };
         StoredProfile? stored = null;
-        edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(old.Id, change) : store.Add(change));
+        edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(Meant(old), change) : store.Add(change));
         if (edit.Problem != null) return null;
         if (edit.Profile is not { } profile) return Insert(stored!);
         Show(stored!, profile);
@@ -494,15 +504,25 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             app.Dialog = new DeleteQuestion(profile, app, this);
             return;
         }
+        if (!shown.TryGetValue(profile, out var meant)) return;
+        // Nobody was asked about this one, nor about its connection.
+        if (store.IsReplaced(meant))
+        {
+            Refuse(Texts.ProfileReplaced);
+            return;
+        }
         reconnector.End(profile);
         // While it may still be connected it stays, so that the user can try again.
         if (!await connector.Stop(profile) || connector.Has(profile)) return;
-        if (!Try(() => store.Delete(profile.Id, networks, log)))
+        if (Problem(() => store.Delete(meant, networks, log)) is { } problem) Refuse(problem);
+        else Remove(profile);
+
+        void Refuse(string why)
         {
-            profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: Texts.CannotSave));
-            return;
+            ReadProfiles();
+            if (profile.IsActive) profile.Log(time.GetLocalNow(), why, Tone.Bad);
+            else profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: why));
         }
-        Remove(profile);
     }
 
     // MARK: copying

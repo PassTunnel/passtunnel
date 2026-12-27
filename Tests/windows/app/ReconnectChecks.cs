@@ -142,7 +142,8 @@ internal static class ReconnectChecks
         var (world, work) = Ready();
         var file = JsonNode.Parse(world.Files.Contents["profiles/work.json"])!;
         Same((1, true), ((int)file["version"]!, (bool)file["profile"]!["auto_reconnect"]!), "version and switch");
-        Same("code_secret config left_out password profile server transport version", string.Join(' ', file.AsObject().Select(field => field.Key).Order()), "fields");
+        // It asks for each by its name, so one that it does not know (`mark`) does not bother it.
+        Same("code_secret config left_out mark password profile server transport version", string.Join(' ', file.AsObject().Select(field => field.Key).Order()), "fields");
         world.Restart();
         That(world.Find("Work").Reconnects, "it is off after a restart");
         // A form that says nothing about it keeps it.

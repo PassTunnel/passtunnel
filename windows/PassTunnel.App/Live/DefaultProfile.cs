@@ -22,15 +22,10 @@ public static class DefaultProfile
         files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(new Saved(profile)));
     }
 
-    /// The profile is gone, and a new one can get its id.
+    /// The profile is gone, and a new one can get its id. For whoever holds the files.
     public static void Forget(IFiles files, string profile)
     {
-        try
-        {
-            if (Read(files) != profile) return;
-            using var alone = files.Alone();
-            if (Read(files) == profile) files.Delete(FileName);
-        }
+        try { if (Read(files) == profile) files.Delete(FileName); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

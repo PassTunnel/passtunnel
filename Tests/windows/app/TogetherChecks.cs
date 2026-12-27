@@ -783,16 +783,6 @@ internal static class TogetherChecks
         log.Add("work", ActivityEvent.Ended(wasUp: false));
         Same("stopped_by_user", Events(world), "the log of a new profile with the same name");
 
-        // One that holds the files for longer than anybody waits has read it before it goes.
-        world.Files.Reading = name =>
-        {
-            if (name != "activity/work.jsonl") return;
-            world.Files.Reading = null;
-            world.Files.Contents.Remove("profiles/work.json");
-            world.Files.Contents.Remove(name);
-        };
-        log.Add("work", ActivityEvent.Ended(wasUp: true));
-        That(!world.Files.Contents.ContainsKey("activity/work.jsonl"), "the log is back");
     }
 
     private static void Quoted()

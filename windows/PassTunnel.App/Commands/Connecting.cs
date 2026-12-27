@@ -99,10 +99,12 @@ internal sealed class Connecting : IConnectorEvents
     {
         var isSame = store.IsAsRead(profile);
         if (isSame == true) return null;
-        Problem = isSame == null ? new("profile_not_found", $"Profile “{state.Id}” was deleted meanwhile. Your sign-in was not sent.")
-            : new("destination_changed", $"Profile “{state.Id}” was changed meanwhile. Your sign-in was not sent. Run the command again.");
+        Problem = isSame == null ? Gone : new("destination_changed", $"Profile “{state.Id}” was changed meanwhile. {NotSent} Run the command again.");
         return new(FailureKind.Other);
     }
+
+    private const string NotSent = "Your sign-in was not sent.";
+    private CommandProblem Gone => Runner.Gone(profile, store.IsReplaced(profile), NotSent);
 
     private void Changed(object? sender, PropertyChangedEventArgs change)
     {
@@ -124,7 +126,12 @@ internal sealed class Connecting : IConnectorEvents
         over.TrySetResult(null);
     }
 
-    void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp) => over.TrySetResult(failure);
+    void IConnectorEvents.Failed(ProfileState state, Failure failure, bool wasUp)
+    {
+        // In the last moment, after `Changed`.
+        if (MayHaveSent == false && store.IsGone(profile)) Problem ??= Gone;
+        over.TrySetResult(failure);
+    }
 
     /// Somebody else was faster by a moment. The sign-in of this command was not sent then.
     void IConnectorEvents.Replaced(ProfileState profile)

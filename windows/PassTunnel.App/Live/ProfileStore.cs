@@ -14,6 +14,10 @@ public sealed record StoredProfile(
     string Id, JsonObject Data, string Server, string Transport, byte[]? Config, byte[]? Password, byte[]? CodeSecret,
     IReadOnlyList<ProfileLine> LeftOut)
 {
+    /// Tells it from another one that gets the same id after it is gone. By chance, once, and the same through every change. Null for one that version
+    /// 1.9.2-beta.4 or an earlier one has made.
+    public string? Mark { get; init; }
+
     public string Name => (string)Data["name"]!;
     public string UserName => (string?)Data["username"] ?? "";
     public string FileName => (string?)Data["config_source_name"] ?? "";
@@ -75,8 +79,12 @@ public sealed record ProfileChange
     public bool RemovesPassword { get; init; }
 }
 
-/// There is no such profile any more.
-public sealed class ProfileGone : Exception;
+/// The profile that somebody has read is not there any more.
+/// <param name="isReplaced">There is another one with its id.</param>
+public sealed class ProfileGone(bool isReplaced) : Exception
+{
+    public bool IsReplaced => isReplaced;
+}
 
 /// The profiles, one file for each. So a save is one write, and a damaged file takes nothing else with it. The app and the command line both change them,
 /// one at a time, and each on top of what is there then.
@@ -136,15 +144,35 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         read.Remove(id);
     }
 
-    /// Whoever connects can wait for minutes after he has read it: whether it is still that one, or somebody else has changed it since. Null: it is gone.
+    /// Whoever connects can wait for minutes after he has read it: whether it is still as it was, or somebody else has changed it since. Null: it is gone.
     public bool? IsAsRead(StoredProfile profile)
     {
         try
         {
-            return files.Read(FileOf(profile.Id)) is not { } now ? null
+            return files.Read(FileOf(profile.Id)) is not { } now || !IsStill(profile, now) ? null
                 : ReferenceEquals(Find(profile.Id), profile) && read.TryGetValue(profile.Id, out var before) && now.AsSpan().SequenceEqual(before);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// Whether it was deleted since somebody has read it, also if another one has its id by now. A file that cannot be read says nothing. On any thread.
+    public bool IsGone(StoredProfile profile) => Is(profile, now => now == null || !IsStill(profile, now));
+
+    /// Whether another one has its id by now.
+    public bool IsReplaced(StoredProfile profile) => Is(profile, now => now != null && !IsStill(profile, now));
+
+    private bool Is(StoredProfile profile, Func<byte[]?, bool> look)
+    {
+        try { return look(files.Read(FileOf(profile.Id))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// Whether this is what became of it, and not another one with its id.
+    private static bool IsStill(StoredProfile profile, byte[] now)
+    {
+        try { return (string?)JsonNode.Parse(now)!["mark"] == profile.Mark; }
+        // It was damaged. No new one is.
+        catch (Exception e) when (IsDamage(e)) { return true; }
     }
 
     /// What reading a file with any content can throw.
@@ -164,7 +192,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         var profile = new StoredProfile(
             id, data, (string)file["server"]!, (string)file["transport"]!, Bytes("config"),
             Bytes("password"), Bytes("code_secret"),
-            [.. (file["left_out"]?.AsArray() ?? []).Select(line => new ProfileLine((int)line!["line"]!, (string)line["text"]!))]);
+            [.. (file["left_out"]?.AsArray() ?? []).Select(line => new ProfileLine((int)line!["line"]!, (string)line["text"]!))]) { Mark = (string?)file["mark"] };
         if (profile.IsAccount != (profile.Config == null)) throw new InvalidDataException("a VPN without a configuration, or an account with one");
         // Everything is read from `Data` once here, where what is wrong with it is this file's damage, and not later in the middle of something.
         _ = (profile.Name, profile.UserName, profile.FileName, profile.Order, profile.SignsIn, profile.Reconnects, profile.Delivery, profile.Template);
@@ -182,30 +210,39 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         var last = profiles.Values.Select(profile => profile.Order).DefaultIfEmpty(-1).Max();
         var order = last == int.MaxValue ? last : last + 1;
         var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = change.IsAccount ? "code" : "openvpn", ["order"] = order };
-        return Save(new StoredProfile(id, data, "", "", null, null, null, []), change);
+        var mark = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        return Save(new StoredProfile(id, data, "", "", null, null, null, []) { Mark = mark }, change);
     }
 
-    public StoredProfile Change(string id, ProfileChange change) => Change(id, _ => change);
+    public StoredProfile Change(StoredProfile meant, ProfileChange change) => Change(meant, _ => change);
 
+    /// <param name="meant">As somebody has read it, perhaps long ago. It can have been changed since, but another one with its id is not meant.</param>
     /// <param name="change">Gets the profile as it is now, and nobody else changes it meanwhile.</param>
     /// <exception cref="ProfileGone"/>
-    public StoredProfile Change(string id, Func<StoredProfile, ProfileChange> change)
+    public StoredProfile Change(StoredProfile meant, Func<StoredProfile, ProfileChange> change)
     {
         using var alone = files.Alone();
         Load();
         // It would be written over.
-        if (Damaged.Contains(id + Extension)) throw new IOException("The file cannot be read.");
-        return Save(Find(id) ?? throw new ProfileGone(), change(profiles[id]));
+        if (Damaged.Contains(meant.Id + Extension)) throw new IOException("The file cannot be read.");
+        var now = Find(meant.Id);
+        if (now == null || now.Mark != meant.Mark) throw new ProfileGone(isReplaced: now != null);
+        return Save(now, change(now));
     }
 
-    /// With everything that is kept about it: a new profile can get the same id.
-    public void Delete(string id, Networks networks, ActivityLog log)
+    /// With everything that is kept about it: a new profile can get the same id. That one is made only when all of this is gone.
+    /// <param name="meant">As in `Change`.</param>
+    /// <exception cref="ProfileGone">There is another one with its id. Nothing was deleted.</exception>
+    public void Delete(StoredProfile meant, Networks networks, ActivityLog log)
     {
-        using (files.Alone()) files.Delete(FileOf(id));
-        Forget(id);
-        networks.Forget(id);
-        log.Delete(id);
-        DefaultProfile.Forget(files, id);
+        var name = FileOf(meant.Id);
+        using var alone = files.Alone();
+        if (files.Read(name) is { } now && !IsStill(meant, now)) throw new ProfileGone(isReplaced: true);
+        files.Delete(name);
+        Forget(meant.Id);
+        networks.Forget(meant.Id, isHeld: true);
+        log.Delete(meant.Id);
+        DefaultProfile.Forget(files, meant.Id);
     }
 
     private StoredProfile Save(StoredProfile old, ProfileChange change)
@@ -257,7 +294,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             ["left_out"] = new JsonArray([.. profile.LeftOut.Select(line => new JsonObject { ["line"] = line.Number, ["text"] = line.Text })]),
             ["config"] = profile.Config is { } config ? Convert.ToBase64String(config) : null,
             ["password"] = profile.Password is { } p ? Convert.ToBase64String(p) : null,
-            ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null
+            ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null, ["mark"] = profile.Mark
         };
         var content = Encoding.UTF8.GetBytes(file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         // Whatever the library takes and this cannot read would be a damaged file from now on, and nobody could put it right with a command.

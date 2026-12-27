@@ -25,13 +25,21 @@ internal sealed partial class Runner
     private static readonly CommandProblem cannotSave = new("file_error", "The profile could not be saved. Is the disk full, or does another PassTunnel hang?");
 
     /// <param name="change">Gets the profile as it is now. What it refuses, it throws.</param>
-    private StoredProfile Save(string id, Func<StoredProfile, ProfileChange> change) => Save(() => store.Change(id, change), id);
+    private StoredProfile Save(StoredProfile meant, Func<StoredProfile, ProfileChange> change)
+    {
+        try { return Save(() => store.Change(meant, change)); }
+        catch (ProfileGone e) { throw Gone(meant, e.IsReplaced, "Nothing was saved."); }
+    }
+
+    /// The profile that was meant is not there any more. One that has its id now was not.
+    /// <param name="what">What was not done.</param>
+    public static CommandProblem Gone(StoredProfile meant, bool isReplaced, string what) =>
+        new("profile_not_found", $"Profile “{meant.Id}” was deleted meanwhile{(isReplaced ? ", and another one has its id now" : "")}. {what}");
 
     /// <param name="isFile">What is saved comes from a file, and not from the command line.</param>
     private static StoredProfile Save(Func<StoredProfile> save, bool isFile = false)
     {
         try { return save(); }
-        catch (ProfileGone) { throw new CommandProblem("profile_not_found", $"Profile “{id}” was deleted meanwhile."); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw cannotSave; }
         catch (CryptographicException) { throw new CommandProblem("keychain_error", "Windows could not encrypt it for this user. Nothing was saved."); }
         catch (Exception e) when (e is RefusedInput or CoreException)
@@ -53,7 +61,7 @@ internal sealed partial class Runner
     private async Task<int> Set()
     {
         var before = Find(asked.Id);
-        var after = Save(before.Id, now => ChangeOf(before = now));
+        var after = Save(before, now => ChangeOf(before = now));
         await Tell();
         if (before.Password != null && after.Password == null) Say("The saved password was deleted.");
         if (before.CodeSecret != null && after.CodeSecret == null) Say("The saved TOTP secret was deleted.");
@@ -348,19 +356,24 @@ internal sealed partial class Runner
 
     // MARK: rm
 
+    private const string NotDeleted = "Nothing was deleted.";
+
     private async Task<int> Remove()
     {
         var profile = Find(asked.Id);
         if (!asked.Yes)
         {
             if (asked.NoInput || !from.Terminal.CanAsk) throw new CommandProblem("input_required", "Deleting asks for a confirmation. Add --yes to delete without asking.");
-            if (!await Confirms($"Delete “{NameOf(profile)}” and its saved password and secret?")) throw new CommandProblem("cancelled", "Nothing was deleted.");
+            if (!await Confirms($"Delete “{NameOf(profile)}” and its saved password and secret?")) throw new CommandProblem("cancelled", NotDeleted);
         }
+        // Nobody has agreed to the end of another one, nor of its connection.
+        if (store.IsReplaced(profile)) throw Gone(profile, isReplaced: true, NotDeleted);
         if (!profile.IsAccount) await EndBefore(profile);
-        try { store.Delete(profile.Id, new Networks(from.Files), log); }
+        try { store.Delete(profile, new Networks(from.Files), log); }
+        catch (ProfileGone e) { throw Gone(profile, e.IsReplaced, NotDeleted); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new CommandProblem("file_error", "The profile could not be deleted."); }
-        // A try that had begun before that, and that nobody could end any more. From here on nobody can begin one.
-        if (!profile.IsAccount)
+        // A try that had begun before that, and that nobody could end any more. From here on nobody can begin one, unless there is a new profile with this id.
+        if (!profile.IsAccount && !store.IsReplaced(profile))
             try { await EndBefore(profile); }
             catch (CommandProblem e) { Say(e.Message); }
         await Tell();
@@ -389,7 +402,7 @@ internal sealed partial class Runner
         var typed = await ReadSecret(isPassword ? $"Password for {NameOf(profile)}: " : $"TOTP secret or otpauth:// link for {NameOf(profile)}: ");
         using var key = isPassword ? null : KeyFrom(typed);
         var before = profile;
-        profile = Save(profile.Id, now =>
+        profile = Save(profile, now =>
         {
             before = now;
             if (!now.IsAccount && !now.SignsIn) throw OnlyCertificate(now);

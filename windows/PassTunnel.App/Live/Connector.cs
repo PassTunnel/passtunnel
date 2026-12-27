@@ -576,7 +576,10 @@ public sealed class Connector(
                 log?.Add(profile.Id, ActivityEvent.Sending(stored, code != null || stored.AsksCode, attempt.SecondsLeft));
             }
 
-            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id, SessionId: attempt.Session, After: attempt.After));
+            var isGone = false;
+            var answer = await Send(
+                attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id, SessionId: attempt.Session, After: attempt.After),
+                () => isGone = store.IsGone(stored));
             if (answer.Reply is { } said) answer = answer with { Reply = Echo.Without(said, password, sent, secret) };
             attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
             if (!attempt.IsSent) atServer.Remove(attempt.Session);
@@ -586,7 +589,7 @@ public sealed class Connector(
                 try { used.Remove(code.Secret, code.Code); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { /* Then it counts as sent. */ }
             }
-            return (answer, null);
+            return isGone ? (null, new Failure(FailureKind.Other, Reason: Texts.ProfileGone)) : (answer, null);
         }
         finally
         {
@@ -637,11 +640,13 @@ public sealed class Connector(
 
     /// Asks for the connection. When the user no longer wants it, it is ended, and the reply is still waited for: it says whether the
     /// code was sent.
-    private async Task<Answer> Send(Attempt attempt, Request connect)
+    /// <param name="isGone">Whether nobody may connect this profile any more. Asked on another thread.</param>
+    private async Task<Answer> Send(Attempt attempt, Request connect, Func<bool> isGone)
     {
-        // This thread hears of Ctrl-C only after what it is doing, and that can have waited for a file of the app. Opening the pipe can take a while, too.
+        // This thread hears of Ctrl-C only after what it is doing, and that can have waited for a file of the app. Opening the pipe can take a while, too. In
+        // that time `passtunnel rm` can have deleted the profile, and have found no connection of it.
         var isUnwanted = false;
-        var asking = Ask(connect, ConnectLimit, () => isUnwanted = attempt.IsStopped || isCancelled?.Invoke() == true);
+        var asking = Ask(connect, ConnectLimit, () => (isUnwanted = attempt.IsStopped || isCancelled?.Invoke() == true) || isGone());
         await Task.WhenAny(asking, attempt.Stopped);
         while (!asking.IsCompleted)
         {

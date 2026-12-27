@@ -149,14 +149,14 @@ internal static class ShellProfileChecks
 
     // MARK: set
 
-    private static ProfileStore Store(World world)
+    internal static ProfileStore Store(World world)
     {
         var store = new ProfileStore(world.Files, world.Protector, World.Library);
         store.Load();
         return store;
     }
 
-    private static StoredProfile Stored(World world, string id) => Store(world).Find(id) ?? throw new CheckFailed($"no {id}");
+    internal static StoredProfile Stored(World world, string id) => Store(world).Find(id) ?? throw new CheckFailed($"no {id}");
 
     /// What the command says when it has no JSON.
     private static void Set(World world, string id, params string[] settings) => Same("Saved.", Shell.Start(world, ["set", id, .. settings]).Ends(0, string.Join(' ', settings)), "set");
@@ -347,7 +347,7 @@ internal static class ShellProfileChecks
         // An app that has not heard: the command could not tell it.
         edit = Edit(world, work);
         edit.Name = "Lab";
-        Store(world).Change("work", _ => new() { UserName = "erin" });
+        Store(world).Change(Stored(world, "work"), new ProfileChange { UserName = "erin" });
         edit.Save.Execute(null);
         world.Loop.Settle();
         Same(("Lab", "erin"), (Stored(world, "work").Name, Stored(world, "work").UserName), "an app that has not heard");
@@ -397,7 +397,7 @@ internal static class ShellProfileChecks
         var changed = 0;
         world.Service.AnswersStatus = () =>
         {
-            if (work.Connection is Connection.Connecting && changed++ == 0) Store(world).Change("work", new ProfileChange { UserName = "carol" });
+            if (work.Connection is Connection.Connecting && changed++ == 0) Store(world).Change(Stored(world, "work"), new ProfileChange { UserName = "carol" });
             return Task.FromResult(world.Service.Status);
         };
         world.Pass(120);
@@ -757,7 +757,7 @@ internal static class ShellProfileChecks
         Shell.Start(world, "rm", "work", "-y").Ends(0);
         That(world.App.Dialog == null && !world.App.Profiles.Contains(work), "the editor of a deleted profile stays");
         var other = Edit(world, lab);
-        Store(world).Delete("lab", new Networks(world.Files), new ActivityLog(world.Files, world.Time));
+        Store(world).Delete(Stored(world, "lab"), new Networks(world.Files), new ActivityLog(world.Files, world.Time));
         other.Name = "Office";
         other.Save.Execute(null);
         world.Loop.Settle();
@@ -783,7 +783,7 @@ internal static class ShellProfileChecks
         world.Disconnect(work);
         world.Connect(work);
         That(work.Connection is Connection.WaitingForCode, $"it does not wait: {work.Connection}");
-        Store(world).Delete("work", new Networks(world.Files), new ActivityLog(world.Files, world.Time));
+        Store(world).Delete(Stored(world, "work"), new Networks(world.Files), new ActivityLog(world.Files, world.Time));
         world.Pass(60);
         Same(1, world.Service.Connects.Count(), "sign-ins of a profile that is gone");
         Same(Texts.ProfileGone, Failed(work).Reason, "why");
@@ -993,7 +993,7 @@ internal static class ShellProfileChecks
         }
         // Somebody deletes it while the command looks.
         world.Files.Before = () => world.Files.Contents.Remove("profiles/work.json");
-        Same("Profile “work” was deleted meanwhile.", Shell.Start(world, "set", "work", "name=x", "--json").Fails(3, "profile_not_found"), "deleted meanwhile");
+        Same("Profile “work” was deleted meanwhile. Nothing was saved.", Shell.Start(world, "set", "work", "name=x", "--json").Fails(3, "profile_not_found"), "deleted meanwhile");
         That(!world.Files.Contents.ContainsKey("profiles/work.json"), "it came back");
     }
 

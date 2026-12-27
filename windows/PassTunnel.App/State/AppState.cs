@@ -225,10 +225,16 @@ public sealed class AppState : Observable
     {
         profiles.Remove(profile);
         if (selected == profile) selected = null;
-        if (dialog?.IsAbout(profile) == true) Dialog = null;
+        CloseAbout(profile);
         // The command line can do it too, while the user is at something else.
         if (page == profile) ShowProfile();
         Filter();
+    }
+
+    /// What was asked or typed was about a profile that is gone.
+    public void CloseAbout(ProfileState profile)
+    {
+        if (dialog?.IsAbout(profile) == true) Dialog = null;
     }
 
     /// In the order of these ids.
