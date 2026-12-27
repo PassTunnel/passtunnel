@@ -343,7 +343,7 @@ a profile that asks for its password or code: what was typed is not kept. The ru
 
 - Only a connection that was up is followed, and only if it got lost: the server or OpenVPN is gone, the address changed, something took away the routes, DNS or the filter, or the service ended or started
   again. Not if somebody ended it, the user signed out, or the server asked for a new sign-in.
-- Right before it sends anything, also after a wait for a code, a try asks the service once more. If another program has signed in with this profile since the connection was lost, the app stops, whatever became of it.
+- Right before it sends anything, also after a wait for a code, a try asks the service once more. If another program has signed in with this profile since the connection was lost, the app stops, whatever became of it. `passtunnel` counts as one too until its connection is up.
   While it waits it stops as soon as any reply of the service has such an end.
   It knows its own connections by their names, and looks at no times: a clock can be set back. If the last end that the service has is not of the connection that the app was following, nobody knows how that one ended, and nothing is tried.
   The service only keeps the last end of each profile. One that a later end has replaced before the app looked is not noticed.
@@ -358,7 +358,7 @@ From the moment Windows says that it sleeps until it says that it woke up, or th
 The app notices sleep because Windows says so and because its own clock stood still; both, and a change of
 network with them, only move the time of the one next try. A try that waited for its code meanwhile sends nothing, does not count, and begins again after the same quiet time.
 
-**Each try begins with what the service has.** If this profile is connected, another program did that: the app shows the connection, and does not make it again when it drops. Those of other profiles stay as they are; only if one of them [rules this one out](#several-at-once) the app stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,
+**Each try begins with what the service has.** If this profile is connected, somebody else did that, and the app shows the connection. One of `passtunnel` it makes again when it is lost, one of another program it does not. Those of other profiles stay as they are; only if one of them [rules this one out](#several-at-once) the app stops. Unlike a click on Connect, a try never ends a connection. If a try gets no reply,
 the app asks what the service has: it goes on with its own connection, and otherwise stops and says that it does not know. Cancel ends only a connection of this profile.
 
 **The user's word ends it at once**, for the profile it is about, also a try that is running: Cancel, connecting it, deleting the profile, turning the switch off, Quit. So does Windows when it ends the app, for a sign-out or an update. A connection that
