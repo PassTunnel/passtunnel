@@ -604,6 +604,23 @@ internal static class TogetherChecks
         networks.Remember("home", new("10.10.0.7", ["10.10.0.0/24"], [], []), isWhole: true);
         Same(("10.9.0.8", "10.10.0.7"), (new Networks(files).Find("lab")!.Tunnel.Address, new Networks(files).Find("home")!.Tunnel.Address), "what is known");
         Same("10.9.0.8", networks.Find("lab")!.Tunnel.Address, "what this one says");
+
+        // It can be written and not read: then somebody else can have written more than what is known here.
+        new Networks(files).Remember("work", new("10.11.0.6", ["10.11.0.0/24"], [], []), isWhole: true);
+        files.CannotRead = name => name == "networks.json";
+        networks.Remember("home", new("10.10.0.8", ["10.10.0.0/24"], [], []), isWhole: true);
+        networks.Forget("lab");
+        files.CannotRead = _ => false;
+        Same("10.11.0.6", new Networks(files).Find("work")?.Tunnel.Address, "what somebody else has written");
+        Same("10.10.0.8", networks.Find("home")!.Tunnel.Address, "what could not be written");
+        // With the next one it is written too.
+        networks.Remember("mail", new("10.12.0.6", ["10.12.0.0/24"], [], []), isWhole: true);
+        var last = new Networks(files);
+        Same("10.11.0.6 10.10.0.8 10.12.0.6 ", string.Join(' ', new[] { "work", "home", "mail", "lab" }.Select(id => last.Find(id)?.Tunnel.Address)), "all of it");
+        // One that is damaged has nothing for anybody, and must not stay so for ever.
+        files.Contents["networks.json"] = "[1"u8.ToArray();
+        networks.Remember("mail", new("10.12.0.7", ["10.12.0.0/24"], [], []), isWhole: true);
+        Same("10.12.0.7", new Networks(files).Find("mail")?.Tunnel.Address, "after a damaged one");
     }
 
     private static void LogIsGone()

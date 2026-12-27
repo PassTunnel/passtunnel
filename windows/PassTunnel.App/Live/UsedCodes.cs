@@ -25,7 +25,7 @@ public sealed class UsedCodes
     private readonly TimeProvider time;
     private Content content = new(long.MinValue, []);
 
-    /// It could not be read, and that has already put every code up to then in doubt. Until it can be read again.
+    /// It could not be read, and that has already put every code up to then in doubt. Until it can be read again. Only `Add` puts more in doubt meanwhile.
     private bool isDamaged;
 
     public UsedCodes(IFiles files, IProtector protector, TimeProvider time)
@@ -42,18 +42,23 @@ public sealed class UsedCodes
         try
         {
             using var alone = files.Alone();
-            ReadAlone();
+            // Somebody else can have written a good one by now, with a code that is about to be sent, and that one stays.
+            if (!IsRead()) Repair();
         }
         // Then the file is as it was.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Doubt(); }
     }
 
-    /// For whoever holds the files. Somebody else can have written a good one by now, with a code that is about to be sent, and that one stays.
-    private void ReadAlone()
+    /// For whoever holds the files and cannot read this one.
+    private void Repair()
     {
-        if (IsRead() || isDamaged) return;
         Doubt();
-        try { Save(content); }
+        try
+        {
+            Save(content);
+            // If this works, the next one that cannot be read is a new doubt.
+            IsRead();
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { }
     }
 
@@ -113,7 +118,9 @@ public sealed class UsedCodes
     public bool Add(string secret, CodeMoment code, bool isAutomatic = false)
     {
         using var alone = files.Alone();
-        ReadAlone();
+        // Somebody else can have written this very code into what cannot be read. So it is the next one at the earliest. If that cannot be read either, what is
+        // known here has to do, for this one code: otherwise a file that nobody can ever read would keep every code from being sent.
+        if (!IsRead() && content.DoubtUntil < code.End - 2 * code.Period) Repair();
         if (IsKnown(secret, code) || isAutomatic && IsNear(time.GetUtcNow())) return false;
         Change(Key(secret, code), ends => [.. ends.Where((end, i) => i > ends.Count - KeptForEach || end > code.End - KeptSeconds), code.End]);
         return true;
@@ -123,8 +130,8 @@ public sealed class UsedCodes
     public void Remove(string secret, CodeMoment code)
     {
         using var alone = files.Alone();
-        ReadAlone();
-        Change(Key(secret, code), ends => [.. ends.Where(end => end != code.End)]);
+        // Then it counts as sent, and what somebody else has written stays.
+        if (IsRead()) Change(Key(secret, code), ends => [.. ends.Where(end => end != code.End)]);
     }
 
     private void Change(string key, Func<List<long>, List<long>> change) =>
@@ -134,8 +141,5 @@ public sealed class UsedCodes
     {
         files.Write(FileName, protector.Protect(JsonSerializer.SerializeToUtf8Bytes(next), Purpose));
         content = next;
-        // Repaired. If it cannot be read another time, somebody else can have added a code since, and there is a new doubt. One that can never be read does not get
-        // that far, so its doubt does not move.
-        if (isDamaged) IsRead();
     }
 }

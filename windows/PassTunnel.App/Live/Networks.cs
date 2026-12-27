@@ -28,11 +28,13 @@ public sealed class Networks
     /// The app and the command line both write it.
     private void Read()
     {
+        var isAll = true;
         try
         {
             if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, Last>>(data, Strict) ?? [];
         }
-        catch (Exception e) when (ProfileStore.IsDamage(e)) { /* Then nobody is asked until the next connect. */ }
+        // Nobody is asked until the next connect then. A damaged one has nothing for anybody.
+        catch (Exception e) when (ProfileStore.IsDamage(e)) { isAll = e is not (IOException or UnauthorizedAccessException); }
         foreach (var (profile, (before, last)) in unsaved.ToList())
         {
             var there = Find(profile);
@@ -40,6 +42,7 @@ public sealed class Networks
             if (IsSame(there, before) || IsSame(there, last)) Set(profile, last);
             else unsaved.Remove(profile);
         }
+        return isAll;
     }
 
     private void Set(string profile, Last? last)
@@ -57,7 +60,7 @@ public sealed class Networks
     public void Remember(string profile, TunnelInfo tunnel, bool isWhole)
     {
         using var alone = Alone();
-        Read();
+        var mayWrite = Read() && alone != null;
         var before = Find(profile);
         if (!isWhole && before != null) (tunnel, isWhole) = (Together(tunnel, before.Tunnel), before.IsWhole);
         if (IsSame(before, new(tunnel, isWhole))) return;
