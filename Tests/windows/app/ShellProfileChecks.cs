@@ -911,6 +911,23 @@ internal static class ShellProfileChecks
         // A link has all of them, also those that it does not name.
         Gives(world, $"otpauth://totp/Acme:alice?secret={Secret}&digits=8").Run("secret", "lab", "totp", "--json").Json(0);
         Same("8 30 sha1", Codes("lab"), "settings of a link");
+
+        // The form of an account does the same, and saves only what was changed in it.
+        var mail = AccountChecks.Add(world);
+        world.App.StartEdit(mail);
+        var form = (AccountState)world.App.Dialog!;
+        form.Secret.Period = "60";
+        Set(world, "mail", "digits=8");
+        form.Save.Execute(null);
+        world.Loop.Settle();
+        Same(("8 60 sha1", null), (Codes("mail"), form.Problem), "a setting that was changed in the form, and one with a command");
+        world.App.StartEdit(mail);
+        form = (AccountState)world.App.Dialog!;
+        form.Secret.Remove.Execute(null);
+        form.Secret.Text = Secret;
+        form.Save.Execute(null);
+        world.Loop.Settle();
+        Same("8 60 sha1", Codes("mail"), "a secret alone in the form");
     }
 
     private static void BadSecrets()
