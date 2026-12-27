@@ -50,6 +50,9 @@
 # builds are repeatable is checked by repeatable.yml, which is not a required check. A newer push to a
 # pull request cancels the run of the older one; runs on dev and main always finish.
 #
+# The jobs on a Mac are skipped when every changed file is one of the version for Windows, the documents
+# or the website ("What changed", scripts/needs-mac-checks.sh, issue 479).
+#
 # Downloads that fail for a moment are tried again, each time with a GitHub Actions warning annotation
 # (issue 326): SwiftPM's where a step runs through scripts/swift-retry.sh (which also runs a command
 # once more after a crash of the build system, issue 202), Ubuntu's packages through
@@ -74,8 +77,38 @@ defaults:
     shell: bash
 
 jobs:
+  # Whether the change can matter on a Mac at all (scripts/needs-mac-checks.sh). GitHub often has no Mac
+  # for hours, and a required check that was skipped counts as passed. So whatever goes wrong here, the
+  # jobs on a Mac run: they are only skipped for a clear "false".
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.files.outputs.mac }}
+    steps:
+      # A pull request is checked out as merged into its base, so the first parent is the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Look at the files
+        id: files
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]]; then git fetch --quiet --depth=1 origin "$BEFORE"; fi
+          files=
+          if [[ -n "$BEFORE" ]]; then files="$(git diff --name-only --no-renames "$BEFORE" HEAD)"; fi
+          mac="$(scripts/needs-mac-checks.sh <<<"$files")"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "Checks on a Mac: $mac" >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: Build and test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mac != 'false' }}
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -117,6 +150,8 @@ jobs:
 
   tools:
     name: Bundled tools
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mac != 'false' }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -180,6 +215,7 @@ jobs:
   tools-macos-15:
     name: Bundled tools on macOS 15
     needs: tools
+    if: ${{ !cancelled() && needs.tools.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -1104,6 +1140,7 @@ jobs:
             scripts/make-system-symbols.sh scripts/test-bundled-config-paths.sh \
             scripts/sign-windows-update.sh scripts/test-sign-windows-update.sh \
             scripts/windows-beta.sh scripts/test-windows-beta.sh \
+            scripts/needs-mac-checks.sh scripts/test-needs-mac-checks.sh \
             scripts/swift-retry.sh scripts/test-swift-retry.sh scripts/apt-install.sh scripts/test-apt-install.sh \
             Tests/ocserv/entrypoint.sh Tests/ocserv/cut.sh Tests/ocserv/tunnel-test.sh Tests/ocserv/run-tunnel-tests.sh \
             Tests/globalprotect/entrypoint.sh Tests/globalprotect/start-server.sh
@@ -1135,6 +1172,9 @@ jobs:
 
       - name: Self-test of windows-beta.sh
         run: scripts/test-windows-beta.sh
+
+      - name: Self-test of needs-mac-checks.sh
+        run: scripts/test-needs-mac-checks.sh
 
       - name: Self-test of swift-retry.sh
         run: scripts/test-swift-retry.sh
