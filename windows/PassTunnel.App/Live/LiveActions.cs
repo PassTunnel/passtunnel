@@ -152,6 +152,13 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         Show(stored, profile);
     }
 
+    /// To save one, the store has read all of them. What it knows of the others by now has to be what the window shows and a waiting try goes by.
+    private ProfileState AlsoOthers(ProfileState saved)
+    {
+        ReadProfiles();
+        return saved;
+    }
+
     /// The profile as this app shows it, whatever has its id by now.
     private StoredProfile Meant(ProfileState profile) => shown.GetValueOrDefault(profile) ?? throw new ProfileGone(isReplaced: false);
 
@@ -464,7 +471,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = review.Secret.NewSettings, Format = (CodeFormat)review.FormatIndex,
             AsksPassword = review.AsksPassword, AsksCode = review.AsksCode
         }));
-        return review.Problem == null ? Insert(stored!) : null;
+        return review.Problem == null ? AlsoOthers(Insert(stored!)) : null;
     }
 
     public bool Save(EditState edit)
@@ -479,6 +486,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         }));
         if (edit.Problem != null) return false;
         Change(profile, stored!);
+        AlsoOthers(profile);
         return true;
     }
 
@@ -492,9 +500,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         StoredProfile? stored = null;
         edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(Meant(old), change) : store.Add(change));
         if (edit.Problem != null) return null;
-        if (edit.Profile is not { } profile) return Insert(stored!);
+        if (edit.Profile is not { } profile) return AlsoOthers(Insert(stored!));
         Show(stored!, profile);
-        return profile;
+        return AlsoOthers(profile);
     }
 
     public async void Delete(ProfileState profile, string? held)

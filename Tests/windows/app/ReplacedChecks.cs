@@ -36,16 +36,16 @@ internal static class ReplacedChecks
     private static void Delete(World world) => Store(world).Delete(Stored(world, "work"), new Networks(world.Files), new ActivityLog(world.Files, world.Time));
 
     /// Another VPN with the same name, and so with the same id.
-    private static void Add(World world)
+    private static void Add(World world, bool reconnects = false)
     {
         using var report = ProfileFile.Read(World.Library, Write("other.ovpn", Profile.Replace("vpn.example.com", "other.example.com")));
-        Same("work", Store(world).Add(new() { Report = report, FileName = "other.ovpn", Name = "Work", UserName = "carol", Password = Password2 }).Id, "the id");
+        Same("work", Store(world).Add(new() { Report = report, FileName = "other.ovpn", Name = "Work", UserName = "carol", Password = Password2, Reconnects = reconnects }).Id, "the id");
     }
 
-    private static void Replace(World world)
+    private static void Replace(World world, bool reconnects = false)
     {
         Delete(world);
-        Add(world);
+        Add(world, reconnects);
     }
 
     /// Whether that one is as it was made.
@@ -259,6 +259,20 @@ internal static class ReplacedChecks
         Stays(world, "connected");
         That(world.Service.Of("work") != null, "its connection was ended");
 
+        // Or the app has followed a connection of the first, and takes that of the other one for the next.
+        (world, work) = Ready();
+        world.Connect(work);
+        world.Pass(3);
+        Replace(world);
+        world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow(), SessionId = new string('b', 32) });
+        world.Pass(5);
+        Same((true, "alice", new string('b', 32)), (work.IsUp, work.UserName, world.Actions.HeldBy(work)), "what the app knows");
+        work.Delete.Execute(null);
+        ((DeleteQuestion)world.App.Dialog!).Delete.Execute(null);
+        world.Pass(3);
+        Stays(world, "seen");
+        Same((true, true, "carol"), (world.Service.Of("work") != null, work.IsUp, work.UserName), "its connection, and what the app shows");
+
         // While the connection ends.
         (world, work) = Ready();
         world.Connect(work);
@@ -347,7 +361,8 @@ internal static class ReplacedChecks
 
     private static void Reconnects()
     {
-        foreach (var hears in new[] { false, true })
+        // The other one reconnects too, but nobody has connected it. The app hears of it, or reads it because it saves another profile, or knows nothing yet.
+        foreach (var how in new[] { "nothing", "hears", "adds", "saves" })
         {
             var (world, work) = Ready(reconnects: true);
             world.Connect(work);
@@ -355,11 +370,20 @@ internal static class ReplacedChecks
             world.Service.End("work");
             world.Pass(1.5);
             That(work.Reconnect != null, $"it does not wait for the next try: {work.Connection}");
-            Replace(world);
-            if (hears) world.Actions.Hear(new());
+            var mail = how == "saves" ? AccountChecks.Add(world) : null;
+            Replace(world, reconnects: true);
+            if (how == "hears") world.Actions.Hear(new());
+            if (how == "adds") AccountChecks.Add(world);
+            if (mail != null)
+            {
+                world.App.StartEdit(mail);
+                var form = (AccountState)world.App.Dialog!;
+                form.Name = "Post";
+                form.Save.Execute(null);
+            }
             world.Pass(300);
-            Same(1, Connects(world), $"hears: {hears}, sign-ins");
-            That(world.Find("Work").Reconnect == null, $"hears: {hears}, it goes on");
+            Same(1, Connects(world), $"{how}: sign-ins");
+            That(world.Find("Work").Reconnect == null, $"{how}: it goes on");
         }
     }
 
