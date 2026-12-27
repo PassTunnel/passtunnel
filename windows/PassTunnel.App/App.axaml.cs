@@ -57,6 +57,12 @@ public sealed class App : Application
         tray.FallsAsleep += actions.FallsAsleep;
         tray.WokeUp += actions.WokeUp;
 
+        void ShowAgain()
+        {
+            windows.ShowWindow();
+            // It can be the one who has asked for this.
+            UpdateWindow.Close();
+        }
         void ShowTheme() => RequestedThemeVariant = state.Settings.Theme switch
         {
             AppTheme.Light => ThemeVariant.Light,
@@ -72,7 +78,7 @@ public sealed class App : Application
         window.Activated += (_, _) => actions.CheckService();
         actions.CheckService();
 
-        (showWindow, leaveForUpdate, hear) = (windows.ShowWindow, actions.LeaveForUpdate, actions.Hear);
+        (showWindow, leaveForUpdate, hear) = (ShowAgain, actions.LeaveForUpdate, actions.Hear);
         // Whoever looks at the window of the update wants to see the app, also after an update that began by itself.
         if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow || UpdateWindow.IsThere))
         {

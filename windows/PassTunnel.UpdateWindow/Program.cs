@@ -30,7 +30,9 @@ internal static unsafe class Program
     private static int Main(string[] args)
     {
         if (args is not [var number, "light" or "dark"] || !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var handle)) return 2;
-        if (FindWindowW(Class, null) != 0)
+        // Two can be started at the same moment, before either has a window.
+        using var only = new Mutex(false, @"Local\PassTunnel.UpdateWindow", out var isFirst);
+        if (!isFirst || FindWindowW(Class, null) != 0)
         {
             Console.WriteLine(Drawn);
             return 0;
@@ -231,7 +233,11 @@ internal static unsafe class Program
             AllowSetForegroundWindow(uint.MaxValue);
             Show(Stage.Opening);
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { DestroyWindow(window); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // It stays, and has the button now or 40 seconds later.
+            SetWindowTextW(text, "PassTunnel could not be opened.");
+        }
     }
 
     // ---------------------------------------------------------------- what it looks like

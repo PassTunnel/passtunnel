@@ -68,7 +68,15 @@ internal static class WatchChecks
         var known = new Watch(opensApp: true);
         Is(Stage.Opening, known, Done, false, 61);
         Is(Stage.Opening, known, Done, true, 65);
+        Is(Stage.Opening, known, Done, true, 73);
+        // In the background, so it has to be told to show its window.
+        Is(Stage.OpensApp, known, Done, true, 74);
         Is(Stage.Opening, known, Done, true, 90);
+        Is(Stage.Over, known, Done, true, 96);
+        // Another update.
+        Is(Stage.Installing, known, AtWork, false, 97);
+        Is(Stage.Opening, known, Done, false, 100);
+        Is(Stage.OpensApp, known, Done, false, 113);
     }
 
     private static void CutOff()

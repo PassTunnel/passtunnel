@@ -10,7 +10,7 @@ public enum Stage
     /// The setup is done, or has gone back, and opens the app.
     Opening,
 
-    /// Nobody has opened the app, and this program does it, because the user wanted it open.
+    /// This program opens the app, because the user wanted to see it. One that runs without its window shows it then.
     OpensApp,
 
     /// Nobody has opened the app. The user can.
@@ -56,22 +56,24 @@ public sealed class Watch(bool opensApp)
         if (CodeOf(last) is not { } code)
         {
             endedAt = runsSince = null;
+            hasOpened = false;
             goneSince = setupRuns ? null : goneSince ?? now;
             // An app that is there says itself what has happened.
             return now - goneSince > UntilGone ? appRuns ? Stage.Over : Stage.CutOff : Stage.Installing;
         }
         endedAt ??= now;
+        // Also when one runs that has not closed this program: after an update that began by itself the setup opens it without a window.
+        if (opensApp && !hasOpened && now - endedAt > UntilOpenedBySetup)
+        {
+            (hasOpened, endedAt) = (true, now);
+            return Stage.OpensApp;
+        }
         if (appRuns)
         {
             runsSince ??= now;
             return now - runsSince > UntilSeen ? Stage.Over : Stage.Opening;
         }
         runsSince = null;
-        if (opensApp && !hasOpened && now - endedAt > UntilOpenedBySetup)
-        {
-            (hasOpened, endedAt) = (true, now);
-            return Stage.OpensApp;
-        }
         return now - endedAt <= UntilOpen ? Stage.Opening : code == 0 ? Stage.Installed : Stage.NotInstalled;
     }
 

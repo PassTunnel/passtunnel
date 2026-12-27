@@ -26,13 +26,16 @@ internal static class UpdateWindow
     /// Before an update is handed over: from then on the files can be exchanged. An update goes on without it if that does not work.
     public static void Prepare()
     {
-        try
+        Task.Run(() =>
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Copy)!);
-            System.IO.File.Copy(Path.Combine(AppContext.BaseDirectory, File), Copy, overwrite: true);
-        }
-        // There is no such file beside a build that is not installed. And one that runs stays as it is.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Copy)!);
+                System.IO.File.Copy(Path.Combine(AppContext.BaseDirectory, File), Copy, overwrite: true);
+            }
+            // There is no such file beside a build that is not installed. And one that runs stays as it is.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }).Wait(TimeSpan.FromSeconds(10));
     }
 
     /// For an app that the user has opened while an update is at work. In the middle of the screen, and it opens the app at the end if nobody else does.

@@ -131,10 +131,10 @@ Step 'the command, while the user is connected and the app is open. An app that 
         $reply = Invoke-Begin $command @('update', '--yes', '--json') 10 240
         if ($reply.said -notmatch '"installing"') { throw "It says $($reply.said)." }
         $null = Invoke-Seat $seat 'start' $app
-        Start-Sleep 5
+        for ($i = 0; $i -lt 20 -and @(Get-App $seat).Count; $i++) { Start-Sleep 1 }
         if (@(Get-App $seat).Count) { throw 'The app that was opened meanwhile is in the way of the setup.' }
-        $shown = @(Get-Process -Name 'PassTunnel.Update' -ErrorAction SilentlyContinue)
-        if ($shown.Count -ne 1 -or $shown[0].MainModule.FileName -notlike '*\AppData\Local\PassTunnel\update-window\*') { throw "The window of the update does not run from its own folder: $($shown.Count)" }
+        $shown = @(Get-CimInstance Win32_Process -Filter "Name='PassTunnel.Update.exe' AND SessionId=$($seat.Session)")
+        if ($shown.Count -ne 1 -or $shown[0].ExecutablePath -notlike '*\AppData\Local\PassTunnel\update-window\*') { throw "The window of the update does not run from its own folder: $($shown.Count)" }
         if ($hanging.HasExited -or (Get-LastUpdate) -notlike "$NewVersion - *") { throw "It was too late to show anything: $(Get-LastUpdate)" }
     } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
     # And once more shortly before the end. It brings that window to the front, or stays, and then nobody has to open another one.
@@ -171,4 +171,13 @@ Step 'when nobody opens the app after an update, the window that is left says so
     if ($reply.code -ne 0) { throw $reply.said }
     if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened by itself.' }
     $reply.said
+    # After an update that began by itself the setup opens the app without its window. Whoever has opened it meanwhile gets to see it.
+    Get-App $seat | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    Start-App $seat @('--after-update', '--background')
+    $id = @(Get-App $seat).ProcessId
+    Start-Sleep 5
+    $reply = Get-Said (Send-Seat $seat 'run' $appStart @('alone', $copy) 120)
+    if ($reply.code -ne 0) { throw $reply.said }
+    if ("$(@(Get-App $seat).ProcessId)" -ne "$id") { throw 'It is not the app that ran already.' }
 }
