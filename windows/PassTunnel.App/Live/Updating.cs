@@ -1,4 +1,5 @@
 using PassTunnel.App.State;
+using PassTunnel.Shared;
 
 namespace PassTunnel.App.Live;
 
@@ -18,7 +19,7 @@ public sealed class Updating
     private readonly Func<IReadOnlyDictionary<ProfileState, string?>, Task<bool>> disconnect;
     private readonly Action leave;
     private CancellationTokenSource? cancel;
-    private bool isBeta, waitsForApp, isLeaving;
+    private bool isBeta, isLeaving;
     private long lastLook;
 
     /// <param name="sessions">What the service calls the connection of each profile. None when there is no answer.</param>
@@ -40,7 +41,7 @@ public sealed class Updating
         if (isLeaving || shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
         lastLook = time.GetTimestamp();
         // Not sooner: the setup needs a minute or two, in which nothing would be left to say that it works, and it can still find something in the way.
-        if (waitsForApp && !IsTyping && updater.Installer is { WaitsForApp: true, Last.ExitCode: null })
+        if (!IsTyping && updater.Installer is { WaitsForApp: true, Last.ExitCode: null })
         {
             LeaveForSetup();
             return;
@@ -50,7 +51,7 @@ public sealed class Updating
         (shown.Step, shown.Problem) = (UpdateStep.None, UpdateProblem.Failed);
     }
 
-    /// Whoever has the window open sees another one in its place until the next app is there. Nobody misses a window that is closed.
+    /// Whoever has the window open sees another one in its place until the next app is there, which opens its own. Nobody misses a window that is closed.
     private async void LeaveForSetup()
     {
         isLeaving = true;
@@ -66,10 +67,17 @@ public sealed class Updating
 
     public void Cancel() => cancel?.Cancel();
 
-    /// `passtunnel update` has handed one to the service, which waits for this app to end.
+    /// `passtunnel update` has handed one to the service, or `SilentUpdate` had when the user clicked. Its setup waits for this app to end.
     public void Follow()
     {
-        if (shown.Step == UpdateStep.None) (shown.Step, shown.Problem, waitsForApp, lastLook) = (UpdateStep.Installing, null, true, 0);
+        if (shown.Step == UpdateStep.None) Wait(updater.Installer.Last is { ExitCode: null } running ? running.Version : null);
+    }
+
+    private void Wait(ReleaseVersion? version)
+    {
+        // An installer without windows says nothing when it fails, and this app is gone by then. The next one does.
+        if (version != null) silent.Started(version, isByUser: true);
+        (shown.Step, shown.Problem, lastLook) = (UpdateStep.Installing, null, time.GetTimestamp());
     }
 
     public async void Start()
@@ -78,6 +86,12 @@ public sealed class Updating
         shown.Problem = null;
         // What the user has clicked.
         var offer = shown.NewVersion;
+        if (silent.HasHanded(offer))
+        {
+            Wait(offer);
+            return;
+        }
+        var wasCancelled = false;
         using var stop = cancel = new CancellationTokenSource();
         isBeta = false;
         try
@@ -86,20 +100,33 @@ public sealed class Updating
             var agreed = await Connection();
             if (agreed != null && !await Ask(agreed.Profiles)) return;
             // The list can be a day old, and a release can have been taken back. Another one is shown now, and needs another click.
-            if (await updates.Look() is not { } release || release.Version != offer) return;
+            if (await updates.Look() is not { } release || release.Version != offer)
+            {
+                if (shown.Update == UpdateState.Failed) shown.Problem = UpdateProblem.NoAnswer;
+                return;
+            }
 
-            (shown.Downloaded, shown.Step) = (0, UpdateStep.Downloading);
+            if (!shown.IsFetching) shown.Downloaded = 0;
+            // One that is there is only looked at again.
+            var hasAll = false;
+            shown.Step = shown.IsReady ? UpdateStep.Starting : UpdateStep.Downloading;
             isBeta = release.Version.IsBeta;
-            var progress = new Progress<double>(done => { if (cancel == stop && done - shown.Downloaded is >= 0.01 or < 0) shown.Downloaded = done; });
-            await silent.Stop();
-            var started = await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, IsAgreed, async () => agreed is { HasNames: true } && await disconnect(agreed.Named), () => shown.Step = UpdateStep.Asking, stop.Token);
-            waitsForApp = started == Started.ByService;
-            // An installer without windows says nothing when it fails, and this app is gone by then.
-            if (waitsForApp) silent.Started(release.Version, isByUser: true);
-            (shown.Step, lastLook) = (started == Started.No ? UpdateStep.None : UpdateStep.Installing, time.GetTimestamp());
+            var progress = new Progress<double>(done =>
+            {
+                if (cancel != stop || hasAll) return;
+                if (done - shown.Downloaded is >= 0.01 or < 0) shown.Downloaded = done;
+                // It was not whole any more.
+                shown.Step = UpdateStep.Downloading;
+            });
+            await silent.Join(release.Version, stop.Token);
+            // The service has taken it just before the click.
+            if (silent.HasHanded(release.Version) || await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, async () => agreed is { HasNames: true } && await disconnect(agreed.Named), stop.Token))
+                Wait(release.Version);
+            else shown.Step = UpdateStep.None;
 
             async Task<Consent> MayStart()
             {
+                hasAll = true;
                 // The installer closes the app, and with it what is just being typed.
                 while (IsTyping) await Task.Delay(Moment, time, stop.Token);
                 // Made while it downloaded.
@@ -109,32 +136,38 @@ public sealed class Updating
                 shown.Step = UpdateStep.Starting;
                 return now == null ? Consent.Yes : Consent.YesAndDisconnect;
             }
-
-            async Task<bool> IsAgreed() => agreed is { IsOther: true } or { HasNames: true } && await Connection() is { } now && now.IsOther == agreed.IsOther && agreed.Covers(now);
         }
-        catch (OperationCanceledException) { shown.Step = UpdateStep.None; }
+        catch (OperationCanceledException) { (shown.Step, wasCancelled) = (UpdateStep.None, true); }
         catch (UpdateFailed e) { (shown.Step, shown.Problem) = (UpdateStep.None, e.Problem); }
-        finally { cancel = null; }
+        finally
+        {
+            cancel = null;
+            silent.Release(wasCancelled);
+        }
     }
 
-    /// <param name="Profiles">None: it is of another user of this PC, of which nobody else learns more.</param>
     /// <param name="Sessions">What the service calls them, by profile. Without that nobody can agree to an end.</param>
     private sealed record Ending(IReadOnlyList<ProfileState> Profiles, IReadOnlyDictionary<string, string> Sessions)
     {
-        public bool IsOther => Profiles.Count == 0;
-        public bool HasNames => !IsOther && Sessions.Count > 0;
+        public bool HasNames => Sessions.Count > 0;
         public IReadOnlyDictionary<ProfileState, string?> Named => Profiles.ToDictionary(profile => profile, profile => Sessions.GetValueOrDefault(profile.Id));
 
         /// Whether a yes to this one is a yes to `now` as well. It is when some have ended since, and not when there is another one, also of the same profile.
-        public bool Covers(Ending now) => IsOther == now.IsOther && !now.Profiles.Except(Profiles).Any()
+        public bool Covers(Ending now) => !now.Profiles.Except(Profiles).Any()
             && now.Sessions.All(session => Profiles.Any(profile => profile.Id == session.Key) && Sessions.GetValueOrDefault(session.Key) == session.Value);
     }
 
     /// What the update would end, or null for nothing.
+    /// <exception cref="UpdateFailed">The service would not take it now, so nothing has to be downloaded for it.</exception>
     private async Task<Ending?> Connection()
     {
-        if (app.Connections.Count == 0) return updater.Installer.HasConnection ? new([], new Dictionary<string, string>()) : null;
         var now = await sessions();
+        if (Updater.Explain(shown.Service) is { } problem) throw new UpdateFailed(problem);
+        if (updater.Installer.IsOpenElsewhere) throw new UpdateFailed(UpdateProblem.OtherUser);
+        // Of this user, but not one that the app could end by the name of a profile. The list beside has a button for it.
+        if (app.HasStrangers) throw new UpdateFailed(UpdateProblem.Connected);
+        // The service tells nobody whose it is, and ends it for nobody.
+        if (app.Connections.Count == 0 && updater.Installer.HasConnection) throw new UpdateFailed(UpdateProblem.OtherUser);
         // One can have ended or begun while the service answered.
         return app.Connections is { Count: > 0 } profiles ? new(profiles, now) : null;
     }

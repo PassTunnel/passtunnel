@@ -295,7 +295,6 @@ internal static class Scenes
         new("13-settings-cannot-update", () => Settings(settings => (settings.CannotUpdateItself, settings.LastUpdated) = (true, (new(1, 8, 0), Now.AddDays(-9)))), Narrow, After: ScrollToEnd),
         new("13-settings-not-looking", () => Settings(settings => (settings.CheckForUpdates, settings.NewVersion, settings.Update) = (false, null, UpdateState.Unknown)), After: ScrollToEnd),
         new("13-settings-starting", () => Settings(settings => settings.Step = UpdateStep.Starting), Narrow, After: ScrollToEnd),
-        new("13-settings-asking", () => Settings(settings => settings.Step = UpdateStep.Asking), Narrow, After: ScrollToEnd),
         new("13-settings-installing", () => Settings(settings => settings.Step = UpdateStep.Installing), Narrow, After: ScrollToEnd),
         new("13-settings-not-genuine", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), After: ScrollToEnd),
         new("13-settings-not-genuine-narrow", () => Settings(settings => settings.Problem = UpdateProblem.NotGenuine), Narrow, After: ScrollToEnd),
@@ -309,7 +308,20 @@ internal static class Scenes
             app.OpenSettings.Execute(null);
             app.Dialog = new UpdateQuestion(app.Connections, app);
         }), Narrow),
-        new("13-update-question-other", () => UpdateQuestion(count: 0)),
+        new("20-update-available", () => Update(settings => { }), Title: "An update, beside every page"),
+        new("20-update-available-beta-narrow", () => Update(settings => settings.GetsBetas = true, new(1, 10, 12, 12)), Narrow),
+        new("20-update-by-itself", () => Update(settings => (settings.IsFetching, settings.Downloaded) = (true, 0.6))),
+        new("20-update-ready", () => Update(settings => settings.IsReady = true)),
+        new("20-update-downloading", () => Update(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4))),
+        new("20-update-downloading-beta-narrow", () => Update(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4), new(1, 10, 12, 12)), Narrow),
+        new("20-update-starting", () => Update(settings => settings.Step = UpdateStep.Starting)),
+        new("20-update-installing", () => Update(settings => settings.Step = UpdateStep.Installing)),
+        new("20-update-failed", () => Update(settings => settings.Problem = UpdateProblem.Failed)),
+        new("20-update-failed-long-narrow", () => Update(settings => settings.Problem = UpdateProblem.NoService, new(1, 10, 12, 12)), Narrow),
+        new("20-update-cannot-itself", () => Update(settings => settings.CannotUpdateItself = true)),
+        new("20-update-page", () => Update(settings => settings.InstallsUpdates = false)),
+        new("20-update-tray", () => Flyout(app => (app.Settings.NewVersion, app.Settings.InstallsUpdates, app.Settings.Update) = (new(1, 10, 12, 12), true, UpdateState.Available)), 408, 420, 2, false),
+        new("20-update-tray-installing", () => Flyout(app => (app.Settings.NewVersion, app.Settings.Step) = (new(1, 9, 0), UpdateStep.Installing)), 408, 420, 2, false),
         new("13-setup-not-installed", () => Setup(ServiceState.NotInstalled)),
         new("13-setup-not-running", () => Setup(ServiceState.NotRunning)),
         new("13-setup-limited", () => Setup(ServiceState.Limited)),
@@ -595,6 +607,13 @@ internal static class Scenes
         app.Dialog = new OverlapQuestion(profile, [.. app.Profiles.Take(count).Select(make)], Agreed.Nothing, app);
         return Window(app);
     }
+
+    private static Control Update(Action<SettingsState> change, ReleaseVersion? version = null) => App(app =>
+    {
+        Several(2)(app);
+        (app.Settings.NewVersion, app.Settings.InstallsUpdates, app.Settings.Update, app.Settings.LastUpdateCheck) = (version ?? new(1, 9, 0), true, UpdateState.Available, Now);
+        change(app.Settings);
+    });
 
     private static Control UpdateQuestion(int count = 1) => App(app =>
     {

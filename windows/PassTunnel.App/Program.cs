@@ -37,7 +37,7 @@ internal static class Program
         // An update has closed the app and is exchanging its files. A program of this folder that runs is in the way (issue #462).
         if (UpdateInstaller.IsAtWork)
         {
-            if (!args.Contains(InBackground) && !UpdateWindow.ComeToFront() && !UpdateWindow.OpenAlone(IsDark)) SayWithoutProgram(Texts.UpdateAtWork);
+            if (!args.Contains(InBackground) && !UpdateWindow.ComeToFront()) UpdateWindow.OpenAlone(IsDark);
             return;
         }
         if (Load(isQuiet: args.Contains(AfterUpdate)) is not { } library) return;
@@ -71,17 +71,6 @@ internal static class Program
             return null;
         }
     }
-
-    /// Windows itself shows it, in this session and for a minute, so this program can end at once.
-    private static void SayWithoutProgram(string text)
-    {
-        const uint isInformation = 0x40, currentSession = uint.MaxValue;
-        const string title = "PassTunnel";
-        _ = WTSSendMessageW(0, currentSession, title, title.Length * sizeof(char), text, text.Length * sizeof(char), isInformation, 60, out _, false);
-    }
-
-    [DllImport("wtsapi32", CharSet = CharSet.Unicode)]
-    private static extern int WTSSendMessageW(nint server, uint session, string title, int titleBytes, string text, int textBytes, uint style, uint seconds, out uint answer, bool waits);
 
     [DllImport("kernel32")] private static extern int WerSetFlags(uint flags);
 

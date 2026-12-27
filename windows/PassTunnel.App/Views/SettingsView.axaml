@@ -115,7 +115,7 @@
             <TextBlock Classes="note waiting" Text="{Binding ProblemText}" IsVisible="{Binding HasProblem}" AutomationProperties.LiveSetting="Polite" />
             <Button Classes="link" FontSize="13" Content="{x:Static t:Texts.OpenDownload}" Command="{Binding OpenDownload}" HorizontalAlignment="Left"
                     IsVisible="{Binding HasNewVersion}" />
-            <ProgressBar MinWidth="0" Minimum="0" Maximum="1" Value="{Binding Downloaded}" IsVisible="{Binding IsDownloading}" Margin="0,8,0,4"
+            <ProgressBar MinWidth="0" Minimum="0" Maximum="1" Value="{Binding Downloaded}" IsVisible="{Binding ShowsProgress}" Margin="0,8,0,4"
                          AutomationProperties.Name="{Binding UpdateText}" />
           </StackPanel>
           <Button Grid.Column="1" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.CheckNow}" Command="{Binding CheckNow}"

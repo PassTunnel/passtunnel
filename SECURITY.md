@@ -1251,7 +1251,10 @@ The app for Windows is a beta. It connects OpenVPN profiles only, up to four at 
   DPAPI for this user on this PC, below `%LOCALAPPDATA%\PassTunnel`. The profile's name, server, user name and settings
   are not encrypted.
 - **Updates** are signed with a key of their own (ECDSA P-256), not the one of the Mac. The signature, the hash and that
-  the version is newer are checked before the installer runs, and again with administrator rights.
+  the version is newer are checked before the installer runs, and again with administrator rights. The service has it
+  installed, for a member of that group only, and takes the bytes through its pipe, no path. It ends no connection and no app
+  of another user. PassTunnel never asks Windows for administrator rights to update itself (since 1.9.2-beta.6): if such a
+  question comes up, you have started the installer yourself, or it is not PassTunnel. [Details](docs/WINDOWS_INSTALLER.md#updates).
 
 What is not protected on Windows, besides what the next section says about any computer:
 

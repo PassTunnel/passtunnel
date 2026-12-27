@@ -9,7 +9,7 @@ namespace PassTunnel.App.Start;
 /// a server of the proof. Opens the settings and has it look, then:
 /// `none`: VERSION must not be offered.
 /// `betas`: turns on the betas first, and goes on as `install`.
-/// `install`: clicks "Update", waits until the app has closed, and until that version has opened by itself with the profile. If the service installs it,
+/// `install`: clicks "Update", waits until the app has closed, and until that version has opened by itself with the profile.
 /// `PassTunnel.Update` must be seen in between, in the place of the window, and be gone afterwards.
 /// `refused`: clicks "Update". The app must say that this is not the update, still run and offer the page.
 /// Adds a profile if there is none.
@@ -49,7 +49,8 @@ internal static class UpdateClicks
         var window = Window(process);
         var page = AutomationElement.FromHandle(window);
         Click(page, Texts.Settings);
-        var offer = string.Format(Texts.UpdateAvailable, version);
+        // Once a day it downloads what it has found, while the page is read.
+        string[] offers = [.. new[] { Texts.UpdateAvailable, Texts.UpdateDownloading, Texts.UpdateReady }.Select(text => string.Format(text, version))];
         if (what == "betas")
         {
             var betas = Wait(page, ControlType.Button, Texts.GetBetas, "the switch");
@@ -67,7 +68,8 @@ internal static class UpdateClicks
             Console.WriteLine($"{version} is not offered");
             return;
         }
-        Wait(page, ControlType.Text, offer, "the new version");
+        for (var i = 0; i < 240 && !WhatItSays(page).Intersect(offers).Any(); i++) Thread.Sleep(250);
+        if (!WhatItSays(page).Intersect(offers).Any()) throw new InvalidOperationException($"{version} is not offered, but: {string.Join(" | ", WhatItSays(page))}");
         Save($"{what}-offer");
         Click(page, Texts.UpdateInstall);
         if (what == "refused")
@@ -95,17 +97,13 @@ internal static class UpdateClicks
             throw new InvalidOperationException("the app was not closed for the update, and says: " + string.Join(" | ", WhatItSays(page)));
         }
         Console.WriteLine($"the app was closed after {clock.Elapsed.TotalSeconds:0} s");
-        // Without the service there is the window of the installer instead.
-        var between = what == "betas" ? FindWindowW(BetweenClass, null) : 0;
-        if (what == "betas")
-        {
-            if (between == 0 || !IsWindowVisible(between)) throw new InvalidOperationException("nothing is in the place of the window");
-            GetWindowRect(between, out var there);
-            if (there != place) throw new InvalidOperationException($"the window of the update is at {there}, and the app was at {place}");
-            var says = WhatItSays(AutomationElement.FromHandle(between)).ToList();
-            if (!says.Contains($"Installing version {version}")) throw new InvalidOperationException($"the window of the update says: {string.Join(" | ", says)}");
-            Screen.Save(between, Path.Combine(folder, $"update-{what}-between.png"));
-        }
+        var between = FindWindowW(BetweenClass, null);
+        if (between == 0 || !IsWindowVisible(between)) throw new InvalidOperationException("nothing is in the place of the window");
+        GetWindowRect(between, out var there);
+        if (there != place) throw new InvalidOperationException($"the window of the update is at {there}, and the app was at {place}");
+        var says = WhatItSays(AutomationElement.FromHandle(between)).ToList();
+        if (!says.Contains($"Installing version {version}")) throw new InvalidOperationException($"the window of the update says: {string.Join(" | ", says)}");
+        Screen.Save(between, Path.Combine(folder, $"update-{what}-between.png"));
         Process? next = null;
         while (next == null && clock.Elapsed < TimeSpan.FromMinutes(6))
         {
@@ -114,14 +112,11 @@ internal static class UpdateClicks
         }
         if (next == null) throw new InvalidOperationException("the app was not opened again");
         window = Window(next);
-        if (what == "betas")
-        {
-            for (var i = 0; i < 40 && IsWindow(between); i++) Thread.Sleep(250);
-            if (IsWindow(between)) throw new InvalidOperationException("the window of the update stays");
-            GetWindowRect(window, out var there);
-            if (there != place) throw new InvalidOperationException($"the new app is at {there}, and the last one was at {place}");
-            Console.WriteLine($"the window of the update was at {place}, and the new app is there now");
-        }
+        for (var i = 0; i < 40 && IsWindow(between); i++) Thread.Sleep(250);
+        if (IsWindow(between)) throw new InvalidOperationException("the window of the update stays");
+        GetWindowRect(window, out there);
+        if (there != place) throw new InvalidOperationException($"the new app is at {there}, and the last one was at {place}");
+        Console.WriteLine($"the window of the update was at {place}, and the new app is there now");
         page = AutomationElement.FromHandle(window);
         Click(page, Texts.Settings);
         Wait(page, ControlType.Text, string.Format(Texts.Version, version), "its version");

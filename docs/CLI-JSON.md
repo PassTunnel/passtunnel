@@ -83,8 +83,8 @@ human confirmation, and a script cannot answer it.
 | `not_connected` | The profile is not connected (test hooks) |
 | `input_required` | No terminal or `--no-input`, and the profile asks for a user name, password or code on every connect, or `rm` without `--yes`, or `update` without `--yes` when it would end a connection; `secret` with `--no-input` |
 | `cancelled` | You answered no (`rm`, `update`) |
-| `auth_cancelled` | The Touch ID / Mac password prompt was cancelled; `update`: the system's question for administrator rights was answered no |
-| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave); `update` with `--no-auth-prompt` when the system would ask for administrator rights |
+| `auth_cancelled` | The Touch ID / Mac password prompt was cancelled; `update` on the Mac: the system's question for administrator rights was answered no |
+| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave); `update` on the Mac with `--no-auth-prompt` when the system would ask for administrator rights |
 | `helper_not_installed` | The privileged helper is not installed, needs approval in Login Items, or is missing from the app |
 | `helper_outdated` | The helper belongs to another PassTunnel version: `passtunnel helper install` |
 | `helper_unavailable` | The helper did not answer |

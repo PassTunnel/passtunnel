@@ -7,7 +7,7 @@ $download = Join-Path $mine 'update'
 . "$PSScriptRoot/installer-proof-server.ps1"
 
 # The user of this script, who is at the desktop. Without anybody to answer a question.
-function Invoke-Update([string[]]$Words, [int]$Expected) {
+function Invoke-Update([string[]]$Words, [int[]]$Expected) {
     $info = [Diagnostics.ProcessStartInfo]::new("$installDir\bin\passtunnel.exe")
     foreach ($word in @('update') + $Words) { $info.ArgumentList.Add($word) }
     $info.UseShellExecute = $false
@@ -15,7 +15,7 @@ function Invoke-Update([string[]]$Words, [int]$Expected) {
     $process = [Diagnostics.Process]::Start($info)
     $process.StandardInput.Close()
     $said = Wait-Output $process 180
-    if ($process.ExitCode -ne $Expected) { throw "passtunnel update $Words ended with $($process.ExitCode), expected ${Expected}: $said" }
+    if ($process.ExitCode -notin $Expected) { throw "passtunnel update $Words ended with $($process.ExitCode), expected $($Expected -join ' or '): $said" }
     ConvertFrom-Json $said
 }
 
@@ -54,7 +54,7 @@ try {
         Invoke-Clicks @("$installDir\PassTunnel.exe", $pictures, $BetaVersion, 'none')
         'neither by the command nor by the app'
     }
-    Step 'what an administrator is asked for is checked again, whatever the app has said' {
+    Step 'the setup that an administrator starts checks everything again, whatever the app has said' {
         $service = (Get-CimInstance Win32_Service -Filter "Name='PassTunnel'").ProcessId
         $cases = @(
             @('one bit changed', $tampered, (Get-Statement $NewVersion), $NewVersion, 23),
@@ -204,9 +204,21 @@ try {
         $said = Invoke-Update @('--check', '--json') 8
         if ($said.last_update.status -cne 'failed' -or $said.last_update.exit_code -ne 30) { throw "It says $($said.last_update)." }
     }
-    Step 'after a failure the service does none for an hour, and the command asks Windows instead' {
-        $said = Invoke-Update @('--json') 10
-        if ($said.status -cne 'installing' -or $said.new_version -cne $BrokenVersion) { throw "It says $said." }
+    Step 'after a failure the service does none for an hour, and the command says so instead of asking Windows' {
+        $before = Get-LastUpdate
+        # Whoever is asked here says yes without a word, so an installer would run now.
+        $said = Invoke-Update @('--json') 9
+        if (!$said.error.code) { throw "It says $said." }
+        if (Get-Process -Name consent, installer, PassTunnel.Setup -ErrorAction SilentlyContinue) { throw 'Something was started.' }
+        if ((Get-LastUpdate) -cne $before) { throw "An update was written down: $(Get-LastUpdate)" }
+        Assert-NothingLeft
+        Assert-Installed $BetaVersion
+        "$($said.error)"
+    }
+    # The app does not do this any more. Versions up to 1.9.2-beta.5 do, and Setup still can.
+    Step 'the setup that an administrator starts: as long as its message is open, nobody says that the update has failed' {
+        $code = Invoke-Setup (Get-Installer $BrokenVersion) (Get-Statement $BrokenVersion) $BrokenVersion
+        if ($code -ne 0) { throw "The installer did not start: $code. $(Get-SetupLogEnd)" }
         # The installer's message is open now, or in a moment. Until somebody has read it, nobody says that the update has failed.
         for ($i = 0; $i -lt 120 -and (Get-SetupLogEnd) -notlike '*could not be installed*'; $i++) { Start-Sleep 1 }
         Start-Sleep 2
@@ -226,7 +238,7 @@ try {
         if ($said.new_version -cne $NewVersion -or $said.ends_connections -ne $true) { throw "It says $said." }
         $said = Invoke-Update @('--json') 4
         if ($said.error.code -cne 'input_required') { throw "It says $($said.error)." }
-        # As if it had come up while Windows asked: the installer stops by itself.
+        # As if it had come up in the last moment: the installer stops by itself.
         $openvpn = (Get-Process -Name openvpn).Id
         $code = Invoke-Setup (Get-Installer $NewVersion) (Get-Statement $NewVersion) $NewVersion
         if ($code -ne 0) { throw "The installer did not start: $code. $(Get-SetupLogEnd)" }
@@ -243,8 +255,15 @@ try {
         if ($said.ends_connections -ne $false) { throw "Without a connection it says $said." }
         Add-LocalGroupMember -Name $groupName -Member $alice.Name
         Connect-User $alice
-        $said = Invoke-Update @('--json') 4
-        if ($said.error.code -cne 'input_required' -or $said.error.message -notlike 'Another user of this PC is connected.*' -or $said.error.message -like "*$($alice.Name)*") { throw "It says $($said.error)." }
+        $openvpn, $before = (Get-Process -Name openvpn).Id, (Get-LastUpdate)
+        # Also with a yes, and for an administrator: the service ends nobody's connection for somebody else.
+        foreach ($words in @('--json'), @('--yes', '--json')) {
+            $said = Invoke-Update $words 4, 9
+            if (!$said.error.message -or $said.error.message -like "*$($alice.Name)*") { throw "With $words it says $($said.error)." }
+            "$($words): $($said.error)"
+        }
+        if ((Get-Process -Name openvpn -ErrorAction SilentlyContinue).Id -ne $openvpn) { throw 'The connection of the other user has ended.' }
+        if ((Get-LastUpdate) -cne $before) { throw "An update was written down: $(Get-LastUpdate)" }
         $null = Invoke-Client $alice @('disconnect')
         Remove-LocalGroupMember -Name $groupName -Member $alice.Name
         Assert-NothingLeft
@@ -258,6 +277,7 @@ try {
         $said = Invoke-Update @('--yes', '--json') 10
         if ($said.status -cne 'installing' -or $said.new_version -cne $NewVersion -or $said.version -cne $BetaVersion -or $said.ends_connections -ne $true) { throw "It says $said." }
         Wait-Update $NewVersion 0
+        Assert-ByService $NewVersion
         $null = New-Item -ItemType File -Path $stop
         $result = Wait-Output $attacker | ConvertFrom-Json
         if ($result.works -ne 7) { throw "In her own folder she could do $($result.works) of 7 things." }

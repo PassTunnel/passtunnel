@@ -38,9 +38,9 @@ internal static class UpdateChecks
         ("another file than the signed one is not started", OtherFile),
         ("what goes wrong is said, and the page is still there", Problems),
         ("a build or a release without a signature only has the page", OnlyPage),
-        ("a download can be cancelled, and goes on in the background", Cancelled),
-        ("the setup is told what was chosen, and whether a connection may end", ToldWhat),
-        ("it asks before it ends the connection of another user, and says no more than that", AsksForOthers),
+        ("a download can be cancelled", Cancelled),
+        ("a yes does not count for a connection that comes later", OldYes),
+        ("it does not begin while another user is connected or has the app open, and asks nobody about it", NotForOthers),
         ("an update runs as long as its own programs do", LastRead),
         ("it asks before it ends a connection", AsksFirst),
         ("it asks about a connection that came up meanwhile, and waits for a form", AsksAgain),
@@ -51,7 +51,7 @@ internal static class UpdateChecks
         ("the user's own connection ends only when the service wants nothing else", ByServiceConnected),
         ("a yes to the end of a connection is for that one and for no later one", OneYes),
         ("that there is nothing newer is still known after a restart", NothingNewerStays),
-        ("Windows asks only when the service does not do it", FallsBack),
+        ("only the service installs it, and what it says is said in the app", SaysWhy),
         ("a failure after the app has gone is said when it is back", SaidAfterwards),
         ("after an installation that was cut off the same version is offered again", AfterPowerCut),
         ("the folder of the download is one app's at a time, and is emptied", Folders)
@@ -332,9 +332,9 @@ internal static class UpdateChecks
             world.Loop.Settle();
             Same((UpdateState.Available, Newer), (settings.Update, settings.NewVersion), "the version for everybody");
             // Whoever has clicked has seen the beta.
-            Same(0, world.Installer.Started.Count, "started");
+            Same(0, world.Installer.Handed.Count, "handed over");
             Click(world);
-            Same("9.8.7", world.Installer.Chosen?.Version, "after another click");
+            That(world.Installer.Handed.Single().Statement.SequenceEqual(world.Releases.Assets[6]), "after another click");
         }
         // And nobody answers.
         var silent = Offer();
@@ -357,7 +357,7 @@ internal static class UpdateChecks
         Same(UpdateStep.Downloading, second.App.Settings.Step, "the beta");
         second.App.Settings.GetsBetas = false;
         second.Pass(1);
-        Same((UpdateStep.None, 0, 0), (second.App.Settings.Step, second.UpdateFolder.Files.Count, second.Installer.Started.Count), "after betas were turned off");
+        Same((UpdateStep.None, 0, 0), (second.App.Settings.Step, second.UpdateFolder.Files.Count, second.Installer.Handed.Count), "after betas were turned off");
     }
 
     private static void Pages()
@@ -543,12 +543,13 @@ internal static class UpdateChecks
         return world;
     }
 
-    private static void Refused(World world, UpdateProblem problem, string what, bool wasStarted = false)
+    private static void Refused(World world, UpdateProblem problem, string what, bool wasHanded = false)
     {
         var settings = world.App.Settings;
         Same((UpdateStep.None, problem, true), (settings.Step, settings.Problem, settings.HasNewVersion), what);
         That(settings.HasProblem && settings.ProblemText!.Length > 10 && settings.ShowsInstall && settings.CanCheckForUpdates, $"{what}: it does not go on");
-        Same(wasStarted ? 1 : 0, world.Installer.Started.Count, $"{what}: started");
+        Same(wasHanded ? 1 : 0, world.Installer.Handed.Count, $"{what}: handed over");
+        That(settings.ShowsUpdate && settings.OffersInstall && !settings.ShowsWork && !settings.ShowsProgress, $"{what}: it is not seen beside every page");
         That(world.UpdateFolder.Files.Count == 0 && !world.UpdateFolder.IsHeld, $"{what}: something is left in the folder");
         settings.OpenDownload.Execute(null);
         Same("https://github.com/PassTunnel/passtunnel/releases/tag/v9.8.7", world.Desktop.Opened.Last(), $"{what}: page");
@@ -559,13 +560,13 @@ internal static class UpdateChecks
         var world = Found();
         Click(world);
         Same((UpdateStep.Installing, null), (world.App.Settings.Step, world.App.Settings.Problem), "step");
-        var files = world.Installer.Started.Single();
-        That(files[UpdateFolder.Installer].SequenceEqual(Installer) && files[UpdateFolder.Statement].SequenceEqual(world.Releases.Assets[6]) && files.Count == 2, "other files");
+        var (statement, installer, inBackground) = world.Installer.Handed.Single();
+        That(installer.SequenceEqual(Installer) && statement.SequenceEqual(world.Releases.Assets[6]) && !inBackground, "what the service got");
         // The list anew, then the small file, then the large one.
         Same((2, "6 5"), (world.Releases.Asked, string.Join(' ', world.Releases.Downloaded)), "requests");
         That(!world.App.Settings.CanCheckForUpdates && !world.Desktop.HasExited, "it can be clicked again, or the app has ended itself");
         Click(world);
-        Same(1, world.Installer.Started.Count, "started");
+        Same(1, world.Installer.Handed.Count, "handed over");
     }
 
     private static void OnlyWhatWasClicked()
@@ -576,10 +577,10 @@ internal static class UpdateChecks
             world.Releases.Answer = Answer($"v{other}");
             world.Releases.Assets[6] = Signed(other, Installer);
             Click(world);
-            Same((other, UpdateStep.None, 0, 0), (world.App.Settings.NewVersion!.ToString(), world.App.Settings.Step, world.Releases.Downloaded.Count, world.Installer.Started.Count), "the first click");
+            Same((other, UpdateStep.None, 0, 0), (world.App.Settings.NewVersion!.ToString(), world.App.Settings.Step, world.Releases.Downloaded.Count, world.Installer.Handed.Count), "the first click");
             That(world.App.Settings.ShowsInstall && world.App.Settings.UpdateText.Contains(other), "it is not shown");
             Click(world);
-            Same(other, world.Installer.Chosen?.Version, "the second click");
+            That(world.Installer.Handed.Single().Statement.SequenceEqual(world.Releases.Assets[6]), "the second click");
         }
         // It changes while the app asks about the connection.
         var asked = new World();
@@ -596,7 +597,7 @@ internal static class UpdateChecks
         ((UpdateQuestion)asked.App.Dialog!).Update.Execute(null);
         asked.Loop.Settle();
         // Of the daily look, and not of the click.
-        Same(("6", 0), (string.Join(' ', asked.Releases.Downloaded), asked.Installer.Started.Count), "after the answer");
+        Same(("6", 0), (string.Join(' ', asked.Releases.Downloaded), asked.Installer.Handed.Count), "after the answer");
     }
 
     private static void ShownIsInstalled()
@@ -643,7 +644,7 @@ internal static class UpdateChecks
         // The app does not get as far with a list that has only old ones.
         world.Releases.Answer = Answer("v1.7.0");
         Click(world);
-        Same((UpdateState.UpToDate, false, 0), (world.App.Settings.Update, world.App.Settings.HasNewVersion, world.Installer.Started.Count), "a list with an old one");
+        Same((UpdateState.UpToDate, false, 0), (world.App.Settings.Update, world.App.Settings.HasNewVersion, world.Installer.Handed.Count), "a list with an old one");
     }
 
     private static void OtherFile()
@@ -682,12 +683,18 @@ internal static class UpdateChecks
             Click(world);
             Refused(world, problem, $"the disk says {code:x}");
         }
-        foreach (var problem in new[] { UpdateProblem.Declined, UpdateProblem.Failed, UpdateProblem.NotGenuine, UpdateProblem.Busy })
+        // Before anything is downloaded for nothing.
+        foreach (var (problem, change) in new (UpdateProblem, Action<World>)[]
+        {
+            (UpdateProblem.NoService, w => w.Service.Fail(ServiceState.NotRunning)), (UpdateProblem.NoService, w => w.Service.Fail(ServiceState.NotInstalled)), (UpdateProblem.NoAccess, w => w.Service.Fail(ServiceState.NoAccess)),
+            (UpdateProblem.OtherUser, w => w.Installer.IsOpenElsewhere = true), (UpdateProblem.OtherUser, w => w.Installer.HasConnection = true)
+        })
         {
             world = Found();
-            world.Installer.Problem = problem;
+            change(world);
             Click(world);
-            Refused(world, problem, "after Windows' question", wasStarted: true);
+            Refused(world, problem, $"{problem}");
+            Same((0, false), (world.Releases.Downloaded.Count, world.App.HasDialog), $"{problem}: downloads, and a question");
         }
         world = Found();
         world.UpdateFolder.IsHeld = true;
@@ -705,6 +712,9 @@ internal static class UpdateChecks
         world.Releases.Answer = null;
         Click(world);
         Same((UpdateState.Failed, UpdateStep.None, true, 0), (world.App.Settings.Update, world.App.Settings.Step, world.App.Settings.HasNewVersion, world.Releases.Downloaded.Count), "no list");
+        Same((UpdateProblem.NoAnswer, world.App.Settings.NewVersionText), (world.App.Settings.Problem, world.App.Settings.UpdateLine), "what is said of it");
+        world.App.Settings.HideProblem.Execute(null);
+        That(world.App.Settings is { HasProblem: false, ShowsUpdate: true, OffersInstall: true }, "it cannot be put away");
         foreach (var problem in Enum.GetValues<UpdateProblem>())
         {
             world.App.Settings.Problem = problem;
@@ -738,7 +748,7 @@ internal static class UpdateChecks
         That(unsigned.App.Settings.ShowsInstall, "there is no button any more");
 
         static void Refuses(World world) =>
-            Same((UpdateProblem.NotFromHere, 0, 0), (world.App.Settings.Problem, world.Releases.Downloaded.Count, world.Installer.Started.Count), "a click that cannot be");
+            Same((UpdateProblem.NotFromHere, 0, 0), (world.App.Settings.Problem, world.Releases.Downloaded.Count, world.Installer.Handed.Count), "a click that cannot be");
     }
 
     private static void Cancelled()
@@ -751,7 +761,7 @@ internal static class UpdateChecks
         world.Pass(5);
         settings.CancelInstall.Execute(null);
         world.Loop.Settle();
-        Same((UpdateStep.None, null, 0, 0), (settings.Step, settings.Problem, world.UpdateFolder.Files.Count, world.Installer.Started.Count), "after it was cancelled");
+        Same((UpdateStep.None, null, 0, 0), (settings.Step, settings.Problem, world.UpdateFolder.Files.Count, world.Installer.Handed.Count), "after it was cancelled");
         That(!world.UpdateFolder.IsHeld && settings.ShowsInstall, "it cannot be tried again");
         world.Releases.Holds = null;
         Click(world);
@@ -770,32 +780,22 @@ internal static class UpdateChecks
         That(question.Text.Contains("Work") && world.Releases.Downloaded.Count == 0, "the question");
         question.Close.Execute(null);
         world.Loop.Settle();
-        Same((0, 0, UpdateStep.None, true), (world.Releases.Downloaded.Count, world.Installer.Started.Count, world.App.Settings.Step, world.Find("Work").IsUp), "after a no");
+        Same((0, 0, UpdateStep.None, true), (world.Releases.Downloaded.Count, world.Installer.Handed.Count, world.App.Settings.Step, world.Find("Work").IsUp), "after a no");
 
         Click(world);
         ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
         world.Loop.Settle();
-        // The installer ends the connection, when it is sure that there is something to install.
-        Same((1, UpdateStep.Installing, true, false), (world.Installer.Started.Count, world.App.Settings.Step, world.Find("Work").IsUp, world.App.HasDialog), "after a yes");
+        // Not ended before the service has looked at the update, and then the service says that it is up.
+        Same((1, UpdateStep.Installing, true, false), (world.Installer.Handed.Count, world.App.Settings.Step, world.Find("Work").IsUp, world.App.HasDialog), "after a yes");
     }
 
-    private static void ToldWhat()
+    private static void OldYes()
     {
-        var world = Found();
-        Click(world);
-        Same(("9.8.7", Convert.ToHexStringLower(SHA256.HashData(Installer)), false), world.Installer.Chosen!.Value, "without a connection");
-        world = new World();
+        // It ended by itself while the update was loaded. Whoever connects now was not meant.
+        var world = new World();
         world.Connect(world.Add());
         Found(world);
-        Click(world);
-        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
-        world.Loop.Settle();
-        That(world.Installer.Chosen is { EndsConnection: true }, "a connection may end");
-        // It ended by itself while the update was loaded. Whoever connects now was not meant.
-        world = new World();
-        var profile = world.Add();
-        world.Connect(profile);
-        Found(world);
+        Answers(world, "already_connected");
         world.Releases.Holds = new();
         Click(world);
         ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
@@ -803,25 +803,32 @@ internal static class UpdateChecks
         world.Find("Work").Act.Execute(null);
         world.Loop.Settle();
         That(!world.Find("Work").IsUp, "it is still connected");
+        var ends = world.Service.Ops.Count(op => op == "disconnect");
         world.Releases.Holds.SetResult(true);
         world.Loop.Settle();
-        That(world.Installer.Chosen is { EndsConnection: false }, "a yes stays for a later connection");
+        Same((1, UpdateProblem.Connected, ends), (world.Installer.Handed.Count, world.App.Settings.Problem, world.Service.Ops.Count(op => op == "disconnect")), "a yes stays for a later connection");
     }
 
-    private static void AsksForOthers()
+    private static void NotForOthers()
     {
-        var world = Found();
-        world.Installer.HasConnection = true;
-        Click(world);
-        var question = world.App.Dialog as UpdateQuestion ?? throw new CheckFailed("it does not ask");
-        That(question.Text == Texts.UpdateQuestionOther && world.Releases.Downloaded.Count == 0, "the question");
-        question.Close.Execute(null);
-        world.Loop.Settle();
-        Same((0, UpdateStep.None), (world.Installer.Started.Count, world.App.Settings.Step), "after a no");
-        Click(world);
-        ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
-        world.Loop.Settle();
-        That(world.Installer.Chosen is { EndsConnection: true }, "after a yes");
+        // Somebody else connects, or opens the app, while it downloads.
+        foreach (var change in new Action<World>[] { w => w.Installer.HasConnection = true, w => w.Installer.IsOpenElsewhere = true })
+        {
+            var world = Found();
+            world.Releases.Holds = new();
+            Click(world);
+            change(world);
+            world.Releases.Holds.SetResult(true);
+            world.Loop.Settle();
+            Refused(world, UpdateProblem.OtherUser, "somebody else came");
+            That(!world.App.HasDialog, "it asks this user about somebody else");
+        }
+        // Of this user, by another program and without a profile here: the button for it is in the list.
+        var strange = Found();
+        strange.Service.Put(FakeService.Connected with { ProfileId = "other" });
+        Click(strange);
+        Refused(strange, UpdateProblem.Connected, "a connection that is no profile here");
+        That(strange.App.HasStrangers && strange.Releases.Downloaded.Count == 0, "it is not shown, or it downloads for nothing");
     }
 
     private static void LastRead()
@@ -856,14 +863,14 @@ internal static class UpdateChecks
             world.Releases.Holds.SetResult(true);
             world.Loop.Settle();
             world.Pass(5);
-            That(world.App.Dialog == edit && world.Installer.Started.Count == 0, "a form is lost");
+            That(world.App.Dialog == edit && world.Installer.Handed.Count == 0, "a form is lost");
             world.App.Dialog = null;
             world.Pass(1);
             var question = world.App.Dialog as UpdateQuestion ?? throw new CheckFailed("it does not ask about the new connection");
             That(world.Desktop.IsWindowVisible, "nobody sees the question");
             (says ? question.Update : question.Close).Execute(null);
             world.Loop.Settle();
-            Same((says ? 1 : 0, says ? UpdateStep.Installing : UpdateStep.None), (world.Installer.Started.Count, world.App.Settings.Step), "after the answer");
+            Same((says ? 1 : 0, says ? UpdateStep.Installing : UpdateStep.None), (world.Installer.Handed.Count, world.App.Settings.Step), "after the answer");
         }
     }
 
@@ -881,7 +888,7 @@ internal static class UpdateChecks
         world.Pass(120);
         That(world.App.Settings.HasNewVersion, "it was not found");
         // The small file of each day, never the installer.
-        Same(("6 6", 0), (string.Join(' ', world.Releases.Downloaded), world.Installer.Started.Count), "downloads and starts without a click");
+        Same(("6 6", 0), (string.Join(' ', world.Releases.Downloaded), world.Installer.Handed.Count), "downloads and starts without a click");
     }
 
     internal static void Answers(World world, params string[] codes)
@@ -899,7 +906,7 @@ internal static class UpdateChecks
         Same(UpdateStep.Starting, world.App.Settings.Step, "while the service checks it");
         world.Installer.Works.SetResult();
         world.Loop.Settle();
-        Same((UpdateStep.Installing, 0, 1), (world.App.Settings.Step, world.Installer.Started.Count, world.Installer.Handed.Count), "after a click");
+        Same((UpdateStep.Installing, 1), (world.App.Settings.Step, world.Installer.Handed.Count), "after a click");
         var (statement, installer, inBackground) = world.Installer.Handed[0];
         That(statement.SequenceEqual(world.Releases.Assets[6]) && installer.SequenceEqual(Installer) && !inBackground, "what the service got");
         world.App.StartAccount();
@@ -997,7 +1004,7 @@ internal static class UpdateChecks
         world = Found();
         Answers(world, "already_connected");
         Click(world);
-        Same((1, 0, UpdateProblem.Failed), (world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "without a yes");
+        Same((1, UpdateProblem.Connected), (world.Installer.Handed.Count, world.App.Settings.Problem), "without a yes");
     }
 
     private static void OneYes()
@@ -1025,10 +1032,10 @@ internal static class UpdateChecks
         }
         // The same profile, connected again.
         var world = Agreed(Again);
-        Same((true, 1, 0, UpdateProblem.Failed), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "a later connection of the profile");
+        Same((true, 1, UpdateProblem.Connected), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.App.Settings.Problem), "a later connection of the profile");
         // Made by `passtunnel` just before the service is told to end the first, which the app has not seen yet.
         world = Agreed(world => world.Service.AnswersStatus = () => Task.FromResult(FakeService.Connected with { ProfileId = "other", Since = Start.AddMinutes(9) }));
-        Same((true, "connected", 0, UpdateProblem.Failed), (world.Service.Ops.Contains("disconnect"), world.Service.Status.Code, world.Installer.Started.Count, world.App.Settings.Problem), "a connection of another program");
+        Same((true, "connected", UpdateProblem.Connected), (world.Service.Ops.Contains("disconnect"), world.Service.Status.Code, world.App.Settings.Problem), "a connection of another program");
         // The same while the first is still being made, and the reply to its connect is lost.
         world = new World();
         var reply = new TaskCompletionSource<Reply>();
@@ -1053,17 +1060,14 @@ internal static class UpdateChecks
         Click(world);
         ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
         world.Loop.Settle();
-        Same((false, 0, UpdateProblem.Failed), (world.Service.Ops.Contains("disconnect"), world.Installer.Started.Count, world.App.Settings.Problem), "without a name");
-        // The service does not do it, and the setup must not get the word either.
-        world = Agreed(Again, "update_later");
-        That(world.Find("Work").IsUp && world.Installer.Chosen is { EndsConnection: false }, "the setup may end a later one");
+        Same((false, UpdateProblem.Connected), (world.Service.Ops.Contains("disconnect"), world.App.Settings.Problem), "without a name");
         // After the one that was meant has ended, somebody connects again.
         world = Agreed(world => world.Installer.Meanwhile = () =>
         {
             world.Connect(world.Find("Work"));
             world.Pass(40);
         });
-        Same((true, 2, 0, UpdateProblem.Failed), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.Installer.Started.Count, world.App.Settings.Problem), "one that came after it");
+        Same((true, 2, UpdateProblem.Connected), (world.Find("Work").IsUp, world.Installer.Handed.Count, world.App.Settings.Problem), "one that came after it");
         Same(1, world.Service.Ops.Count(op => op == "disconnect"), "how many were ended");
     }
 
@@ -1086,22 +1090,27 @@ internal static class UpdateChecks
         Same(UpdateState.Unknown, world.App.Settings.Update, "without an answer");
     }
 
-    private static void FallsBack()
+    private static void SaysWhy()
     {
-        foreach (var (code, asks, problem) in new (string, bool, UpdateProblem?)[]
+        foreach (var (code, problem) in new[]
         {
-            ("in_use", false, UpdateProblem.Failed), ("already_connected", false, UpdateProblem.Failed), ("app_open", true, null), ("update_later", true, null), ("update_failed 1", true, null), ("service_stopping", true, null), ("not_a_member", true, null), ("bad_request", true, null),
-            ("update_not_genuine", false, UpdateProblem.NotGenuine), ("update_not_newer", false, UpdateProblem.NotGenuine), ("update_in_progress", false, UpdateProblem.Busy), ("updating", false, UpdateProblem.Busy)
+            ("in_use", UpdateProblem.OtherUser), ("app_open", UpdateProblem.OtherUser), ("already_connected", UpdateProblem.Connected), ("update_later", UpdateProblem.Later), ("update_failed 1", UpdateProblem.Failed),
+            ("service_stopping", UpdateProblem.NoService), ("busy", UpdateProblem.NoService), ("not_a_member", UpdateProblem.NoAccess), ("bad_request", UpdateProblem.Failed),
+            ("update_not_genuine", UpdateProblem.NotGenuine), ("update_not_newer", UpdateProblem.NotGenuine), ("update_in_progress", UpdateProblem.Busy), ("updating", UpdateProblem.Busy)
         })
         {
             var world = Found();
             Answers(world, code);
             Click(world);
-            Same((asks ? 1 : 0, problem, asks ? UpdateStep.Installing : UpdateStep.None), (world.Installer.Started.Count, world.App.Settings.Problem, world.App.Settings.Step), code);
+            Refused(world, problem, code, wasHanded: true);
             world.Pass(5);
-            // The installer with a window closes it.
             That(!world.Desktop.HasExited, $"{code}: the app leaves");
         }
+        var none = Found();
+        none.Installer.Replies.Clear();
+        none.Installer.Replies.Enqueue(null);
+        Click(none);
+        Refused(none, UpdateProblem.NoService, "without a reply");
     }
 
     private static void SaidAfterwards()
@@ -1131,18 +1140,19 @@ internal static class UpdateChecks
         Check(world);
         Same(Newer, world.App.Settings.NewVersion, "after a power cut");
         Click(world);
-        Same(1, world.Installer.Started.Count, "started");
+        Same(1, world.Installer.Handed.Count, "handed over");
     }
 
     private static void InstallerEnds()
     {
         var world = Found();
+        world.Installer.WaitsForApp = false;
         Click(world);
         world.Pass(20);
         Same(UpdateStep.Installing, world.App.Settings.Step, "while it works");
         world.Installer.Last = new(Newer, 25, Start);
         world.Pass(2);
-        Refused(world, UpdateProblem.Failed, "after it has ended", wasStarted: true);
+        Refused(world, UpdateProblem.Failed, "after it has ended", wasHanded: true);
     }
 
     private static void Folders()

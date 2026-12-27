@@ -463,14 +463,17 @@
   <data name="UpdateInstall" xml:space="preserve"><value>Update</value></data>
   <data name="UpdateDownloading" xml:space="preserve"><value>Downloading version {0}</value></data>
   <data name="UpdateStarting" xml:space="preserve"><value>Preparing version {0}</value></data>
-  <data name="UpdateAsking" xml:space="preserve"><value>Windows asks for administrator rights</value></data>
+  <data name="UpdateReady" xml:space="preserve"><value>Version {0} is ready to install</value></data>
   <data name="UpdateInstalling" xml:space="preserve"><value>Installing the update. PassTunnel closes at the end and opens again by itself</value></data>
-  <data name="UpdateAtWork" xml:space="preserve"><value>PassTunnel is being updated. That takes a minute or two. If it does not open by itself then, open it again.</value></data>
   <data name="UpdateCut" xml:space="preserve"><value>The download did not finish. Nothing was changed. Check the internet connection and try again.</value></data>
   <data name="UpdateNotGenuine" xml:space="preserve"><value>The download is not the update it should be, so it is not installed. Nothing was changed.</value></data>
   <data name="UpdateNoRoom" xml:space="preserve"><value>There is not enough space on the disk for the update. Nothing was changed.</value></data>
-  <data name="UpdateDeclined" xml:space="preserve"><value>The update needs administrator rights, which were not given. Nothing was changed.</value></data>
-  <data name="UpdateNoDesktop" xml:space="preserve"><value>Windows cannot ask for administrator rights here. Nothing was changed.</value></data>
+  <data name="UpdateNoDesktop" xml:space="preserve"><value>Only the person who has signed in to this desktop can update PassTunnel. Nothing was changed.</value></data>
+  <data name="UpdateNoService" xml:space="preserve"><value>The PassTunnel service doesn’t answer, and only it can install updates. Nothing was changed. Try again, or install the new version from its page.</value></data>
+  <data name="UpdateNoAccess" xml:space="preserve"><value>The PassTunnel service doesn’t take updates from you. Nothing was changed. The new version can be installed from its page.</value></data>
+  <data name="UpdateOtherUser" xml:space="preserve"><value>Another user of this PC is connected or has PassTunnel open. Nothing was changed. Try again when they are done.</value></data>
+  <data name="UpdateConnected" xml:space="preserve"><value>A VPN is still connected, and the update would end it. Nothing was changed. Disconnect it first.</value></data>
+  <data name="UpdateLater" xml:space="preserve"><value>There were too many tries, or one has just failed. Nothing was changed. Try again in an hour.</value></data>
   <data name="UpdateBusy" xml:space="preserve"><value>PassTunnel is being installed or updated already.</value></data>
   <data name="UpdateNotFromHere" xml:space="preserve"><value>This version can only be installed from its page.</value></data>
   <data name="UpdateNotInstalled" xml:space="preserve"><value>The update was not installed. The version you have still works.</value></data>
@@ -480,7 +483,8 @@
   <data name="UpdateQuestionText" xml:space="preserve"><value>{0} is connected. The update ends all VPN connections on this PC.</value><comment>{0}: the name of a profile</comment></data>
   <data name="UpdateQuestionTextMany" xml:space="preserve"><value>{0} are connected. The update ends all VPN connections on this PC.</value></data>
   <data name="UpdateQuestionWaiting" xml:space="preserve"><value>PassTunnel stops reconnecting to {0}.</value></data>
-  <data name="UpdateQuestionOther" xml:space="preserve"><value>Another user of this PC is connected. The update ends all VPN connections on this PC.</value></data>
+  <data name="HideMessage" xml:space="preserve"><value>Hide this message</value></data>
+  <data name="UpdateDetails" xml:space="preserve"><value>Details</value></data>
   <data name="UpdateAndDisconnect" xml:space="preserve"><value>Disconnect and update</value></data>
   <data name="OpenDownload" xml:space="preserve"><value>Open download page</value></data>
   <data name="ServiceNoAccess" xml:space="preserve"><value>No access</value></data>

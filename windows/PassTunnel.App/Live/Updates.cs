@@ -168,7 +168,7 @@ public sealed record Release(ReleaseVersion Version, long Installer, long? State
     public static ReleaseVersion? OfTag(string? tag) => tag?.StartsWith('v') == true ? ReleaseVersion.Parse(tag[1..]) : null;
 }
 
-/// Asks once a day whether there is a newer version, and only says so. What becomes of it is in `Updating` and `SilentUpdate`.
+/// Asks once a day whether there is a newer version, and only says so in the window. What becomes of it is in `Updating` and `SilentUpdate`.
 public sealed class Updates
 {
     /// <param name="Newer">The tag of the newer version that was there, so that it is still shown after a restart.</param>
