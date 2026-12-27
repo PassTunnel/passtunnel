@@ -693,9 +693,14 @@ public sealed class Connector(
                     attempt.Up == null ? FailureKind.ServiceNotRunning : FailureKind.Dropped, attempt.IsSent, Texts.NoServiceLong,
                     IsTemporary: attempt.Up != null && answer.Failure.State == ServiceState.NotRunning);
             }
-            // It does not answer at all. A connect of this process does not wait longer for its reply either. One that is up goes on until the service says more.
-            else if (answer.Failure.State == null && attempt.Up == null && time.GetElapsedTime(start) >= ConnectLimit)
+            // It does not say anything about it. A connect of this process does not wait longer for its reply either. One that is up goes on until the service says
+            // more.
+            else if (attempt.Up == null && time.GetElapsedTime(start) >= ConnectLimit)
+            {
+                // It can still come up. Whoever has made it wants to know then that it is his.
+                if (attempt.IsOthers) attempt.HasRecord = false;
                 return Failures.Explain(answer.Failure, attempt.IsSent);
+            }
         }
     }
 

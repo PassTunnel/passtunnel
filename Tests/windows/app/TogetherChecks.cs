@@ -231,17 +231,24 @@ internal static class TogetherChecks
 
     private static void ServiceFallsSilent()
     {
-        var (world, _) = Ready(isOpen: false);
-        world.Service.Put(new("connecting", ProfileId: "work", SessionId: new string('a', 32)));
-        var shell = Shell.Start(world, "connect", "work", "--json");
-        world.Pass(3);
-        world.Service.AnswersStatus = () => never;
-        world.Pass(80);
-        That(!shell.IsOver, "it gives up earlier than a connect of its own");
-        world.Pass(30);
-        shell.Fails(6, "connect_failed");
-        That((bool)shell.Json(6)["error"]!["failure"]!["credentials_sent"]!, "nobody knows, so it may have been sent");
-        That(!world.Service.Ops.Contains("disconnect"), "it ended what somebody else began");
+        foreach (var says in new Func<Task<Reply>>[] { () => never, () => Task.FromException<Reply>(new ServiceFailure(ServiceState.Limited, false, "no_pipe_for_new_members")) })
+        {
+            var (world, _) = Ready(isOpen: false);
+            var name = new string('a', 32);
+            world.Service.Put(new("connecting", ProfileId: "work", SessionId: name));
+            new SessionRecord("work", name, Start).Save(world.Files, isUp: false);
+            var shell = Shell.Start(world, "connect", "work", "--json");
+            world.Pass(3);
+            world.Service.AnswersStatus = says;
+            world.Pass(80);
+            That(!shell.IsOver, "it gives up earlier than a connect of its own");
+            world.Pass(30);
+            shell.Fails(6, "connect_failed");
+            That((bool)shell.Json(6)["error"]!["failure"]!["credentials_sent"]!, "nobody knows, so it may have been sent");
+            That(!world.Service.Ops.Contains("disconnect"), "it ended what somebody else began");
+            // It can be up by now, and the app is to know whose it is.
+            That(SessionRecord.Find(world.Files, "work", name) != null, "the record of the other one is gone");
+        }
     }
 
     private static void SlowService()
