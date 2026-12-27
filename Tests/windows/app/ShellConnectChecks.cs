@@ -695,6 +695,14 @@ internal static class ShellConnectChecks
             Same("The connection attempt was cancelled.", shell.Fails(6, "connect_failed"), "what it says");
             Same("cancelled", (string?)shell.Json(6)["error"]!["failure"]!["kind"], "kind");
             That(work.Connection is Connection.None && Connects(world) == 1, $"the app: {work.Connection}");
+
+            // The next one fails for a reason of its own, before the service has made anything of it.
+            world.Pass(31);
+            world.Service.Connect = _ => Task.FromResult(new Reply("connect_failed", null, false));
+            shell = Shell.Start(world, "connect", "work", "--json");
+            world.Pass(3);
+            Same("connect_failed", (string?)shell.Json(6)["error"]!["code"], "the next one");
+            That((string?)shell.Json(6)["error"]!["failure"]!["kind"] != "cancelled" && !shell.Output.Contains("was cancelled"), $"an earlier end counts: {shell.Output}");
         }
     }
 
