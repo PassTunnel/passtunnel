@@ -702,12 +702,13 @@ internal static class UpdateChecks
         world.UpdateFolder.IsHeld = true;
         Click(world);
         Same((UpdateStep.None, UpdateProblem.Busy, 0), (world.App.Settings.Step, world.App.Settings.Problem, world.Releases.Downloaded.Count), "another one downloads");
+        world.App.Settings.CheckNow.Execute(null);
+        That(!world.App.Settings.HasProblem, "the words stay after another question");
+        // Nothing is wrong when its installer runs already: the click has what it wants.
         world = Found();
         world.Installer.Last = new(Newer, null, Start);
         Click(world);
-        Refused(world, UpdateProblem.Busy, "an installer runs");
-        world.App.Settings.CheckNow.Execute(null);
-        That(!world.App.Settings.HasProblem, "the words stay after another question");
+        Same((UpdateStep.Installing, null, 0, 0), (world.App.Settings.Step, world.App.Settings.Problem, world.Releases.Downloaded.Count, world.Installer.Handed.Count), "an installer runs");
 
         // Nobody answers when the list is asked for again.
         world = Found();
