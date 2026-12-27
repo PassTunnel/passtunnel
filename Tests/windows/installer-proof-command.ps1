@@ -206,7 +206,16 @@ Step 'a profile from its file to its end, with the command alone' {
     Write-Evidence "  the clock: $(ConvertTo-Json -Compress -InputObject $seen.clock) $($seen.clock_error)"
     $share = Join-Path $herFolder 'acme.passtunnel'
     $null = Invoke-PassTunnel "export acme -o $share"
-    if ([IO.File]::ReadAllText($share) -match [regex]::Escape($password)) { throw 'The password is in the exported file.' }
+    # This is another account, and an administrator. The rights of her folder let it read every other file there.
+    if (![IO.File]::ReadAllText($file)) { throw 'Her other file cannot be read either, so this shows nothing.' }
+    $isRefused = $false
+    try { $null = [IO.File]::ReadAllText($share) }
+    catch { if (!($isRefused = $_.Exception.GetBaseException() -is [UnauthorizedAccessException])) { throw } }
+    if (!$isRefused) { throw 'Another account can read the exported file.' }
+    $exported = (Invoke-Seat $seat 'run' "$system32\cmd.exe" @('/d', '/c', 'type', $share)).said
+    $config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((ConvertFrom-Json $exported).files.'config.ovpn'))
+    if ($config -cnotmatch 'BEGIN [A-Z ]*PRIVATE KEY') { throw 'The key is not in the exported file.' }
+    if ("$exported$config".Contains($password)) { throw 'The password is in the exported file.' }
     if ((Invoke-PassTunnel "import $share --name Again --json").Value.id -cne 'again') { throw 'The exported file does not come back.' }
     # While it is connected.
     if (!(Invoke-PassTunnel 'rm acme -y --json').Value.deleted) { throw 'It is not deleted.' }
