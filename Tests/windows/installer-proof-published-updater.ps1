@@ -16,7 +16,7 @@ Step 'the updater of the published beta installs a version with the new one' {
     $null = Invoke-Installer $FromVersion 0 @("/USER=$env:USERNAME")
     Assert-Installed $FromVersion
     Set-Releases (New-Release $OldVersion)
-    & $appStart update $app $pictures $OldVersion install | ForEach-Object { Write-Evidence "  $_" }
+    & $appStart update $app $pictures $OldVersion old | ForEach-Object { Write-Evidence "  $_" }
     if ($LASTEXITCODE -ne 0) { throw "The clicks did not lead where they should ($LASTEXITCODE)." }
     Wait-Update $OldVersion 0
     Assert-NotByService $OldVersion
