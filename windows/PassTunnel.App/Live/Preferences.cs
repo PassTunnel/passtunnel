@@ -40,9 +40,17 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
 
     public static IReadOnlyList<SessionRecord> Load(IFiles files)
     {
+        try { return Read(files); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// None if the file is damaged.
+    /// <exception cref="IOException">Nobody knows what is in it. So is `UnauthorizedAccessException`.</exception>
+    private static IReadOnlyList<SessionRecord> Read(IFiles files)
+    {
+        if (files.Read(FileName) is not { } data) return [];
         try
         {
-            if (files.Read(FileName) is not { } data) return [];
             // Up to version 1.9.1 there was one, without a list around it.
             return data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data)!] : JsonSerializer.Deserialize<SessionRecord[]>(data)!;
         }
@@ -53,30 +61,25 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
     public static SessionRecord? Find(IFiles files, string profile, string? session) =>
         session == null ? null : Load(files).FirstOrDefault(record => record.Profile == profile && record.Session == session);
 
-    /// <param name="isUp">The service has one connection for each profile. So once this one is up, any other is over.</param>
-    public void Save(IFiles files, bool isUp) => Change(files, record => record.Profile == Profile && (isUp || record.Session == Session), this);
+    /// <param name="isUp">The service has one connection for each profile. So once this one is up, any before it is over. One after it is not: whoever writes this
+    /// can have asked the service a while ago.</param>
+    public void Save(IFiles files, bool isUp) =>
+        Change(files, record => record.Profile == Profile && (record.Session == Session || isUp && record.SentAt <= SentAt), this);
     public static void Forget(IFiles files, string profile, string? session) => Change(files, record => record.Profile == profile && record.Session == session);
 
     private static void Change(IFiles files, Predicate<SessionRecord> isOver, SessionRecord? next = null)
     {
-        IDisposable alone;
-        try { alone = files.Alone(); }
-        // The records of everybody are in it, so whoever does not get the files leaves it as it is. A connection without a record counts as one of a stranger.
-        catch (Exception) { return; }
-        using (alone)
-            try
-            {
-                var before = Load(files);
-                var all = before.Where(record => !isOver(record)).ToList();
-                if (next != null) all.Add(next);
-                if (all.Count == 0) files.Delete(FileName);
-                else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
-            }
-            catch (Exception)
-            {
-                // Only an app that starts again misses them. It must not take a connection for an earlier one.
-                try { files.Delete(FileName); }
-                catch (Exception) { /* The next start asks the service before it believes a record. */ }
-            }
+        try
+        {
+            using var alone = files.Alone();
+            var before = Read(files);
+            var all = before.Where(record => !isOver(record)).ToList();
+            if (next != null) all.Add(next);
+            if (all.Count == 0) files.Delete(FileName);
+            else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
+        }
+        // The records of everybody are in it, so whoever cannot get, read or write it leaves it as it is. A record too many says nothing about another connection,
+        // and a connection without a record counts as one of a stranger.
+        catch (Exception) { }
     }
 }

@@ -275,8 +275,12 @@ internal sealed partial class Runner
             await Task.WhenAny(Task.Delay(TimeSpan.FromMilliseconds(100), from.Time), limit, Stopped);
             from.Cancel.ThrowIfCancellationRequested();
         }
-        // The next try can have begun before the app heard of this.
-        if (waiting.Count > 0) await End(waiting, await Ask(), limit);
+        // The next try can have begun before the app heard of this. What somebody has begun since then with a click or a command goes on.
+        if (waiting.Count > 0)
+        {
+            var now = await Ask();
+            await End([.. waiting.Where(profile => SessionRecord.Find(from.Files, profile.Id, TunnelStatus.SessionOf(profile.Id, now)?.SessionId) is null or { Drops: not null })], now, limit);
+        }
         return hadAny || waiting.Count > 0;
     }
 

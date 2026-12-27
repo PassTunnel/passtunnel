@@ -320,17 +320,22 @@ internal static class ConnectChecks
         world.Loop.Settle();
         That(world.Find("Work").IsUp, "the next start does not know the connection and ends it");
 
-        // Nor may a record that could not be written leave the one before it.
+        // A record that could not be written takes no other with it. Nobody takes that one for the new connection.
         world.Disconnect(world.Find("Work"));
         (world, work) = Ready();
         lab = world.Add("Lab", secret: null);
         world.Connect(work);
         world.Restart();
         world.Service.Status = new("not_connected");
-        var isDelete = true;
-        world.Files.Fails = name => name == "session.json" && !(isDelete = !isDelete);
+        var before = world.Files.Contents["session.json"];
+        world.Files.Fails = name => name == "session.json";
         world.Connect(world.Find("Lab"));
-        That(!world.Files.Contents.ContainsKey("session.json"), "another profile's record is there");
+        That(world.Files.Contents["session.json"].AsSpan().SequenceEqual(before), "the record of another profile is gone");
+        world.Files.Fails = _ => false;
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        That(world.Find("Lab").IsUp && !world.Find("Work").IsActive, "it is taken for another one");
     }
 
     private static void NotWrittenDown()

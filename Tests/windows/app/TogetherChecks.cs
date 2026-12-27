@@ -25,11 +25,13 @@ internal static class TogetherChecks
         ("together: a service that no longer answers is not waited for without an end", ServiceFallsSilent),
         ("together: a slow service is asked once for the setup page, and again for a command", SlowService),
         ("together: disconnect ends nothing that has begun since", DisconnectsWhatWasThere),
+        ("together: disconnect stops a try, and not the click that follows", ClickedMeanwhile),
         ("together: a profile that is changed or deleted while the command waits", ProfileChanges),
         ("together: an end that the service does not speak of is not confirmed", NoWordOfTheEnd),
         ("together: a damaged list of codes is repaired, and nothing that was added is lost", RepairsCodes),
         ("together: a list of codes that cannot be read a second time is in doubt again", DamagedTwice),
         ("together: whoever does not get the files leaves them as they are", WithoutTheFiles),
+        ("together: a record goes only with its own connection", RecordsStay),
         ("together: the log of a profile that is gone does not come back", LogIsGone),
         ("together: the words of others stay inside their quotation marks", Quoted),
         ("together: what looks like a credential does not come out", Redacted)
@@ -282,6 +284,33 @@ internal static class TogetherChecks
             world.Pass(120);
             That(work.Connection is Connection.None && world.Service.Sessions.Count == 0, $"the app goes on: {work.Connection}");
         }
+    }
+
+    private static void ClickedMeanwhile()
+    {
+        foreach (var all in new[] { false, true })
+            foreach (var isClick in new[] { true, false })
+            {
+                var (world, work) = Waiting();
+                world.Service.Reset();
+                var before = world.Service.Ops.Count(op => op == "status");
+                var shell = new Shell(world);
+                // The command has seen that the app has stopped its tries, and asks the service for the last time.
+                world.Service.AnswersStatus = () =>
+                {
+                    if (world.Service.Ops.Count(op => op == "status") == before + 2)
+                    {
+                        world.Service.AnswersStatus = null;
+                        var name = world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow(), SessionId = new string('b', 32) }).SessionId;
+                        new SessionRecord("work", name, world.Time.GetUtcNow(), Drops: isClick ? null : 1).Save(world.Files, isUp: true);
+                    }
+                    return Task.FromResult(world.Service.Status);
+                };
+                shell.Run("disconnect", all ? "--all" : "work");
+                world.Pass(1);
+                shell.Ends(0);
+                Same(isClick ? 1 : 0, world.Service.Sessions.Count, isClick ? "a connection that somebody wanted" : "a try that had just begun");
+            }
     }
 
     private static void ProfileChanges()

@@ -146,7 +146,7 @@ goes on without it. The time of `--timeout` begins after everything was typed.
 
 `disconnect` ends a connection of this profile whoever made it, also one that is being made, and stops the app's [tries](#a-lost-connection) to make it again. It succeeds only when the service has confirmed the end: otherwise it is `helper_unavailable`, or `timeout` after `--timeout` seconds (60 if none are given).
 It means what there was when it asked the service: a connection by its name, and whatever the app had begun by then or does by itself. If somebody clicks "Connect" a moment later, that goes on.
-Nothing to disconnect is no error. `--all` is for all profiles that are here. A connection without a profile, of another program, stays, as in the app, and so does what somebody begins while the command runs. A command in another terminal that is only waiting for a code is not known to anybody, and goes on. Ctrl-C there ends it.
+Nothing to disconnect is no error. `--all` is for all profiles that are here. A connection without a profile, of another program, stays, as in the app, and so does what somebody begins while the command runs, also when it was waiting for the app to give up its tries. A command in another terminal that is only waiting for a code is not known to anybody, and goes on. Ctrl-C there ends it.
 
 `toggle` ends a connection that is there, or being made, and makes one otherwise.
 
@@ -158,7 +158,7 @@ Nothing to disconnect is no error. `--all` is for all profiles that are here. A 
   `passtunnel` without a window stays for that time, and up to five minutes longer if another program does not let go of the clipboard. A silent update [waits](WINDOWS_INSTALLER.md#by-itself) for it, as for every `passtunnel`.
 - **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `is_default`, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: there is no default profile, everything is encrypted, and the configuration is no file that somebody could open.
 - **`log`** prints what PassTunnel did for a profile: connecting, codes, the sign-in, the reason for an end, by the app and by the command. That is what the Mac shows with `--activity`, which is accepted here and changes nothing. `source` is always `activity`. `--follow` works with it, unlike on the Mac.
-  Whatever looks like a credential comes out as `<redacted>`, in the text and in the JSON: the saved password and code secret of the profile, tokens and answers to a challenge of OpenVPN, and what stands behind `password=`, `otp:` and the like. Where Windows cannot decrypt what is saved, over SSH for example, only the last two.
+  Whatever looks like a credential comes out as `<redacted>`, in the text and in the JSON: the saved password and code secret of the profile, tokens and answers to a challenge of OpenVPN, and what stands behind `password=`, `otp:` and the like. All but the first two are not even in the file. Where Windows cannot decrypt what is saved, over SSH for example, only the last two.
   OpenVPN's own log, which is the Mac's `raw`, belongs to the service, and only administrators can read it: `%ProgramFiles%\PassTunnel\state\openvpn.log`.
 - **`version`** has `version` and `app_path`. There is no build number on Windows, and the service always comes with the same installer.
 
