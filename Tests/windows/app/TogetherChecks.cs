@@ -17,6 +17,9 @@ internal static class TogetherChecks
     [
         ("together: nothing is sent after Ctrl-C or --timeout, also if the app hangs", NothingAfterTheEnd),
         ("together: nothing is sent after Ctrl-C, also if the command was waiting for a file", NothingAfterAFile),
+        ("together: nothing is sent after Ctrl-C, also if the pipe was just opening", NothingAfterThePipe),
+        ("together: the end is asked for before any file", EndBeforeFiles),
+        ("together: whoever has looked does not wait for another code before he signs in", CodeUsedAtAnyMoment),
         ("together: an app that hangs does not hold up the end", EndsInTime),
         ("together: a sign-in of a command that was refused stops the app, also if the command was killed", RefusedElsewhere),
         ("together: a sign-in that was refused after the app has looked stops it too", RefusedSince),
@@ -84,7 +87,7 @@ internal static class TogetherChecks
             var shell = new Shell(world) { HearsAfter = 60 }.Run(["connect", "work", "--timeout", "5", .. json ? ["--json"] : (string[])[]]);
             world.Pass(5 + 10 + 1.5);
             // The JSON has no place for it, so it is beside it.
-            if (json) Same("Work did not connect within 5 seconds.", shell.Fails(7, "timeout"), "message");
+            if (json) Same("Work did not connect within 5 seconds. Your sign-in may have been sent.", shell.Fails(7, "timeout"), "message");
             else shell.Ends(7);
             That(shell.Errors.EndsWith(unconfirmed), $"nothing says that it may still come up: {shell.Errors}");
 
@@ -94,7 +97,69 @@ internal static class TogetherChecks
             shell = new Shell(world) { HearsAfter = 60 }.Run(["connect", "work", .. json ? ["--json"] : (string[])[]]).Cancel();
             world.Pass(10 + 1.5);
             shell.Ends(130);
-            That(shell.Errors.EndsWith("Cancelling…\n" + unconfirmed), shell.Errors);
+            if (json) Same("Cancelled. Your sign-in may have been sent.", shell.Fails(130, "cancelled"), "message");
+            That(shell.Errors.EndsWith("Cancelling…\n" + unconfirmed + (json ? "" : "Your sign-in may have been sent.\n")), shell.Errors);
+        }
+    }
+
+    private static void NothingAfterThePipe()
+    {
+        var (world, _) = Ready(isOpen: false);
+        var shell = new Shell(world);
+        world.Service.Opening = shell.Press;
+        shell.Run("connect", "work").Ends(130);
+        Same(0, Connects(world), "sign-ins after Ctrl-C");
+        That(shell.Errors.EndsWith("Your sign-in was not sent.\n"), shell.Errors);
+        That(SessionRecord.Load(world.Files).Count == 0, "its record is left");
+        Shell.Start(world, "connect", "work").Ends(0);
+        Same($"{Password}{Code(Start)}", world.Service.Connects.Single().Secret, "what was sent");
+    }
+
+    private static void EndBeforeFiles()
+    {
+        foreach (var isApp in new[] { false, true })
+        {
+            var (world, work) = Ready(isOpen: isApp);
+            Slow(world);
+            var shell = isApp ? null : Shell.Start(world, "connect", "work");
+            if (isApp) world.Connect(work);
+            Same(1, Connects(world), "connects");
+            var isAsked = false;
+            // Somebody hangs with the files, and this would wait for them now.
+            world.Files.Before = () => isAsked = world.Service.Ops.Contains("disconnect");
+            if (isApp) world.Disconnect(work);
+            else shell!.Cancel();
+            That(isAsked, "it waits for a file first");
+        }
+    }
+
+    /// Another program sends the very code, at any moment, and the profile gets another server while this one waits for the next code.
+    private static void CodeUsedAtAnyMoment()
+    {
+        var key = World.Library.ReadSecret(Secret);
+        for (var moment = 1; ; moment++)
+        {
+            var (world, _) = Ready(isOpen: false);
+            var count = 0;
+            var isUsed = false;
+            world.Files.Reading = name =>
+            {
+                if (name != "used-codes" || ++count != moment || world.Files.IsHeld) return;
+                isUsed = new UsedCodes(world.Files, world.Protector, world.Time).Add(UsedCodes.NameOf(key.Hex), World.Library.Codes(key.Hex, key.Settings, Start));
+            };
+            var shell = Shell.Start(world, "connect", "work", "--json");
+            world.Files.Reading = null;
+            if (count < moment)
+            {
+                That(moment > 3, "it reads the list too seldom for this check");
+                return;
+            }
+            if (!isUsed) continue;
+            That(!shell.IsOver && Connects(world) == 0, $"{moment}: it does not wait for the next code");
+            world.Files.Contents["profiles/work.json"] = [.. world.Files.Contents["profiles/work.json"], (byte)'\n'];
+            world.Pass(40);
+            shell.Fails(6, "destination_changed", $"{moment}");
+            Same(0, Connects(world), $"{moment}: sign-ins to the server from before");
         }
     }
 

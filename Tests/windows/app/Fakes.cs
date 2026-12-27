@@ -343,6 +343,14 @@ internal sealed class FakeService : IService
     public async Task<Reply> Send(Request request, Func<bool>? isUnwanted = null)
     {
         static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
+        if (request.Op == "connect")
+        {
+            var opening = Opening;
+            Opening = null;
+            opening?.Invoke();
+        }
+        // As `PipeService`.
+        if (isUnwanted?.Invoke() == true) throw new ServiceFailure(null, mayHaveSent: false);
         All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
         if (request is { Op: "disconnect", SessionId: null }) Interlocked.Increment(ref NamelessEnds);
         if (request.Op == "connect")

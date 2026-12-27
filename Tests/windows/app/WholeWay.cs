@@ -21,10 +21,10 @@ internal static class WholeWay
         private readonly PipeService service = new(ServiceManager.IsInstalled);
         public int Connects { get; private set; }
 
-        public Task<PassTunnel.ServiceClient.Reply> Send(PassTunnel.ServiceClient.Request request)
+        public Task<PassTunnel.ServiceClient.Reply> Send(PassTunnel.ServiceClient.Request request, Func<bool>? isUnwanted = null)
         {
             if (request.Op == "connect") Connects++;
-            return service.Send(request);
+            return service.Send(request, isUnwanted);
         }
     }
 

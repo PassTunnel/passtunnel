@@ -25,7 +25,7 @@ internal sealed class Connecting : IConnectorEvents
     private readonly TaskCompletionSource<Failure?> over = new();
     private Task? limit;
     private string? mine;
-    private bool isReplaced, isRefused;
+    private bool hasBegun, isReplaced, isRefused;
     private Connection? last;
 
     /// <param name="conflict">As in `Connector`.</param>
@@ -54,6 +54,9 @@ internal sealed class Connecting : IConnectorEvents
     /// Whether the connection that there is, or will be, is the one that this command has asked for. Only such a one may it end.
     public bool IsOwn => mine != null && !isReplaced && connector.HeldBy(state) == mine;
 
+    /// Whether the server has the sign-in of this command, or may have it. Null if it only waits for what somebody else has begun.
+    public bool? MayHaveSent => hasBegun ? mine != null && connector.MayHaveSent(mine) : null;
+
     /// Why it came to nothing, if that is the profile itself.
     public CommandProblem? Problem { get; private set; }
 
@@ -61,7 +64,9 @@ internal sealed class Connecting : IConnectorEvents
     public void Begin(string? password, string? code, Task? limit)
     {
         this.limit = limit;
+        hasBegun = true;
         connector.Connect(state, password, code, looks: true);
+        // Null if it is over already.
         mine = connector.HeldBy(state);
     }
 
@@ -72,9 +77,9 @@ internal sealed class Connecting : IConnectorEvents
     public async Task<bool> Stop()
     {
         if (!IsOwn) return true;
+        var patience = Task.Delay(Patience, from.Time);
         // Before anything else, so that nothing is sent from here on.
         var stopping = IsOver(connector.Stop(state, mine));
-        var patience = Task.Delay(Patience, from.Time);
         // The app may show it by now, and must not take its end for a loss. One that hangs keeps nobody from the end.
         var telling = from.App.Tell(new(IsEnd: true, state.Id, mine!));
         await Task.WhenAny(stopping, patience);

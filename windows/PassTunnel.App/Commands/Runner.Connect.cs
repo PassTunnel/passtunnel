@@ -106,9 +106,19 @@ internal sealed partial class Runner
         if (isCancelled && isOwn) Say("Cancelling…");
         var isOver = await stopping;
         const string mayBeUp = "The PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.";
-        if (!isCancelled) throw new CommandProblem("timeout", $"{NameOf(profile)} did not connect within {asked.Timeout} seconds.") { Detail = isOver ? null : mayBeUp };
+        var signIn = !profile.SignsIn || connecting.MayHaveSent is not { } mayHave ? null
+            : !mayHave ? "Your sign-in was not sent." : isOver ? "Your sign-in had already been sent." : "Your sign-in may have been sent.";
+        if (!isCancelled)
+            throw new CommandProblem("timeout", $"{NameOf(profile)} did not connect within {asked.Timeout} seconds." + (signIn == null ? "" : $" {signIn}")) { Detail = isOver ? null : mayBeUp };
         if (!isOver) Say(mayBeUp);
-        throw new OperationCanceledException();
+        throw new Interrupted(signIn);
+    }
+
+    /// Ctrl-C while it connects.
+    /// <param name="signIn">What became of the sign-in.</param>
+    private sealed class Interrupted(string? signIn) : OperationCanceledException
+    {
+        public string? SignIn => signIn;
     }
 
     /// What the profile does not keep. It is only used for this connect, and written nowhere.

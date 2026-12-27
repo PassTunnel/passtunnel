@@ -7,8 +7,9 @@ namespace PassTunnel.App.Live;
 public interface IService
 {
     /// The caller wipes the request.
+    /// <param name="isUnwanted">As in `PipeClient.Send`.</param>
     /// <exception cref="ServiceFailure">There is no reply.</exception>
-    Task<Reply> Send(Request request);
+    Task<Reply> Send(Request request, Func<bool>? isUnwanted = null);
 }
 
 /// <param name="state">What the user has to do something about, or null.</param>
@@ -24,11 +25,11 @@ public sealed class ServiceFailure(ServiceState? state, bool mayHaveSent, string
 
 public sealed class PipeService(Func<bool> isInstalled) : IService
 {
-    public async Task<Reply> Send(Request request)
+    public async Task<Reply> Send(Request request, Func<bool>? isUnwanted = null)
     {
         // Not on the caller's thread: opening the pipe can take a while when the service is busy.
         Reply reply;
-        try { reply = await Task.Run(() => PipeClient.Send(request)); }
+        try { reply = await Task.Run(() => PipeClient.Send(request, isUnwanted)); }
         catch (Exception e) { throw Explain(e, isInstalled); }
         return Refusal(reply) is { } refusal ? throw refusal : reply;
     }
@@ -52,6 +53,7 @@ public sealed class PipeService(Func<bool> isInstalled) : IService
             Win32Exception => new(null, false),
             RefusedException { Reply.Code: "no_pipe_for_new_members" } refused => new(ServiceState.Limited, false, refused.Reply.Code),
             RefusedException { Reply.Code: "server_not_trusted" } refused => new(null, false, refused.Reply.Code),
+            RefusedException { Reply.Code: PipeClient.Unwanted } => new(null, false),
             _ => new(null, true)
         };
     }
