@@ -212,9 +212,10 @@ internal sealed record Invocation(string Command)
 
         public string Needs(string what) => Next() ?? throw new UsageProblem($"Missing {what}.", Command);
 
+        /// What is too much is not repeated: it could be a password that somebody thought belongs there.
         public void End()
         {
-            if (Next() is { } more) throw new UsageProblem($"Unexpected argument “{Shown(more)}”.", Command);
+            if (Next() != null) throw new UsageProblem($"“{Command}” does not take that many arguments.", Command);
         }
 
         /// Without what stands after "=": it could be a password that was typed with the wrong name.
