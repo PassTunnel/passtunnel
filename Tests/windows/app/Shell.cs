@@ -101,8 +101,17 @@ internal sealed class Shell : ITerminal, IOpenApp
     {
         var line = Ends(exit, what);
         That(line.Length > 0 && !line.Contains('\n'), $"{what}: not one line: {line}");
-        return JsonNode.Parse(line)!;
+        var json = JsonNode.Parse(line)!;
+        That(IsSorted(json), $"{what}: the keys are not sorted: {line}");
+        return json;
     }
+
+    private static bool IsSorted(JsonNode? node) => node switch
+    {
+        JsonObject fields => fields.Select(field => field.Key).SequenceEqual(fields.Select(field => field.Key).Order(StringComparer.Ordinal)) && fields.All(field => IsSorted(field.Value)),
+        JsonArray items => items.All(IsSorted),
+        _ => true
+    };
 
     /// The code of its error, and what a person reads.
     public string Fails(int exit, string code, string what = "")

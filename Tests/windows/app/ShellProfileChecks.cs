@@ -325,12 +325,26 @@ internal static class ShellProfileChecks
         world.Pass(90);
         That(work.IsUp, $"it did not come back: {work.Connection}");
         Same("alice bob", string.Join(' ', world.Service.Connects.Select(asked => asked.UserName)), "who signs in");
+        // The same in the last moment before the sign-in, and the app hears nothing of it.
+        world.Service.End("work");
+        var changed = 0;
+        world.Service.AnswersStatus = () =>
+        {
+            if (work.Connection is Connection.Connecting && changed++ == 0) Store(world).Change("work", new ProfileChange { UserName = "carol" });
+            return Task.FromResult(world.Service.Status);
+        };
+        world.Pass(120);
+        world.Service.AnswersStatus = null;
+        That(changed > 0 && work.IsUp, $"changed {changed} times, and is {work.Connection}");
+        Same("alice bob carol", string.Join(' ', world.Service.Connects.Select(asked => asked.UserName)), "who signs in after a change in the last moment");
+        Same("carol", work.UserName, "the user name in the app");
+
         // One that somebody turns off does not come back.
         world.Service.End("work");
         world.Pass(3);
         Set(world, "work", "auto_reconnect=false");
         world.Pass(120);
-        Same(2, world.Service.Connects.Count(), "tries after it was turned off");
+        Same(3, world.Service.Connects.Count(), "tries after it was turned off");
     }
 
     // MARK: add, import and export
@@ -473,6 +487,15 @@ internal static class ShellProfileChecks
         Same("8 ask ask", $"{after.Data["totp"]!["digits"]} {after.Data["password_mode"]} {after.Data["otp_mode"]}", "what is asked for");
         That(shell.Errors.Contains("passtunnel secret lab password") && shell.Errors.Contains("passtunnel secret lab totp") && shell.Errors.Contains("username=alice"), shell.Errors);
 
+        // The import takes them out of the configuration. Whatever is still in there, from wherever, does not go to somebody else.
+        var stored = JsonNode.Parse(world.Files.Contents["profiles/work.json"])!;
+        var inside = Encoding.UTF8.GetBytes(Profile.Replace("auth-user-pass\n", $"<auth-user-pass>\nalice\n{Password}\n</auth-user-pass>\n"));
+        stored["config"] = Convert.ToBase64String(world.Protector.Protect(inside, "configuration"));
+        world.Files.Contents["profiles/work.json"] = Encoding.UTF8.GetBytes(stored.ToJsonString());
+        Shell.Start(world, "export", "work", "-o", path).Ends(0);
+        var config = Encoding.UTF8.GetString(Convert.FromBase64String((string)JsonNode.Parse(File.ReadAllText(path))!["files"]!["config.ovpn"]!));
+        That(config.Contains(KeyText) && !config.Contains(Password) && !config.Contains("alice"), "what the configuration had for the sign-in is in the file");
+
         AccountChecks.Add(world);
         Shell.Start(world, "export", "mail", "-o", path).Ends(0);
         That(!File.ReadAllText(path).Contains("alice"), "the user name is in it");
@@ -602,6 +625,19 @@ internal static class ShellProfileChecks
         Shell.Start(world, "rm", "work", "-y").Ends(0);
         world.Pass(60);
         Same(1, world.Service.Connects.Count(), "sign-ins of a deleted profile");
+
+        // The same, but the app hears nothing of it.
+        world = new World();
+        work = world.Add();
+        world.Connect(work);
+        world.Pass(1);
+        world.Disconnect(work);
+        world.Connect(work);
+        That(work.Connection is Connection.WaitingForCode, $"it does not wait: {work.Connection}");
+        Store(world).Delete("work", new Networks(world.Files), new ActivityLog(world.Files, world.Time));
+        world.Pass(60);
+        Same(1, world.Service.Connects.Count(), "sign-ins of a profile that is gone");
+        Same(Texts.ProfileGone, Failed(work).Reason, "why");
 
         // So does a command.
         world = new World();

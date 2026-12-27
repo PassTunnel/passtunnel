@@ -109,7 +109,15 @@ internal sealed partial class Runner
 
     private void WriteLine(string text) => from.Terminal.Output.WriteLine(text);
     private void Say(string text) => from.Terminal.Errors.WriteLine(text);
-    private void WriteJson(object value) => WriteLine(JsonSerializer.Serialize(value, CommandLine.Json));
+    private void WriteJson(object value) => WriteLine(JsonSerializer.Serialize(Sorted(JsonSerializer.SerializeToNode(value, CommandLine.Json)), CommandLine.Json));
+
+    /// The keys of every object in the order that docs/CLI-JSON.md promises. What comes from the library has none.
+    private static JsonNode? Sorted(JsonNode? node) => node switch
+    {
+        JsonObject fields => new JsonObject(fields.OrderBy(field => field.Key, StringComparer.Ordinal).Select(field => KeyValuePair.Create(field.Key, Sorted(field.Value)))),
+        JsonArray items => new JsonArray([.. items.Select(Sorted)]),
+        _ => node?.DeepClone()
+    };
 
     private Task<int> Run() => asked.Command switch
     {
@@ -272,7 +280,7 @@ internal sealed partial class Runner
     private object SettingsOf(StoredProfile profile) => new
     {
         is_default = profile.Id == Standard, password_saved = profile.Password != null,
-        profile = profile.Data.OrderBy(field => field.Key, StringComparer.Ordinal).ToDictionary(field => field.Key, field => field.Value),
+        profile = profile.Data,
         remote = profile.IsAccount ? null : profile.Server, totp_saved = profile.CodeSecret != null
     };
 
