@@ -1082,8 +1082,8 @@ command connect only to:
 - **Apple's time server (`time.apple.com`), only when you ask:** `passtunnel diagnose --check-clock`
   or the MCP tool `diagnose` with `check_clock`. One SNTP request
   that carries no information about your Mac (not even its time: a random number takes its place),
-  and an answer that does not echo that number is ignored. On Linux the NTP server the system is set
-  up with is asked instead, and the gateway is never asked.
+  and an answer that does not echo that number is ignored. On Linux and Windows the time server the system is set
+  up with is asked instead (on Windows `time.windows.com` if none is), and the gateway is never asked.
 - **GitHub, for updates** (below).
 
 The last clock measurement of a profile is kept in its folder (`clock.json`, `0600`): the offset in

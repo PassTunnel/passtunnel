@@ -46,20 +46,30 @@ passtunnel code       [ID] [-c|--copy] [--json]
 passtunnel copy       ID username|password|code
 passtunnel list       [--json] [-q|--quiet]
 passtunnel show       ID [--json]
+passtunnel set        ID key=value… [--json]
+passtunnel add        NAME --type code [--json]
+passtunnel import     FILE [--name NAME] [--json]
+passtunnel export     ID [-o FILE] [--json]
+passtunnel rm         ID [-y|--yes] [--json]
+passtunnel secret     ID password|totp [--json]
+passtunnel default    [ID] [--json]
 passtunnel log        ID [-f|--follow] [-n N] [--activity] [--json]
+passtunnel route      TARGET [--json]
+passtunnel diagnose   [--check-clock] [--json]
 passtunnel update     [--check] [-y|--yes] [--json]
 passtunnel version    [--json]
+passtunnel completion powershell
 passtunnel help       [COMMAND]
 ```
 
-The names, options, answers, JSON and exit codes are the Mac's, so [CLI-JSON.md](CLI-JSON.md) holds here too, and so do its short forms (`ls`, `on`, `up`, `off`, `down`, `otp`, `logs`), `--no-input` and `PASSTUNNEL_NO_INPUT`.
+The names, options, answers, JSON and exit codes are the Mac's, so [CLI-JSON.md](CLI-JSON.md) holds here too, and so do its short forms (`ls`, `on`, `up`, `off`, `down`, `otp`, `logs`, `remove`, `delete`), `--no-input` and `PASSTUNNEL_NO_INPUT`.
 What is different on Windows is on this page. The JSON has fewer fields, because the app for Windows can do less, and the messages are in English only, like the app.
 
-The argument is the **id** of a profile, as on the Mac: `work` for the profile "Work". Somebody who types the name instead hears the id. Without an id the command takes the only profile that there is, because there is no default profile on Windows;
-with several it says so (exit code 2). `code` takes the only one with codes.
+The argument is the **id** of a profile, as on the Mac: `work` for the profile "Work". Somebody who types the name instead hears the id. Without an id the command takes the [default profile](#profiles), or the only one that there is;
+with several and no default it says so (exit code 2). `code` takes the default if it has codes, or the only one that has.
 
-- **`list`** needs no service: `auto_reconnect`, `id`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
-- **`status`** asks the service once, about all connections, and gives up after 10 seconds. Any number of profiles can have the state `connected`: `auto_reconnect`, `id`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
+- **`list`** needs no service: `auto_reconnect`, `id`, `is_default`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+- **`status`** asks the service once, about all connections, and gives up after 10 seconds. Any number of profiles can have the state `connected`: `auto_reconnect`, `id`, `is_default`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
   With an id it is that one alone, and the exit code is 3 if it is not connected.
 
 Both only read. They start no app, do not touch one that runs, and decrypt nothing: no password, code, secret, key or configuration is in what they print, and neither are the words of a server, which can say anything.
@@ -154,11 +164,45 @@ Nothing to disconnect is no error. `--all` is for all profiles that are here. A 
 
 **The words of others** are never among ours. What a server answers, and the words of OpenVPN, are on a line of their own, in quotation marks, and in the JSON in `reply` or `reason`. A quotation mark in them cannot end ours. Whatever looks like a credential is `<redacted>` there, as [in the log](#code-copy-show-and-log). Characters that could change something in a terminal are left out everywhere, from the names of profiles too.
 
+### Profiles
+
+`set`, `add`, `import`, `export`, `rm`, `secret` and `default` do what the window does, and `passtunnel` needs neither the window nor, except for `rm`, the service. Such a command holds [the files](#what-it-stores), reads the profile as it is at that moment, and writes it.
+
+**An open app hears of it** and shows the profile as it is now. It also reads all of them again when its window comes to the front, so one that has heard nothing is not far behind.
+
+- **An editor that is open** stays, with what was typed. Save writes only what the user has changed there, so a setting that `passtunnel` has changed meanwhile stays too. Of the same setting, the last one counts.
+- **A connection that is there goes on** as it was made. The next one has the new settings. A lost connection that the app is about to make again is made with them, or not at all if `auto_reconnect` is off by then.
+- **A profile that was deleted** is not written again by an editor, and not connected by a command or an app that was waiting for a code with it.
+
+What each of them does here:
+
+- **`set`** has these keys: `name`, `order` (the place in the list), `username`, `password_mode`, `otp_mode`, `digits`, `period`, `algorithm`, and for a VPN `otp_delivery`, `otp_template` and `auto_reconnect`. The other keys of the Mac are refused, because PassTunnel would do nothing with them on Windows. All settings of one command are saved, or none.
+  `password_mode=ask` and `otp_mode=ask` or `none` delete what was saved, and one line says so. The way back is `passtunnel secret`. An error never repeats a value.
+- **`add`** creates an account. A VPN on Windows needs a file, so it comes with `import`.
+- **`import`** takes an `.ovpn` file, or a `.passtunnel` file of any system, by its ending or by what is in it. What the file does not bring, a password or a code, is asked for at each connect until `secret` saves it, and one line says how. Without a user name `connect` says what to do (`credentials_missing`), and the app opens the editor.
+  `skipped` also has the lines that only the service on Windows leaves out, with the reason `windows`. A profile that takes [files from another folder](#adding-a-profile) needs a person who agrees at the terminal, and there is no option for that: otherwise `input_required`. Settings of the Mac that do nothing here are named on stderr.
+- **`export`** writes `ID.passtunnel` in the current folder, or the file after `-o`, over one that is there, as on the Mac. User name, password and code secret are not in it. **The private key of the VPN is**, because nobody could connect without it.
+- **`rm`** asks, or needs `--yes`. It ends the connection of the profile first. If the service does not say whether there is one, nothing is deleted (`helper_unavailable`), because a connection without its profile would be hard to end. Without the service there is none. The file, what was saved, the activity and the entry as the default go together.
+- **`secret`** asks at the terminal, and what is typed is not shown. With a file or another program as its input it takes all of that, without the end of the line: `passtunnel secret work totp < secret.txt`. It has to be UTF-8.
+  Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards, so such a password is better typed. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. After a code secret a person at a terminal sees the current code, to compare it.
+- **`default`** is only for the command line. The window does not show it.
+
+If the files are not free within 5 seconds, or the disk is full, it is `file_error` and nothing was changed.
+
+### `route`, `diagnose` and `completion`
+
+- **`route`** asks Windows which way it would take to an address, a network or a host name, which Windows looks up first. A way through a connection of PassTunnel has the name of the profile. For that it asks the service, and without one it says so and goes on. `via` is also `tunnel` for the adapter of another VPN, as far as Windows says that it is one.
+- **`diagnose`** connects nothing: the version of PassTunnel and of Windows (`windows_version`), whether the service answers (`helper`, with `state`, `responding` and `error`), whether the PC is online, and for each profile what would keep it from connecting. `damaged` has the files of profiles that cannot be read. The exit code is 0, whatever it finds.
+  `--check-clock` also asks the time server that Windows is set up with, or `time.windows.com`, once and only then. The question says nothing about this PC, not even its time. In a company network Windows can take the time from its domain, and the command asks the one above all the same.
+- **`completion powershell`** prints a script that completes commands, options and ids with Tab, in PowerShell 7 and in 5.1. For every new window, this line goes into the file that `$PROFILE` names: `passtunnel completion powershell | Out-String | Invoke-Expression`.
+
+There is no `pin` and `unpin`, because PassTunnel has one icon for all profiles, no `helper`, because the installer looks after the service, no `secret-store`, because Windows encrypts, and no `mcp`. Each says so, with the exit code 2.
+
 ### `code`, `copy`, `show` and `log`
 
 - **`code`** prints the code and the seconds that are left, and to a file or a program the code alone. It does not count as used by that: the app does not know what becomes of it. `code -c` and `copy` put it on the clipboard as [the app does](#clipboard). The command is over long before it has to go from there again, so a second
   `passtunnel` without a window stays for that time, and up to five minutes longer if another program does not let go of the clipboard. A silent update [waits](WINDOWS_INSTALLER.md#by-itself) for it, as for every `passtunnel`.
-- **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `is_default`, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: there is no default profile, everything is encrypted, and the configuration is no file that somebody could open.
+- **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: everything is encrypted, and the configuration is no file that somebody could open.
 - **`log`** prints what PassTunnel did for a profile: connecting, codes, the sign-in, the reason for an end, by the app and by the command. That is what the Mac shows with `--activity`, which is accepted here and changes nothing. `source` is always `activity`. `--follow` works with it, unlike on the Mac.
   Whatever looks like a credential comes out as `<redacted>`, in the text and in the JSON: the saved password and code secret of the profile, tokens and answers to a challenge of OpenVPN, and what stands behind `password=`, `otp:` and the like. All but the first two are not even in the file. Where Windows cannot decrypt what is saved, over SSH for example, only the last two.
   OpenVPN's own log, which is the Mac's `raw`, belongs to the service, and only administrators can read it: `%ProgramFiles%\PassTunnel\state\openvpn.log`.
@@ -201,6 +245,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `networks.json` | the address, networks and DNS that the last connection of each profile had, for [the question about an overlap](#several-at-once). What was left out the last time, beside another VPN for example, is kept from before. Gone with the profile, and when it gets another file |
 | `reconnect.json` | while lost connections are made again, and after that was given up: for each profile which try, when, why. For the command alone. The app deletes it at its start |
 | `settings.json` | the settings |
+| `default.json` | the id of the default profile, for `passtunnel`. Gone with the profile |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
 | `attempts.json` | which update did not work or was handed to the service, how often it failed or closed the app for nothing, and when it may be tried again |
 | `updates.json` | when it was last asked whether there is a newer version, which, whether it can be installed from the app, and whether there was none |
@@ -210,7 +255,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another
   program of the same user can: Windows has no boundary there.
 - A file is written beside the old one and then takes its place, so it is always the old one or the new one.
-- **The app and `passtunnel` write the same files.** Whoever changes `used-codes`, `session.json`, `networks.json` or the activity has `changing` open meanwhile, and reads the file anew first, so nothing of the other one is lost. If one does not get it within 5 seconds, it sends no code, and for the next half minute it tries only for a moment each time, so that the waits of one connect do not add up: a code that cannot be written down is not sent. The other files it leaves as they are, also when one of them cannot be read or written. Then a line is missing in the activity, the next start asks once more about an overlap, or the app takes a connection for one of another program: it shows it, and does not make it again when it is lost.
+- **The app and `passtunnel` write the same files.** Whoever changes a profile, `default.json`, `used-codes`, `session.json`, `networks.json` or the activity has `changing` open meanwhile, and reads the file anew first, so nothing of the other one is lost. If one does not get it within 5 seconds, it sends no code, and for the next half minute it tries only for a moment each time, so that the waits of one connect do not add up: a code that cannot be written down is not sent. The other files it leaves as they are, also when one of them cannot be read or written. Then a line is missing in the activity, the next start asks once more about an overlap, or the app takes a connection for one of another program: it shows it, and does not make it again when it is lost.
 - **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
 - Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account, and a profile that asks for something, as damaged and leaves it alone. Such a
   profile has `"version": 2` for that: 0.9.2 would send its password without the code. All other files keep version 1.
@@ -394,8 +439,8 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 - Make a connection again when the server asks for a new sign-in. The service's answer does not tell a server that only wants a new code from one that has refused the old session.
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Show what happened to a profile before the app was started. The list in the window begins anew with each start; `passtunnel log` has all of it.
-- Add, change or delete a profile with `passtunnel`. The app does that. The commands that are there are [above](#command-line).
-- Share files (`.passtunnel`), groups, a check whether the clock is right, a question before a secret is used (Windows Hello), asking for the user name.
+- Open or save share files (`.passtunnel`) and check the clock in the window. [`passtunnel`](#profiles) can do both.
+- Groups, a question before a secret is used (Windows Hello), asking for the user name.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
 ## Checks
@@ -403,7 +448,7 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 | Where | What |
 |---|---|
 | `Tests/windows/app` with the library | the logic, with a made-up clock, service and clipboard. Runs on a Mac too |
-| the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance, and for `passtunnel` the question at a terminal and the programs that it leaves behind |
+| the same with `windows` | the real DPAPI, clipboard, screen, pipe and single instance, and for `passtunnel` the question at a terminal, the input from another program, the programs that it leaves behind, the way to an address and the completion in both PowerShells |
 | the same with `whole` | the app without its window and the real service: a standard user imports a profile, connects with a code, uses a page and a name behind the server, starts the app again, connects with the next code and quits. Then it loses the connection and makes it again: `openvpn.exe` is killed, a route is taken away, the server goes silent, the process is held for 40 seconds, which is the closest a runner comes to sleep, and at the end the PC gets another gateway while the app waits. Each sign-in has a code of its own, and after Cancel none follows. With two connections at once: one ends, or loses its server and comes back by itself, while the other goes on; `status --json` has both, a new app finds both, and quitting ends both. Two in one network, and two with all traffic: the service refuses the second, and the next time the app knows it before it asks for anything. A user outside the group, and one whose service is stopped, get the right page |
 | `Tests/windows/app-pictures` | every view in light and dark, with example data, and what can be dropped on them |
 | `Tests/windows/app-start` | the real window, for a new user and with a stored profile, in light and dark |
