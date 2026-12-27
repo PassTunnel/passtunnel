@@ -314,6 +314,7 @@ internal static class Scenes
         new("20-update-ready", () => Update(settings => settings.IsReady = true)),
         new("20-update-downloading", () => Update(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4))),
         new("20-update-downloading-beta-narrow", () => Update(settings => (settings.Step, settings.Downloaded) = (UpdateStep.Downloading, 0.4), new(1, 10, 12, 12)), Narrow),
+        new("20-update-waiting", () => Update(settings => settings.Step = UpdateStep.Waiting)),
         new("20-update-starting", () => Update(settings => settings.Step = UpdateStep.Starting)),
         new("20-update-installing", () => Update(settings => settings.Step = UpdateStep.Installing)),
         new("20-update-failed", () => Update(settings => settings.Problem = UpdateProblem.Failed)),

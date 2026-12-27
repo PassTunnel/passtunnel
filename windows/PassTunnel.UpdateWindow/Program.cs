@@ -208,7 +208,7 @@ internal static unsafe class Program
         var version = Watch.VersionOf(Last);
         var (head, body) = next switch
         {
-            Stage.Installing => (version == null ? "Installing the update" : $"Installing version {version}", "PassTunnel opens again by itself. This takes a minute or two."),
+            Stage.Installing => (version == null ? "Installing the update" : $"Installing version {version}", "PassTunnel opens again by itself in a moment."),
             Stage.Opening => ("Opening PassTunnel", "This takes a moment."),
             Stage.Installed => (version == null ? "The update is installed" : $"Version {version} is installed", "PassTunnel did not open by itself."),
             Stage.NotInstalled => ("The update was not installed", "The version you have still works."),
