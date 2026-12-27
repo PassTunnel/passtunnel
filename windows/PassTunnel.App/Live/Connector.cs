@@ -112,6 +112,9 @@ public sealed class Connector(
         /// Whether the server has the sign-in, or may have it.
         public bool IsSent { get; set; }
 
+        /// `Request.After`, for one that nobody asked for. Null if the service does not know it.
+        public string? After { get; set; }
+
         public Task<bool> RequestStop()
         {
             if (Stopping != null) return Stopping.Task;
@@ -260,6 +263,7 @@ public sealed class Connector(
         var answer = await asking;
         if (answer.Reply is not { } reply) return (true, Failures.Explain(answer.Failure!, sent: false));
         if (TunnelStatus.SessionOf(stored.Id, reply) is { } there) return (true, await Follow(attempt, there));
+        attempt.After = attempt.IsAutomatic && reply.KnowsAfter == true ? TunnelStatus.EndOf(stored.Id, reply)?.SessionId ?? "" : null;
         // From this very answer, before a sign-in is spent: what the window shows can be older.
         var news = (byItself ? Meanwhile(attempt.Profile, reply) : null) ?? conflict(attempt.Profile, reply);
         return (news != null, attempt.IsAutomatic || news == null ? news : news with { Stopped = null });
@@ -449,6 +453,8 @@ public sealed class Connector(
             ShowUp(attempt, reply);
             return await Follow(attempt, null);
         }
+        // Another program has tried it since this one has looked, and nothing was sent. Whatever came of that decides whether another sign-in may follow.
+        if (reply.Code == ConnectCodes.EndedSince) return await Begin(attempt, stored);
         // Made by another program, or by this app before it lost it. Nobody has agreed to its end, and it is what the user wants. This sign-in was not looked
         // at, let alone sent. If that one has ended since, no other follows by itself.
         if (reply.Code == ConnectCodes.AlreadyConnected && await Look(attempt, stored, byItself: true) is (true, var failure)) return failure;
@@ -545,7 +551,7 @@ public sealed class Connector(
                 log?.Add(profile.Id, ActivityEvent.Sending(stored, code != null || stored.AsksCode, attempt.SecondsLeft));
             }
 
-            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id, SessionId: attempt.Session));
+            var answer = await Send(attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id, SessionId: attempt.Session, After: attempt.After));
             if (answer.Reply is { } said) answer = answer with { Reply = Echo.Without(said, password, sent, secret) };
             attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
             if (code != null && !attempt.IsSent)

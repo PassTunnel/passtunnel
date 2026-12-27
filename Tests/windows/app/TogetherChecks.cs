@@ -19,6 +19,7 @@ internal static class TogetherChecks
         ("together: nothing is sent after Ctrl-C, also if the command was waiting for a file", NothingAfterAFile),
         ("together: an app that hangs does not hold up the end", EndsInTime),
         ("together: a sign-in of a command that was refused stops the app, also if the command was killed", RefusedElsewhere),
+        ("together: a sign-in that was refused after the app has looked stops it too", RefusedSince),
         ("together: what a command has in doubt stops the app", DoubtElsewhere),
         ("together: whoever waits for a connection learns whether the sign-in was sent", SaysWhatWasSent),
         ("together: a try whose reply was lost is not repeated, whatever the service says of it", NoOtherTry),
@@ -130,6 +131,39 @@ internal static class TogetherChecks
             Same(before + 1, Connects(world), "the app signs in after a refusal");
             Same((FailureKind.SignInRejected, (StopReason?)StopReason.Refused), (Failed(work).Kind, Failed(work).Stopped), "what the app says");
         }
+    }
+
+    private static void RefusedSince()
+    {
+        foreach (var isOlder in new[] { false, true })
+        {
+            var (world, work) = Ready(secret: null, reconnects: true);
+            world.Service.IsOlder = isOlder;
+            world.Connect(work);
+            world.Pass(600);
+            ReconnectChecks.Drop(world, work);
+            var taken = 0;
+            world.Service.Connect = _ =>
+            {
+                taken++;
+                return Task.FromResult(new Reply("sign_in_refused", null, true));
+            };
+            // The app has looked, and its request is on its way.
+            if (!isOlder) world.Service.Opening = () => world.Service.End("work", null, "sign_in_refused", wasUp: false);
+            world.Pass(600);
+            That(world.Service.Connects.Last().Original.After is { } after ? after.Length == 32 && !isOlder : isOlder, $"what the app says it knows: {world.Service.Connects.Last().Original.After}");
+            Same(isOlder ? 1 : 0, taken, "sign-ins after a refusal");
+            Same((FailureKind.SignInRejected, (StopReason?)StopReason.Refused), (Failed(work).Kind, Failed(work).Stopped), "what the app says");
+        }
+
+        // Somebody has ended it, which is no reason to give up on the next one. And a click is one that somebody wants.
+        var (other, mine) = Ready(secret: null, reconnects: true);
+        other.Connect(mine);
+        That(other.Service.Connects.Last().Original.After == null, "a click says what it knows of");
+        other.Pass(600);
+        ReconnectChecks.Drop(other, mine);
+        other.Pass(60);
+        That(mine.IsUp && Connects(other) == 2, $"it is not made again: {mine.Connection}");
     }
 
     private static void DoubtElsewhere()

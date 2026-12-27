@@ -332,6 +332,9 @@ With `connect` the app says which profile it is (`profileId`: up to 64 small let
   gets `not_connected`. Without the field the service makes a name, and never the same twice. Any other text, and the name of a session or an end that the service still knows of the same user, is a `bad_request`. One that it no longer knows is accepted again, so an app has to make a new one each time. The name gives no right: whose a session is depends on the user alone,
   and the answers are the same whether or not another user has the name.
 - **The last end** (`lastEnd`) is kept for each user until the service stops, and with `all` the last one of each profile (`ends`, 64 at most), in memory alone. In `ends` each has the `detail` of the reply that ended it. It can have words of the server in it, so the app may not show it as it is.
+- **Only if nothing has ended since** (`after` with `connect`). For a sign-in that nobody has asked for, when a lost connection is made again: the app names the last end of this profile that it knows, by its `sessionId`, or gives an empty text if it knows of none. If the service has another one by then, it begins nothing and answers
+  `ended_since`. So a sign-in that a server has just refused to another program is not followed by one of the app that was already on its way. The service looks right before the session begins, and nothing can come in between. Without the field it does not look: whoever clicks wants to connect whatever was before.
+  In the reply to `status` with `all`, `knowsAfter` says that this service takes the field. An older one would refuse the request, so an app does not send it there, and only looks itself.
 - **`status` with `all`** has every session of this user in `sessions`, the oldest first, each as the reply about that one. Without it the reply is about the oldest.
   A message has 256 KiB at most. If servers have sent so much text that all of it does not fit, the oldest details in `ends` go first, then all of them, then what the reply itself says about the oldest session, and last the details and `leftOut` of the sessions, which is cut to its first entry. The routes and names in `tunnel` always stay.
 - **Another version.** The installer replaces app and service together, with the app closed. An app that sends no `profileId` is older than these fields and gets replies without them. The app skips what it does not know
@@ -349,7 +352,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `since`, `connectMilliseconds` | with `connected`: when it came up, and how long that took |
 | `lastEnd` | how this user's last session ended: `profileId`, `at`, `code`, `reason`, `signInSent`, and `connectMilliseconds` if it had come up |
 | `sessionId` | with `connecting` and `connected`, in the reply to the `connect` that made the session however it went, and in each of `ends`: the name of this one connection. `disconnect` can carry it, and then ends no other: the answer is `not_connected`. Without it, `disconnect` ends all sessions of this user |
-| `sessions`, `ends` | only with `all`: see above |
+| `sessions`, `ends`, `knowsAfter` | only with `all`: see above |
 | `signInSent` | see below |
 
 | Code | |
@@ -357,6 +360,7 @@ A reply has a `code`, and for people a `detail`. What the app has to know beside
 | `not_a_member`, `membership_unknown`, `restricted_client` | this client may ask for nothing ([Who may ask](#who-may-ask)). Nothing was looked at |
 | `no_pipe_for_new_members` | from the client, not from the service: it runs, but its second pipe is missing. Nothing was sent |
 | `already_connected` | this profile is connected, or the request names no profile and the user has any session |
+| `ended_since` | another session of this profile has ended since the one in `after`. Nothing was sent |
 | `too_many_connections` | each adapter has a session |
 | `in_use` | somebody else is connected |
 | `full_tunnel_conflict` | both VPNs carry all traffic, or one does and the other has more public addresses than a /8 or routes past its tunnel ([Several connections](#several-connections)). `detail` is the `profileId` of the other session and nothing else |
