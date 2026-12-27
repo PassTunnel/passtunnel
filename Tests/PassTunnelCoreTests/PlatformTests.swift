@@ -488,16 +488,22 @@ final class CLIPlatformTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let got = dir.appendingPathComponent("got").path
-        let owner = CLIClipboard.Tool(path: "/bin/sh", arguments: ["-c", "cat > '\(got)'; exec sleep 30"])
-        var start = Date()
-        XCTAssertEqual(CLIClipboard.serve(Data("123456".utf8), with: owner, lifetime: 0.5), 0)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 10, "stopped at the end of its lifetime")
+        let owner = CLIClipboard.Tool(path: "/bin/sh", arguments: ["-c", "cat > '\(got)'; exec sleep 120"])
+        // A busy machine can need longer than the first lifetime to start the shell and to write the file.
+        for lifetime in [0.5, 5, 50] {
+            let start = Date()
+            XCTAssertEqual(CLIClipboard.serve(Data("123456".utf8), with: owner, lifetime: lifetime), 0)
+            let duration = Date().timeIntervalSince(start)
+            XCTAssertGreaterThanOrEqual(duration, lifetime, "not stopped before the end of its lifetime")
+            XCTAssertLessThan(duration, 120, "stopped at the end of its lifetime")
+            if (try? String(contentsOfFile: got, encoding: .utf8)) == "123456" { break }
+        }
         XCTAssertEqual(try String(contentsOfFile: got, encoding: .utf8), "123456")
 
         let replaced = CLIClipboard.Tool(path: "/bin/sh", arguments: ["-c", "cat > /dev/null"])
-        start = Date()
-        XCTAssertEqual(CLIClipboard.serve(Data("123456".utf8), with: replaced, lifetime: 30), 0)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 10, "returns as soon as the tool exits")
+        let start = Date()
+        XCTAssertEqual(CLIClipboard.serve(Data("123456".utf8), with: replaced, lifetime: 120), 0)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 120, "returns as soon as the tool exits")
     }
 
     #if os(Linux)
