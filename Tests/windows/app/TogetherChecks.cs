@@ -326,20 +326,15 @@ internal static class TogetherChecks
         Same("The PassTunnel service did not confirm the end of Work. It may still be connected.", Shell.Start(world, "disconnect", "--all", "--json").Fails(5, "helper_unavailable"), "disconnect --all");
         That(!Events(world).Contains("by_user"), "the log says that it has ended");
 
+        // It came up while its end was wanted.
         (world, _) = Ready(isOpen: false);
-        Slow(world);
-        var shell = Shell.Start(world, "connect", "work").Cancel();
-        world.Service.Reset();
-        (world, _) = Ready(isOpen: false);
-        Slow(world);
-        shell = Shell.Start(world, "connect", "work", "--timeout", "5");
+        var reply = Slow(world);
         world.Service.Disconnect = Refuse;
-        var asking = world.Service.Connect;
-        world.Pass(4);
-        That(!shell.IsOver, "too early");
-        // The app's own connect gets no answer any more either.
-        world.Pass(12);
-        shell.Ends(7);
+        var shell = Shell.Start(world, "connect", "work").Cancel();
+        world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow() });
+        reply.SetResult(FakeService.Connected);
+        world.Pass(2);
+        shell.Ends(130);
         That(shell.Errors.Contains("The PassTunnel service did not confirm the end."), shell.Errors);
     }
 

@@ -53,7 +53,7 @@ passtunnel help       [COMMAND]
 ```
 
 The names, options, answers, JSON and exit codes are the Mac's, so [CLI-JSON.md](CLI-JSON.md) holds here too, and so do its short forms (`ls`, `on`, `up`, `off`, `down`, `otp`, `logs`), `--no-input` and `PASSTUNNEL_NO_INPUT`.
-What is different on Windows is on this page. The JSON has fewer fields, because the app for Windows can do less.
+What is different on Windows is on this page. The JSON has fewer fields, because the app for Windows can do less, and the messages are in English only, like the app.
 
 The argument is the **id** of a profile, as on the Mac: `work` for the profile "Work". Somebody who types the name instead hears the id. Without an id the command takes the only profile that there is, because there is no default profile on Windows;
 with several it says so (exit code 2). `code` takes the only one with codes.

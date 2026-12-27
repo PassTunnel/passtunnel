@@ -73,13 +73,16 @@ internal sealed class Connecting : IConnectorEvents
     {
         if (!IsOwn) return true;
         // Before anything else, so that nothing is sent from here on.
-        var stopping = connector.Stop(state, mine);
+        var stopping = IsOver(connector.Stop(state, mine));
         var patience = Task.Delay(Patience, from.Time);
         // The app may show it by now, and must not take its end for a loss. One that hangs keeps nobody from the end.
         var telling = from.App.Tell(new(IsEnd: true, state.Id, mine!));
         await Task.WhenAny(stopping, patience);
         await Task.WhenAny(telling, Task.Delay(ForTheApp, from.Time));
         return stopping.IsCompleted && await stopping && !isRefused;
+
+        // `WhenAny` would hear of the end on another thread first.
+        static async Task<bool> IsOver(Task<bool> stopping) => await stopping;
     }
 
     /// The app can have changed the profile, or deleted it, while somebody typed a password here or while this waited for a code. Asked right before each sign-in.
