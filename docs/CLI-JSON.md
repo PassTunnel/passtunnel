@@ -773,6 +773,9 @@ stored configuration (kept there as comments, see
 `management`, `environment` (a `setenv` for scripts) and, on Windows only, `windows` (the service there leaves it out). A line that refuses the file fails the
 command with `config_invalid` instead, its message listing every such line.
 
+The file that `export` writes has no password and no TOTP secret, but the private key of the VPN. Only the user who has exported
+it can read it.
+
 `connect`, `disconnect` and `toggle` always waited for the result; `--wait` makes that explicit and
 `--timeout` bounds it. A `connect` that runs out of time stops the half-started connection and
 fails with `timeout`; a connection that was already on its way (started in the app or another

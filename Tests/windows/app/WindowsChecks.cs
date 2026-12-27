@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -40,7 +41,8 @@ internal static class WindowsChecks
         ("the entry to start with Windows is made and removed", Startup),
         ("the service is asked through its real pipe", Pipe),
         ("Windows says which way it takes to an address", Routes),
-        ("the completion works in both PowerShells", Completes)
+        ("the completion works in both PowerShells", Completes),
+        ("an exported file is for this user alone, also in a folder of everybody", OnlyForThisUser)
     ];
 
     private static void Routes()
@@ -60,6 +62,41 @@ internal static class WindowsChecks
         _ = computer.RouteTo(IPAddress.Parse("2001:db8::1"));
         That(computer.Resolve("localhost", default).GetAwaiter().GetResult().Any(IPAddress.IsLoopback), "its own name");
         That(computer.IsOnline == true, "it is not online");
+    }
+
+    private static void OnlyForThisUser()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-checks-");
+        var path = Path.Combine(folder.FullName, "work.passtunnel");
+        using var user = WindowsIdentity.GetCurrent();
+        var (everyone, system) = (new SecurityIdentifier(WellKnownSidType.WorldSid, null), new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+        var shared = folder.GetAccessControl();
+        shared.AddAccessRule(new(everyone, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        folder.SetAccessControl(shared);
+        IReadOnlyList<string> Who() => [.. new FileInfo(path).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Select(rule => $"{rule.AccessControlType} {rule.IdentityReference}").Order(StringComparer.Ordinal)];
+        File.WriteAllText(path, "before");
+        That(Who().Contains($"Allow {everyone}"), "this check shows nothing: the folder gives its files no rights");
+        foreach (var isNew in new[] { false, true })
+        {
+            if (isNew) File.Delete(path);
+            PrivateFile.Write(path, "after"u8);
+            Same("after", File.ReadAllText(path), $"new: {isNew}, content");
+            Same(string.Join(", ", new[] { $"Allow {user.User}", $"Allow {system}" }.Order(StringComparer.Ordinal)), string.Join(", ", Who()), $"new: {isNew}, who has rights");
+            var rights = new FileInfo(path).GetAccessControl();
+            That(rights.AreAccessRulesProtected && user.User!.Equals(rights.GetOwner(typeof(SecurityIdentifier))), $"new: {isNew}, the folder can give it others, or it is of somebody else");
+        }
+        // Somebody has it open and does not share it. Then it stays as it is, and nothing is left beside it.
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var isWritten = true;
+            try { PrivateFile.Write(path, "never"u8); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { isWritten = false; }
+            That(!isWritten, "it says nothing");
+        }
+        Same("after", File.ReadAllText(path), "content that could not be replaced");
+        Same("work.passtunnel", string.Join(' ', folder.GetFiles().Select(file => file.Name)), "files");
+        folder.Delete(recursive: true);
     }
 
     private static void Completes()

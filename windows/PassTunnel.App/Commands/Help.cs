@@ -17,7 +17,7 @@ internal static class Help
         ("set", "passtunnel set ID key=value… [--json]", "Change settings, e.g. username=alice auto_reconnect=true."),
         ("add", "passtunnel add NAME --type code [--json]", "Create an account, which can have a user name, a password and one-time codes, and no VPN."),
         ("import", "passtunnel import FILE [--name NAME] [--json]", "Import an .ovpn/.conf file or a shared .passtunnel profile."),
-        ("export", "passtunnel export ID [-o FILE] [--json]", "Export a profile as a .passtunnel file (no passwords or secrets)."),
+        ("export", "passtunnel export ID [-o FILE] [--json]", "Export a profile as a .passtunnel file, with the VPN’s private key and without your password and TOTP secret."),
         ("rm", "passtunnel rm ID [-y|--yes] [--json]", "Delete a profile and its saved password and TOTP secret. Its connection ends."),
         ("secret", "passtunnel secret ID password|totp [--json]", "Save a password or TOTP secret. Asks for it on a terminal, and reads standard input otherwise."),
         ("default", "passtunnel default [ID] [--json]", "Show or set the default profile."),
@@ -62,7 +62,8 @@ internal static class Help
                     + "\n  password_mode and otp_mode delete what was saved. “passtunnel secret” saves it and changes them back."
                     + "\n  Every program of this user can read an argument. A password or secret is none: use “passtunnel secret”.",
                 "import" => text + "\n  What the file does not have is asked for at each connect until “passtunnel secret” saves it.",
-                "export" => text + "\n  Without -o it is ID.passtunnel in the current folder. The private key of the VPN is in it.",
+                "export" => text + "\n  Without -o it is ID.passtunnel in the current folder. Only you can read the file, on a drive that keeps rights."
+                    + "\n  Keep it to yourself all the same: the private key in it is part of how you sign in.",
                 "secret" => text + "\n  For example: Get-Content secret.txt | passtunnel secret ID totp",
                 "completion" => text + "\n  For this window: passtunnel completion powershell | Out-String | Invoke-Expression"
                     + "\n  For every window, add that line to the file that $PROFILE names.",

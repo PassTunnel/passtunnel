@@ -31,6 +31,7 @@ internal static class ShellProfileChecks
         ("shell import: files from another folder only if a person agrees", Outside),
         ("shell import: an app that looks at the same moment does not end the connection", ImportsAndConnects),
         ("shell export: comes back as the same profile, without a secret", Exports),
+        ("shell export: only this user can read the file, and it is a whole one", ExportsPrivately),
         ("shell export: a file of the Mac", FromMac),
         ("shell import: a shared file cannot take in files of this PC", TakesNothing),
         ("shell rm: asks, and takes everything with it", Removes),
@@ -506,6 +507,76 @@ internal static class ShellProfileChecks
         That(world.Protector.GivenOut.All(ProfileChecks.IsWiped), "something was not wiped");
         var other = new World(world.Files, new FakeProtector("bob"));
         Shell.Start(other, "export", "work", "-o", path, "--json").Fails(1, "keychain_error");
+    }
+
+    private static void ExportsPrivately()
+    {
+        var world = new World();
+        world.Add();
+        var folder = Directory.CreateDirectory(Path.Combine(Folder, "export")).FullName;
+        var path = Path.Combine(folder, "work.passtunnel");
+        // There is one already that everybody can read. On Windows `WindowsChecks` looks at the rights.
+        File.WriteAllText(path, "before");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, (UnixFileMode)0b110_100_100);
+        foreach (var isNew in new[] { false, true })
+        {
+            if (isNew) File.Delete(path);
+            var shell = Shell.Start(world, "export", "work", "-o", path);
+            shell.Ends(0);
+            Same("Keep it to yourself: the private key of the VPN is in it.\n", shell.Errors, "what it says");
+            if (!OperatingSystem.IsWindows()) Same((UnixFileMode)0b110_000_000, File.GetUnixFileMode(path), $"new: {isNew}, who can read it");
+            That(File.ReadAllText(path).Contains("passtunnel_profile"), "it is not a whole one");
+            Same("work.passtunnel", string.Join(' ', Directory.GetFiles(folder).Select(Path.GetFileName)), "files");
+        }
+        // It cannot take that place: then nothing of it stays, and what was there does.
+        var taken = Directory.CreateDirectory(Path.Combine(folder, "taken")).FullName;
+        File.WriteAllText(Path.Combine(taken, "own.txt"), "own");
+        That(Shell.Start(world, "export", "work", "-o", taken, "--json").Fails(1, "file_error").Contains("could not be written"), "over a folder");
+        Same("own.txt taken work.passtunnel", string.Join(' ', Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Select(Path.GetFileName).Order()), "what is there");
+        // An account has no key.
+        AccountChecks.Add(world);
+        var account = Shell.Start(world, "export", "mail", "-o", path);
+        account.Ends(0);
+        Same("", account.Errors, "of an account");
+        Directory.Delete(folder, recursive: true);
+    }
+
+    /// Somebody else has made the file.
+    private static void ImportStaysReadable()
+    {
+        var world = new World();
+        var values = new JsonNode?[]
+        {
+            null, true, 0, -1, 5, 8, 11, 601, 2147483647, 2147483648, -2147483649, long.MaxValue, 1e300, 0.5, "", "x", "\ufeff", "2147483648", new string('x', 100_000), new JsonArray(1), new JsonObject { ["digits"] = 1 }
+        };
+        var (taken, refused) = (0, 0);
+        foreach (var key in Runner.Settable.Concat(["id", "type", "totp", "config_source_name", "health_host", "mark", "set_routes", "server", "order_"]))
+            foreach (var value in values)
+            {
+                var settings = new JsonObject { ["name"] = "Work", ["type"] = "openvpn", ["otp_mode"] = "totp", ["totp"] = new JsonObject { ["digits"] = 6, ["period"] = 30, ["algorithm"] = "sha1" } };
+                if (key is "digits" or "period" or "algorithm") settings["totp"]![key] = value?.DeepClone();
+                else settings[key] = value?.DeepClone();
+                var share = new JsonObject
+                {
+                    ["passtunnel_profile"] = 1, ["profile"] = settings, ["files"] = new JsonObject { ["config.ovpn"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(Profile)) }
+                };
+                var text = value?.ToJsonString() ?? "null";
+                var what = $"{key}: {text[..Math.Min(text.Length, 30)]}";
+                var shell = Shell.Start(world, "import", Write("odd.passtunnel", share.ToJsonString()));
+                That(shell.IsOver, $"{what}: it is not over");
+                if (shell.Exit == 0) taken++;
+                else
+                {
+                    refused++;
+                    Same(1, shell.Exit, $"{what}: {shell.Errors}");
+                }
+                var store = Store(world);
+                Same((shell.Exit == 0 ? 1 : 0, 0), (store.All.Count, store.Damaged.Count), $"{what}: the profiles");
+                if (store.All.SingleOrDefault() is not { } made) continue;
+                That(made.Order == 0 && made.Mark is { Length: 32 }, $"{what}: it has brought its place or its mark");
+                Shell.Start(world, "rm", made.Id, "-y").Ends(0);
+            }
+        That(taken > 20 && refused > 20, $"taken: {taken}, refused: {refused}");
     }
 
     private static void FromMac()

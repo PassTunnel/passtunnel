@@ -935,8 +935,9 @@ the masked log, the compiled-in paths); this is what differs. The details are in
 - **Share files (`.passtunnel`) never contain credentials.** No password, no TOTP secret, no user
   name, and no `<auth-user-pass>` or `<http-proxy-user-pass>` block: both are removed from the
   configuration on export. They do contain the connection settings and, for OpenVPN, the
-  configuration file with any embedded certificates and keys, so they are written with `0600` and
-  should be shared like the original `.ovpn`. On import, only `config.ovpn` is taken from the file,
+  configuration file with any embedded certificates and keys, so they are written with `0600` (on
+  Windows with rights for this user and the system only) and should be shared like the original
+  `.ovpn`. On import, only `config.ovpn` is taken from the file,
   it must already be self-contained, and an `<auth-user-pass>` block (the sender's sign-in, in a file
   exported by an earlier version) is dropped.
 - **Clipboard.** `passtunnel copy ID password` copies an account’s saved password **without a prompt

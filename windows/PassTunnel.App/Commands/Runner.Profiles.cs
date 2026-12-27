@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.App.Windows;
 using PassTunnel.CoreInterface;
 using PassTunnel.ServiceClient;
 
@@ -324,12 +325,16 @@ internal sealed partial class Runner
         {
             if (!profile.IsAccount) clean = Library.WithoutCredentials(config = Open(profile, () => store.Config(profile)));
             file = Library.WriteShare(profile.Data, clean);
-            File.WriteAllBytes(path, file);
+            PrivateFile.Write(path, file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { throw new CommandProblem("file_error", $"“{Shown(path)}” could not be written."); }
         finally { foreach (var part in new[] { config, clean, file }) SecretBytes.Wipe(part); }
         if (asked.Json) WriteJson(new { id = profile.Id, path });
-        else WriteLine($"Exported to {Shown(path)}");
+        else
+        {
+            WriteLine($"Exported to {Shown(path)}");
+            if (!profile.IsAccount) Say("Keep it to yourself: the private key of the VPN is in it.");
+        }
         return 0;
     }
 
