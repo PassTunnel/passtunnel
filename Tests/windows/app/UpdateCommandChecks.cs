@@ -163,10 +163,12 @@ internal static class UpdateCommandChecks
         alone.Installer.Replies.Enqueue(new("already_connected"));
         Error(Run(alone, "--yes --json"), 9, "update_failed");
         That(!alone.Service.Ops.Contains("disconnect"), "--yes counts for a later one");
-        // A service that does not say is asked about.
+        // One that says nothing would not take the update either. Nobody is asked about a connection that perhaps is none.
         var silent = UpdateChecks.Offer();
         silent.Service.Fail(null);
-        Same(1, Run(silent, "", says: true).Questions.Count, "questions without an answer");
+        var none = Run(silent, "--json", says: true);
+        Error(none, 9, "update_unavailable");
+        Same((0, 0), (none.Questions.Count, silent.Releases.Downloaded.Count), "questions and downloads without an answer");
     }
 
     private static void SaysWhy()
@@ -208,11 +210,10 @@ internal static class UpdateCommandChecks
         foreach (var says in new[] { true, false })
         {
             var world = UpdateChecks.Offer();
-            // The first answer is from before the download.
-            var asked = 0;
-            world.Service.AnswersStatus = () => Task.FromResult(asked++ == 0 ? new Reply("disconnected") : FakeService.Connected);
+            // It comes up while the update is downloaded.
+            world.Service.AnswersStatus = () => Task.FromResult(world.Releases.Downloaded.Count == 0 ? new Reply("disconnected") : FakeService.Connected);
             var said = Run(world, "", says);
-            Same((says ? 10 : 4, 1, says ? 1 : 0), (said.Exit, said.Questions.Count, world.Installer.Handed.Count), "after the answer");
+            Same((says ? 10 : 4, 1, 2, says ? 1 : 0), (said.Exit, said.Questions.Count, world.Releases.Downloaded.Count, world.Installer.Handed.Count), "after the answer");
         }
     }
 
@@ -246,8 +247,8 @@ internal static class UpdateCommandChecks
         }
         // While the last question is open.
         var open = UpdateChecks.OfferBeta();
-        var (wants, looks) = (true, 0);
-        open.Service.AnswersStatus = () => Task.FromResult(looks++ == 0 ? new Reply("disconnected") : FakeService.Connected);
+        var wants = true;
+        open.Service.AnswersStatus = () => Task.FromResult(open.Releases.Downloaded.Count == 0 ? new Reply("disconnected") : FakeService.Connected);
         var late = Run(open, "--json", says: true, withBetas: () => wants, whileAsked: () => wants = false);
         Error(late, 4, "cancelled");
         Same((1, 0), (late.Questions.Count, open.Installer.Handed.Count), "questions, and handed over");

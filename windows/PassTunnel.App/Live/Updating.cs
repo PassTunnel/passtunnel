@@ -19,7 +19,7 @@ public sealed class Updating
     private readonly Func<IReadOnlyDictionary<ProfileState, string?>, Task<bool>> disconnect;
     private readonly Action leave;
     private CancellationTokenSource? cancel;
-    private bool isBeta, isLeaving;
+    private bool isBeta;
     private long lastLook;
 
     /// <param name="sessions">What the service calls the connection of each profile. None when there is no answer.</param>
@@ -30,6 +30,9 @@ public sealed class Updating
         (this.app, this.updates, this.updater, this.silent, this.desktop, this.time, this.sessions, this.disconnect, this.leave, shown) =
             (app, updates, updater, silent, desktop, time, sessions, disconnect, leave, app.Settings);
 
+    /// The app ends in a moment, and the window of the update is there or about to be.
+    public bool IsLeaving { get; private set; }
+
     /// Something is just being typed or answered.
     private bool IsTyping => app.Dialog != null || app.Page is ReviewState;
 
@@ -38,7 +41,7 @@ public sealed class Updating
     {
         // Not wanted any more.
         if (isBeta && !shown.GetsBetas) Cancel();
-        if (isLeaving || shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
+        if (IsLeaving || shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
         lastLook = time.GetTimestamp();
         // Not sooner: the setup needs a minute or two, in which nothing would be left to say that it works, and it can still find something in the way.
         if (!IsTyping && updater.Installer is { WaitsForApp: true, Last.ExitCode: null })
@@ -54,14 +57,14 @@ public sealed class Updating
     /// Whoever has the window open sees another one in its place until the next app is there, which opens its own. Nobody misses a window that is closed.
     private async void LeaveForSetup()
     {
-        isLeaving = true;
+        IsLeaving = true;
         if (desktop.IsWindowVisible) await desktop.ShowUpdate();
         if (updater.Installer.WaitsForApp && !IsTyping) leave();
         else
         {
             // The setup has given up meanwhile, and `Tick` says so. Or the user has opened a form, and it tries again after that.
             desktop.HideUpdate();
-            isLeaving = false;
+            IsLeaving = false;
         }
     }
 
@@ -70,7 +73,15 @@ public sealed class Updating
     /// `passtunnel update` has handed one to the service, or `SilentUpdate` had when the user clicked. Its setup waits for this app to end.
     public void Follow()
     {
-        if (shown.Step == UpdateStep.None) Wait(updater.Installer.Last is { ExitCode: null } running ? running.Version : null);
+        if (shown.Step == UpdateStep.None && !Follows()) Wait(null);
+    }
+
+    /// Whoever has asked for the one that is being installed already: the click has what it wants, and the setup waits for this app.
+    private bool Follows()
+    {
+        if (updater.Installer.Last is not { ExitCode: null } running) return false;
+        Wait(running.Version);
+        return true;
     }
 
     private void Wait(ReleaseVersion? version)
@@ -86,21 +97,23 @@ public sealed class Updating
         shown.Problem = null;
         // What the user has clicked.
         var offer = shown.NewVersion;
-        if (silent.HasHanded(offer))
-        {
-            Wait(offer);
-            return;
-        }
         var wasCancelled = false;
         using var stop = cancel = new CancellationTokenSource();
         isBeta = false;
         try
         {
-            // First of all, so that nobody waits for a download that is not wanted then.
+            if (silent.IsAsking) shown.Step = UpdateStep.Starting;
+            await silent.Claim();
+            shown.Step = UpdateStep.None;
+            if (Follows()) return;
+            // Before the download, so that nobody waits for one that is not wanted then.
             var agreed = await Connection();
             if (agreed != null && !await Ask(agreed.Profiles)) return;
             // The list can be a day old, and a release can have been taken back. Another one is shown now, and needs another click.
-            if (await updates.Look() is not { } release || release.Version != offer)
+            var found = await updates.Look();
+            // `passtunnel update` was quicker, and this app follows it already.
+            if (shown.Step != UpdateStep.None) return;
+            if (found is not { } release || release.Version != offer)
             {
                 if (shown.Update == UpdateState.Failed) shown.Problem = UpdateProblem.NoAnswer;
                 return;
@@ -119,8 +132,7 @@ public sealed class Updating
                 shown.Step = UpdateStep.Downloading;
             });
             await silent.Join(release.Version, stop.Token);
-            // The service has taken it just before the click.
-            if (silent.HasHanded(release.Version) || await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, async () => agreed is { HasNames: true } && await disconnect(agreed.Named), stop.Token))
+            if (await updater.Install(release, ((IProgress<double>)progress).Report, MayStart, async () => agreed is { HasNames: true } && await disconnect(agreed.Named), stop.Token))
                 Wait(release.Version);
             else shown.Step = UpdateStep.None;
 
@@ -128,16 +140,17 @@ public sealed class Updating
             {
                 hasAll = true;
                 // The installer closes the app, and with it what is just being typed.
-                while (IsTyping) await Task.Delay(Moment, time, stop.Token);
+                for (; IsTyping; await Task.Delay(Moment, time, stop.Token)) shown.Step = UpdateStep.Waiting;
+                shown.Step = UpdateStep.Starting;
                 // Made while it downloaded.
                 var now = await Connection();
                 if (now != null && agreed?.Covers(now) != true && !await Ask(now.Profiles) || isBeta && !shown.GetsBetas) return Consent.No;
                 agreed = now;
-                shown.Step = UpdateStep.Starting;
                 return now == null ? Consent.Yes : Consent.YesAndDisconnect;
             }
         }
         catch (OperationCanceledException) { (shown.Step, wasCancelled) = (UpdateStep.None, true); }
+        catch (UpdateFailed e) when (e.Problem == UpdateProblem.Busy && Follows()) { }
         catch (UpdateFailed e) { (shown.Step, shown.Problem) = (UpdateStep.None, e.Problem); }
         finally
         {

@@ -175,13 +175,20 @@ public sealed class SilentUpdate
         Keep((isByUser ? new(version.ToString()) : Of(version)) with { IsRunning = true, IsByUser = isByUser });
     }
 
-    /// The user has clicked, or used the command, so this does nothing by itself any more until `Release`. A download of the same version goes on, and what is
-    /// there already is used: then the click has nothing left to wait for.
-    /// <param name="stop">The user does not want it after all.</param>
-    public async Task Join(ReleaseVersion version, CancellationToken stop)
+    /// The user has clicked, so this does nothing by itself any more until `Release`. One that the service is just being asked for has an answer then.
+    public async Task Claim()
     {
         isJoined = true;
         if (asking is { } question) await question;
+    }
+
+    /// Whether the service is just being asked.
+    public bool IsAsking => asking is { IsCompleted: false };
+
+    /// After `Claim`. A download of the same version goes on, and what is there already is used: then the click has nothing left to wait for.
+    /// <param name="stop">The user does not want it after all.</param>
+    public async Task Join(ReleaseVersion version, CancellationToken stop)
+    {
         if (download is { IsCompleted: false } running)
         {
             if (loading != version) cancel?.Cancel();
@@ -189,9 +196,6 @@ public sealed class SilentUpdate
             stop.ThrowIfCancellationRequested();
         }
     }
-
-    /// Whether the service has this version already, and its setup only waits for the app to end, or will.
-    public bool HasHanded(ReleaseVersion? version) => tries is { IsRunning: true } last && last.Version == version?.ToString() && updater.Installer.Last is { ExitCode: null } setup && setup.Version == version;
 
     /// <param name="wasCancelled">Then it is not downloaded again right away.</param>
     public void Release(bool wasCancelled)

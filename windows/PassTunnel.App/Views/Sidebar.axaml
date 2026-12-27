@@ -92,7 +92,7 @@
             <Button Classes="main" MinWidth="88" Content="{x:Static t:Texts.UpdateInstall}" Command="{Binding Install}"
                     IsVisible="{Binding OffersInstall}" IsEnabled="{Binding CanCheckForUpdates}" />
             <Button Content="{x:Static t:Texts.OpenDownload}" Command="{Binding OpenDownload}" IsVisible="{Binding OffersPage}" />
-            <Button MinWidth="88" Content="{x:Static t:Texts.Cancel}" Command="{Binding CancelInstall}" IsVisible="{Binding IsDownloading}" />
+            <Button MinWidth="88" Content="{x:Static t:Texts.Cancel}" Command="{Binding CancelInstall}" IsVisible="{Binding CanCancel}" />
             <Button Grid.Column="2" Classes="link" FontSize="13" VerticalAlignment="Center" Content="{x:Static t:Texts.UpdateDetails}" Command="{Binding Open}" />
           </Grid>
         </StackPanel>

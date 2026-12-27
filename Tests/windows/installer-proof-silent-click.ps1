@@ -8,7 +8,8 @@ $command = Join-Path $installDir 'bin\passtunnel.exe'
 # -Window: and the one that stays during the update, which must have been there once.
 function Assert-OnlyOurs([string]$Title, [switch]$Window) {
     $script:watched = @(Stop-Watch $seat $Title)
-    $seen = @($watched | Where-Object program -ne 'PassTunnel')
+    # A message box of Windows has this class, whoever has asked for it.
+    $seen = @($watched | Where-Object { $_.program -ne 'PassTunnel' -or $_.class -eq '#32770' })
     if ($Window) {
         $between = @($seen | Where-Object program -eq 'PassTunnel.Update')
         if ($between.Count -ne 1) { throw "The window of the update was there $($between.Count) times." }
@@ -53,7 +54,7 @@ function Assert-StaysUntilAsked([int]$Skip, $Sent) {
     if ($appEnded -lt [DateTimeOffset]::Parse($asked.Split(' ')[0]).UtcDateTime) { throw "The app has left at $($appEnded.ToString('HH:mm:ss.fff')), before the setup waits for it: $asked" }
 }
 # How long the user is without the app, for the evidence: from the end of the app to the window of the next one, and how long the window of the update is there.
-# The watch says when a window came, and Windows when a program ended. A time that is missing is no failure: what has to be seen is checked elsewhere.
+# The watch says when a window came, and Windows when a program ended. It is some seconds, also on a slow runner.
 function Get-Gap {
     # The watch has the time of day alone.
     function Get-Moment([string]$At) {
@@ -62,17 +63,17 @@ function Get-Gap {
     }
     $update = Get-Moment ($watched | Where-Object program -eq 'PassTunnel.Update' | Select-Object -First 1).at
     $next = $watched | Where-Object program -eq 'PassTunnel' | ForEach-Object { Get-Moment $_.at } | Where-Object { $_ -gt $appEnded } | Select-Object -First 1
-    if (!$next) { return 'NOT MEASURED: the window of the next app came after the watch, or before the end of the old one' }
-    if (!$between -or !$between.WaitForExit(45000)) { return 'NOT MEASURED: when the window of the update ended' }
+    if (!$next) { throw 'The window of the next app came after the watch, or before the end of the old one.' }
+    if (!$between -or !$between.WaitForExit(45000)) { throw 'The window of the update stays.' }
     $stayed = $between.ExitTime.ToUniversalTime() - $update
+    if (($next - $appEnded).TotalSeconds -gt 45) { throw "The app was away for $(($next - $appEnded).TotalSeconds) s." }
     "MEASURED: the app was away for $(($next - $appEnded).TotalSeconds.ToString('0.0')) s, and the window of the update was there for $($stayed.TotalSeconds.ToString('0.0')) s"
 }
-# The command says that it cannot, and nothing has changed. Texts are the app's own checks.
-function Assert-Refused([string[]]$Options = @('--yes')) {
+# The command says that it cannot, for this reason, and nothing has changed.
+function Assert-Refused([string]$Why, [string[]]$Options = @('--yes')) {
     $service, $last = (Get-ServiceId), (Get-LastUpdate)
     $reply = Get-Said (Send-Seat $seat 'run' $command (@('update', '--json') + $Options) 240)
-    # -1: it did not end, as when it waits for an answer.
-    if ($reply.code -in @(0, 10, -1) -or $reply.said -notmatch '"error"') { throw "It ends with $($reply.code) and says $($reply.said)." }
+    if ($reply.code -ne 9 -or $reply.said -notmatch '"update_unavailable"' -or $reply.said -notlike "*$Why*") { throw "It ends with $($reply.code) and says $($reply.said)." }
     if ((Get-LastUpdate) -cne $last) { throw "An update was written down: $(Get-LastUpdate)" }
     if ((Get-ServiceId) -ne $service) { throw 'The service was stopped or started.' }
     "it ends with $($reply.code): $($reply.said -replace '\s*\r?\n\s*', ' ')"
@@ -96,7 +97,7 @@ Step 'when the service does not run, the command says that it cannot, and Window
     Stop-ServiceAndWait PassTunnel
     try {
         Start-Watch $seat
-        Assert-Refused
+        Assert-Refused 'The PassTunnel service'
         Assert-NothingSeen $seat 'the command without the service'
     } finally { Start-Service PassTunnel }
     Assert-Installed $OldVersion
@@ -107,9 +108,9 @@ Step 'somebody else is connected: without a yes nothing happens, nor with one' {
     $null = Connect-User $bob
     $tunnel = Get-Tunnel
     Start-Watch $seat
-    Assert-Refused @()
+    Assert-Refused 'Another user' @()
     # The service ends nobody's connection for somebody else, and there is no other way.
-    Assert-Refused
+    Assert-Refused 'Another user'
     Assert-NothingSeen $seat 'the command, while somebody else is connected'
     if ((Get-Tunnel) -ne $tunnel) { throw 'The connection of the other user has ended.' }
     $null = Invoke-Client $bob @('disconnect')

@@ -12,8 +12,8 @@ public enum ServiceState { Ready, NotRunning, NotInstalled, NoAccess, Limited }
 public enum UpdateState { Unknown, Checking, UpToDate, Available, Failed }
 
 /// Where the installing of an update is.
-/// `Starting`: the service checks it. `Installing`: the installer runs, and this app will close.
-public enum UpdateStep { None, Downloading, Starting, Installing }
+/// `Waiting`: it is there, and the user has a form open that would be lost. `Starting`: the service checks it. `Installing`: the installer runs, and this app will close.
+public enum UpdateStep { None, Downloading, Waiting, Starting, Installing }
 
 /// Why an update was not installed. Nothing has changed then.
 public enum UpdateProblem
@@ -131,6 +131,7 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
     public string UpdateText => step switch
     {
         UpdateStep.Downloading => string.Format(Texts.UpdateDownloading, newVersion),
+        UpdateStep.Waiting => string.Format(Texts.UpdateWaiting, newVersion),
         UpdateStep.Starting => string.Format(Texts.UpdateStarting, newVersion),
         UpdateStep.Installing => Texts.UpdateInstalling,
         _ => update switch
@@ -162,8 +163,11 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
 
     /// Whether this app can install the new version. If not, there is still the page.
     public bool InstallsUpdates { get => installsUpdates; set => Set(ref installsUpdates, value); }
-    public bool ShowsInstall => InstallsUpdates && HasNewVersion && step != UpdateStep.Downloading;
-    public bool ShowsCheck => !ShowsInstall && step != UpdateStep.Downloading;
+    public bool ShowsInstall => InstallsUpdates && HasNewVersion && !CanCancel;
+    public bool ShowsCheck => !ShowsInstall && !CanCancel;
+
+    /// Until the service is asked.
+    public bool CanCancel => step is UpdateStep.Downloading or UpdateStep.Waiting;
 
     /// What the main window says beside every page, and the flyout in one line.
     public bool ShowsUpdate => HasNewVersion || step != UpdateStep.None || HasProblem;

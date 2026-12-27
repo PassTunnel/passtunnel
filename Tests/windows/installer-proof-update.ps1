@@ -208,7 +208,7 @@ try {
         $before = Get-LastUpdate
         # Whoever is asked here says yes without a word, so an installer would run now.
         $said = Invoke-Update @('--json') 9
-        if (!$said.error.code) { throw "It says $said." }
+        if ($said.error.code -cne 'update_failed' -or $said.error.message -notlike '*too many tries*') { throw "It says $said." }
         if (Get-Process -Name consent, installer, PassTunnel.Setup -ErrorAction SilentlyContinue) { throw 'Something was started.' }
         if ((Get-LastUpdate) -cne $before) { throw "An update was written down: $(Get-LastUpdate)" }
         Assert-NothingLeft
@@ -258,8 +258,8 @@ try {
         $openvpn, $before = (Get-Process -Name openvpn).Id, (Get-LastUpdate)
         # Also with a yes, and for an administrator: the service ends nobody's connection for somebody else.
         foreach ($words in @('--json'), @('--yes', '--json')) {
-            $said = Invoke-Update $words 4, 9
-            if (!$said.error.message -or $said.error.message -like "*$($alice.Name)*") { throw "With $words it says $($said.error)." }
+            $said = Invoke-Update $words 9
+            if ($said.error.code -cne 'update_unavailable' -or $said.error.message -notlike '*Another user*' -or $said.error.message -like "*$($alice.Name)*") { throw "With $words it says $($said.error)." }
             "$($words): $($said.error)"
         }
         if ((Get-Process -Name openvpn -ErrorAction SilentlyContinue).Id -ne $openvpn) { throw 'The connection of the other user has ended.' }

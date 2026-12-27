@@ -60,8 +60,8 @@ public sealed class App : Application
         void ShowAgain()
         {
             windows.ShowWindow();
-            // It can be the one who has asked for this.
-            UpdateWindow.Close();
+            // It can be the one who has asked for this. If the app is about to end for the setup, it is all that is left to see in a moment.
+            if (!actions.IsLeavingForUpdate) UpdateWindow.Close();
         }
         void ShowTheme() => RequestedThemeVariant = state.Settings.Theme switch
         {

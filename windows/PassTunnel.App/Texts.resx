@@ -464,6 +464,7 @@
   <data name="UpdateDownloading" xml:space="preserve"><value>Downloading version {0}</value></data>
   <data name="UpdateStarting" xml:space="preserve"><value>Preparing version {0}</value></data>
   <data name="UpdateReady" xml:space="preserve"><value>Version {0} is ready to install</value></data>
+  <data name="UpdateWaiting" xml:space="preserve"><value>Version {0} is ready. It is installed when you are done with what you have open</value></data>
   <data name="UpdateInstalling" xml:space="preserve"><value>Installing the update. PassTunnel closes at the end and opens again by itself</value></data>
   <data name="UpdateCut" xml:space="preserve"><value>The download did not finish. Nothing was changed. Check the internet connection and try again.</value></data>
   <data name="UpdateNotGenuine" xml:space="preserve"><value>The download is not the update it should be, so it is not installed. Nothing was changed.</value></data>

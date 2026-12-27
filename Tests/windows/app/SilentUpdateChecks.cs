@@ -681,8 +681,9 @@ internal static class SilentUpdateChecks
 
     private static void ClickTakesOver()
     {
-        // The user opens the window and clicks, before or after the service has said that it runs.
+        // The user opens the window and clicks, before or after the service has said that it runs. Whether GitHub answers then changes nothing.
         foreach (var isEarly in new[] { true, false })
+        foreach (var answers in new[] { true, false })
         {
             World Begun()
             {
@@ -692,7 +693,9 @@ internal static class SilentUpdateChecks
                 Pass(world, 240);
                 Same(1, Tried(world), "tries");
                 world.Desktop.IsWindowVisible = true;
+                if (!answers) world.Releases.Answer = null;
                 UpdateChecks.Click(world);
+                if (isEarly) Same(UpdateStep.Starting, world.App.Settings.Step, "while the service has not answered");
                 world.Installer.Works?.SetResult();
                 Pass(world, 5);
                 Same((1, UpdateStep.Installing, null), (Tried(world), world.App.Settings.Step, world.App.Settings.Problem), $"early {isEarly}: after the click");

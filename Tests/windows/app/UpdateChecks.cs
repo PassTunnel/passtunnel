@@ -46,6 +46,8 @@ internal static class UpdateChecks
         ("it asks about a connection that came up meanwhile, and waits for a form", AsksAgain),
         ("with automatic updates turned off, nothing is downloaded or installed without a click", NeverAlone),
         ("an installer that ends without replacing the app is noticed", InstallerEnds),
+        ("a click while the command hands over the same update goes on with that one", CommandWasQuicker),
+        ("a form that is open keeps an update waiting, which says so and can be cancelled", WaitsForForm),
         ("a click gives the update to the service, and the app leaves when nobody types", ByService),
         ("after a click the app stays and says that it installs, until the setup waits for nothing else", StaysUntilAsked),
         ("the user's own connection ends only when the service wants nothing else", ByServiceConnected),
@@ -874,6 +876,51 @@ internal static class UpdateChecks
         }
     }
 
+    private static void CommandWasQuicker()
+    {
+        // While the app looks once more, with an answer or without one, and while it downloads.
+        foreach (var when in new[] { "answer", "no answer", "download" })
+        {
+            var world = Found();
+            var answer = Encoding.UTF8.GetBytes(world.Releases.Answer!);
+            Answers(world, "update_in_progress");
+            if (when == "download") world.Releases.Holds = new();
+            else world.Releases.Waits = new();
+            Click(world);
+            world.Installer.WaitsForApp = false;
+            world.Installer.Last = new(Newer, null, Start);
+            ((LiveActions)world.App.Actions).LeaveForUpdate();
+            world.Releases.Waits?.SetResult(when == "answer" ? answer : null);
+            world.Releases.Holds?.SetResult(true);
+            world.Loop.Settle();
+            world.Pass(5);
+            Same((UpdateStep.Installing, null, false), (world.App.Settings.Step, world.App.Settings.Problem, world.Desktop.HasExited), $"{when}: while the setup is at work");
+            world.Installer.WaitsForApp = true;
+            world.Pass(5);
+            That(world.Desktop.HasExited, $"{when}: the app stays, and the setup waits for it");
+        }
+    }
+
+    private static void WaitsForForm()
+    {
+        foreach (var isCancelled in new[] { false, true })
+        {
+            var world = Found();
+            world.Releases.Holds = new();
+            Click(world);
+            world.App.StartAccount();
+            world.Releases.Holds.SetResult(true);
+            world.Loop.Settle();
+            world.Pass(5);
+            Same((UpdateStep.Waiting, true, false, false), (world.App.Settings.Step, world.App.Settings.CanCancel, world.App.Settings.ShowsWork, world.App.Settings.ShowsInstall), "with a form");
+            if (isCancelled) world.App.Settings.CancelInstall.Execute(null);
+            else world.App.Dialog = null;
+            world.Loop.Settle();
+            world.Pass(2);
+            Same((isCancelled ? UpdateStep.None : UpdateStep.Installing, isCancelled ? 0 : 1), (world.App.Settings.Step, world.Installer.Handed.Count), $"cancelled {isCancelled}");
+        }
+    }
+
     private static void NeverAlone()
     {
         var world = Offer();
@@ -954,6 +1001,7 @@ internal static class UpdateChecks
             slow.Installer.WaitsForApp = true;
             slow.Pass(5);
             Same((false, 1), (slow.Desktop.HasExited, slow.Desktop.UpdatesShown), $"command {isCommand}: while the other window is not drawn");
+            That(((LiveActions)slow.App.Actions).IsLeavingForUpdate, "whoever starts the app again closes that window");
             (slow.Installer.WaitsForApp, slow.Installer.Last) = (false, new(Newer, 28, Start));
             slow.Desktop.DrawsUpdate.SetResult();
             slow.Loop.Settle();

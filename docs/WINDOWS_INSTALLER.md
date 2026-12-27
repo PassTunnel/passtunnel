@@ -379,6 +379,7 @@ signed, so no other true file of ours can be passed off as this version, and not
 6. **Afterwards** the app opens again if it was open when Setup began to wait for it, not if the user had closed it before, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
 
 Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can, unless it was there before the click, and still offers the page. `update --check` says `installing` as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
+As long as a dialog or a profile that is just being added is open, the app keeps the download and says that it waits for that.
 "Cancel" and Ctrl+C work until the service is asked.
 
 #### When the service does not do it
@@ -434,14 +435,14 @@ to ask for the end of a connection.
 | `update_in_progress` | another update is at work |
 | `already_connected`, `in_use`, `service_stopping` | there is a connection of this user or of another one; the service ends |
 | `app_open` | the app is open in the Windows session of somebody else |
-| `update_later` | this user has sent 5 installers in an hour, or an update has failed less than an hour ago |
+| `update_later` | this user has sent 5 installers in an hour, or an update has failed less than an hour ago. It comes before the replies about a connection, so that nobody ends one for nothing |
 | `update_failed` | Setup has not started it; the exit code is in `detail` |
 
 **A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
 
 **The app stays until it is in the way** (issue #462). The installer has to unpack, and to ask Windows who has files open, which has taken more than a minute on a real PC. Up to 1.9.2-beta.2 the app ended as soon as the installer ran. So after a click nothing was left that
 showed that an update is at work, the user opened the app again, and the setup gave up with 28. Now Setup writes the value `WaitsForApp` when it has looked at everything and only waits for the app, and takes it away when it goes on or gives up. The app looks every
-second after a click, and every five seconds otherwise, and ends when it is there. Until then the settings say that the installer runs, and if Setup gives up before that, the app says so and has never been closed.
+second after a click, and every five seconds otherwise, and ends when it is there. Until then the window says that the installer runs, and if Setup gives up before that, the app says so and has never been closed.
 The app that does this is the installed one, so it begins with the update after the first version that has it. An older app ends at once, as before.
 
 **Something is seen meanwhile** (issue #482). Between the end of the app and the start of the next one nothing of it is on the screen, for as long as the files are exchanged. So whoever has the window open when Setup waits for it sees

@@ -123,7 +123,7 @@
           <Button Grid.Column="1" Classes="main" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.UpdateInstall}" Command="{Binding Install}"
                   IsVisible="{Binding ShowsInstall}" IsEnabled="{Binding CanCheckForUpdates}" />
           <Button Grid.Column="1" MinWidth="120" VerticalAlignment="Center" Content="{x:Static t:Texts.Cancel}" Command="{Binding CancelInstall}"
-                  IsVisible="{Binding IsDownloading}" />
+                  IsVisible="{Binding CanCancel}" />
         </Grid>
       </Border>
       <WrapPanel ItemSpacing="20" LineSpacing="4" Margin="0,12,0,0">

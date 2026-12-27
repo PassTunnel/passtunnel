@@ -137,7 +137,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         public string Words => (Sessions is { Count: > 1 } several ? $"You have {several.Count} VPN connections." : "You have a VPN connection.") + " The update ends all VPN connections on this PC.";
     }
 
-    /// Why the service would not take an update now, or null. One that does not answer now may do so later.
+    /// Why the service would not take an update now, or null.
     private async Task<UpdateProblem?> Obstacle()
     {
         if (updater.Installer.IsOpenElsewhere) return UpdateProblem.OtherUser;
@@ -146,8 +146,8 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
             // The service tells nobody of somebody else's connection, and ends it for nobody.
             return (await TunnelStatus.Read(service, time).ConfigureAwait(false)).Sessions is not { Length: > 0 } && updater.Installer.HasConnection ? UpdateProblem.OtherUser : null;
         }
-        catch (ServiceFailure e) { return Updater.Explain(e.State); }
-        catch (Exception) { return null; }
+        // Nor would one that says nothing, or nothing that makes sense.
+        catch (Exception e) { return Updater.Explain((e as ServiceFailure)?.State) ?? UpdateProblem.NoService; }
     }
 
     /// Of this user. Null when there is none.
