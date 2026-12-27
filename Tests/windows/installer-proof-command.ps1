@@ -177,8 +177,11 @@ Step 'at a terminal: a password that nobody sees, and Ctrl-C' {
 Step 'a profile from its file to its end, with the command alone' {
     $sid = (Get-LocalUser -Name $alice.Name).SID.Value
     $herFolder = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath
-    $new = (Invoke-PassTunnel "import $(Join-Path $shareDir 'app.ovpn') --name Acme --json").Value
-    if ($new.id -cne 'acme' -or $new.password_mode -cne 'ask' -or @($new.skipped.directive) -cnotcontains 'setenv') { throw "The import says $(ConvertTo-Json -Compress -InputObject $new)" }
+    # In a folder of her own, whose path has no space: `Invoke-PassTunnel` splits its words there.
+    $file = Join-Path $herFolder 'proof.ovpn'
+    Copy-Item -LiteralPath (Join-Path $shareDir 'app.ovpn') -Destination $file
+    $new = (Invoke-PassTunnel "import $file --name Acme --json").Value
+    if ($new.id -cne 'acme' -or $new.password_mode -cne 'ask' -or @($new.skipped.reason) -cnotcontains 'windows') { throw "The import says $(ConvertTo-Json -Compress -InputObject $new)" }
     if ((Invoke-PassTunnel 'connect acme --no-app --json' 6).Value.error.code -cne 'credentials_missing') { throw 'It connects without a user name.' }
     $set = (Invoke-PassTunnel 'set acme username=alice name=Office --json').Value
     if ($set.profile.name -cne 'Office' -or $set.profile.username -cne 'alice') { throw "The settings are $(ConvertTo-Json -Compress -InputObject $set)" }
@@ -201,7 +204,6 @@ Step 'a profile from its file to its end, with the command alone' {
     # A runner may not reach a time server. Then it says that, and nothing else goes wrong.
     if (!$seen.clock -and !$seen.clock_error) { throw 'It says nothing of the clock.' }
     Write-Evidence "  the clock: $(ConvertTo-Json -Compress -InputObject $seen.clock) $($seen.clock_error)"
-    # In a folder that she can write to.
     $share = Join-Path $herFolder 'acme.passtunnel'
     $null = Invoke-PassTunnel "export acme -o $share"
     if ([IO.File]::ReadAllText($share) -match [regex]::Escape($password)) { throw 'The password is in the exported file.' }
