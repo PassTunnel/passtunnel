@@ -64,7 +64,9 @@ internal static class Help
                 "import" => text + "\n  What the file does not have is asked for at each connect until “passtunnel secret” saves it.",
                 "export" => text + "\n  Without -o it is ID.passtunnel in the current folder. Only you can read the file, on a drive that keeps rights."
                     + "\n  Keep it to yourself all the same: the private key in it is part of how you sign in.",
-                "secret" => text + "\n  For example: Get-Content secret.txt | passtunnel secret ID totp",
+                "secret" => text + "\n  For example: Get-Content secret.txt | passtunnel secret ID totp"
+                    + "\n  Windows PowerShell 5.1 changes letters such as “ğ” or “é” in what it hands over. Type such a password when you are asked,"
+                    + "\n  or give it a file in UTF-8: cmd /c \"passtunnel secret ID password < secret.txt\"",
                 "completion" => text + "\n  For this window: passtunnel completion powershell | Out-String | Invoke-Expression"
                     + "\n  For every window, add that line to the file that $PROFILE names.",
                 "update" => text + "\n  --yes answers the question whether VPN connections may end.",

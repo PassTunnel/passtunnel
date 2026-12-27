@@ -858,6 +858,18 @@ internal static class ShellProfileChecks
             Same(Password, world.Service.Connects.Last().Secret, "what is sent");
             world.Disconnect(work);
         }
+        // Windows PowerShell has made these out of other letters, or they are meant. Nobody can tell, so it is saved, and said.
+        shell = Gives(world, "Ab1??????x\r\n").Run("secret", "work", "password");
+        Same("Password saved, encrypted by Windows for this user.", shell.Ends(0), "with question marks");
+        That(shell.Errors.Contains("passtunnel help secret") && !shell.Errors.Contains("Ab1"), shell.Errors);
+        shell = Gives(world, "Ab1ğüşıöçx").Run("secret", "work", "password");
+        That(shell.Ends(0) != "" && !shell.Errors.Contains("PowerShell"), "letters that came as they are");
+        world.Connect(work);
+        Same("Ab1ğüşıöçx", world.Service.Connects.Last().Secret, "what is sent");
+        world.Disconnect(work);
+        shell = new Shell(world) { CanAsk = true, Answers = { ["Password for Work: "] = "what?" } }.Run("secret", "work", "password");
+        That(shell.Ends(0) != "" && !shell.Errors.Contains("PowerShell"), "typed, with a question mark");
+        Gives(world, Password).Run("secret", "work", "password").Ends(0);
         shell = Gives(world, Secret + "\r\n").Run("secret", "work", "totp");
         var code = Code(Start);
         Same($"TOTP secret saved, encrypted by Windows for this user.\nCurrent code: {code[..3]} {code[3..]} (compare it with your authenticator app)", shell.Ends(0, showsCode: true), "a secret");
