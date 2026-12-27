@@ -146,8 +146,6 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
             // `passtunnel disconnect` ends a connection together with the app, and both say so.
             if (what.Event is ActivityEvent.ByUser or ActivityEvent.StoppedByUser && last?.Event == what.Event) return;
             files.Write(FileOf(profile), Encoding.UTF8.GetBytes(string.Concat(lines.TakeLast(Kept - 1).Append(JsonSerializer.Serialize(what, Json)).Select(line => line + "\n"))));
-            // `Delete` does not wait for ever. Then this was just at it.
-            if (files.Read(ProfileStore.FileOf(profile)) == null) files.Delete(FileOf(profile));
         }
         // Nobody misses a connection because of this.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
