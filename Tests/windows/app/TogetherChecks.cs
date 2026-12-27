@@ -25,8 +25,10 @@ internal static class TogetherChecks
         ("together: a sign-in that was refused after the app has looked stops it too", RefusedSince),
         ("together: what a command has in doubt stops the app", DoubtElsewhere),
         ("together: whoever waits for a connection learns whether the sign-in was sent", SaysWhatWasSent),
+        ("together: only what the service has said is certain", ServiceGoneAtTheEnd),
         ("together: a try whose reply was lost is not repeated, whatever the service says of it", NoOtherTry),
         ("together: a service that no longer answers is not waited for without an end", ServiceFallsSilent),
+        ("together: a new connection has as much time as the one before", NewOneHasItsTime),
         ("together: a slow service is asked once for the setup page, and again for a command", SlowService),
         ("together: disconnect ends nothing that has begun since", DisconnectsWhatWasThere),
         ("together: disconnect stops a try, and not the click that follows", ClickedMeanwhile),
@@ -36,6 +38,8 @@ internal static class TogetherChecks
         ("together: a list of codes that cannot be read a second time is in doubt again", DamagedTwice),
         ("together: whoever does not get the files leaves them as they are", WithoutTheFiles),
         ("together: a record goes only with its own connection", RecordsStay),
+        ("together: an end that could not be written down is not forgotten", UnwantedStaysSo),
+        ("together: a try that the service did not take leaves no record", NothingLeftOfATry),
         ("together: the log of a profile that is gone does not come back", LogIsGone),
         ("together: the words of others stay inside their quotation marks", Quoted),
         ("together: what looks like a credential does not come out", Redacted)
@@ -520,6 +524,142 @@ internal static class TogetherChecks
         // The doubt does not go on for as long as it cannot be read, or nobody could ever connect.
         world.Pass(60);
         That(mine.Add("secret", At(7260)), "no code can be sent any more");
+
+        // It was put right, but the look whether that worked has failed. Later somebody else sends a code, and it still cannot be read here.
+        world.Files.CannotRead = _ => false;
+        world.Files.Contents["used-codes"] = [1];
+        world.Files.CannotRead = name => name == "used-codes" && world.Files.Contents[name].Length > 1;
+        mine = New();
+        world.Pass(3600);
+        world.Files.CannotRead = _ => false;
+        That(New().Add("secret", At(10890)), "the other one does not get it");
+        world.Files.CannotRead = name => name == "used-codes";
+        That(!mine.IsUsed("secret", At(10890)), "this check shows nothing: it knows of the code");
+        That(!mine.Add("secret", At(10890)), "a code is reserved although nobody could read whether it was sent");
+        That(mine.IsUsed("secret", At(10890)), "it would be tried again at once");
+        That(!mine.Add("secret", At(10920), isAutomatic: true), "an app that nobody uses takes the risk");
+        world.Pass(30);
+        That(mine.Add("secret", At(10920)), "one that nobody can ever read keeps every code from being sent");
+        That(!mine.Add("secret", At(10920)), "it forgets what it has sent itself");
+        // Nor does it write over what it cannot read when the service says that a code was not sent.
+        var before = world.Files.Contents["used-codes"];
+        mine.Remove("secret", At(10920));
+        That(before.AsSpan().SequenceEqual(world.Files.Contents["used-codes"]), "it was written without having been read");
+        // As soon as it can be read, there is no doubt about what comes then.
+        world.Files.CannotRead = _ => false;
+        world.Pass(3600);
+        That(mine.Add("secret", At(14520)) && New().IsUsed("secret", At(14520)), "it does not go on as before");
+    }
+
+    /// The user wants the end, the service does not confirm it, and nobody can write that down. Then the app starts again.
+    private static void UnwantedStaysSo()
+    {
+        foreach (var how in new[] { "written", "full", "only deleted", "not read", "not for a moment" })
+        {
+            var (world, work) = Ready(reconnects: true);
+            world.Connect(work);
+            world.Pass(600);
+            new SessionRecord("lab", "c", Start).Save(world.Files, isUp: true);
+            world.Service.Disconnect = () => Task.FromResult(new Reply("busy"));
+            world.Files.IsFull = how == "full";
+            world.Files.CannotWrite = name => how == "only deleted" && name == "session.json";
+            world.Files.CannotRead = name => how == "not read" && name == "session.json";
+            world.Files.Fails = name => how == "not for a moment" && name == "session.json";
+            world.Disconnect(work);
+            world.Pass(1);
+            That(work.IsUp, $"{how}: it is not up any more, so this check shows nothing: {work.Connection}");
+            if (how == "not for a moment")
+            {
+                world.Files.Fails = _ => false;
+                world.Pass(3);
+            }
+            world.Restart();
+            (world.Files.CannotWrite, world.Files.CannotRead) = (_ => false, _ => false);
+            world.Actions.CheckService();
+            world.Loop.Settle();
+            work = world.Find("Work");
+            That(work.IsUp, $"{how}: the app that starts again does not find it");
+            ReconnectChecks.Drop(world, work);
+            world.Pass(300);
+            Same(1, Connects(world), $"{how}: sign-ins");
+            Same(how is "only deleted" or "not read" ? null : "c", SessionRecord.Find(world.Files, "lab", "c")?.Session, $"{how}: the record of another connection");
+        }
+    }
+
+    private static void NothingLeftOfATry()
+    {
+        var (world, work) = Ready(secret: null, reconnects: true);
+        world.Connect(work);
+        world.Pass(600);
+        var name = new string('b', 32);
+        var isOpening = false;
+        // The app has looked, and its request is on its way. Meanwhile a command has had a connection, and another one has changed the profile. So it was no
+        // refusal, and the next try waits.
+        world.Service.Opening = () =>
+        {
+            isOpening = true;
+            world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow(), SessionId = name });
+            new SessionRecord("work", name, world.Time.GetUtcNow()).Save(world.Files, isUp: false);
+            world.Service.End("work");
+            ShellProfileChecks.Store(world).Change(ShellProfileChecks.Stored(world, "work"), new ProfileChange { UserName = "bob" });
+        };
+        ReconnectChecks.Drop(world, work);
+        for (var i = 0; i < 400 && !isOpening; i++) world.Pass(0.25);
+        That(isOpening && !work.IsUp, $"there was no try: {work.Connection}");
+        Same(name, string.Join(' ', SessionRecord.Load(world.Files).Select(record => record.Session)), "records");
+        world.Pass(120);
+        That(work.IsUp && world.Service.Connects.Last().UserName == "bob", $"it does not go on: {work.Connection}");
+    }
+
+    private static void ServiceGoneAtTheEnd()
+    {
+        foreach (var isTimeout in new[] { false, true })
+        {
+            var (world, _) = Ready(isOpen: false);
+            var reply = Slow(world);
+            // It ends together with the connection, and nobody hears how far that had come.
+            world.Service.Disconnect = () =>
+            {
+                reply.TrySetException(new ServiceFailure(ServiceState.NotRunning, mayHaveSent: true));
+                return Task.FromException<Reply>(new ServiceFailure(ServiceState.NotRunning, mayHaveSent: false));
+            };
+            var shell = Shell.Start(world, ["connect", "work", .. isTimeout ? ["--timeout", "3"] : (string[])[]]);
+            world.Pass(2);
+            if (!isTimeout) shell.Cancel();
+            world.Pass(3);
+            shell.Ends(isTimeout ? 7 : 130);
+            That(shell.Errors.TrimEnd().EndsWith("Your sign-in may have been sent."), shell.Errors);
+        }
+    }
+
+    private static void NewOneHasItsTime()
+    {
+        foreach (var comesUp in new[] { true, false })
+        {
+            var (world, work) = Ready();
+            world.Connect(work);
+            world.Pass(100);
+            // Another program has ended it and begins one. Then the service does not answer for a while.
+            var next = FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow(), SessionId = new string('b', 32) };
+            world.Service.Put(next with { Code = "connecting", Tunnel = null, Detail = null, LeftOut = null });
+            world.Pass(2.5);
+            That(work.Connection is Connection.Connecting, $"the app does not show the new one: {work.Connection}");
+            world.Service.AnswersStatus = () => Task.FromException<Reply>(new ServiceFailure(null, mayHaveSent: false));
+            world.Pass(comesUp ? 60 : 85);
+            That(work.Connection is Connection.Connecting, $"it was given up too early: {work.Connection}");
+            if (comesUp)
+            {
+                world.Service.AnswersStatus = null;
+                world.Service.Put(next);
+                world.Pass(3);
+                That(work.IsUp, $"it came up, and the app does not show it: {work.Connection}");
+            }
+            else
+            {
+                world.Pass(15);
+                That(work.HasFailure, $"it waits without an end: {work.Connection}");
+            }
+        }
     }
 
     private static void RecordsStay()

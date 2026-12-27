@@ -58,6 +58,9 @@ internal sealed class Connecting : IConnectorEvents
     /// Whether the server has the sign-in of this command, or may have it. Null if it only waits for what somebody else has begun.
     public bool? MayHaveSent => hasBegun ? mine != null && connector.MayHaveSent(mine) : null;
 
+    /// The service has said so.
+    public bool HasSent => mine != null && connector.HasSent(mine);
+
     /// Why it came to nothing, if that is the profile itself.
     public CommandProblem? Problem { get; private set; }
 

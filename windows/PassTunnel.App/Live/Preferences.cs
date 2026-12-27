@@ -63,23 +63,39 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
 
     /// <param name="isUp">The service has one connection for each profile. So once this one is up, any before it is over. One after it is not: whoever writes this
     /// can have asked the service a while ago.</param>
-    public void Save(IFiles files, bool isUp) =>
-        Change(files, record => record.Profile == Profile && (record.Session == Session || isUp && record.SentAt <= SentAt), this);
-    public static void Forget(IFiles files, string profile, string? session) => Change(files, record => record.Profile == profile && record.Session == session);
+    /// <returns>False when an older record of this connection may still be there.</returns>
+    public bool Save(IFiles files, bool isUp) =>
+        Change(files, record => record.Profile == Profile && (record.Session == Session || isUp && record.SentAt <= SentAt), this, IsUnwanted);
 
-    private static void Change(IFiles files, Predicate<SessionRecord> isOver, SessionRecord? next = null)
+    /// <param name="isUnwanted">Nobody wants this connection any more, and its record says otherwise.</param>
+    public static bool Forget(IFiles files, string profile, string? session, bool isUnwanted = false) =>
+        Change(files, record => record.Profile == profile && record.Session == session, null, isUnwanted);
+
+    private static bool Change(IFiles files, Predicate<SessionRecord> isOver, SessionRecord? next, bool isUnwanted)
     {
         try
         {
             using var alone = files.Alone();
-            var before = Read(files);
-            var all = before.Where(record => !isOver(record)).ToList();
-            if (next != null) all.Add(next);
-            if (all.Count == 0) files.Delete(FileName);
-            else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
+            List<SessionRecord> all = next == null ? [] : [next];
+            try
+            {
+                var before = Read(files);
+                all = [.. before.Where(record => !isOver(record)), .. all];
+                if (all.Count == 0) files.Delete(FileName);
+                else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));
+            }
+            // An app that starts again would believe what is still there, and connect again after a loss. Without any record it does not. The others get theirs
+            // back if that works now: a full disk has room again.
+            catch (Exception) when (isUnwanted)
+            {
+                files.Delete(FileName);
+                try { if (all.Count > 0) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all)); }
+                catch (Exception) { /* Then they count as those of a stranger, which nobody connects again by himself. */ }
+            }
+            return true;
         }
         // The records of everybody are in it, so whoever cannot get, read or write it leaves it as it is. A record too many says nothing about another connection,
         // and a connection without a record counts as one of a stranger.
-        catch (Exception) { }
+        catch (Exception) { return false; }
     }
 }

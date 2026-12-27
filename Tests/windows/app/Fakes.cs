@@ -139,8 +139,14 @@ internal sealed class FakeFiles : IFiles
 {
     public Dictionary<string, byte[]> Contents { get; } = [];
 
-    /// The disk is full, or somebody took away the rights.
+    /// Somebody took away the rights.
     public Func<string, bool> Fails { get; set; } = _ => false;
+
+    /// Nothing can be written until something is deleted.
+    public bool IsFull { get; set; }
+
+    /// Only that.
+    public Func<string, bool> CannotWrite { get; set; } = _ => false;
 
     public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
     public byte[]? Read(string name)
@@ -156,7 +162,7 @@ internal sealed class FakeFiles : IFiles
     public void Write(string name, ReadOnlySpan<byte> content)
     {
         Guard(name);
-        if (Fails(name)) throw new IOException("There is not enough space on the disk.");
+        if (IsFull || Fails(name) || CannotWrite(name)) throw new IOException("There is not enough space on the disk.");
         Contents[name] = content.ToArray();
     }
 
@@ -164,7 +170,7 @@ internal sealed class FakeFiles : IFiles
     {
         Guard(name);
         if (Fails(name)) throw new UnauthorizedAccessException();
-        Contents.Remove(name);
+        if (Contents.Remove(name)) IsFull = false;
     }
 
     /// The app and the command line of a check share one thread, so nobody can come in between. Whoever is a moment faster does this, once.
