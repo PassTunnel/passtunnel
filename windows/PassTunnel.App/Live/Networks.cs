@@ -26,13 +26,16 @@ public sealed class Networks
     }
 
     /// The app and the command line both write it.
-    private void Read()
+    /// <returns>Whether this is all that is there. Otherwise somebody else can have written more, and what is known here must not take its place.</returns>
+    private bool Read()
     {
+        var isAll = true;
         try
         {
             if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, Last>>(data, Strict) ?? [];
         }
-        catch (Exception e) when (ProfileStore.IsDamage(e)) { /* Then nobody is asked until the next connect. */ }
+        // Nobody is asked until the next connect then. A damaged one has nothing for anybody.
+        catch (Exception e) when (ProfileStore.IsDamage(e)) { isAll = e is not (IOException or UnauthorizedAccessException); }
         foreach (var (profile, (before, last)) in unsaved.ToList())
         {
             var there = Find(profile);
@@ -40,6 +43,7 @@ public sealed class Networks
             if (IsSame(there, before) || IsSame(there, last)) Set(profile, last);
             else unsaved.Remove(profile);
         }
+        return isAll;
     }
 
     private void Set(string profile, Last? last)
@@ -57,27 +61,28 @@ public sealed class Networks
     public void Remember(string profile, TunnelInfo tunnel, bool isWhole)
     {
         using var alone = Alone();
-        Read();
+        var mayWrite = Read() && alone != null;
         var before = Find(profile);
         if (!isWhole && before != null) (tunnel, isWhole) = (Together(tunnel, before.Tunnel), before.IsWhole);
         if (IsSame(before, new(tunnel, isWhole))) return;
-        Change(profile, new(tunnel, isWhole), isAlone: alone != null);
+        Change(profile, new(tunnel, isWhole), mayWrite);
     }
 
     /// The profile is gone, or its file is another one.
-    public void Forget(string profile)
+    /// <param name="isHeld">Whoever asks for this holds the files.</param>
+    public void Forget(string profile, bool isHeld = false)
     {
-        using var alone = Alone();
-        Read();
-        if (known.ContainsKey(profile)) Change(profile, null, isAlone: alone != null);
+        using var alone = isHeld ? null : Alone();
+        var mayWrite = Read() && (isHeld || alone != null);
+        if (known.ContainsKey(profile)) Change(profile, null, mayWrite);
     }
 
-    private void Change(string profile, Last? last, bool isAlone)
+    private void Change(string profile, Last? last, bool mayWrite)
     {
         unsaved[profile] = (unsaved.TryGetValue(profile, out var old) ? old.Before : Find(profile), last);
         Set(profile, last);
-        // The other one is about to write it, and this would take that away again.
-        if (!isAlone) return;
+        // This would take away what the other one has written, or is about to write.
+        if (!mayWrite) return;
         try
         {
             files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(known));

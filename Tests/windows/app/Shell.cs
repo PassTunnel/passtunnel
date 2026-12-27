@@ -19,6 +19,12 @@ internal sealed class Shell : ITerminal, IOpenApp
     public Dictionary<string, string?> Answers { get; init; } = [];
     public bool CanAsk { get; init; }
 
+    /// The questions whose answer everybody can read who looks at the screen.
+    public List<string> Shown { get; } = [];
+
+    /// What another program or a file gives it. Null: there is only a keyboard.
+    public byte[]? Input { get; init; }
+
     /// What happens while somebody thinks about the answer.
     public Action? WhileAsked { get; init; }
     public bool ShowsOutput { get; init; } = true;
@@ -44,7 +50,7 @@ internal sealed class Shell : ITerminal, IOpenApp
         var (before, own) = (SynchronizationContext.Current, new Loop());
         var from = new Around(
             world.Files, world.Protector, new(() => HasLibrary ? World.Library : throw new DllNotFoundException()), world.Service, world.Time, this, this,
-            (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", stop.Token);
+            (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, world.Computer, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", stop.Token);
         world.Loop.Beside.Add(own);
         own.IsOver = () => isKilled || running is { IsCompleted: true };
         SynchronizationContext.SetSynchronizationContext(own);
@@ -55,6 +61,8 @@ internal sealed class Shell : ITerminal, IOpenApp
     }
 
     public bool IsOver => running.IsCompleted;
+    /// For whoever goes on with more than one. `Ends` says more.
+    public int Exit => running.Result;
     public string Output => Lines(output);
     public string Errors => Lines(errors);
 
@@ -95,8 +103,17 @@ internal sealed class Shell : ITerminal, IOpenApp
     {
         var line = Ends(exit, what);
         That(line.Length > 0 && !line.Contains('\n'), $"{what}: not one line: {line}");
-        return JsonNode.Parse(line)!;
+        var json = JsonNode.Parse(line)!;
+        That(IsSorted(json), $"{what}: the keys are not sorted: {line}");
+        return json;
     }
+
+    private static bool IsSorted(JsonNode? node) => node switch
+    {
+        JsonObject fields => fields.Select(field => field.Key).SequenceEqual(fields.Select(field => field.Key).Order(StringComparer.Ordinal)) && fields.All(field => IsSorted(field.Value)),
+        JsonArray items => items.All(IsSorted),
+        _ => true
+    };
 
     /// The code of its error, and what a person reads.
     public string Fails(int exit, string code, string what = "")
@@ -109,9 +126,13 @@ internal sealed class Shell : ITerminal, IOpenApp
     TextWriter ITerminal.Output => output;
     TextWriter ITerminal.Errors => errors;
 
-    Task<string?> ITerminal.Ask(string question)
+    bool ITerminal.HasInput => Input != null;
+    Task<byte[]?> ITerminal.ReadInput() => Task.FromResult(Input is { Length: <= 64 * 1024 } ? Input.ToArray() : null);
+
+    Task<string?> ITerminal.Ask(string question, bool isShown)
     {
         errors.Write(question);
+        if (isShown) Shown.Add(question);
         WhileAsked?.Invoke();
         if (!Answers.TryGetValue(question, out var answer)) return new TaskCompletionSource<string?>().Task;
         errors.WriteLine();

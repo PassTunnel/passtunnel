@@ -162,7 +162,7 @@ internal static class ShellChecks
         var world = new World();
         foreach (var command in new[] { "connect", "disconnect", "toggle", "code" })
         {
-            Same("There are no profiles yet. Add one in PassTunnel.", Shell.Start(world, command, "--json").Fails(3, "profile_not_found", command), command);
+            Same("There are no profiles yet. Add one in PassTunnel, or with “passtunnel import FILE”.", Shell.Start(world, command, "--json").Fails(3, "profile_not_found", command), command);
             That(Shell.Start(world, command).Errors.StartsWith("passtunnel: There are no profiles yet."), command);
         }
         world.Add("Acme Office");
@@ -311,7 +311,7 @@ internal static class ShellChecks
         AccountChecks.Add(world);
         var opened = world.Protector.GivenOut.Count;
         var json = Shell.Start(world, "show", "work", "--json").Json(0);
-        Same("password_saved profile remote totp_saved", string.Join(' ', json.AsObject().Select(field => field.Key)), "fields");
+        Same("is_default password_saved profile remote totp_saved", string.Join(' ', json.AsObject().Select(field => field.Key)), "fields");
         That((bool?)json["password_saved"] == true && (bool?)json["totp_saved"] == true && (string?)json["remote"] == "vpn.example.com:1194", $"wrong: {json}");
         That((string?)json["profile"]!["id"] == "work" && (string?)json["profile"]!["name"] == "Work" && (string?)json["profile"]!["username"] == "alice", $"wrong: {json}");
         var text = Shell.Start(world, "show", "work").Ends(0);

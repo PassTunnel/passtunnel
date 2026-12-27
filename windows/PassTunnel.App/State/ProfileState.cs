@@ -54,6 +54,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public bool AsksCode { get => asksCode; set => Set(ref asksCode, value); }
     public bool Asks => asksPassword || asksCode;
 
+    /// As in `StoredProfile`.
+    public bool IsUserNameMissing => SignsIn && UserName.Length == 0;
+
     /// A lost connection is made again without the user.
     public bool Reconnects { get => reconnects; set => Set(ref reconnects, value); }
 

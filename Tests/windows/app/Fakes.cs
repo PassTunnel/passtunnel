@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.App.Live;
@@ -137,8 +139,14 @@ internal sealed class FakeFiles : IFiles
 {
     public Dictionary<string, byte[]> Contents { get; } = [];
 
-    /// The disk is full, or somebody took away the rights.
+    /// Somebody took away the rights.
     public Func<string, bool> Fails { get; set; } = _ => false;
+
+    /// Nothing can be written until something is deleted.
+    public bool IsFull { get; set; }
+
+    /// Only that.
+    public Func<string, bool> CannotWrite { get; set; } = _ => false;
 
     public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
     public byte[]? Read(string name)
@@ -154,7 +162,7 @@ internal sealed class FakeFiles : IFiles
     public void Write(string name, ReadOnlySpan<byte> content)
     {
         Guard(name);
-        if (Fails(name)) throw new IOException("There is not enough space on the disk.");
+        if (IsFull || Fails(name) || CannotWrite(name)) throw new IOException("There is not enough space on the disk.");
         Contents[name] = content.ToArray();
     }
 
@@ -162,7 +170,7 @@ internal sealed class FakeFiles : IFiles
     {
         Guard(name);
         if (Fails(name)) throw new UnauthorizedAccessException();
-        Contents.Remove(name);
+        if (Contents.Remove(name)) IsFull = false;
     }
 
     /// The app and the command line of a check share one thread, so nobody can come in between. Whoever is a moment faster does this, once.
@@ -189,7 +197,7 @@ internal sealed class FakeFiles : IFiles
 
     private void Guard(string name)
     {
-        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" || name.StartsWith("activity/"))) Interlocked.Increment(ref Unguarded);
+        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" or "default.json" || name.StartsWith("activity/") || name.StartsWith("profiles/"))) Interlocked.Increment(ref Unguarded);
     }
 
     private sealed class Held(FakeFiles files) : IDisposable
@@ -231,6 +239,22 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
     private byte[] Key(string purpose) => SHA256.HashData(Encoding.UTF8.GetBytes($"{user} {purpose}"));
 }
 
+/// One adapter in an office network, and whatever a check adds.
+internal sealed class FakeComputer : Commands.IComputer
+{
+    public static readonly Commands.Route Office = new("Ethernet", [IPAddress.Parse("192.0.2.7")], false, IPAddress.Parse("192.0.2.1"), IPAddress.Any, 0);
+
+    public string WindowsVersion => "10.0.26100";
+    public bool? IsOnline { get; set; } = true;
+    public Func<IPAddress, Commands.Route?> Route { get; set; } = address => address.AddressFamily == AddressFamily.InterNetwork ? Office : null;
+    public Func<string, Task<IReadOnlyList<IPAddress>>> Names { get; set; } = _ => throw new SocketException((int)SocketError.HostNotFound);
+    public Func<Task<(string, TimeSpan)>> Clock { get; set; } = () => Task.FromResult(("time.example.com", TimeSpan.Zero));
+
+    public Commands.Route? RouteTo(IPAddress address) => Route(address);
+    public Task<IReadOnlyList<IPAddress>> Resolve(string name, CancellationToken stop) => Names(name);
+    public Task<(string Server, TimeSpan Ahead)> AskTime(CancellationToken stop) => Clock();
+}
+
 /// What the service was asked, copied before the app wipes it.
 internal sealed record Asked(string Op, string? Config, string? UserName, string? Secret, bool? OneTime, DateTimeOffset At, Request Original);
 
@@ -241,7 +265,7 @@ internal sealed class FakeService : IService
     private readonly TimeProvider time;
     private readonly List<Reply> sessions = [];
     private readonly Dictionary<string, SessionEnd> ended = [];
-    private Reply last = new("not_connected");
+    private Reply last = new("disconnected");
     private int count;
 
     public List<Asked> All { get; } = [];

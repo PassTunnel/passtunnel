@@ -67,7 +67,7 @@ internal static class ShellConnectChecks
         return reply;
     }
 
-    private static void ComesUp(World world, TaskCompletionSource<Reply> reply)
+    internal static void ComesUp(World world, TaskCompletionSource<Reply> reply)
     {
         world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow() });
         reply.SetResult(FakeService.Connected);

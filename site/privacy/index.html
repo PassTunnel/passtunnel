@@ -41,7 +41,7 @@
       "url": "https://passtunnel.github.io/privacy/",
       "name": "Privacy policy",
       "description": "PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up, on the Mac and on Windows to GitHub to check for updates and, on the Mac when you ask, to Apple’s time server.",
-      "dateModified": "2026-12-24",
+      "dateModified": "2026-12-27",
       "inLanguage": "en",
       "isPartOf": {
         "@type": "WebSite",
@@ -131,7 +131,7 @@
       <p class="eyebrow">Privacy</p>
       <h1 id="doc-title">Privacy policy</h1>
       <p class="doc-lead">PassTunnel does not collect any information about you. Your profiles, passwords and TOTP secrets stay on your device, and the apps connect only to the VPN servers you set up, on the Mac and on Windows to GitHub to check for updates and, on the Mac when you ask, to Apple’s time server.</p>
-      <p class="doc-date">Last updated: <time datetime="2026-12-24">December 24, 2026</time></p>
+      <p class="doc-date">Last updated: <time datetime="2026-12-27">December 27, 2026</time></p>
     </header>
 
     <div class="card card-soft doc-summary">
@@ -214,6 +214,7 @@
       <ul>
         <li><strong>Your VPN servers.</strong> The OpenVPN that comes with PassTunnel connects to the servers in your profiles. Your user name, password, one-time code and client certificate are sent only there.</li>
         <li><strong>Updates.</strong> The app asks GitHub (<code>api.github.com</code>) once a day which versions there are, reads the small signed file of the newest one, and downloads a newer version from GitHub by itself, or when you click Update or run <code>passtunnel update</code>. The requests name PassTunnel, and neither you nor your version. GitHub receives them like any other web request, under GitHub’s own privacy statement. In the settings you can turn off the daily check, or only the automatic updates.</li>
+        <li><strong>Clock check.</strong> Only when you run <code>passtunnel diagnose --check-clock</code>, PassTunnel asks the time server that your Windows is set up with, or <code>time.windows.com</code>, what time it is. That request carries nothing about you, not even your PC’s time.</li>
       </ul>
 
       <h3>Android</h3>

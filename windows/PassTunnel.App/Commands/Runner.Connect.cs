@@ -55,6 +55,7 @@ internal sealed partial class Runner
         else
         {
             // Before anything is asked for.
+            if (profile.IsUserNameMissing) throw new CommandProblem("credentials_missing", $"No user name is saved for “{profile.Id}”. Set it with: passtunnel set {profile.Id} username=alice");
             if (comparison.Conflict(profile.Id, reply) is { } conflict) throw await Explain(profile, conflict, networks, reply);
             overlaps = [.. comparison.With(profile.Id, reply).Where(other => HasAny(other.Overlap))];
             foreach (var (other, overlap) in overlaps) Warn(NameOf(profile), NameOf(other), overlap);
@@ -107,7 +108,7 @@ internal sealed partial class Runner
         var isOver = await stopping;
         const string mayBeUp = "The PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.";
         var signIn = !profile.SignsIn || connecting.MayHaveSent is not { } mayHave ? null
-            : !mayHave ? "Your sign-in was not sent." : isOver ? "Your sign-in had already been sent." : "Your sign-in may have been sent.";
+            : !mayHave ? "Your sign-in was not sent." : connecting.HasSent ? "Your sign-in had already been sent." : "Your sign-in may have been sent.";
         if (!isCancelled)
             throw new CommandProblem("timeout", $"{NameOf(profile)} did not connect within {asked.Timeout} seconds." + (signIn == null ? "" : $" {signIn}")) { Detail = isOver ? null : mayBeUp };
         if (!isOver) Say(mayBeUp);
@@ -138,11 +139,16 @@ internal sealed partial class Runner
 
     private async Task<string> Ask(string question, string missing, Func<string, string>? clean = null)
     {
-        var (asking, stopped) = (from.Terminal.Ask(question), Stopped);
+        var typed = await Typed(question);
+        return (clean?.Invoke(typed) ?? typed) is { Length: > 0 } answer ? answer : throw new CommandProblem("credentials_missing", missing);
+    }
+
+    private async Task<string> Typed(string question, bool isShown = false)
+    {
+        var (asking, stopped) = (from.Terminal.Ask(question, isShown), Stopped);
         await Task.WhenAny(asking, stopped);
         from.Cancel.ThrowIfCancellationRequested();
-        var typed = await asking ?? "";
-        return (clean?.Invoke(typed) ?? typed) is { Length: > 0 } answer ? answer : throw new CommandProblem("credentials_missing", missing);
+        return await asking ?? "";
     }
 
     // MARK: overlaps
@@ -271,10 +277,14 @@ internal sealed partial class Runner
     {
         var at = from.Time.GetUtcNow();
         var reply = await Ask();
+        // Another profile can have got the id of one since. It was there before its connection, so this look is late enough.
+        profiles = [.. profiles.Where(profile => !store.IsReplaced(profile))];
+        if (profiles.Count == 0 && !asked.All) return false;
         var waiting = profiles.Where(profile => IsReconnecting(profile.Id)).ToList();
         // First the app. It would take the end for a loss, and it can be about to make the connection again. It can take a while to hear this, so it is also told
         // which connections are meant: what somebody begins there meanwhile is not.
         var meant = profiles.Select(profile => TunnelStatus.SessionOf(profile.Id, reply)?.SessionId).OfType<string>();
+        var wasWaiting = waiting.Count > 0;
         await from.App.Tell(new(IsEnd: true, asked.All ? "" : profiles[0].Id, string.Join(' ', meant), at));
 
         var limit = Task.Delay(TimeSpan.FromSeconds(asked.Timeout ?? Invocation.DefaultTimeout), from.Time);
@@ -289,9 +299,14 @@ internal sealed partial class Runner
         if (waiting.Count > 0)
         {
             var now = await Ask();
-            await End([.. waiting.Where(profile => SessionRecord.Find(from.Files, profile.Id, TunnelStatus.SessionOf(profile.Id, now)?.SessionId) is null or { Drops: not null })], now, limit);
+            waiting.RemoveAll(store.IsReplaced);
+            var there = waiting.ToLookup(profile => SessionRecord.Find(from.Files, profile.Id, TunnelStatus.SessionOf(profile.Id, now)?.SessionId) is { Drops: not null });
+            await End([.. there[true]], now, limit);
+            // Nobody knows who has begun one without a record. The app ends its own try by itself as soon as it hears of this, so that is hardly one.
+            foreach (var profile in there[false].Where(profile => TunnelStatus.SessionOf(profile.Id, now) != null))
+                Say($"Somebody has connected {NameOf(profile)} again meanwhile, and that connection stays. To end it too, run the command again.");
         }
-        return hadAny || waiting.Count > 0;
+        return hadAny || wasWaiting;
     }
 
     /// Those that are there in this reply, and no other.
@@ -331,6 +346,6 @@ internal sealed partial class Runner
     private JsonObject StatusOf(StoredProfile profile, TunnelStatus status)
     {
         var reconnect = status.State == "connected" ? null : ReconnectRecord.Load(from.Files).FirstOrDefault(record => record.Profile == profile.Id && record.IsAlive);
-        return JsonSerializer.SerializeToNode(CommandLine.Report(profile, status, reconnect, from.Time.GetUtcNow()), CommandLine.Json)!.AsObject();
+        return JsonSerializer.SerializeToNode(CommandLine.Report(profile, status, reconnect, from.Time.GetUtcNow(), profile.Id == Standard), CommandLine.Json)!.AsObject();
     }
 }

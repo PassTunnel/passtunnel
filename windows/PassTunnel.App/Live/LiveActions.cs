@@ -13,9 +13,6 @@ public sealed record Surroundings(
 /// The real app behind the views. Everything runs on the thread of the window.
 public sealed class LiveActions : IAppActions, IConnectorEvents
 {
-    /// The service refuses a larger one (`ConfigPolicy.MaxBytes`). Said here before the user fills in the form.
-    private const int MaxProfile = 128 * 1024, MaxFile = 1024 * 1024;
-
     private const string Repository = "https://github.com/PassTunnel/passtunnel";
     private static readonly TimeSpan CopiedShown = TimeSpan.FromSeconds(1.6), SetupPoll = TimeSpan.FromSeconds(3), MaxReading = TimeSpan.FromSeconds(30);
 
@@ -33,6 +30,10 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private readonly ActivityLog log;
     private readonly CopiedCode copied;
     private readonly Dictionary<ProfileState, CodeMoment> codes = [];
+
+    /// What each profile is shown from, and those that are about to go.
+    private readonly Dictionary<ProfileState, StoredProfile> shown = [];
+    private readonly HashSet<ProfileState> leaving = [];
 
     /// The code of a saved secret with settings that are not saved.
     private (SecretState Secret, CodeSettings Settings, CodeMoment Code)? tried;
@@ -104,6 +105,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void Show(StoredProfile stored, ProfileState profile)
     {
+        shown[profile] = stored;
         profile.Now = time.GetLocalNow();
         (profile.Name, profile.Server, profile.Transport) = (stored.Name, stored.Server, stored.Transport);
         (profile.FileName, profile.UserName) = (stored.FileName, stored.UserName);
@@ -116,6 +118,99 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         codes.Remove(profile);
         ShowCode(profile);
         if (!profile.IsActive) profile.Connection = store.CanReadSecrets(stored) ? new Connection.None() : new Connection.Failed(new(FailureKind.Unreadable));
+    }
+
+    /// The command line adds, changes and deletes profiles too.
+    private void ReadProfiles()
+    {
+        try { store.Load(); }
+        // Then at the next opportunity.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        if (!store.Damaged.SequenceEqual(app.Damaged)) app.Damaged = store.Damaged;
+        var wasEmpty = app.IsEmpty;
+        foreach (var profile in app.Profiles.ToList())
+            if (store.Find(profile.Id) is not { } stored || stored.IsAccount != profile.IsAccount) Leave(profile);
+            else if (!ReferenceEquals(shown[profile], stored)) Change(profile, stored);
+        foreach (var stored in store.All)
+            if (!app.Profiles.Any(profile => profile.Id == stored.Id)) Insert(stored);
+        app.Arrange([.. store.All.Select(stored => stored.Id)]);
+        if (wasEmpty && !app.IsEmpty && app is { Dialog: null, Page: AddState { HasError: false } }) app.ShowProfile();
+    }
+
+    private void Change(ProfileState profile, StoredProfile stored)
+    {
+        // The command line has deleted it, and given its id to another one, before this app has looked.
+        var isOther = shown[profile].Mark != stored.Mark;
+        if (isOther || !stored.Reconnects) reconnector.Cancel(profile);
+        if (isOther)
+        {
+            app.CloseAbout(profile);
+            profile.Activity = [];
+        }
+        // With another file it can be another VPN. What is known of another profile is of that one.
+        else if (!shown[profile].Config.AsSpan().SequenceEqual(stored.Config)) networks.Forget(profile.Id);
+        Show(stored, profile);
+    }
+
+    /// To save one, the store has read all of them. What it knows of the others by now has to be what the window shows and a waiting try goes by.
+    private ProfileState AlsoOthers(ProfileState saved)
+    {
+        ReadProfiles();
+        return saved;
+    }
+
+    /// It has read them also if nothing was saved then.
+    /// <param name="edited">The one that was to be changed. Null for a new one.</param>
+    private string? Saving(ProfileState? edited, Action save)
+    {
+        if (Problem(save) is not { } problem) return null;
+        var form = app.Dialog;
+        ReadProfiles();
+        // The form was about one that has another in its place now, so nobody sees any more what it says.
+        if (edited != null && form != null && app.Dialog != form) SayInForm(edited, problem);
+        return problem;
+    }
+
+    /// In a new one, with what the profile has now.
+    private void SayInForm(ProfileState profile, string why)
+    {
+        if (!app.Profiles.Contains(profile)) return;
+        app.StartEdit(profile);
+        if (app.Dialog is AccountState account) account.Problem = why;
+        else if (app.Dialog is EditState edit) edit.Problem = why;
+    }
+
+    private void Refuse(ProfileState profile, string why)
+    {
+        // It has no connection that could have failed, and a card about one would take the place of its password and code.
+        if (profile.IsAccount) SayInForm(profile, why);
+        else if (profile.IsActive) profile.Log(time.GetLocalNow(), why, Tone.Bad);
+        else profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: why));
+    }
+
+    /// The profile as this app shows it, whatever has its id by now.
+    private StoredProfile Meant(ProfileState profile) => shown.GetValueOrDefault(profile) ?? throw new ProfileGone(isReplaced: false);
+
+    /// Somebody else has deleted it, and ended its connection before. One that has begun since has to go too: nobody could end it here any more.
+    private async void Leave(ProfileState profile)
+    {
+        if (!leaving.Add(profile)) return;
+        try
+        {
+            reconnector.End(profile);
+            if (connector.Has(profile) && (!await connector.Stop(profile) || connector.Has(profile))) return;
+            Remove(profile);
+        }
+        finally { leaving.Remove(profile); }
+        // There can be a new one with this id.
+        if (store.Find(profile.Id) != null) ReadProfiles();
+    }
+
+    private void Remove(ProfileState profile)
+    {
+        codes.Remove(profile);
+        shown.Remove(profile);
+        app.Remove(profile);
     }
 
     // MARK: time
@@ -210,6 +305,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         try { action(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException) { return Texts.CannotSave; }
         catch (Exception e) when (e is RefusedInput or CoreException) { return Texts.CannotSaveText; }
+        catch (ProfileGone e) { return e.IsReplaced ? Texts.ProfileReplaced : Texts.ProfileGone; }
         return null;
     }
 
@@ -262,47 +358,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// What the library found in a file, or why it cannot be used.
     private async Task<(ImportReport?, string?)> Read(string path)
     {
-        // Not on this thread: the file can be on a slow network drive, and a hostile one can take the library seconds.
-        try { return await Task.Run<(ImportReport?, string?)>(() => ReadNow(path)); }
-        catch (RefusedInput e)
-        {
-            return (null, e.Kind switch
-            {
-                "ovpn_referenced_file" or "file_error" or "invalid_file" => string.Format(Texts.CannotAddMissing, e.Detail),
-                "file_too_large" => string.Format(Texts.CannotAddLarge, MaxProfile / 1024),
-                _ => Texts.CannotAddNotOpenVpn
-            });
-        }
-        catch (CoreException e) when (e.Status == CoreStatus.TooLarge) { return (null, string.Format(Texts.CannotAddLarge, MaxProfile / 1024)); }
-        catch (CoreException e) when (e.Status == CoreStatus.InvalidUtf8) { return (null, Texts.CannotAddText); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, Texts.CannotAddOpen); }
-        catch (Exception e) { return (null, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
-    }
-
-    private (ImportReport?, string?) ReadNow(string path)
-    {
-        var tooLarge = string.Format(Texts.CannotAddLarge, MaxProfile / 1024);
-        byte[] config;
-        using (var file = File.OpenRead(path))
-        {
-            if (file.Length > MaxFile) return (null, tooLarge);
-            config = SecretBytes.New((int)file.Length);
-            file.ReadExactly(config);
-        }
-        try
-        {
-            var report = library.Review(config, Path.GetDirectoryName(Path.GetFullPath(path))!);
-            string? refusal = null;
-            if (report.Servers.Count == 0) refusal = Texts.CannotAddNotOpenVpn;
-            else if (report.Blocking.Count > 0 || report.Stored == null)
-                refusal = (report.Blocking.Count == 1 ? Texts.CannotAddLinesOne : Texts.CannotAddLinesMany) + "\n" + string.Join('\n', report.Blocking.Select(line =>
-                    string.Format(Texts.LineAndReason, line.Line, string.Format(Texts.ReasonBecause, line.Text, line.Reason))));
-            else if (report.Stored.Length > MaxProfile) refusal = tooLarge;
-            if (refusal == null) return (report, null);
-            report.Dispose();
-            return (null, refusal);
-        }
-        finally { SecretBytes.Wipe(config); }
+        try { return (await Task.Run(() => ProfileFile.Read(library, path)), null); }
+        catch (RefusedFile e) { return (null, e.Message); }
     }
 
     private static string Certificates(ImportReport report)
@@ -426,44 +483,39 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             var key = library.ReadSecret(text);
             var now = time.GetUtcNow();
-            secret.Accept(key, library.Codes(key.Hex, key.Settings, now).ToState(now), key.Settings);
+            secret.Accept(key, library.Codes(key.Hex, key.Settings ?? secret.Saved, now).ToState(now), key.Settings);
             return null;
         }
         catch (RefusedInput e) { return e.Kind == "hotp_not_supported" ? Texts.SecretCounter : wrong; }
         catch (CoreException) { return wrong; }
     }
 
-    private static CodeSettings? Codes(SecretState secret) => secret.IsAdded ? secret.Settings : null;
-
     public ProfileState? Add(ReviewState review)
     {
         if (review.Source is not ImportReport report) return null;
         StoredProfile? stored = null;
-        review.Problem = Problem(() => stored = store.Add(new ProfileChange
+        review.Problem = Saving(null, () => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
-            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = Codes(review.Secret), Format = (CodeFormat)review.FormatIndex,
+            Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = review.Secret.NewSettings, Format = (CodeFormat)review.FormatIndex,
             AsksPassword = review.AsksPassword, AsksCode = review.AsksCode
         }));
-        return review.Problem == null ? Insert(stored!) : null;
+        return review.Problem == null ? AlsoOthers(Insert(stored!)) : null;
     }
 
     public bool Save(EditState edit)
     {
         var profile = edit.Profile;
         StoredProfile? stored = null;
-        edit.Problem = Problem(() => stored = store.Change(profile.Id, new ProfileChange
+        edit.Problem = Saving(profile, () => stored = store.Change(Meant(profile), new ProfileChange
         {
-            Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Report = edit.Source as ImportReport, FileName = edit.File,
-            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved,
-            Format = (CodeFormat)edit.FormatIndex, AsksPassword = edit.AsksPassword, AsksCode = edit.AsksCode,
-            Reconnects = edit.Reconnects
+            Name = edit.NewName, UserName = edit.NewUserName, Report = edit.Source as ImportReport, FileName = edit.File,
+            Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved,
+            Format = (CodeFormat?)edit.NewFormat, AsksPassword = edit.NewAsksPassword, AsksCode = edit.NewAsksCode, Reconnects = edit.NewReconnects
         }));
         if (edit.Problem != null) return false;
-        if (!stored!.Reconnects) reconnector.Cancel(profile);
-        // With another file it can be another VPN.
-        if (edit.Source != null) networks.Forget(profile.Id);
-        Show(stored!, profile);
+        Change(profile, stored!);
+        AlsoOthers(profile);
         return true;
     }
 
@@ -471,15 +523,15 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         var change = new ProfileChange
         {
-            IsAccount = true, Name = edit.Name.Trim(), UserName = edit.UserName.Trim(), Password = edit.Password, RemovesPassword = edit.RemovesPassword && edit.Password.Length == 0,
-            CodeKey = edit.Secret.Key as CodeKey, Codes = Codes(edit.Secret), RemovesCode = edit.Secret.IsRemoved
+            IsAccount = true, Name = edit.NewName, UserName = edit.NewUserName, Password = edit.Password, RemovesPassword = edit.RemovesPassword && edit.Password.Length == 0,
+            CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved
         };
         StoredProfile? stored = null;
-        edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(old.Id, change) : store.Add(change));
+        edit.Problem = Saving(edit.Profile, () => stored = edit.Profile is { } old ? store.Change(Meant(old), change) : store.Add(change));
         if (edit.Problem != null) return null;
-        if (edit.Profile is not { } profile) return Insert(stored!);
+        if (edit.Profile is not { } profile) return AlsoOthers(Insert(stored!));
         Show(stored!, profile);
-        return profile;
+        return AlsoOthers(profile);
     }
 
     public async void Delete(ProfileState profile, string? held)
@@ -489,18 +541,24 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             app.Dialog = new DeleteQuestion(profile, app, this);
             return;
         }
+        if (!shown.TryGetValue(profile, out var meant)) return;
+        // Nobody was asked about this one, nor about its connection.
+        if (store.IsReplaced(meant))
+        {
+            ReadProfiles();
+            Refuse(profile, Texts.ProfileReplaced);
+            return;
+        }
         reconnector.End(profile);
         // While it may still be connected it stays, so that the user can try again.
         if (!await connector.Stop(profile) || connector.Has(profile)) return;
-        if (!Try(() => store.Delete(profile.Id)))
+        if (Problem(() => store.Delete(meant, networks, log)) is not { } problem)
         {
-            profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: Texts.CannotSave));
+            Remove(profile);
             return;
         }
-        codes.Remove(profile);
-        networks.Forget(profile.Id);
-        log.Delete(profile.Id);
-        app.Remove(profile);
+        ReadProfiles();
+        Refuse(profile, problem);
     }
 
     // MARK: copying
@@ -606,8 +664,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private TunnelInfo? TunnelOf(ProfileState profile) => profile.Up is { Routes: { } routes, DnsServers: { } servers } up
         ? new(up.Address, [.. routes], [.. servers], [.. up.DnsDomains]) : networks.Find(profile.Id)?.Tunnel;
 
-    /// Whether the service can be used. Also finds a connection that was up before the app started.
-    public void CheckService() => CheckService(hasNews: false);
+    /// Whether the service can be used. Also finds a connection that was up before the app started, and what the command line has done to the profiles.
+    public void CheckService()
+    {
+        ReadProfiles();
+        CheckService(hasNews: false);
+    }
 
     /// <param name="hasNews">Something has changed just now, and an answer that is on its way can be from before. Otherwise that answer will do: the setup page
     /// asks every few seconds, and a slow service would never be done with it.</param>
@@ -641,11 +703,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         finally { isChecking = false; }
     }
 
-    /// The command line has connected or ended something, or wants an end.
+    /// The command line has connected or ended something or changed a profile, or wants an end.
     public void Hear(CommandNews news)
     {
         if (!news.IsEnd)
         {
+            ReadProfiles();
             CheckService(hasNews: true);
             return;
         }
@@ -656,6 +719,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.Seen(Reply reply)
     {
+        // The command line can have added its profile a moment ago.
+        if (reply.Sessions!.Any(session => app.Profiles.All(profile => profile.Id != session.ProfileId))) ReadProfiles();
         var strangers = new List<Stranger>();
         foreach (var session in reply.Sessions!)
         {
@@ -711,7 +776,12 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (reconnector.CameUp(profile) ? preferences.NotifyOnDrop : !desktop.IsWindowVisible) desktop.Notify(Notice.Connected(profile));
     }
 
-    void IConnectorEvents.Postponed(ProfileState profile) => reconnector.Postponed(profile);
+    void IConnectorEvents.Postponed(ProfileState profile)
+    {
+        reconnector.Postponed(profile);
+        // That can be why.
+        ReadProfiles();
+    }
 
     /// As one that is found at the start: it is shown and not made again.
     void IConnectorEvents.Replaced(ProfileState profile) => reconnector.End(profile);

@@ -146,8 +146,6 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
             // `passtunnel disconnect` ends a connection together with the app, and both say so.
             if (what.Event is ActivityEvent.ByUser or ActivityEvent.StoppedByUser && last?.Event == what.Event) return;
             files.Write(FileOf(profile), Encoding.UTF8.GetBytes(string.Concat(lines.TakeLast(Kept - 1).Append(JsonSerializer.Serialize(what, Json)).Select(line => line + "\n"))));
-            // `Delete` does not wait for ever. Then this was just at it.
-            if (files.Read(ProfileStore.FileOf(profile)) == null) files.Delete(FileOf(profile));
         }
         // Nobody misses a connection because of this.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -156,16 +154,11 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
     /// The oldest first.
     public IReadOnlyList<ActivityEvent> Load(string profile) => [.. Lines(profile).Select(Parse).OfType<ActivityEvent>()];
 
-    /// After the profile itself, so that nobody writes it anew.
+    /// For whoever holds the files, and after the profile itself, so that nobody writes it anew.
     public void Delete(string profile)
     {
-        IDisposable? alone = null;
-        try { alone = files.Alone(); }
-        // It goes all the same. Who the user was there is in it.
+        try { files.Delete(FileOf(profile)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        using (alone)
-            try { files.Delete(FileOf(profile)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private IReadOnlyList<string> Lines(string profile) =>

@@ -8,7 +8,7 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     private bool isWrong, isRequired;
     private CodeSettings settings = saved ?? new();
     private string period = $"{(saved ?? new()).Period}";
-    private bool isOpen = IsUnusual(saved ?? new());
+    private bool isOpen = IsUnusual(saved ?? new()), isOfLink;
     private string? wrongText;
 
     /// A secret that is typed is only read when the user says that it is complete: every 2 letters are a secret, too. One that
@@ -38,11 +38,13 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     /// The secret itself, for whoever read it.
     public IDisposable? Key { get; private set; }
 
-    public void Accept(IDisposable key, CodeState first, CodeSettings codes)
+    /// <param name="ofLink">What a link says about the codes. Null for a secret alone: then it is as the profile has it.</param>
+    public void Accept(IDisposable key, CodeState first, CodeSettings? ofLink)
     {
         reading = null;
         Key?.Dispose();
-        (Key, text, isWrong, IsRemoved) = (key, "", false, false);
+        (Key, text, isWrong, IsRemoved, isOfLink) = (key, "", false, false, ofLink != null);
+        var codes = ofLink ?? Saved;
         (settings, period, isOpen) = (codes, $"{codes.Period}", IsUnusual(codes));
         Code = first;
     }
@@ -110,6 +112,14 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
             Changed();
         }
     }
+
+    /// Those of the profile, or the usual ones for a new one.
+    public CodeSettings Saved { get; } = saved ?? new();
+
+    /// What of them is to be saved: all that a link says, and otherwise only what was changed here. `passtunnel set` can have changed the others meanwhile.
+    public CodeChange? NewSettings => !IsAdded ? null : new CodeChange(
+        isOfLink || settings.Digits != Saved.Digits ? settings.Digits : null, isOfLink || settings.Period != Saved.Period ? settings.Period : null,
+        isOfLink || settings.Algorithm != Saved.Algorithm ? settings.Algorithm : null);
 
     /// Few users ever need them. Those who do have them in view.
     public bool ShowsSettings => IsAdded && (isOpen || IsPeriodWrong);
@@ -293,6 +303,9 @@ public abstract class DialogState : Observable
 
     /// Of what was typed, as soon as the dialog is closed.
     public virtual void Forget() { }
+
+    /// Whether it makes no sense any more without this profile.
+    public virtual bool IsAbout(ProfileState profile) => false;
 }
 
 /// A dialog in which a profile is made or changed. Nothing changes until Save.
@@ -302,6 +315,7 @@ public abstract class FormState : DialogState
     public abstract ProfileState? Profile { get; }
     public abstract SecretState Secret { get; }
     public override bool IsWide => true;
+    public override bool IsAbout(ProfileState profile) => profile == Profile;
 }
 
 /// The editor of a saved profile.
@@ -314,12 +328,16 @@ public sealed class EditState : FormState
     private bool signsIn, asksPassword, asksCode, reconnects;
     private int formatIndex;
 
+    /// What the user has seen first. The profile can have changed since: `passtunnel set` does that too.
+    private readonly (string Name, string UserName, int Format, bool AsksPassword, bool AsksCode, bool Reconnects) before;
+
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
+        before = (name, userName, formatIndex, asksPassword, asksCode, reconnects);
         Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
@@ -367,6 +385,17 @@ public sealed class EditState : FormState
     private bool HasSaved => Profile.SignsIn && !Profile.AsksPassword;
     public string File { get => file; set => Set(ref file, value); }
     public string FileText { get => fileText; set => Set(ref fileText, value); }
+
+    // What the user has changed. Null: nothing, so that whatever somebody else has changed meanwhile stays.
+
+    public string? NewName => name.Trim() is var now && now != before.Name ? now : null;
+    public string? NewUserName => userName.Trim() is var now && now != before.UserName ? now : null;
+    public int? NewFormat => formatIndex != before.Format ? formatIndex : null;
+
+    /// Whoever enters one wants it to be saved.
+    public bool? NewAsksPassword => asksPassword != before.AsksPassword || password.Length > 0 ? asksPassword : null;
+    public bool? NewAsksCode => asksCode != before.AsksCode || Secret.Key != null ? asksCode : null;
+    public bool? NewReconnects => reconnects != before.Reconnects ? reconnects : null;
 
     /// How many lines of a new file will be skipped.
     public string? FileNote { get => fileNote; set => Set(ref fileNote, value); }
@@ -425,6 +454,8 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
 {
     /// The connection that ends with it, and no other.
     private readonly string? held = actions.HeldBy(profile);
+
+    public override bool IsAbout(ProfileState other) => other == profile;
 
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
     public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;

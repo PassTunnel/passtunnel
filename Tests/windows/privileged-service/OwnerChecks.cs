@@ -228,8 +228,6 @@ internal static class OwnerChecks
     private static void OwnNames(PassTunnelCore core)
     {
         static string Id(int number) => $"{number:x}".PadLeft(32, 'a');
-        // A connect that has no answer yet would be waited for without end.
-        static Reply Said(Task<Reply> connect) => connect.Wait(5000) ? connect.Result : new Reply("connecting");
         var world = new World(core);
         Check("a session's name is 32 small hexadecimal digits", new[] { "", Id(1)[1..], Id(1) + "a", Id(1).ToUpperInvariant(), Id(1)[1..] + "g", Id(1)[1..] + "\n", Id(1)[1..] + "\u0661", new string('é', 32) }
             .All(id => Said(world.Connect(Alice, "work", id)) == new Reply("bad_request")) && world.All(Alice).Sessions!.Length == 1);
@@ -273,6 +271,9 @@ internal static class OwnerChecks
         Check("a reply without a profile has no name either", Said(old) is { Code: "connected", ProfileId: null, SessionId: null });
     }
 
+    /// A connect that has no answer yet would be waited for without end.
+    private static Reply Said(Task<Reply> connect) => connect.Wait(5000) ? connect.Result : new Reply("connecting");
+
     /// One that nobody has asked for: only if nothing has ended since the app has looked.
     private static void SinceTheLastEnd(PassTunnelCore core)
     {
@@ -285,17 +286,17 @@ internal static class OwnerChecks
         var world = new World(core);
         Check("the service says that it knows the last end, but to nobody who does not ask for all", world.All(Alice).KnowsAfter == true && world.Ask(Alice, "status").KnowsAfter == null);
         var before = world.Session;
-        Check("one that knows of an end that the service does not know begins nothing", world.Connect(Alice, "work", after: new string('a', 32)).Result == new Reply(ConnectCodes.EndedSince) && world.Session == before);
+        Check("one that knows of an end that the service does not know begins nothing", Said(world.Connect(Alice, "work", after: new string('a', 32))) == new Reply(ConnectCodes.EndedSince) && world.Session == before);
         var going = world.Connect(Alice, "work", after: "");
         Check("the first of a profile begins", !going.IsCompleted && world.Session != before);
         End(world, world.Session!, "sign_in_refused");
         var known = Last(world, "work");
         before = world.Session;
-        Check("after a refusal that the app has not heard of, none begins", world.Connect(Alice, "work", after: "").Result.Code == ConnectCodes.EndedSince && world.Session == before);
+        Check("after a refusal that the app has not heard of, none begins", Said(world.Connect(Alice, "work", after: "")).Code == ConnectCodes.EndedSince && world.Session == before);
         Check("the end of another profile does not matter", !world.Connect(Alice, "home", after: "").IsCompleted);
         going = world.Connect(Alice, "work", after: known);
         Check("one that has heard of it begins", !going.IsCompleted);
-        Check("while there is one, that is the answer", world.Connect(Alice, "work", after: known).Result.Code == ConnectCodes.AlreadyConnected);
+        Check("while there is one, that is the answer", Said(world.Connect(Alice, "work", after: known)).Code == ConnectCodes.AlreadyConnected);
         End(world, world.Session!, "sign_in_refused");
         Check("a click does not say what it knows of, and begins", !world.Connect(Alice, "work").IsCompleted);
         End(world, world.Session!, "disconnected");
@@ -311,7 +312,7 @@ internal static class OwnerChecks
             End(world, world.Session!, "sign_in_refused");
             before = world.Session;
         };
-        Check("nor does one begin that was being checked when the other was refused", world.Connect(Alice, "work", after: known).Result.Code == ConnectCodes.EndedSince && isDone && world.Session == before);
+        Check("nor does one begin that was being checked when the other was refused", Said(world.Connect(Alice, "work", after: known)).Code == ConnectCodes.EndedSince && isDone && world.Session == before);
     }
 
     /// Of one user, each with an adapter and an end of its own.

@@ -19,6 +19,12 @@ public sealed record CodeSettings(int Digits = 6, int Period = 30, string Algori
         int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds is >= 1 and <= MaxPeriod ? seconds : null;
 }
 
+/// What somebody wants to be saved of them. Null keeps what there is.
+public sealed record CodeChange(int? Digits, int? Period, string? Algorithm)
+{
+    public static CodeChange? All(CodeSettings? settings) => settings == null ? null : new(settings.Digits, settings.Period, settings.Algorithm);
+}
+
 /// <summary>The one-time code of one moment.</summary>
 /// <param name="SecondsLeft">Until <paramref name="Next"/> takes its place.</param>
 public sealed record CodeState(string Current, string Next, double SecondsLeft, int Period = 30)
