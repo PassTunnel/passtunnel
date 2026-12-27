@@ -159,6 +159,24 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         return saved;
     }
 
+    /// It has read them also if nothing was saved then.
+    /// <param name="edited">The one that was to be changed. Null for a new one.</param>
+    private string? Saving(ProfileState? edited, Action save)
+    {
+        if (Problem(save) is not { } problem) return null;
+        var form = app.Dialog;
+        ReadProfiles();
+        // The form was about one that has another in its place now, so it does not say it any more.
+        if (edited != null && form != null && app.Dialog != form) Refuse(edited, problem);
+        return problem;
+    }
+
+    private void Refuse(ProfileState profile, string why)
+    {
+        if (profile.IsActive) profile.Log(time.GetLocalNow(), why, Tone.Bad);
+        else profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: why));
+    }
+
     /// The profile as this app shows it, whatever has its id by now.
     private StoredProfile Meant(ProfileState profile) => shown.GetValueOrDefault(profile) ?? throw new ProfileGone(isReplaced: false);
 
@@ -465,7 +483,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         if (review.Source is not ImportReport report) return null;
         StoredProfile? stored = null;
-        review.Problem = Problem(() => stored = store.Add(new ProfileChange
+        review.Problem = Saving(null, () => stored = store.Add(new ProfileChange
         {
             Name = review.Name.Trim(), UserName = review.UserName.Trim(), Report = report, FileName = review.FileName,
             Password = review.Password, CodeKey = review.Secret.Key as CodeKey, Codes = review.Secret.NewSettings, Format = (CodeFormat)review.FormatIndex,
@@ -478,7 +496,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         var profile = edit.Profile;
         StoredProfile? stored = null;
-        edit.Problem = Problem(() => stored = store.Change(Meant(profile), new ProfileChange
+        edit.Problem = Saving(profile, () => stored = store.Change(Meant(profile), new ProfileChange
         {
             Name = edit.NewName, UserName = edit.NewUserName, Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved,
@@ -498,7 +516,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved
         };
         StoredProfile? stored = null;
-        edit.Problem = Problem(() => stored = edit.Profile is { } old ? store.Change(Meant(old), change) : store.Add(change));
+        edit.Problem = Saving(edit.Profile, () => stored = edit.Profile is { } old ? store.Change(Meant(old), change) : store.Add(change));
         if (edit.Problem != null) return null;
         if (edit.Profile is not { } profile) return AlsoOthers(Insert(stored!));
         Show(stored!, profile);
@@ -516,21 +534,20 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         // Nobody was asked about this one, nor about its connection.
         if (store.IsReplaced(meant))
         {
-            Refuse(Texts.ProfileReplaced);
+            ReadProfiles();
+            Refuse(profile, Texts.ProfileReplaced);
             return;
         }
         reconnector.End(profile);
         // While it may still be connected it stays, so that the user can try again.
         if (!await connector.Stop(profile) || connector.Has(profile)) return;
-        if (Problem(() => store.Delete(meant, networks, log)) is { } problem) Refuse(problem);
-        else Remove(profile);
-
-        void Refuse(string why)
+        if (Problem(() => store.Delete(meant, networks, log)) is not { } problem)
         {
-            ReadProfiles();
-            if (profile.IsActive) profile.Log(time.GetLocalNow(), why, Tone.Bad);
-            else profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: why));
+            Remove(profile);
+            return;
         }
+        ReadProfiles();
+        Refuse(profile, problem);
     }
 
     // MARK: copying

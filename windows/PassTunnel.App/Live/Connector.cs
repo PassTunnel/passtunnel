@@ -403,6 +403,8 @@ public sealed class Connector(
             events.Postponed(attempt.Profile);
             return;
         }
+        // Another process can have been asked for the end, and this one has not heard of it.
+        attempt.WasUnwanted |= attempt.HasRecord && SessionRecord.Find(files, attempt.Profile.Id, attempt.Session) is { IsUnwanted: true };
         if (attempt.IsUnwanted) failure = null;
         else if (attempt.WasUnwanted && failure is { IsTemporary: true })
             failure = failure with { IsTemporary = false, Stopped = store.Find(attempt.Profile.Id) is { Reconnects: true } ? StopReason.Unwanted : null };
@@ -468,6 +470,8 @@ public sealed class Connector(
         }
         if (reply.Code == "connected")
         {
+            // While the service was still looking at the profile, whoever has deleted it was told that there is no connection. This one knows better.
+            if (store.IsGone(stored) && (await Disconnect(attempt)).IsOver) return new Failure(FailureKind.Other, attempt.IsSent, Texts.ProfileGoneEnded);
             ShowUp(attempt, reply);
             return await Follow(attempt, null);
         }

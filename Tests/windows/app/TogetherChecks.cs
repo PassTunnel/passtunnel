@@ -39,6 +39,7 @@ internal static class TogetherChecks
         ("together: whoever does not get the files leaves them as they are", WithoutTheFiles),
         ("together: a record goes only with its own connection", RecordsStay),
         ("together: an end that could not be written down is not forgotten", UnwantedStaysSo),
+        ("together: an end that one of them was asked for is not forgotten by the other", UnwantedForBoth),
         ("together: a try that the service did not take leaves no record", NothingLeftOfATry),
         ("together: the log of a profile that is gone does not come back", LogIsGone),
         ("together: the words of others stay inside their quotation marks", Quoted),
@@ -586,6 +587,41 @@ internal static class TogetherChecks
             Same(1, Connects(world), $"{how}: sign-ins");
             Same(how is "only deleted" or "not read" ? null : "c", SessionRecord.Find(world.Files, "lab", "c")?.Session, $"{how}: the record of another connection");
         }
+    }
+
+    /// The service does not confirm it, and later the connection is lost.
+    private static void UnwantedForBoth()
+    {
+        // The command has begun it, the user ends it in the app, and the app is gone. Then the command writes down that it is up.
+        var (world, work) = Ready(reconnects: true);
+        var reply = Slow(world);
+        var shell = Shell.Start(world, "connect", "work");
+        world.Pass(3);
+        That(work.Connection is Connection.Connecting, $"the app does not know of it: {work.Connection}");
+        world.Service.Disconnect = () => Task.FromResult(new Reply("busy"));
+        world.Disconnect(work);
+        world.Pass(1);
+        world.Close();
+        ComesUp(world, reply);
+        shell.Ends(0, "connect");
+        That(world.Service.Of("work") is { } up && SessionRecord.Find(world.Files, "work", up.SessionId) is { IsUnwanted: true }, "the record says that it is wanted");
+        world.Restart();
+        world.Actions.CheckService();
+        world.Loop.Settle();
+        work = world.Find("Work");
+        That(work.IsUp, $"the app that starts again does not find it: {work.Connection}");
+        ReconnectChecks.Drop(world, work);
+        world.Pass(300);
+        Same(1, Connects(world), "sign-ins after a new start");
+
+        // The app has begun it, a command was to end it and has written that down, and the app has not heard of it.
+        (world, work) = Ready(reconnects: true);
+        world.Connect(work);
+        world.Pass(600);
+        That((SessionRecord.Load(world.Files).Single() with { IsUnwanted = true }).Save(world.Files, isUp: true), "it is not written");
+        ReconnectChecks.Drop(world, work);
+        world.Pass(300);
+        Same(1, Connects(world), "sign-ins after a command was to end it");
     }
 
     private static void NothingLeftOfATry()

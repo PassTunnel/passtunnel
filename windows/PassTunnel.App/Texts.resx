@@ -290,6 +290,7 @@
   <data name="CannotAddLinesMany" xml:space="preserve"><value>PassTunnel does not allow these lines, and the VPN would not work without them:</value></data>
   <data name="CannotSave" xml:space="preserve"><value>It could not be saved. Is the disk full?</value></data>
   <data name="ProfileGone" xml:space="preserve"><value>This profile was deleted meanwhile.</value></data>
+  <data name="ProfileGoneEnded" xml:space="preserve"><value>This profile was deleted meanwhile, so its new connection was ended.</value></data>
   <data name="ProfileReplaced" xml:space="preserve"><value>The earlier profile was deleted meanwhile, and another one has its place now. Nothing was changed.</value></data>
   <data name="CannotSaveText" xml:space="preserve"><value>It cannot be saved like this. Check the name and the user name.</value></data>
 

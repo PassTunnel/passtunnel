@@ -129,7 +129,8 @@ internal sealed class Connecting : IConnectorEvents
     void IConnectorEvents.Failed(ProfileState state, Failure failure, bool wasUp)
     {
         // In the last moment, after `Changed`.
-        if (MayHaveSent == false && store.IsGone(profile)) Problem ??= Gone;
+        if (failure.Reason == Texts.ProfileGoneEnded) Problem ??= Runner.Gone(profile, store.IsReplaced(profile), "The new connection was ended.");
+        else if (MayHaveSent == false && store.IsGone(profile)) Problem ??= Gone;
         over.TrySetResult(failure);
     }
 

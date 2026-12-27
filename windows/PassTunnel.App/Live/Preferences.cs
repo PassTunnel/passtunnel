@@ -62,7 +62,7 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
         session == null ? null : Load(files).FirstOrDefault(record => record.Profile == profile && record.Session == session);
 
     /// <param name="isUp">The service has one connection for each profile. So once this one is up, any before it is over. One after it is not: whoever writes this
-    /// can have asked the service a while ago.</param>
+    /// can have asked the service a while ago. If somebody wanted the end of this very one, that stays so, whatever this process knows.</param>
     /// <returns>False when an older record of this connection may still be there.</returns>
     public bool Save(IFiles files, bool isUp) =>
         Change(files, record => record.Profile == Profile && (record.Session == Session || isUp && record.SentAt <= SentAt), this, IsUnwanted);
@@ -80,6 +80,8 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
             try
             {
                 var before = Read(files);
+                if (next is { IsUnwanted: false } && before.Any(record => record.Profile == next.Profile && record.Session == next.Session && record.IsUnwanted))
+                    all = [next with { IsUnwanted = true }];
                 all = [.. before.Where(record => !isOver(record)), .. all];
                 if (all.Count == 0) files.Delete(FileName);
                 else if (!all.SequenceEqual(before)) files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(all));

@@ -27,6 +27,7 @@ internal static class ReplacedChecks
         ("replaced: nobody signs in with a profile that is gone", SignsIn),
         ("replaced: an app that waits for the next try does not begin one", Reconnects),
         ("replaced: nothing is sent for a profile that went while the pipe was just opening", InTheLastMoment),
+        ("replaced: a connection that comes up after its profile is gone is ended", AfterTheLastMoment),
         ("replaced: a profile from before there were marks", WithoutMark)
     ];
 
@@ -130,8 +131,32 @@ internal static class ReplacedChecks
             Same($"{IsAnother} Nothing was deleted.", shell.Fails(3, "profile_not_found"), "while it ends");
             Stays(world, "while it ends");
 
-            // Somebody makes another one right after the first is gone, and connects it. The last look at the service is not about that one.
+            // Between the last look at the file and the first at the service.
             (world, _) = Ready(isOpen);
+            var isReplaced = false;
+            world.Service.AnswersStatus = () =>
+            {
+                if (!isReplaced)
+                {
+                    isReplaced = true;
+                    Delete(world);
+                    Made(world);
+                }
+                return Task.FromResult(world.Service.Status);
+            };
+            shell = Shell.Start(world, "rm", "work", "-y", "--json");
+            world.Service.AnswersStatus = null;
+            world.Pass(2);
+            Same($"{IsAnother} Nothing was deleted.", shell.Fails(3, "profile_not_found"), "before it asks");
+            Stays(world, "before it asks");
+            That(isReplaced && world.Service.Of("work") != null && !world.Service.Ops.Contains("disconnect"), "before it asks: the connection of the other one was ended");
+        }
+
+        // Somebody makes another one right after the first is gone, and connects it. The last look at the service is not about that one, whether that was before
+        // the last look at the file or after it.
+        foreach (var (isOpen, isBefore) in new[] { (true, true), (true, false), (false, true), (false, false) })
+        {
+            var (world, _) = Ready(isOpen);
             var isMade = false;
             world.Service.AnswersStatus = () =>
             {
@@ -140,10 +165,10 @@ internal static class ReplacedChecks
             };
             world.Files.Reading = name =>
             {
-                if (name != "profiles/work.json" || isMade || world.Files.IsHeld || world.Files.Contents.ContainsKey(name)) return;
+                if (!isBefore || name != "profiles/work.json" || isMade || world.Files.IsHeld || world.Files.Contents.ContainsKey(name)) return;
                 (isMade, _) = (true, Made(world));
             };
-            shell = Shell.Start(world, "rm", "work", "-y");
+            var shell = Shell.Start(world, "rm", "work", "-y");
             world.Files.Reading = null;
             world.Service.AnswersStatus = null;
             world.Pass(2);
@@ -151,10 +176,13 @@ internal static class ReplacedChecks
             That(isMade, "nobody has made another one, so this check shows nothing");
             Stays(world, "right after");
             That(world.Service.Of("work") != null, "the connection of the next one was ended");
+        }
 
+        foreach (var isOpen in new[] { true, false })
+        {
             // What somebody changes meanwhile is still the same profile.
-            (world, _) = Ready(isOpen);
-            shell = new Shell(world) { CanAsk = true, Answers = { [Question] = "y" }, WhileAsked = () => Shell.Start(world, "set", "work", "username=bob").Ends(0) }.Run("rm", "work");
+            var (world, _) = Ready(isOpen);
+            var shell = new Shell(world) { CanAsk = true, Answers = { [Question] = "y" }, WhileAsked = () => Shell.Start(world, "set", "work", "username=bob").Ends(0) }.Run("rm", "work");
             Same("Deleted “Work”.", shell.Ends(0), "after a change");
             That(!world.Files.Contents.ContainsKey("profiles/work.json"), "it is still there");
         }
@@ -220,6 +248,9 @@ internal static class ReplacedChecks
         world.Loop.Settle();
         Same(Texts.ProfileReplaced, edit.Problem, "what the editor says");
         Stays(world, "an editor");
+        // From here on whatever the user does is about the one that the window shows, and he knows why nothing was saved.
+        That(world.App.Dialog == null, "the editor of the first one is open");
+        Same(("carol", "other.example.com:1194", Texts.ProfileReplaced), (world.Find("Work").UserName, world.Find("Work").Server, Failed(world.Find("Work")).Reason), "what the app shows");
 
         // An account, and a new secret.
         world = new();
@@ -362,7 +393,7 @@ internal static class ReplacedChecks
     private static void Reconnects()
     {
         // The other one reconnects too, but nobody has connected it. The app hears of it, or reads it because it saves another profile, or knows nothing yet.
-        foreach (var how in new[] { "nothing", "hears", "adds", "saves" })
+        foreach (var how in new[] { "nothing", "hears", "adds", "saves", "cannot save", "cannot add" })
         {
             var (world, work) = Ready(reconnects: true);
             world.Connect(work);
@@ -370,7 +401,7 @@ internal static class ReplacedChecks
             world.Service.End("work");
             world.Pass(1.5);
             That(work.Reconnect != null, $"it does not wait for the next try: {work.Connection}");
-            var mail = how == "saves" ? AccountChecks.Add(world) : null;
+            var mail = how is "saves" or "cannot save" ? AccountChecks.Add(world) : null;
             Replace(world, reconnects: true);
             if (how == "hears") world.Actions.Hear(new());
             if (how == "adds") AccountChecks.Add(world);
@@ -379,8 +410,23 @@ internal static class ReplacedChecks
                 world.App.StartEdit(mail);
                 var form = (AccountState)world.App.Dialog!;
                 form.Name = "Post";
+                world.Files.IsFull = how == "cannot save";
                 form.Save.Execute(null);
+                Same(how == "cannot save" ? Texts.CannotSave : null, form.Problem, $"{how}: what the form says");
+                Same(how == "cannot save" ? form : null, world.App.Dialog, $"{how}: the form");
             }
+            if (how == "cannot add")
+            {
+                world.App.StartAdd();
+                world.App.StartAccount();
+                var form = (AccountState)world.App.Dialog!;
+                form.Name = "Post";
+                world.Files.IsFull = true;
+                form.Save.Execute(null);
+                Same(Texts.CannotSave, form.Problem, $"{how}: what the form says");
+            }
+            world.Files.IsFull = false;
+            if (how != "nothing") Same(("carol", "other.example.com:1194"), (world.Find("Work").UserName, world.Find("Work").Server), $"{how}: what the app shows");
             world.Pass(300);
             Same(1, Connects(world), $"{how}: sign-ins");
             That(world.Find("Work").Reconnect == null, $"{how}: it goes on");
@@ -424,6 +470,43 @@ internal static class ReplacedChecks
         same.Service.Opening = () => Shell.Start(same, "set", "work", "username=bob").Ends(0);
         Shell.Start(same, "connect", "work").Ends(0);
         Same("alice", same.Service.Connects.Single().UserName, "who signs in");
+    }
+
+    /// The service has the sign-in, and is still looking at the adapters and the file. It says nothing of a connection then.
+    private static void AfterTheLastMoment()
+    {
+        foreach (var isReplaced in new[] { false, true })
+            foreach (var isOpen in new[] { false, true })
+            {
+                var what = $"{(isReplaced ? "replaced" : "deleted")}, {(isOpen ? "the app" : "the command")}";
+                var (world, work) = Ready(isOpen);
+                world.Service.BeginsLate = true;
+                var connect = world.Service.Connect;
+                Shell? remove = null;
+                world.Service.Connect = request =>
+                {
+                    if (isReplaced) Replace(world);
+                    else if (isOpen) Delete(world);
+                    else remove = Shell.Start(world, "rm", "work", "-y");
+                    return connect(request);
+                };
+                if (isOpen) world.Connect(work);
+                var shell = isOpen ? null : Shell.Start(world, "connect", "work", "--json");
+                world.Pass(3);
+                remove?.Ends(0, what);
+                Same(1, Connects(world), $"{what}: sign-ins");
+                That(world.Service.Of("work") == null, $"{what}: a connection without its profile is left");
+                That(SessionRecord.Load(world.Files).Count == 0, $"{what}: its record is left");
+                if (shell == null) Same((Texts.ProfileGoneEnded, true), (Failed(work).Reason, Failed(work).SignInSent), what);
+                else Same((isReplaced ? IsAnother : "Profile “work” was deleted meanwhile.") + " The new connection was ended.", shell.Fails(3, "profile_not_found"), what);
+                if (isReplaced) Stays(world, what);
+            }
+
+        // One that was only changed goes on.
+        var (same, _) = Ready(isOpen: false);
+        same.Service.Opening = () => Shell.Start(same, "set", "work", "username=bob").Ends(0);
+        Shell.Start(same, "connect", "work").Ends(0);
+        That(same.Service.Of("work") != null, "a change has ended it");
     }
 
     // MARK: files of before
