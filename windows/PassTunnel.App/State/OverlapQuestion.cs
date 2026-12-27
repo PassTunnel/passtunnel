@@ -70,6 +70,8 @@ public sealed class OverlapQuestion : DialogState
     private readonly IReadOnlyList<ProfileState> others;
     private readonly IReadOnlyList<Overlap> asked;
 
+    public override bool IsAbout(ProfileState other) => other == profile || others.Contains(other);
+
     /// <param name="overlaps">Those that the user has not answered yet.</param>
     public OverlapQuestion(ProfileState profile, IReadOnlyList<Overlap> overlaps, Agreed agreed, AppState app)
     {

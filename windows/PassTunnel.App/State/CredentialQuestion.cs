@@ -7,6 +7,7 @@ public sealed class CredentialQuestion(ProfileState profile, Agreed agreed, AppS
     private string password = "", code = "";
 
     public ProfileState Profile => profile;
+    public override bool IsAbout(ProfileState other) => other == profile;
     public override string Title => string.Format(Texts.ConnectTo, profile.Name);
     public bool AsksPassword => profile.AsksPassword;
     public bool AsksCode => profile.AsksCode;

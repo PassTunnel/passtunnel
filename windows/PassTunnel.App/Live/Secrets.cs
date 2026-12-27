@@ -55,8 +55,12 @@ public sealed class SecretJson : IDisposable
     public SecretJson Text(ReadOnlySpan<byte> name, ReadOnlySpan<byte> value, bool isNull = false)
     {
         Raw(length > 1 ? ",\""u8 : "\""u8).Raw(name).Raw("\":"u8);
-        if (isNull) return Raw("null"u8);
-        Raw("\""u8);
+        return isNull ? Raw("null"u8) : Raw("\""u8).Escaped(value).Raw("\""u8);
+    }
+
+    /// What stands between the quotation marks.
+    public SecretJson Escaped(ReadOnlySpan<byte> value)
+    {
         foreach (var letter in value)
         {
             if (letter is (byte)'"' or (byte)'\\') Raw([(byte)'\\', letter]);
@@ -67,7 +71,7 @@ public sealed class SecretJson : IDisposable
                 length++;
             }
         }
-        return Raw("\""u8);
+        return this;
     }
 
     public SecretJson Text(ReadOnlySpan<byte> name, string value) => Text(name, Encoding.UTF8.GetBytes(value));

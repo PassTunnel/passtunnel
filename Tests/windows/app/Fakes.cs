@@ -189,7 +189,7 @@ internal sealed class FakeFiles : IFiles
 
     private void Guard(string name)
     {
-        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" || name.StartsWith("activity/"))) Interlocked.Increment(ref Unguarded);
+        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" or "default.json" || name.StartsWith("activity/") || name.StartsWith("profiles/"))) Interlocked.Increment(ref Unguarded);
     }
 
     private sealed class Held(FakeFiles files) : IDisposable
@@ -241,7 +241,7 @@ internal sealed class FakeService : IService
     private readonly TimeProvider time;
     private readonly List<Reply> sessions = [];
     private readonly Dictionary<string, SessionEnd> ended = [];
-    private Reply last = new("not_connected");
+    private Reply last = new("disconnected");
     private int count;
 
     public List<Asked> All { get; } = [];

@@ -245,7 +245,8 @@ public sealed class Connector(
             if (isOver) return failure;
             if (attempt is { MayBegin: { } mayBegin })
             {
-                if (!mayBegin())
+                // The command line can have changed it since this try began. Then the next one goes by what is there now.
+                if (!mayBegin() || store.IsAsRead(stored) == false)
                 {
                     attempt.IsPostponed = true;
                     return null;
@@ -524,6 +525,8 @@ public sealed class Connector(
         }
         // Nothing waits from here until the request goes out. The user may have cancelled while a lost connection was ended.
         if (attempt.IsStopped) throw new OperationCanceledException();
+        // What was changed meanwhile holds from the next connect on. But nobody connects one that was deleted.
+        if (store.IsAsRead(stored) == null) return (null, new Failure(FailureKind.Other, Reason: Texts.ProfileGone));
         byte[]? config = null, password = null, secret = null, userName = null;
         string? sent = null;
         try

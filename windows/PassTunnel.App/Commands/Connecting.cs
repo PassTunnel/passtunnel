@@ -18,6 +18,7 @@ internal sealed class Connecting : IConnectorEvents
     private readonly Around from;
     private readonly Action<string> say;
     private readonly string name;
+    private readonly StoredProfile profile;
     private readonly ProfileStore store;
     private readonly Networks networks;
     private readonly Connector connector;
@@ -32,7 +33,7 @@ internal sealed class Connecting : IConnectorEvents
     /// <param name="say">Tells the user what is going on.</param>
     public Connecting(StoredProfile profile, Around from, ProfileStore store, Networks networks, Func<Reply, Failure?> conflict, ActivityLog log, Action<string> say)
     {
-        (this.from, this.store, this.networks, this.say, name) = (from, store, networks, say, Plain.Line(profile.Name) ?? "");
+        (this.from, this.profile, this.store, this.networks, this.say, name) = (from, profile, store, networks, say, Plain.Line(profile.Name) ?? "");
         var preferences = Preferences.Load(from.Files);
         state = ProfileState.WithoutWindow(profile.Id);
         state.PropertyChanged += Changed;
@@ -93,7 +94,7 @@ internal sealed class Connecting : IConnectorEvents
     /// The app can have changed the profile, or deleted it, while somebody typed a password here or while this waited for a code. Asked right before each sign-in.
     private Failure? Changed()
     {
-        var isSame = store.IsAsRead(state.Id);
+        var isSame = store.IsAsRead(profile);
         if (isSame == true) return null;
         Problem = isSame == null ? new("profile_not_found", $"Profile “{state.Id}” was deleted meanwhile. Your sign-in was not sent.")
             : new("destination_changed", $"Profile “{state.Id}” was changed meanwhile. Your sign-in was not sent. Run the command again.");

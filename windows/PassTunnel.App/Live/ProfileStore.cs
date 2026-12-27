@@ -27,9 +27,13 @@ public sealed record StoredProfile(
     /// The user types it at each connect, and it is never stored.
     public bool AsksPassword => !IsAccount && (string?)Data["password_mode"] == "ask";
     public bool AsksCode => SignsIn && (string?)Data["otp_mode"] == "ask";
+    public bool Asks => AsksPassword || AsksCode;
+
+    /// `passtunnel import` does not ask for it.
+    public bool IsUserNameMissing => SignsIn && UserName.Length == 0;
 
     /// `autoReconnect` of the Mac. Only for a profile that asks for nothing: what the user typed is not kept for it.
-    public bool Reconnects => !IsAccount && !AsksPassword && !AsksCode && (bool?)Data["auto_reconnect"] == true;
+    public bool Reconnects => !IsAccount && !Asks && (bool?)Data["auto_reconnect"] == true;
     public string Delivery => (string?)Data["otp_delivery"] ?? "combined";
     public bool SendsCodeSeparately => Delivery == "separate";
     public string Template => (string?)Data["otp_template"] ?? "";
@@ -37,14 +41,18 @@ public sealed record StoredProfile(
         ? new((int)totp["digits"]!, (int)totp["period"]!, (string)totp["algorithm"]!) : new();
 }
 
-/// What the editor or the import wants to be saved. Null keeps what there is.
+/// What somebody wants to be saved: the editor, the import or a command. Null keeps what there is, which can be from somebody else by now. So only what was
+/// really changed belongs here.
 public sealed record ProfileChange
 {
     /// For a new one. What a profile is does not change.
     public bool IsAccount { get; init; }
-    public required string Name { get; init; }
-    public required string UserName { get; init; }
+    public string? Name { get; init; }
+    public string? UserName { get; init; }
     public CodeFormat? Format { get; init; }
+
+    /// Other settings, with the keys and values of `passtunnel set`.
+    public IReadOnlyList<(string Key, string Value)> Fields { get; init; } = [];
 
     /// A new file, with where it came from.
     public ImportReport? Report { get; init; }
@@ -67,7 +75,11 @@ public sealed record ProfileChange
     public bool RemovesPassword { get; init; }
 }
 
-/// The profiles, one file for each. So a save is one write, and a damaged file takes nothing else with it.
+/// There is no such profile any more.
+public sealed class ProfileGone : Exception;
+
+/// The profiles, one file for each. So a save is one write, and a damaged file takes nothing else with it. The app and the command line both change them,
+/// one at a time, and each on top of what is there then.
 public sealed class ProfileStore(IFiles files, IProtector protector, Library library)
 {
     private const string Folder = "profiles", Extension = ".json";
@@ -90,28 +102,48 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
 
     public StoredProfile? Find(string id) => profiles.GetValueOrDefault(id);
 
+    /// What there is now. A profile whose file has not changed is the same object as before, and one whose file cannot be read any more stays as it was.
     public void Load()
     {
         var damaged = new List<string>();
+        var gone = profiles.Keys.ToHashSet();
         foreach (var name in files.List(Folder))
         {
             var id = Path.GetFileNameWithoutExtension(name);
             try
             {
                 if (!name.EndsWith(Extension) || !library.IsId(id)) throw new InvalidDataException("not a profile");
-                var content = files.Read(name) ?? throw new InvalidDataException("gone");
+                // Deleted just now.
+                if (files.Read(name) is not { } content) continue;
+                gone.Remove(id);
+                if (read.TryGetValue(id, out var before) && content.AsSpan().SequenceEqual(before)) continue;
                 profiles[id] = Read(id, content);
                 read[id] = content;
             }
-            catch (Exception e) when (IsDamage(e)) { damaged.Add(Path.GetFileName(name)); }
+            catch (Exception e) when (IsDamage(e))
+            {
+                gone.Remove(id);
+                damaged.Add(Path.GetFileName(name));
+            }
         }
+        foreach (var id in gone) Forget(id);
         Damaged = damaged;
     }
 
-    /// For a command, which reads them once and can wait for minutes after that: whether the app has changed or deleted this one since. Null: it is gone.
-    public bool? IsAsRead(string id)
+    private void Forget(string id)
     {
-        try { return files.Read(FileOf(id)) is { } now ? read.TryGetValue(id, out var before) && now.AsSpan().SequenceEqual(before) : null; }
+        profiles.Remove(id);
+        read.Remove(id);
+    }
+
+    /// Whoever connects can wait for minutes after he has read it: whether it is still that one, or somebody else has changed it since. Null: it is gone.
+    public bool? IsAsRead(StoredProfile profile)
+    {
+        try
+        {
+            return files.Read(FileOf(profile.Id)) is not { } now ? null
+                : ReferenceEquals(Find(profile.Id), profile) && read.TryGetValue(profile.Id, out var before) && now.AsSpan().SequenceEqual(before);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
@@ -144,31 +176,50 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
 
     public StoredProfile Add(ProfileChange change)
     {
-        var id = library.NewId(change.Name, IsTaken);
+        using var alone = files.Alone();
+        Load();
+        var id = library.NewId(change.Name!, IsTaken);
         var last = profiles.Values.Select(profile => profile.Order).DefaultIfEmpty(-1).Max();
         var order = last == int.MaxValue ? last : last + 1;
         var data = new JsonObject { ["id"] = id, ["name"] = change.Name, ["type"] = change.IsAccount ? "code" : "openvpn", ["order"] = order };
         return Save(new StoredProfile(id, data, "", "", null, null, null, []), change);
     }
 
-    public StoredProfile Change(string id, ProfileChange change) => Save(profiles[id], change);
+    public StoredProfile Change(string id, ProfileChange change) => Change(id, _ => change);
 
-    public void Delete(string id)
+    /// <param name="change">Gets the profile as it is now, and nobody else changes it meanwhile.</param>
+    /// <exception cref="ProfileGone"/>
+    public StoredProfile Change(string id, Func<StoredProfile, ProfileChange> change)
     {
-        files.Delete(FileOf(id));
-        profiles.Remove(id);
+        using var alone = files.Alone();
+        Load();
+        // It would be written over.
+        if (Damaged.Contains(id + Extension)) throw new IOException("The file cannot be read.");
+        return Save(Find(id) ?? throw new ProfileGone(), change(profiles[id]));
+    }
+
+    /// With everything that is kept about it: a new profile can get the same id.
+    public void Delete(string id, Networks networks, ActivityLog log)
+    {
+        using (files.Alone()) files.Delete(FileOf(id));
+        Forget(id);
+        networks.Forget(id);
+        log.Delete(id);
+        DefaultProfile.Forget(files, id);
     }
 
     private StoredProfile Save(StoredProfile old, ProfileChange change)
     {
         var data = old.Data.DeepClone().AsObject();
-        var fields = new List<(string, string)> { ("name", change.Name), ("username", change.UserName) };
+        var fields = change.Fields.ToList();
+        if (change.Name != null) fields.Add(("name", change.Name));
+        if (change.UserName != null) fields.Add(("username", change.UserName));
         if (change.Format is { } format) fields.Add(("otp_template", library.Template(format)));
         var profile = old;
         if (change.Report is { Stored: { } stored } report)
         {
             data["config_source_name"] = change.FileName;
-            fields.Add(("otp_delivery", report.OtpDelivery));
+            fields.Insert(0, ("otp_delivery", report.OtpDelivery));
             profile = profile with
             {
                 Server = report.Server, Transport = report.Transport, Config = protector.Protect(stored, ConfigPurpose),
@@ -204,7 +255,9 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             ["password"] = profile.Password is { } p ? Convert.ToBase64String(p) : null,
             ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null
         };
-        files.Write(FileOf(old.Id), Encoding.UTF8.GetBytes(file.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
+        var content = Encoding.UTF8.GetBytes(file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        files.Write(FileOf(old.Id), content);
+        read[old.Id] = content;
         return profiles[old.Id] = profile;
     }
 

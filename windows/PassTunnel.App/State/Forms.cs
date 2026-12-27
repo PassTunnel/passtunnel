@@ -293,6 +293,9 @@ public abstract class DialogState : Observable
 
     /// Of what was typed, as soon as the dialog is closed.
     public virtual void Forget() { }
+
+    /// Whether it makes no sense any more without this profile.
+    public virtual bool IsAbout(ProfileState profile) => false;
 }
 
 /// A dialog in which a profile is made or changed. Nothing changes until Save.
@@ -302,6 +305,7 @@ public abstract class FormState : DialogState
     public abstract ProfileState? Profile { get; }
     public abstract SecretState Secret { get; }
     public override bool IsWide => true;
+    public override bool IsAbout(ProfileState profile) => profile == Profile;
 }
 
 /// The editor of a saved profile.
@@ -314,12 +318,16 @@ public sealed class EditState : FormState
     private bool signsIn, asksPassword, asksCode, reconnects;
     private int formatIndex;
 
+    /// What the user has seen first. The profile can have changed since: `passtunnel set` does that too.
+    private readonly (string Name, string UserName, int Format, bool AsksPassword, bool AsksCode, bool Reconnects, CodeSettings Codes) before;
+
     public EditState(ProfileState profile, AppState app, IAppActions actions)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
+        before = (name, userName, formatIndex, asksPassword, asksCode, reconnects, profile.Codes);
         Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
         Secret.PropertyChanged += (_, _) => Changed();
     }
@@ -367,6 +375,18 @@ public sealed class EditState : FormState
     private bool HasSaved => Profile.SignsIn && !Profile.AsksPassword;
     public string File { get => file; set => Set(ref file, value); }
     public string FileText { get => fileText; set => Set(ref fileText, value); }
+
+    // What the user has changed. Null: nothing, so that whatever somebody else has changed meanwhile stays.
+
+    public string? NewName => name.Trim() is var now && now != before.Name ? now : null;
+    public string? NewUserName => userName.Trim() is var now && now != before.UserName ? now : null;
+    public int? NewFormat => formatIndex != before.Format ? formatIndex : null;
+    public CodeSettings? NewCodes => Secret.IsAdded && (Secret.Key != null || Secret.Settings != before.Codes) ? Secret.Settings : null;
+
+    /// Whoever enters one wants it to be saved.
+    public bool? NewAsksPassword => asksPassword != before.AsksPassword || password.Length > 0 ? asksPassword : null;
+    public bool? NewAsksCode => asksCode != before.AsksCode || Secret.Key != null ? asksCode : null;
+    public bool? NewReconnects => reconnects != before.Reconnects ? reconnects : null;
 
     /// How many lines of a new file will be skipped.
     public string? FileNote { get => fileNote; set => Set(ref fileNote, value); }
@@ -425,6 +445,8 @@ public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActio
 {
     /// The connection that ends with it, and no other.
     private readonly string? held = actions.HeldBy(profile);
+
+    public override bool IsAbout(ProfileState other) => other == profile;
 
     public override string Title => string.Format(Texts.DeleteQuestion, profile.Name);
     public string Text => profile.IsAccount ? Texts.DeleteAccountText : Texts.DeleteText;
