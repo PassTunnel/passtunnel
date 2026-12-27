@@ -430,10 +430,10 @@ another one in its place: `PassTunnel.Update.exe` (`windows/PassTunnel.UpdateWin
 
 - The app copies it to `%LOCALAPPDATA%\PassTunnel\update-window` and starts it there, because nothing may run from the installed folder. It has the user's rights, installs nothing and holds nothing: it only reads `LastUpdate`, and looks whether the
   app's icon is there. Another program of the same user could change that copy, and wins nothing by it: it could as well start one of its own.
-- It opens behind the app's window, in the same place and size, light or dark as that one. The app ends when it is drawn, or after 15 seconds without it: the update does not need it. If Setup has given up meanwhile, the app stays and closes it.
+- It opens behind the app's window, in the same place and size, light or dark as that one. The app ends when it is drawn, or after 15 seconds without it: the update does not need it. If Setup has given up meanwhile, or the user has opened a form, the app stays and closes it.
 - It says which version is installed, with a bar that only says that something goes on. How far it is nobody knows.
 - The next app takes over its place and size, also if the user has moved it, and closes it when it is drawn itself. This is also so for the old version, when Setup has gone back.
-- If no app is there 40 seconds after the end, it says whether the update is installed, and has a button that opens PassTunnel. The user can close it at any time, which changes nothing. After 40 minutes it closes itself.
+- If no app is there 40 seconds after the end, it says whether the update is installed, and has a button that opens PassTunnel. It also has it 15 seconds after the programs of Setup are gone without a result. The user can close it at any time, which changes nothing. After 40 minutes it closes itself.
 - Like the app that stays, it comes from the installed version. So it is first seen at the update after the first version that has it.
 
 **An app that is opened while the files are exchanged** ends at once, before it opens anything, if `LastUpdate` says that an update is at work and its programs run. Otherwise it would be one of the programs that Setup waits for. If the window of the update is there, it comes to the front. Otherwise "PassTunnel is being updated" is shown by Windows, not by a program of ours, for a

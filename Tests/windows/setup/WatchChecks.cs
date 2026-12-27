@@ -13,6 +13,7 @@ internal static class WatchChecks
         ("window: nobody opens the app", NotOpened),
         ("window: an app that does not close it", NotClosed),
         ("window: it does not stay for ever", HasLimit),
+        ("window: a setup that was ended in the middle", CutOff),
         ("window: whatever the registry has", Strange)
     ];
 
@@ -49,6 +50,19 @@ internal static class WatchChecks
         Is(Stage.Over, watch, Done, true, 41);
     }
 
+    private static void CutOff()
+    {
+        var watch = new Watch();
+        Is(Stage.Installing, watch, AtWork, false, 60);
+        // The next program of it comes.
+        Is(Stage.Installing, watch, AtWork, false, 61, setupRuns: false);
+        Is(Stage.Installing, watch, AtWork, false, 70);
+        Is(Stage.Installing, watch, AtWork, false, 71, setupRuns: false);
+        Is(Stage.Installing, watch, AtWork, false, 86, setupRuns: false);
+        Is(Stage.CutOff, watch, AtWork, false, 87, setupRuns: false);
+        Is(Stage.Over, watch, AtWork, true, 90, setupRuns: false);
+    }
+
     private static void HasLimit()
     {
         var watch = new Watch();
@@ -62,9 +76,9 @@ internal static class WatchChecks
         if (Watch.VersionOf(AtWork)?.ToString() != "1.9.0" || Watch.VersionOf("<b> - x") != null || Watch.VersionOf(null) != null) throw new CheckFailed("the version");
     }
 
-    private static void Is(Stage expected, Watch watch, string? last, bool appRuns, int seconds)
+    private static void Is(Stage expected, Watch watch, string? last, bool appRuns, int seconds, bool setupRuns = true)
     {
-        var stage = watch.Look(last, appRuns, TimeSpan.FromSeconds(seconds));
+        var stage = watch.Look(last, appRuns, setupRuns, TimeSpan.FromSeconds(seconds));
         if (stage != expected) throw new CheckFailed($"\"{last}\" after {seconds} s: {stage}, expected {expected}");
     }
 }

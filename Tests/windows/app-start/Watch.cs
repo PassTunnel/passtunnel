@@ -52,9 +52,10 @@ internal sealed class Watch
         var questions = new HashSet<int>();
         for (var i = 0; !isOver; i++, Thread.Sleep(15))
         {
-            var now = Visible().ToHashSet();
             lock (gate)
             {
+                // Inside: otherwise `Listen` can note a window in between that is not among these, and the next look would note it again.
+                var now = Visible().ToHashSet();
                 foreach (var window in now.Except(visible)) Note(window);
                 visible = now;
             }

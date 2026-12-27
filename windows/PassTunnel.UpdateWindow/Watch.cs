@@ -13,6 +13,9 @@ public enum Stage
     /// Nobody has opened the app. The user can.
     Installed, NotInstalled,
 
+    /// The setup was ended in the middle.
+    CutOff,
+
     /// There is nothing to show any more.
     Over
 }
@@ -27,21 +30,27 @@ public sealed class Watch
     /// For an app that runs and has not closed this program.
     public static readonly TimeSpan UntilSeen = TimeSpan.FromSeconds(30);
 
+    /// For a setup that does not run any more and has not written down how it ended. Between two of its programs there can be a moment without one.
+    public static readonly TimeSpan UntilGone = TimeSpan.FromSeconds(15);
+
     /// The setup ends an installer after 30 minutes, and goes back.
     public static readonly TimeSpan Limit = TimeSpan.FromMinutes(40);
 
-    private TimeSpan? endedAt, runsSince;
+    private TimeSpan? endedAt, runsSince, goneSince;
 
     /// <param name="last">`UpdateResult.Last` of the registry: `1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
     /// <param name="appRuns">In this Windows session.</param>
+    /// <param name="setupRuns">Any program of it.</param>
     /// <param name="now">Since this program has started.</param>
-    public Stage Look(string? last, bool appRuns, TimeSpan now)
+    public Stage Look(string? last, bool appRuns, bool setupRuns, TimeSpan now)
     {
         if (now > Limit) return Stage.Over;
         if (CodeOf(last) is not { } code)
         {
             endedAt = runsSince = null;
-            return Stage.Installing;
+            goneSince = setupRuns ? null : goneSince ?? now;
+            // An app that is there says itself what has happened.
+            return now - goneSince > UntilGone ? appRuns ? Stage.Over : Stage.CutOff : Stage.Installing;
         }
         endedAt ??= now;
         if (appRuns)

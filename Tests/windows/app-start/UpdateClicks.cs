@@ -154,7 +154,11 @@ internal static class UpdateClicks
             Wait(page, ControlType.Button, "Open PassTunnel", "the button");
             Screen.Save(window, file);
             Click(page, "Open PassTunnel");
-            if (!process.WaitForExit(TimeSpan.FromSeconds(60))) throw new InvalidOperationException("the window of the update stays");
+            // By itself it would close 30 seconds after the app runs.
+            if (!process.WaitForExit(TimeSpan.FromSeconds(25))) throw new InvalidOperationException("the app does not close the window of the update");
+            using var self = Process.GetCurrentProcess();
+            using var app = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.SessionId == self.SessionId) ?? throw new InvalidOperationException("the app does not run");
+            if (!IsWindowVisible(Window(app))) throw new InvalidOperationException("the app shows no window");
             Console.WriteLine("the window of the update offered to open the app, and closed when it was there");
             return 0;
         }

@@ -13,7 +13,7 @@ internal static class UpdateWindow
 {
     private const string File = "PassTunnel.Update.exe", Class = "PassTunnel.UpdateWindow";
 
-    /// The setup waits a minute for the app. Windows can look at a new program for some seconds before it runs.
+    /// For all of it, the copy too: the setup waits a minute for the app, and Windows can look at a new program for some seconds before it runs.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(15);
 
     private static nint Current => FindWindowW(Class, null);
@@ -21,26 +21,27 @@ internal static class UpdateWindow
     /// Puts it behind the window of the app and waits until it is drawn. An update goes on without it if that does not work.
     public static async Task Open(nint window, bool isDark)
     {
+        using var limit = new CancellationTokenSource(Patience);
+        try { await Task.Run(() => Start(window, isDark, limit.Token)).WaitAsync(limit.Token); }
+        catch (OperationCanceledException) { }
+    }
+
+    private static async Task Start(nint window, bool isDark, CancellationToken limit)
+    {
         try
         {
             // The files of the installed folder are about to be exchanged, and nothing may run from there.
             var copy = Path.Combine(DiskFiles.DefaultRoot, "update-window", File);
-            using var program = await Task.Run(() =>
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            System.IO.File.Copy(Path.Combine(AppContext.BaseDirectory, File), copy, overwrite: true);
+            if (limit.IsCancellationRequested) return;
+            using var program = Process.Start(new ProcessStartInfo(copy, [$"{(long)window}", isDark ? "dark" : "light"])
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
-                System.IO.File.Copy(Path.Combine(AppContext.BaseDirectory, File), copy, overwrite: true);
-                return Process.Start(new ProcessStartInfo(copy, [$"{(long)window}", isDark ? "dark" : "light"])
-                {
-                    UseShellExecute = false, RedirectStandardOutput = true, WorkingDirectory = Environment.SystemDirectory
-                });
+                UseShellExecute = false, RedirectStandardOutput = true, WorkingDirectory = Environment.SystemDirectory
             });
             if (program == null) return;
             AllowSetForegroundWindow((uint)program.Id);
-            try
-            {
-                using var limit = new CancellationTokenSource(Patience);
-                await program.StandardOutput.ReadLineAsync(limit.Token);
-            }
+            try { await program.StandardOutput.ReadLineAsync(limit); }
             // It would come up when nobody waits for it any more.
             catch (OperationCanceledException) { program.Kill(); }
         }
@@ -59,7 +60,8 @@ internal static class UpdateWindow
     {
         const int restore = 9;
         if (Current is not (not 0 and var window)) return false;
-        if (IsIconic(window)) ShowWindow(window, restore);
+        // Without waiting for that program: this one is in the way of the setup as long as it runs.
+        if (IsIconic(window)) ShowWindowAsync(window, restore);
         SetForegroundWindow(window);
         return true;
     }
@@ -73,21 +75,52 @@ internal static class UpdateWindow
         {
             const uint noOrder = 0x4, noActivate = 0x10;
             var isMaximized = IsZoomed(from);
-            if (isMaximized) area = placement.Normal;
+            if (isMaximized) area = OnScreen(placement.Normal, from);
             window.WindowStartupLocation = WindowStartupLocation.Manual;
             void Put() => SetWindowPos(handle, 0, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, noOrder | noActivate);
             Put();
             if (isMaximized) window.WindowState = WindowState.Maximized;
             // Avalonia can have a size of its own in mind when it shows the window.
-            else window.Opened += (_, _) => Put();
+            else Once(Put);
         }
-        window.Opened += (_, _) => window.RequestAnimationFrame(_ => window.RequestAnimationFrame(_ => Close()));
+        Once(() => window.RequestAnimationFrame(_ => window.RequestAnimationFrame(_ => Close())));
         // Without a frame, for example because the screen is locked.
         DispatcherTimer.RunOnce(Close, TimeSpan.FromSeconds(5));
+
+        // It opens again each time after it was closed to the notification area, and then where the user has left it.
+        void Once(Action action)
+        {
+            window.Opened += Opened;
+
+            void Opened(object? sender, EventArgs e)
+            {
+                window.Opened -= Opened;
+                action();
+            }
+        }
+    }
+
+    /// Windows counts the place of a window that is not maximized from the corner that the taskbar leaves free.
+    private static Area OnScreen(Area area, nint window)
+    {
+        const uint nearest = 2;
+        var screen = new ScreenOf { Size = (uint)Marshal.SizeOf<ScreenOf>() };
+        if (!GetMonitorInfoW(MonitorFromWindow(window, nearest), ref screen)) return area;
+        var (right, down) = (screen.Free.Left - screen.All.Left, screen.Free.Top - screen.All.Top);
+        return new() { Left = area.Left + right, Top = area.Top + down, Right = area.Right + right, Bottom = area.Bottom + down };
     }
 
     /// RECT
     [StructLayout(LayoutKind.Sequential)] private struct Area { public int Left, Top, Right, Bottom; }
+
+    /// MONITORINFO
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenOf
+    {
+        public uint Size;
+        public Area All, Free;
+        public uint Flags;
+    }
 
     /// WINDOWPLACEMENT
     [StructLayout(LayoutKind.Sequential)]
@@ -102,7 +135,9 @@ internal static class UpdateWindow
     [DllImport("user32")] private static extern bool PostMessageW(nint window, uint message, nint wide, nint @long);
     [DllImport("user32")] private static extern bool AllowSetForegroundWindow(uint process);
     [DllImport("user32")] private static extern bool SetForegroundWindow(nint window);
-    [DllImport("user32")] private static extern bool ShowWindow(nint window, int how);
+    [DllImport("user32")] private static extern bool ShowWindowAsync(nint window, int how);
+    [DllImport("user32")] private static extern nint MonitorFromWindow(nint window, uint otherwise);
+    [DllImport("user32")] private static extern bool GetMonitorInfoW(nint screen, ref ScreenOf about);
     [DllImport("user32")] private static extern bool IsIconic(nint window);
     [DllImport("user32")] private static extern bool IsZoomed(nint window);
     [DllImport("user32")] private static extern bool GetWindowRect(nint window, out Area area);

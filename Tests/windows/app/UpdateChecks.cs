@@ -952,6 +952,19 @@ internal static class UpdateChecks
             slow.Loop.Settle();
             slow.Pass(2);
             Same((false, false, UpdateStep.None), (slow.Desktop.HasExited, slow.Desktop.ShowsUpdate, slow.App.Settings.Step), $"command {isCommand}: after the setup has not waited so long");
+            // Somebody opens a form while the other window is drawn. The app stays for it, and leaves afterwards.
+            var busy = Handed();
+            busy.Desktop.DrawsUpdate = new();
+            busy.Installer.WaitsForApp = true;
+            busy.Pass(5);
+            busy.App.Dialog = new UpdateQuestion([], busy.App);
+            busy.Desktop.DrawsUpdate.SetResult();
+            busy.Loop.Settle();
+            busy.Pass(5);
+            Same((false, false), (busy.Desktop.HasExited, busy.Desktop.ShowsUpdate), $"command {isCommand}: with a form that was opened meanwhile");
+            busy.App.Dialog = null;
+            busy.Pass(2);
+            Same((true, 2), (busy.Desktop.HasExited, busy.Desktop.UpdatesShown), $"command {isCommand}: after the form");
             // Another program has a file open, for example. Nobody has missed the app then.
             var bad = Handed();
             bad.Installer.Last = new(Newer, 25, Start);

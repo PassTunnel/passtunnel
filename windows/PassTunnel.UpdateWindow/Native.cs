@@ -47,6 +47,15 @@ internal static unsafe partial class Native
         public Area Normal;
     }
 
+    /// MONITORINFO
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ScreenOf
+    {
+        public uint Size;
+        public Area All, Free;
+        public uint Flags;
+    }
+
     /// MINMAXINFO
     [StructLayout(LayoutKind.Sequential)] public struct MinMax { public Point Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
 
@@ -89,6 +98,8 @@ internal static unsafe partial class Native
     [DllImport("user32")] public static extern bool UpdateWindow(nint window);
     [DllImport("user32")] public static extern bool SetWindowPos(nint window, nint after, int left, int top, int width, int height, uint flags);
     [DllImport("user32")] public static extern bool GetWindowPlacement(nint window, ref Placement placement);
+    [DllImport("user32")] public static extern nint MonitorFromWindow(nint window, uint otherwise);
+    [DllImport("user32")] public static extern bool GetMonitorInfoW(nint screen, ref ScreenOf about);
     [DllImport("user32")] public static extern bool GetWindowRect(nint window, out Area area);
     [DllImport("user32")] public static extern bool GetClientRect(nint window, out Area area);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool SetWindowTextW(nint window, string text);

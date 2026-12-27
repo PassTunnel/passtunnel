@@ -50,7 +50,8 @@ function Assert-StaysUntilAsked([int]$Skip, $Sent) {
         }
     }
     if (!$old) { throw 'The app was not seen.' }
-    if (!$old.WaitForExit(20000)) { throw 'The app stays, and the setup waits for it.' }
+    # It opens the window of the update first, for which it has 15 seconds, and clears what was copied.
+    if (!$old.WaitForExit(40000)) { throw 'The app stays, and the setup waits for it.' }
     # Both can have come since the last look. The log has whole seconds.
     if ($old.ExitTime.ToUniversalTime() -lt [DateTimeOffset]::Parse($asked.Split(' ')[0]).UtcDateTime) { throw "The app has left at $($old.ExitTime.ToUniversalTime().ToString('HH:mm:ss.fff')), before the setup waits for it: $asked" }
 }

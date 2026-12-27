@@ -99,13 +99,23 @@ internal static unsafe class Program
         if (app != 0 && IsWindow(app))
         {
             var placement = new Placement { Length = (uint)sizeof(Placement) };
-            if (IsZoomed(app) && GetWindowPlacement(app, ref placement)) return (placement.Normal, true);
+            if (IsZoomed(app) && GetWindowPlacement(app, ref placement)) return (OnScreen(placement.Normal), true);
             if (GetWindowRect(app, out var area) && area is { Width: > 0, Height: > 0 }) return (area, false);
         }
         var scale = GetDpiForSystem();
         var (width, height) = ((int)(720 * scale / 96), (int)(480 * scale / 96));
         var (left, top) = ((GetSystemMetrics(0) - width) / 2, (GetSystemMetrics(1) - height) / 2);
         return (new() { Left = left, Top = top, Right = left + width, Bottom = top + height }, false);
+    }
+
+    /// Windows counts the place of a window that is not maximized from the corner that the taskbar leaves free.
+    private static Area OnScreen(Area area)
+    {
+        const uint nearest = 2;
+        var screen = new ScreenOf { Size = (uint)sizeof(ScreenOf) };
+        if (!GetMonitorInfoW(MonitorFromWindow(app, nearest), ref screen)) return area;
+        var (right, down) = (screen.Free.Left - screen.All.Left, screen.Free.Top - screen.All.Top);
+        return new() { Left = area.Left + right, Top = area.Top + down, Right = area.Right + right, Bottom = area.Bottom + down };
     }
 
     [UnmanagedCallersOnly]
@@ -125,10 +135,11 @@ internal static unsafe class Program
             case 0x14: // WM_ERASEBKGND: it is painted at once with the rest.
                 return 1;
             case 0x24: // WM_GETMINMAXINFO
-                ((MinMax*)@long)->MinTrack = new() { X = 420 * dpi / 96, Y = 320 * dpi / 96 };
+                // Not smaller than the window of the app can be (MainWindow.axaml, and its frame), which takes this place.
+                ((MinMax*)@long)->MinTrack = new() { X = 660 * dpi / 96, Y = 500 * dpi / 96 };
                 return 0;
             case 0x111 when (wide & 0xFFFF) is OpenButton or 1: // WM_COMMAND, also Enter
-                if (stage is Stage.Installed or Stage.NotInstalled) OpenApp();
+                if (IsOver) OpenApp();
                 return 0;
             case 0x113: // WM_TIMER
                 if (wide == Look) Next();
@@ -164,9 +175,23 @@ internal static unsafe class Program
         }
     }
 
+    /// Nothing goes on any more, and the user can open the app.
+    private static bool IsOver => stage is Stage.Installed or Stage.NotInstalled or Stage.CutOff;
+
+    /// By the name alone: they run as administrator or as Windows itself, and nobody else learns more of them.
+    private static bool SetupRuns
+    {
+        get
+        {
+            var all = Process.GetProcessesByName("PassTunnel.Setup").Concat(Process.GetProcessesByName("installer")).ToList();
+            foreach (var one in all) one.Dispose();
+            return all.Count > 0;
+        }
+    }
+
     private static void Next()
     {
-        var now = Watch.Look(Last, FindWindowW(AppClass, null) != 0, Clock.Elapsed);
+        var now = Watch.Look(Last, FindWindowW(AppClass, null) != 0, SetupRuns, Clock.Elapsed);
         if (now == Stage.Over) DestroyWindow(window);
         else if (now != stage) Show(now);
     }
@@ -180,15 +205,15 @@ internal static unsafe class Program
             Stage.Installing => (version == null ? "Installing the update" : $"Installing version {version}", "PassTunnel opens again by itself. This takes a minute or two."),
             Stage.Opening => ("Opening PassTunnel", "This takes a moment."),
             Stage.Installed => (version == null ? "The update is installed" : $"Version {version} is installed", "PassTunnel did not open by itself."),
-            _ => ("The update was not installed", "The version you have still works.")
+            Stage.NotInstalled => ("The update was not installed", "The version you have still works."),
+            _ => ("The update was interrupted", "PassTunnel did not open by itself.")
         };
         SetWindowTextW(title, head);
         SetWindowTextW(text, body);
         // What the taskbar and a screen reader say.
         SetWindowTextW(window, $"{Name}: {head}");
-        var asks = next is Stage.Installed or Stage.NotInstalled;
-        ShowWindow(button, asks ? 5 : 0);
-        if (asks && GetForegroundWindow() == window) SetFocus(button);
+        ShowWindow(button, IsOver ? 5 : 0);
+        if (IsOver && GetForegroundWindow() == window) SetFocus(button);
         Arrange();
         InvalidateRect(window, 0, false);
     }
@@ -261,8 +286,8 @@ internal static unsafe class Program
             appWasInFront = false;
             SetForegroundWindow(window);
         }
-        // The new app takes the front from this one.
-        if (GetForegroundWindow() == window) AllowSetForegroundWindow(uint.MaxValue);
+        // The new app takes the front from this one. Not all the time, because Windows then lets any other program do it too.
+        if (stage == Stage.Opening && GetForegroundWindow() == window) AllowSetForegroundWindow(uint.MaxValue);
         if (!moves || stage is not (Stage.Installing or Stage.Opening)) return;
         var bar = Bar();
         InvalidateRect(window, (nint)(&bar), false);

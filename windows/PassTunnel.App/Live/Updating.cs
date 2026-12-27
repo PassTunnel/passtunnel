@@ -55,10 +55,10 @@ public sealed class Updating
     {
         isLeaving = true;
         if (desktop.IsWindowVisible) await desktop.ShowUpdate();
-        if (updater.Installer.WaitsForApp) leave();
+        if (updater.Installer.WaitsForApp && !IsTyping) leave();
         else
         {
-            // The setup has given up meanwhile. `Tick` says so.
+            // The setup has given up meanwhile, and `Tick` says so. Or the user has opened a form, and it tries again after that.
             desktop.HideUpdate();
             isLeaving = false;
         }
