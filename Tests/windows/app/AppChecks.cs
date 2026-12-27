@@ -29,7 +29,7 @@ internal static class AppChecks
         ("quitting waits for the disconnect", QuitWaits),
         ("quitting without a connection does not ask", QuitAtOnce),
         ("quitting while it waits for a code sends none", QuitWhileWaiting),
-        ("the app has one connection to the internet of its own", OneConnection),
+        ("the app asks GitHub for updates, and a time server only for a command", OwnConnections),
         ("each code of the service has words, and each format fits", TextsFit)
     ];
 
@@ -344,26 +344,31 @@ internal static class AppChecks
         That(world.Desktop.HasExited && !world.Service.Connects.Any(), "a code was sent");
     }
 
-    private static void OneConnection()
+    private static void OwnConnections()
     {
         // `System.Net.Primitives` only has addresses, and `NetworkInformation` tells about the adapters. What connects is in the others.
-        string[] allowed = ["System.Net.Primitives", "System.Net.Http", "System.Net.NetworkInformation"];
+        string[] harmless = ["System.Net.Primitives", "System.Net.NetworkInformation"], connecting = ["System.Net.Http", "System.Net.Sockets", "System.Net.NameResolution"];
+        const System.Reflection.BindingFlags all = (System.Reflection.BindingFlags)(-1) & ~System.Reflection.BindingFlags.IgnoreReturn;
+        // The compiler makes a class of its own for an asynchronous method, and perhaps one in that.
+        static Type Written(Type type) => type.DeclaringType is { } outer ? Written(outer) : type;
         foreach (var assembly in new[] { typeof(App).Assembly, typeof(PipeClient).Assembly })
         {
-            var found = assembly.GetReferencedAssemblies().Select(name => name.Name!).Where(name => name.StartsWith("System.Net") || name.Contains("Telemetry")).Except(allowed);
+            var found = assembly.GetReferencedAssemblies().Select(name => name.Name!).Where(name => name.StartsWith("System.Net") || name.Contains("Telemetry")).Except([.. harmless, .. assembly == typeof(App).Assembly ? connecting : []]);
             Same("", string.Join(", ", found), $"network parts in {assembly.GetName().Name}");
             using var file = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(assembly.Location));
             var data = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(file);
             That(!data.TypeReferences.Any(type => data.GetString(data.GetTypeReference(type).Name) == "Ping"), "it can ask servers whether they are there");
+            if (assembly != typeof(App).Assembly) continue;
+            // Everything that is called there, and who calls it.
+            var calls = data.MemberReferences.Where(member => data.GetMemberReference(member).Parent is { Kind: System.Reflection.Metadata.HandleKind.TypeReference } parent
+                && data.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)parent).ResolutionScope is { Kind: System.Reflection.Metadata.HandleKind.AssemblyReference } scope
+                && connecting.Contains(data.GetString(data.GetAssemblyReference((System.Reflection.Metadata.AssemblyReferenceHandle)scope).Name)))
+                .Select(member => System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(member)).ToHashSet();
+            That(calls.Count > 0, "nothing was found");
+            var callers = assembly.GetTypes().Where(type => type.GetMethods(all).Cast<System.Reflection.MethodBase>().Concat(type.GetConstructors(all)).Where(method => method.DeclaringType == type)
+                .Any(method => method.GetMethodBody()?.GetILAsByteArray() is { } code && Enumerable.Range(0, Math.Max(0, code.Length - 3)).Any(at => calls.Contains(BitConverter.ToInt32(code, at)))));
+            Same("Computer GitHubReleases", string.Join(' ', callers.Select(type => Written(type).Name).Distinct().Order()), "what connects");
         }
-        That(!typeof(PipeClient).Assembly.GetReferencedAssemblies().Any(name => name.Name == "System.Net.Http"), "the service's client uses the network");
-        const System.Reflection.BindingFlags all = (System.Reflection.BindingFlags)(-1) & ~System.Reflection.BindingFlags.IgnoreReturn;
-        var users = typeof(App).Assembly.GetTypes().Where(type => type.GetMethods(all).Where(method => method.DeclaringType == type)
-            .Any(method => method.GetMethodBody()?.LocalVariables.Any(local => local.LocalType.Assembly.GetName().Name == "System.Net.Http") == true)
-            || type.GetFields(all).Any(field => field.FieldType.Assembly.GetName().Name == "System.Net.Http"));
-        // The compiler makes a class of its own for an asynchronous method, and perhaps one in that.
-        static Type Written(Type type) => type.DeclaringType is { } outer ? Written(outer) : type;
-        Same("GitHubReleases", string.Join(", ", users.Select(type => Written(type).Name).Distinct()), "what connects");
         Same("https://api.github.com/repos/PassTunnel/passtunnel/releases", GitHubReleases.Address, "address");
     }
 

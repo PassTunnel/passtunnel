@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
-using PassTunnel.App.Live;
 
-namespace PassTunnel.App.Commands;
+namespace PassTunnel.App.Live;
 
 /// Takes out whatever looks like a credential, as `LogRedactor` on the Mac and with the same patterns. What a server says is only kept without what was sent
 /// to it (`Echo`), so this is a second line of defence, for unusual servers and configurations.

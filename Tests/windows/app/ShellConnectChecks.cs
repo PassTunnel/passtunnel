@@ -67,7 +67,7 @@ internal static class ShellConnectChecks
         return reply;
     }
 
-    private static void ComesUp(World world, TaskCompletionSource<Reply> reply)
+    internal static void ComesUp(World world, TaskCompletionSource<Reply> reply)
     {
         world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow() });
         reply.SetResult(FakeService.Connected);
@@ -338,7 +338,8 @@ internal static class ShellConnectChecks
         world.Pass(17);
         var shell = Shell.Start(world, "connect", "work", "--json");
         var error = shell.Cancel().Fails(130, "cancelled");
-        Same(("Cancelled.", 0), (error, Connects(world)), "while it waits");
+        Same(("Cancelled. Your sign-in was not sent.", 0), (error, Connects(world)), "while it waits");
+        Same("Waiting for a fresh code (3 s)…\nCancelling…\n", shell.Errors[shell.Errors.IndexOf("Waiting", StringComparison.Ordinal)..], "beside the JSON");
         world.Pass(20);
         That(Connects(world) == 0 && !work.IsActive, "it goes on");
 
@@ -353,7 +354,7 @@ internal static class ShellConnectChecks
             shell.Cancel();
             world.Pass(1);
             Same("", shell.Ends(130), "output");
-            That(shell.Errors.EndsWith("Cancelling…\n"), shell.Errors);
+            That(shell.Errors.EndsWith("Cancelling…\nYour sign-in had already been sent.\n"), shell.Errors);
             Same(("not_connected", 1), (world.Service.Sessions.Count == 0 ? "not_connected" : "there", Connects(world)), "what is left");
             world.Service.Reset();
             world.Pass(60);
@@ -381,7 +382,7 @@ internal static class ShellConnectChecks
         That(!shell.IsOver, "too early");
         world.Pass(2);
         Same("", shell.Ends(7), "output");
-        That(shell.Errors.EndsWith("passtunnel: Work did not connect within 5 seconds.\n"), shell.Errors);
+        That(shell.Errors.EndsWith("passtunnel: Work did not connect within 5 seconds. Your sign-in had already been sent.\n"), shell.Errors);
         Same(0, world.Service.Sessions.Count, "connections that are left");
 
         (world, _) = Ready();
@@ -390,11 +391,32 @@ internal static class ShellConnectChecks
         world.Pass(59);
         That(!shell.IsOver, "too early");
         world.Pass(2);
-        Same("Work did not connect within 60 seconds.", shell.Fails(7, "timeout"), "--wait");
+        Same("Work did not connect within 60 seconds. Your sign-in had already been sent.", shell.Fails(7, "timeout"), "--wait");
+
+        // The service says that OpenVPN had not come that far.
+        (world, _) = Ready();
+        var reply = Slow(world);
+        world.Service.Disconnect = () =>
+        {
+            reply.TrySetResult(new("disconnected", null, SignInSent: false, Reason: Reasons.Requested));
+            world.Service.End("work", Reasons.Requested, wasUp: false, sent: false);
+            return Task.FromResult(new Reply("disconnected"));
+        };
+        shell = Shell.Start(world, "connect", "work", "--timeout", "5", "--json");
+        world.Pass(7);
+        Same("Work did not connect within 5 seconds. Your sign-in was not sent.", shell.Fails(7, "timeout"), "not sent");
+
+        // Somebody else has begun it, so nothing is known.
+        (world, var work) = Ready();
+        Slow(world);
+        world.Connect(work);
+        shell = Shell.Start(world, "connect", "work", "--timeout", "5", "--json");
+        world.Pass(7);
+        Same("Work did not connect within 5 seconds.", shell.Fails(7, "timeout"), "of somebody else");
 
         // Without either it waits as long as the service does.
         (world, _) = Ready();
-        var reply = Slow(world);
+        reply = Slow(world);
         shell = Shell.Start(world, "connect", "work");
         world.Pass(80);
         That(!shell.IsOver, "it gives up by itself");
@@ -411,7 +433,7 @@ internal static class ShellConnectChecks
         var shell = Shell.Start(world, "connect", "work", "--timeout", "5");
         world.Pass(16);
         shell.Ends(7);
-        That(shell.Errors.EndsWith("did not connect within 5 seconds.\nThe PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.\n"), shell.Errors);
+        That(shell.Errors.EndsWith("did not connect within 5 seconds. Your sign-in may have been sent.\nThe PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.\n"), shell.Errors);
 
         (world, _) = Ready(isOpen: false);
         Slow(world);
@@ -419,7 +441,7 @@ internal static class ShellConnectChecks
         shell = Shell.Start(world, "connect", "work").Cancel();
         world.Pass(11);
         shell.Ends(130);
-        That(shell.Errors.EndsWith("Cancelling…\nThe PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.\n"), shell.Errors);
+        That(shell.Errors.EndsWith("Cancelling…\nThe PassTunnel service did not confirm the end. “passtunnel status” shows whether it is connected.\nYour sign-in may have been sent.\n"), shell.Errors);
     }
 
     // MARK: what is asked

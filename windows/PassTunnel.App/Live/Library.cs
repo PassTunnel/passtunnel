@@ -15,7 +15,8 @@ public sealed class RefusedInput(string kind, string? detail = null) : Exception
 }
 
 /// A code secret as the library reads it: its bytes in hex, as UTF-8.
-public sealed record CodeKey(byte[] Hex, CodeSettings Settings) : IDisposable
+/// <param name="Settings">Only a link brings some. Null for the secret alone, which says nothing about them.</param>
+public sealed record CodeKey(byte[] Hex, CodeSettings? Settings) : IDisposable
 {
     public void Dispose() => SecretBytes.Wipe(Hex);
 }
@@ -44,6 +45,12 @@ public sealed record ImportReport(
     public string Server => Servers is [var first, ..] ? $"{first.Host}:{first.Port}" : "";
     public string Transport => Servers is [{ Tcp: true }, ..] ? "TCP" : "UDP";
     public void Dispose() => SecretBytes.Wipe(Stored);
+}
+
+/// <summary>What a `.passtunnel` file has. <c>Config</c> has the private key, and is null for an account.</summary>
+public sealed record SharedProfile(JsonObject Profile, byte[]? Config) : IDisposable
+{
+    public void Dispose() => SecretBytes.Wipe(Config);
 }
 
 public sealed record ReportLine(int Line, string Directive, string Text, string Reason = "");
@@ -107,7 +114,7 @@ public sealed class Library(PassTunnelCore core)
                 else if (name == "period") period = reader.GetInt32();
                 else if (name == "algorithm") algorithm = reader.GetString()!;
             });
-            return new CodeKey(hex ?? throw new InvalidDataException("no secret in the reply"), new CodeSettings(digits, period, algorithm));
+            return new CodeKey(hex ?? throw new InvalidDataException("no secret in the reply"), isLink ? new CodeSettings(digits, period, algorithm) : null);
         });
     }
 
@@ -125,11 +132,13 @@ public sealed class Library(PassTunnelCore core)
         });
     }
 
-    /// <param name="folder">Of the file, for the files it names.</param>
-    public ImportReport Review(byte[] config, string folder)
+    /// <param name="folder">Of the file, for the files it names. Null: it may name none.</param>
+    public ImportReport Review(byte[] config, string? folder)
     {
         using var request = new SecretJson();
-        request.Raw("{"u8).Text("config"u8, config).Text("base_dir"u8, folder).Raw("}"u8);
+        request.Raw("{"u8).Text("config"u8, config);
+        if (folder != null) request.Text("base_dir"u8, folder);
+        request.Raw("}"u8);
         return Read("ovpn-import/review", request.Written, reply =>
         {
             byte[]? stored = null;
@@ -155,6 +164,58 @@ public sealed class Library(PassTunnelCore core)
                 others.GetValueOrDefault("username") as string, others.GetValueOrDefault("password") as string, Get<string[]>("needs"));
         });
     }
+
+    /// A `.passtunnel` file, of any of the systems.
+    public SharedProfile ReadShare(byte[] file)
+    {
+        using var request = new SecretJson();
+        request.Raw("{"u8).Text("file"u8, file).Raw("}"u8);
+        return Read("share-files/decode", request.Written, reply =>
+        {
+            JsonObject? profile = null;
+            byte[]? config = null;
+            Fields(reply, (string name, ref Utf8JsonReader reader) =>
+            {
+                if (name == "profile") profile = (JsonObject)JsonNode.Parse(ref reader)!;
+                else if (name == "files")
+                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                    {
+                        var isConfig = reader.ValueTextEquals(SharedConfig);
+                        reader.Read();
+                        if (isConfig) config = Pinned.ReadString(ref reader);
+                    }
+            });
+            return new SharedProfile(profile ?? throw new InvalidDataException("no profile in the reply"), config);
+        });
+    }
+
+    /// The caller wipes it: the private key is in it.
+    public byte[] WriteShare(JsonObject profile, byte[]? config)
+    {
+        using var request = new SecretJson();
+        request.Raw("{\"profile\":"u8).Raw(Encoding.UTF8.GetBytes(profile.ToJsonString())).Raw(",\"files\":{"u8);
+        if (config != null) request.Raw("\""u8).Raw(SharedConfig).Raw("\":\""u8).Escaped(config).Raw("\""u8);
+        request.Raw("}}"u8);
+        return Bytes("share-files/encode", request.Written, "file");
+    }
+
+    private static ReadOnlySpan<byte> SharedConfig => "config.ovpn"u8;
+
+    /// A configuration without any user name and password in it. The caller wipes it.
+    public byte[] WithoutCredentials(byte[] config)
+    {
+        using var request = new SecretJson();
+        request.Raw("{"u8).Text("config"u8, config).Raw("}"u8);
+        return Bytes("ovpn-inliner/strip_credentials", request.Written, "output");
+    }
+
+    /// The real name of a key that somebody has typed, and its value as `show` has it.
+    /// <exception cref="RefusedInput">There is no such key, or not in this type, or the value does not go with it.</exception>
+    public (string Key, string Value) ReadSetting(string type, string key, string value) => Read("profile-fields/set", Request(new { Type = type, Key = key, Value = value }), reply =>
+    {
+        var set = JsonNode.Parse(reply)!;
+        return ((string)set["canonical_key"]!, (string)set["stored"]!);
+    });
 
     /// `profile.json` as the Mac app writes it, with these fields set. Keys of a newer version stay.
     public JsonObject SaveProfile(JsonObject profile, params (string Key, string Value)[] fields)
@@ -205,6 +266,15 @@ public sealed class Library(PassTunnelCore core)
 
     private static byte[] Request<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Json);
     private string Text(string operation, ReadOnlySpan<byte> request, string key) => Read(operation, request, reply => (string)JsonNode.Parse(reply)![key]!);
+
+    /// In an array that the caller wipes.
+    private byte[] Bytes(string operation, ReadOnlySpan<byte> request, string key) => Read(operation, request, reply =>
+    {
+        byte[]? value = null;
+        Fields(reply, (string name, ref Utf8JsonReader reader) => { if (name == key) value = Pinned.ReadString(ref reader); });
+        return value ?? throw new InvalidDataException($"no {key} in the reply");
+    });
+
     private int Number(string operation, ReadOnlySpan<byte> request, string key) => Read(operation, request, reply => (int)JsonNode.Parse(reply)![key]!);
 
     /// Calls, throws what the library refuses, and wipes the reply.

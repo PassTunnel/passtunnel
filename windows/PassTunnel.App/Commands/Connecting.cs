@@ -18,6 +18,7 @@ internal sealed class Connecting : IConnectorEvents
     private readonly Around from;
     private readonly Action<string> say;
     private readonly string name;
+    private readonly StoredProfile profile;
     private readonly ProfileStore store;
     private readonly Networks networks;
     private readonly Connector connector;
@@ -25,14 +26,14 @@ internal sealed class Connecting : IConnectorEvents
     private readonly TaskCompletionSource<Failure?> over = new();
     private Task? limit;
     private string? mine;
-    private bool isReplaced, isRefused;
+    private bool hasBegun, isReplaced, isRefused;
     private Connection? last;
 
     /// <param name="conflict">As in `Connector`.</param>
     /// <param name="say">Tells the user what is going on.</param>
     public Connecting(StoredProfile profile, Around from, ProfileStore store, Networks networks, Func<Reply, Failure?> conflict, ActivityLog log, Action<string> say)
     {
-        (this.from, this.store, this.networks, this.say, name) = (from, store, networks, say, Plain.Line(profile.Name) ?? "");
+        (this.from, this.profile, this.store, this.networks, this.say, name) = (from, profile, store, networks, say, Plain.Line(profile.Name) ?? "");
         var preferences = Preferences.Load(from.Files);
         state = ProfileState.WithoutWindow(profile.Id);
         state.PropertyChanged += Changed;
@@ -54,6 +55,12 @@ internal sealed class Connecting : IConnectorEvents
     /// Whether the connection that there is, or will be, is the one that this command has asked for. Only such a one may it end.
     public bool IsOwn => mine != null && !isReplaced && connector.HeldBy(state) == mine;
 
+    /// Whether the server has the sign-in of this command, or may have it. Null if it only waits for what somebody else has begun.
+    public bool? MayHaveSent => hasBegun ? mine != null && connector.MayHaveSent(mine) : null;
+
+    /// The service has said so.
+    public bool HasSent => mine != null && connector.HasSent(mine);
+
     /// Why it came to nothing, if that is the profile itself.
     public CommandProblem? Problem { get; private set; }
 
@@ -61,7 +68,9 @@ internal sealed class Connecting : IConnectorEvents
     public void Begin(string? password, string? code, Task? limit)
     {
         this.limit = limit;
+        hasBegun = true;
         connector.Connect(state, password, code, looks: true);
+        // Null if it is over already.
         mine = connector.HeldBy(state);
     }
 
@@ -72,9 +81,9 @@ internal sealed class Connecting : IConnectorEvents
     public async Task<bool> Stop()
     {
         if (!IsOwn) return true;
+        var patience = Task.Delay(Patience, from.Time);
         // Before anything else, so that nothing is sent from here on.
         var stopping = IsOver(connector.Stop(state, mine));
-        var patience = Task.Delay(Patience, from.Time);
         // The app may show it by now, and must not take its end for a loss. One that hangs keeps nobody from the end.
         var telling = from.App.Tell(new(IsEnd: true, state.Id, mine!));
         await Task.WhenAny(stopping, patience);
@@ -88,12 +97,14 @@ internal sealed class Connecting : IConnectorEvents
     /// The app can have changed the profile, or deleted it, while somebody typed a password here or while this waited for a code. Asked right before each sign-in.
     private Failure? Changed()
     {
-        var isSame = store.IsAsRead(state.Id);
+        var isSame = store.IsAsRead(profile);
         if (isSame == true) return null;
-        Problem = isSame == null ? new("profile_not_found", $"Profile “{state.Id}” was deleted meanwhile. Your sign-in was not sent.")
-            : new("destination_changed", $"Profile “{state.Id}” was changed meanwhile. Your sign-in was not sent. Run the command again.");
+        Problem = isSame == null ? Gone : new("destination_changed", $"Profile “{state.Id}” was changed meanwhile. {NotSent} Run the command again.");
         return new(FailureKind.Other);
     }
+
+    private const string NotSent = "Your sign-in was not sent.";
+    private CommandProblem Gone => Runner.Gone(profile, store.IsReplaced(profile), NotSent);
 
     private void Changed(object? sender, PropertyChangedEventArgs change)
     {
@@ -115,7 +126,13 @@ internal sealed class Connecting : IConnectorEvents
         over.TrySetResult(null);
     }
 
-    void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp) => over.TrySetResult(failure);
+    void IConnectorEvents.Failed(ProfileState state, Failure failure, bool wasUp)
+    {
+        // In the last moment, after `Changed`.
+        if (failure.Reason == Texts.ProfileGoneEnded) Problem ??= Runner.Gone(profile, store.IsReplaced(profile), "The new connection was ended.");
+        else if (MayHaveSent == false && store.IsGone(profile)) Problem ??= Gone;
+        over.TrySetResult(failure);
+    }
 
     /// Somebody else was faster by a moment. The sign-in of this command was not sent then.
     void IConnectorEvents.Replaced(ProfileState profile)

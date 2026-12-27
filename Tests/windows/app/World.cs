@@ -51,6 +51,7 @@ internal sealed class World
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
     public FakeNetwork Network { get; } = new();
+    public FakeComputer Computer { get; } = new();
     public FakeUpdateFolder UpdateFolder { get; } = new();
     public FakeInstaller Installer { get; }
 
@@ -159,7 +160,7 @@ internal sealed class World
     public static string Code(DateTimeOffset at, string secret = Secret)
     {
         var key = Library.ReadSecret(secret);
-        return Library.Codes(key.Hex, key.Settings, at).Current;
+        return Library.Codes(key.Hex, key.Settings ?? new(), at).Current;
     }
 
     // MARK: what a check says

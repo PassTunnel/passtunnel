@@ -78,7 +78,7 @@ internal sealed class SessionManager(
                     Reply[] own = [.. sessions.Where(session => session.Session.Owner == user).Select(session => For(user, session, session.Session.Status with { SessionId = session.Id }))];
                     var ended = ends.GetValueOrDefault(user);
                     var reply = own.FirstOrDefault() ?? ended.Last ?? new Reply("disconnected");
-                    return request.All == true ? Fit(reply with { Sessions = own, Ends = ended.OfProfiles ?? [] }) : reply;
+                    return request.All == true ? Fit(reply with { Sessions = own, Ends = ended.OfProfiles ?? [], KnowsAfter = true }) : reply;
                 }
             case "connect":
                 return await Connect(caller, request);
@@ -211,8 +211,13 @@ internal sealed class SessionManager(
         Log.Write($"session started for {user}");
         return For(user, session, await session.Session.Connected with { SessionId = session.Id });
 
-        Reply? Refusal() => name != null && IsKnown(user, name) ? new Reply("bad_request") : Obstacle(user, id);
+        Reply? Refusal() => name != null && IsKnown(user, name) ? new Reply("bad_request")
+            : Obstacle(user, id) ?? (request.After is { } after && after != LastOf(user, id) ? new Reply(ConnectCodes.EndedSince) : null);
     }
+
+    /// The name of the last session of this profile that has ended. Empty without one.
+    private string LastOf(string user, string? profile) =>
+        ends.GetValueOrDefault(user).OfProfiles?.FirstOrDefault(end => end.ProfileId == profile)?.SessionId ?? "";
 
     /// Of this user alone, so that the answer says nothing about others.
     private bool IsKnown(string user, string session) =>

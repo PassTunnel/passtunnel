@@ -589,8 +589,9 @@ The part `command`, with a seat of the same kind. No update happens in it. A sta
 5. two `connect` for one profile at the same moment: both succeed, with one connection and one sign-in
 6. `--timeout` ends what the command has begun, and not what another one has
 7. at a terminal, in a sign-in without a desktop: a password that is typed and not shown, and Ctrl-C
-8. `code` prints the code alone for a program. `code -c` copies it, and it is gone from the clipboard after the time in the settings
-9. over SSH the service refuses, also a user who may connect, and the command says why
+8. a profile that nothing but the command has seen: imported from its file, given a user name and at a terminal a password, made the default, connected without an id. `route` finds the way through it, and the way past it, `diagnose` finds nothing wrong, and `rm` ends the connection with the profile
+9. `code` prints the code alone for a program. `code -c` copies it, and it is gone from the clipboard after the time in the settings
+10. over SSH the service refuses, also a user who may connect, and the command says why
 
 ### From the first published beta
 

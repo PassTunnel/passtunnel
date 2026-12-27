@@ -44,6 +44,9 @@ internal sealed partial class Runner
                     // Neither a build number, which only the Mac has, nor a version of the service: that always comes with the same installer.
                     output.WriteLine(json ? JsonSerializer.Serialize(new { app_path = from.AppPath, version = from.Version }) : $"PassTunnel {from.Version}");
                     return 0;
+                case "completion":
+                    foreach (var line in Completion.PowerShell.Split('\n')) output.WriteLine(line);
+                    return 0;
                 case "update":
                     return await update(asked, from);
             }
@@ -59,6 +62,7 @@ internal sealed partial class Runner
             else
             {
                 errors.WriteLine($"passtunnel: {e.Message}");
+                if (e.IsWhole) return 2;
                 if (e.Unknown is not { } unknown) WriteHelp(errors, e.Command);
                 else
                 {
@@ -76,9 +80,10 @@ internal sealed partial class Runner
             foreach (var line in new[] { e.Detail, e.Hint }.OfType<string>()) errors.WriteLine(line);
             return e.Exit;
         }
-        catch (OperationCanceledException) when (from.Cancel.IsCancellationRequested)
+        catch (OperationCanceledException e) when (from.Cancel.IsCancellationRequested)
         {
-            if (json) WriteError(output, "cancelled", "Cancelled.");
+            if (json) WriteError(output, "cancelled", string.Join(' ', new[] { "Cancelled.", (e as Interrupted)?.SignIn }.OfType<string>()));
+            else if (e is Interrupted { SignIn: { } signIn }) errors.WriteLine(signIn);
             return CommandProblem.Interrupted;
         }
         // The kind only: a message could have something of a profile in it.
@@ -104,14 +109,22 @@ internal sealed partial class Runner
 
     private void WriteLine(string text) => from.Terminal.Output.WriteLine(text);
     private void Say(string text) => from.Terminal.Errors.WriteLine(text);
-    private void WriteJson(object value) => WriteLine(JsonSerializer.Serialize(value, CommandLine.Json));
+    private void WriteJson(object value) => WriteLine(JsonSerializer.Serialize(Sorted(JsonSerializer.SerializeToNode(value, CommandLine.Json)), CommandLine.Json));
+
+    /// The keys of every object in the order that docs/CLI-JSON.md promises. What comes from the library has none.
+    private static JsonNode? Sorted(JsonNode? node) => node switch
+    {
+        JsonObject fields => new JsonObject(fields.OrderBy(field => field.Key, StringComparer.Ordinal).Select(field => KeyValuePair.Create(field.Key, Sorted(field.Value)))),
+        JsonArray items => new JsonArray([.. items.Select(Sorted)]),
+        _ => node?.DeepClone()
+    };
 
     private Task<int> Run() => asked.Command switch
     {
         "status" => CommandLine.Run([.. asked.Json ? ["status", "--json"] : (string[])["status"]], () => store, from.Service, from.Time, from.Terminal.Output, from.Terminal.Errors,
-            () => ReconnectRecord.Load(from.Files), asked.Id == null ? null : Find(asked.Id).Id).WaitAsync(from.Cancel),
+            () => ReconnectRecord.Load(from.Files), asked.Id == null ? null : Find(asked.Id).Id, Standard).WaitAsync(from.Cancel),
         "list" when asked.Quiet => Task.FromResult(Quiet()),
-        "list" => CommandLine.Run([.. asked.Json ? ["list", "--json"] : (string[])["list"]], () => store, from.Service, from.Time, from.Terminal.Output, from.Terminal.Errors),
+        "list" => CommandLine.Run([.. asked.Json ? ["list", "--json"] : (string[])["list"]], () => store, from.Service, from.Time, from.Terminal.Output, from.Terminal.Errors, standard: Standard),
         "connect" => Connect(),
         "disconnect" => Disconnect(),
         "toggle" => Toggle(),
@@ -119,20 +132,29 @@ internal sealed partial class Runner
         "copy" => Task.FromResult(Copy()),
         "show" => Task.FromResult(Show()),
         "log" => Log(),
+        "set" => Set(),
+        "add" => Add(),
+        "import" => Import(),
+        "export" => Task.FromResult(Export()),
+        "rm" => Remove(),
+        "secret" => SaveSecret(),
+        "default" => Task.FromResult(Default()),
+        "route" => FindRoute(),
+        "diagnose" => Diagnose(),
         _ => throw new InvalidOperationException()
     };
 
     // MARK: which profile
 
-    /// The one that is named, or the only one that there is.
+    /// The one that is named, or the default, or the only one that there is.
     private StoredProfile Find(string? id)
     {
-        if (id != null) return store.Find(id) ?? throw NotFound(id);
+        if ((id ?? Standard) is { } meant) return store.Find(meant) ?? throw NotFound(meant);
         return store.All switch
         {
-            [] => throw new CommandProblem("profile_not_found", "There are no profiles yet. Add one in PassTunnel."),
+            [] => throw new CommandProblem("profile_not_found", "There are no profiles yet. Add one in PassTunnel, or with “passtunnel import FILE”."),
             [var one] => one,
-            _ => throw new CommandProblem("invalid_argument", "There is more than one profile. Give the id of one: “passtunnel list” shows them.")
+            _ => throw new CommandProblem("invalid_argument", "There is more than one profile. Give the id of one: “passtunnel list” shows them. “passtunnel default ID” chooses one for good.")
         };
     }
 
@@ -157,10 +179,11 @@ internal sealed partial class Runner
 
     // MARK: codes and copying
 
-    /// Without an id, the only profile that has codes.
+    /// Without an id, the default profile if it has codes, or the only one that has.
     private StoredProfile FindCode()
     {
         if (asked.Id != null) return Find(asked.Id);
+        if (Standard is { } id && store.Find(id) is { HasCodes: true } standard) return standard;
         return store.All.Where(profile => profile.HasCodes).ToList() is [var one] ? one : Find(null);
     }
 
@@ -235,11 +258,7 @@ internal sealed partial class Runner
         var (hasPassword, hasSecret) = (profile.Password != null, profile.CodeSecret != null);
         if (asked.Json)
         {
-            WriteJson(new
-            {
-                password_saved = hasPassword, profile = profile.Data.OrderBy(field => field.Key, StringComparer.Ordinal).ToDictionary(field => field.Key, field => field.Value),
-                remote = profile.IsAccount ? null : profile.Server, totp_saved = hasSecret
-            });
+            WriteJson(SettingsOf(profile));
             return 0;
         }
         const string saved = "saved, encrypted by Windows for this user", missing = "not saved";
@@ -257,6 +276,13 @@ internal sealed partial class Runner
         foreach (var (key, value) in rows) WriteLine(key.PadRight(width) + Shown(value));
         return 0;
     }
+
+    private object SettingsOf(StoredProfile profile) => new
+    {
+        is_default = profile.Id == Standard, password_saved = profile.Password != null,
+        profile = profile.Data,
+        remote = profile.IsAccount ? null : profile.Server, totp_saved = profile.CodeSecret != null
+    };
 
     // MARK: log
 

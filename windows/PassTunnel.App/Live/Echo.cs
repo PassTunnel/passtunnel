@@ -20,19 +20,22 @@ public static partial class Echo
         if (reply.Detail == null && reply.LeftOut == null) return reply;
         var forms = new List<char[]>();
         var codeBytes = code == null ? null : SecretBytes.From(code);
+        // People read a code in groups: "123 456", "123-456" or "12.34.56".
+        var bare = code == null ? [] : Bare(code);
         try
         {
             foreach (var value in new[] { password, codeBytes, secret })
                 if (value is { Length: > 0 }) AddForms(forms, value);
             return reply with
             {
-                Detail = reply.Detail is { } detail && Has(detail, forms) ? null : reply.Detail,
-                LeftOut = reply.LeftOut?.Select(line => Has(line, forms) ? "•••" : line).ToArray()
+                Detail = reply.Detail is { } detail && Has(detail, forms, bare) ? null : reply.Detail,
+                LeftOut = reply.LeftOut?.Select(line => Has(line, forms, bare) ? "•••" : line).ToArray()
             };
         }
         finally
         {
             SecretBytes.Wipe(codeBytes);
+            Array.Clear(bare);
             foreach (var form in forms) Array.Clear(form);
         }
     }
@@ -41,14 +44,14 @@ public static partial class Echo
     public static Reply WithoutServer(Reply reply) =>
         reply.Code is "disconnected" or "connect_failed" or "internal_error" ? reply : reply with { Detail = null };
 
-    private static bool Has(string text, List<char[]> forms)
+    private static bool Has(string text, List<char[]> forms, char[] bare)
     {
         var views = new[]
         {
             text, Uri.UnescapeDataString(text), WebUtility.UrlDecode(text), WebUtility.HtmlDecode(text),
             Escape().Replace(text, match => match.Groups[1].Success ? $"{(char)Convert.ToInt32(match.Groups[1].Value, 16)}" : match.Groups[2].Value)
         };
-        return views.Select(view => Plain(view)).Any(view => forms.Any(form => Has(view, form)));
+        return views.Any(view => Has(Bare(view), bare)) || views.Select(view => Plain(view)).Any(view => forms.Any(form => Has(view, form)));
     }
 
     private static bool Has(ReadOnlySpan<char> view, ReadOnlySpan<char> form)
@@ -103,6 +106,18 @@ public static partial class Echo
         plain.AsSpan(0, length).CopyTo(result);
         Array.Clear(plain);
         return result;
+    }
+
+    /// The letters and digits alone.
+    private static char[] Bare(ReadOnlySpan<char> text)
+    {
+        var plain = Plain(text);
+        var bare = GC.AllocateArray<char>(plain.Count(char.IsLetterOrDigit), pinned: true);
+        var length = 0;
+        foreach (var letter in plain)
+            if (char.IsLetterOrDigit(letter)) bare[length++] = letter;
+        Array.Clear(plain);
+        return bare;
     }
 
     /// `\u00e9`, and any other sign after a backslash.

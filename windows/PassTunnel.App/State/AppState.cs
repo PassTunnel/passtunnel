@@ -181,6 +181,11 @@ public sealed class AppState : Observable
     public void Connect(ProfileState profile, Agreed agreed, (string? Password, string? Code)? typed = null)
     {
         if (profile.IsAccount) return;
+        if (profile.IsUserNameMissing)
+        {
+            Ask(new EditState(profile, this, actions));
+            return;
+        }
         var overlaps = actions.OverlapsOf(profile);
         var open = overlaps.Where(overlap => overlap.Other.CanAct && !agreed.Covers(overlap)).ToList();
         if (open.Count > 0) Ask(new OverlapQuestion(profile, open, agreed, this));
@@ -220,7 +225,26 @@ public sealed class AppState : Observable
     {
         profiles.Remove(profile);
         if (selected == profile) selected = null;
-        ShowProfile();
+        CloseAbout(profile);
+        // The command line can do it too, while the user is at something else.
+        if (page == profile) ShowProfile();
+        Filter();
+    }
+
+    /// What was asked or typed was about a profile that is gone.
+    public void CloseAbout(ProfileState profile)
+    {
+        if (dialog?.IsAbout(profile) == true) Dialog = null;
+    }
+
+    /// In the order of these ids.
+    public void Arrange(IReadOnlyList<string> ids)
+    {
+        var places = ids.ToList();
+        var sorted = profiles.OrderBy(profile => places.IndexOf(profile.Id)).ToList();
+        if (sorted.SequenceEqual(profiles)) return;
+        profiles.Clear();
+        profiles.AddRange(sorted);
         Filter();
     }
 

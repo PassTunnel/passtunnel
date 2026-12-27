@@ -8,7 +8,7 @@ The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`
 `HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
 For accounts, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
-On Windows there are `status`, `connect`, `disconnect`, `toggle`, `code`, `copy`, `list`, `show`, `log`, `update`, `version` and `help`, with fewer fields and some of their own. What is different there is in
+Windows has the same commands, with fewer fields and some of their own. `pin`, `unpin`, `helper`, `secret-store` and `mcp` are not there, and say so (exit code 2). What is different there is in
 [WINDOWS_APP.md](WINDOWS_APP.md#command-line).
 
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
@@ -394,7 +394,7 @@ How far this computer's clock is from a time source: `clock` in ConnectionFailur
 computer's clock is behind, negative when it is ahead. From 15 s either way, one-time codes made
 from this clock are likely refused. `source`: `gateway` (the FortiGate gateway's HTTP `Date`, after a
 rejected sign-in) or `time_server` (SNTP, only on request: `time.apple.com` on the Mac, the NTP
-server the system is set up with on Linux). `server`: the host that was asked. `checked_at`: when,
+server the system is set up with on Linux and Windows). `server`: the host that was asked. `checked_at`: when,
 by this computer's clock. New sources may be added.
 
 ### HelperReport
@@ -495,7 +495,8 @@ OpenVPN profile has a configured bypass rule matching the address. Host-name mat
 DNS, with a separate three-second budget for up to eight bypass names.
 A name that cannot be resolved returns an empty `addresses` with `resolve_error` set to
 `resolve_timeout` or `resolve_failed` (exit 0). An invalid target exits 2. Failure to launch the
-system route tool exits 1. On Linux the lookup uses iproute2.
+system route tool exits 1. On Linux the lookup uses iproute2. On Windows `interface` is the name of the adapter, such as
+`Ethernet`, and there are no bypass rules.
 
 ### DiagnoseReport
 
@@ -769,8 +770,11 @@ stored configuration (kept there as comments, see
 `setenv PATH`); `text` is the line, trimmed, with control characters shown as `�` and cut to 232 bytes.
 `reason` is one of `program` (runs a program), `script_security` (a level above 1),
 `dns` (a DNS script), `process` (how OpenVPN runs, or a file it writes as root), `logging`,
-`management` and `environment` (a `setenv` for scripts). A line that refuses the file fails the
+`management`, `environment` (a `setenv` for scripts) and, on Windows only, `windows` (the service there leaves it out). A line that refuses the file fails the
 command with `config_invalid` instead, its message listing every such line.
+
+The file that `export` writes has no password and no TOTP secret, but the private key of the VPN. Only the user who has exported
+it can read it.
 
 `connect`, `disconnect` and `toggle` always waited for the result; `--wait` makes that explicit and
 `--timeout` bounds it. A `connect` that runs out of time stops the half-started connection and

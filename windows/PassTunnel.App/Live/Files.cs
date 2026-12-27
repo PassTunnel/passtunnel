@@ -20,10 +20,14 @@ public interface IFiles
 
 /// Files of the user below `%LOCALAPPDATA%\PassTunnel`, where other users of the PC cannot read. What is secret is encrypted before it
 /// gets here.
-public sealed class DiskFiles(string root) : IFiles
+/// <param name="patience">How long `Alone` waits. Null: as in the app.</param>
+public sealed class DiskFiles(string root, TimeSpan? patience = null) : IFiles
 {
     private const string Unfinished = ".tmp", LockName = "changing";
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Usual = TimeSpan.FromSeconds(5), Brief = TimeSpan.FromMilliseconds(100), Remembered = TimeSpan.FromSeconds(30);
+
+    /// When somebody was last found who does not let go of the files.
+    private long? refused;
 
     public static string DefaultRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "PassTunnel");
@@ -93,13 +97,28 @@ public sealed class DiskFiles(string root) : IFiles
     }
 
     /// Of this folder, so that another user can neither take it nor see it. Windows lets go of it when a process ends.
+    ///
+    /// One connect takes them many times. When another program hangs with them, only the first of these waits as long as it may, and not each: nothing else goes
+    /// on meanwhile, not even Ctrl-C.
     public IDisposable Alone()
     {
         Directory.CreateDirectory(root);
-        for (var start = Environment.TickCount64; ; Thread.Sleep(10))
+        var start = Environment.TickCount64;
+        var limit = (refused is { } last && start - last < Remembered.TotalMilliseconds ? Brief : patience ?? Usual).TotalMilliseconds;
+        for (; ; Thread.Sleep(10))
         {
-            try { return new FileStream(Full(LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException) when (Environment.TickCount64 - start < Patience.TotalMilliseconds) { }
+            try
+            {
+                var file = new FileStream(Full(LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                refused = null;
+                return file;
+            }
+            catch (IOException) when (Environment.TickCount64 - start < limit) { }
+            catch (IOException)
+            {
+                refused = Environment.TickCount64;
+                throw;
+            }
         }
     }
 

@@ -38,7 +38,7 @@ internal static class CommandLine
             var files = new DiskFiles(DiskFiles.DefaultRoot);
             var around = new Around(
                 files, new Dpapi(), new(() => new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))), new PipeService(ServiceManager.IsInstalled),
-                TimeProvider.System, new ConsoleTerminal(), new OpenApp(DiskFiles.DefaultRoot), ClipboardHelper.Copy, UpdateInstaller.OfThisBuild.Own.ToString(),
+                TimeProvider.System, new ConsoleTerminal(), new OpenApp(DiskFiles.DefaultRoot), ClipboardHelper.Copy, new Computer(), UpdateInstaller.OfThisBuild.Own.ToString(),
                 Path.Combine(AppContext.BaseDirectory, "PassTunnel.exe"), stop.Token);
             return OneThread.Run(() => Runner.Run(args, around, Environment.GetEnvironmentVariable, Update));
         }
@@ -62,9 +62,10 @@ internal static class CommandLine
     }
 
     /// <param name="only">The id of a profile that there is: `status` of that one alone.</param>
+    /// <param name="standard">That of the default profile.</param>
     /// <returns>The exit code, as on the Mac (docs/CLI-JSON.md).</returns>
     internal static async Task<int> Run(string[] args, Func<ProfileStore> open, IService service, TimeProvider time,
-        TextWriter output, TextWriter errors, Func<IReadOnlyList<ReconnectRecord>>? reconnects = null, string? only = null)
+        TextWriter output, TextWriter errors, Func<IReadOnlyList<ReconnectRecord>>? reconnects = null, string? only = null, string? standard = null)
     {
         var json = args.Contains("--json");
         int Error(int exit, string code, string message)
@@ -82,12 +83,8 @@ internal static class CommandLine
             var profiles = store.All;
             if (args[0] == "list")
             {
-                if (json) output.WriteLine(JsonSerializer.Serialize(profiles.Select(p => new
-                {
-                    auto_reconnect = p.Reconnects, id = p.Id, name = p.Name, otp_mode = (string?)p.Data["otp_mode"],
-                    password_mode = (string?)p.Data["password_mode"], type = TypeOf(p), username = p.UserName
-                }), Json));
-                else foreach (var p in profiles) output.WriteLine(Label(p));
+                if (json) output.WriteLine(JsonSerializer.Serialize(profiles.Select(p => Summary(p, p.Id == standard)), Json));
+                else foreach (var p in profiles) output.WriteLine(Label(p) + (p.Id == standard ? "  default" : ""));
             }
             else
             {
@@ -112,10 +109,10 @@ internal static class CommandLine
                         rows[at] = rows[at] with { Reconnect = record };
                 if (only != null && rows.Find(row => row.Profile.Id == only) is { Profile: not null } one)
                 {
-                    output.WriteLine(json ? JsonSerializer.Serialize(Report(one.Profile, one.Status, one.Reconnect, now), Json) : Describe(one.Profile, one.Status, one.Reconnect, now));
+                    output.WriteLine(json ? JsonSerializer.Serialize(Report(one.Profile, one.Status, one.Reconnect, now, one.Profile.Id == standard), Json) : Describe(one.Profile, one.Status, one.Reconnect, now));
                     return one.Status.State == "connected" ? 0 : 3;
                 }
-                if (json) output.WriteLine(JsonSerializer.Serialize(rows.Select(row => Report(row.Profile, row.Status, row.Reconnect, now)), Json));
+                if (json) output.WriteLine(JsonSerializer.Serialize(rows.Select(row => Report(row.Profile, row.Status, row.Reconnect, now, row.Profile.Id == standard)), Json));
                 else foreach (var (profile, status, reconnect) in rows) output.WriteLine(Describe(profile, status, reconnect, now));
             }
             if (!json && profiles.Count == 0) output.WriteLine("No profiles.");
@@ -145,8 +142,15 @@ internal static class CommandLine
 
     private static string Utc(DateTimeOffset time) => Plain.Utc(time);
 
+    /// `ProfileSummary` of docs/CLI-JSON.md.
+    internal static object Summary(StoredProfile p, bool isDefault) => new
+    {
+        auto_reconnect = p.Reconnects, id = p.Id, is_default = isDefault, name = p.Name, otp_mode = (string?)p.Data["otp_mode"],
+        password_mode = (string?)p.Data["password_mode"], type = TypeOf(p), username = p.UserName
+    };
+
     /// Field by field, so that nothing else of a profile or a reply gets out: `Detail` can have the server's own words.
-    internal static object Report(StoredProfile p, TunnelStatus s, ReconnectRecord? r, DateTimeOffset now) => new
+    internal static object Report(StoredProfile p, TunnelStatus s, ReconnectRecord? r, DateTimeOffset now, bool isDefault) => new
     {
         auto_reconnect = p.Reconnects,
         connect_milliseconds = s.ConnectMilliseconds,
@@ -158,6 +162,7 @@ internal static class CommandLine
         } : null,
         id = p.Id,
         ip = s.Ip,
+        is_default = isDefault,
         last_end = s.LastEnd is { } end ? new
         {
             at = Utc(end.At), code = end.Code, connect_milliseconds = end.ConnectMilliseconds, reason = end.Reason

@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using PassTunnel.App.Live;
@@ -137,16 +139,30 @@ internal sealed class FakeFiles : IFiles
 {
     public Dictionary<string, byte[]> Contents { get; } = [];
 
-    /// The disk is full, or somebody took away the rights.
+    /// Somebody took away the rights.
     public Func<string, bool> Fails { get; set; } = _ => false;
 
+    /// Nothing can be written until something is deleted.
+    public bool IsFull { get; set; }
+
+    /// Only that.
+    public Func<string, bool> CannotWrite { get; set; } = _ => false;
+
     public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
-    public byte[]? Read(string name) => Contents.GetValueOrDefault(name)?.ToArray();
+    public byte[]? Read(string name)
+    {
+        Reading?.Invoke(name);
+        return CannotRead(name) ? throw new IOException("Somebody else has it open.") : Contents.GetValueOrDefault(name)?.ToArray();
+    }
+
+    /// What happens right before a file is read, and those that nobody can read just now.
+    public Action<string>? Reading { get; set; }
+    public Func<string, bool> CannotRead { get; set; } = _ => false;
 
     public void Write(string name, ReadOnlySpan<byte> content)
     {
         Guard(name);
-        if (Fails(name)) throw new IOException("There is not enough space on the disk.");
+        if (IsFull || Fails(name) || CannotWrite(name)) throw new IOException("There is not enough space on the disk.");
         Contents[name] = content.ToArray();
     }
 
@@ -154,7 +170,7 @@ internal sealed class FakeFiles : IFiles
     {
         Guard(name);
         if (Fails(name)) throw new UnauthorizedAccessException();
-        Contents.Remove(name);
+        if (Contents.Remove(name)) IsFull = false;
     }
 
     /// The app and the command line of a check share one thread, so nobody can come in between. Whoever is a moment faster does this, once.
@@ -174,13 +190,14 @@ internal sealed class FakeFiles : IFiles
 
     public const string Lock = "changing";
     private bool isHeld;
+    public bool IsHeld => isHeld;
 
     /// Of all checks: a file that the app and the command both change was changed by somebody who does not hold the files, or who takes them twice.
     public static int Unguarded;
 
     private void Guard(string name)
     {
-        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" || name.StartsWith("activity/"))) Interlocked.Increment(ref Unguarded);
+        if (!isHeld && !Fails(Lock) && (name is "used-codes" or "session.json" or "networks.json" or "default.json" || name.StartsWith("activity/") || name.StartsWith("profiles/"))) Interlocked.Increment(ref Unguarded);
     }
 
     private sealed class Held(FakeFiles files) : IDisposable
@@ -222,6 +239,22 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
     private byte[] Key(string purpose) => SHA256.HashData(Encoding.UTF8.GetBytes($"{user} {purpose}"));
 }
 
+/// One adapter in an office network, and whatever a check adds.
+internal sealed class FakeComputer : Commands.IComputer
+{
+    public static readonly Commands.Route Office = new("Ethernet", [IPAddress.Parse("192.0.2.7")], false, IPAddress.Parse("192.0.2.1"), IPAddress.Any, 0);
+
+    public string WindowsVersion => "10.0.26100";
+    public bool? IsOnline { get; set; } = true;
+    public Func<IPAddress, Commands.Route?> Route { get; set; } = address => address.AddressFamily == AddressFamily.InterNetwork ? Office : null;
+    public Func<string, Task<IReadOnlyList<IPAddress>>> Names { get; set; } = _ => throw new SocketException((int)SocketError.HostNotFound);
+    public Func<Task<(string, TimeSpan)>> Clock { get; set; } = () => Task.FromResult(("time.example.com", TimeSpan.Zero));
+
+    public Commands.Route? RouteTo(IPAddress address) => Route(address);
+    public Task<IReadOnlyList<IPAddress>> Resolve(string name, CancellationToken stop) => Names(name);
+    public Task<(string Server, TimeSpan Ahead)> AskTime(CancellationToken stop) => Clock();
+}
+
 /// What the service was asked, copied before the app wipes it.
 internal sealed record Asked(string Op, string? Config, string? UserName, string? Secret, bool? OneTime, DateTimeOffset At, Request Original);
 
@@ -232,7 +265,7 @@ internal sealed class FakeService : IService
     private readonly TimeProvider time;
     private readonly List<Reply> sessions = [];
     private readonly Dictionary<string, SessionEnd> ended = [];
-    private Reply last = new("not_connected");
+    private Reply last = new("disconnected");
     private int count;
 
     public List<Asked> All { get; } = [];
@@ -325,9 +358,23 @@ internal sealed class FakeService : IService
     private string? current;
     private DateTimeOffset? since;
 
-    public async Task<Reply> Send(Request request)
+    /// While the pipe opens, once.
+    public Action? Opening { get; set; }
+
+    /// Up to 1.9.2-beta.4 it did not know `Request.After`, and as any service refuses what it does not know.
+    public bool IsOlder { get; set; }
+
+    public async Task<Reply> Send(Request request, Func<bool>? isUnwanted = null)
     {
         static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
+        if (request.Op == "connect")
+        {
+            var opening = Opening;
+            Opening = null;
+            opening?.Invoke();
+        }
+        // As `PipeService`.
+        if (isUnwanted?.Invoke() == true) throw new ServiceFailure(null, mayHaveSent: false);
         All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
         if (request is { Op: "disconnect", SessionId: null }) Interlocked.Increment(ref NamelessEnds);
         if (request.Op == "connect")
@@ -335,6 +382,8 @@ internal sealed class FakeService : IService
             current = request.ProfileId;
             // The app always gives one, and never the same again.
             if (request.SessionId is not { Length: 32 } name || Sessions.Any(session => session.SessionId == name) || ended.Values.Any(end => end.SessionId == name)) return new("bad_request");
+            if (request.After != null && IsOlder) return new("bad_request");
+            if (request.After is { } after && after != (ended.GetValueOrDefault(request.ProfileId!)?.SessionId ?? "")) return new(ConnectCodes.EndedSince);
             // One that a check has made before any app was there.
             if (sessions.FindIndex(session => session.ProfileId == null) is >= 0 and var at) sessions[at] = sessions[at] with { ProfileId = current };
             asked[request.ProfileId!] = name;
@@ -383,7 +432,7 @@ internal sealed class FakeService : IService
         if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
         if (!all || reply.Sessions != null) return reply;
         var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null, SessionId = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
-        return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
+        return reply with { KnowsAfter = IsOlder || AnswersStatus != null ? null : true, Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
     }
 
     private async Task<Reply> End(Request request)

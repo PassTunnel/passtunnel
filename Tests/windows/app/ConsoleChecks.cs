@@ -12,6 +12,7 @@ internal static class ConsoleChecks
     public static IReadOnlyList<(string, Action)> All { get; } =
     [
         ("what is typed at the question for a password is not shown", Typed),
+        ("what another program gives is read whole, and not without an end", Given),
         ("a program that the command leaves behind keeps nobody waiting", Behind),
         ("a code that the command copied is cleared after the command is over", Copied),
         ("the command knows how its user is signed in", SignIn)
@@ -41,6 +42,38 @@ internal static class ConsoleChecks
         using var other = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["ask", file]) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
         // The letter that was taken back was two characters, and an arrow key is no letter.
         Same("can ask: True\ntyped: pä55 wörd€\nscreen: Password:", Wait(file), "what the other program says");
+    }
+
+    private static void Given()
+    {
+        var file = Path.GetTempFileName();
+        foreach (var (length, expected) in new[] { (0, "0 True"), (11, "11 True"), (64 * 1024, "65536 True"), (64 * 1024 + 1, "too long"), (5_000_000, "too long") })
+        {
+            File.WriteAllBytes(file, [.. Enumerable.Range(0, length).Select(at => (byte)at)]);
+            using var other = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["read"]) { RedirectStandardInput = true, RedirectStandardOutput = true })!;
+            try
+            {
+                // In two parts, as over a slow pipe.
+                other.StandardInput.BaseStream.Write(File.ReadAllBytes(file).AsSpan(0, length / 2));
+                other.StandardInput.BaseStream.Flush();
+                Thread.Sleep(200);
+                other.StandardInput.BaseStream.Write(File.ReadAllBytes(file).AsSpan(length / 2));
+                other.StandardInput.Close();
+            }
+            // It does not listen any more to what is too long.
+            catch (IOException) when (expected == "too long") { }
+            Same(expected, other.StandardOutput.ReadToEnd().Trim(), $"{length} bytes");
+        }
+        File.Delete(file);
+    }
+
+    /// For `Given`.
+    public static int Read()
+    {
+        var terminal = new ConsoleTerminal();
+        var input = terminal.ReadInput().GetAwaiter().GetResult();
+        Console.WriteLine(input == null ? "too long" : $"{input.Length} {terminal.HasInput && !terminal.CanAsk && input.Select((value, at) => value == (byte)at).All(isRight => isRight)}");
+        return 0;
     }
 
     /// For `Typed`: types into its own console, which nobody sees.
