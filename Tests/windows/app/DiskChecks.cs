@@ -178,6 +178,14 @@ internal static class DiskChecks
                 That(next != null, "a look has kept the app from starting");
         stop.Cancel();
         looking.Wait();
+        foreach (var isInBackground in new[] { false, true })
+        {
+            var running = new FileStream(Path.Combine(folder, "running"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var later = Task.Delay(700).ContinueWith(_ => running.Dispose());
+            using var next = SingleInstance.Start(folder, () => { }, isInBackground: isInBackground);
+            That(next != null, "a look on a slow computer has kept the app from starting");
+            later.Wait();
+        }
     }
 
     private static void CutOff()
