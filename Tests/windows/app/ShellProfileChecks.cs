@@ -107,6 +107,15 @@ internal static class ShellProfileChecks
             ("secret work", "Missing password|totp.", "secret"),
             ("secret work hunter2", "Give password or totp after the profile. The command asks for the secret then: it is never an argument.", "secret"),
             ("secret work password hunter2", "“secret” does not take that many arguments.", "secret"),
+            // Where a password can stand, also a word that looks like an option is not repeated.
+            ("secret work password -hunter2", "“secret” does not know one of these options.", "secret"),
+            ("secret work password --hunter2=hunter2", "“secret” does not know one of these options.", "secret"),
+            ("secret work -hunter2", "“secret” does not know one of these options.", "secret"),
+            ("secret work password --type hunter2", "“secret” does not know one of these options.", "secret"),
+            ("set work -hunter2", "“set” does not know one of these options.", "set"),
+            ("set work name=Lab --password=hunter2", "“set” does not know one of these options.", "set"),
+            // Everywhere else it helps.
+            ("export work --yess", "Unknown option “--yess”.", "export"),
             ("route", "Missing route target.", "route"),
             ("completion", "Missing powershell.", "completion"),
             ("completion zsh", "On Windows there is a completion for PowerShell: “passtunnel completion powershell”.", "completion")

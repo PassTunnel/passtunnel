@@ -295,10 +295,12 @@ internal sealed record Invocation(string Command)
             if (Next() != null) throw new UsageProblem($"“{Command}” does not take that many arguments.", Command);
         }
 
-        /// Without what stands after "=": it could be a password that was typed with the wrong name.
+        /// Without what stands after "=": it could be a password that was typed with the wrong name. With these commands all of it can be one, or the second half
+        /// of one with a space in it.
         private void RefuseOptions()
         {
-            if (items.Find(IsOption) is { } unknown) throw new UsageProblem($"Unknown option “{Shown(unknown.Split('=')[0])}”.", Command);
+            if (items.Find(IsOption) is not { } unknown) return;
+            throw new UsageProblem(Command is "secret" or "set" ? $"“{Command}” does not know one of these options." : $"Unknown option “{Shown(unknown.Split('=')[0])}”.", Command);
         }
     }
 }
