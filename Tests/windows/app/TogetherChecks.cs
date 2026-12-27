@@ -483,6 +483,16 @@ internal static class TogetherChecks
         var after = new Networks(files);
         That(after.Find("home") != null && after.Find("lab") != null && after.Find("work") == null, "something is lost");
         That(!new UsedCodes(files, new FakeProtector(), time).IsInDoubt(time.GetUtcNow()), "doubt about nothing");
+
+        // It is newer than what could not be written here.
+        networks = new Networks(files);
+        files.Fails = name => name == "networks.json";
+        networks.Remember("lab", new("10.9.0.7", ["10.9.0.0/24"], [], []), isWhole: true);
+        files.Fails = _ => false;
+        new Networks(files).Remember("lab", new("10.9.0.8", ["10.9.8.0/24"], [], []), isWhole: true);
+        networks.Remember("home", new("10.10.0.7", ["10.10.0.0/24"], [], []), isWhole: true);
+        Same(("10.9.0.8", "10.10.0.7"), (new Networks(files).Find("lab")!.Tunnel.Address, new Networks(files).Find("home")!.Tunnel.Address), "what is known");
+        Same("10.9.0.8", networks.Find("lab")!.Tunnel.Address, "what this one says");
     }
 
     private static void LogIsGone()
