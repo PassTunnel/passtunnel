@@ -295,7 +295,11 @@ internal sealed partial class Runner
         if (waiting.Count > 0)
         {
             var now = await Ask();
-            await End([.. waiting.Where(profile => SessionRecord.Find(from.Files, profile.Id, TunnelStatus.SessionOf(profile.Id, now)?.SessionId) is null or { Drops: not null })], now, limit);
+            var there = waiting.ToLookup(profile => SessionRecord.Find(from.Files, profile.Id, TunnelStatus.SessionOf(profile.Id, now)?.SessionId) is { Drops: not null });
+            await End([.. there[true]], now, limit);
+            // Nobody knows who has begun one without a record. The app ends its own try by itself as soon as it hears of this, so that is hardly one.
+            foreach (var profile in there[false].Where(profile => TunnelStatus.SessionOf(profile.Id, now) != null))
+                Say($"Somebody has connected {NameOf(profile)} again meanwhile, and that connection stays. To end it too, run the command again.");
         }
         return hadAny || waiting.Count > 0;
     }

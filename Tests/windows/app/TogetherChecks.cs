@@ -404,7 +404,8 @@ internal static class TogetherChecks
     private static void ClickedMeanwhile()
     {
         foreach (var all in new[] { false, true })
-            foreach (var isClick in new[] { true, false })
+            // Null: nobody could write down who it was.
+            foreach (var isClick in new bool?[] { true, false, null })
             {
                 var (world, work) = Waiting();
                 world.Service.Reset();
@@ -417,14 +418,15 @@ internal static class TogetherChecks
                     {
                         world.Service.AnswersStatus = null;
                         var name = world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow(), SessionId = new string('b', 32) }).SessionId;
-                        new SessionRecord("work", name, world.Time.GetUtcNow(), Drops: isClick ? null : 1).Save(world.Files, isUp: true);
+                        if (isClick is { } hasClicked) new SessionRecord("work", name, world.Time.GetUtcNow(), Drops: hasClicked ? null : 1).Save(world.Files, isUp: true);
                     }
                     return Task.FromResult(world.Service.Status);
                 };
                 shell.Run("disconnect", all ? "--all" : "work");
                 world.Pass(1);
                 shell.Ends(0);
-                Same(isClick ? 1 : 0, world.Service.Sessions.Count, isClick ? "a connection that somebody wanted" : "a try that had just begun");
+                Same(isClick == false ? 0 : 1, world.Service.Sessions.Count, isClick == false ? "a try that had just begun" : "a connection that somebody wanted");
+                Same(isClick == false ? "" : "Somebody has connected Work again meanwhile, and that connection stays. To end it too, run the command again.\n", shell.Errors, "what it says");
             }
     }
 

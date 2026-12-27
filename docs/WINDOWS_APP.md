@@ -158,7 +158,8 @@ goes on without it. The time of `--timeout` begins after everything was typed.
 
 `disconnect` ends a connection of this profile whoever made it, also one that is being made, and stops the app's [tries](#a-lost-connection) to make it again. It succeeds only when the service has confirmed the end: otherwise it is `helper_unavailable`, or `timeout` after `--timeout` seconds (60 if none are given).
 It means what there was when it asked the service: a connection by its name, and whatever the app had begun by then or does by itself. If somebody clicks "Connect" a moment later, that goes on.
-Nothing to disconnect is no error. `--all` is for all profiles that are here. A connection without a profile, of another program, stays, as in the app, and so does what somebody begins while the command runs, also when it was waiting for the app to give up its tries. A command in another terminal that is only waiting for a code is not known to anybody, and goes on. Ctrl-C there ends it.
+Nothing to disconnect is no error. `--all` is for all profiles that are here. A connection without a profile, of another program, stays, as in the app, and so does what somebody begins while the command runs, also when it was waiting for the app to give up its tries. Of what has begun since then it only ends a try of the app, which the app has [written down](#what-it-stores) as one. Any other connection stays, also if nobody could write down who has made it, and one line says so.
+A command in another terminal that is only waiting for a code is not known to anybody, and goes on. Ctrl-C there ends it.
 
 `toggle` ends a connection that is there, or being made, and makes one otherwise.
 
