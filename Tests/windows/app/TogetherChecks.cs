@@ -512,6 +512,17 @@ internal static class TogetherChecks
         world.Add();
         log.Add("work", ActivityEvent.Ended(wasUp: false));
         Same("stopped_by_user", Events(world), "the log of a new profile with the same name");
+
+        // One that holds the files for longer than anybody waits has read it before it goes.
+        world.Files.Reading = name =>
+        {
+            if (name != "activity/work.jsonl") return;
+            world.Files.Reading = null;
+            world.Files.Contents.Remove("profiles/work.json");
+            world.Files.Contents.Remove(name);
+        };
+        log.Add("work", ActivityEvent.Ended(wasUp: true));
+        That(!world.Files.Contents.ContainsKey("activity/work.jsonl"), "the log is back");
     }
 
     private static void Quoted()
@@ -563,6 +574,8 @@ internal static class TogetherChecks
                 said += all;
             }
             foreach (var secret in secrets) That(!said.Contains(secret), $"“{secret}” comes out: {said}");
+            var file = Encoding.UTF8.GetString(world.Files.Contents["activity/work.jsonl"]);
+            foreach (var secret in secrets) That(!file.Contains(secret), $"“{secret}” is in the file: {file}");
         }
         // The saved password, however it got there, also while the log is followed.
         var (own, _) = Ready(isOpen: false);
