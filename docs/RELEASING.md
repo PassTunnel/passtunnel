@@ -284,6 +284,11 @@ are `Build and test`, `PR title`, `Release scripts`, `Site`, `Linux (x86_64)`, `
 `Bundled tools` and `Bundled tools on macOS 15`, plus `Source branch` on `main`. `Repeatable build
 (macOS)` is not required. Actions must be pinned to full commit SHAs.
 
+The checks on a Mac (`Build and test`, both `Bundled tools`, `Repeatable build (macOS)`) are skipped when
+every changed file belongs to the version for Windows, the documents or the website; GitHub counts a
+skipped check as passed. `scripts/needs-mac-checks.sh` has the list. A file that is not in it, or a change
+that cannot be read, brings them back. `release.yml` builds the Mac app and holds the pins whatever CI skipped.
+
 The pins in `release.env` are not enforced by a required check: `Bundled tools` sets
 `PASSTUNNEL_ALLOW_UNPINNED_TOOLS` (see [Bundled tools](#bundled-tools)). They are held by `Repeatable
 build (macOS)`, which is not required, and by the scheduled `Bundled tool pins` check, which opens an

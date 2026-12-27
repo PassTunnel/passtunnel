@@ -30,8 +30,38 @@ defaults:
     shell: bash
 
 jobs:
+  # Whether the change can matter on a Mac at all (scripts/needs-mac-checks.sh). GitHub often has no Mac
+  # for hours, and a required check that was skipped counts as passed. So whatever goes wrong here, the
+  # jobs on a Mac run: they are only skipped for a clear "false".
+  changes:
+    name: What changed (repeatable build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.files.outputs.mac }}
+    steps:
+      # A pull request is checked out as merged into its base, so the first parent is the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Look at the files
+        id: files
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]]; then git fetch --quiet --depth=1 origin "$BEFORE"; fi
+          files=
+          if [[ -n "$BEFORE" ]]; then files="$(git diff --name-only --no-renames "$BEFORE" HEAD)"; fi
+          mac="$(scripts/needs-mac-checks.sh <<<"$files")"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "Checks on a Mac: $mac" >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     name: Repeatable build (macOS)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mac != 'false' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
