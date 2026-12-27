@@ -269,7 +269,7 @@
           "name": "Can I connect a VPN from the command line?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. The passtunnel command does everything the app does, for example passtunnel connect work, passtunnel code work -c to print and copy the live code, and passtunnel status --json. It can also add and change profiles, such as passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff. Every command with a result takes --json, and exit codes are stable. The command comes with the Homebrew cask, or install it from Settings → General → Other → Command-line tool (more in the guide). On Windows, the command has list, status and update for now."
+            "text": "Yes. The passtunnel command does everything the app does, for example passtunnel connect work, passtunnel code work -c to print and copy the live code, and passtunnel status --json. It can also add and change profiles, such as passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff. Every command with a result takes --json, and exit codes are stable. The command comes with the Homebrew cask, or install it from Settings → General → Other → Command-line tool (more in the guide). On Windows, the command connects, disconnects, and shows the status, codes and log; you add and change profiles in the app."
           }
         },
         {
@@ -687,7 +687,7 @@
           <tr>
             <th scope="row">Command line</th>
             <td>Everything the app does</td>
-            <td><code>list</code>, <code>status</code>, <code>update</code></td>
+            <td>Connect, disconnect, status, codes, log</td>
           </tr>
           <tr>
             <th scope="row">MCP server</th>
@@ -717,7 +717,7 @@
         <p class="eyebrow">CLI &amp; MCP</p>
         <h2 class="h2" id="cli-title">Script it. Or ask your assistant.</h2>
       </div>
-      <p class="lead">On the Mac, everything the app does is available from the command line, and a built-in MCP server lets AI assistants see what your VPN is doing. On Windows, the command lists profiles, shows their status and updates the app.</p>
+      <p class="lead">On the Mac, everything the app does is available from the command line, and a built-in MCP server lets AI assistants see what your VPN is doing. On Windows, the command connects and disconnects, and shows the status, codes and log.</p>
     </div>
 
     <div class="split cli-grid">
@@ -1053,7 +1053,7 @@
       </details>
       <details class="faq-item">
         <summary><span>Can I connect a VPN from the command line?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
-        <p class="faq-body">Yes. The <code>passtunnel</code> command does everything the app does, for example <code>passtunnel connect work</code>, <code>passtunnel code work -c</code> to print and copy the live code, and <code>passtunnel status --json</code>. It can also add and change profiles, such as <code>passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff</code>. Every command with a result takes <code>--json</code>, and exit codes are stable. The command comes with the Homebrew cask, or install it from Settings → General → Other → Command-line tool (<a class="text-link" href="guide/#cli">more in the guide</a>). On Windows, the command has <code>list</code>, <code>status</code> and <code>update</code> for now.</p>
+        <p class="faq-body">Yes. The <code>passtunnel</code> command does everything the app does, for example <code>passtunnel connect work</code>, <code>passtunnel code work -c</code> to print and copy the live code, and <code>passtunnel status --json</code>. It can also add and change profiles, such as <code>passtunnel add Corp --type anyconnect --server https://vpn.example.com/staff</code>. Every command with a result takes <code>--json</code>, and exit codes are stable. The command comes with the Homebrew cask, or install it from Settings → General → Other → Command-line tool (<a class="text-link" href="guide/#cli">more in the guide</a>). On Windows, the command connects, disconnects, and shows the status, codes and log; you add and change profiles in the app.</p>
       </details>
       <details class="faq-item">
         <summary><span>Does PassTunnel have an MCP server?</span><span class="faq-toggle" aria-hidden="true"><svg class="icon icon-bold" width="16" height="16"><use href="#i-plus"/></svg></span></summary>
