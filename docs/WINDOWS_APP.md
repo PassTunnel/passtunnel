@@ -251,6 +251,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `settings.json` | the settings |
 | `default.json` | the id of the default profile, for `passtunnel`. Gone with the profile |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
+| `update-window` | a copy of the program that is seen while an update exchanges the files ([Installer](WINDOWS_INSTALLER.md#by-itself)) |
 | `attempts.json` | which update did not work or was handed to the service, how often it failed or closed the app for nothing, and when it may be tried again |
 | `updates.json` | when it was last asked whether there is a newer version, which, whether it can be installed from the app, and whether there was none |
 | `running` | open while the app runs, always empty |

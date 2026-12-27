@@ -35,7 +35,7 @@ internal static class Program
         // An update has closed the app and is exchanging its files. A program of this folder that runs is in the way (issue #462).
         if (UpdateInstaller.IsAtWork)
         {
-            if (!args.Contains(InBackground)) SayWithoutProgram(Texts.UpdateAtWork);
+            if (!args.Contains(InBackground) && !UpdateWindow.ComeToFront()) SayWithoutProgram(Texts.UpdateAtWork);
             return;
         }
         if (Load(isQuiet: args.Contains(AfterUpdate)) is not { } library) return;

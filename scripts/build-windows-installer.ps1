@@ -154,9 +154,11 @@ try {
     # Always given, also the empty one: otherwise an environment variable with such a name would choose.
     $updateKeyFile = if ($UpdateKey) { $UpdateKey } else { "$root/windows/Shared/update-key.pem" }
     $settings += "-p:PassTunnelUpdateKey=$updateKeyFile", "-p:PassTunnelUpdateServer=$UpdateServer"
-    $programs = 'PassTunnel.App', 'PassTunnel.Service', 'PassTunnel.Setup'
+    $programs = 'PassTunnel.App', 'PassTunnel.Service', 'PassTunnel.Setup', 'PassTunnel.UpdateWindow'
+    # They run while the folder with the runtime is exchanged, so each is one native program without it.
+    $native = 'PassTunnel.Setup', 'PassTunnel.UpdateWindow'
     foreach ($program in $programs) {
-        $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
+        $selfContained = @(if ($program -notin $native) { '-p:SelfContained=true' })
         # Fails if a package is not in the lock file, or has another hash.
         Invoke-Part { Invoke-Dotnet (@('restore', "$root/windows/$program/$program.csproj", '--locked-mode') + $selfContained + $settings) }
     }
@@ -189,7 +191,7 @@ try {
     Assert-NoProblem 'The packages'
     if ($PackagesOnly) { return }
     foreach ($program in $programs) {
-        $selfContained = @(if ($program -ne 'PassTunnel.Setup') { '-p:SelfContained=true' })
+        $selfContained = @(if ($program -notin $native) { '-p:SelfContained=true' })
         Invoke-Part { Invoke-Dotnet (@('publish', "$root/windows/$program/$program.csproj", '-c', 'Release', '--no-restore', '-o', (Join-Path $build $program)) + $selfContained + $settings) }
     }
     Assert-NoProblem 'Our programs'
@@ -209,6 +211,7 @@ foreach ($program in 'PassTunnel.App', 'PassTunnel.Service') {
     }
 }
 Copy-Item -LiteralPath (Join-Path $build 'PassTunnel.Setup/PassTunnel.Setup.exe') -Destination $payload
+Copy-Item -LiteralPath (Join-Path $build 'PassTunnel.UpdateWindow/PassTunnel.Update.exe') -Destination $payload
 Copy-Item -LiteralPath $ServiceCore -Destination (Join-Path $payload 'PassTunnelServiceCore.dll')
 Copy-Item -LiteralPath $AppCore -Destination (Join-Path $payload 'PassTunnelAppCore.dll')
 
@@ -372,13 +375,13 @@ foreach ($name in 'PassTunnel.dll', 'PassTunnel.Setup.exe') {
     }
 }
 Invoke-Part { & "$PSScriptRoot/assert-windows-x64.ps1" -Path $payload }
-Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payload 'PassTunnel.exe') }
+foreach ($name in 'PassTunnel.exe', 'PassTunnel.Update.exe') { Invoke-Part { & "$PSScriptRoot/assert-windows-icon.ps1" -Path (Join-Path $payload $name) } }
 
 # ---------------------------------------------------------------- signatures, the list of files, the installer
 
 # Nothing is signed while a problem is known. Without signing the installer is still made, though not published, to hear what NSIS says.
 if ($SignWith) { Assert-NoProblem 'The files' }
-foreach ($name in 'PassTunnel.exe', 'bin/passtunnel.exe', 'PassTunnel.dll', 'PassTunnel.Service.exe', 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll', 'PassTunnel.Setup.exe',
+foreach ($name in 'PassTunnel.exe', 'bin/passtunnel.exe', 'PassTunnel.dll', 'PassTunnel.Service.exe', 'PassTunnel.Service.dll', 'PassTunnel.ServiceClient.dll', 'PassTunnel.Setup.exe', 'PassTunnel.Update.exe',
     'PassTunnelAppCore.dll', 'PassTunnelServiceCore.dll') { Invoke-Part { Add-Signature (Join-Path $payload $name) } }
 if ($SignWith) { Assert-NoProblem 'The signatures' }
 

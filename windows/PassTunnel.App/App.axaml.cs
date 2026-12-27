@@ -73,8 +73,14 @@ public sealed class App : Application
         actions.CheckService();
 
         (showWindow, leaveForUpdate, hear) = (windows.ShowWindow, actions.LeaveForUpdate, actions.Hear);
-        if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow)) windows.ShowWindow();
-        else if (!tray.IsThere)
+        if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow))
+        {
+            UpdateWindow.TakeOver(window);
+            windows.ShowWindow();
+            return;
+        }
+        UpdateWindow.Close();
+        if (!tray.IsThere)
         {
             // After an update the taskbar can be busy. Until the icon is there, a start by the user shows the window.
             var again = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };

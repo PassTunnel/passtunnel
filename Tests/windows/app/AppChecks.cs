@@ -1,3 +1,4 @@
+using System.Reflection.Emit;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 using PassTunnel.ServiceClient;
@@ -351,6 +352,26 @@ internal static class AppChecks
         const System.Reflection.BindingFlags all = (System.Reflection.BindingFlags)(-1) & ~System.Reflection.BindingFlags.IgnoreReturn;
         // The compiler makes a class of its own for an asynchronous method, and perhaps one in that.
         static Type Written(Type type) => type.DeclaringType is { } outer ? Written(outer) : type;
+        var codes = typeof(OpCodes).GetFields().Select(field => (OpCode)field.GetValue(null)!).ToDictionary(code => code.Value);
+        // Step by step, because any other four bytes of the code can look like the number of a member.
+        IEnumerable<int> TokensIn(byte[] code)
+        {
+            for (var at = 0; at < code.Length;)
+            {
+                var step = codes[code[at] == 0xFE ? (short)(0xFE00 | code[at + 1]) : code[at]];
+                at += step.Size;
+                if (step.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineTok) yield return BitConverter.ToInt32(code, at);
+                at += step.OperandType switch
+                {
+                    OperandType.InlineNone => 0,
+                    OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                    OperandType.InlineVar => 2,
+                    OperandType.InlineI8 or OperandType.InlineR => 8,
+                    OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(code, at),
+                    _ => 4
+                };
+            }
+        }
         foreach (var assembly in new[] { typeof(App).Assembly, typeof(PipeClient).Assembly })
         {
             var found = assembly.GetReferencedAssemblies().Select(name => name.Name!).Where(name => name.StartsWith("System.Net") || name.Contains("Telemetry")).Except([.. harmless, .. assembly == typeof(App).Assembly ? connecting : []]);
@@ -366,7 +387,7 @@ internal static class AppChecks
                 .Select(member => System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(member)).ToHashSet();
             That(calls.Count > 0, "nothing was found");
             var callers = assembly.GetTypes().Where(type => type.GetMethods(all).Cast<System.Reflection.MethodBase>().Concat(type.GetConstructors(all)).Where(method => method.DeclaringType == type)
-                .Any(method => method.GetMethodBody()?.GetILAsByteArray() is { } code && Enumerable.Range(0, Math.Max(0, code.Length - 3)).Any(at => calls.Contains(BitConverter.ToInt32(code, at)))));
+                .Any(method => method.GetMethodBody()?.GetILAsByteArray() is { } code && TokensIn(code).Any(calls.Contains)));
             Same("Computer GitHubReleases", string.Join(' ', callers.Select(type => Written(type).Name).Distinct().Order()), "what connects");
         }
         Same("https://api.github.com/repos/PassTunnel/passtunnel/releases", GitHubReleases.Address, "address");

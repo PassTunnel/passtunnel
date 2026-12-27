@@ -537,6 +537,21 @@ internal sealed class FakeDesktop : IDesktop
 
     public void ShowWindow() => IsWindowVisible = true;
     public void Exit() => HasExited = true;
+
+    /// How often something was shown in the place of the window, and whether it still is.
+    public int UpdatesShown { get; private set; }
+    public bool ShowsUpdate { get; private set; }
+
+    /// Set while the other program takes its time.
+    public TaskCompletionSource? DrawsUpdate { get; set; }
+
+    public Task ShowUpdate()
+    {
+        (UpdatesShown, ShowsUpdate) = (UpdatesShown + 1, true);
+        return DrawsUpdate?.Task ?? Task.CompletedTask;
+    }
+
+    public void HideUpdate() => ShowsUpdate = false;
     public void Notify(Notice notice) => Notices.Add(notice);
     public void Open(string address) => Opened.Add(address);
 

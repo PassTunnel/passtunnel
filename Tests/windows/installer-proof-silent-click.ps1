@@ -5,9 +5,15 @@ $seat = Open-Seat $alice 'alice'
 $command = Join-Path $installDir 'bin\passtunnel.exe'
 
 # Our window may be there. Nothing else, and no question.
+# -Window: and the one that stays during the update, which must have been there once.
 # -Message: but what an app says that is opened during an update. Windows shows it, because that app has to end.
-function Assert-OnlyOurs([string]$Title, [switch]$Message) {
+function Assert-OnlyOurs([string]$Title, [switch]$Message, [switch]$Window) {
     $seen = @(Stop-Watch $seat $Title | Where-Object program -ne 'PassTunnel')
+    if ($Window) {
+        $between = @($seen | Where-Object program -eq 'PassTunnel.Update')
+        if ($between.Count -ne 1) { throw "The window of the update was there $($between.Count) times." }
+        $seen = @($seen | Where-Object program -ne 'PassTunnel.Update')
+    }
     if ($Message) {
         $said = @($seen | Where-Object { $_.program -eq 'csrss' -and $_.title -ceq 'PassTunnel' })
         $seen = @($seen | Where-Object { $_ -notin $said })
@@ -17,7 +23,7 @@ function Assert-OnlyOurs([string]$Title, [switch]$Message) {
     if ($Message -and $said.Count -notin 1, 2) { throw "The message was there $($said.Count) times." }
     # The second one came when the update was over, and simply stayed.
     if ($Message -and $said.Count -eq 1) { $notShown.Add('that an app which is opened shortly before the end of an update leaves one behind') }
-    "no question of Windows, and no window but the app$(if ($Message) { ' and its message' })"
+    "no question of Windows, and no window but the app$(if ($Window) { ', and the one of the update between the two' })$(if ($Message) { ' and its message' })"
 }
 
 # The setup unpacks and looks at everything first, and nothing else shows that it works. So the app stays until it is in the way (issue #462).
@@ -44,7 +50,8 @@ function Assert-StaysUntilAsked([int]$Skip, $Sent) {
         }
     }
     if (!$old) { throw 'The app was not seen.' }
-    if (!$old.WaitForExit(20000)) { throw 'The app stays, and the setup waits for it.' }
+    # It opens the window of the update first, for which it has 15 seconds, and clears what was copied.
+    if (!$old.WaitForExit(40000)) { throw 'The app stays, and the setup waits for it.' }
     # Both can have come since the last look. The log has whole seconds.
     if ($old.ExitTime.ToUniversalTime() -lt [DateTimeOffset]::Parse($asked.Split(' ')[0]).UtcDateTime) { throw "The app has left at $($old.ExitTime.ToUniversalTime().ToString('HH:mm:ss.fff')), before the setup waits for it: $asked" }
 }
@@ -111,7 +118,7 @@ Step 'one click in the window, and Windows asks nothing' {
     $reply.said -split '\r?\n' | ForEach-Object { Write-Evidence "  $_" }
     Wait-Update $BetaVersion 0
     Assert-ByService $BetaVersion
-    Assert-OnlyOurs 'the click'
+    Assert-OnlyOurs 'the click' -Window
     Assert-Installed $BetaVersion
     Assert-Updated $BetaVersion
     Invoke-Window $seat 'close'
@@ -150,4 +157,17 @@ Step 'the command, while the user is connected and the app is open. An app that 
     Assert-Installed $NewVersion
     if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN still runs.' }
     if (($before -join '|') -cne (@(Get-Mine) -join '|')) { throw 'The profiles or the settings have changed.' }
+}
+Step 'when nobody opens the app after an update, the window that is left says so and does it' {
+    # As the user: it takes the app of this Windows session for the one that is awaited.
+    Get-App $seat | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    # From another folder, as the app starts it.
+    $copy = Join-Path $seat.Folder 'PassTunnel.Update.exe'
+    Copy-Item -LiteralPath (Join-Path $installDir 'PassTunnel.Update.exe') -Destination $copy
+    try { $reply = Get-Said (Send-Seat $seat 'run' $appStart @('between', $copy, (Join-Path $seat.Folder 'update-not-opened.png')) 180) }
+    finally { Get-ChildItem -LiteralPath $seat.Folder -Filter '*.png' | Move-Item -Destination $pictures -Force }
+    if ($reply.code -ne 0) { throw $reply.said }
+    if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened.' }
+    $reply.said
 }

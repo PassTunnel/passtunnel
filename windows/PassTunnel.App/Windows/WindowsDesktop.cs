@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Styling;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
 
@@ -25,6 +26,9 @@ internal sealed class WindowsDesktop(Window window, Window flyout, Action exit) 
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
         window.Activate();
     }
+
+    public Task ShowUpdate() => UpdateWindow.Open(window.TryGetPlatformHandle()?.Handle ?? 0, window.ActualThemeVariant == ThemeVariant.Dark);
+    public void HideUpdate() => UpdateWindow.Close();
 
     public void Exit() => exit();
 

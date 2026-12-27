@@ -18,7 +18,7 @@ public sealed class Updating
     private readonly Func<IReadOnlyDictionary<ProfileState, string?>, Task<bool>> disconnect;
     private readonly Action leave;
     private CancellationTokenSource? cancel;
-    private bool isBeta, waitsForApp;
+    private bool isBeta, waitsForApp, isLeaving;
     private long lastLook;
 
     /// <param name="sessions">What the service calls the connection of each profile. None when there is no answer.</param>
@@ -37,17 +37,31 @@ public sealed class Updating
     {
         // Not wanted any more.
         if (isBeta && !shown.GetsBetas) Cancel();
-        if (shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
+        if (isLeaving || shown.Step != UpdateStep.Installing || time.GetElapsedTime(lastLook) < Poll) return;
         lastLook = time.GetTimestamp();
         // Not sooner: the setup needs a minute or two, in which nothing would be left to say that it works, and it can still find something in the way.
         if (waitsForApp && !IsTyping && updater.Installer is { WaitsForApp: true, Last.ExitCode: null })
         {
-            leave();
+            LeaveForSetup();
             return;
         }
         // An installer that got as far as closing the app also starts it again, so this one is still here because it ended before.
         if (updater.Installer.Last is { ExitCode: null }) return;
         (shown.Step, shown.Problem) = (UpdateStep.None, UpdateProblem.Failed);
+    }
+
+    /// Whoever has the window open sees another one in its place until the next app is there. Nobody misses a window that is closed.
+    private async void LeaveForSetup()
+    {
+        isLeaving = true;
+        if (desktop.IsWindowVisible) await desktop.ShowUpdate();
+        if (updater.Installer.WaitsForApp && !IsTyping) leave();
+        else
+        {
+            // The setup has given up meanwhile, and `Tick` says so. Or the user has opened a form, and it tries again after that.
+            desktop.HideUpdate();
+            isLeaving = false;
+        }
     }
 
     public void Cancel() => cancel?.Cancel();
