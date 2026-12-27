@@ -174,6 +174,46 @@ Step 'at a terminal: a password that nobody sees, and Ctrl-C' {
     Assert-NoTunnel 'after Ctrl-C'
     'connected with a typed password, and Ctrl-C ended what it had begun'
 }
+Step 'a profile from its file to its end, with the command alone' {
+    $sid = (Get-LocalUser -Name $alice.Name).SID.Value
+    $herFolder = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath
+    $new = (Invoke-PassTunnel "import $(Join-Path $shareDir 'app.ovpn') --name Acme --json").Value
+    if ($new.id -cne 'acme' -or $new.password_mode -cne 'ask' -or @($new.skipped.directive) -cnotcontains 'setenv') { throw "The import says $(ConvertTo-Json -Compress -InputObject $new)" }
+    if ((Invoke-PassTunnel 'connect acme --no-app --json' 6).Value.error.code -cne 'credentials_missing') { throw 'It connects without a user name.' }
+    $set = (Invoke-PassTunnel 'set acme username=alice name=Office --json').Value
+    if ($set.profile.name -cne 'Office' -or $set.profile.username -cne 'alice') { throw "The settings are $(ConvertTo-Json -Compress -InputObject $set)" }
+    $said = Invoke-Terminal 'type' 'secret acme password' 0 $password
+    if ($said -cnotlike '*Password for Office:*' -or $said -cnotlike '*Password saved*') { throw "At the terminal is: $said" }
+    if (!(Invoke-PassTunnel 'show acme --json').Value.password_saved) { throw 'No password is saved.' }
+    if ((Invoke-PassTunnel 'default acme').Lines -cne 'Default profile: acme') { throw 'It is not the default profile.' }
+    # Without an id and without a question.
+    $up = (Invoke-PassTunnel 'connect --no-app --json').Value
+    if ($up.id -cne 'acme' -or $up.state -cne 'connected') { throw "It says $(ConvertTo-Json -Compress -InputObject $up)" }
+    Assert-Page
+    $way = @((Invoke-PassTunnel 'route 10.99.0.1 --json').Value.addresses)[0]
+    Write-Evidence "  $(ConvertTo-Json -Compress -InputObject $way)"
+    if ($way.via -cne 'tunnel' -or $way.profile_id -cne 'acme' -or $way.route.destination -cne '10.99.0.0' -or $way.route.prefix_length -ne 24) { throw 'It does not find the way through the VPN.' }
+    $out = @((Invoke-PassTunnel 'route 192.0.2.1 --json').Value.addresses)[0]
+    Write-Evidence "  $(ConvertTo-Json -Compress -InputObject $out)"
+    if ($out.via -cne 'outside' -or $out.profile_id) { throw 'It takes the VPN for the way to everything.' }
+    $seen = (Invoke-PassTunnel 'diagnose --check-clock --json').Value
+    if (!$seen.helper.responding -or @($seen.profiles | Where-Object id -ceq 'acme').ok -ne $true) { throw "It finds $(ConvertTo-Json -Compress -Depth 5 -InputObject $seen)" }
+    # A runner may not reach a time server. Then it says that, and nothing else goes wrong.
+    if (!$seen.clock -and !$seen.clock_error) { throw 'It says nothing of the clock.' }
+    Write-Evidence "  the clock: $(ConvertTo-Json -Compress -InputObject $seen.clock) $($seen.clock_error)"
+    # In a folder that she can write to.
+    $share = Join-Path $herFolder 'acme.passtunnel'
+    $null = Invoke-PassTunnel "export acme -o $share"
+    if ([IO.File]::ReadAllText($share) -match [regex]::Escape($password)) { throw 'The password is in the exported file.' }
+    if ((Invoke-PassTunnel "import $share --name Again --json").Value.id -cne 'again') { throw 'The exported file does not come back.' }
+    # While it is connected.
+    if (!(Invoke-PassTunnel 'rm acme -y --json').Value.deleted) { throw 'It is not deleted.' }
+    Assert-NoTunnel 'after its profile was deleted'
+    $null = Invoke-PassTunnel 'rm again -y'
+    if ((Invoke-PassTunnel 'list -q').Lines -cmatch 'acme|again') { throw 'A deleted profile is in the list.' }
+    $null = Invoke-PassTunnel 'default' 1
+    'imported, set up, connected, looked at, exported and deleted'
+}
 Step 'a code comes alone, and is cleared from the clipboard after the command has ended' {
     $code = (Invoke-PassTunnel 'code work').Lines
     # The words of a failure must not have it.

@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -35,8 +38,65 @@ internal static class WindowsChecks
         ("the app starts when the name of its pipe is taken", () => DiskChecks.All.Single(check => check.Item1.Contains("the name of its pipe")).Item2()),
         ("a write that is cut off leaves a whole file", () => DiskChecks.All.Single(check => check.Item1.Contains("cut off")).Item2()),
         ("the entry to start with Windows is made and removed", Startup),
-        ("the service is asked through its real pipe", Pipe)
+        ("the service is asked through its real pipe", Pipe),
+        ("Windows says which way it takes to an address", Routes),
+        ("the completion works in both PowerShells", Completes)
     ];
+
+    private static void Routes()
+    {
+        var computer = new Computer();
+        var own = computer.RouteTo(IPAddress.Loopback) ?? throw new CheckFailed("no way to this PC");
+        That(own.Addresses.Contains(IPAddress.Loopback) && own is { Gateway: null, IsTunnel: false }, $"to this PC: {own}");
+        That(computer.RouteTo(IPAddress.IPv6Loopback)?.Addresses.Contains(IPAddress.IPv6Loopback) == true, "to this PC with IPv6");
+        // As .NET has it, which asks Windows in another way.
+        var adapters = NetworkInterface.GetAllNetworkInterfaces().Where(adapter => adapter.OperationalStatus == OperationalStatus.Up).ToList();
+        var outside = computer.RouteTo(IPAddress.Parse("192.0.2.1")) ?? throw new CheckFailed("no way out");
+        var adapter = adapters.Single(adapter => adapter.Name == outside.Adapter);
+        That(outside.PrefixLength == 0 && outside.Destination.Equals(IPAddress.Any) && adapter.GetIPProperties().GatewayAddresses.Any(gateway => gateway.Address.Equals(outside.Gateway)), $"out of this PC: {outside}");
+        var address = adapter.GetIPProperties().UnicastAddresses.First(address => address.Address.AddressFamily == AddressFamily.InterNetwork).Address;
+        That(outside.Addresses.Contains(address), "the addresses of the adapter");
+        // There may be a way or none, and either is an answer.
+        _ = computer.RouteTo(IPAddress.Parse("2001:db8::1"));
+        That(computer.Resolve("localhost", default).GetAwaiter().GetResult().Any(IPAddress.IsLoopback), "its own name");
+        That(computer.IsOnline == true, "it is not online");
+    }
+
+    private static void Completes()
+    {
+        var folder = Directory.CreateTempSubdirectory("passtunnel-checks-").FullName;
+        That(Commands.Completion.PowerShell.All(char.IsAscii), "a letter that another code page would change");
+        File.WriteAllText(Path.Combine(folder, "completion.ps1"), Commands.Completion.PowerShell);
+        // Asked for the ids.
+        File.WriteAllText(Path.Combine(folder, "passtunnel.cmd"), "@echo work\r\n@echo acme-office\r\n");
+        File.WriteAllText(Path.Combine(folder, "ask.ps1"), """
+            $env:PATH = "$PSScriptRoot;$env:PATH"
+            Get-Content -Raw "$PSScriptRoot\completion.ps1" | Out-String | Invoke-Expression
+            foreach ($line in 'passtunnel conn', 'passtunnel connect ', 'passtunnel up w', 'passtunnel connect work --ti', 'passtunnel rm work --y', 'passtunnel copy work ', 'passtunnel set work auto',
+                'passtunnel completion ', 'passtunnel connect --timeout 5 a', 'passtunnel nonsense x') {
+                "$line|" + (@([Management.Automation.CommandCompletion]::CompleteInput($line, $line.Length, $null).CompletionMatches | ForEach-Object CompletionText) -join ' ')
+            }
+            """);
+        foreach (var shell in new[] { Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "pwsh.exe" })
+        {
+            using var asking = Process.Start(new ProcessStartInfo(shell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(folder, "ask.ps1")])
+                { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = folder })!;
+            var errors = asking.StandardError.ReadToEndAsync();
+            var said = asking.StandardOutput.ReadToEnd().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Where(line => !line.StartsWith("passtunnel nonsense"));
+            Same("""
+                passtunnel conn|connect
+                passtunnel connect |acme-office work
+                passtunnel up w|work
+                passtunnel connect work --ti|--timeout
+                passtunnel rm work --y|--yes
+                passtunnel copy work |code password username
+                passtunnel set work auto|auto_reconnect=
+                passtunnel completion |powershell
+                passtunnel connect --timeout 5 a|acme-office
+                """.ReplaceLineEndings("\n"), string.Join('\n', said), $"{Path.GetFileName(shell)} {errors.Result}");
+        }
+        Directory.Delete(folder, recursive: true);
+    }
 
     private static void Encrypts()
     {

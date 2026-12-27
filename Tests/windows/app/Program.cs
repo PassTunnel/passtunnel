@@ -18,6 +18,7 @@ switch (args)
     case ["copy", var text]: return WindowsChecks.Copy(text);
     case ["hold"]: return WindowsChecks.Hold();
     case ["ask", var file]: return ConsoleChecks.Ask(file);
+    case ["read"]: return ConsoleChecks.Read();
     case ["leave", var file]: return ConsoleChecks.Leave(file);
     case ["stay", var file]: return ConsoleChecks.Stay(file);
     case ["copy-code", var code, var seconds]: return ConsoleChecks.CopyCode(code, seconds);
