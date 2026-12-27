@@ -677,6 +677,13 @@ internal static class ShellProfileChecks
         var code = Code(Start);
         Same($"TOTP secret saved, encrypted by Windows for this user.\nCurrent code: {code[..3]} {code[3..]} (compare it with your authenticator app)", shell.Ends(0, showsCode: true), "a secret");
         That(work.HasCode && Stored(world, "work").HasCodes, "the app has no codes");
+        // The app shows the codes of the new one at once, and not the last code of the old one.
+        const string newer = "GEZDGNBVGY3TQOJQ";
+        world.Pass(0.5);
+        Same(code, work.Code!.Current, "the code in the app");
+        Gives(world, newer).Run("secret", "work", "totp", "--json").Json(0);
+        world.Pass(0.5);
+        Same(Code(world.Time.GetUtcNow(), newer), work.Code!.Current, "the code in the app after a new secret");
         // Not into a file.
         Same("TOTP secret saved, encrypted by Windows for this user.", new Shell(world) { ShowsOutput = false, Input = Encoding.UTF8.GetBytes(Secret) }.Run("secret", "work", "totp").Ends(0), "for a program");
         // With the settings that the link has.
