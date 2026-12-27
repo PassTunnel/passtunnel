@@ -359,9 +359,13 @@ internal static class WindowsChecks
         var received = 0;
         var reading = Task.Run(async () =>
         {
-            await pipe.WaitForConnectionAsync();
             var buffer = new byte[4096];
-            try { while (await pipe.ReadAsync(buffer) is > 0 and var count) received += count; }
+            try
+            {
+                // Fails too if it has come and left before this line.
+                await pipe.WaitForConnectionAsync();
+                while (await pipe.ReadAsync(buffer) is > 0 and var count) received += count;
+            }
             catch (IOException) { /* It has left. */ }
         });
         Exception? error = null;
