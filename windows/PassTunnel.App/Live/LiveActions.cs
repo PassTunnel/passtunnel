@@ -166,14 +166,25 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (Problem(save) is not { } problem) return null;
         var form = app.Dialog;
         ReadProfiles();
-        // The form was about one that has another in its place now, so it does not say it any more.
-        if (edited != null && form != null && app.Dialog != form) Refuse(edited, problem);
+        // The form was about one that has another in its place now, so nobody sees any more what it says.
+        if (edited != null && form != null && app.Dialog != form) SayInForm(edited, problem);
         return problem;
+    }
+
+    /// In a new one, with what the profile has now.
+    private void SayInForm(ProfileState profile, string why)
+    {
+        if (!app.Profiles.Contains(profile)) return;
+        app.StartEdit(profile);
+        if (app.Dialog is AccountState account) account.Problem = why;
+        else if (app.Dialog is EditState edit) edit.Problem = why;
     }
 
     private void Refuse(ProfileState profile, string why)
     {
-        if (profile.IsActive) profile.Log(time.GetLocalNow(), why, Tone.Bad);
+        // It has no connection that could have failed, and a card about one would take the place of its password and code.
+        if (profile.IsAccount) SayInForm(profile, why);
+        else if (profile.IsActive) profile.Log(time.GetLocalNow(), why, Tone.Bad);
         else profile.Connection = new Connection.Failed(new(FailureKind.Other, Reason: why));
     }
 

@@ -40,6 +40,7 @@ internal static class TogetherChecks
         ("together: a record goes only with its own connection", RecordsStay),
         ("together: an end that could not be written down is not forgotten", UnwantedStaysSo),
         ("together: an end that one of them was asked for is not forgotten by the other", UnwantedForBoth),
+        ("together: damaged records keep no connect from its end", RecordsOfNobody),
         ("together: a try that the service did not take leaves no record", NothingLeftOfATry),
         ("together: the log of a profile that is gone does not come back", LogIsGone),
         ("together: the words of others stay inside their quotation marks", Quoted),
@@ -622,6 +623,23 @@ internal static class TogetherChecks
         ReconnectChecks.Drop(world, work);
         world.Pass(300);
         Same(1, Connects(world), "sign-ins after a command was to end it");
+    }
+
+    /// Whoever cannot make sense of the records still comes to an end.
+    private static void RecordsOfNobody()
+    {
+        foreach (var damaged in new[] { "[null]", "null", "{", "[{}]", "[1]" })
+        {
+            var (world, _) = Ready(isOpen: false);
+            world.Service.Connect = _ =>
+            {
+                world.Files.Contents["session.json"] = System.Text.Encoding.UTF8.GetBytes(damaged);
+                return Task.FromResult(new Reply("sign_in_refused", null, SignInSent: true));
+            };
+            var shell = Shell.Start(world, "connect", "work", "--json");
+            world.Pass(3);
+            shell.Json(shell.IsOver ? shell.Exit : 1, damaged);
+        }
     }
 
     private static void NothingLeftOfATry()

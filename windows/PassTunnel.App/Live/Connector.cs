@@ -471,7 +471,13 @@ public sealed class Connector(
         if (reply.Code == "connected")
         {
             // While the service was still looking at the profile, whoever has deleted it was told that there is no connection. This one knows better.
-            if (store.IsGone(stored) && (await Disconnect(attempt)).IsOver) return new Failure(FailureKind.Other, attempt.IsSent, Texts.ProfileGoneEnded);
+            for (var i = 0; i < 5 && store.IsGone(stored); i++)
+            {
+                if (i > 0) await Task.WhenAny(attempt.Stopped, Task.Delay(Poll, time));
+                if ((await Disconnect(attempt)).IsOver) return new Failure(FailureKind.Other, attempt.IsSent, Texts.ProfileGoneEnded);
+                // Then it is shown as long as it is there, and never made again.
+                attempt.WasUnwanted = true;
+            }
             ShowUp(attempt, reply);
             return await Follow(attempt, null);
         }

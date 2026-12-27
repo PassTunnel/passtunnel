@@ -249,8 +249,8 @@ internal static class ReplacedChecks
         Same(Texts.ProfileReplaced, edit.Problem, "what the editor says");
         Stays(world, "an editor");
         // From here on whatever the user does is about the one that the window shows, and he knows why nothing was saved.
-        That(world.App.Dialog == null, "the editor of the first one is open");
-        Same(("carol", "other.example.com:1194", Texts.ProfileReplaced), (world.Find("Work").UserName, world.Find("Work").Server, Failed(world.Find("Work")).Reason), "what the app shows");
+        That(world.App.Dialog is EditState now && now != edit && now is { UserName: "carol", Password: "", Problem: var said } && said == Texts.ProfileReplaced, "the editor is not that of the other one");
+        Same(("carol", "other.example.com:1194", true), (world.Find("Work").UserName, world.Find("Work").Server, world.Find("Work").HasNoFailure), "what the app shows");
 
         // An account, and a new secret.
         world = new();
@@ -265,6 +265,20 @@ internal static class ReplacedChecks
         world.Loop.Settle();
         Same(Texts.ProfileReplaced, account.Problem, "what the form says");
         Same(("carol", true), (Stored(world, "mail").UserName, Stored(world, "mail").Password == null), "the other account");
+        That(world.App.Dialog is AccountState other && other != account && other is { UserName: "carol", Password: "", Problem: var why } && why == Texts.ProfileReplaced, "the form is not that of the other one");
+        // A card about a connection would hide its password and code.
+        That(world.Find("Mail") is { UserName: "carol", HasNoFailure: true }, "the page of the other account");
+
+        // It is to be deleted, and there is another one already.
+        world.App.Dialog = null;
+        mail = world.Find("Mail");
+        mail.Delete.Execute(null);
+        store.Delete(Stored(world, "mail"), new Networks(world.Files), new ActivityLog(world.Files, world.Time));
+        store.Add(new() { IsAccount = true, Name = "Mail", UserName = "dave" });
+        ((DeleteQuestion)world.App.Dialog!).Delete.Execute(null);
+        world.Loop.Settle();
+        Same("dave", Stored(world, "mail").UserName, "the third account");
+        That(world.App.Dialog is AccountState { UserName: "dave", Problem: var reason } && reason == Texts.ProfileReplaced && world.Find("Mail").HasNoFailure, "what the app says of the third account");
     }
 
     private static void AppDeletes()
@@ -481,7 +495,13 @@ internal static class ReplacedChecks
                 var what = $"{(isReplaced ? "replaced" : "deleted")}, {(isOpen ? "the app" : "the command")}";
                 var (world, work) = Ready(isOpen);
                 world.Service.BeginsLate = true;
-                var connect = world.Service.Connect;
+                var (connect, end) = (world.Service.Connect, world.Service.Disconnect);
+                // It does not have to work at once.
+                world.Service.Disconnect = () =>
+                {
+                    world.Service.Disconnect = end;
+                    return Task.FromResult(new Reply("busy"));
+                };
                 Shell? remove = null;
                 world.Service.Connect = request =>
                 {
@@ -501,6 +521,20 @@ internal static class ReplacedChecks
                 else Same((isReplaced ? IsAnother : "Profile “work” was deleted meanwhile.") + " The new connection was ended.", shell.Fails(3, "profile_not_found"), what);
                 if (isReplaced) Stays(world, what);
             }
+
+        // The service does not end it. So it is there, and the app says so, but it does not make it again.
+        var (stays, still) = Ready(reconnects: true);
+        stays.Service.BeginsLate = true;
+        var begin = stays.Service.Connect;
+        stays.Service.Disconnect = () => Task.FromResult(new Reply("busy"));
+        stays.Service.Connect = request =>
+        {
+            Delete(stays);
+            return begin(request);
+        };
+        stays.Connect(still);
+        stays.Pass(20);
+        That(still.IsUp && SessionRecord.Load(stays.Files) is [{ IsUnwanted: true }], $"it is not shown, or wanted: {still.Connection}");
 
         // One that was only changed goes on.
         var (same, _) = Ready(isOpen: false);

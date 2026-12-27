@@ -52,7 +52,7 @@ public sealed record SessionRecord(string Profile, string? Session, DateTimeOffs
         try
         {
             // Up to version 1.9.1 there was one, without a list around it.
-            return data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data)!] : JsonSerializer.Deserialize<SessionRecord[]>(data)!;
+            return data is [(byte)'{', ..] ? [JsonSerializer.Deserialize<SessionRecord>(data)!] : [.. (JsonSerializer.Deserialize<SessionRecord?[]>(data) ?? []).OfType<SessionRecord>()];
         }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { return []; }
     }
