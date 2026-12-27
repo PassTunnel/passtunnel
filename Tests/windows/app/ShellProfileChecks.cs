@@ -21,6 +21,7 @@ internal static class ShellProfileChecks
         ("shell set: an open app shows it, and a closed one afterwards", Sets),
         ("shell set: what the values can be", Values),
         ("shell set: what does not go, without a word of the value", Refused),
+        ("shell set: no value makes a profile that cannot be read again", StaysReadable),
         ("shell set: asking takes away what was saved", ToAsk),
         ("shell set: goes together with an open editor", WithEditor),
         ("shell set: the connection stays, and the next one has it", WhileConnected),
@@ -33,6 +34,7 @@ internal static class ShellProfileChecks
         ("shell export: comes back as the same profile, without a secret", Exports),
         ("shell export: only this user can read the file, and it is a whole one", ExportsPrivately),
         ("shell export: a file of the Mac", FromMac),
+        ("shell import: no file makes a profile that cannot be read again", ImportStaysReadable),
         ("shell import: a shared file cannot take in files of this PC", TakesNothing),
         ("shell rm: asks, and takes everything with it", Removes),
         ("shell rm: ends the connection first", RemovesConnected),
@@ -232,6 +234,60 @@ internal static class ShellProfileChecks
         Set(world, "printer", "username=", "password_mode=none", "otp_mode=none");
         Same("Profile “nope” was not found. “passtunnel list” shows the ids.", Shell.Start(world, "set", "nope", "name=x", "--json").Fails(3, "profile_not_found"), "another id");
         foreach (var name in before.Keys.Where(name => name != "profiles/printer.json")) That(before[name].AsSpan().SequenceEqual(world.Files.Contents[name]), $"{name} was changed");
+    }
+
+    /// What a command has taken has to be there for the next one, whatever it was. What it refuses changes nothing.
+    private static void StaysReadable()
+    {
+        var world = new World();
+        world.Add();
+        AccountChecks.Add(world);
+        var numbers = new[]
+        {
+            "0", "-1", "1", "5", "6", "8", "9", "10", "600", "601", "2147483647", "2147483648", "-2147483648", "-2147483649", "4294967296", "9223372036854775807", "9223372036854775808",
+            "99999999999999999999999", "1e3", "1.0", "+7", " 7 ", "0x10", "\u0667", "", "NaN"
+        };
+        var texts = new[]
+        {
+            new string('x', 100_000), "\ud800", "x\udc00y", "\uffff\ufffe", "a\0b", "\u202eabc", "\ufeff", "\\\"{}[]", "null", "true", "false", "{password}{otp}", "{otp}{password}{otp}", "{password}\ud800{otp}",
+            "{password}" + new string('y', 100_000) + "{otp}", "{password}\n{otp}", "ask", "none", "keychain", "totp", "separate", "combined", "sha1", "sha512", "md5"
+        };
+        var (taken, refused) = (0, 0);
+        foreach (var id in new[] { "work", "mail" })
+            foreach (var key in Runner.Settable)
+                foreach (var value in numbers.Concat(texts))
+                {
+                    var files = world.Files.Copy();
+                    var what = $"{id} {key}={value[..Math.Min(value.Length, 30)]}";
+                    var shell = Shell.Start(world, "set", id, $"{key}={value}");
+                    That(shell.IsOver, $"{what}: it is not over");
+                    if (shell.Exit == 0) taken++;
+                    else
+                    {
+                        refused++;
+                        Same(2, shell.Exit, $"{what}: {shell.Errors}");
+                        That(files.Contents[$"profiles/{id}.json"].AsSpan().SequenceEqual(world.Files.Contents[$"profiles/{id}.json"]), $"{what}: it was refused, and something has changed");
+                    }
+                    // As the next command, and the next start of the app.
+                    var store = Store(world);
+                    Same((2, 0), (store.All.Count, store.Damaged.Count), $"{what}: the profiles");
+                    That(world.App.Profiles.Count == 2 && world.App.Damaged.Count == 0, $"{what}: the open app");
+                    if (shell.Exit == 0 && key == "order") Same(int.Parse(value), store.Find(id)!.Order, what);
+                    // From the same start each time.
+                    world.Files.Contents[$"profiles/{id}.json"] = files.Contents[$"profiles/{id}.json"];
+                }
+        That(taken > 100 && refused > 100, $"taken: {taken}, refused: {refused}");
+        Same("The value for “order” is not valid: a whole number from -2147483648 to 2147483647.", Shell.Start(world, "set", "work", "order=2147483648", "--json").Fails(2, "invalid_argument"), "order");
+
+        // Whatever there may be one day that the rules let through: it is read before it is written.
+        var before = world.Files.Contents["profiles/work.json"];
+        try
+        {
+            Store(world).Change(Stored(world, "work"), new ProfileChange { Fields = [("order", "2147483648")] });
+            That(false, "it was written");
+        }
+        catch (RefusedInput e) { Same("unreadable_profile", e.Kind, "why"); }
+        That(before.AsSpan().SequenceEqual(world.Files.Contents["profiles/work.json"]), "it was written");
     }
 
     private static void ToAsk()

@@ -260,6 +260,9 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             ["code_secret"] = profile.CodeSecret is { } c ? Convert.ToBase64String(c) : null
         };
         var content = Encoding.UTF8.GetBytes(file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        // Whatever the library takes and this cannot read would be a damaged file from now on, and nobody could put it right with a command.
+        try { profile = Read(old.Id, content); }
+        catch (Exception e) when (IsDamage(e)) { throw new RefusedInput("unreadable_profile"); }
         files.Write(FileOf(old.Id), content);
         read[old.Id] = content;
         return profiles[old.Id] = profile;

@@ -61,6 +61,8 @@ internal sealed class Shell : ITerminal, IOpenApp
     }
 
     public bool IsOver => running.IsCompleted;
+    /// For whoever goes on with more than one. `Ends` says more.
+    public int Exit => running.Result;
     public string Output => Lines(output);
     public string Errors => Lines(errors);
 

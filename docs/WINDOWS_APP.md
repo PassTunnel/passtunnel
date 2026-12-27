@@ -189,7 +189,7 @@ What each of them does here:
   Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards, so such a password is better typed. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. After a code secret a person at a terminal sees the current code, to compare it.
 - **`default`** is only for the command line. The window does not show it.
 
-If the files are not free within 5 seconds, or the disk is full, it is `file_error` and nothing was changed.
+If the files are not free within 5 seconds, or the disk is full, it is `file_error` and nothing was changed. A setting that PassTunnel could not read again is refused before it is written.
 
 ### `route`, `diagnose` and `completion`
 

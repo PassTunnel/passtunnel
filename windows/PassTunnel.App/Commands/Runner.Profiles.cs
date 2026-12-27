@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -26,13 +27,17 @@ internal sealed partial class Runner
     /// <param name="change">Gets the profile as it is now. What it refuses, it throws.</param>
     private StoredProfile Save(string id, Func<StoredProfile, ProfileChange> change) => Save(() => store.Change(id, change), id);
 
-    private static StoredProfile Save(Func<StoredProfile> save, string id = "")
+    /// <param name="isFile">What is saved comes from a file, and not from the command line.</param>
+    private static StoredProfile Save(Func<StoredProfile> save, bool isFile = false)
     {
         try { return save(); }
         catch (ProfileGone) { throw new CommandProblem("profile_not_found", $"Profile “{id}” was deleted meanwhile."); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw cannotSave; }
         catch (CryptographicException) { throw new CommandProblem("keychain_error", "Windows could not encrypt it for this user. Nothing was saved."); }
-        catch (Exception e) when (e is RefusedInput or CoreException) { throw Wrong("The profile cannot be saved like this."); }
+        catch (Exception e) when (e is RefusedInput or CoreException)
+        {
+            throw isFile ? new CommandProblem("config_invalid", "PassTunnel cannot use a setting in this file. Nothing was imported.") : Wrong("The profile cannot be saved like this.");
+        }
     }
 
     /// `ProfileSummary`
@@ -77,6 +82,8 @@ internal sealed partial class Runner
                     if (given.Trim().Length == 0 && profile.SignsIn) throw Wrong("A VPN with a sign-in needs a user name.");
                     change = change with { UserName = given.Trim() };
                     break;
+                // The library takes more than what the app can sort by.
+                case "order" when !int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _): throw Wrong(BadOrder);
                 default: fields.Add((key, given)); break;
             }
         }
@@ -99,6 +106,7 @@ internal sealed partial class Runner
                 "wrong_profile_type" => $"{(profile.IsAccount ? "An account" : "An OpenVPN profile")} has no “{Shown(typed)}”.",
                 "empty_name" => NoName,
                 "invalid_template" => "The value for “otp_template” is not valid: it needs {password} and {otp}, such as {password}{otp}.",
+                "invalid_field" when e.Detail == "order" => BadOrder,
                 "invalid_field" when keys.Contains(e.Detail) => $"The value for “{e.Detail}” is not valid" + e.Detail switch
                 {
                     "password_mode" => profile.IsAccount ? ": keychain or none." : ": keychain or ask.",
@@ -108,7 +116,6 @@ internal sealed partial class Runner
                     "algorithm" => ": sha1, sha256 or sha512.",
                     "otp_delivery" => ": combined or separate.",
                     "auto_reconnect" => ": true or false.",
-                    "order" => ": a number.",
                     _ => "."
                 },
                 _ => $"Unknown key “{Shown(typed)}”."
@@ -118,6 +125,7 @@ internal sealed partial class Runner
     }
 
     private const string NoName = "A name cannot be empty.";
+    private static readonly string BadOrder = $"The value for “order” is not valid: a whole number from {int.MinValue} to {int.MaxValue}.";
 
     private static string NameFrom(string typed)
     {
@@ -172,9 +180,9 @@ internal sealed partial class Runner
         return 0;
     }
 
-    private async Task<StoredProfile> Create(ProfileChange change)
+    private async Task<StoredProfile> Create(ProfileChange change, bool isFile = false)
     {
-        var profile = Save(() => store.Add(change));
+        var profile = Save(() => store.Add(change), isFile);
         await Tell();
         return profile;
     }
@@ -206,7 +214,7 @@ internal sealed partial class Runner
             }
             catch (RefusedFile e) { throw new CommandProblem(e.IsUnread ? "file_error" : "config_invalid", string.Join(' ', e.Message.Split('\n').Select(Shown))); }
             if (asked.Name != null) change = change with { Name = NameFrom(asked.Name) };
-            var profile = await Create(change);
+            var profile = await Create(change, isFile: true);
             WriteImported(profile, report, shared);
             return 0;
         }
