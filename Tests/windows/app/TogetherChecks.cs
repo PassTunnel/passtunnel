@@ -143,6 +143,10 @@ internal static class TogetherChecks
         world.Pass(3600);
         Same(1, Connects(world), "the app sends a code by itself");
         Same((StopReason?)StopReason.CodesInDoubt, Failed(work).Stopped, "why it stopped");
+
+        // Between two looks at the list.
+        var used = new UsedCodes(world.Files, world.Protector, world.Time);
+        That(!used.Add("other", At(3600 + 960), isAutomatic: true) && used.Add("other", At(3600 + 960)), "one that nobody wants takes the risk, or one that somebody wants does not");
     }
 
     private static void SaysWhatWasSent()

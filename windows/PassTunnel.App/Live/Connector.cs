@@ -523,7 +523,7 @@ public sealed class Connector(
             {
                 try
                 {
-                    if (!used.Add(code.Secret, code.Code)) return (null, null);
+                    if (!used.Add(code.Secret, code.Code, attempt.IsAutomatic)) return (null, null);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
                 {
