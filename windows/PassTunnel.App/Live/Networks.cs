@@ -10,7 +10,10 @@ public sealed class Networks
     private const string FileName = "networks.json";
 
     private readonly IFiles files;
-    private readonly Dictionary<string, Last> known = [];
+    private Dictionary<string, Last> known = [];
+
+    /// What this process knows and could not write. Null for a profile that is gone. It holds until the app ends.
+    private readonly Dictionary<string, Last?> unsaved = [];
 
     /// <param name="IsWhole">Whether it has all that the server wanted, together with what is known from before. Otherwise the file of the profile can have more.</param>
     public sealed record Last(TunnelInfo Tunnel, bool IsWhole);
@@ -18,11 +21,24 @@ public sealed class Networks
     public Networks(IFiles files)
     {
         this.files = files;
+        Read();
+    }
+
+    /// The app and the command line both write it.
+    private void Read()
+    {
         try
         {
             if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, Last>>(data, Strict) ?? [];
         }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { /* Then nobody is asked until the next connect. */ }
+        foreach (var (profile, last) in unsaved) Set(profile, last);
+    }
+
+    private void Set(string profile, Last? last)
+    {
+        if (last == null) known.Remove(profile);
+        else known[profile] = last;
     }
 
     private static readonly JsonSerializerOptions Strict = new() { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
@@ -33,17 +49,40 @@ public sealed class Networks
     /// of another connection, for example, and that is what the question is about.</param>
     public void Remember(string profile, TunnelInfo tunnel, bool isWhole)
     {
+        using var alone = Alone();
+        Read();
         var before = Find(profile);
         if (!isWhole && before != null) (tunnel, isWhole) = (Together(tunnel, before.Tunnel), before.IsWhole);
         if (before != null && before.IsWhole == isWhole && IsSame(before.Tunnel, tunnel)) return;
-        known[profile] = new(tunnel, isWhole);
-        Save();
+        Change(profile, new(tunnel, isWhole), isAlone: alone != null);
     }
 
     /// The profile is gone, or its file is another one.
     public void Forget(string profile)
     {
-        if (known.Remove(profile)) Save();
+        using var alone = Alone();
+        Read();
+        if (known.ContainsKey(profile)) Change(profile, null, isAlone: alone != null);
+    }
+
+    private void Change(string profile, Last? last, bool isAlone)
+    {
+        Set(profile, last);
+        unsaved[profile] = last;
+        // The other one is about to write it, and this would take that away again.
+        if (!isAlone) return;
+        try
+        {
+            files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(known));
+            unsaved.Clear();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private IDisposable? Alone()
+    {
+        try { return files.Alone(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static TunnelInfo Together(TunnelInfo tunnel, TunnelInfo before)
@@ -60,10 +99,4 @@ public sealed class Networks
 
     private static bool IsSame(TunnelInfo one, TunnelInfo other) =>
         one.Address == other.Address && one.Routes.SequenceEqual(other.Routes) && one.DnsServers.SequenceEqual(other.DnsServers) && one.DnsDomains.SequenceEqual(other.DnsDomains);
-
-    private void Save()
-    {
-        try { files.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(known)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* It holds until the app ends. */ }
-    }
 }

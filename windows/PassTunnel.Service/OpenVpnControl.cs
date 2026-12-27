@@ -422,7 +422,12 @@ internal sealed partial class OpenVpnLog(Stream file)
     {
         lock (writer)
         {
-            if (line.IndexOf(AuthFailed) is >= 0 and var at) Refusal = line[(at + AuthFailed.Length)..].TrimStart(',');
+            if (line.IndexOf(AuthFailed) is >= 0 and var at)
+            {
+                Refusal = line[(at + AuthFailed.Length)..].TrimStart(',');
+                // The words of the server, and with them can come what was sent to it. The app shows them, without that.
+                if (Refusal != "") line = line[..(at + AuthFailed.Length)] + ",[removed]";
+            }
             // OpenVPN repeats the commands it gets, with the user name.
             if (line.Contains("MANAGEMENT: CMD ") || length > MaxLength || !writer.BaseStream.CanWrite) return;
             line = SecretPattern().Replace(line, "[removed]");

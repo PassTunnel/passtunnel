@@ -9,6 +9,8 @@ using PassTunnel.App.Start;
 // Clicks through an update: `UpdateClicks`.
 // PassTunnel.App.Start seat|ask|window ...
 // For updates that install themselves: `Seat`, `Ask`, `WindowClicks`.
+// PassTunnel.App.Start console ...
+// Runs a command at a terminal: `Terminal`.
 // PassTunnel.App.Start store PATH-OF-PassTunnel.exe FOLDER
 // Adds a profile for this user. The folder is for what is written meanwhile.
 //
@@ -21,6 +23,7 @@ if (args is ["update", ..]) return UpdateClicks.Run(args[1..]);
 if (args is ["seat", var seat]) return Seat.Run(seat);
 if (args is ["ask", ..]) return Ask.Run(args[1..]);
 if (args is ["window", ..]) return WindowClicks.Run(args[1..]);
+if (args is ["console", ..]) return Terminal.Run(args[1..]);
 if (args is ["store", var installed, var temporary])
 {
     Example.Store(installed, temporary);

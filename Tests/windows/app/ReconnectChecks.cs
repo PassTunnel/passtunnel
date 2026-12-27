@@ -71,7 +71,7 @@ internal static class ReconnectChecks
         return (world, work);
     }
 
-    private static void Switch(World world, ProfileState profile, bool isOn)
+    internal static void Switch(World world, ProfileState profile, bool isOn)
     {
         profile.Edit.Execute(null);
         var edit = (EditState)world.App.Dialog!;
@@ -95,7 +95,7 @@ internal static class ReconnectChecks
         new(code, "", sent, Reason: reason, LastEnd: new(profile.Id, world.Time.GetUtcNow(), code, reason, wasUp ? 1200 : null, sent));
 
     /// The service says so at the next look, within 2 s.
-    private static void Drop(World world, ProfileState profile, string? reason = Reasons.ServerLost)
+    internal static void Drop(World world, ProfileState profile, string? reason = Reasons.ServerLost)
     {
         world.Service.Status = End(world, profile, reason);
         for (var i = 0; i < 9 && profile.IsUp; i++) world.Pass(0.25);

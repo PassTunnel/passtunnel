@@ -112,6 +112,7 @@
   <data name="ActivityDropped" xml:space="preserve"><value>The connection ended: {0}</value></data>
   <data name="ActivityFound" xml:space="preserve"><value>PassTunnel started again. This connection was still up</value></data>
   <data name="ActivityReplaced" xml:space="preserve"><value>The connection ended, and another program has made a new one</value></data>
+  <data name="ActivityCommand" xml:space="preserve"><value>Started with the passtunnel command</value></data>
   <data name="ActivityTaken" xml:space="preserve"><value>This VPN was already connected</value></data>
   <data name="ActivityUnreadable" xml:space="preserve"><value>The saved sign-in could not be read</value></data>
   <data name="ActivityStillUp" xml:space="preserve"><value>The service did not answer. The connection may still be up</value></data>

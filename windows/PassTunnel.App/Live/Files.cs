@@ -12,13 +12,18 @@ public interface IFiles
     /// All of it or nothing: whatever happens, the file has either its old content or the new one.
     void Write(string name, ReadOnlySpan<byte> content);
     void Delete(string name);
+
+    /// The app and the command line change some files both. Whoever reads one to write it again holds this meanwhile, and nobody else can.
+    /// <exception cref="IOException">Somebody else has it and does not let go of it.</exception>
+    IDisposable Alone();
 }
 
 /// Files of the user below `%LOCALAPPDATA%\PassTunnel`, where other users of the PC cannot read. What is secret is encrypted before it
 /// gets here.
 public sealed class DiskFiles(string root) : IFiles
 {
-    private const string Unfinished = ".tmp";
+    private const string Unfinished = ".tmp", LockName = "changing";
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
     public static string DefaultRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "PassTunnel");
@@ -85,6 +90,17 @@ public sealed class DiskFiles(string root) : IFiles
     {
         try { File.Delete(Full(name)); }
         catch (DirectoryNotFoundException) { }
+    }
+
+    /// Of this folder, so that another user can neither take it nor see it. Windows lets go of it when a process ends.
+    public IDisposable Alone()
+    {
+        Directory.CreateDirectory(root);
+        for (var start = Environment.TickCount64; ; Thread.Sleep(10))
+        {
+            try { return new FileStream(Full(LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (Environment.TickCount64 - start < Patience.TotalMilliseconds) { }
+        }
     }
 
     private string Full(string name) => Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));

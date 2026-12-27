@@ -142,6 +142,7 @@ internal static class WholeWay
                 "conflicts" => Conflicts(core, profile),
                 "full" => AllTraffic(core),
                 "moved" => Moves(core),
+                "stored" => Stores(core, profile, password),
                 _ => Refused(core, profile, password, Enum.Parse<ServiceState>(expected))
             };
             code = expected;
@@ -190,6 +191,28 @@ internal static class WholeWay
         ((QuitQuestion)app.State.Dialog!).Quit.Execute(null);
         app.Until(() => app.HasExited, "the end of the app");
         return $"{files} files without a secret, two connects, one found again, address, routes and DNS as shown";
+    }
+
+    /// The profiles for the installed `passtunnel` (Tests/windows/installer-proof-command.ps1). Connects nothing.
+    private static string Stores(Library library, string folder, string password)
+    {
+        var app = new App(library);
+        app.Until(() => app.State.Settings.Service == ServiceState.Ready, "the service");
+        var work = app.Import(Path.Combine(folder, "app.ovpn"), password, NewSecret());
+        work.Edit.Execute(null);
+        var edit = (EditState)app.State.Dialog!;
+        edit.Reconnects = true;
+        edit.Save.Execute(null);
+        That(work.Reconnects, $"not saved: {edit.Problem}");
+        app.Import(Path.Combine(folder, "second.ovpn"), "Second");
+        app.Import(Path.Combine(folder, "slow.ovpn"), "Slow");
+        app.Actions.OpenFile(Path.Combine(folder, "app.ovpn"));
+        app.Until(() => app.State.Page is ReviewState, "the review of the last one");
+        var review = (ReviewState)app.State.Page;
+        (review.Name, review.UserName, review.AsksPassword) = ("Asks", "alice", true);
+        review.Add.Execute(null);
+        That(app.State.Page is ProfileState { AsksPassword: true, AsksCode: false, HasCode: false }, $"not added: {review.NextStep}");
+        return string.Join(' ', app.State.Profiles.Select(profile => profile.Id).Order());
     }
 
     /// Loses the connection in the ways a runner allows. Each time this asks for one on standard output, and the script, which has the rights, does it.

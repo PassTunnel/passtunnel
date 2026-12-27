@@ -220,7 +220,8 @@ internal sealed class SessionManager(
 
     private void Ended(string user, Current session, Reply end)
     {
-        Log.Write($"session ended: {end}");
+        // Without `Detail`: that can be the words of the server, and with them what was sent to it.
+        Log.Write($"session ended: {end.Code}{(end.Reason == null ? "" : $", reason {end.Reason}")}, the sign-in was {(end.SignInSent ? "" : "not ")}sent");
         lock (gate)
         {
             sessions.Remove(session);

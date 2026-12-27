@@ -600,11 +600,15 @@ internal static class PolicyChecks
             Check("the log tells that the sign-in was refused, and why", log.Refusal!.StartsWith("CRV1:R,E:TOKEN"));
             log.Write("2026-01-01 10:00:00 AUTH: Received control message: AUTH_FAILED");
             Check("or without a reason", log.Refusal == "");
+            log.Write("2026-01-01 10:00:01 AUTH: Received control message: AUTH_FAILED,no account alice with Tr0ub4dor");
+            Check("whatever it is", log.Refusal == "no account alice with Tr0ub4dor");
             for (var i = 0; i < 200; i++) log.Write(new string('x', 8000));
             log.Close();
             log.Write("after the end");
             var text = File.ReadAllText(path);
             Check("the log has no token, and what comes after one", !text.Contains("TOKEN") && !text.Contains("YWxpY2U=") && text.Contains(",ping 5'") && text.Contains(",ping 6'"));
+            Check("nor what the server said of a sign-in, but that it did", !text.Contains("Tr0ub4dor") && text.Contains("10:00:01 AUTH: Received control message: AUTH_FAILED,[removed]\n")
+                && text.Contains("10:00:00 AUTH: Received control message: AUTH_FAILED\n"));
             Check("the log has no user name and an end", !text.Contains("alice") && !text.Contains("after") && text.Length is > 1024 * 1024 and < 1100 * 1024);
         }
         finally { File.Delete(path); }

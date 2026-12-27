@@ -8,8 +8,9 @@
 # 4. On a fourth, updates from the app and with `passtunnel update`, from a server on that runner.
 # 5. On one more for each: updates that install themselves (Tests/windows/installer-proof-silent.ps1). A user sits in front of a screen there, by Remote
 #    Desktop from the runner's own Linux, and nothing may be seen. The app waits for minutes, so the parts run side by side.
-# 6. Builds the source of the first published beta as a test build, and one with a version above it, and updates from both that build and the published installer.
-# 7. Opens the installer on Windows 11, which GitHub has only for ARM64 (Tests/windows/installer-start.ps1).
+# 6. On one more, `passtunnel connect` and what belongs to it, with the app closed and open (Tests/windows/installer-proof-command.ps1).
+# 7. Builds the source of the first published beta as a test build, and one with a version above it, and updates from both that build and the published installer.
+# 8. Opens the installer on Windows 11, which GitHub has only for ARM64 (Tests/windows/installer-start.ps1).
 #
 # Next to all that, the scripts are read by PowerShell's own parser, which takes seconds. No other job waits for it.
 #
@@ -28,7 +29,7 @@ on:
         required: false
         default: 0.9.2
       parts:
-        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click published (both halves) client"
+        description: "Parts to run: all, none (only read the scripts), or some of: main older-driver update silent silent-waits silent-connections silent-refused silent-failures silent-obstacles silent-click command published (both halves) client"
         type: string
         required: false
         default: all
@@ -144,6 +145,7 @@ jobs:
             [ordered]@{ name = 'Updates that fail or are cut off'; part = 'silent-failures'; evidence = 'windows-installer-proof-silent-failures' }
             [ordered]@{ name = 'Updates with something in their way'; part = 'silent-obstacles'; evidence = 'windows-installer-proof-silent-obstacles' }
             [ordered]@{ name = 'The button and the command without a question'; part = 'silent-click'; evidence = 'windows-installer-proof-silent-click' }
+            [ordered]@{ name = 'Connect with the command'; part = 'command'; evidence = 'windows-installer-proof-command' }
           )
           $names = @($all.part) + 'published', 'client'
           $chosen = @(-split $env:PARTS)

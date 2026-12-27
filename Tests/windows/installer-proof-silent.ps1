@@ -7,6 +7,7 @@
 #   silent-failures      a version that does not start, and one that is cut off in the middle. installer-proof-silent-failures.ps1
 #   silent-obstacles     the setting turned off in the last moment, a file that somebody keeps open, a service that dies before the setup is done. installer-proof-silent-obstacles.ps1
 #   silent-click         the button and the command, without a question of Windows. installer-proof-silent-click.ps1
+#   command              no update: the installed `passtunnel` connects (issue #466). installer-proof-command.ps1
 #   published            from the first published beta, by its installer. installer-proof-published.ps1
 #   published-updater    from the same source as a test build, by its own updater, which is the older one. installer-proof-published-updater.ps1
 

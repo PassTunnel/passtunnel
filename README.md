@@ -388,6 +388,9 @@ Install the `passtunnel` command from **Settings → General → Command-line to
 the app binary in `/usr/local/bin`, or in `~/.local/bin` if that folder is not writable. Profile IDs
 are derived from the profile name (`Work` → `work`).
 
+On Windows the installer puts `passtunnel` on the PATH. It connects, disconnects, and shows the status, codes and
+logs with the same words; [what it has there](docs/WINDOWS_APP.md#command-line). The rest of this section is about the Mac.
+
 ```sh
 passtunnel                          # status of all profiles
 passtunnel connect                  # connect the default profile
