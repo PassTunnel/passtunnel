@@ -76,9 +76,10 @@ internal sealed partial class Runner
             foreach (var line in new[] { e.Detail, e.Hint }.OfType<string>()) errors.WriteLine(line);
             return e.Exit;
         }
-        catch (OperationCanceledException) when (from.Cancel.IsCancellationRequested)
+        catch (OperationCanceledException e) when (from.Cancel.IsCancellationRequested)
         {
-            if (json) WriteError(output, "cancelled", "Cancelled.");
+            if (json) WriteError(output, "cancelled", string.Join(' ', new[] { "Cancelled.", (e as Interrupted)?.SignIn }.OfType<string>()));
+            else if (e is Interrupted { SignIn: { } signIn }) errors.WriteLine(signIn);
             return CommandProblem.Interrupted;
         }
         // The kind only: a message could have something of a profile in it.

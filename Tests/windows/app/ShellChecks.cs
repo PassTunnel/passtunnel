@@ -79,7 +79,8 @@ internal static class ShellChecks
         world.Add();
         foreach (var (line, message, command) in new[]
         {
-            ("connect work other", "Unexpected argument “other”.", "connect"),
+            ("connect work other", "“connect” does not take that many arguments.", "connect"),
+            ("connect work hunter2", "“connect” does not take that many arguments.", "connect"),
             ("connect --colour work", "Unknown option “--colour”.", "connect"),
             ("connect work --password=hunter2", "Unknown option “--password”.", "connect"),
             ("connect work --timeout", "--timeout needs a value.", "connect"),
@@ -90,7 +91,7 @@ internal static class ShellChecks
             ("disconnect work --all", "Use either a profile or --all, not both.", "disconnect"),
             ("toggle work --force", "Unknown option “--force”.", "toggle"),
             ("status work -x", "Unknown option “-x”.", "status"),
-            ("list work", "Unexpected argument “work”.", "list"),
+            ("list work", "“list” does not take that many arguments.", "list"),
             ("copy", "Missing profile.", "copy"),
             ("copy work", "Missing username|password|code.", "copy"),
             ("copy work secret", "Give username, password or code after the profile.", "copy"),
@@ -98,7 +99,7 @@ internal static class ShellChecks
             ("log", "Missing profile.", "log"),
             ("log work -n 0", "--lines needs a positive number.", "log"),
             ("log work --lines=-3", "--lines needs a positive number.", "log"),
-            ("version now", "Unexpected argument “now”.", "version")
+            ("version now", "“version” does not take that many arguments.", "version")
         })
         {
             var words = line.Split(' ');
@@ -115,8 +116,8 @@ internal static class ShellChecks
         That(!world.Service.Connects.Any(), "something was connected");
         // Not for a program: what stands behind "--" is no option.
         That(Shell.Start(world, "status", "--", "--json").Errors.Contains("was not found"), "an id was taken for an option");
-        var odd = Shell.Start(world, "connect", "work", "\u001b[31mred\u202e");
-        That(odd.Errors.Contains("Unexpected argument “[31mred”.") || !odd.Errors.Contains('\u202e') && !odd.Errors.Contains('\u001b'), "a terminal would obey");
+        var odd = Shell.Start(world, "connect", "\u001b[31mred\u202e");
+        That(odd.Errors.Contains("[31mred") && !odd.Errors.Contains('\u202e') && !odd.Errors.Contains('\u001b'), "a terminal would obey");
     }
 
     private static void Unknown()

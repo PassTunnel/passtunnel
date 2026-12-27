@@ -12,8 +12,9 @@ public sealed class Networks
     private readonly IFiles files;
     private Dictionary<string, Last> known = [];
 
-    /// What this process knows and could not write. Null for a profile that is gone. It holds until the app ends.
-    private readonly Dictionary<string, Last?> unsaved = [];
+    /// What this process knows and could not write, with what was there before. Null for a profile that is gone. It holds until the app ends, or somebody else
+    /// writes something newer.
+    private readonly Dictionary<string, (Last? Before, Last? Now)> unsaved = [];
 
     /// <param name="IsWhole">Whether it has all that the server wanted, together with what is known from before. Otherwise the file of the profile can have more.</param>
     public sealed record Last(TunnelInfo Tunnel, bool IsWhole);
@@ -32,7 +33,13 @@ public sealed class Networks
             if (files.Read(FileName) is { } data) known = JsonSerializer.Deserialize<Dictionary<string, Last>>(data, Strict) ?? [];
         }
         catch (Exception e) when (ProfileStore.IsDamage(e)) { /* Then nobody is asked until the next connect. */ }
-        foreach (var (profile, last) in unsaved) Set(profile, last);
+        foreach (var (profile, (before, last)) in unsaved.ToList())
+        {
+            var there = Find(profile);
+            // The second one if the file could not be read.
+            if (IsSame(there, before) || IsSame(there, last)) Set(profile, last);
+            else unsaved.Remove(profile);
+        }
     }
 
     private void Set(string profile, Last? last)
@@ -53,7 +60,7 @@ public sealed class Networks
         Read();
         var before = Find(profile);
         if (!isWhole && before != null) (tunnel, isWhole) = (Together(tunnel, before.Tunnel), before.IsWhole);
-        if (before != null && before.IsWhole == isWhole && IsSame(before.Tunnel, tunnel)) return;
+        if (IsSame(before, new(tunnel, isWhole))) return;
         Change(profile, new(tunnel, isWhole), isAlone: alone != null);
     }
 
@@ -67,8 +74,8 @@ public sealed class Networks
 
     private void Change(string profile, Last? last, bool isAlone)
     {
+        unsaved[profile] = (unsaved.TryGetValue(profile, out var old) ? old.Before : Find(profile), last);
         Set(profile, last);
-        unsaved[profile] = last;
         // The other one is about to write it, and this would take that away again.
         if (!isAlone) return;
         try
@@ -96,6 +103,8 @@ public sealed class Networks
 
     private const string All = "0.0.0.0/0";
     private static bool IsFull(TunnelInfo tunnel) => tunnel.Routes is [All];
+
+    private static bool IsSame(Last? one, Last? other) => one == null || other == null ? one == other : one.IsWhole == other.IsWhole && IsSame(one.Tunnel, other.Tunnel);
 
     private static bool IsSame(TunnelInfo one, TunnelInfo other) =>
         one.Address == other.Address && one.Routes.SequenceEqual(other.Routes) && one.DnsServers.SequenceEqual(other.DnsServers) && one.DnsDomains.SequenceEqual(other.DnsDomains);

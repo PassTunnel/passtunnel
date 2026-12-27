@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -10,7 +11,7 @@ namespace PassTunnel.App.Live;
 /// pipe checks who is at the other end.
 public sealed class SingleInstance : IDisposable
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3), Moment = TimeSpan.FromMilliseconds(50);
 
     private readonly FileStream file;
     private readonly CancellationTokenSource stop = new();
@@ -37,22 +38,17 @@ public sealed class SingleInstance : IDisposable
         Directory.CreateDirectory(folder);
         var pipe = PipeOf(folder);
         FileStream file;
-        for (var hasWaited = false; ; hasWaited = true)
+        for (var start = Stopwatch.GetTimestamp(); ; Thread.Sleep(Moment))
         {
             try
             {
                 file = new FileStream(Path.Combine(folder, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 break;
             }
-            catch (IOException) when (!hasWaited)
-            {
-                // `IsRunning` has it open for a moment. An app has it until it ends.
-                Thread.Sleep(50);
-            }
             catch (IOException)
             {
-                if (!isInBackground) Tell(pipe, [Show]);
-                return null;
+                // An app has it until it ends, and listens. `IsRunning` has it for a moment only, which can be a long one on a slow computer.
+                if (!isInBackground && Tell(pipe, [Show], Moment) || Stopwatch.GetElapsedTime(start) >= Patience) return null;
             }
         }
         return new SingleInstance(file, pipe, onSecond, onUpdate, onCommand);
@@ -84,19 +80,21 @@ public sealed class SingleInstance : IDisposable
         Tell(PipeOf(folder), !news.IsEnd ? [Look] : [End, (byte)text.Length, checked((byte)(text.Length >> 8)), .. text]);
     }
 
-    private static void Tell(string pipe, byte[] what)
+    /// <param name="wait">For somebody who listens. The first app may only just have started.</param>
+    private static bool Tell(string pipe, byte[] what, TimeSpan? wait = null)
     {
         try
         {
             // Whoever has the pipe may learn who this is, but not act as this user: the owner is only checked after the connection is made.
             using var client = new NamedPipeClientStream(".", pipe, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
-            // The first one may only just have started.
-            client.Connect(Patience);
+            client.Connect(wait ?? Patience);
             // On Windows a write ends when the other side reads. One that hangs, or has only taken the name, never does.
             using var limit = new CancellationTokenSource(Patience);
             client.WriteAsync(what, limit.Token).AsTask().GetAwaiter().GetResult();
+            return true;
         }
-        catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException) { /* It is about to end, or hangs. */ }
+        // It is about to end, or hangs.
+        catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException) { return false; }
     }
 
     private static async Task Listen(string name, Action onSecond, Action? onUpdate, Action<CommandNews>? onCommand, CancellationToken stop)

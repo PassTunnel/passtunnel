@@ -18,15 +18,19 @@ public static class PipeClient
     /// <summary>How long the service lets a connect take.</summary>
     public const int ConnectSeconds = 60;
 
+    /// <summary>The code of the <see cref="RefusedException"/> for a request that nobody wanted any more when the pipe was open.</summary>
+    public const string Unwanted = "unwanted";
+
     /// Read and write, but not FILE_CREATE_PIPE_INSTANCE, which GENERIC_WRITE would include.
     internal const uint Access = 0x0012019B;
 
     /// <summary>Sends a request and waits for the reply; <c>connect</c> replies when the tunnel is up or has failed.</summary>
+    /// <param name="isUnwanted">Asked on another thread, right before the request goes out: opening the pipe can take a while.</param>
     /// <exception cref="RefusedException"><c>server_not_trusted</c>: the pipe is not the service's. <c>no_pipe_for_new_members</c>: the service runs, but only
-    /// takes requests of those who were members at their sign-in now. Nothing was sent.</exception>
+    /// takes requests of those who were members at their sign-in now. <see cref="Unwanted"/>. Nothing was sent.</exception>
     /// <exception cref="Win32Exception">The service does not run (2), or Windows lets this program not even ask (5).</exception>
     /// <exception cref="IOException">The service hung up, for example because this user has too many connections open.</exception>
-    public static Task<Reply> Send(Request request) => Send(request, TokenImpersonationLevel.Identification);
+    public static Task<Reply> Send(Request request, Func<bool>? isUnwanted = null) => Send(request, TokenImpersonationLevel.Identification, isUnwanted);
 
     /// <summary>Hands the service an installer that it is to start as administrator. Throws as <see cref="Send(Request)"/>.</summary>
     /// <param name="statement">The signed file about it.</param>
@@ -37,12 +41,12 @@ public static class PipeClient
         Send(new Request("update", Statement: statement, Background: inBackground ? true : null), () => OpenService(TokenImpersonationLevel.Identification),
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromMinutes(10), installer);
 
-    internal static Task<Reply> Send(Request request, TokenImpersonationLevel level) =>
-        Send(request, () => OpenService(level), new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(90));
+    internal static Task<Reply> Send(Request request, TokenImpersonationLevel level, Func<bool>? isUnwanted = null) =>
+        Send(request, () => OpenService(level), new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), TimeSpan.FromSeconds(90), isUnwanted: isUnwanted);
 
     /// The checks have a pipe of their own.
-    internal static Task<Reply> Send(Request request, TokenImpersonationLevel level, string name, SecurityIdentifier trusted, TimeSpan patience) =>
-        Send(request, () => Open(name, level: level), trusted, patience);
+    internal static Task<Reply> Send(Request request, TokenImpersonationLevel level, string name, SecurityIdentifier trusted, TimeSpan patience, Func<bool>? isUnwanted = null) =>
+        Send(request, () => Open(name, level: level), trusted, patience, isUnwanted: isUnwanted);
 
     private static NamedPipeClientStream OpenService(TokenImpersonationLevel level) => OpenEither(name => Open(name, level: level));
 
@@ -56,7 +60,8 @@ public static class PipeClient
         catch (Win32Exception e) when (e.NativeErrorCode == notFound) { throw new RefusedException("no_pipe_for_new_members"); }
     }
 
-    private static async Task<Reply> Send(Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience, Stream? installer = null)
+    private static async Task<Reply> Send(
+        Request request, Func<NamedPipeClientStream> open, SecurityIdentifier trusted, TimeSpan patience, Stream? installer = null, Func<bool>? isUnwanted = null)
     {
         const int notConnected = 233;
         using var deadline = new CancellationTokenSource(patience);
@@ -68,6 +73,7 @@ public static class PipeClient
         catch (Exception e) when (e is InvalidOperationException or IOException) { throw new Win32Exception(notConnected, e.Message); }
         if (!trusted.Equals(owner))
             throw new RefusedException("server_not_trusted", $"the pipe belongs to {owner}");
+        if (isUnwanted?.Invoke() == true) throw new RefusedException(Unwanted);
         await Frame.Write(pipe, request, deadline.Token);
         var reply = await Frame.Read<Reply>(pipe, deadline.Token);
         if (reply.Code != UpdateCodes.SendInstaller || installer == null) return reply;

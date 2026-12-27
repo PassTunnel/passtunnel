@@ -26,6 +26,7 @@ internal static class WindowsChecks
         ("the screen is read without the app's own window", Screens),
         ("whoever has the name of the pipe cannot act as the user", NoImpersonation),
         ("nothing is sent to a pipe of somebody else", OtherOwner),
+        ("nothing is sent that nobody wants any more when the pipe is open", Unwanted),
         ("a service that is slow to answer is not waited for without end", SlowServer),
         ("a report of a crash leaves out the memory", NoHeap),
         ("the icon answers clicks and shows notifications", Tray),
@@ -254,7 +255,7 @@ internal static class WindowsChecks
     }
 
     /// A pipe that this user, and not Windows, has made. What comes in is counted.
-    private static (Exception? Error, int Received) Ask(SecurityIdentifier trusted)
+    private static (Exception? Error, int Received) Ask(SecurityIdentifier trusted, Func<bool>? isUnwanted = null)
     {
         var name = "PassTunnel.Checks." + Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
@@ -269,7 +270,7 @@ internal static class WindowsChecks
         Exception? error = null;
         try
         {
-            PipeClient.Send(new Request("connect", new byte[1000]), TokenImpersonationLevel.Identification, name, trusted, TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            PipeClient.Send(new Request("connect", new byte[1000]), TokenImpersonationLevel.Identification, name, trusted, TimeSpan.FromSeconds(1), isUnwanted).GetAwaiter().GetResult();
         }
         catch (Exception e) { error = e; }
         That(reading.Wait(5000), "the connection stays open");
@@ -280,6 +281,14 @@ internal static class WindowsChecks
     {
         var (error, received) = Ask(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
         That(error is RefusedException { Reply.Code: "server_not_trusted" }, $"{error}");
+        Same(0, received, "bytes it got");
+        That(!PipeService.Explain(error!, () => true).MayHaveSent, "the code counts as sent");
+    }
+
+    private static void Unwanted()
+    {
+        var (error, received) = Ask(WindowsIdentity.GetCurrent().Owner!, () => true);
+        That(error is RefusedException { Reply.Code: PipeClient.Unwanted }, $"{error}");
         Same(0, received, "bytes it got");
         That(!PipeService.Explain(error!, () => true).MayHaveSent, "the code counts as sent");
     }

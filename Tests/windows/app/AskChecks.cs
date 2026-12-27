@@ -396,6 +396,8 @@ internal static class AskChecks
             foreach (var (name, echo) in new[]
             {
                 ("the password", password), ("in capitals", password.ToUpperInvariant()), ("the code", code), ("the code in halves", $"{code[..3]} {code[3..]}"), ("all", both),
+                ("the code with a line", $"{code[..3]}-{code[3..]}"), ("the code in pairs", $"{code[..2]}.{code[2..4]}.{code[4..]}"), ("the code letter by letter", string.Join('_', code.ToCharArray())),
+                ("the code with a long line", $"{code[..3]}\u2013{code[3..]}"),
                 ("Base64", Base64(password)), ("Base64 of all", Base64(both)), ("Base64 of the code", Base64(code)), ("Base64 with the name", Base64("alice:" + password)),
                 ("Base64 with another name", Base64("al:" + password)), ("Base64 for addresses", Base64(password).Replace('+', '-').Replace('/', '_').TrimEnd('=')),
                 ("percent signs", Uri.EscapeDataString(password)), ("a form", System.Net.WebUtility.UrlEncode(password)), ("HTML", System.Net.WebUtility.HtmlEncode(password)),
@@ -426,8 +428,15 @@ internal static class AskChecks
             }
         }
 
-        // The words of a server that repeats nothing stay.
+        // And the other way round: typed in groups, and said in one.
         var (other, plain) = Ready(password: true, code: true);
+        other.Service.AnswerConnect(new("sign_in_refused", $"wrong value {TypedCode}", true));
+        other.Connect(plain);
+        Answer(other, Typed, $"{TypedCode[..3]}-{TypedCode[3..]}");
+        That(Failed(plain).Reason?.Contains(TypedCode) != true, "a code that was typed in groups is shown");
+
+        // The words of a server that repeats nothing stay.
+        (other, plain) = Ready(password: true, code: true);
         other.Service.AnswerConnect(new("sign_in_refused", "account locked until 18:00", true));
         other.Connect(plain);
         Answer(other, Typed, TypedCode);

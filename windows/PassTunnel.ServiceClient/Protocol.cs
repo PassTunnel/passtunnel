@@ -23,9 +23,11 @@ namespace PassTunnel.ServiceClient;
 /// <param name="SessionId">With <c>disconnect</c>: the only one that may end, also while it still connects. Without it, all of this user.
 /// With <c>connect</c>: the name of the new session, 32 small hexadecimal digits that the app has made at random. Without it the service makes one. Any other text, and a name that the service still knows of this user, is a <c>bad_request</c>.</param>
 /// <param name="All">With <c>status</c>: every session of this user, in <c>Sessions</c> and <c>Ends</c>. Without it, the oldest alone.</param>
+/// <param name="After">With <c>connect</c>, for one that nobody has asked for: the <c>SessionId</c> of the last end of this profile that the app knows, or an empty text if it knows of none. If the service has another one by now, it begins nothing (<c>ConnectCodes.EndedSince</c>). Only for a service that says <c>KnowsAfter</c>: an older one refuses a request with it.</param>
 public sealed record Request(
     string Op, byte[]? Config = null, byte[]? Username = null, byte[]? Secret = null, bool? OneTime = null, string? ProfileId = null,
-    byte[]? Statement = null, bool? Background = null, string? SessionId = null, bool? All = null)
+    byte[]? Statement = null, bool? Background = null, string? SessionId = null, bool? All = null,
+    string? After = null)
 {
     public void Wipe()
     {
@@ -52,11 +54,12 @@ public sealed record Request(
 /// <param name="SessionId">With <c>connecting</c> and <c>connected</c>, and in the reply to the <c>connect</c> that made it however that went: this one session. The service never gives the same to another one. A name that the app has made is refused as long as the service knows this user's session or end with it, and no longer.</param>
 /// <param name="Sessions">With <c>status</c> and <c>All</c>: each session of this user, the oldest first, as the reply to <c>status</c> about that one. Empty if there is none. If all of it is too much for one message, details and what was left out are cut short, here and in <c>Ends</c>, and the reply itself has no <c>Tunnel</c>.</param>
 /// <param name="Ends">With <c>status</c> and <c>All</c>: how the last session of each profile of this user ended, since the service has started.</param>
+/// <param name="KnowsAfter">With <c>status</c> and <c>All</c>: this service takes <c>Request.After</c>.</param>
 public sealed record Reply(
     string Code, string? Detail = null, bool SignInSent = false, string[]? LeftOut = null, TunnelInfo? Tunnel = null,
     string? Reason = null, ConfigLine? Line = null, string? ProfileId = null, DateTimeOffset? Since = null,
     long? ConnectMilliseconds = null, SessionEnd? LastEnd = null, string? SessionId = null,
-    Reply[]? Sessions = null, SessionEnd[]? Ends = null);
+    Reply[]? Sessions = null, SessionEnd[]? Ends = null, bool? KnowsAfter = null);
 
 /// <summary>The end of a session. Fixed text, except <c>Detail</c>.</summary>
 /// <param name="ConnectMilliseconds">Null if it did not come up.</param>
@@ -75,6 +78,9 @@ public static class ConnectCodes
 {
     /// <summary>This user is connected with this profile, or the request names none and this user has any connection.</summary>
     public const string AlreadyConnected = "already_connected";
+
+    /// <summary>Another session of this profile has ended since the one in <c>Request.After</c>. Nothing was sent.</summary>
+    public const string EndedSince = "ended_since";
 
     /// <summary>Every network adapter that the installer has made has a connection of this user.</summary>
     public const string TooMany = "too_many_connections";

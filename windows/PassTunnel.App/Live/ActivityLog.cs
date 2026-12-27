@@ -129,6 +129,9 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
 
     private static string FileOf(string profile) => $"activity/{profile}.jsonl";
 
+    /// What nobody will ever read does not have to be in the file either.
+    private static readonly Redactor patterns = new([]);
+
     /// <param name="at">If it was some time ago.</param>
     public void Add(string profile, ActivityEvent what, DateTimeOffset? at = null)
     {
@@ -139,10 +142,12 @@ public sealed class ActivityLog(IFiles files, TimeProvider time)
             if (files.Read(ProfileStore.FileOf(profile)) == null) return;
             var lines = Lines(profile);
             var last = lines.Count > 0 ? Parse(lines[^1]) : null;
-            what = what with { At = Plain.Utc(at ?? time.GetUtcNow()) };
+            what = patterns.Redact(what with { At = Plain.Utc(at ?? time.GetUtcNow()) });
             // `passtunnel disconnect` ends a connection together with the app, and both say so.
             if (what.Event is ActivityEvent.ByUser or ActivityEvent.StoppedByUser && last?.Event == what.Event) return;
             files.Write(FileOf(profile), Encoding.UTF8.GetBytes(string.Concat(lines.TakeLast(Kept - 1).Append(JsonSerializer.Serialize(what, Json)).Select(line => line + "\n"))));
+            // `Delete` does not wait for ever. Then this was just at it.
+            if (files.Read(ProfileStore.FileOf(profile)) == null) files.Delete(FileOf(profile));
         }
         // Nobody misses a connection because of this.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

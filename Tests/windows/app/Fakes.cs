@@ -141,7 +141,15 @@ internal sealed class FakeFiles : IFiles
     public Func<string, bool> Fails { get; set; } = _ => false;
 
     public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
-    public byte[]? Read(string name) => Contents.GetValueOrDefault(name)?.ToArray();
+    public byte[]? Read(string name)
+    {
+        Reading?.Invoke(name);
+        return CannotRead(name) ? throw new IOException("Somebody else has it open.") : Contents.GetValueOrDefault(name)?.ToArray();
+    }
+
+    /// What happens right before a file is read, and those that nobody can read just now.
+    public Action<string>? Reading { get; set; }
+    public Func<string, bool> CannotRead { get; set; } = _ => false;
 
     public void Write(string name, ReadOnlySpan<byte> content)
     {
@@ -174,6 +182,7 @@ internal sealed class FakeFiles : IFiles
 
     public const string Lock = "changing";
     private bool isHeld;
+    public bool IsHeld => isHeld;
 
     /// Of all checks: a file that the app and the command both change was changed by somebody who does not hold the files, or who takes them twice.
     public static int Unguarded;
@@ -325,9 +334,23 @@ internal sealed class FakeService : IService
     private string? current;
     private DateTimeOffset? since;
 
-    public async Task<Reply> Send(Request request)
+    /// While the pipe opens, once.
+    public Action? Opening { get; set; }
+
+    /// Up to 1.9.2-beta.4 it did not know `Request.After`, and as any service refuses what it does not know.
+    public bool IsOlder { get; set; }
+
+    public async Task<Reply> Send(Request request, Func<bool>? isUnwanted = null)
     {
         static string? Text(byte[]? bytes) => bytes == null ? null : Encoding.UTF8.GetString(bytes);
+        if (request.Op == "connect")
+        {
+            var opening = Opening;
+            Opening = null;
+            opening?.Invoke();
+        }
+        // As `PipeService`.
+        if (isUnwanted?.Invoke() == true) throw new ServiceFailure(null, mayHaveSent: false);
         All.Add(new(request.Op, Text(request.Config), Text(request.Username), Text(request.Secret), request.OneTime, time.GetUtcNow(), request));
         if (request is { Op: "disconnect", SessionId: null }) Interlocked.Increment(ref NamelessEnds);
         if (request.Op == "connect")
@@ -335,6 +358,8 @@ internal sealed class FakeService : IService
             current = request.ProfileId;
             // The app always gives one, and never the same again.
             if (request.SessionId is not { Length: 32 } name || Sessions.Any(session => session.SessionId == name) || ended.Values.Any(end => end.SessionId == name)) return new("bad_request");
+            if (request.After != null && IsOlder) return new("bad_request");
+            if (request.After is { } after && after != (ended.GetValueOrDefault(request.ProfileId!)?.SessionId ?? "")) return new(ConnectCodes.EndedSince);
             // One that a check has made before any app was there.
             if (sessions.FindIndex(session => session.ProfileId == null) is >= 0 and var at) sessions[at] = sessions[at] with { ProfileId = current };
             asked[request.ProfileId!] = name;
@@ -383,7 +408,7 @@ internal sealed class FakeService : IService
         if (isThere) reply = reply with { ProfileId = reply.ProfileId ?? current, SessionId = reply.SessionId ?? $"{reply.ProfileId} {reply.Since?.UtcTicks}" };
         if (!all || reply.Sessions != null) return reply;
         var ends = reply.LastEnd is { } end && (ended.GetValueOrDefault(end.ProfileId) is not { } own || own with { Detail = null, SessionId = null } != end) ? ended.Values.Where(other => other.ProfileId != end.ProfileId).Append(end) : ended.Values;
-        return reply with { Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
+        return reply with { KnowsAfter = IsOlder || AnswersStatus != null ? null : true, Sessions = !isThere ? [] : AnswersStatus == null ? [.. sessions] : [reply], Ends = [.. ends.Select(end => CutsDetails ? end with { Detail = null } : end)] };
     }
 
     private async Task<Reply> End(Request request)
