@@ -62,7 +62,7 @@ public sealed class FailureCard
                     facts.Add(left > CodeState.FewSeconds
                         ? new(FactKind.Good, Texts.CodeWasFresh, string.Format(Texts.SentWith, left))
                         : new(FactKind.Warning, Texts.CodeWasExpiring, string.Format(Texts.SentWithFew, left)));
-                    facts.Add(new(FactKind.Hint, Texts.ClockRight, Texts.ClockWhy, Texts.OpenDateTime, new(actions.OpenDateAndTime)));
+                    facts.Add(new(FactKind.Hint, Texts.ClockRight, Texts.ClockWhy, Texts.OpenDateTime, new(() => actions.OpenDateAndTime())));
                 }
                 if (!profile.AsksPassword) facts.Add(new(FactKind.Hint, Texts.ChangedPassword, null, Texts.UpdateIt, edit));
                 Facts = facts;

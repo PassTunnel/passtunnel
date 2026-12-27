@@ -27,6 +27,9 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public AppState App => app;
 
+    /// For the command line, which has no window: there nobody clicks on anything of it.
+    internal static ProfileState WithoutWindow(string id) => new(null!, null!) { Id = id };
+
     /// Of the saved profile. Empty for example data.
     public string Id { get; init; } = "";
 

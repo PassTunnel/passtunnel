@@ -30,7 +30,7 @@ internal static class Program
             return;
         }
         WindowsDesktop.LetOthersComeToFront();
-        using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst, App.LeaveForUpdate, args.Contains(InBackground));
+        using var instance = SingleInstance.Start(DiskFiles.DefaultRoot, App.ShowFirst, App.LeaveForUpdate, args.Contains(InBackground), App.Hear);
         if (instance == null) return;
         // An update has closed the app and is exchanging its files. A program of this folder that runs is in the way (issue #462).
         if (UpdateInstaller.IsAtWork)

@@ -318,7 +318,9 @@ it has started: Windows tells which process a connection belongs to.
 - **Wiped.** In the service, requests, secrets and configs are kept in arrays that the garbage collector does not move, and are
   overwritten as soon as they are not needed, also when a connect is refused. .NET, the Swift library and Windows may still have
   copies in their own buffers, and OpenVPN has its own.
-- **Not in the log.** Session tokens, the user name that comes with one and the state of a challenge are replaced with `[removed]`.
+- **Not in the log.** Session tokens, the user name that comes with one and the state of a challenge are replaced with `[removed]`. So is
+  what the server says when it refuses a sign-in: it can repeat what was sent. For the same reason `service.log` has the code, the reason and
+  whether the sign-in was sent when a session ends, and not the `detail`.
 
 ### What it says about a connection
 

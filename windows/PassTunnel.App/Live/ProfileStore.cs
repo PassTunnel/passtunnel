@@ -79,6 +79,9 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
 
     private readonly Dictionary<string, StoredProfile> profiles = [];
 
+    /// The files that they were read from.
+    private readonly Dictionary<string, byte[]> read = [];
+
     /// Files that could not be read. They stay as they are, for somebody who can repair them, and their names are not used again.
     public IReadOnlyList<string> Damaged { get; private set; } = [];
 
@@ -96,11 +99,20 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             try
             {
                 if (!name.EndsWith(Extension) || !library.IsId(id)) throw new InvalidDataException("not a profile");
-                profiles[id] = Read(id, files.Read(name) ?? throw new InvalidDataException("gone"));
+                var content = files.Read(name) ?? throw new InvalidDataException("gone");
+                profiles[id] = Read(id, content);
+                read[id] = content;
             }
             catch (Exception e) when (IsDamage(e)) { damaged.Add(Path.GetFileName(name)); }
         }
         Damaged = damaged;
+    }
+
+    /// For a command, which reads them once and can wait for minutes after that: whether the app has changed or deleted this one since. Null: it is gone.
+    public bool? IsAsRead(string id)
+    {
+        try { return files.Read(FileOf(id)) is { } now ? read.TryGetValue(id, out var before) && now.AsSpan().SequenceEqual(before) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// What reading a file with any content can throw.
@@ -223,5 +235,5 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     private bool IsTaken(string id) =>
         IsDevice(id) || profiles.ContainsKey(id) || files.List(Folder).Contains(FileOf(id), StringComparer.OrdinalIgnoreCase);
 
-    private static string FileOf(string id) => $"{Folder}/{id}{Extension}";
+    internal static string FileOf(string id) => $"{Folder}/{id}{Extension}";
 }

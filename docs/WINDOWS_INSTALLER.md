@@ -577,6 +577,21 @@ starts and clicks for the proof, and writes down every window that becomes visib
 | `silent-obstacles` | the user turns it off while the service has the installer already: the app stays, and nothing is installed (28). Another program keeps a file open for good (25): the app stays open and tries it four times, with pauses of 10 minutes, one hour and six, which are not waited for but set back, and then no more; when the file is closed and it starts anew, it is installed. Another installer is ended while its setup goes on: the update leaves files and service to that one, which installs its version. The setup is held after it has started the new service: nobody can connect for 150 seconds, and at once when it is done; if the new service is ended then, the one that Windows starts connects nobody either, and the setup goes back |
 | `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question, and the app stays until the setup waits for it. One that is opened then says that PassTunnel is being updated, ends at once, and the update goes on. Without the service there is one, and without an answer nothing changes. While somebody else is connected, the command asks for a yes, and that connection stays |
 
+### The command connects
+
+The part `command`, with a seat of the same kind. No update happens in it. A standard user has four profiles: one with a password, a code and "Reconnect automatically", one without a sign-in, one whose server does not answer, and one that asks for its password. The installed
+[`passtunnel`](WINDOWS_APP.md#command-line) runs with pipes, as another program starts it, and the seat hears nothing if somebody still has these open after it has ended.
+
+1. the app is closed, and stays so with `--no-app`: `connect`, a page behind the server, `status`, a second `connect` that changes nothing, `disconnect`. The server has seen one sign-in
+2. an id that is not there, a question that nobody can answer, wrong words: the exit codes, and no sign-in
+3. `connect` opens the app, an icon and no window. `openvpn.exe` is killed, and the app makes the connection again. `disconnect` ends it, and 15 seconds later nothing has come back
+4. the app is open: two connections with a warning about what both want, one of them ended and made with `toggle`, then `disconnect --all`
+5. two `connect` for one profile at the same moment: both succeed, with one connection and one sign-in
+6. `--timeout` ends what the command has begun, and not what another one has
+7. at a terminal, in a sign-in without a desktop: a password that is typed and not shown, and Ctrl-C
+8. `code` prints the code alone for a program. `code -c` copies it, and it is gone from the clipboard after the time in the settings
+9. over SSH the service refuses, also a user who may connect, and the command says why
+
 ### From the first published beta
 
 Its updater takes only what our real key has signed, and that key is in no proof. So this is in two parts, `published` and `published-updater`, which run beside each other. To choose `published` runs both. Their jobs follow the proof in small steps
