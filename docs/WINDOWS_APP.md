@@ -292,7 +292,7 @@ A server takes each one-time code once, and some lock an account after a few tha
 - This belongs to the code secret and not to the profile, because two profiles for one account have the same codes.
 - It also belongs to the period. A secret has other codes with another one, so after a wrong period was put right nobody waits for a code that was never sent.
 - Codes of the last three days are kept, and at least 32, in case the clock is set back. If `used-codes` cannot be read, every
-  code up to that moment counts as used, and that is stored too. The clock may have been ahead before, so for three days no code is sent without the user.
+  code up to that moment counts as used, and that is stored too, each time it happens anew. The clock may have been ahead before, so for three days no code is sent without the user.
 - After a sign-in was refused, nothing is tried again by itself. That also holds for a [lost connection](#a-lost-connection).
 - All this is for codes that the app makes. One that the user types is sent as it is, as on the Mac: the app does not know when it ends.
 

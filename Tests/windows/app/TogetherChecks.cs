@@ -28,6 +28,7 @@ internal static class TogetherChecks
         ("together: a profile that is changed or deleted while the command waits", ProfileChanges),
         ("together: an end that the service does not speak of is not confirmed", NoWordOfTheEnd),
         ("together: a damaged list of codes is repaired, and nothing that was added is lost", RepairsCodes),
+        ("together: a list of codes that cannot be read a second time is in doubt again", DamagedTwice),
         ("together: whoever does not get the files leaves them as they are", WithoutTheFiles),
         ("together: the log of a profile that is gone does not come back", LogIsGone),
         ("together: the words of others stay inside their quotation marks", Quoted),
@@ -358,6 +359,70 @@ internal static class TogetherChecks
         world.Files.Contents["used-codes"] = [1];
         world.Files.Before = () => That(New().Add("secret", At(7200)), "the other one does not get it");
         That(mine.IsUsed("secret", At(7200)) && New().IsUsed("secret", At(7200)), "the repair has taken away a code that is just being sent");
+    }
+
+    private static void DamagedTwice()
+    {
+        var world = new World();
+        UsedCodes New() => new(world.Files, world.Protector, world.Time);
+        world.Files.Contents["used-codes"] = [1];
+        var mine = New();
+        world.Pass(7200);
+        That(New().Add("secret", At(7200)), "the doubt does not end");
+        // For a moment nobody can read it, but it can be written.
+        world.Files.CannotRead = name => name == "used-codes";
+        That(!mine.IsUsed("secret", At(3600 * 24)), "every code is in doubt");
+        That(!mine.Add("secret", At(7200)), "a code that was sent is given out again");
+        // The doubt does not go on for as long as it cannot be read, or nobody could ever connect.
+        world.Pass(60);
+        That(mine.Add("secret", At(7260)), "no code can be sent any more");
+    }
+
+    private static void RecordsStay()
+    {
+        // Two commands: the one for the older connection has asked the service before that ended.
+        var files = new FakeFiles();
+        var (older, newer) = (new SessionRecord("work", "a", Start), new SessionRecord("work", "b", Start.AddSeconds(10)));
+        newer.Save(files, isUp: false);
+        older.Save(files, isUp: true);
+        That(SessionRecord.Find(files, "work", "b") != null, "the record of the newer one is gone");
+        SessionRecord.Forget(files, "work", "a");
+        newer.Save(files, isUp: true);
+        Same("b", string.Join(' ', SessionRecord.Load(files).Select(record => record.Session)), "what is left");
+        older.Save(files, isUp: false);
+        newer.Save(files, isUp: true);
+        Same("b", string.Join(' ', SessionRecord.Load(files).Select(record => record.Session)), "one that is over");
+
+        // Who cannot read or write them, leaves them alone.
+        new SessionRecord("lab", "c", Start).Save(files, isUp: true);
+        var before = files.Contents["session.json"];
+        foreach (var isRead in new[] { true, false })
+        {
+            files.CannotRead = _ => isRead;
+            files.Fails = name => !isRead && name == "session.json";
+            new SessionRecord("work", "d", Start.AddSeconds(20)).Save(files, isUp: true);
+            SessionRecord.Forget(files, "lab", "c");
+            That(files.Contents.GetValueOrDefault("session.json")?.AsSpan().SequenceEqual(before) == true, $"the records of others are gone, reading: {isRead}");
+        }
+
+        // The same with whole programs.
+        var (world, _) = Ready(isOpen: false);
+        Shell.Start(world, "connect", "work").Ends(0);
+        var first = world.Service.Of("work")!;
+        var shell = new Shell(world);
+        world.Service.AnswersStatus = () =>
+        {
+            world.Service.AnswersStatus = null;
+            var old = first with { Sessions = [first], Ends = [] };
+            world.Service.End("work");
+            world.Service.Put(FakeService.Connected with { ProfileId = "work", Since = world.Time.GetUtcNow(), SessionId = new string('b', 32) });
+            new SessionRecord("work", new string('b', 32), world.Time.GetUtcNow().AddSeconds(1)).Save(world.Files, isUp: true);
+            return Task.FromResult(old);
+        };
+        shell.Run("disconnect", "work").Ends(0);
+        world.Pass(1);
+        That(world.Service.Of("work") != null, "it ended another one");
+        That(SessionRecord.Find(world.Files, "work", new string('b', 32)) is { IsUnwanted: false }, "nobody knows any more whose it is");
     }
 
     private static void WithoutTheFiles()

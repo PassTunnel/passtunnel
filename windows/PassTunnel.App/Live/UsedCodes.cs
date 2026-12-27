@@ -24,6 +24,8 @@ public sealed class UsedCodes
     private readonly IProtector protector;
     private readonly TimeProvider time;
     private Content content = new(long.MinValue, []);
+
+    /// It could not be read, and that has already put every code up to then in doubt. Until it can be read again.
     private bool isDamaged;
 
     public UsedCodes(IFiles files, IProtector protector, TimeProvider time)
@@ -100,16 +102,19 @@ public sealed class UsedCodes
     public bool IsInDoubt(DateTimeOffset now)
     {
         Read();
-        return content.DoubtUntil != long.MinValue && Math.Abs(now.ToUnixTimeSeconds() - content.DoubtUntil) <= KeptSeconds;
+        return IsNear(now);
     }
 
+    private bool IsNear(DateTimeOffset now) => content.DoubtUntil != long.MinValue && Math.Abs(now.ToUnixTimeSeconds() - content.DoubtUntil) <= KeptSeconds;
+
+    /// <param name="isAutomatic">Nobody wants this very sign-in, so it takes no risk (`IsInDoubt`).</param>
     /// <returns>False when it was used by now: the app, or the command line, has been faster. Then this one must not be sent.</returns>
     /// <exception cref="IOException">It could not be written down. Then the code must not be sent either.</exception>
-    public bool Add(string secret, CodeMoment code)
+    public bool Add(string secret, CodeMoment code, bool isAutomatic = false)
     {
         using var alone = files.Alone();
         ReadAlone();
-        if (IsKnown(secret, code)) return false;
+        if (IsKnown(secret, code) || isAutomatic && IsNear(time.GetUtcNow())) return false;
         Change(Key(secret, code), ends => [.. ends.Where((end, i) => i > ends.Count - KeptForEach || end > code.End - KeptSeconds), code.End]);
         return true;
     }
@@ -129,5 +134,8 @@ public sealed class UsedCodes
     {
         files.Write(FileName, protector.Protect(JsonSerializer.SerializeToUtf8Bytes(next), Purpose));
         content = next;
+        // Repaired. If it cannot be read another time, somebody else can have added a code since, and there is a new doubt. One that can never be read does not get
+        // that far, so its doubt does not move.
+        if (isDamaged) IsRead();
     }
 }

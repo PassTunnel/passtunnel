@@ -141,7 +141,15 @@ internal sealed class FakeFiles : IFiles
     public Func<string, bool> Fails { get; set; } = _ => false;
 
     public IReadOnlyList<string> List(string folder) => [.. Contents.Keys.Where(name => name.StartsWith(folder + "/")).Order(StringComparer.Ordinal)];
-    public byte[]? Read(string name) => Contents.GetValueOrDefault(name)?.ToArray();
+    public byte[]? Read(string name)
+    {
+        Reading?.Invoke(name);
+        return CannotRead(name) ? throw new IOException("Somebody else has it open.") : Contents.GetValueOrDefault(name)?.ToArray();
+    }
+
+    /// What happens right before a file is read, and those that nobody can read just now.
+    public Action<string>? Reading { get; set; }
+    public Func<string, bool> CannotRead { get; set; } = _ => false;
 
     public void Write(string name, ReadOnlySpan<byte> content)
     {
@@ -174,6 +182,7 @@ internal sealed class FakeFiles : IFiles
 
     public const string Lock = "changing";
     private bool isHeld;
+    public bool IsHeld => isHeld;
 
     /// Of all checks: a file that the app and the command both change was changed by somebody who does not hold the files, or who takes them twice.
     public static int Unguarded;
