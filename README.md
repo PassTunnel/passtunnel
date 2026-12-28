@@ -815,6 +815,20 @@ PassTunnel is maintained by one person, in the open.
   principles, weaknesses countered).
 - [CONTRIBUTING.md](CONTRIBUTING.md): the workflow, coding standards, test policy and how to report bugs.
 
+## Code signing policy
+
+The Mac app is signed with an Apple Developer ID and notarized by Apple. The installer for Windows is not yet signed with a
+certificate that Windows knows: PassTunnel is applying to SignPath Foundation, which signs open-source projects free
+of charge. For the Windows versions that are signed:
+
+- Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+- Only files that GitHub Actions built from this repository are signed.
+- Committer and reviewer: [Furkan Parlak](https://github.com/Furkanprlk). Changes from other people are reviewed before they are merged.
+- Approver: [Furkan Parlak](https://github.com/Furkanprlk), who approves the signing of every release by hand.
+- [Privacy policy](https://passtunnel.github.io/privacy/).
+
+The same policy is on the [Windows page](https://passtunnel.github.io/windows/#code-signing).
+
 ## License
 
 PassTunnel is released under the [MIT License](LICENSE). Copyright © 2026 Furkanprlk.
