@@ -1,7 +1,7 @@
 # Installing the PassTunnel MCP server
 
 PassTunnel is a macOS app (Apple silicon, macOS 13 or later); the MCP server is part of the app. There is
-nothing to install from npm or pip.
+nothing to install from npm or pip. For Windows, see [the end](#windows-beta).
 
 1. Install the app (ask the user before running):
    ```sh
@@ -40,3 +40,19 @@ nothing to install from npm or pip.
    ```
    Gemini CLI also has `gemini skills install https://github.com/PassTunnel/passtunnel.git --path skills/passtunnel`,
    and Codex `$skill-installer install https://github.com/PassTunnel/passtunnel/tree/HEAD/skills/passtunnel`.
+
+## Windows (beta)
+
+The beta for Windows 11 and 10 (x64) has the MCP server in versions after 1.9.2-beta.7. `passtunnel help` lists `mcp`
+if the installed one has it.
+
+1. The user installs PassTunnel from https://passtunnel.github.io/windows/ and adds the profiles in the app.
+2. Add the server (stdio). Command: `C:\Program Files\PassTunnel\bin\passtunnel.exe`, args: `["mcp"]`.
+   ```json
+   { "mcpServers": { "passtunnel": { "command": "C:\\Program Files\\PassTunnel\\bin\\passtunnel.exe", "args": ["mcp"] } } }
+   ```
+   Add `"--allow-connect"` to args only if the user wants the assistant to connect and disconnect.
+3. Check: call `diagnose`.
+
+An update of PassTunnel ends the server: if the tools stop answering, the user starts it again in the client.
+The agent skill is the same as on the Mac, in the folder `%USERPROFILE%\.claude\skills\passtunnel` (Claude Code).

@@ -25,6 +25,7 @@ internal static class Help
             "Print what PassTunnel did for a profile: connecting, codes, sign-in, drops. -f keeps following it, -n prints only the last N lines."),
         ("route", "passtunnel route TARGET [--json]", "Check which adapter and VPN profile carry traffic to an address, network or host name."),
         ("diagnose", "passtunnel diagnose [--check-clock] [--json]", "Check the installation and each profile without connecting. --check-clock asks a time server too."),
+        ("mcp", "passtunnel mcp [--allow-connect]", "Run the MCP server for AI assistants on standard input and output. Read-only unless --allow-connect."),
         ("update", "passtunnel update [--check] [-y|--yes] [--json]",
             "Look for a new version of PassTunnel and install it. --check only looks (exit code 8 when there is one). "
             + "Exit code 10 is no failure: the installer has started and goes on without the command."),
@@ -43,7 +44,6 @@ internal static class Help
         "pin" or "unpin" => $"There is no “{command}” on Windows: PassTunnel has one icon in the notification area, for all profiles.",
         "helper" => "There is no “helper” on Windows: the PassTunnel service does its work, and the installer looks after that. “passtunnel diagnose” says whether it runs.",
         "secret-store" => "There is no “secret-store” on Windows: Windows itself encrypts what is saved, for this user.",
-        "mcp" => "There is no “mcp” on Windows.",
         _ => null
     };
 

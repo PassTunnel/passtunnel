@@ -136,7 +136,7 @@ internal static class ShellProfileChecks
     private static void OnlyElsewhere()
     {
         var world = new World();
-        foreach (var line in new[] { "pin work", "unpin work", "helper status", "secret-store use-keychain", "mcp" })
+        foreach (var line in new[] { "pin work", "unpin work", "helper status", "secret-store use-keychain" })
         {
             var words = line.Split(' ');
             var shell = Shell.Start(world, words);

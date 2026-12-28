@@ -6,10 +6,11 @@ namespace PassTunnel.App.Commands;
 /// Everything a command needs from outside, so that the checks can give it something else.
 /// <param name="Library">Only loaded by a command that needs it: `version` and `help` also work without the file.</param>
 /// <param name="Copy">Puts a secret on the clipboard, which is emptied after so many seconds. False if either cannot be done.</param>
+/// <param name="UpdateWaits">For this program to end, as for every one of PassTunnel. Only one that would run for long has to ask.</param>
 /// <param name="Cancel">Ctrl-C.</param>
 internal sealed record Around(
     IFiles Files, IProtector Protector, Lazy<Library> Library, IService Service, TimeProvider Time, ITerminal Terminal, IOpenApp App,
-    Func<string, int, bool> Copy, IComputer Computer, string Version, string AppPath, CancellationToken Cancel);
+    Func<string, int, bool> Copy, IComputer Computer, string Version, string AppPath, Func<bool> UpdateWaits, CancellationToken Cancel);
 
 /// Who started the command: a person at a terminal, or another program.
 internal interface ITerminal
@@ -31,6 +32,9 @@ internal interface ITerminal
     /// Whether the input is a file or another program, and all of it. Null if that is longer than any secret.
     bool HasInput { get; }
     Task<byte[]?> ReadInput();
+
+    /// What has come since the last time, or as soon as there is anything. Null when there will be nothing more.
+    Task<byte[]?> ReadSome();
 }
 
 /// The app of this user, which can be open or not. No command depends on it: it hears what happens and can always ask the service itself.

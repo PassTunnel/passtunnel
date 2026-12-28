@@ -50,6 +50,9 @@ internal sealed record Invocation(string Command)
     public bool Follow { get; init; }
     public int? Lines { get; init; }
 
+    /// Of `mcp`: whether an assistant may connect and disconnect.
+    public bool AllowConnect { get; init; }
+
     /// Of `update`. The second one also of `rm`.
     public bool Check { get; init; }
     public bool Yes { get; init; }
@@ -99,7 +102,7 @@ internal sealed record Invocation(string Command)
         if (!Help.Commands.Contains(name)) throw new UsageProblem($"unknown command '{Shown(args[0])}'") { Unknown = args[0] };
         var options = new Options(args.Skip(1), name);
         if (options.Has("--help", "-h")) return new("help") { Topic = name };
-        var read = new Invocation(name) { Json = name is not ("copy" or "help" or "completion") && options.Has("--json") };
+        var read = new Invocation(name) { Json = name is not ("copy" or "help" or "completion" or "mcp") && options.Has("--json") };
         switch (name)
         {
             case "connect":
@@ -164,6 +167,9 @@ internal sealed record Invocation(string Command)
                 break;
             case "completion":
                 if (options.Needs("powershell").ToLowerInvariant() is not ("powershell" or "pwsh")) throw new UsageProblem("On Windows there is a completion for PowerShell: “passtunnel completion powershell”.", name);
+                break;
+            case "mcp":
+                read = read with { AllowConnect = options.Has("--allow-connect") };
                 break;
             case "update":
                 read = read with { Check = options.Has("--check"), Yes = options.Has("--yes", "-y") };

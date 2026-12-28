@@ -76,6 +76,7 @@ internal sealed partial class Runner
         {
             var status = StatusOf(profile, new("connected", up.Since, up.Address == Texts.NotReported ? null : up.Address, up.ConnectMilliseconds, TunnelStatus.EndOf(profile.Id, reply)));
             if (overlaps.Count > 0) status["warnings"] = JsonSerializer.SerializeToNode(overlaps.Select(other => Report(profile, other.Other, other.Overlap)), CommandLine.Json);
+            if (connecting.NotSet.Count > 0) status["not_set"] = JsonSerializer.SerializeToNode(connecting.NotSet.Select(Shown), CommandLine.Json);
             WriteJson(status);
         }
         else WriteLine($"Connected: {NameOf(profile)} ({up.Address})");
