@@ -37,6 +37,13 @@ internal sealed class Shell : ITerminal, IOpenApp
     public bool HasLibrary { get; init; } = true;
     public bool HasClipboard { get; init; } = true;
 
+    /// An update waits for all that runs from the folder of the app.
+    public bool UpdateWaits { get; set; }
+    public bool UpdateRuns { get; init; }
+
+    private readonly Queue<byte[]?> typed = new();
+    private TaskCompletionSource<byte[]?>? reader;
+
     public List<CommandNews> Told { get; } = [];
     public int Opened { get; private set; }
     public (string Text, int Seconds)? Copied { get; private set; }
@@ -50,7 +57,7 @@ internal sealed class Shell : ITerminal, IOpenApp
         var (before, own) = (SynchronizationContext.Current, new Loop());
         var from = new Around(
             world.Files, world.Protector, new(() => HasLibrary ? World.Library : throw new DllNotFoundException()), world.Service, world.Time, this, this,
-            (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, world.Computer, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", stop.Token);
+            (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, world.Computer, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", () => UpdateWaits, () => UpdateRuns, stop.Token);
         world.Loop.Beside.Add(own);
         own.IsOver = () => isKilled || running is { IsCompleted: true };
         SynchronizationContext.SetSynchronizationContext(own);
@@ -71,6 +78,22 @@ internal sealed class Shell : ITerminal, IOpenApp
         var parts = writer.ToString().Split("\r\n");
         That(!parts.Any(part => part.Contains('\n')), "a line does not end as the others");
         return string.Join('\n', parts);
+    }
+
+    /// As it was written, with the ends of lines.
+    public string Raw => output.ToString();
+
+    /// For a command that goes on reading. Null: there will be nothing more.
+    public void Give(byte[]? part)
+    {
+        if (reader == null) typed.Enqueue(part);
+        else
+        {
+            var waiting = reader;
+            reader = null;
+            waiting.SetResult(part);
+        }
+        world.Loop.Settle();
     }
 
     /// Ctrl-C.
@@ -128,6 +151,23 @@ internal sealed class Shell : ITerminal, IOpenApp
 
     bool ITerminal.HasInput => Input != null;
     Task<byte[]?> ITerminal.ReadInput() => Task.FromResult(Input is { Length: <= 64 * 1024 } ? Input.ToArray() : null);
+
+    Task<byte[]?> ITerminal.ReadSome()
+    {
+        if (typed.TryDequeue(out var part)) return Task.FromResult(part);
+        reader = new();
+        return reader.Task;
+    }
+
+    /// Whoever reads it is always fast enough.
+    private sealed class AtOnce(StringWriter writer, string end) : ILines
+    {
+        public void Add(string line) => writer.Write(line + end);
+        public bool IsGone => false;
+        public Task End() => Task.CompletedTask;
+    }
+
+    (ILines Output, ILines Errors) ITerminal.Behind() => (new AtOnce(output, "\n"), new AtOnce(errors, "\r\n"));
 
     Task<string?> ITerminal.Ask(string question, bool isShown)
     {

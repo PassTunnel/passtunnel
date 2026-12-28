@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using PassTunnel.App.Commands;
 using PassTunnel.App.Live;
@@ -24,6 +25,27 @@ internal sealed class ConsoleTerminal : ITerminal
         try { return length > longest ? null : SecretBytes.Copy(input.AsSpan(0, length)); }
         finally { SecretBytes.Wipe(input); }
     });
+
+    private Stream? input;
+
+    public Task<byte[]?> ReadSome() => Task.Run(() =>
+    {
+        const int standardInput = -10;
+        if (input == null)
+        {
+            input = Console.OpenStandardInput();
+            // A library that Windows loads later can ask what kind of input there is, and gets no answer as long as somebody reads from a pipe. So only this
+            // stream knows it from here on.
+            SetStdHandle(standardInput, 0);
+        }
+        var part = new byte[64 * 1024];
+        try { return input.Read(part) is > 0 and var length ? part[..length] : null; }
+        catch (IOException) { return null; }
+    });
+
+    /// Not by `Console.Out`: whoever ends the program would wait for a line that nobody reads.
+    public (ILines Output, ILines Errors) Behind() =>
+        (new LinesBehind(Console.OpenStandardOutput(), mayLeaveOut: false), new LinesBehind(Console.OpenStandardError(), mayLeaveOut: true));
 
     /// Key by key, because Windows shows a line while it is typed.
     public Task<string?> Ask(string question, bool isShown = false)
@@ -52,4 +74,6 @@ internal sealed class ConsoleTerminal : ITerminal
             return typed.ToString();
         });
     }
+
+    [DllImport("kernel32")] private static extern bool SetStdHandle(int which, nint handle);
 }

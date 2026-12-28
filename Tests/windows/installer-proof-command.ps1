@@ -243,6 +243,81 @@ Step 'a code comes alone, and is cleared from the clipboard after the command ha
     if ($i -eq 10) { throw 'A command goes on.' }
     "cleared after $($clock.Elapsed.TotalSeconds.ToString('0')) s"
 }
+Step 'an assistant connects and disconnects with the MCP server, which ends with its input, and for an update' {
+    Stop-AppOf $seat
+    # Returns what each tool gave, by its name.
+    function Invoke-Mcp([object[]]$Calls, [scriptblock]$Meanwhile) {
+        $lines = [Collections.Generic.List[string]]::new()
+        $lines.Add('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"proof","version":"1"}}}')
+        $lines.Add('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+        for ($i = 0; $i -lt $Calls.Count; $i++) {
+            $lines.Add((ConvertTo-Json -Compress -Depth 5 -InputObject @{ jsonrpc = '2.0'; id = $i + 1; method = 'tools/call'; params = @{ name = $Calls[$i][0]; arguments = $Calls[$i][1] } }))
+        }
+        $sent = Send-Seat $seat 'talk' $command @('mcp', '--allow-connect') 100 -Lines $lines -Stays:($null -ne $Meanwhile)
+        if ($Meanwhile) { & $Meanwhile }
+        $reply = Get-Said $sent
+        if ($reply.code -ne 0) { throw "It ended with $($reply.code): $($reply.said)" }
+        if ($reply.said.Contains($password)) { throw 'The password is in what it says.' }
+        $all = @($reply.said -split '\n' | Where-Object { $_.Trim() })
+        $answers = @($all | Where-Object { $_.StartsWith('{') } | ForEach-Object { ConvertFrom-Json $_ })
+        $others = @($all | Where-Object { !$_.StartsWith('{') -and !$_.StartsWith('passtunnel mcp: ') })
+        if ($others.Count -or $answers.Count -ne $Calls.Count + 1 -or $answers[0].result.serverInfo.name -cne 'passtunnel') { throw "It says $($reply.said)" }
+        $results = @{ errors = ($all | Where-Object { $_.StartsWith('passtunnel mcp: ') }) -join "`n" }
+        for ($i = 0; $i -lt $Calls.Count; $i++) {
+            $answer = $answers[$i + 1]
+            if ($answer.id -ne $i + 1 -or $answer.result.isError -ne $false) { throw "$($Calls[$i][0]): $(ConvertTo-Json -Compress -Depth 8 -InputObject $answer)" }
+            $results[$Calls[$i][0]] = $answer.result.structuredContent
+        }
+        $results
+    }
+    $signIns = Get-SignIns
+    $first = Invoke-Mcp @(@('list_profiles', @{}), @('connect', @{ profile_id = 'work' }))
+    if (@($first.list_profiles.profiles.id) -cnotcontains 'work') { throw "The list: $(ConvertTo-Json -Compress -Depth 5 -InputObject $first.list_profiles)" }
+    Assert-Work $first.connect
+    # The server has ended, and the connection stays. The app that it has opened looks after it.
+    Assert-Page
+    Assert-InTray $seat
+    if ((Get-SignIns) -ne $signIns + 1) { throw "It has signed in $((Get-SignIns) - $signIns) times." }
+    $second = Invoke-Mcp @(@('get_status', @{ profile_id = 'work' }), @('route_for', @{ target = '10.99.0.1' }), @('get_logs', @{ profile_id = 'work' }), @('diagnose', @{}), @('disconnect', @{ profile_id = 'work' }))
+    Assert-Work $second.get_status.profiles[0]
+    if ($second.route_for.addresses[0].profile_id -cne 'work') { throw "The way: $(ConvertTo-Json -Compress -Depth 5 -InputObject $second.route_for)" }
+    if (@($second.get_logs.events.event) -cnotcontains 'connected' -or !$second.diagnose.helper.responding -or $second.disconnect.state -cne 'disconnected') { throw 'What it reads is not what there is.' }
+    Assert-NoTunnel 'after the end'
+    Stop-AppOf $seat
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    # As if Setup was at work: its note, and a program with the name and in the place of the installer.
+    $key = 'HKLM:\SOFTWARE\PassTunnel'
+    $before = (Get-ItemProperty $key).LastUpdate
+    $folder = "$(Split-Path (Split-Path $command)).update"
+    if (Test-Path -LiteralPath $folder) { throw "$folder is there already." }
+    New-Item -ItemType Directory $folder | Out-Null
+    Copy-Item "$env:SystemRoot\System32\cmd.exe" "$folder\installer.exe"
+    try {
+        $last = Invoke-Mcp @(, @('get_status', @{})) {
+            for ($i = 0; $i -lt 100 -and !@(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count; $i++) { Start-Sleep -Milliseconds 100 }
+            Start-Sleep 8
+            if (!@(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count) { throw 'It does not wait for more.' }
+            # One that was left by a Setup that is gone means nothing.
+            Set-ItemProperty $key WaitsForApp 1 -Type DWord
+            Start-Sleep 8
+            if (!@(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count) { throw 'It ends for a note that is old.' }
+            $script:setup = Start-Process "$folder\installer.exe" '/c ping -n 120 127.0.0.1' -WindowStyle Hidden -PassThru
+            Set-ItemProperty $key LastUpdate "9.9.9 - $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+        }
+        # A client that starts it again at once.
+        Remove-ItemProperty $key WaitsForApp
+        $again = Invoke-Seat $seat 'run' $command @('mcp')
+        if ($again.code -ne 0 -or $again.said -cnotlike '*being updated*') { throw "It starts while the files are exchanged: $($again.said)" }
+    }
+    finally {
+        Remove-ItemProperty $key WaitsForApp -ErrorAction SilentlyContinue
+        if ($null -ne $before) { Set-ItemProperty $key LastUpdate $before } else { Remove-ItemProperty $key LastUpdate -ErrorAction SilentlyContinue }
+        if ($script:setup) { taskkill /t /f /pid $script:setup.Id | Out-Null; $script:setup.WaitForExit(10000) | Out-Null }
+        Remove-Item -LiteralPath $folder -Recurse -Force
+    }
+    if ($last.errors -cnotlike '*being updated*') { throw "It ended without a reason: $($last.errors)" }
+    "one sign-in, and it made way for an update $($clock.Elapsed.TotalSeconds.ToString('0')) s after its start"
+}
 Step 'over SSH the service refuses, and the command says why' {
     # She may use the service now. It is only the way she comes.
     $members = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-580').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]

@@ -8,7 +8,7 @@ The MCP server (`passtunnel mcp`) shares the CLI definitions of `ProfileSummary`
 `HelperReport`, `LogReport` and the error object below (`Sources/PassTunnelCore/Automation.swift`).
 For accounts, MCP `list_profiles` returns an empty `username` and `get_status` omits the field.
 
-Windows has the same commands, with fewer fields and some of their own. `pin`, `unpin`, `helper`, `secret-store` and `mcp` are not there, and say so (exit code 2). What is different there is in
+Windows has the same commands, with fewer fields and some of their own. `pin`, `unpin`, `helper` and `secret-store` are not there, and say so (exit code 2). What is different there is in
 [WINDOWS_APP.md](WINDOWS_APP.md#command-line).
 
 No output ever contains a password, a TOTP secret, a key or the contents of a configuration file.
@@ -282,6 +282,9 @@ does (that meets whatever the other takes over). What a tunnel takes over comes 
 FortiGate, handed out and routed) the last time it connected, so a profile that has not connected yet is
 compared by its own lines only. `all_names` (`true`, Windows only): both look up every name that no other
 tunnel has through theirs. New kinds may be added.
+
+`not_set` (Windows only, beside `warnings` in the result of a `connect`): a list of texts, what the server sent and Windows did
+not set, with the reason, such as a route that another network of the PC has. Left out when there is nothing.
 
 ### ConnectionFailure
 

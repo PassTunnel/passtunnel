@@ -28,12 +28,10 @@ internal sealed partial class Runner
     /// <param name="variable">Of the environment.</param>
     /// <param name="update">Does `passtunnel update`.</param>
     /// <returns>The exit code.</returns>
-    public static async Task<int> Run(string[] args, Around from, Func<string, string?> variable, Func<Invocation, Around, Task<int>> update)
-    {
-        var (output, errors) = (from.Terminal.Output, from.Terminal.Errors);
-        var json = Invocation.WantsJson(args);
-        try
+    public static Task<int> Run(string[] args, Around from, Func<string, string?> variable, Func<Invocation, Around, Task<int>> update) =>
+        Report(from, Invocation.WantsJson(args), async () =>
         {
+            var output = from.Terminal.Output;
             var asked = Invocation.Parse(args, IsYes(variable("PASSTUNNEL_NO_INPUT")), variable("PASSTUNNEL_NO_APP") == "1");
             switch (asked.Command)
             {
@@ -42,20 +40,37 @@ internal sealed partial class Runner
                     return 0;
                 case "version":
                     // Neither a build number, which only the Mac has, nor a version of the service: that always comes with the same installer.
-                    output.WriteLine(json ? JsonSerializer.Serialize(new { app_path = from.AppPath, version = from.Version }) : $"PassTunnel {from.Version}");
+                    output.WriteLine(asked.Json ? JsonSerializer.Serialize(new { app_path = from.AppPath, version = from.Version }) : $"PassTunnel {from.Version}");
                     return 0;
                 case "completion":
                     foreach (var line in Completion.PowerShell.Split('\n')) output.WriteLine(line);
                     return 0;
                 case "update":
                     return await update(asked, from);
+                case "mcp":
+                    return await McpServer.Run(asked, from);
+                default:
+                    return await Do(asked, from);
             }
-            Runner runner;
-            try { runner = new(asked, from); }
-            // Without the library nothing can be read, and without rights for the folder neither.
-            catch (Exception) { throw new CommandProblem("file_error", CommandLine.NoProfiles); }
-            return await runner.Run();
-        }
+        });
+
+    /// One that somebody else has put together, and that needs the profiles.
+    public static Task<int> Run(Invocation asked, Around from) => Report(from, asked.Json, () => Do(asked, from));
+
+    private static Task<int> Do(Invocation asked, Around from)
+    {
+        Runner runner;
+        try { runner = new(asked, from); }
+        // Without the library nothing can be read, and without rights for the folder neither.
+        catch (Exception) { throw new CommandProblem("file_error", CommandLine.NoProfiles); }
+        return runner.Run();
+    }
+
+    /// Says what went wrong, if anything does.
+    private static async Task<int> Report(Around from, bool json, Func<Task<int>> run)
+    {
+        var (output, errors) = (from.Terminal.Output, from.Terminal.Errors);
+        try { return await run(); }
         catch (UsageProblem e)
         {
             if (json) WriteError(output, "invalid_argument", e.Message);
