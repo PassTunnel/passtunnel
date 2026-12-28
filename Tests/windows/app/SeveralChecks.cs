@@ -781,7 +781,7 @@ internal static class SeveralChecks
         UpdateChecks.Click(world);
         ((UpdateQuestion)world.App.Dialog!).Update.Execute(null);
         world.Loop.Settle();
-        Same(("None None Up", 0, UpdateProblem.Failed), (States(work, lab, home), world.Installer.Started.Count, world.App.Settings.Problem), "one that came after the yes");
+        Same(("None None Up", UpdateProblem.Connected), (States(work, lab, home), world.App.Settings.Problem), "one that came after the yes");
 
         // One of the two has ended by itself since. That is no reason to ask again, nor to stop.
         three = Three();
@@ -811,7 +811,7 @@ internal static class SeveralChecks
         Offered(three, "already_connected", "already_connected");
         world.Installer.Meanwhile = () => world.Service.Put(FakeService.Connected with { ProfileId = "home", Since = Start });
         said = UpdateCommandChecks.Run(world, "--json", says: true);
-        Same((9, "home", 0), (said.Exit, Has(world), world.Installer.Started.Count), "a third one that came after the yes");
+        Same((9, "home"), (said.Exit, Has(world)), "a third one that came after the yes");
 
         // Both have ended by themselves since: that is as good.
         three = Three();

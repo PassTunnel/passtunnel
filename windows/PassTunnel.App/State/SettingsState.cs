@@ -12,8 +12,8 @@ public enum ServiceState { Ready, NotRunning, NotInstalled, NoAccess, Limited }
 public enum UpdateState { Unknown, Checking, UpToDate, Available, Failed }
 
 /// Where the installing of an update is.
-/// `Starting`: the service checks it. `Asking`: Windows asks for administrator rights. `Installing`: the installer runs, and this app will close.
-public enum UpdateStep { None, Downloading, Starting, Asking, Installing }
+/// `Waiting`: it is there, and the user has a form open that would be lost. `Starting`: the service checks it. `Installing`: the installer runs, and this app will close.
+public enum UpdateStep { None, Downloading, Waiting, Starting, Installing }
 
 /// Why an update was not installed. Nothing has changed then.
 public enum UpdateProblem
@@ -25,9 +25,20 @@ public enum UpdateProblem
     NotGenuine,
     NoRoom,
 
-    /// The user, or an administrator, said no to Windows' question.
-    Declined,
+    /// Somebody else has signed in to this desktop.
     NoDesktop,
+
+    /// Only the service can install it. It is not there or does not answer, or this user may not ask it.
+    NoService, NoAccess,
+
+    /// Another user of this PC is connected, or has the app open. Nobody ends that for them.
+    OtherUser,
+
+    /// This user is, with something that the app was not told to end.
+    Connected,
+
+    /// The service takes no more tries for an hour.
+    Later,
 
     /// `passtunnel update` is at work, or another installer.
     Busy,
@@ -39,7 +50,7 @@ public enum UpdateProblem
 
 public sealed class SettingsState(AppState app, IAppActions actions) : Observable
 {
-    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, checkForUpdates = true, installsAutomatically = true, cannotUpdateItself, getsBetas, installsUpdates;
+    private bool startWithWindows, waitForFreshCode = true, notifyOnDrop = true, checkForUpdates = true, installsAutomatically = true, cannotUpdateItself, isFetching, isReady, getsBetas, installsUpdates;
     private ServiceState service;
     private int clearCodeIndex = 1, themeIndex;
     private UpdateState update;
@@ -103,10 +114,16 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
     public DateTimeOffset? LastUpdateCheck { get => lastUpdateCheck; set => Set(ref lastUpdateCheck, value); }
     public string LastUpdateCheckText => string.Format(Texts.LastChecked, lastUpdateCheck?.ToString("g") ?? Texts.Never);
     public string NewVersionText => string.Format(Texts.UpdateAvailable, newVersion);
+
+    /// The new version is being downloaded without a click, or lies there and only has to be installed.
+    public bool IsFetching { get => isFetching; set => Set(ref isFetching, value); }
+    public bool IsReady { get => isReady; set => Set(ref isReady, value); }
+    private string OfferText => isFetching ? string.Format(Texts.UpdateDownloading, newVersion) : isReady ? string.Format(Texts.UpdateReady, newVersion) : NewVersionText;
     public UpdateStep Step { get => step; set => Set(ref step, value); }
 
-    /// Of the last try. It goes with the next one, and with the next question to GitHub.
+    /// Of the last try, also when the app was closed for it. It goes with the next one, with the next question to GitHub, and when the user has read it.
     public UpdateProblem? Problem { get => problem; set => Set(ref problem, value); }
+    public Command HideProblem => new(() => Problem = null);
 
     /// From 0 to 1.
     public double Downloaded { get => downloaded; set => Set(ref downloaded, value); }
@@ -114,14 +131,14 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
     public string UpdateText => step switch
     {
         UpdateStep.Downloading => string.Format(Texts.UpdateDownloading, newVersion),
+        UpdateStep.Waiting => string.Format(Texts.UpdateWaiting, newVersion),
         UpdateStep.Starting => string.Format(Texts.UpdateStarting, newVersion),
-        UpdateStep.Asking => Texts.UpdateAsking,
         UpdateStep.Installing => Texts.UpdateInstalling,
         _ => update switch
         {
             UpdateState.Checking => Texts.UpdateChecking,
             UpdateState.Failed => Texts.UpdateFailed,
-            _ when HasNewVersion => NewVersionText,
+            _ when HasNewVersion => OfferText,
             UpdateState.UpToDate => Texts.UpdateNone,
             _ => Texts.Updates
         }
@@ -133,8 +150,12 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
         UpdateProblem.NoAnswer => Texts.UpdateCut,
         UpdateProblem.NotGenuine => Texts.UpdateNotGenuine,
         UpdateProblem.NoRoom => Texts.UpdateNoRoom,
-        UpdateProblem.Declined => Texts.UpdateDeclined,
         UpdateProblem.NoDesktop => Texts.UpdateNoDesktop,
+        UpdateProblem.NoService => Texts.UpdateNoService,
+        UpdateProblem.NoAccess => Texts.UpdateNoAccess,
+        UpdateProblem.OtherUser => Texts.UpdateOtherUser,
+        UpdateProblem.Connected => Texts.UpdateConnected,
+        UpdateProblem.Later => Texts.UpdateLater,
         UpdateProblem.Busy => Texts.UpdateBusy,
         UpdateProblem.NotFromHere => Texts.UpdateNotFromHere,
         _ => Texts.UpdateNotInstalled
@@ -142,14 +163,32 @@ public sealed class SettingsState(AppState app, IAppActions actions) : Observabl
 
     /// Whether this app can install the new version. If not, there is still the page.
     public bool InstallsUpdates { get => installsUpdates; set => Set(ref installsUpdates, value); }
-    public bool ShowsInstall => InstallsUpdates && HasNewVersion && step != UpdateStep.Downloading;
-    public bool ShowsCheck => !ShowsInstall && step != UpdateStep.Downloading;
+    public bool ShowsInstall => InstallsUpdates && HasNewVersion && !CanCancel;
+    public bool ShowsCheck => !ShowsInstall && !CanCancel;
+
+    /// Until the service is asked.
+    public bool CanCancel => step is UpdateStep.Downloading or UpdateStep.Waiting;
+
+    /// What the main window says beside every page, and the flyout in one line.
+    public bool ShowsUpdate => HasNewVersion || step != UpdateStep.None || HasProblem;
+    public bool ShowsUpdateLine => HasNewVersion || step != UpdateStep.None;
+
+    /// Without what only the page of the settings asks about: that GitHub did not answer today changes nothing about a version that is known.
+    public string UpdateLine => step == UpdateStep.None && update == UpdateState.Failed ? OfferText : UpdateText;
+    public bool ShowsProgress => IsDownloading || step == UpdateStep.None && isFetching;
+
+    /// Nobody knows how long it takes.
+    public bool ShowsWork => step is UpdateStep.Starting or UpdateStep.Installing;
+    public bool OffersInstall => ShowsInstall && step == UpdateStep.None;
+    public bool OffersPage => HasNewVersion && !InstallsUpdates && step == UpdateStep.None;
+
     public bool CanCheckForUpdates => update != UpdateState.Checking && step == UpdateStep.None;
     public Command CheckNow => new(actions.CheckForUpdates);
     public Command Install => new(actions.InstallUpdate);
     public Command CancelInstall => new(actions.CancelUpdate);
     public Command OpenDownload => new(() => actions.OpenPage(AppPage.NewVersion));
 
+    public Command Open => app.OpenSettings;
     public Command Back => new(app.CloseSettings);
     public Command OpenLicenses => new(() => actions.OpenPage(AppPage.Licenses));
     public Command OpenPrivacy => new(() => actions.OpenPage(AppPage.Privacy));

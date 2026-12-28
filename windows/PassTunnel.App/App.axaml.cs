@@ -57,6 +57,12 @@ public sealed class App : Application
         tray.FallsAsleep += actions.FallsAsleep;
         tray.WokeUp += actions.WokeUp;
 
+        void ShowAgain()
+        {
+            windows.ShowWindow();
+            // It can be the one who has asked for this. If the app is about to end for the setup, it is all that is left to see in a moment.
+            if (!actions.IsLeavingForUpdate) UpdateWindow.Close();
+        }
         void ShowTheme() => RequestedThemeVariant = state.Settings.Theme switch
         {
             AppTheme.Light => ThemeVariant.Light,
@@ -72,14 +78,14 @@ public sealed class App : Application
         window.Activated += (_, _) => actions.CheckService();
         actions.CheckService();
 
-        (showWindow, leaveForUpdate, hear) = (windows.ShowWindow, actions.LeaveForUpdate, actions.Hear);
-        if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow))
+        (showWindow, leaveForUpdate, hear) = (ShowAgain, actions.LeaveForUpdate, actions.Hear);
+        // Whoever looks at the window of the update wants to see the app, also after an update that began by itself.
+        if (Program.OpensWindow(desktop.Args ?? [], tray.IsThere, wantsWindow || UpdateWindow.IsThere))
         {
             UpdateWindow.TakeOver(window);
             windows.ShowWindow();
             return;
         }
-        UpdateWindow.Close();
         if (!tray.IsThere)
         {
             // After an update the taskbar can be busy. Until the icon is there, a start by the user shows the window.

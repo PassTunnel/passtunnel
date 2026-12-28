@@ -4,7 +4,7 @@
              x:Class="PassTunnel.App.Views.FlyoutView" x:DataType="s:AppState">
   <!-- Opens from the icon in the notification area. -->
   <Border Width="360" Background="{DynamicResource Page}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
-    <Grid RowDefinitions="Auto,*,Auto">
+    <Grid RowDefinitions="Auto,*,Auto,Auto">
       <Grid ColumnDefinitions="*,Auto" Margin="16,14,16,8">
         <TextBlock Classes="strong" Text="PassTunnel" />
         <TextBlock Grid.Column="1" Classes="note" MaxWidth="230" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding TrayStatus}" />
@@ -35,7 +35,15 @@
         </ItemsControl>
       </ScrollViewer>
       <TextBlock Grid.Row="1" Classes="wrap quiet" Margin="16,10,16,14" Text="{x:Static t:Texts.NoProfilesYet}" IsVisible="{Binding IsEmpty}" />
-      <Border Grid.Row="2" Margin="0,6,0,0" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="8">
+      <!-- The window says the rest, and has the button. -->
+      <Button Grid.Row="2" Classes="plain nav" Margin="4,4,4,0" Padding="12,6" Command="{Binding OpenWindow}" IsVisible="{Binding Settings.ShowsUpdateLine}"
+              AutomationProperties.Name="{Binding Settings.UpdateLine}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+          <c:Glyph Data="{StaticResource IconInfo}" />
+          <TextBlock Grid.Column="1" Text="{Binding Settings.UpdateLine}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        </Grid>
+      </Button>
+      <Border Grid.Row="3" Margin="0,6,0,0" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="8">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
           <Button Classes="plain" Padding="8,0" Content="{x:Static t:Texts.OpenApp}" Command="{Binding OpenWindow}" />
           <Button Grid.Column="1" Classes="plain" Padding="8,0" HorizontalAlignment="Right" Content="{x:Static t:Texts.DisconnectAll}" Command="{Binding DisconnectAll}"

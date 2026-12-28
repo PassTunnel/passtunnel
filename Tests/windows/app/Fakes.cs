@@ -616,21 +616,13 @@ internal sealed class FakeReleases : IReleases
     }
 }
 
-/// Windows' question and PassTunnel.Setup.
+/// The service with its setup, and what Windows says about the others on this PC.
 internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
 {
     public bool IsInstalled { get; set; } = true;
     public bool HasDesktop { get; set; } = true;
     public bool HasConnection { get; set; }
 
-    /// What it was started with the last time.
-    public (string Version, string Sha256, bool EndsConnection)? Chosen { get; private set; }
-
-    /// What comes of it, or null when it starts.
-    public UpdateProblem? Problem { get; set; }
-
-    /// Set while Windows asks.
-    public TaskCompletionSource? Asks { get; set; }
     public LastUpdate? Last { get; set; }
     public LastUpdate? Updated { get; set; }
     public ReleaseVersion? Unfinished { get; set; }
@@ -640,7 +632,7 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
     public bool WaitsForApp { get; set; } = true;
 
     /// Of the service, one after the other, and the last one again and again. Null: it does not run.
-    public Queue<Reply?> Replies { get; } = new([null]);
+    public Queue<Reply?> Replies { get; } = new([new(UpdateCodes.Started)]);
 
     /// How often `passtunnel update` has told the app to end.
     public int Closed { get; set; }
@@ -667,20 +659,6 @@ internal sealed class FakeInstaller(FakeUpdateFolder folder) : IUpdateInstaller
         if (Works is { } works) await works.Task;
         if (reply.Code == UpdateCodes.Started) Last = new(World.Newer, null, World.Start);
         return reply;
-    }
-
-    /// The files that were there each time it was started.
-    public List<Dictionary<string, byte[]>> Started { get; } = [];
-
-    public async Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection)
-    {
-        Chosen = (chosen.Version.ToString(), chosen.Sha256, endsConnection);
-        World.That(folder.IsHeld, "the folder is free while the setup reads it");
-        Started.Add(new(folder.Files));
-        if (Asks is { } asks) await asks.Task;
-        if (Problem != null) return Problem;
-        Last = new(World.Newer, null, World.Start);
-        return null;
     }
 }
 

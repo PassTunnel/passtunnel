@@ -5,8 +5,8 @@ using PassTunnel.Shared;
 
 namespace PassTunnel.App.Live;
 
-/// Updates without a click and with nothing to see (docs/WINDOWS_INSTALLER.md, "By itself"): downloads what the daily look has found, and has the service
-/// install it at a moment when nobody is disturbed. Everything runs on the thread of the window.
+/// Updates without a click (docs/WINDOWS_INSTALLER.md, "By itself"): downloads what the daily look has found, and has the service install it at a moment when
+/// nobody is disturbed. Whoever has the window open sees what is downloaded, and a click takes it over. Everything runs on the thread of the window.
 public sealed class SilentUpdate
 {
     /// <param name="Failures">In a row, of this version. A bad moment is none.</param>
@@ -35,10 +35,10 @@ public sealed class SilentUpdate
 
     /// What lies there, checked and ready.
     private UpdateStatement? kept;
-    private Task? download;
+    private Task? download, asking;
     private ReleaseVersion? loading;
     private CancellationTokenSource? cancel;
-    private bool isAsking, hasHanded;
+    private bool isJoined, hasHanded;
     private long lastPoll;
     private long? goodSince, noAnswerAt;
 
@@ -54,6 +54,7 @@ public sealed class SilentUpdate
         kept = updater.Kept;
         // Also what is installed by now.
         if (kept == null) updater.Clear();
+        ShowDownload();
     }
 
     private bool IsWanted => shown is { CheckForUpdates: true, InstallsAutomatically: true } && updater.CanInstall;
@@ -64,7 +65,15 @@ public sealed class SilentUpdate
     /// Several times a second.
     public void Tick()
     {
-        if (isAsking) return;
+        Go();
+        ShowDownload();
+    }
+
+    private void ShowDownload() => (shown.IsFetching, shown.IsReady) = (download is { IsCompleted: false } && loading == shown.NewVersion, kept != null && kept.Version == shown.NewVersion);
+
+    private void Go()
+    {
+        if (asking is { IsCompleted: false } || isJoined) return;
         if (download is { IsCompleted: false })
         {
             if (!IsWanted || IsOutdated(loading)) cancel?.Cancel();
@@ -93,7 +102,7 @@ public sealed class SilentUpdate
         if (kept == null || !IsTime()) return;
         if (!IsIdle || IsPaused(kept.Version) || updater.Installer.HasConnection || updater.Installer.IsOpenElsewhere) goodSince = null;
         else if (goodSince is not { } since) goodSince = time.GetTimestamp();
-        else if (time.GetElapsedTime(since) >= Quiet) Install(kept);
+        else if (time.GetElapsedTime(since) >= Quiet) asking = Install(kept);
     }
 
     /// For what takes a look at Windows' list of programs.
@@ -128,8 +137,9 @@ public sealed class SilentUpdate
         using var stop = cancel = new CancellationTokenSource();
         try
         {
-            (kept, loading) = (null, release.Version);
-            kept = await updater.Fetch(await updates.Prove(release, stop.Token), stop.Token);
+            (kept, loading, shown.Downloaded) = (null, release.Version, 0);
+            var progress = new Progress<double>(done => { if (cancel == stop && done - shown.Downloaded is >= 0.01 or < 0) shown.Downloaded = done; });
+            kept = await updater.Fetch(await updates.Prove(release, stop.Token), ((IProgress<double>)progress).Report, stop.Token);
             (goodSince, noAnswerAt) = (null, null);
         }
         catch (OperationCanceledException) { }
@@ -138,28 +148,24 @@ public sealed class SilentUpdate
         finally { cancel = null; }
     }
 
-    private async void Install(UpdateStatement update)
+    private async Task Install(UpdateStatement update)
     {
-        (isAsking, goodSince) = (true, null);
-        try
+        goodSince = null;
+        var reply = await updater.InstallKept(update, () => IsWanted && IsIdle && !updater.Installer.HasConnection);
+        switch (reply)
         {
-            var reply = await updater.InstallKept(update, () => IsWanted && IsIdle && !updater.Installer.HasConnection);
-            switch (reply)
-            {
-                case { Code: UpdateCodes.Started }:
-                    Started(update.Version, isByUser: false);
-                    break;
-                case { Code: ConnectCodes.AlreadyConnected or ConnectCodes.InUse or "busy" or "service_stopping" or UpdateCodes.AppOpen or UpdateCodes.Later or UpdateCodes.InProgress or UpdateCodes.Updating }:
-                case { Code: UpdateCodes.Failed, Detail: "25" or "27" or "28" }:
-                    Later(update.Version);
-                    break;
-                default:
-                    if (reply?.Code is UpdateCodes.NotGenuine or UpdateCodes.NotNewer) Drop();
-                    Failed(update.Version);
-                    break;
-            }
+            case { Code: UpdateCodes.Started }:
+                Started(update.Version, isByUser: false);
+                break;
+            case { Code: ConnectCodes.AlreadyConnected or ConnectCodes.InUse or "busy" or "service_stopping" or UpdateCodes.AppOpen or UpdateCodes.Later or UpdateCodes.InProgress or UpdateCodes.Updating }:
+            case { Code: UpdateCodes.Failed, Detail: "25" or "27" or "28" }:
+                Later(update.Version);
+                break;
+            default:
+                if (reply?.Code is UpdateCodes.NotGenuine or UpdateCodes.NotNewer) Drop();
+                Failed(update.Version);
+                break;
         }
-        finally { isAsking = false; }
     }
 
     /// The service has it, and its setup will wait until this app has ended. A click starts anew.
@@ -169,11 +175,34 @@ public sealed class SilentUpdate
         Keep((isByUser ? new(version.ToString()) : Of(version)) with { IsRunning = true, IsByUser = isByUser });
     }
 
-    /// Before the user's own update. What is downloaded already stays.
-    public async Task Stop()
+    /// The user has clicked, so this does nothing by itself any more until `Release`. One that the service is just being asked for has an answer then.
+    public async Task Claim()
     {
-        cancel?.Cancel();
-        if (download is { } running) await running;
+        isJoined = true;
+        if (asking is { } question) await question;
+    }
+
+    /// Whether the service is just being asked.
+    public bool IsAsking => asking is { IsCompleted: false };
+
+    /// After `Claim`. A download of the same version goes on, and what is there already is used: then the click has nothing left to wait for.
+    /// <param name="stop">The user does not want it after all.</param>
+    public async Task Join(ReleaseVersion version, CancellationToken stop)
+    {
+        if (download is { IsCompleted: false } running)
+        {
+            if (loading != version) cancel?.Cancel();
+            await using (stop.Register(() => cancel?.Cancel())) await running;
+            stop.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <param name="wasCancelled">Then it is not downloaded again right away.</param>
+    public void Release(bool wasCancelled)
+    {
+        isJoined = false;
+        kept = updater.Kept;
+        if (wasCancelled) noAnswerAt = time.GetTimestamp();
     }
 
     /// What became of the one that was handed to the service.

@@ -6,24 +6,18 @@ $command = Join-Path $installDir 'bin\passtunnel.exe'
 
 # Our window may be there. Nothing else, and no question.
 # -Window: and the one that stays during the update, which must have been there once.
-# -Message: but what an app says that is opened during an update. Windows shows it, because that app has to end.
-function Assert-OnlyOurs([string]$Title, [switch]$Message, [switch]$Window) {
-    $seen = @(Stop-Watch $seat $Title | Where-Object program -ne 'PassTunnel')
+function Assert-OnlyOurs([string]$Title, [switch]$Window) {
+    $script:watched = @(Stop-Watch $seat $Title)
+    # A message box of Windows has this class, whoever has asked for it.
+    $seen = @($watched | Where-Object { $_.program -ne 'PassTunnel' -or $_.class -eq '#32770' })
     if ($Window) {
         $between = @($seen | Where-Object program -eq 'PassTunnel.Update')
         if ($between.Count -ne 1) { throw "The window of the update was there $($between.Count) times." }
         $seen = @($seen | Where-Object program -ne 'PassTunnel.Update')
     }
-    if ($Message) {
-        $said = @($seen | Where-Object { $_.program -eq 'csrss' -and $_.title -ceq 'PassTunnel' })
-        $seen = @($seen | Where-Object { $_ -notin $said })
-    }
     $words = $seen | ForEach-Object { "$($_.at) $($_.program) '$($_.title)' $($_.class)" }
     if ($seen.Count) { throw "She saw: $($words -join '; ')" }
-    if ($Message -and $said.Count -notin 1, 2) { throw "The message was there $($said.Count) times." }
-    # The second one came when the update was over, and simply stayed.
-    if ($Message -and $said.Count -eq 1) { $notShown.Add('that an app which is opened shortly before the end of an update leaves one behind') }
-    "no question of Windows, and no window but the app$(if ($Window) { ', and the one of the update between the two' })$(if ($Message) { ' and its message' })"
+    "no question of Windows, and no window but the app$(if ($Window) { ', and the one of the update between the two' })"
 }
 
 # The setup unpacks and looks at everything first, and nothing else shows that it works. So the app stays until it is in the way (issue #462).
@@ -52,8 +46,37 @@ function Assert-StaysUntilAsked([int]$Skip, $Sent) {
     if (!$old) { throw 'The app was not seen.' }
     # It opens the window of the update first, for which it has 15 seconds, and clears what was copied.
     if (!$old.WaitForExit(40000)) { throw 'The app stays, and the setup waits for it.' }
+    # For `Get-Gap`. It goes on until the next app is there.
+    $script:between = Get-Process -Name PassTunnel.Update -ErrorAction SilentlyContinue | Where-Object SessionId -eq $seat.Session | Select-Object -First 1
+    if ($between) { $null = $between.Handle }
+    $script:appEnded = $old.ExitTime.ToUniversalTime()
     # Both can have come since the last look. The log has whole seconds.
-    if ($old.ExitTime.ToUniversalTime() -lt [DateTimeOffset]::Parse($asked.Split(' ')[0]).UtcDateTime) { throw "The app has left at $($old.ExitTime.ToUniversalTime().ToString('HH:mm:ss.fff')), before the setup waits for it: $asked" }
+    if ($appEnded -lt [DateTimeOffset]::Parse($asked.Split(' ')[0]).UtcDateTime) { throw "The app has left at $($appEnded.ToString('HH:mm:ss.fff')), before the setup waits for it: $asked" }
+}
+# How long the user is without the app, for the evidence: from the end of the app to the window of the next one, and how long the window of the update is there.
+# The watch says when a window came, and Windows when a program ended. It is some seconds, also on a slow runner.
+function Get-Gap {
+    # The watch has the time of day alone.
+    function Get-Moment([string]$At) {
+        $moment = $appEnded.Date + [TimeSpan]::Parse($At, [cultureinfo]::InvariantCulture)
+        if (($moment - $appEnded).TotalHours -gt 12) { $moment.AddDays(-1) } elseif (($appEnded - $moment).TotalHours -gt 12) { $moment.AddDays(1) } else { $moment }
+    }
+    $update = Get-Moment ($watched | Where-Object program -eq 'PassTunnel.Update' | Select-Object -First 1).at
+    $next = $watched | Where-Object program -eq 'PassTunnel' | ForEach-Object { Get-Moment $_.at } | Where-Object { $_ -gt $appEnded } | Select-Object -First 1
+    if (!$next) { throw 'The window of the next app came after the watch, or before the end of the old one.' }
+    if (!$between -or !$between.WaitForExit(45000)) { throw 'The window of the update stays.' }
+    $stayed = $between.ExitTime.ToUniversalTime() - $update
+    if (($next - $appEnded).TotalSeconds -gt 45) { throw "The app was away for $(($next - $appEnded).TotalSeconds) s." }
+    "MEASURED: the app was away for $(($next - $appEnded).TotalSeconds.ToString('0.0')) s, and the window of the update was there for $($stayed.TotalSeconds.ToString('0.0')) s"
+}
+# The command says that it cannot, for this reason, and nothing has changed.
+function Assert-Refused([string]$Why, [string[]]$Options = @('--yes')) {
+    $service, $last = (Get-ServiceId), (Get-LastUpdate)
+    $reply = Get-Said (Send-Seat $seat 'run' $command (@('update', '--json') + $Options) 240)
+    if ($reply.code -ne 9 -or $reply.said -notmatch '"update_unavailable"' -or $reply.said -notlike "*$Why*") { throw "It ends with $($reply.code) and says $($reply.said)." }
+    if ((Get-LastUpdate) -cne $last) { throw "An update was written down: $(Get-LastUpdate)" }
+    if ((Get-ServiceId) -ne $service) { throw 'The service was stopped or started.' }
+    "it ends with $($reply.code): $($reply.said -replace '\s*\r?\n\s*', ' ')"
 }
 # What starts the update runs meanwhile, because it can end before the installer has unpacked. What it says comes first.
 function Invoke-Begin([string]$Program, [string[]]$Words, [int]$Expected, [int]$Seconds) {
@@ -67,45 +90,29 @@ function Invoke-Begin([string]$Program, [string[]]$Words, [int]$Expected, [int]$
     $reply
 }
 
-Step 'when the service does not run, Windows asks for an administrator, and without an answer nothing changes' {
+Step 'when the service does not run, the command says that it cannot, and Windows asks nothing' {
+    # So that it is known what the watch would have seen.
     Show-Question $seat
     Set-Releases (New-Release $NewVersion)
     Stop-ServiceAndWait PassTunnel
     try {
         Start-Watch $seat
-        $sent = Send-Seat $seat 'run' $command @('update', '--yes', '--json') 240
-        # It downloads first.
-        Close-Question 120
-        $reply = Get-Said $sent
-        $seen = @(Stop-Watch $seat 'the command without the service' | Where-Object program -eq 'consent')
-        if ($reply.code -in 0, 10) { throw "It says $($reply.said)." }
-        # The question is ended from outside, and Windows then tells the app another error than after "No".
-        if ($seen.Count -and $reply.said -notmatch 'auth_cancelled|update_failed') { throw "After the question it says $($reply.said)." }
-        if (!$seen.Count) { $notShown.Add('the question of Windows when the service does not run') }
+        Assert-Refused 'The PassTunnel service'
+        Assert-NothingSeen $seat 'the command without the service'
     } finally { Start-Service PassTunnel }
-    if (Get-LastUpdate) { throw "An update was written down: $(Get-LastUpdate)" }
     Assert-Installed $OldVersion
-    "asked: $($seen.Count), the command ended with $($reply.code)"
 }
-Step 'somebody else is connected: without a yes nothing happens, nor without an answer to Windows' {
+Step 'somebody else is connected: without a yes nothing happens, nor with one' {
     Add-LocalGroupMember -Name $groupName -Member $bob.Name
     Set-Releases (New-Release $NewVersion)
     $null = Connect-User $bob
-    $tunnel, $service = (Get-Tunnel), (Get-ServiceId)
+    $tunnel = Get-Tunnel
     Start-Watch $seat
-    $reply = Get-Said (Send-Seat $seat 'run' $command @('update', '--json') 240)
-    if ($reply.code -ne 4 -or $reply.said -notmatch 'input_required') { throw "Without a yes it says $($reply.said)." }
+    Assert-Refused 'Another user' @()
+    # The service ends nobody's connection for somebody else, and there is no other way.
+    Assert-Refused 'Another user'
     Assert-NothingSeen $seat 'the command, while somebody else is connected'
-    # With one it is a matter for an administrator: the service ends nobody's connection for somebody else.
-    Start-Watch $seat
-    $sent = Send-Seat $seat 'run' $command @('update', '--yes', '--json') 240
-    Close-Question 120
-    $reply = Get-Said $sent
-    $seen = @(Stop-Watch $seat 'the command with a yes, while somebody else is connected' | Where-Object program -eq 'consent')
-    if ($reply.code -in 0, 10) { throw "It says $($reply.said)." }
-    if (!$seen.Count) { $notShown.Add('the question of Windows before the connection of somebody else ends') }
-    if ((Get-Tunnel) -ne $tunnel -or (Get-ServiceId) -ne $service) { throw 'The connection of the other user has ended.' }
-    if (Get-LastUpdate) { throw "An update was written down: $(Get-LastUpdate)" }
+    if ((Get-Tunnel) -ne $tunnel) { throw 'The connection of the other user has ended.' }
     $null = Invoke-Client $bob @('disconnect')
     for ($i = 0; $i -lt 30 -and @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep 1 }
     Assert-Installed $OldVersion
@@ -121,9 +128,10 @@ Step 'one click in the window, and Windows asks nothing' {
     Assert-OnlyOurs 'the click' -Window
     Assert-Installed $BetaVersion
     Assert-Updated $BetaVersion
+    Get-Gap
     Invoke-Window $seat 'close'
 }
-Step 'the command, while the user is connected and the app is open. An app that is opened while the setup waits says so and ends, and the update goes on' {
+Step 'the command, while the user is connected and the app is open. An app that is opened while the setup waits opens the window of the update and ends, and the update goes on' {
     Set-Releases (New-Release $NewVersion)
     $before = @(Get-Mine)
     $tunnel = Connect-Seat $seat
@@ -139,11 +147,13 @@ Step 'the command, while the user is connected and the app is open. An app that 
         $reply = Invoke-Begin $command @('update', '--yes', '--json') 10 240
         if ($reply.said -notmatch '"installing"') { throw "It says $($reply.said)." }
         $null = Invoke-Seat $seat 'start' $app
-        Start-Sleep 5
+        for ($i = 0; $i -lt 20 -and @(Get-App $seat).Count; $i++) { Start-Sleep 1 }
         if (@(Get-App $seat).Count) { throw 'The app that was opened meanwhile is in the way of the setup.' }
+        $shown = @(Get-CimInstance Win32_Process -Filter "Name='PassTunnel.Update.exe' AND SessionId=$($seat.Session)")
+        if ($shown.Count -ne 1 -or $shown[0].ExecutablePath -notlike '*\AppData\Local\PassTunnel\update-window\*') { throw "The window of the update does not run from its own folder: $($shown.Count)" }
         if ($hanging.HasExited -or (Get-LastUpdate) -notlike "$NewVersion - *") { throw "It was too late to show anything: $(Get-LastUpdate)" }
     } finally { if (!$hanging.HasExited) { $hanging.Kill() } }
-    # And once more shortly before the end. It says so too, or stays, and then nobody has to open another one.
+    # And once more shortly before the end. It brings that window to the front, or stays, and then nobody has to open another one.
     $null = Wait-Logged $skip 'Starting the service' 120
     $null = Invoke-Seat $seat 'start' $app
     Wait-Update $NewVersion 0
@@ -153,7 +163,7 @@ Step 'the command, while the user is connected and the app is open. An app that 
     $id = @(Get-App $seat).ProcessId
     Start-Sleep 10
     if (@($id).Count -ne 1 -or "$(@(Get-App $seat).ProcessId)" -ne "$id") { throw 'The app was not opened again, or did not stay.' }
-    Assert-OnlyOurs 'the command' -Message
+    Assert-OnlyOurs 'the command' -Window
     Assert-Installed $NewVersion
     if (@(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count) { throw 'OpenVPN still runs.' }
     if (($before -join '|') -cne (@(Get-Mine) -join '|')) { throw 'The profiles or the settings have changed.' }
@@ -170,4 +180,20 @@ Step 'when nobody opens the app after an update, the window that is left says so
     if ($reply.code -ne 0) { throw $reply.said }
     if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened.' }
     $reply.said
+    # And the one that an app has opened which was started during an update: nobody has to click there.
+    Get-App $seat | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    $reply = Get-Said (Send-Seat $seat 'run' $appStart @('alone', $copy) 120)
+    if ($reply.code -ne 0) { throw $reply.said }
+    if (@(Get-App $seat).Count -ne 1) { throw 'The app was not opened by itself.' }
+    $reply.said
+    # After an update that began by itself the setup opens the app without its window. Whoever has opened it meanwhile gets to see it.
+    Get-App $seat | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    Start-App $seat @('--after-update', '--background')
+    $id = @(Get-App $seat).ProcessId
+    Start-Sleep 5
+    $reply = Get-Said (Send-Seat $seat 'run' $appStart @('alone', $copy) 120)
+    if ($reply.code -ne 0) { throw $reply.said }
+    if ("$(@(Get-App $seat).ProcessId)" -ne "$id") { throw 'It is not the app that ran already.' }
 }

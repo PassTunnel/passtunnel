@@ -5,12 +5,13 @@ using PassTunnel.App.Live;
 
 namespace PassTunnel.App.Start;
 
-/// `PassTunnel.App.Start update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|refused`, with an installed app that looks for its updates on
+/// `PassTunnel.App.Start update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|old|refused`, with an installed app that looks for its updates on
 /// a server of the proof. Opens the settings and has it look, then:
 /// `none`: VERSION must not be offered.
 /// `betas`: turns on the betas first, and goes on as `install`.
-/// `install`: clicks "Update", waits until the app has closed, and until that version has opened by itself with the profile. If the service installs it,
+/// `install`: clicks "Update", waits until the app has closed, and until that version has opened by itself with the profile.
 /// `PassTunnel.Update` must be seen in between, in the place of the window, and be gone afterwards.
+/// `old`: the same with an app from before 1.9.2-beta.6, which has no such program. The window of the installer is there instead.
 /// `refused`: clicks "Update". The app must say that this is not the update, still run and offer the page.
 /// Adds a profile if there is none.
 /// `PassTunnel.App.Start update FOLDER message [NAME]`: waits for what an update's installer says when it has failed, and clicks "OK". The picture is `update-NAME.png`.
@@ -19,9 +20,9 @@ internal static class UpdateClicks
     public static int Run(string[] args)
     {
         if (args is [var pictures, "message", .. { Length: < 2 } name]) return Message(pictures, name is [var one] ? one : "failed");
-        if (args is not [var app, var folder, var version, "none" or "betas" or "install" or "refused"])
+        if (args is not [var app, var folder, var version, "none" or "betas" or "install" or "old" or "refused"])
         {
-            Console.Error.WriteLine("update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|refused");
+            Console.Error.WriteLine("update PATH-OF-PassTunnel.exe FOLDER VERSION none|betas|install|old|refused");
             return 2;
         }
         Directory.CreateDirectory(folder);
@@ -49,7 +50,8 @@ internal static class UpdateClicks
         var window = Window(process);
         var page = AutomationElement.FromHandle(window);
         Click(page, Texts.Settings);
-        var offer = string.Format(Texts.UpdateAvailable, version);
+        // Once a day it downloads what it has found, while the page is read.
+        string[] offers = [.. new[] { Texts.UpdateAvailable, Texts.UpdateDownloading, Texts.UpdateReady }.Select(text => string.Format(text, version))];
         if (what == "betas")
         {
             var betas = Wait(page, ControlType.Button, Texts.GetBetas, "the switch");
@@ -67,7 +69,8 @@ internal static class UpdateClicks
             Console.WriteLine($"{version} is not offered");
             return;
         }
-        Wait(page, ControlType.Text, offer, "the new version");
+        for (var i = 0; i < 240 && !WhatItSays(page).Intersect(offers).Any(); i++) Thread.Sleep(250);
+        if (!WhatItSays(page).Intersect(offers).Any()) throw new InvalidOperationException($"{version} is not offered, but: {string.Join(" | ", WhatItSays(page))}");
         Save($"{what}-offer");
         Click(page, Texts.UpdateInstall);
         if (what == "refused")
@@ -95,9 +98,8 @@ internal static class UpdateClicks
             throw new InvalidOperationException("the app was not closed for the update, and says: " + string.Join(" | ", WhatItSays(page)));
         }
         Console.WriteLine($"the app was closed after {clock.Elapsed.TotalSeconds:0} s");
-        // Without the service there is the window of the installer instead.
-        var between = what == "betas" ? FindWindowW(BetweenClass, null) : 0;
-        if (what == "betas")
+        var between = what == "old" ? 0 : FindWindowW(BetweenClass, null);
+        if (what != "old")
         {
             if (between == 0 || !IsWindowVisible(between)) throw new InvalidOperationException("nothing is in the place of the window");
             GetWindowRect(between, out var there);
@@ -114,7 +116,7 @@ internal static class UpdateClicks
         }
         if (next == null) throw new InvalidOperationException("the app was not opened again");
         window = Window(next);
-        if (what == "betas")
+        if (what != "old")
         {
             for (var i = 0; i < 40 && IsWindow(between); i++) Thread.Sleep(250);
             if (IsWindow(between)) throw new InvalidOperationException("the window of the update stays");
@@ -147,8 +149,8 @@ internal static class UpdateClicks
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(program, ["0", "dark"]) { UseShellExecute = false, RedirectStandardOutput = true })!;
-            if (process.StandardOutput.ReadLine() != "drawn") throw new InvalidOperationException("the window of the update was not drawn");
+            // No window has this number, so it is one that an app has left behind.
+            using var process = Drawn(program, "1");
             var window = FindWindowW(BetweenClass, null);
             var page = AutomationElement.FromHandle(window);
             Wait(page, ControlType.Button, "Open PassTunnel", "the button");
@@ -156,9 +158,7 @@ internal static class UpdateClicks
             Click(page, "Open PassTunnel");
             // By itself it would close 30 seconds after the app runs.
             if (!process.WaitForExit(TimeSpan.FromSeconds(25))) throw new InvalidOperationException("the app does not close the window of the update");
-            using var self = Process.GetCurrentProcess();
-            using var app = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.SessionId == self.SessionId) ?? throw new InvalidOperationException("the app does not run");
-            if (!IsWindowVisible(Window(app))) throw new InvalidOperationException("the app shows no window");
+            SeesApp();
             Console.WriteLine("the window of the update offered to open the app, and closed when it was there");
             return 0;
         }
@@ -167,6 +167,39 @@ internal static class UpdateClicks
             Console.WriteLine($"FAILED: {e.Message}");
             return 1;
         }
+    }
+
+    /// `PassTunnel.App.Start alone PROGRAM`: the same window as an app opens it that is started during an update. It opens the app by itself.
+    public static int Alone(string program)
+    {
+        try
+        {
+            using var process = Drawn(program, "0");
+            // It waits 12 seconds for the setup to do it. By itself it would close 30 seconds after the app runs.
+            if (!process.WaitForExit(TimeSpan.FromSeconds(38))) throw new InvalidOperationException("the window of the update stays");
+            SeesApp();
+            Console.WriteLine("the window of the update opened the app by itself, and closed when it was there");
+            return 0;
+        }
+        catch (InvalidOperationException e)
+        {
+            Console.WriteLine($"FAILED: {e.Message}");
+            return 1;
+        }
+    }
+
+    private static Process Drawn(string program, string number)
+    {
+        var process = Process.Start(new ProcessStartInfo(program, [number, "dark"]) { UseShellExecute = false, RedirectStandardOutput = true })!;
+        if (process.StandardOutput.ReadLine() != "drawn") throw new InvalidOperationException("the window of the update was not drawn");
+        return process;
+    }
+
+    private static void SeesApp()
+    {
+        using var self = Process.GetCurrentProcess();
+        using var app = Process.GetProcessesByName("PassTunnel").FirstOrDefault(one => one.SessionId == self.SessionId) ?? throw new InvalidOperationException("the app does not run");
+        if (!IsWindowVisible(Window(app))) throw new InvalidOperationException("the app shows no window");
     }
 
     private const string BetweenClass = "PassTunnel.UpdateWindow";

@@ -20,8 +20,8 @@ internal static class UpdateCommandChecks
         ("command line: update asks about a connection that came up meanwhile", AsksAgain),
         ("command line: update ends the connection that was there, and no later one", OneYes),
         ("command line: update installs no beta when betas are turned off meanwhile", BetasOff),
-        ("command line: update answers nothing that Windows asks", Declined),
-        ("command line: update gives it to the service, tells the app to end, and says nothing of Windows", ByService),
+        ("command line: update says why it cannot be, without a question and without a download", SaysWhy),
+        ("command line: update gives it to the service, and tells the app to end", ByService),
         ("command line: update can be interrupted", Interrupted),
         ("command line: update takes no other words", Words)
     ];
@@ -75,7 +75,7 @@ internal static class UpdateCommandChecks
         That(Run(world, "--check") is { Exit: 0 } words && words.Output.Contains("up to date"), "words for the newest");
         world.Releases.Answer = null;
         Error(Run(world, "--check --json"), 9, "update_failed");
-        Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Started.Count), "downloads and starts");
+        Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Handed.Count), "downloads and starts");
         That(!world.Service.Ops.Any(op => op != "status"), "it asked the service for more than its status");
     }
 
@@ -109,14 +109,14 @@ internal static class UpdateCommandChecks
         var world = UpdateChecks.Offer();
         var said = Run(world, "--json");
         Same((10, """{"ends_connections":false,"new_version":"9.8.7","status":"installing","version":"1.8.0"}"""), (said.Exit, said.Output.Trim()), "the update");
-        Same((1, 2, "6 5"), (world.Installer.Started.Count, world.Installer.Started[0].Count, string.Join(' ', world.Releases.Downloaded)), "what was started");
+        Same((1, false, "6 5", 1), (world.Installer.Handed.Count, world.Installer.Handed[0].InBackground, string.Join(' ', world.Releases.Downloaded), world.Installer.Closed), "what was handed over, and whether the app was told to end");
         Error(Run(world, "--json"), 9, "update_in_progress");
 
         said = Run(UpdateChecks.Offer(), "");
         That(said.Exit == 10 && said.Errors.Contains("9.8.7") && said.Output.Contains("passtunnel update --check") && said.Questions.Count == 0, "words");
         world = UpdateChecks.Offer();
         world.Own = Newer;
-        Same((0, "up_to_date", 0), (Run(world, "--json").Exit, (string?)Run(world, "--json").Json["status"], world.Installer.Started.Count), "nothing newer");
+        Same((0, "up_to_date", 0), (Run(world, "--json").Exit, (string?)Run(world, "--json").Json["status"], world.Installer.Handed.Count), "nothing newer");
     }
 
     private static void Refuses()
@@ -126,7 +126,7 @@ internal static class UpdateCommandChecks
             var world = UpdateChecks.Offer();
             world.Releases.Assets[asset] = [.. world.Releases.Assets[asset][..^2], 65, 10];
             Error(Run(world, "--yes --json"), 9, "update_failed");
-            Same((0, 0), (world.Installer.Started.Count, world.UpdateFolder.Files.Count), "started, and left");
+            Same((0, 0), (world.Installer.Handed.Count, world.UpdateFolder.Files.Count), "handed over, and left");
             world.Releases.Assets.Remove(asset);
             Error(Run(world, "--yes --json"), 9, "update_failed");
         }
@@ -141,7 +141,7 @@ internal static class UpdateCommandChecks
             Error(Run(world, "--json", says: true), 9, "update_unavailable");
             var said = Run(world, "", says: true);
             That(said.Errors.Contains("https://github.com/PassTunnel/passtunnel/releases") && said.Questions.Count == 0, "no page, or a question for nothing");
-            Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Started.Count), "downloads and starts");
+            Same((0, 0), (world.Releases.Downloaded.Count, world.Installer.Handed.Count), "downloads and starts");
             var looked = Run(world, "--check");
             Same((8, world.Installer.HasDesktop), (looked.Exit, looked.Errors.Contains("from its page")), "--check");
         }
@@ -157,27 +157,51 @@ internal static class UpdateCommandChecks
             else Same((exit, true), (said.Exit, (bool?)said.Json["ends_connections"]), "installed");
             Same((words.Contains("-y") ? 0 : 1, code == null ? 2 : 0), (said.Questions.Count, world.Releases.Downloaded.Count), "questions and downloads");
         }
-        // Of another user, whom only Windows knows about.
-        foreach (var (words, says, exit) in new[] { ("", (bool?)null, 4), ("", true, 10), ("--yes", null, 10) })
-        {
-            var world = UpdateChecks.Offer();
-            world.Installer.HasConnection = true;
-            var said = Run(world, words, says);
-            Same((exit, words == "" ? 1 : 0, exit == 10), (said.Exit, said.Questions.Count, world.Installer.Chosen?.EndsConnection == true), "a connection of another user");
-            That(words != "" || said.Questions[0].StartsWith("Another user"), "whose it is");
-        }
-        var alone = UpdateChecks.Offer();
-        Run(alone, "");
-        That(alone.Installer.Chosen is { Version: "9.8.7", EndsConnection: false }, "a connection may end that nobody was asked about");
         // Whoever says yes beforehand means what is there when it begins.
-        Run(alone = UpdateChecks.Offer(), "--yes");
-        That(alone.Installer.Chosen is { EndsConnection: false }, "--yes counts for a later one");
-        // Without a service there is no connection. One that does not say is asked about.
-        foreach (var (state, asks) in new[] { ((ServiceState?)ServiceState.NotRunning, false), (ServiceState.NotInstalled, false), (null, true) })
+        var alone = UpdateChecks.Offer();
+        alone.Installer.Replies.Clear();
+        alone.Installer.Replies.Enqueue(new("already_connected"));
+        Error(Run(alone, "--yes --json"), 9, "update_failed");
+        That(!alone.Service.Ops.Contains("disconnect"), "--yes counts for a later one");
+        // One that says nothing would not take the update either. Nobody is asked about a connection that perhaps is none.
+        var silent = UpdateChecks.Offer();
+        silent.Service.Fail(null);
+        var none = Run(silent, "--json", says: true);
+        Error(none, 9, "update_unavailable");
+        Same((0, 0), (none.Questions.Count, silent.Releases.Downloaded.Count), "questions and downloads without an answer");
+    }
+
+    private static void SaysWhy()
+    {
+        // Before anything is downloaded, whatever the user would say. A yes ends nothing of anybody else.
+        foreach (var (what, change) in new (string, Action<World>)[]
+        {
+            ("does not answer.", w => w.Service.Fail(ServiceState.NotRunning)), ("does not answer.", w => w.Service.Fail(ServiceState.NotInstalled)), ("access denied", w => w.Service.Fail(ServiceState.NoAccess)),
+            ("Another user of this PC", w => w.Installer.HasConnection = true), ("Another user of this PC", w => w.Installer.IsOpenElsewhere = true)
+        })
+        {
+            foreach (var words in new[] { "--json", "--yes --json" })
+            {
+                var world = UpdateChecks.Offer();
+                change(world);
+                var said = Run(world, words, says: true);
+                Error(said, 9, "update_unavailable");
+                That(((string)said.Json["error"]!["message"]!).Contains(what), $"{what}: {said.Output}");
+                Same((0, 0, 0), (said.Questions.Count, world.Releases.Downloaded.Count, world.Installer.Handed.Count), $"{what}: questions, downloads and tries");
+                Same((8, false), (Run(world, "--check --json").Exit, (bool?)Run(world, "--check --json").Json["ends_connections"]), $"{what}: --check");
+            }
+        }
+        foreach (var (reply, code) in new[]
+        {
+            ("in_use", "update_unavailable"), ("app_open", "update_unavailable"), ("not_a_member", "update_unavailable"), ("service_stopping", "update_unavailable"), ("update_later", "update_failed"),
+            ("already_connected", "update_failed"), ("update_failed", "update_failed"), ("update_not_genuine", "update_failed"), ("update_in_progress", "update_in_progress")
+        })
         {
             var world = UpdateChecks.Offer();
-            world.Service.Fail(state);
-            Same(asks ? 1 : 0, Run(world, "", says: true).Questions.Count, $"questions with {state}");
+            world.Installer.Replies.Clear();
+            world.Installer.Replies.Enqueue(new(reply));
+            Error(Run(world, "--yes --json"), 9, code);
+            Same((0, 0), (world.Installer.Closed, world.UpdateFolder.Files.Count), $"{reply}: the app is told to end, or something is left");
         }
     }
 
@@ -186,11 +210,10 @@ internal static class UpdateCommandChecks
         foreach (var says in new[] { true, false })
         {
             var world = UpdateChecks.Offer();
-            // The first answer is from before the download.
-            var asked = 0;
-            world.Service.AnswersStatus = () => Task.FromResult(asked++ == 0 ? new Reply("disconnected") : FakeService.Connected);
+            // It comes up while the update is downloaded.
+            world.Service.AnswersStatus = () => Task.FromResult(world.Releases.Downloaded.Count == 0 ? new Reply("disconnected") : FakeService.Connected);
             var said = Run(world, "", says);
-            Same((says ? 10 : 4, 1, says ? 1 : 0), (said.Exit, said.Questions.Count, world.Installer.Started.Count), "after the answer");
+            Same((says ? 10 : 4, 1, 2, says ? 1 : 0), (said.Exit, said.Questions.Count, world.Releases.Downloaded.Count, world.Installer.Handed.Count), "after the answer");
         }
     }
 
@@ -206,7 +229,7 @@ internal static class UpdateCommandChecks
             world.Installer.Replies.Enqueue(new("already_connected"));
             Error(Run(world, "--yes --json"), 9, "update_failed");
             // One that has ended by itself is as good as one that was ended, so the service is asked again. What is there then, nobody has agreed to end.
-            Same((ends, 2, 0), (world.Service.Status.Code == "connected" ? 0 : 1, world.Installer.Handed.Count, world.Installer.Started.Count), what);
+            Same((ends, 2, 0), (world.Service.Status.Code == "connected" ? 0 : 1, world.Installer.Handed.Count, world.Installer.Closed), what);
         }
     }
 
@@ -220,25 +243,15 @@ internal static class UpdateCommandChecks
             var said = Run(world, "--yes --json", withBetas: () => asked++ == 0 || !isOff);
             if (isOff) Error(said, 4, "cancelled");
             else Same(10, said.Exit, "a beta that is wanted");
-            Same((isOff ? 0 : 1, 0), (world.Installer.Started.Count, world.UpdateFolder.Files.Count), "started, and left");
+            Same((isOff ? 0 : 1, 0), (world.Installer.Handed.Count, world.UpdateFolder.Files.Count), "handed over, and left");
         }
         // While the last question is open.
         var open = UpdateChecks.OfferBeta();
-        var (wants, looks) = (true, 0);
-        open.Service.AnswersStatus = () => Task.FromResult(looks++ == 0 ? new Reply("disconnected") : FakeService.Connected);
+        var wants = true;
+        open.Service.AnswersStatus = () => Task.FromResult(open.Releases.Downloaded.Count == 0 ? new Reply("disconnected") : FakeService.Connected);
         var late = Run(open, "--json", says: true, withBetas: () => wants, whileAsked: () => wants = false);
         Error(late, 4, "cancelled");
-        Same((1, 0), (late.Questions.Count, open.Installer.Started.Count), "questions, and started");
-    }
-
-    private static void Declined()
-    {
-        foreach (var (problem, exit, code) in new[] { (UpdateProblem.Declined, 4, "auth_cancelled"), (UpdateProblem.Failed, 9, "update_failed"), (UpdateProblem.NotGenuine, 9, "update_failed"), (UpdateProblem.Busy, 9, "update_in_progress") })
-        {
-            var world = UpdateChecks.Offer();
-            world.Installer.Problem = problem;
-            Error(Run(world, "--yes --json"), exit, code);
-        }
+        Same((1, 0), (late.Questions.Count, open.Installer.Handed.Count), "questions, and handed over");
     }
 
     private static void ByService()
@@ -247,11 +260,7 @@ internal static class UpdateCommandChecks
         world.Installer.Replies.Clear();
         world.Installer.Replies.Enqueue(new("update_started"));
         var said = Run(world, "");
-        Same((10, 1, 0, 1), (said.Exit, world.Installer.Handed.Count, world.Installer.Started.Count, world.Installer.Closed), "by the service");
-        That(!said.Errors.Contains("Windows asks"), "it speaks of a question that nobody asks");
-        said = Run(world = UpdateChecks.Offer(), "");
-        Same((10, 1, 0), (said.Exit, world.Installer.Started.Count, world.Installer.Closed), "without the service");
-        That(said.Errors.Contains("Windows asks"), "it does not speak of the question");
+        Same((10, 1, 1), (said.Exit, world.Installer.Handed.Count, world.Installer.Closed), "by the service");
         // Its own connection, after a yes.
         world = Connected(UpdateChecks.Offer());
         world.Installer.Replies.Clear();
@@ -266,7 +275,7 @@ internal static class UpdateCommandChecks
         world.Releases.Holds = new();
         using var stop = new CancellationTokenSource(100);
         Same(130, Run(world, "", cancel: stop.Token).Exit, "exit");
-        Same((0, 0, false), (world.Installer.Started.Count, world.UpdateFolder.Files.Count, world.UpdateFolder.IsHeld), "started, and left");
+        Same((0, 0, false), (world.Installer.Handed.Count, world.UpdateFolder.Files.Count, world.UpdateFolder.IsHeld), "handed over, and left");
         foreach (var words in new[] { "", "--check" })
         {
             world.Releases.Waits = new();

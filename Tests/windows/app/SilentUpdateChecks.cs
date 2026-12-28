@@ -22,7 +22,7 @@ internal static class SilentUpdateChecks
         ("silent update: a file that was changed on the disk goes nowhere", Changed),
         ("silent update: a file that somebody has deleted is downloaded again", Gone),
         ("silent update: another genuine version that takes its place at the last moment goes nowhere", OtherChoice),
-        ("silent update: Windows never asks, whatever the service says", NeverAsks),
+        ("silent update: the user hears nothing of it, whatever the service says", NeverAsks),
         ("silent update: a bad moment is no failure, and is tried again after ten minutes", BadMoments),
         ("silent update: an app that has closed for nothing waits longer each time", LeftForNothing),
         ("silent update: the app stays when it is turned off or taken back while the service has it", TurnedOffLate),
@@ -35,6 +35,10 @@ internal static class SilentUpdateChecks
         ("silent update: the app stays until the setup waits for nothing else, and what is in its way is not tried for ever", StaysUntilAsked),
         ("silent update: an app that was started meanwhile does not leave", OtherApp),
         ("silent update: a click has the last word", ClickWins),
+        ("silent update: a click uses the download that is under way, and does not begin it again", ClickJoins),
+        ("silent update: a download that the user has cancelled does not go on by itself", CancelHolds),
+        ("silent update: a click on one that the service has already takes it over, and the window comes back", ClickTakesOver),
+        ("silent update: the window says that it downloads, and that it is ready", Seen),
         ("silent update: the settings say when it was updated last", LastUpdated),
         ("silent update: a download without an answer is tried again after an hour", NoAnswer)
     ];
@@ -97,7 +101,7 @@ internal static class SilentUpdateChecks
         Same((1, true), (Tried(world), world.Desktop.HasExited), "after two quiet minutes");
         var (statement, installer, inBackground) = world.Installer.Handed[0];
         That(statement.SequenceEqual(world.Releases.Assets[6]) && installer.SequenceEqual(UpdateChecks.Installer) && inBackground, "what the service got");
-        Same((0, 0, false, false), (world.Desktop.Notices.Count, world.Installer.Started.Count, world.Desktop.IsWindowVisible, world.App.HasDialog), "what the user sees");
+        Same((0, 0, false, false), (world.Desktop.Notices.Count, world.Desktop.UpdatesShown, world.Desktop.IsWindowVisible, world.App.HasDialog), "what the user sees");
         // The new version is there.
         (world.Installer.Last, world.Installer.Updated, world.Own) = (new(Newer, 0, Start), new(Newer, 0, Start), Newer);
         Restart(world);
@@ -364,14 +368,14 @@ internal static class SilentUpdateChecks
         {
             var world = Closed(code);
             Pass(world, 300);
-            Same((1, 0, false, 0), (Tried(world), world.Installer.Started.Count, world.Desktop.HasExited, world.Desktop.Notices.Count), code);
+            Same((1, false, 0), (Tried(world), world.Desktop.HasExited, world.Desktop.Notices.Count), code);
             That(!world.App.Settings.HasProblem && !world.App.Settings.ShowsCannotUpdate, $"{code}: the user hears of it");
         }
         var none = Closed();
         none.Installer.Replies.Clear();
         none.Installer.Replies.Enqueue(null);
         Pass(none, 300);
-        Same((0, 0, false), (Tried(none), none.Installer.Started.Count, none.Desktop.HasExited), "without a service");
+        Same((0, false), (Tried(none), none.Desktop.HasExited), "without a service");
     }
 
     private static void BadMoments()
@@ -611,29 +615,124 @@ internal static class SilentUpdateChecks
 
     private static void ClickWins()
     {
-        var world = UpdateChecks.Offer();
-        Answers(world, "update_started");
-        world.Releases.Holds = new();
-        Pass(world, 90);
-        That(world.UpdateFolder.IsHeld, "nothing is being downloaded");
-        world.Releases.Holds = null;
-        world.App.Settings.Install.Execute(null);
-        Pass(world, 5);
-        Same((1, UpdateStep.Installing, false), (Tried(world), world.App.Settings.Step, world.Installer.Handed[0].InBackground), "a click during the download");
         // What is there already is used.
-        world = UpdateChecks.Offer();
-        Answers(world, "update_started");
+        var world = UpdateChecks.Offer();
+        world.Installer.WaitsForApp = false;
         Pass(world, 90);
+        var steps = new List<UpdateStep>();
+        world.App.Settings.PropertyChanged += (_, _) => { if (steps.LastOrDefault() != world.App.Settings.Step) steps.Add(world.App.Settings.Step); };
         world.App.Settings.Install.Execute(null);
         Pass(world, 5);
-        Same((1, "6 5"), (Tried(world), Downloads(world)), "a click after the download");
+        Same((1, "6 5", false), (Tried(world), Downloads(world), world.Installer.Handed[0].InBackground), "a click after the download");
+        Same("Starting Installing", string.Join(' ', steps), "what it says meanwhile");
+        // The window stays until there is nothing else to wait for, and then another one is in its place.
+        Pass(world, 120);
+        Same((false, true, 0), (world.Desktop.HasExited, world.Desktop.IsWindowVisible, world.Desktop.UpdatesShown), "while the setup is at work");
+        world.Installer.WaitsForApp = true;
+        Pass(world, 5);
+        Same((true, true), (world.Desktop.HasExited, world.Desktop.ShowsUpdate), "when it waits for the app");
         // And stays when the user says no to the connection.
         world = UpdateChecks.Offer();
         Pass(world, 90);
-        world.Installer.Problem = UpdateProblem.Declined;
+        Answers(world, "update_later");
         world.App.Settings.Install.Execute(null);
         Pass(world, 5);
-        Same((UpdateProblem.Declined, 2), (world.App.Settings.Problem, world.UpdateFolder.Files.Count), "a click that ends without an update");
+        Same((UpdateProblem.Later, 2, true), (world.App.Settings.Problem, world.UpdateFolder.Files.Count, world.App.Settings.IsReady), "a click that ends without an update");
+    }
+
+    private static void ClickJoins()
+    {
+        var world = UpdateChecks.Offer();
+        world.Installer.WaitsForApp = false;
+        world.Releases.Holds = new();
+        Pass(world, 90);
+        That(world.UpdateFolder.IsHeld && world.App.Settings.IsFetching, "nothing is being downloaded");
+        UpdateChecks.Click(world);
+        Pass(world, 5);
+        Same((UpdateStep.Downloading, true, 0), (world.App.Settings.Step, world.App.Settings.Downloaded > 0.4, Tried(world)), "while it downloads");
+        world.Releases.Holds.SetResult(true);
+        Pass(world, 5);
+        Same((1, "6 5", UpdateStep.Installing, false), (Tried(world), Downloads(world), world.App.Settings.Step, world.Installer.Handed[0].InBackground), "afterwards");
+        // It ends in the middle. Then the click downloads it itself.
+        world = UpdateChecks.Offer();
+        world.Releases.Holds = new();
+        Pass(world, 90);
+        UpdateChecks.Click(world);
+        var held = world.Releases.Holds;
+        world.Releases.Holds = null;
+        held.SetResult(false);
+        Pass(world, 5);
+        Same((1, "6 5 5"), (Tried(world), Downloads(world)), "after a download that was cut");
+    }
+
+    private static void CancelHolds()
+    {
+        var world = UpdateChecks.Offer();
+        world.Releases.Holds = new();
+        Pass(world, 90);
+        UpdateChecks.Click(world);
+        world.App.Settings.CancelInstall.Execute(null);
+        world.Releases.Holds = null;
+        Pass(world, 50 * 60);
+        Same(("6 5", UpdateStep.None, false, true, 0), (Downloads(world), world.App.Settings.Step, world.App.Settings.IsFetching, world.App.Settings.OffersInstall, Tried(world)), "in the next hour");
+        Pass(world, 20 * 60);
+        Same(("6 5 5", true), (Downloads(world), world.App.Settings.IsReady), "after an hour");
+    }
+
+    private static void ClickTakesOver()
+    {
+        // The user opens the window and clicks, before or after the service has said that it runs. Whether GitHub answers then changes nothing.
+        foreach (var isEarly in new[] { true, false })
+        foreach (var answers in new[] { true, false })
+        {
+            World Begun()
+            {
+                var world = Closed();
+                world.Installer.WaitsForApp = false;
+                if (isEarly) world.Installer.Works = new();
+                Pass(world, 240);
+                Same(1, Tried(world), "tries");
+                world.Desktop.IsWindowVisible = true;
+                if (!answers) world.Releases.Answer = null;
+                UpdateChecks.Click(world);
+                if (isEarly) Same(UpdateStep.Starting, world.App.Settings.Step, "while the service has not answered");
+                world.Installer.Works?.SetResult();
+                Pass(world, 5);
+                Same((1, UpdateStep.Installing, null), (Tried(world), world.App.Settings.Step, world.App.Settings.Problem), $"early {isEarly}: after the click");
+                return world;
+            }
+            var good = Begun();
+            good.Installer.WaitsForApp = true;
+            Pass(good, 5);
+            Same((true, true), (good.Desktop.HasExited, good.Desktop.ShowsUpdate), $"early {isEarly}: when the setup waits for the app");
+            // This one is the user's by now, so the next app says it.
+            good.Installer.Last = new(Newer, 27, Start);
+            good.Restart();
+            Same(UpdateProblem.Failed, good.App.Settings.Problem, $"early {isEarly}: after a failure");
+            var bad = Begun();
+            bad.Installer.Last = new(Newer, 27, Start);
+            Pass(bad, 5);
+            Same((UpdateStep.None, UpdateProblem.Failed, false), (bad.App.Settings.Step, bad.App.Settings.Problem, bad.Desktop.HasExited), $"early {isEarly}: when it gives up before that");
+        }
+    }
+
+    private static void Seen()
+    {
+        var world = UpdateChecks.Offer();
+        var settings = world.App.Settings;
+        That(!settings.ShowsUpdate, "there is something to see before the look");
+        world.Releases.Holds = new();
+        Pass(world, 90);
+        Same((string.Format(Texts.UpdateDownloading, Newer), true, true, true, false), (settings.UpdateLine, settings.ShowsUpdate, settings.ShowsProgress, settings.OffersInstall, settings.IsDownloading), "while it downloads");
+        world.Releases.Holds.SetResult(true);
+        Pass(world, 5);
+        Same((string.Format(Texts.UpdateReady, Newer), true, false, true), (settings.UpdateLine, settings.ShowsUpdate, settings.ShowsProgress, settings.OffersInstall), "when it is there");
+        world.Restart();
+        Same(string.Format(Texts.UpdateReady, Newer), world.App.Settings.UpdateLine, "after a restart");
+        // Not wanted any more, so it is deleted, and only offered.
+        world.App.Settings.InstallsAutomatically = false;
+        Pass(world, 5);
+        Same((world.App.Settings.NewVersionText, true, 0), (world.App.Settings.UpdateLine, world.App.Settings.OffersInstall, world.UpdateFolder.Files.Count), "after it was turned off");
     }
 
     private static void LastUpdated()

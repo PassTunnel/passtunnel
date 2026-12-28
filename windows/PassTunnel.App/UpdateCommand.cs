@@ -76,6 +76,8 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         // Before the question, which would be for nothing.
         if (!updater.CanInstall || found.Statement == null) return Tell(UpdateProblem.NotFromHere);
         if (!updater.Installer.HasDesktop) return Tell(UpdateProblem.NoDesktop);
+        // So would be the download.
+        if (await Obstacle() is { } obstacle) return Tell(obstacle);
         var ending = await Connection();
         if (ending != null && !isAgreed && Asked(ending) is { } refusal) return refusal;
         cancel.ThrowIfCancellationRequested();
@@ -85,6 +87,7 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         var started = await updater.Install(found, _ => { }, async () =>
         {
             // Made while it downloaded.
+            if (await Obstacle() is { } problem) throw new UpdateFailed(problem);
             var now = await Connection();
             if (now != null && ending?.Covers(now) != true && !isAgreed && (stopped = Asked(now)) != null) return Consent.No;
             // Last, because the question can stay open for long.
@@ -95,10 +98,9 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
             }
             ending = now;
             return now != null ? Consent.YesAndDisconnect : Consent.Yes;
-        }, async () => ending is { IsOwn: false } or { Sessions: not null } && await Connection() is { } now && ending.Covers(now),
-            async () => ending?.Sessions is { } sessions && await Disconnect(sessions), () => errors.WriteLine("Windows asks for an administrator to replace PassTunnel."), cancel);
-        if (started == Started.No) return stopped ?? Failed;
-        if (started == Started.ByService) closeApp();
+        }, async () => ending?.Sessions is { } sessions && await Disconnect(sessions), cancel);
+        if (!started) return stopped ?? Failed;
+        closeApp();
         if (isJson) Report("installing", found, ending != null, null);
         else output.WriteLine("The installer is running. It replaces this command too, so ask in a minute how it went: “passtunnel update --check”");
         return IsStarted;
@@ -126,29 +128,40 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
 
     /// The connections that the update would end.
     /// <param name="Sessions">What the service calls them. Without that nobody can agree to their end.</param>
-    private sealed record Ending(bool IsOwn, IReadOnlyList<string>? Sessions = null)
+    private sealed record Ending(IReadOnlyList<string>? Sessions = null)
     {
         /// Whether a yes to this one is a yes to `now` as well. It is when some have ended since, and not when there is another one.
-        public bool Covers(Ending now) => IsOwn == now.IsOwn && (Sessions == null ? now.Sessions == null : now.Sessions?.Except(Sessions).Any() == false);
+        public bool Covers(Ending now) => Sessions == null ? now.Sessions == null : now.Sessions?.Except(Sessions).Any() == false;
 
         /// What the user has to know about it first.
-        public string Words => (IsOwn ? Sessions is { Count: > 1 } several ? $"You have {several.Count} VPN connections." : "You have a VPN connection." : "Another user of this PC is connected.")
-            // Also what others have: the setup stops the service.
-            + " The update ends all VPN connections on this PC.";
+        public string Words => (Sessions is { Count: > 1 } several ? $"You have {several.Count} VPN connections." : "You have a VPN connection.") + " The update ends all VPN connections on this PC.";
     }
 
-    /// Null when there is none.
+    /// Why the service would not take an update now, or null.
+    private async Task<UpdateProblem?> Obstacle()
+    {
+        if (updater.Installer.IsOpenElsewhere) return UpdateProblem.OtherUser;
+        try
+        {
+            // The service tells nobody of somebody else's connection, and ends it for nobody.
+            return (await TunnelStatus.Read(service, time).ConfigureAwait(false)).Sessions is not { Length: > 0 } && updater.Installer.HasConnection ? UpdateProblem.OtherUser : null;
+        }
+        // Nor would one that says nothing, or nothing that makes sense.
+        catch (Exception e) { return Updater.Explain((e as ServiceFailure)?.State) ?? UpdateProblem.NoService; }
+    }
+
+    /// Of this user. Null when there is none.
     private async Task<Ending?> Connection()
     {
         try
         {
             if ((await TunnelStatus.Read(service, time).ConfigureAwait(false)).Sessions is { Length: > 0 } there)
-                return new(true, there.All(session => session.SessionId != null) ? [.. there.Select(session => session.SessionId!)] : null);
+                return new(there.All(session => session.SessionId != null) ? [.. there.Select(session => session.SessionId!)] : null);
         }
-        catch (ServiceFailure e) when (e.State is ServiceState.NotInstalled or ServiceState.NotRunning or ServiceState.NoAccess) { }
+        catch (ServiceFailure e) when (e.State is ServiceState.NotInstalled or ServiceState.NotRunning or ServiceState.NoAccess or ServiceState.Limited) { }
         // Better one question too many.
-        catch (Exception) { return new(true); }
-        return updater.Installer.HasConnection ? new(false) : null;
+        catch (Exception) { return new(); }
+        return null;
     }
 
     private int Tell(UpdateProblem problem, LastUpdate? last = null) => problem switch
@@ -156,9 +169,13 @@ internal sealed class UpdateCommand(Updater updater, Func<bool> withBetas, IServ
         UpdateProblem.NoAnswer => Error(Failed, "update_failed", "GitHub did not answer, or the download did not finish. Nothing was changed. " + Page, last),
         UpdateProblem.NotGenuine => Error(Failed, "update_failed", "The download is not the update it should be, so it is not installed. Nothing was changed. " + Page),
         UpdateProblem.NoRoom => Error(Failed, "update_failed", "There is not enough space on the disk for the update. Nothing was changed."),
-        UpdateProblem.Declined => Error(Refused, "auth_cancelled", "The question of Windows was cancelled. PassTunnel was not updated."),
         UpdateProblem.NoDesktop => Error(Failed, "update_unavailable", "PassTunnel can be updated only in a session with a desktop, not over SSH. Nothing was changed. “passtunnel update --check” works here. " + Page),
         UpdateProblem.Busy => Error(Failed, "update_in_progress", "PassTunnel is being installed or updated already."),
+        UpdateProblem.NoService => Error(Failed, "update_unavailable", "The PassTunnel service, which installs updates, does not answer. Nothing was changed. “passtunnel diagnose” says what is wrong with it. " + Page),
+        UpdateProblem.NoAccess => Error(Failed, "update_unavailable", "The PassTunnel service, which installs updates, does not answer you: access denied. Nothing was changed. Check membership in PassTunnel Users. " + Page),
+        UpdateProblem.OtherUser => Error(Failed, "update_unavailable", "Another user of this PC is connected or has PassTunnel open, and an update does not end that. Nothing was changed. Try again when they are done."),
+        UpdateProblem.Connected => Error(Failed, "update_failed", "There is a VPN connection that the update would end, and that nobody has agreed to end. Nothing was changed. Try again, or disconnect it first."),
+        UpdateProblem.Later => Error(Failed, "update_failed", "There were too many tries in the last hour, or one has just failed. Nothing was changed. Try again in an hour."),
         UpdateProblem.NotFromHere => Error(Failed, "update_unavailable", "This version can only be installed from its page. " + Page),
         _ => Error(Failed, "update_failed", "The update was not installed. The version you have still works. " + Page)
     };

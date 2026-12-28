@@ -73,14 +73,30 @@
         <TextBlock Classes="note waiting" Text="{Binding StrangersText}" AutomationProperties.LiveSetting="Polite" />
         <Button Content="{Binding EndStrangersText}" Command="{Binding EndStrangers}" />
       </StackPanel>
-      <Button Classes="plain nav" Command="{Binding OpenSettings}" IsVisible="{Binding Settings.HasNewVersion}"
-              AutomationProperties.Name="{Binding Settings.NewVersionText}">
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-          <c:Glyph Data="{StaticResource IconInfo}" />
-          <!-- That of a beta is longer than the column. -->
-          <TextBlock Grid.Column="1" Text="{Binding Settings.NewVersionText}" TextWrapping="Wrap" />
-        </Grid>
-      </Button>
+      <!-- Beside every page, so that nobody has to look for how far an update is. -->
+      <Border Classes="card" Margin="6,0,6,8" Padding="12,10" IsVisible="{Binding Settings.ShowsUpdate}">
+        <StackPanel DataContext="{Binding Settings}" x:DataType="s:SettingsState" Spacing="8">
+          <TextBlock Classes="wrap" Text="{Binding UpdateLine}" IsVisible="{Binding ShowsUpdateLine}" AutomationProperties.LiveSetting="Polite" />
+          <ProgressBar MinWidth="0" Minimum="0" Maximum="1" Value="{Binding Downloaded}" IsVisible="{Binding ShowsProgress}"
+                       AutomationProperties.Name="{Binding UpdateLine}" />
+          <ProgressBar MinWidth="0" IsIndeterminate="{Binding ShowsWork}" IsVisible="{Binding ShowsWork}" AutomationProperties.Name="{Binding UpdateLine}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding HasProblem}">
+            <TextBlock Classes="note waiting" Text="{Binding ProblemText}" AutomationProperties.LiveSetting="Polite" />
+            <Button Grid.Column="1" Classes="plain" Padding="5" MinHeight="26" Margin="0,-5,-5,0" VerticalAlignment="Top" Command="{Binding HideProblem}"
+                    ToolTip.Tip="{x:Static t:Texts.HideMessage}" AutomationProperties.Name="{x:Static t:Texts.HideMessage}">
+              <c:Glyph Size="14" Data="{StaticResource IconClose}" />
+            </Button>
+          </Grid>
+          <TextBlock Classes="note" Text="{x:Static t:Texts.CannotUpdateItself}" IsVisible="{Binding ShowsCannotUpdate}" />
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" IsVisible="{Binding !ShowsWork}">
+            <Button Classes="main" MinWidth="88" Content="{x:Static t:Texts.UpdateInstall}" Command="{Binding Install}"
+                    IsVisible="{Binding OffersInstall}" IsEnabled="{Binding CanCheckForUpdates}" />
+            <Button Content="{x:Static t:Texts.OpenDownload}" Command="{Binding OpenDownload}" IsVisible="{Binding OffersPage}" />
+            <Button MinWidth="88" Content="{x:Static t:Texts.Cancel}" Command="{Binding CancelInstall}" IsVisible="{Binding CanCancel}" />
+            <Button Grid.Column="2" Classes="link" FontSize="13" VerticalAlignment="Center" Content="{x:Static t:Texts.UpdateDetails}" Command="{Binding Open}" />
+          </Grid>
+        </StackPanel>
+      </Border>
       <Button Classes="plain nav" Classes.open="{Binding IsAddOpen}" Command="{Binding OpenAdd}"
               AutomationProperties.Name="{x:Static t:Texts.AddVpn}">
         <StackPanel Orientation="Horizontal" Spacing="12">

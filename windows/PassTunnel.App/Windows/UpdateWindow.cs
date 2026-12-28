@@ -8,7 +8,7 @@ using PassTunnel.App.Live;
 namespace PassTunnel.App.Windows;
 
 /// What is seen while an update exchanges the files of this app (windows/PassTunnel.UpdateWindow, issue #482). A program of its own, because this one has to end.
-/// The last app opens it, the next one takes its place over and closes it.
+/// The last app opens it, or one that is opened by hand meanwhile and has to end too (issue #484). The next one takes its place over and closes it.
 internal static class UpdateWindow
 {
     private const string File = "PassTunnel.Update.exe", Class = "PassTunnel.UpdateWindow";
@@ -16,7 +16,45 @@ internal static class UpdateWindow
     /// For all of it, the copy too: the setup waits a minute for the app, and Windows can look at a new program for some seconds before it runs.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(15);
 
+    /// Nothing may run from the installed folder while its files are exchanged, nor be read there.
+    private static readonly string Copy = Path.Combine(DiskFiles.DefaultRoot, "update-window", File);
+
     private static nint Current => FindWindowW(Class, null);
+
+    public static bool IsThere => Current != 0;
+
+    /// Before an update is handed over: from then on the files can be exchanged. An update goes on without it if that does not work.
+    public static void Prepare()
+    {
+        Task.Run(() =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Copy)!);
+                System.IO.File.Copy(Path.Combine(AppContext.BaseDirectory, File), Copy, overwrite: true);
+            }
+            // There is no such file beside a build that is not installed. And one that runs stays as it is.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }).Wait(TimeSpan.FromSeconds(10));
+    }
+
+    /// For an app that the user has opened while an update is at work. In the middle of the screen, and it opens the app at the end if nobody else does.
+    /// This program is in the way of the setup, so it does not wait long.
+    /// <returns>Whether it was started.</returns>
+    public static bool OpenAlone(bool isDark)
+    {
+        var start = Task.Run(() =>
+        {
+            try
+            {
+                using var program = Process.Start(new ProcessStartInfo(Copy, ["0", isDark ? "dark" : "light"]) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory });
+                if (program != null) AllowSetForegroundWindow((uint)program.Id);
+                return program != null;
+            }
+            catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException) { return false; }
+        });
+        return start.Wait(TimeSpan.FromSeconds(5)) && start.Result;
+    }
 
     /// Puts it behind the window of the app and waits until it is drawn. An update goes on without it if that does not work.
     public static async Task Open(nint window, bool isDark)
@@ -30,12 +68,9 @@ internal static class UpdateWindow
     {
         try
         {
-            // The files of the installed folder are about to be exchanged, and nothing may run from there.
-            var copy = Path.Combine(DiskFiles.DefaultRoot, "update-window", File);
-            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
-            System.IO.File.Copy(Path.Combine(AppContext.BaseDirectory, File), copy, overwrite: true);
+            Prepare();
             if (limit.IsCancellationRequested) return;
-            using var program = Process.Start(new ProcessStartInfo(copy, [$"{(long)window}", isDark ? "dark" : "light"])
+            using var program = Process.Start(new ProcessStartInfo(Copy, [$"{(long)window}", isDark ? "dark" : "light"])
             {
                 UseShellExecute = false, RedirectStandardOutput = true, WorkingDirectory = Environment.SystemDirectory
             });
@@ -45,7 +80,6 @@ internal static class UpdateWindow
             // It would come up when nobody waits for it any more.
             catch (OperationCanceledException) { program.Kill(); }
         }
-        // There is no such file beside a build that is not installed.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException) { }
     }
 

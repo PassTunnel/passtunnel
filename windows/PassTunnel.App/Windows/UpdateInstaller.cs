@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -9,8 +8,7 @@ using PassTunnel.Shared;
 
 namespace PassTunnel.App.Windows;
 
-/// Hands an update to the service, or has the installed PassTunnel.Setup do the rest as administrator. It lies where only administrators can change it, and it takes no path
-/// from here: it looks for the two files itself and starts the installer only if it is the one with the version and the hash that it is told.
+/// Hands an update to the service, and reads what its setup writes down for everybody. Nothing here starts a program with more rights than the user has.
 internal sealed class UpdateInstaller : IUpdateInstaller
 {
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PassTunnel");
@@ -20,7 +18,7 @@ internal sealed class UpdateInstaller : IUpdateInstaller
 
     public bool IsInstalled => string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), Folder, StringComparison.OrdinalIgnoreCase) && File.Exists(Setup);
 
-    /// The setup takes the files of the person whose desktop it is. With `runas`, that can be somebody else than the user of this program.
+    /// The setup opens the app again for the person whose desktop it is. With `runas`, that can be somebody else than the user of this program.
     public bool HasDesktop
     {
         get
@@ -46,10 +44,8 @@ internal sealed class UpdateInstaller : IUpdateInstaller
         }
     }
 
-    /// As PassTunnel.Setup decides it too, which has the rights to. The service tells nobody about somebody else's connection, but Windows
-    /// tells everybody which programs run.
-    /// One question too many is better than none.
-    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"), ifUnknown: true);
+    /// The service tells nobody about somebody else's connection, but Windows tells everybody which programs run. When it does not, the service still refuses.
+    public bool HasConnection => Runs(Path.Combine(Folder, "openvpn", "openvpn.exe"));
 
     public bool IsOpenElsewhere
     {
@@ -57,21 +53,21 @@ internal sealed class UpdateInstaller : IUpdateInstaller
         {
             using var self = Process.GetCurrentProcess();
             var session = self.SessionId;
-            return Runs(Path.Combine(Folder, "PassTunnel.exe"), ifUnknown: true, process => process.SessionId != session);
+            return Runs(Path.Combine(Folder, "PassTunnel.exe"), process => process.SessionId != session);
         }
     }
 
     /// Any program can have the same name, but not the same path: only administrators can write in these folders.
-    /// <param name="ifUnknown">What a process with this name counts as when Windows does not say its path.</param>
-    private static unsafe bool Runs(string program, bool ifUnknown, Func<Process, bool>? which = null)
+    /// One whose path Windows does not say does not count: an update would never begin because of it.
+    private static unsafe bool Runs(string program, Func<Process, bool>? which = null)
     {
         // `C:` is `\Device\HarddiskVolume3`. A drive can have several names, each with a zero behind it, and the first one counts.
         var name = new char[1024];
         fixed (char* buffer = name)
-            if (QueryDosDeviceW(program[..2], buffer, (uint)name.Length) == 0) return ifUnknown;
+            if (QueryDosDeviceW(program[..2], buffer, (uint)name.Length) == 0) return false;
         var whole = new string(name, 0, Array.IndexOf(name, '\0')) + program[2..];
         var found = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program));
-        try { return found.Any(process => which?.Invoke(process) != false && (PathOf(process.Id)?.Equals(whole, StringComparison.OrdinalIgnoreCase) ?? ifUnknown)); }
+        try { return found.Any(process => which?.Invoke(process) != false && PathOf(process.Id)?.Equals(whole, StringComparison.OrdinalIgnoreCase) == true); }
         finally { foreach (var process in found) process.Dispose(); }
     }
 
@@ -89,37 +85,20 @@ internal sealed class UpdateInstaller : IUpdateInstaller
 
     public async Task<Reply> Hand(byte[] statement, bool inBackground, Stream installer)
     {
-        try { return await Task.Run(() => PipeClient.Update(statement, inBackground, installer)); }
+        try
+        {
+            return await Task.Run(() =>
+            {
+                UpdateWindow.Prepare();
+                return PipeClient.Update(statement, inBackground, installer);
+            });
+        }
         catch (Exception e) { throw PipeService.Explain(e, ServiceManager.IsInstalled); }
     }
 
-    public Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection) => Task.Run(() =>
-    {
-        const int cancelled = 1223, wrongFile = 23, notNewer = 20, inUse = 25;
-        try
-        {
-            using var setup = Process.Start(new ProcessStartInfo(Setup, $"update {chosen.Version} {chosen.Sha256}{(endsConnection ? " --ends-connection" : "")}")
-            {
-                UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory
-            });
-            if (setup == null) return UpdateProblem.Failed;
-            // It ends by itself after some minutes. Until then nobody knows whether the installer starts.
-            setup.WaitForExit();
-            return setup.ExitCode switch
-            {
-                0 => (UpdateProblem?)null,
-                wrongFile or notNewer => UpdateProblem.NotGenuine,
-                inUse => UpdateProblem.Busy,
-                _ => UpdateProblem.Failed
-            };
-        }
-        catch (Win32Exception e) { return e.NativeErrorCode == cancelled ? UpdateProblem.Declined : UpdateProblem.Failed; }
-        catch (InvalidOperationException) { return UpdateProblem.Failed; }
-    });
-
     // The copy of the setup that waits for the installer, and the installer.
     public LastUpdate? Last => Recorded(values => LastUpdate.Read(() => values(UpdateResult.Last) as string,
-        () => new[] { "PassTunnel.Setup.exe", "installer.exe" }.Any(program => Runs(Path.Combine(Folder + ".update", program), ifUnknown: false))));
+        () => new[] { "PassTunnel.Setup.exe", "installer.exe" }.Any(program => Runs(Path.Combine(Folder + ".update", program)))));
 
     public bool WaitsForApp => Recorded(values => values(UpdateResult.WaitsForApp)) != null;
 

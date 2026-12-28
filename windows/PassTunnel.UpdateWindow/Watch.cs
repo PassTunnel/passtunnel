@@ -10,6 +10,9 @@ public enum Stage
     /// The setup is done, or has gone back, and opens the app.
     Opening,
 
+    /// This program opens the app, because the user wanted to see it. One that runs without its window shows it then.
+    OpensApp,
+
     /// Nobody has opened the app. The user can.
     Installed, NotInstalled,
 
@@ -22,10 +25,14 @@ public enum Stage
 
 /// Where the update is, from what the setup writes down for everybody and whether the app runs. The app that opens closes this program itself as soon as it
 /// can be seen, so the times here are only for when it does not.
-public sealed class Watch
+/// <param name="opensApp">The user has opened the app while the setup was at work. The setup does not know of that one, which had to end.</param>
+public sealed class Watch(bool opensApp)
 {
     /// Setup looks for ten seconds whether the app is there, and Windows can take its time with a new program.
     public static readonly TimeSpan UntilOpen = TimeSpan.FromSeconds(40);
+
+    /// The setup has opened the app by then if it is going to.
+    public static readonly TimeSpan UntilOpenedBySetup = TimeSpan.FromSeconds(12);
 
     /// For an app that runs and has not closed this program.
     public static readonly TimeSpan UntilSeen = TimeSpan.FromSeconds(30);
@@ -37,6 +44,7 @@ public sealed class Watch
     public static readonly TimeSpan Limit = TimeSpan.FromMinutes(40);
 
     private TimeSpan? endedAt, runsSince, goneSince;
+    private bool hasOpened;
 
     /// <param name="last">`UpdateResult.Last` of the registry: `1.9.0 0 2026-12-23T10:00:00Z`, with `-` in the middle while it works.</param>
     /// <param name="appRuns">In this Windows session.</param>
@@ -48,11 +56,18 @@ public sealed class Watch
         if (CodeOf(last) is not { } code)
         {
             endedAt = runsSince = null;
+            hasOpened = false;
             goneSince = setupRuns ? null : goneSince ?? now;
             // An app that is there says itself what has happened.
             return now - goneSince > UntilGone ? appRuns ? Stage.Over : Stage.CutOff : Stage.Installing;
         }
         endedAt ??= now;
+        // Also when one runs that has not closed this program: after an update that began by itself the setup opens it without a window.
+        if (opensApp && !hasOpened && now - endedAt > UntilOpenedBySetup)
+        {
+            (hasOpened, endedAt) = (true, now);
+            return Stage.OpensApp;
+        }
         if (appRuns)
         {
             runsSince ??= now;

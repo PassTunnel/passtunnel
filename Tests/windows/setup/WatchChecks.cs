@@ -13,13 +13,14 @@ internal static class WatchChecks
         ("window: nobody opens the app", NotOpened),
         ("window: an app that does not close it", NotClosed),
         ("window: it does not stay for ever", HasLimit),
+        ("window: one that opens the app", OpensApp),
         ("window: a setup that was ended in the middle", CutOff),
         ("window: whatever the registry has", Strange)
     ];
 
     private static void Works()
     {
-        var watch = new Watch();
+        var watch = new Watch(opensApp: false);
         // The app that has opened it is still there for a moment.
         Is(Stage.Installing, watch, AtWork, true, 0);
         Is(Stage.Installing, watch, AtWork, false, 90);
@@ -31,7 +32,7 @@ internal static class WatchChecks
     {
         foreach (var (end, stage) in new[] { (Done, Stage.Installed), (Failed, Stage.NotInstalled) })
         {
-            var watch = new Watch();
+            var watch = new Watch(opensApp: false);
             Is(Stage.Installing, watch, AtWork, false, 60);
             Is(Stage.Opening, watch, end, false, 61);
             Is(Stage.Opening, watch, end, false, 101);
@@ -44,15 +45,43 @@ internal static class WatchChecks
 
     private static void NotClosed()
     {
-        var watch = new Watch();
+        var watch = new Watch(opensApp: false);
         Is(Stage.Opening, watch, Done, true, 10);
         Is(Stage.Opening, watch, Done, true, 40);
         Is(Stage.Over, watch, Done, true, 41);
     }
 
+    private static void OpensApp()
+    {
+        foreach (var end in new[] { Done, Failed })
+        {
+            var watch = new Watch(opensApp: true);
+            Is(Stage.Installing, watch, AtWork, false, 60);
+            Is(Stage.Opening, watch, end, false, 61);
+            Is(Stage.Opening, watch, end, false, 73);
+            // Once, and if that does not work, the user can.
+            Is(Stage.OpensApp, watch, end, false, 74);
+            Is(Stage.Opening, watch, end, false, 114);
+            Is(end == Done ? Stage.Installed : Stage.NotInstalled, watch, end, false, 115);
+        }
+        // The setup has done it.
+        var known = new Watch(opensApp: true);
+        Is(Stage.Opening, known, Done, false, 61);
+        Is(Stage.Opening, known, Done, true, 65);
+        Is(Stage.Opening, known, Done, true, 73);
+        // In the background, so it has to be told to show its window.
+        Is(Stage.OpensApp, known, Done, true, 74);
+        Is(Stage.Opening, known, Done, true, 90);
+        Is(Stage.Over, known, Done, true, 96);
+        // Another update.
+        Is(Stage.Installing, known, AtWork, false, 97);
+        Is(Stage.Opening, known, Done, false, 100);
+        Is(Stage.OpensApp, known, Done, false, 113);
+    }
+
     private static void CutOff()
     {
-        var watch = new Watch();
+        var watch = new Watch(opensApp: false);
         Is(Stage.Installing, watch, AtWork, false, 60);
         // The next program of it comes.
         Is(Stage.Installing, watch, AtWork, false, 61, setupRuns: false);
@@ -65,14 +94,14 @@ internal static class WatchChecks
 
     private static void HasLimit()
     {
-        var watch = new Watch();
+        var watch = new Watch(opensApp: false);
         Is(Stage.Installing, watch, AtWork, false, 40 * 60);
         Is(Stage.Over, watch, AtWork, false, 40 * 60 + 1);
     }
 
     private static void Strange()
     {
-        foreach (var last in new[] { null, "", "1.9.0", "1.9.0 0", "a b c d" }) Is(Stage.Installing, new(), last, false, 100);
+        foreach (var last in new[] { null, "", "1.9.0", "1.9.0 0", "a b c d" }) Is(Stage.Installing, new(opensApp: false), last, false, 100);
         if (Watch.VersionOf(AtWork)?.ToString() != "1.9.0" || Watch.VersionOf("<b> - x") != null || Watch.VersionOf(null) != null) throw new CheckFailed("the version");
     }
 
