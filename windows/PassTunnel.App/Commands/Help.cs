@@ -26,7 +26,8 @@ internal static class Help
         ("route", "passtunnel route TARGET [--json]", "Check which adapter and VPN profile carry traffic to an address, network or host name."),
         ("diagnose", "passtunnel diagnose [--check-clock] [--json]", "Check the installation and each profile without connecting. --check-clock asks a time server too."),
         ("update", "passtunnel update [--check] [-y|--yes] [--json]",
-            "Look for a new version of PassTunnel and install it. --check only looks (exit code 8 when there is one)."),
+            "Look for a new version of PassTunnel and install it. --check only looks (exit code 8 when there is one). "
+            + "Exit code 10 is no failure: the installer has started and goes on without the command."),
         ("version", "passtunnel version [--json]", "Print the version."),
         ("completion", "passtunnel completion powershell", "Print a completion script for PowerShell."),
         ("help", "passtunnel help [COMMAND]", "Show this, or how to use one command.")
