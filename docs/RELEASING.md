@@ -285,7 +285,7 @@ are `Build and test`, `PR title`, `Release scripts`, `Site`, `Linux (x86_64)`, `
 (macOS)` is not required. Actions must be pinned to full commit SHAs.
 
 The checks on a Mac (`Build and test`, both `Bundled tools`, `Repeatable build (macOS)`) are skipped when
-every changed file belongs to the version for Windows, the documents or the website; GitHub counts a
+every changed file belongs to the version for Windows, the documents or the website with its checks; GitHub counts a
 skipped check as passed. `scripts/needs-mac-checks.sh` has the list. A file that is not in it, or a change
 that cannot be read, brings them back. `release.yml` builds the Mac app and holds the pins whatever CI skipped.
 
