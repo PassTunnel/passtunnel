@@ -145,7 +145,9 @@ that package leaves the driver out, because it is offered only after a look at t
 |---|---|
 | no ovpn-dco | adds ours, and writes down under which name Windows keeps it |
 | one that somebody else brought, 1.3.1 to 1.3.4, 2.5.9 to 2.7.x, 2.8.2 or later | makes its adapter on that one and adds nothing |
-| one that somebody else brought, any other | stops before it changes anything |
+| one that somebody else brought, any other, and an adapter uses it | stops before it changes anything |
+| the same, but no adapter uses it, as when a program was uninstalled | adds ours, which is newer, so a new adapter gets that one. Theirs stays |
+| only one that is not for this Windows, such as the package for 32-bit Windows | does not count it, and adds ours. Theirs stays |
 | two versions of somebody else, and a new adapter would get another one than theirs have | stops before it changes anything |
 | only ours, older | adds the newer one, for every adapter with our driver. If another program has made one of its own on it, that one gets the newer driver too |
 
@@ -158,6 +160,10 @@ that package leaves the driver out, because it is offered only after a look at t
 - **What an older one still has.** 1.3.1 to 1.3.3 can hang Windows (CVE-2026-105390, fixed in 1.3.4 and 2.8.8), and some before 2.8.14 have other known flaws. They are there with or without PassTunnel, which cannot
   repair the driver of somebody else, but a tunnel of PassTunnel meets them too.
 - **Who may open the adapter** is up to the service: [Few rights for OpenVPN](WINDOWS_PRIVILEGED_SERVICE.md#few-rights-for-openvpn).
+
+- **Which ones count.** A package counts only if its `.inf` lists our device for x64 and for this version of Windows. Windows gives any other to no device. OpenVPN Connect had left such a one on a computer
+  with 64-bit Windows, and up to 1.9.2-beta.6 the installer took it for usable, added nothing and ended with 0xe0000203 (issue #491). Should Windows still find no driver for the adapter, and no adapter of
+  somebody else is there, the installer adds ours and tries once more.
 
 What happens later:
 
@@ -173,7 +179,7 @@ of the device's driver name our GUID too. A device without a driver has no such 
 A device of another program that got our number while Windows kept our entry, never had a driver and is named by no adapter would be taken for ours, which is very unlikely.
 
 The uninstaller always removes our adapter, and never the driver of somebody else. It removes ours only if no adapter of others uses it, and, when it is the only one, OpenVPN itself is
-not installed. It never forces Windows to.
+not installed. It never forces Windows to. If Windows still does not delete it at the third try, it stays, `setup.log` says so, and that is no failure: it does no harm, and otherwise PassTunnel could never be removed or installed again.
 
 The adapter `PassTunnel` is always our own, known by its GUID. An adapter with that name that is not ours stops the installation.
 
@@ -183,7 +189,7 @@ tries again. Each one is written down (`MoreAdapters`) as soon as it is there. G
 An extra adapter that does not work is deleted and made again. If Windows does not delete it, it stays in the record, the update goes on without it, and the next installer or the uninstaller tries again.
 
 **Windows can say no for a moment.** In run 51724436751 the uninstaller could not remove `PassTunnel 4`, in the second in which `PassTunnel 2` was removed: "The data is invalid". No connection had used that adapter, and the two after it went without a word.
-So for each adapter that is added or removed the setup goes on trying for 10 seconds, and looks each time whether it is still there. `setup.log` has every no. Only then it is a failure, and the uninstaller says to restart the computer.
+So for each adapter that is added or removed the setup goes on trying for 10 seconds, at least three times however long each one takes, and looks each time whether it is still there. `setup.log` has every no. Only then it is a failure, and the uninstaller says to restart the computer.
 
 ### .NET 10 and Visual C++ in the folder
 
@@ -258,8 +264,8 @@ the PATH of the computer, where other programs look for commands and DLLs. It is
 
 ### For administrators
 
-`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice]` installs without a window. The exit code is 0 when it worked. The log is
-`%SystemRoot%\Logs\PassTunnel\setup.log`.
+`PassTunnel-X.Y.Z-Windows-x64.exe /S [/USER=DOMAIN\alice]` installs without a window. The exit code is 0 when it worked, also when Windows wants a restart for the driver, which the log then says. The log is
+`%SystemRoot%\Logs\PassTunnel\setup.log`. It also has the OpenVPN drivers and adapters that were there.
 
 | Exit code | |
 |---|---|

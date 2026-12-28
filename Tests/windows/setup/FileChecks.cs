@@ -54,7 +54,8 @@ internal static class FileChecks
         Same(false, WindowsMachine.Runs(number), "it runs after its end");
     }
 
-    private static Version? VersionOf(string inf) => DriverFile.Read("oem1.inf", inf)?.Version;
+    private static readonly Version Windows11 = new(10, 0, 26100, 0);
+    private static Version? VersionOf(string inf) => DriverFile.Read("oem1.inf", inf, Windows11)?.Version;
 
     private static void DriverFiles()
     {
@@ -86,9 +87,20 @@ internal static class FileChecks
             Same(null, VersionOf(inf.Replace("ovpn-dco_Device, ovpn-dco", "ovpn-dco_Device, ovpn-dco-other")), "a longer name");
             Same(null, VersionOf(inf.Replace("%ovpn-dco.DeviceDesc%=", ";%ovpn-dco.DeviceDesc%=")), "a line that is a comment");
             Same(null, VersionOf(inf.Replace("DriverVer", ";DriverVer")), "no version");
+            // What another program has left on an x64 Windows (issue #491).
+            foreach (var other in new[] { "NTx86", "NTarm64", "NT", "NTamd64x" }) Same(null, VersionOf(inf.Replace("NTamd64", other)), $"a package for {other}");
+            Same(null, VersionOf(inf.Replace("[ovpn-dco.NTamd64]", "[ovpn-dco]")), "a package that names no processor");
+            foreach (var (system, isFine) in new[]
+            {
+                ("NTAMD64", true), ("NTamd64.6.1", true), ("NTamd64.10.0", true), ("NTamd64.10.0...22000", true), ("NTamd64.10.0...26100", true), ("NTamd64.10.0.1..19041", true),
+                ("NTamd64.10.0...26101", false), ("NTamd64.11.0", false), ("NTamd64.10.1", false)
+            }) Same(isFine ? expected : null, VersionOf(inf.Replace("NTamd64", system)), $"a package for {system}");
+            // For both processors, but the device only for the other.
+            Same(null, VersionOf(inf.Replace("[ovpn-dco.NTamd64]", $"[ovpn-dco.NTamd64]{lines}%other%=other_Device, other{lines}[ovpn-dco.NTx86]")), "the device for another processor");
+            Same(expected, VersionOf(inf.Replace("[ovpn-dco.NTamd64]", $"[ovpn-dco.NTx86]{lines}%ovpn-dco.DeviceDesc%=ovpn-dco_Device, ovpn-dco{lines}[ovpn-dco.NTamd64]")), "the device for both");
         }
-        Same(new DateOnly(2026, 5, 13), DriverFile.Read("oem1.inf", text)!.Date, "date");
-        Same(new DateOnly(2026, 5, 3), DriverFile.Read("oem1.inf", text.Replace("05/13/2026,", "5/3/2026 , "))!.Date, "date without zeros");
+        Same(new DateOnly(2026, 5, 13), DriverFile.Read("oem1.inf", text, Windows11)!.Date, "date");
+        Same(new DateOnly(2026, 5, 3), DriverFile.Read("oem1.inf", text.Replace("05/13/2026,", "5/3/2026 , "), Windows11)!.Date, "date without zeros");
         // Windows' own files can be UTF-16.
         var path = Path.GetTempFileName();
         try
