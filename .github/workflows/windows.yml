@@ -5,6 +5,13 @@ name: Windows
 on:
   pull_request:
     branches: [dev]
+    # The website alone (scripts/website-only.sh has the same list) changes nothing here.
+    paths-ignore:
+      - 'site/**'
+      - docs/WEBSITE.md
+      - scripts/check-site.sh
+      - scripts/test-windows-download.js
+      - .github/workflows/site.yml
   workflow_dispatch:
 
 permissions:

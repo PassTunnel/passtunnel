@@ -289,6 +289,10 @@ every changed file belongs to the version for Windows, the documents or the webs
 skipped check as passed. `scripts/needs-mac-checks.sh` has the list. A file that is not in it, or a change
 that cannot be read, brings them back. `release.yml` builds the Mac app and holds the pins whatever CI skipped.
 
+A change to the website alone (`site/`, its spec and its checks: `scripts/website-only.sh` has the list) also skips the
+Linux builds, the Docker images, the test servers and the builds for Windows. `Linux (x86_64)` and `Linux (aarch64)`
+then pass without a build; otherwise they pass only if the builds and tests of both architectures did.
+
 The pins in `release.env` are not enforced by a required check: `Bundled tools` sets
 `PASSTUNNEL_ALLOW_UNPINNED_TOOLS` (see [Bundled tools](#bundled-tools)). They are held by `Repeatable
 build (macOS)`, which is not required, and by the scheduled `Bundled tool pins` check, which opens an
