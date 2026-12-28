@@ -183,7 +183,7 @@ available only to screen readers.
    the host information report is never sent so access may be limited; macOS 15.4).
    The FAQ covers file-based client certificates and the limits described below.
    The FAQ is mirrored word for word in the page's `FAQPage` structured data (see below).
-9. **Call to action** on the blue panel, with both downloads, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, License (MIT), Türkçe
+9. **Call to action** on the blue panel, with both downloads, then **footer**: GitHub, Releases, Security, Guide, Reconnect, MCP server, Compare, Privacy, Code signing policy, License (MIT), Türkçe
    (the Turkish page, `hreflang="tr"`), and
    "PassTunnel is not affiliated with OpenVPN Inc., Fortinet, Cisco, Palo Alto Networks or the Tunnelblick project. OpenVPN, FortiGate,
    FortiClient, Cisco AnyConnect, Cisco Secure Client, Palo Alto GlobalProtect and Tunnelblick
@@ -244,7 +244,7 @@ and platform availability. Keep commands in sync with `README.md` and `site/llms
 `site/windows/index.html`, English only: the link for people that always leads to the newest installer
 for Windows. GitHub's `releases/latest` leaves pre-releases out, and betas are pre-releases
 ([RELEASING.md](RELEASING.md#betas-for-windows)). One readable column (`.doc`): the button, what it needs,
-install (with what Windows shows for an unsigned installer), check the file, update, uninstall, problems.
+install (with what Windows shows for an unsigned installer), check the file, update, uninstall, code signing policy, problems.
 Every statement must match the notes in `scripts/windows-beta.sh` and `docs/WINDOWS_INSTALLER.md`.
 
 - **The button** asks `https://api.github.com/repos/PassTunnel/passtunnel/releases` only when it is
@@ -256,6 +256,10 @@ Every statement must match the notes in `scripts/windows-beta.sh` and `docs/WIND
   is never out of date.
 - **Policy.** Only this page has `connect-src https://api.github.com` in its Content Security Policy;
   `check-site.sh` refuses it on any other page.
+- **Code signing policy** (`#code-signing`), linked from the footer of every page. [SignPath Foundation](https://signpath.org/terms)
+  asks for that term on the home page and the download page, for its sentence "Free code signing provided by …" word for
+  word with both links, for the roles with their members, and for the privacy policy. The README has the same text. While the
+  installer is not signed, both say so; the first signed version changes that, and the warnings under Install, in the same pull request.
 - **No Download button in the header**, because that is the disk image for the Mac.
   `llms.txt`, the FAQ of both home pages, the guide and the comparison, together with a link to this page.
 
@@ -482,7 +486,8 @@ macOS 15 and GitHub's runners have) fails when:
   FAQ item counts differ; or `sitemap.xml` lists other alternates for them;
 - a `srcset` has a malformed descriptor, mixes width and density descriptors, or has width
   descriptors without `sizes`;
-- a resource loads from another origin (links to github.com and the site's own address are fine);
+- a resource loads from another origin (links to github.com and the site's own address are fine, and on the
+  [Windows page](#windows-page) to SignPath);
 - an `<img>` lacks `alt`, `width` or `height`;
 - the CSP meta tag is missing or changed (the [Windows page](#windows-page) has its own).
 

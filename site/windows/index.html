@@ -183,6 +183,19 @@
       <p>Open <strong>Installed apps</strong> in the Windows settings (<strong>Apps &amp; features</strong> on Windows 10) and uninstall PassTunnel there. Your profiles stay on the PC unless you choose to delete them too.</p>
     </section>
 
+    <section id="code-signing" aria-labelledby="code-signing-title">
+      <h2 id="code-signing-title">Code signing policy</h2>
+      <p>The installer is not yet signed with a certificate that Windows knows. PassTunnel is applying to SignPath Foundation, which signs open-source projects free of charge. This is the policy for the versions that are signed:</p>
+      <ul>
+        <li>Free code signing provided by <a class="text-link" href="https://about.signpath.io">SignPath.io</a>, certificate by <a class="text-link" href="https://signpath.org">SignPath Foundation</a>.</li>
+        <li><strong>What is signed:</strong> only files that GitHub Actions built from the <a class="text-link" href="https://github.com/PassTunnel/passtunnel">public source code</a>.</li>
+        <li><strong>Committer and reviewer:</strong> <a class="text-link" href="https://github.com/Furkanprlk">Furkan Parlak</a>. Changes from other people are reviewed before they are merged.</li>
+        <li><strong>Approver:</strong> <a class="text-link" href="https://github.com/Furkanprlk">Furkan Parlak</a>, who approves the signing of every release by hand.</li>
+        <li><strong>Privacy:</strong> the <a class="text-link" href="/privacy/">privacy policy</a> says which connections PassTunnel makes. It collects nothing about you.</li>
+      </ul>
+      <p>Who holds which access is in the project’s <a class="text-link" href="https://github.com/PassTunnel/passtunnel/blob/main/GOVERNANCE.md">governance document</a>.</p>
+    </section>
+
     <section id="problems" aria-labelledby="problems-title">
       <h2 id="problems-title">If something does not work</h2>
       <p>Open an issue on <a class="text-link" href="https://github.com/PassTunnel/passtunnel/issues">GitHub</a> with the version of PassTunnel and of Windows, and what you saw. Leave out server names, user names and passwords: issues are public.</p>
@@ -207,6 +220,7 @@
           <li><a class="nav-link" href="https://github.com/PassTunnel/passtunnel/blob/main/SECURITY.md">Security</a></li>
           <li><a class="nav-link" href="/guide/">Guide</a></li>
           <li><a class="nav-link" href="/privacy/">Privacy</a></li>
+          <li><a class="nav-link" href="#code-signing">Code signing policy</a></li>
           <li><a class="nav-link" href="https://github.com/PassTunnel/passtunnel/blob/main/LICENSE">License (MIT)</a></li>
         </ul>
       </nav>

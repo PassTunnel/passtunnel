@@ -83,5 +83,6 @@ In Codex, its built-in installer does the same: `$skill-installer install https:
 - [MCP server](https://passtunnel.github.io/guide/mcp/): tools, permissions, client setup and agent skill
 - [Compare Mac VPN clients](https://passtunnel.github.io/compare/): when PassTunnel can replace FortiClient, GlobalProtect, Cisco Secure Client or Tunnelblick and when to keep the vendor’s client
 - [Privacy policy](https://passtunnel.github.io/privacy/): nothing is collected; what stays on the device and which connections the apps make
+- [Code signing policy](https://passtunnel.github.io/windows/#code-signing): who signs, reviews and approves the versions for Windows; they are not signed yet
 - [Releases](https://github.com/PassTunnel/passtunnel/releases)
 - [Repository](https://github.com/PassTunnel/passtunnel)
