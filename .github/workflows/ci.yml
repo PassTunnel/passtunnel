@@ -12,14 +12,16 @@
 #                     bundled openconnect runs no PKCS#11 module from the Homebrew prefix
 #   Bundled tools on  each of those tools run with --version on the oldest arm64 macOS runner: dyld
 #   macOS 15          stops a tool there when it imports a symbol that macOS lacks
-#   Linux (x86_64)    the Linux targets (Package.swift: the portable code, the CLI, the `passtunnel`
-#   Linux (aarch64)   command and the `passtunneld` daemon) built, with warnings as errors, and the
+#   Linux build and   the Linux targets (Package.swift: the portable code, the CLI, the `passtunnel`
+#   tests             command and the `passtunneld` daemon) built, with warnings as errors, and the
 #                     tests that build there run
 #                     (the golden cases in fixtures/ included), in the official Swift container; then
 #                     a smoke test of `passtunnel` (with the file secret store), one real Secret
 #                     Service round trip against a throwaway keyring, and, as root in the container,
 #                     a smoke test of `passtunneld` (an OpenVPN and a FortiGate session, no tunnel)
 #                     and of its DNS hook
+#   Linux (x86_64)    the result of the Linux builds and tests, both architectures in each
+#   Linux (aarch64)
 #   Linux release     the release tarball (scripts/build-linux.sh) built in the Swift image of Ubuntu
 #   (x86_64, aarch64) 22.04 and kept as an artifact, then tried in a clean Ubuntu 22.04: installed as
 #                     its README says, `passtunnel` and, as root, `passtunneld` with their build number
@@ -51,7 +53,8 @@
 # pull request cancels the run of the older one; runs on dev and main always finish.
 #
 # The jobs on a Mac are skipped when every changed file is one of the version for Windows, the documents
-# or the website ("What changed", scripts/needs-mac-checks.sh, issue 479).
+# or the website ("What changed", scripts/needs-mac-checks.sh, issue 479). When every one is the website's,
+# the Linux, Docker and test server jobs are skipped too (scripts/website-only.sh, issue 495).
 #
 # Downloads that fail for a moment are tried again, each time with a GitHub Actions warning annotation
 # (issue 326): SwiftPM's where a step runs through scripts/swift-retry.sh (which also runs a command
@@ -77,15 +80,17 @@ defaults:
     shell: bash
 
 jobs:
-  # Whether the change can matter on a Mac at all (scripts/needs-mac-checks.sh). GitHub often has no Mac
-  # for hours, and a required check that was skipped counts as passed. So whatever goes wrong here, the
-  # jobs on a Mac run: they are only skipped for a clear "false".
+  # Whether the change can matter on a Mac at all (scripts/needs-mac-checks.sh), and whether it is about
+  # the website alone (scripts/website-only.sh). GitHub often has no Mac for hours, and a required check
+  # that was skipped counts as passed. So whatever goes wrong here, the jobs run: those on a Mac are only
+  # skipped for a clear "false", the other builds for a clear "true".
   changes:
     name: What changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       mac: ${{ steps.files.outputs.mac }}
+      website: ${{ steps.files.outputs.website }}
     steps:
       # A pull request is checked out as merged into its base, so the first parent is the base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,6 +109,9 @@ jobs:
           mac="$(scripts/needs-mac-checks.sh <<<"$files")"
           echo "mac=$mac" >> "$GITHUB_OUTPUT"
           echo "Checks on a Mac: $mac" >> "$GITHUB_STEP_SUMMARY"
+          website="$(scripts/website-only.sh <<<"$files")"
+          echo "website=$website" >> "$GITHUB_OUTPUT"
+          echo "Only the website: $website" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Build and test
@@ -248,7 +256,9 @@ jobs:
           exit "$failed"
 
   linux:
-    name: Linux (${{ matrix.arch }})
+    name: Linux build and tests (${{ matrix.arch }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website != 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -826,8 +836,32 @@ jobs:
   # `passtunneld` refusing to run as another user than root, and, as root, the daemon's hello and
   # replies with the build number; `passtunnel` finds the daemon installed beside it and tells a
   # replaced file from the daemon that runs.
+  # The required checks. A job with a matrix that is skipped has the name without its values, so "Linux
+  # (x86_64)" would never come: these two always run, and pass only if the builds did or if the change is
+  # about the website alone.
+  linux-result:
+    name: Linux (${{ matrix.arch }})
+    needs: [changes, linux]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - name: Look at the builds
+        env:
+          RESULT: ${{ needs.linux.result }}
+          WEBSITE: ${{ needs.changes.outputs.website }}
+        run: |
+          echo "Linux build and tests: $RESULT; only the website: ${WEBSITE:-unknown}"
+          [[ "$RESULT" == success || ( "$RESULT" == skipped && "$WEBSITE" == true ) ]]
+
   linux-release:
     name: Linux release (${{ matrix.arch }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website != 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -955,6 +989,8 @@ jobs:
   # secret store, as a user other than root.
   docker:
     name: Docker image (${{ matrix.arch }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website != 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -1006,6 +1042,8 @@ jobs:
   # user, since root never imports a certificate.
   ocserv:
     name: Cisco AnyConnect against ocserv
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -1076,6 +1114,8 @@ jobs:
   # (Tests/globalprotect/README.md, "In CI").
   globalprotect:
     name: Palo Alto GlobalProtect against openconnect's test server
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -1140,7 +1180,7 @@ jobs:
             scripts/make-system-symbols.sh scripts/test-bundled-config-paths.sh \
             scripts/sign-windows-update.sh scripts/test-sign-windows-update.sh \
             scripts/windows-beta.sh scripts/test-windows-beta.sh \
-            scripts/needs-mac-checks.sh scripts/test-needs-mac-checks.sh \
+            scripts/needs-mac-checks.sh scripts/test-needs-mac-checks.sh scripts/website-only.sh scripts/test-website-only.sh \
             scripts/swift-retry.sh scripts/test-swift-retry.sh scripts/apt-install.sh scripts/test-apt-install.sh \
             Tests/ocserv/entrypoint.sh Tests/ocserv/cut.sh Tests/ocserv/tunnel-test.sh Tests/ocserv/run-tunnel-tests.sh \
             Tests/globalprotect/entrypoint.sh Tests/globalprotect/start-server.sh
@@ -1175,6 +1215,9 @@ jobs:
 
       - name: Self-test of needs-mac-checks.sh
         run: scripts/test-needs-mac-checks.sh
+
+      - name: Self-test of website-only.sh
+        run: scripts/test-website-only.sh
 
       - name: Self-test of swift-retry.sh
         run: scripts/test-swift-retry.sh
