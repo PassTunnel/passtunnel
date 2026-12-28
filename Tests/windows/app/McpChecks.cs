@@ -31,6 +31,13 @@ internal static class McpChecks
         ("mcp: at the end of the input it finishes what was asked", Finishes),
         ("mcp: Ctrl-C ends it, and what it began", Interrupted),
         ("mcp: it ends when an update waits for it", LeavesForUpdate),
+        ("mcp: a second connect of a profile follows the first, and sends nothing", Joins),
+        ("mcp: a connect after a disconnect is not what that ends", InTurn),
+        ("mcp: nothing of a connect goes on when it is answered", LetsGo),
+        ("mcp: an old failure is gone when somebody else has connected since", Forgets),
+        ("mcp: many questions at once, and few for the service", AsksLittle),
+        ("mcp: a server's words in what was not set are redacted", RedactsNotSet),
+        ("mcp: whoever does not read its output keeps nothing waiting", NobodyReads),
         ("mcp: in the help and among the commands", InHelp)
     ];
 
@@ -501,7 +508,15 @@ internal static class McpChecks
         Same(0, client.Heard().Count, "answers");
         Same((0, "disconnected"), (world.Service.Sessions.Count, client.State()), "what is left");
 
-        // One that nobody waits for is not ended by it.
+        // Also without `wait`, as long as it is not answered.
+        world.Pass(60);
+        Slow(world);
+        id = client.BeginTool("connect", """{"profile_id":"work","wait":false}""");
+        client.Send($$$"""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{{{id}}}}}""");
+        world.Pass(3);
+        Same((0, 0, "disconnected"), (client.Heard().Count, world.Service.Sessions.Count, client.State()), "what is left of the second");
+
+        // One that was answered goes on.
         world.Pass(60);
         Slow(world);
         id = client.BeginTool("connect", """{"profile_id":"work","wait":false}""");
@@ -565,8 +580,174 @@ internal static class McpChecks
         Same(0, client.Shell.Exit, "exit");
         Client.Failure(client.One(), "cancelled", "connect");
         // Started while it goes on.
-        var late = new Shell(world) { UpdateWaits = true }.Run("mcp");
-        Same(0, late.Exit, "exit");
+        var late = new Shell(world) { UpdateRuns = true }.Run("mcp");
+        That(late.Exit == 0 && late.Errors.Contains("being updated") && late.Raw == "", $"{late.Exit} {late.Errors}");
+    }
+
+    private static void Rejects(World world) => world.Service.Connect = _ =>
+    {
+        world.Service.End("work", null, "sign_in_refused", wasUp: false);
+        return Task.FromResult(new Reply("sign_in_refused", "wrong", SignInSent: true));
+    };
+
+    /// The real service goes on saying how the last one ended.
+    private static void Ended(World world) => world.Service.End("work", Reasons.Requested);
+
+    private static void Joins()
+    {
+        var (world, _) = Ready();
+        var client = new Client(world);
+        client.Tool("connect", Work);
+        client.Tool("disconnect", Work);
+        Ended(world);
+        // The code was used, so both would wait for the next one.
+        Rejects(world);
+        client.BeginTool("connect", Work);
+        client.BeginTool("connect", Work);
+        Same("connecting", (string?)client.Tool("connect", """{"profile_id":"work","wait":false}""")["state"], "without wait");
+        client.BeginTool("connect", """{"profile_id":"work","timeout_seconds":1}""");
+        world.Pass(1);
+        That(Client.Failure(client.One(), "timeout", "a short one").Contains("goes on"), "what becomes of the first");
+        world.Pass(120);
+        var answers = client.Heard();
+        Same(2, answers.Count, "answers");
+        foreach (var answer in answers) Client.Failure(answer, "credentials_rejected", "connect");
+        Same(2, ShellConnectChecks.Connects(world), "sign-ins, with the first one of all");
+    }
+
+    private static void InTurn()
+    {
+        var (world, _) = Ready();
+        Slow(world);
+        var client = new Client(world);
+        var first = client.BeginTool("connect", Work);
+        // All before the service has said anything about the end.
+        var end = new TaskCompletionSource<Reply>();
+        var usual = world.Service.Disconnect;
+        world.Service.Disconnect = () => { world.Service.Reset(); return end.Task; };
+        var ending = client.BeginTool("disconnect", Work);
+        var second = client.BeginTool("connect", Work);
+        Same(0, client.Heard().Count, "answers");
+        world.Service.End("work", Reasons.Requested, wasUp: false);
+        end.SetResult(new("disconnected"));
+        world.Pass(90);
+        var answers = client.Heard().ToDictionary(one => (int)one["id"]!);
+        Client.Failure(answers[first], "cancelled", "the first");
+        Same("disconnected", (string?)Client.Value(answers[ending], "disconnect")["state"], "the end");
+        Same("connected", (string?)Client.Value(answers[second], "connect")["state"], "the second");
+        Same((1, "connected"), (world.Service.Sessions.Count, client.State()), "what is there");
+    }
+
+    private static void LetsGo()
+    {
+        var (world, _) = Ready(isOpen: false);
+        var client = new Client(world);
+        client.Tool("connect", Work);
+        var asked = world.Service.All.Count;
+        world.Pass(60);
+        Same(asked, world.Service.All.Count, "requests while nobody asks");
+        // Its end is for the app to see and to write down.
+        var events = client.Tool("get_logs", Work)["events"]!.AsArray().Count;
+        world.Service.End("work");
+        world.Pass(60);
+        Same(events, client.Tool("get_logs", Work)["events"]!.AsArray().Count, "events");
+    }
+
+    private static void Forgets()
+    {
+        var (world, _) = Ready();
+        var client = new Client(world);
+        Rejects(world);
+        client.BeginTool("connect", """{"profile_id":"work","wait":false}""");
+        world.Pass(1);
+        client.Heard();
+        That(client.Tool("get_status", Work)["profiles"]![0]!["failure"] != null, "it is there at first");
+        world.Service.Reset();
+        world.Pass(60);
+        Shell.Start(world, "connect", "work").Ends(0);
+        world.Pass(60);
+        Shell.Start(world, "disconnect", "work").Ends(0);
+        Ended(world);
+        var status = client.Tool("get_status", Work)["profiles"]![0]!;
+        That((string?)status["state"] == "disconnected" && status["error"] == null && status["failure"] == null, $"{status}");
+    }
+
+    private static void AsksLittle()
+    {
+        // The app would ask too.
+        var (world, _) = Ready(isOpen: false);
+        var client = new Client(world);
+        var (open, most) = (0, 0);
+        world.Service.AnswersStatus = async () =>
+        {
+            most = Math.Max(most, ++open);
+            await Task.Delay(TimeSpan.FromSeconds(1), world.Time);
+            open--;
+            return new("not_connected");
+        };
+        for (var i = 0; i < 12; i++) client.BeginTool("get_status");
+        // One of them does not want to know any more.
+        client.Send("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}""");
+        // An answer of the service comes on another thread.
+        for (var i = 0; i < 9; i++)
+        {
+            world.Pass(1);
+            Thread.Sleep(20);
+        }
+        world.Pass(0);
+        Same((11, 2, 0), (client.Heard().Count, most, open), "answers, questions at once and what is left");
+    }
+
+    private static void RedactsNotSet()
+    {
+        var (world, _) = Ready();
+        world.Service.Connect = _ => Task.FromResult(FakeService.Connected with { LeftOut = [$"ifconfig-ipv6 {Password}: no IPv6"] });
+        // Somebody else has begun it, and only that one knows what it has sent.
+        world.Service.Put(new("connecting", ProfileId: "work"));
+        var client = new Client(world);
+        client.BeginTool("connect", Work);
+        world.Service.Put(FakeService.Connected with { ProfileId = "work", LeftOut = [$"ifconfig-ipv6 {Password}: no IPv6"] });
+        world.Pass(4);
+        var up = Client.Value(client.One(), "connect");
+        That(((string?)up["not_set"]![0])?.Contains("no IPv6") == true, $"{up}");
+    }
+
+    /// A pipe that is full. Real time.
+    private sealed class Full : Stream
+    {
+        public ManualResetEventSlim Reads { get; } = new();
+        public List<byte> Got { get; } = [];
+        public override void Write(byte[] part, int start, int length) { Reads.Wait(); Got.AddRange(part.AsSpan(start, length)); }
+        public override void Flush() { }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] part, int start, int length) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    private static void NobodyReads()
+    {
+        var pipe = new Full();
+        var lines = new LinesBehind(pipe, mayLeaveOut: false, most: 100);
+        lines.Add("first");
+        lines.Add(new('x', 200));
+        That(!lines.IsGone, "it gives up at once");
+        lines.Add("left out");
+        That(lines.IsGone, "it keeps everything");
+        var written = lines.End();
+        That(!written.IsCompleted, "it is written");
+        pipe.Reads.Set();
+        That(written.Wait(TimeSpan.FromSeconds(20)), "it does not end");
+        Same("first\n" + new string('x', 200) + "\n", Encoding.UTF8.GetString(pipe.Got.ToArray()), "what is read");
+        var errors = new Full();
+        var notes = new LinesBehind(errors, mayLeaveOut: true, most: 1);
+        foreach (var note in new[] { "one", "two", "three" }) notes.Add(note);
+        That(!notes.IsGone, "for what may be left out");
+        errors.Reads.Set();
     }
 
     private static void InHelp()

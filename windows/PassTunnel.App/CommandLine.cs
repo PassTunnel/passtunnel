@@ -39,7 +39,7 @@ internal static class CommandLine
             var around = new Around(
                 files, new Dpapi(), new(() => new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))), new PipeService(ServiceManager.IsInstalled),
                 TimeProvider.System, new ConsoleTerminal(), new OpenApp(DiskFiles.DefaultRoot), ClipboardHelper.Copy, new Computer(), UpdateInstaller.OfThisBuild.Own.ToString(),
-                Path.Combine(AppContext.BaseDirectory, "PassTunnel.exe"), () => new UpdateInstaller().WaitsForApp, stop.Token);
+                Path.Combine(AppContext.BaseDirectory, "PassTunnel.exe"), () => new UpdateInstaller() is { WaitsForApp: true, Last.ExitCode: null }, () => UpdateInstaller.IsAtWork, stop.Token);
             return OneThread.Run(() => Runner.Run(args, around, Environment.GetEnvironmentVariable, Update));
         }
         finally { Console.OutputEncoding = before; }

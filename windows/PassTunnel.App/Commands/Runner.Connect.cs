@@ -72,16 +72,23 @@ internal sealed partial class Runner
         if (await connecting.Over is { } failure) throw connecting.Problem ?? await Explain(profile, failure, networks);
 
         var up = connecting.Up!;
+        // A server can put anything into what it sends, and whoever only followed the connect of somebody else has it as it came.
+        string[] notSet = [];
+        if (connecting.NotSet.Count > 0)
+        {
+            var redactor = RedactorOf(profile);
+            notSet = [.. connecting.NotSet.Select(line => redactor.Redact(line)).OfType<string>()];
+        }
         if (asked.Json)
         {
             var status = StatusOf(profile, new("connected", up.Since, up.Address == Texts.NotReported ? null : up.Address, up.ConnectMilliseconds, TunnelStatus.EndOf(profile.Id, reply)));
             if (overlaps.Count > 0) status["warnings"] = JsonSerializer.SerializeToNode(overlaps.Select(other => Report(profile, other.Other, other.Overlap)), CommandLine.Json);
-            if (connecting.NotSet.Count > 0) status["not_set"] = JsonSerializer.SerializeToNode(connecting.NotSet.Select(Shown), CommandLine.Json);
+            if (notSet.Length > 0) status["not_set"] = JsonSerializer.SerializeToNode(notSet.Select(Shown), CommandLine.Json);
             WriteJson(status);
         }
         else WriteLine($"Connected: {NameOf(profile)} ({up.Address})");
         // Of the server, so in quotation marks.
-        foreach (var line in connecting.NotSet) Say($"Warning: Windows did not set {Plain.Quote(line)}.");
+        foreach (var line in notSet) Say($"Warning: Windows did not set {Plain.Quote(line)}.");
 
         if (from.App.IsRunning) await from.App.Tell(new());
         else if (!asked.NoApp && from.App.Open() is { } reason) Say(reason);

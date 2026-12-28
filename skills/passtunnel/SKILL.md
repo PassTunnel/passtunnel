@@ -100,6 +100,8 @@ The beta for Windows has OpenVPN and accounts. The rules above hold there too, w
   For `helper_not_installed` and `helper_unavailable`, pass on what the message says. A restart of the PC, or the installer
   again, is what the user can try. Over SSH the service refuses everybody.
 - `connect` can return `not_set`, what Windows did not set, such as a route: tell the user.
+- `failure` in a status is of the last attempt, whoever made it: the app, a terminal or this server.
+- `passtunnel update` exits `10` when the installer was started and goes on by itself. That is no failure.
 - An update ends the MCP server. If the tools stop answering, the user starts it again in the client.
 - The user's files are in `%LOCALAPPDATA%\PassTunnel`. Do not read them.
 

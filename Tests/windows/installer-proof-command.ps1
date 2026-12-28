@@ -285,16 +285,36 @@ Step 'an assistant connects and disconnects with the MCP server, which ends with
     Assert-NoTunnel 'after the end'
     Stop-AppOf $seat
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    # As if Setup was at work: its note, and a program with the name and in the place of the installer.
     $key = 'HKLM:\SOFTWARE\PassTunnel'
+    $before = (Get-ItemProperty $key).LastUpdate
+    $folder = "$(Split-Path (Split-Path $command)).update"
+    if (Test-Path -LiteralPath $folder) { throw "$folder is there already." }
+    New-Item -ItemType Directory $folder | Out-Null
+    Copy-Item "$env:SystemRoot\System32\cmd.exe" "$folder\installer.exe"
     try {
         $last = Invoke-Mcp @(, @('get_status', @{})) {
             for ($i = 0; $i -lt 100 -and !@(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count; $i++) { Start-Sleep -Milliseconds 100 }
             Start-Sleep 8
             if (!@(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count) { throw 'It does not wait for more.' }
+            # One that was left by a Setup that is gone means nothing.
             Set-ItemProperty $key WaitsForApp 1 -Type DWord
+            Start-Sleep 8
+            if (!@(Get-Process -Name passtunnel -ErrorAction SilentlyContinue | Where-Object Path -eq $command).Count) { throw 'It ends for a note that is old.' }
+            $script:setup = Start-Process "$folder\installer.exe" '/c ping -n 120 127.0.0.1' -WindowStyle Hidden -PassThru
+            Set-ItemProperty $key LastUpdate "9.9.9 - $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
         }
+        # A client that starts it again at once.
+        Remove-ItemProperty $key WaitsForApp
+        $again = Invoke-Seat $seat 'run' $command @('mcp')
+        if ($again.code -ne 0 -or $again.said -cnotlike '*being updated*') { throw "It starts while the files are exchanged: $($again.said)" }
     }
-    finally { Remove-ItemProperty $key WaitsForApp -ErrorAction SilentlyContinue }
+    finally {
+        Remove-ItemProperty $key WaitsForApp -ErrorAction SilentlyContinue
+        if ($null -ne $before) { Set-ItemProperty $key LastUpdate $before } else { Remove-ItemProperty $key LastUpdate -ErrorAction SilentlyContinue }
+        if ($script:setup) { taskkill /t /f /pid $script:setup.Id | Out-Null; $script:setup.WaitForExit(10000) | Out-Null }
+        Remove-Item -LiteralPath $folder -Recurse -Force
+    }
     if ($last.errors -cnotlike '*being updated*') { throw "It ended without a reason: $($last.errors)" }
     "one sign-in, and it made way for an update $($clock.Elapsed.TotalSeconds.ToString('0')) s after its start"
 }

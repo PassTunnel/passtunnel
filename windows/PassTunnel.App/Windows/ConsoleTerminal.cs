@@ -43,6 +43,10 @@ internal sealed class ConsoleTerminal : ITerminal
         catch (IOException) { return null; }
     });
 
+    /// Not by `Console.Out`: whoever ends the program would wait for a line that nobody reads.
+    public (ILines Output, ILines Errors) Behind() =>
+        (new LinesBehind(Console.OpenStandardOutput(), mayLeaveOut: false), new LinesBehind(Console.OpenStandardError(), mayLeaveOut: true));
+
     /// Key by key, because Windows shows a line while it is typed.
     public Task<string?> Ask(string question, bool isShown = false)
     {

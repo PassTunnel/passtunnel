@@ -3,6 +3,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using PassTunnel.App.Live;
+using PassTunnel.ServiceClient;
 
 namespace PassTunnel.App.Commands;
 
@@ -10,7 +12,7 @@ namespace PassTunnel.App.Commands;
 /// name: it holds what docs/WINDOWS_APP.md says of that one. There is none that gives out a code or a secret, and none that changes a profile.
 /// <param name="noApp">Leaves the app closed after a connect.</param>
 /// <param name="stop">The server ends.</param>
-internal sealed partial class McpTools(Around from, bool allowConnect, bool noApp, Action<string> log, CancellationToken stop)
+internal sealed partial class McpTools(Around around, bool allowConnect, bool noApp, Action<string> log, CancellationToken stop)
 {
     /// Letters as they are, because the reader pays for each. The names of the fields are in order already.
     public static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -20,14 +22,30 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
     /// Without `wait`: long enough to hear of what fails at once.
     private static readonly TimeSpan aMoment = TimeSpan.FromSeconds(1);
 
-    /// The connects of this server that are not over. A connect that waits for a code is known to nobody else.
-    private readonly List<(string Id, CancellationTokenSource Cancel, Task Running)> connecting = [];
+    private readonly Around from = around with { Service = new FewQuestions(around.Service) };
+
+    /// A connect of this server that is not over. One that waits for a code is known to nobody else.
+    private sealed class Own(string id, CancellationTokenSource cancel)
+    {
+        public string Id => id;
+        public CancellationTokenSource Cancel => cancel;
+        public bool IsEnding => cancel.IsCancellationRequested;
+        public Task<JsonNode> Running { get; set; } = null!;
+
+        /// When it is no longer in the list.
+        public Task Over { get; set; } = null!;
+    }
+
+    private readonly List<Own> connecting = [];
+
+    /// The disconnects that are not over.
+    private readonly List<(string Id, Task Over)> ending = [];
 
     /// What else goes on without anybody who waits for it.
     private readonly List<Task> beside = [];
 
-    /// Why the last connect without `wait` came to nothing, for profiles that nothing was tried with since.
-    private readonly Dictionary<string, JsonObject> failures = [];
+    /// Why the last connect without `wait` came to nothing, and when, for profiles that nothing was tried with since.
+    private readonly Dictionary<string, (JsonObject Error, DateTimeOffset At)> failures = [];
 
     /// A tool that does not do what it was asked for.
     private sealed class Refused(JsonObject error) : Exception
@@ -36,6 +54,9 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
     }
 
     private static Refused Wrong(string message) => new(new() { ["code"] = "invalid_argument", ["message"] = message });
+
+    private static Refused Cancelled() => new(new() { ["code"] = "cancelled", ["message"] = "Cancelled." });
+    private static Refused NotInTime(string message) => new(new() { ["code"] = "timeout", ["message"] = message });
 
     // MARK: calls
 
@@ -91,12 +112,10 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
             case "connect":
                 var (profileId, waits, limit) = given.Change();
                 log($"connect {profileId}");
-                failures.Remove(profileId);
                 return await Connect(profileId, waits, limit, cancel);
             case "disconnect":
                 (profileId, waits, limit) = given.Change();
                 log($"disconnect {profileId}");
-                failures.Remove(profileId);
                 return await Disconnect(profileId, waits, limit, cancel);
             default:
                 throw Wrong($"Unknown tool: {name}");
@@ -107,7 +126,7 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
     private async Task<JsonNode> Ask(Invocation asked, CancellationToken cancel)
     {
         var said = new Captured();
-        await Runner.Run(asked with { Json = true, NoInput = true, NoApp = noApp }, @from with { Terminal = said, Cancel = cancel });
+        await UntilOver.Run(() => Runner.Run(asked with { Json = true, NoInput = true, NoApp = noApp }, @from with { Terminal = said, Cancel = cancel }));
         var answer = JsonNode.Parse(said.Text)!;
         // The `error` of a profile's status is a text.
         return answer is JsonObject { Count: 1 } whole && whole["error"] is JsonObject error ? throw new Refused(Alone(error)) : answer;
@@ -124,17 +143,25 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
     private JsonObject WithOwn(JsonObject status)
     {
         var id = (string)status["id"]!;
-        if ((string?)status["state"] != "disconnected") return status;
-        if (connecting.Any(one => one.Id == id))
+        if ((string?)status["state"] != "disconnected")
+        {
+            failures.Remove(id);
+            return status;
+        }
+        // The app or a terminal has tried it since.
+        if (failures.TryGetValue(id, out var own) && status["last_end"]?["at"] is { } at
+            && DateTimeOffset.Parse((string)at!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) > own.At) failures.Remove(id);
+        if (connecting.Any(one => one.Id == id && !one.IsEnding))
         {
             status["state"] = "connecting";
             status.Remove("error");
             status.Remove("failure");
         }
-        else if (failures.TryGetValue(id, out var error))
+        else if (failures.TryGetValue(id, out var last))
         {
-            status["error"] = error["message"]!.DeepClone();
-            if (error["failure"] is { } failure) status["failure"] = failure.DeepClone();
+            status["error"] = last.Error["message"]!.DeepClone();
+            status.Remove("failure");
+            if (last.Error["failure"] is { } failure) status["failure"] = failure.DeepClone();
         }
         return status;
     }
@@ -143,52 +170,104 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
 
     private async Task<JsonObject> Connect(string id, bool waits, int limit, CancellationToken cancel)
     {
-        // Without `wait` it goes on when the request is over.
-        var own = CancellationTokenSource.CreateLinkedTokenSource(waits ? cancel : stop);
-        var running = Ask(new("connect") { Id = id, Timeout = limit }, own.Token);
-        (string, CancellationTokenSource, Task) entry = (id, own, running);
-        connecting.Add(entry);
-        var over = Over();
+        // A second one of the same profile would send another sign-in when the first is rejected.
+        if (connecting.Find(one => one.Id == id && !one.IsEnding) is { } there)
+        {
+            if (!waits) return await Status(id, cancel);
+            await Within(there.Over, limit, cancel, $"“{id}” did not connect within {limit} seconds. The attempt that was already under way goes on.");
+            return Alone((await there.Running).AsObject());
+        }
+        // One that comes after a disconnect begins after it, and is not what that ends.
+        Task[] before = [.. connecting.Where(one => one.Id == id).Select(one => one.Over), .. ending.Where(one => one.Id == id).Select(one => one.Over)];
+        failures.Remove(id);
+        var source = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        // Without `wait` it goes on when the request is over, but not if that is taken back before its answer.
+        var taken = cancel.Register(source.Cancel);
+        var own = new Own(id, source);
+        own.Running = Begin();
+        connecting.Add(own);
+        own.Over = Over();
         if (!waits)
         {
-            beside.Add(over);
-            await Task.WhenAny(over, Task.Delay(aMoment, from.Time, cancel));
-            if (!over.IsCompleted) return await Status(id, cancel);
+            Keep(own.Over);
+            await Task.WhenAny(own.Over, Task.Delay(aMoment, from.Time, cancel));
+            taken.Dispose();
+            if (!own.Over.IsCompleted) return await Status(id, cancel);
         }
-        await over;
-        return Alone((await running).AsObject());
+        await own.Over;
+        return Alone((await own.Running).AsObject());
+
+        async Task<JsonNode> Begin()
+        {
+            if (before.Length > 0) await Within(Task.WhenAll(before), limit, source.Token, $"“{id}” did not connect within {limit} seconds, because its last connection did not end. Your sign-in was not sent.");
+            return await Ask(new("connect") { Id = id, Timeout = limit }, source.Token);
+        }
 
         async Task Over()
         {
-            try { await running; }
-            catch (Refused e) when (!waits) { failures[id] = e.Error; }
+            try { await own.Running; }
+            catch (Refused e) when (!waits) { failures[id] = (e.Error, from.Time.GetUtcNow()); }
             catch (Exception) { }
-            connecting.Remove(entry);
-            own.Dispose();
+            connecting.Remove(own);
+            taken.Dispose();
+            source.Dispose();
         }
     }
 
     private async Task<JsonObject> Disconnect(string id, bool waits, int limit, CancellationToken cancel)
     {
-        var ending = End(waits ? cancel : stop);
+        var source = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var taken = cancel.Register(source.Cancel);
+        var running = End();
+        var over = Quiet(running);
+        ending.Add((id, over));
+        var gone = Over();
         if (!waits)
         {
-            beside.Add(Quiet(ending));
-            await Task.WhenAny(ending, Task.Delay(aMoment, from.Time, cancel));
-            if (!ending.IsCompleted) return await Status(id, cancel);
+            Keep(gone);
+            await Task.WhenAny(gone, Task.Delay(aMoment, from.Time, cancel));
+            taken.Dispose();
+            if (!gone.IsCompleted) return await Status(id, cancel);
         }
-        return await ending;
+        await gone;
+        return await running;
 
-        async Task<JsonObject> End(CancellationToken cancel)
+        async Task<JsonObject> End()
         {
+            var late = $"“{id}” did not disconnect within {limit} seconds.";
+            var start = from.Time.GetTimestamp();
             // Its own first, as with Ctrl-C: one that waits for a code would begin afterwards.
             var own = connecting.Where(one => one.Id == id).ToList();
             foreach (var one in own) one.Cancel.Cancel();
-            foreach (var one in own) await Quiet(one.Running);
+            if (own.Count > 0) await Within(Task.WhenAll(own.Select(one => one.Over)), limit, source.Token, late);
             // Nobody has to hear of a failure that he has asked for.
             failures.Remove(id);
-            return Alone((await Ask(new("disconnect") { Id = id, Timeout = limit }, cancel)).AsObject());
+            var left = limit - (int)from.Time.GetElapsedTime(start).TotalSeconds;
+            return left < 1 ? throw NotInTime(late) : Alone((await Ask(new("disconnect") { Id = id, Timeout = left }, source.Token)).AsObject());
         }
+
+        async Task Over()
+        {
+            await over;
+            ending.Remove((id, over));
+            taken.Dispose();
+            source.Dispose();
+        }
+    }
+
+    /// Ends only the wait, and not what is waited for.
+    private async Task Within(Task work, int limit, CancellationToken cancel, string late)
+    {
+        try { await work.WaitAsync(TimeSpan.FromSeconds(limit), from.Time, cancel); }
+        catch (TimeoutException) { throw NotInTime(late); }
+        catch (OperationCanceledException) { throw Cancelled(); }
+    }
+
+    private async void Keep(Task task)
+    {
+        beside.Add(task);
+        await Quiet(task);
+        beside.Remove(task);
     }
 
     private static async Task Quiet(Task task)
@@ -259,6 +338,45 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
 
     [GeneratedRegex(@"\A[a-z0-9]+(-[a-z0-9]+)*\z")] private static partial Regex ProfileId();
 
+    /// The service hangs up on a user who has more than a few requests open. A client can ask for many things at once, and a connect must not be the one that is
+    /// refused.
+    private sealed class FewQuestions(IService service) : IService
+    {
+        private const int Most = 2;
+        private readonly Queue<TaskCompletionSource> waiting = [];
+        private int open;
+
+        // Not of the one command that asks, which can be over before its answer comes.
+        private readonly SynchronizationContext? thread = SynchronizationContext.Current;
+
+        public Task<Reply> Send(Request request, Func<bool>? isUnwanted = null)
+        {
+            if (request.Op != "status") return service.Send(request, isUnwanted);
+            var before = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(thread);
+            try { return Ask(); }
+            finally { SynchronizationContext.SetSynchronizationContext(before); }
+
+            async Task<Reply> Ask()
+            {
+                if (open < Most) open++;
+                else
+                {
+                    var turn = new TaskCompletionSource();
+                    waiting.Enqueue(turn);
+                    await turn.Task;
+                }
+                try { return await service.Send(request, isUnwanted); }
+                finally
+                {
+                    // Whoever is next has this place.
+                    if (waiting.TryDequeue(out var next)) next.SetResult();
+                    else open--;
+                }
+            }
+        }
+    }
+
     /// Nobody sits at it, and only the result counts: what is said on the way can have the words of a server.
     private sealed class Captured : ITerminal
     {
@@ -272,5 +390,6 @@ internal sealed partial class McpTools(Around from, bool allowConnect, bool noAp
         public bool HasInput => false;
         public Task<byte[]?> ReadInput() => Task.FromResult<byte[]?>([]);
         public Task<byte[]?> ReadSome() => Task.FromResult<byte[]?>(null);
+        public (ILines Output, ILines Errors) Behind() => throw new NotSupportedException();
     }
 }

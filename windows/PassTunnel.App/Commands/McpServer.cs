@@ -35,31 +35,30 @@ internal sealed class McpServer
     /// <returns>The exit code.</returns>
     public static async Task<int> Run(Invocation asked, Around from)
     {
+        var (output, errors) = from.Terminal.Behind();
+        void Log(string text) => errors.Add($"passtunnel mcp: {Invocation.Shown(text)}");
+        const string updating = "PassTunnel is being updated, so this server ends. Start it again afterwards.";
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(from.Cancel);
+        using var over = new CancellationTokenSource();
+        // Some clients start it again at once, and then it would be in the way of the files (issue #462).
+        if (from.UpdateRuns())
+        {
+            Log(updating);
+            stop.Cancel();
+            await Written();
+            return 0;
+        }
         // Before the first read: a library can look at the input while Windows loads it, and would wait there for the next message.
         try { _ = from.Library.Value; }
         // Each tool says so then.
         catch (Exception) { }
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(from.Cancel);
-        using var over = new CancellationTokenSource();
-        var (output, errors) = (from.Terminal.Output, from.Terminal.Errors);
-        var isGone = false;
-        void Log(string text)
-        {
-            try { errors.WriteLine($"passtunnel mcp: {Invocation.Shown(text)}"); }
-            catch (IOException) { }
-        }
         var tools = new McpTools(from, asked.AllowConnect, asked.NoApp, Log, stop.Token);
-        var server = new McpServer(tools, from.Version, line =>
-        {
-            // Nothing else ends a line of the protocol, on no system.
-            try { if (!isGone) output.Write(line + "\n"); }
-            catch (IOException) { isGone = true; }
-        }, Log, stop.Token);
+        var server = new McpServer(tools, from.Version, output.Add, Log, stop.Token);
         Log($"ready ({(asked.AllowConnect ? "connect and disconnect allowed" : "read-only")}), protocol {string.Join(", ", versions)}");
 
         var leaving = Leaving();
         var lines = new LineReader(LongestLine);
-        while (!isGone)
+        while (!output.IsGone)
         {
             var reading = from.Terminal.ReadSome();
             await Task.WhenAny(reading, leaving);
@@ -70,9 +69,20 @@ internal sealed class McpServer
         }
         while (server.open.Count > 0) await server.open.Values.First().Answering;
         await tools.Drain();
+        await Written();
         over.Cancel();
         await leaving;
         return from.Cancel.IsCancellationRequested ? CommandProblem.Interrupted : 0;
+
+        // For as long as somebody may still read it, but an update does not wait for that.
+        async Task Written()
+        {
+            var written = Task.WhenAll(output.End(), errors.End());
+            var stopped = new TaskCompletionSource();
+            await using var _ = stop.Token.Register(() => stopped.TrySetResult());
+            await Task.WhenAny(written, stopped.Task);
+            if (!written.IsCompleted) await Task.WhenAny(written, Task.Delay(TimeSpan.FromSeconds(2), from.Time));
+        }
 
         // Ctrl-C, or an update that waits for every program of this folder to end (docs/WINDOWS_INSTALLER.md). A client keeps its server for days.
         async Task Leaving()
@@ -81,7 +91,7 @@ internal sealed class McpServer
             {
                 using var either = CancellationTokenSource.CreateLinkedTokenSource(from.Cancel, over.Token);
                 while (!from.UpdateWaits()) await Task.Delay(TimeSpan.FromSeconds(5), from.Time, either.Token);
-                Log("PassTunnel is being updated, so this server ends. Start it again afterwards.");
+                Log(updating);
                 stop.Cancel();
             }
             catch (OperationCanceledException) { }

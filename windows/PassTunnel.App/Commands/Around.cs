@@ -7,10 +7,11 @@ namespace PassTunnel.App.Commands;
 /// <param name="Library">Only loaded by a command that needs it: `version` and `help` also work without the file.</param>
 /// <param name="Copy">Puts a secret on the clipboard, which is emptied after so many seconds. False if either cannot be done.</param>
 /// <param name="UpdateWaits">For this program to end, as for every one of PassTunnel. Only one that would run for long has to ask.</param>
+/// <param name="UpdateRuns">Then such a one must not begin: it would be in the way of the files.</param>
 /// <param name="Cancel">Ctrl-C.</param>
 internal sealed record Around(
     IFiles Files, IProtector Protector, Lazy<Library> Library, IService Service, TimeProvider Time, ITerminal Terminal, IOpenApp App,
-    Func<string, int, bool> Copy, IComputer Computer, string Version, string AppPath, Func<bool> UpdateWaits, CancellationToken Cancel);
+    Func<string, int, bool> Copy, IComputer Computer, string Version, string AppPath, Func<bool> UpdateWaits, Func<bool> UpdateRuns, CancellationToken Cancel);
 
 /// Who started the command: a person at a terminal, or another program.
 internal interface ITerminal
@@ -35,6 +36,21 @@ internal interface ITerminal
 
     /// What has come since the last time, or as soon as there is anything. Null when there will be nothing more.
     Task<byte[]?> ReadSome();
+
+    /// The same two for a command that must go on when nobody reads what it says. It uses nothing else then.
+    (ILines Output, ILines Errors) Behind();
+}
+
+/// Lines that are written as fast as somebody reads them, while the command goes on. They end with "\n" alone.
+internal interface ILines
+{
+    void Add(string line);
+
+    /// Nobody reads any more, or not nearly fast enough.
+    bool IsGone { get; }
+
+    /// Nothing comes after this. Done when all is written.
+    Task End();
 }
 
 /// The app of this user, which can be open or not. No command depends on it: it hears what happens and can always ask the service itself.
