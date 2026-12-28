@@ -522,7 +522,7 @@ The result must be the line in `PassTunnel-X.Y.Z-Windows-SHA256SUMS.txt`. A work
 **Later**, nothing has to be designed again: `build-windows-installer.ps1 -SignWith script.ps1` calls the script with the path of each file that is not signed yet: our
 programs and DLLs one by one before the file list is made, the uninstaller while NSIS makes it, and the finished installer. SignPath Foundation signs open source projects
 without a fee (<https://signpath.org/terms>). Its terms want an automatic build from the public source, no parts that are not open source except
-system libraries, its name as the publisher, and a [code signing policy](https://passtunnel.github.io/windows/#code-signing) on the website. Whether Microsoft's Visual C++ files and the runtime count as system libraries is **a question to ask them**.
+system libraries, its name as the publisher, a code signing policy on the website (issue 493 has the text), and a project that is known in public. PassTunnel has no certificate from there. Whether Microsoft's Visual C++ files and the runtime count as system libraries is **a question to ask them**.
 
 ## Version
 
