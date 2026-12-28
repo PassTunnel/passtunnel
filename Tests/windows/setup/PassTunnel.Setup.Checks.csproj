@@ -5,6 +5,8 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <!-- When the window of an update says what (windows/PassTunnel.UpdateWindow). The rest of that program is only for Windows. -->
+    <Compile Include="../../../windows/PassTunnel.UpdateWindow/Watch.cs" Link="Watch.cs" />
     <ProjectReference Include="../../../windows/PassTunnel.Setup/PassTunnel.Setup.csproj" />
   </ItemGroup>
 </Project>

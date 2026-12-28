@@ -314,6 +314,7 @@ rest is, and the entry in "Installed apps" stays, so that it can be tried again.
 
 Since issue #430 the app finds the updates that are meant for it and installs one with a click, and `passtunnel update` does the same with the same code (`Live/Updater.cs`).
 With "Install updates automatically", which is on at first, the app also does it [by itself](#by-itself), with nothing to see (issue #449).
+In both ways the service has it installed. Neither the app nor the command asks Windows for an administrator, and whatever there is to say, PassTunnel says in its own window or in the terminal (issue #485).
 
 ### Finding one
 
@@ -361,29 +362,46 @@ signed, so no other true file of ours can be passed off as this version, and not
 
 ### One click
 
-1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, it says that too, and not who or with what: the service keeps that to itself, but Windows tells everybody which programs
-   run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
-   A yes is for the end of all VPN connections on this PC, because the setup ends whatever there is, and the question says so. The app itself ends only those of this user that were there then, each by its name (`sessionId`). `disconnect` carries that name, and the service compares it in the step that ends the connection. If another one of this user has come since, that one goes on, and the update stops. This counts until an administrator approves in Windows: from then on everything ends, also what has begun meanwhile.
+1. **Question.** If the user is connected, the app says that the connection ends. If another user of the PC is, or has the app open, it says that somebody is, not who or with what, and downloads nothing: the service keeps that to
+   itself, but Windows tells everybody which programs run, and there is one `openvpn.exe` of ours for each connection. "Cancel" changes nothing. If a connection comes up while it downloads, it asks then.
+   A yes ends only connections of this user. While another user is connected there is no update, also with a yes. The app ends those of this user that were there then, each by its name (`sessionId`). `disconnect` carries that name, and the service compares it in the step that ends the connection. If another one of this user has come since, that one goes on, and the update stops.
 2. **Download.** First the `.update` file, at most 4 KiB. If its signature is wrong, or it is about another version, the installer is not even fetched. Then the installer, at most as long as was signed, with its hash
    compared. Both go to `%LOCALAPPDATA%\PassTunnel\update`. GitHub sends downloads to a server of its own once: only `https` to `*.githubusercontent.com` is followed. 20 seconds without a byte end it, and so do two hours.
-3. **The service takes it**, and Windows asks nothing ([below](#by-itself)). Only if the service cannot be reached, or does not take it because of its state, does **Windows ask for administrator rights**, once, for `PassTunnel.Setup.exe` in the installed folder. It is told the version and the hash that the user has seen, and whether a connection may end.
+3. **The service takes it** through its pipe ([The request](#the-request)), and starts `PassTunnel.Setup.exe` in the installed folder with the version and the hash that the user has seen. If the service cannot be reached or does not take it, the app says why, and nothing has changed ([When the service does not do it](#when-the-service-does-not-do-it)).
    Before the download the app has looked once more. If there is another version now than the one that was clicked, it shows that one and waits for another click.
-4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads the download with the
-   rights of the person at the desktop, so that a link there leads to nothing that person cannot read. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
+4. **Checked again, as administrator, by the program that starts it.** Setup makes `%ProgramFiles%\PassTunnel.update`, which administrators alone can open, and goes on as a copy of itself there. That one reads what the
+   service has written to `state\update`, which no user can change. The signature must be ours, the version newer than the installed one, and version and hash those of step 3. The installer is
    compared before a byte of it is written, copied, and the copy compared again. It is then started without closing the file in between, so nobody can change it. Whatever was in the folder before is deleted, never started.
    The copy starts it only when the first Setup says so. That one waits 4 minutes at most, and then ends the copy without having said it.
    After the word nobody ends the copy, because it alone brings everything back. If it has not started the installer within a minute, the app calls it failed, but the installer can still start, and then goes on by the rules below.
-5. **The installer runs** from there with `/UPDATE`: a window with the progress and nothing to click, and the rules under [Installing](#installing), so that a failure brings the old version back. If it fails, it says why.
-   If there is a connection of anybody now, or one is being prepared, and nobody has agreed to end it, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
-6. **Afterwards** the app opens again if the installer has closed it, not if the user had, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
+5. **The installer runs** from there with `/S /UPDATE`, without a window, and with the rules under [Installing](#installing), so that a failure brings the old version back.
+   If there is a connection of anybody now, or one is being prepared, it stops before it changes anything, with the exit code 27. It adds nobody to the group, and refuses `/USER=`.
+6. **Afterwards** the app opens again if it was open when Setup began to wait for it, not if the user had closed it before, `%ProgramFiles%\PassTunnel.update` is deleted, and how it ended is written to `HKLM\SOFTWARE\PassTunnel`, `LastUpdate`, which `passtunnel update --check` reads.
 
-Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can, unless it was there before the click, and still offers the page. How long the installer takes has no limit, because it can show a message that
-somebody has to read. Until that is closed, `update --check` says `installing`, as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
-"Cancel" and Ctrl+C work until the service or Windows is asked.
+Whatever goes wrong before step 5 changes nothing: the app says it in a sentence, deletes the download as far as it can, unless it was there before the click, and still offers the page. `update --check` says `installing` as long as the copy or the installer runs, by their full paths. If both are gone without a result, it says `failed`.
+As long as a dialog or a profile that is just being added is open, the app keeps the download and says that it waits for that.
+"Cancel" and Ctrl+C work until the service is asked.
+
+#### When the service does not do it
+
+The app says it in its window, beside every page, and `passtunnel update` with the exit code 9. No question of Windows and no window of the installer comes instead, and nothing has changed.
+
+| | What helps |
+|---|---|
+| the service does not answer | start it, or run the installer by hand |
+| the user is not in the group `PassTunnel Users` | an administrator adds the user, or runs the installer by hand |
+| another user is connected, or has the app open | wait until that is over |
+| an update has failed less than an hour ago, or this user has sent five in an hour | wait, or run the installer by hand |
+| files are in use | end the program that has them open |
+
+The installer from the release page always works, and Windows asks for an administrator then, as for the first installation.
+
+Up to 1.9.2-beta.5 the app asked Windows for an administrator in these cases, and the installer had a window with the progress. An update from such a version still goes that way, because the app and the Setup that start it are the old ones. Setup still takes `update VERSION SHA256` from an administrator, with the same checks, but nothing
+of PassTunnel starts it like that. It then reads the download with the rights of the person at the desktop, so that a link there leads to nothing that person cannot read, and starts the installer with `/UPDATE` alone. That one says in a message why it has failed, and has no limit in time, because somebody has to read it.
 
 ### By itself
 
-Issue #449. No question of Windows, no window, no message. The service does what needs an administrator.
+Issue #449. No question of Windows, no window, no message. The service does what needs an administrator. Whoever has the app's window open sees beside every page that an update is being downloaded or is ready to install.
 
 **When.** The app downloads the update right after the daily look that has found it, or, when the user has looked for it, as soon as the window is closed. It checks it, and keeps it in `%LOCALAPPDATA%\PassTunnel\update`, across restarts too. It asks the service to install it as soon as all of this has held for two minutes:
 
@@ -394,18 +412,20 @@ Issue #449. No question of Windows, no window, no message. The service does what
 - the last try is long enough ago: 10 minutes after one that only came at a bad moment, 1, 6 and then 24 hours after one that failed. If Setup has begun and then found files in use or a connection (25, 27), or the app has closed and Setup gave up all the same (28), it is 10 minutes, 1 and 6 hours. After it
   has worked for nothing four times, whatever the reasons were, the app does not try that version by itself any more, so that something that stays in the way does not keep the PC busy again and again. When the app itself was in the way, because the user has opened the window, that does not count. A newer version or a click starts anew
 
-The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row, or when it has given up, the settings say so in a quiet line, and nothing else does. What the last look has found is in `updates.json`, so a restart in between, or a look by the user, which puts off the daily one, does not
+The app keeps the last one in `%LOCALAPPDATA%\PassTunnel\attempts.json`, so it holds over a restart. After three failures in a row, or when it has given up, the window says so in a quiet line, and nothing else does. What the last look has found is in `updates.json`, so a restart in between, or a look by the user, which puts off the daily one, does not
 put off the update for a day. Up to 1.9.2-beta.2 it did (issue #462). The `.update` file of the daily look is used again and not downloaded a second time, also after a restart. After a look by the user it is read before the installer, once for a version, so the number of its downloads means nearly what it meant before. If the installer cannot be downloaded, it is tried again after an hour. The download is deleted when it is not wanted any more: one of the two settings is off, betas are off, or the
-newest release is another one. If a click comes during the download, the click has the last word.
+newest release is another one. A click during the download joins it, and a click afterwards uses what is there, so the app is only away while the files are exchanged. From then on it is an update by a click, and the app comes back with its window.
 
-**The request.** `{"op":"update","statement":"…","background":true}` on the pipe of the service, which knows the user as with [every request](WINDOWS_PRIVILEGED_SERVICE.md#updates). `statement` is the `.update` file. There is no path, no word for a command line and no way
+#### The request
+
+`{"op":"update","statement":"…","background":true}` on the pipe of the service, which knows the user as with [every request](WINDOWS_PRIVILEGED_SERVICE.md#updates). `statement` is the `.update` file. There is no path, no word for a command line and no way
 to ask for the end of a connection.
 
 1. The service checks the signature with the key it was built with, and that the version is newer than the installed one. It answers `send_installer`.
 2. The client writes the installer into the pipe: as many bytes as were signed, and nothing around them. So the service opens no file of a user.
 3. The service writes them to `state\update` in its own folder, which administrators alone can open, and compares the hash. Then it runs
    `PassTunnel.Setup.exe update VERSION SHA256 --for SESSION SID [--background]`. Session and SID are those of the client's token.
-4. Setup does steps 4 to 6 of [One click](#one-click), with `state\update` in the place of the download, and `/S /UPDATE` for the installer. The second reply is `update_started`, and the app stays until Setup waits for it (below). Then it ends itself if it is still idle and the update is still wanted.
+4. Setup does steps 4 to 6 of [One click](#one-click). The second reply is `update_started`, and the app stays until Setup waits for it (below). Then it ends itself if it is still idle and the update is still wanted.
 
 | Reply | |
 |---|---|
@@ -415,18 +435,29 @@ to ask for the end of a connection.
 | `update_in_progress` | another update is at work |
 | `already_connected`, `in_use`, `service_stopping` | there is a connection of this user or of another one; the service ends |
 | `app_open` | the app is open in the Windows session of somebody else |
-| `update_later` | this user has sent 5 installers in an hour, or an update has failed less than an hour ago |
+| `update_later` | this user has sent 5 installers in an hour, or an update has failed less than an hour ago. It comes before the replies about a connection, so that nobody ends one for nothing |
 | `update_failed` | Setup has not started it; the exit code is in `detail` |
 
 **A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
 
 **The app stays until it is in the way** (issue #462). The installer has to unpack, and to ask Windows who has files open, which has taken more than a minute on a real PC. Up to 1.9.2-beta.2 the app ended as soon as the installer ran. So after a click nothing was left that
 showed that an update is at work, the user opened the app again, and the setup gave up with 28. Now Setup writes the value `WaitsForApp` when it has looked at everything and only waits for the app, and takes it away when it goes on or gives up. The app looks every
-second after a click, and every five seconds otherwise, and ends when it is there. Until then the settings say that the installer runs, and if Setup gives up before that, the app says so and has never been closed.
+second after a click, and every five seconds otherwise, and ends when it is there. Until then the window says that the installer runs, and if Setup gives up before that, the app says so and has never been closed.
 The app that does this is the installed one, so it begins with the update after the first version that has it. An older app ends at once, as before.
 
-**An app that is opened while the files are exchanged** ends at once, before it opens anything, if `LastUpdate` says that an update is at work and its programs run. Otherwise it would be one of the programs that Setup waits for. "PassTunnel is being updated" is then shown by Windows, not by a program of ours, for a
-minute at most. At the start of Windows (`--background`) nothing is shown.
+**Something is seen meanwhile** (issue #482). Between the end of the app and the start of the next one nothing of it is on the screen, for as long as the files are exchanged. So whoever has the window open when Setup waits for it sees
+another one in its place: `PassTunnel.Update.exe` (`windows/PassTunnel.UpdateWindow`), a native program of its own without a runtime beside it. With the window closed or minimized nothing is shown, and an update by itself has it only when somebody opens the app meanwhile, because it waits for a closed window.
+
+- It is copied to `%LOCALAPPDATA%\PassTunnel\update-window` before an update is handed over, and started there, because nothing may run from the installed folder or read there while the files are exchanged. It has the user's rights, installs nothing and holds nothing: it only reads `LastUpdate`, and looks whether the
+  app's icon is there. Another program of the same user could change that copy, and wins nothing by it: it could as well start one of its own.
+- It opens behind the app's window, in the same place and size, light or dark as that one. The app ends when it is drawn, or after 15 seconds without it: the update does not need it. If Setup has given up meanwhile, or the user has opened a form, the app stays and closes it.
+- It says which version is installed, with a bar that only says that something goes on. How far it is nobody knows.
+- The next app takes over its place and size, also if the user has moved it, and closes it when it is drawn itself. This is also so for the old version, when Setup has gone back.
+- If no app is there 40 seconds after the end, it says whether the update is installed, and has a button that opens PassTunnel. It also has it 15 seconds after the programs of Setup are gone without a result. The user can close it at any time, which changes nothing. After 40 minutes it closes itself.
+- Like the app that stays, it comes from the installed version. So it is first seen at the update after the first version that has it.
+
+**An app that is opened while the files are exchanged** ends at once, before it opens anything, if `LastUpdate` says that an update is at work and its programs run. Otherwise it would be one of the programs that Setup waits for. If the window of the update is there, it comes to the front. Otherwise the app opens it, as large as a new window of the app, also during an update that began by itself (issue #484). That one opens PassTunnel 12 seconds after the end, unless the app has closed it by then, because whoever opens the app wants to see it: Setup may not have opened it, or without its window. If that does not work, the button is there 40 seconds later.
+If it cannot be started, nothing is shown: Windows is not asked to say anything for PassTunnel. Nor at the start of Windows (`--background`).
 
 **The app is opened again** if it was open when Setup began to wait for it. Whoever ends it before that, while the installer unpacks, has ended it. An app that runs when the result is written down may be one that was opened a moment before and is about to end. So Setup looks for ten seconds, and opens one as soon as none is there. If the one from before has never ended, because the user had opened its window, Setup leaves it alone.
 
@@ -456,8 +487,7 @@ The copy is one of the installed version. So the first update from 1.9.1-beta.1 
 | `Updated` | `VERSION TIME` of the last one that worked. The settings show it |
 | `WaitsForApp` | there as long as Setup waits only for the app to end |
 
-**With a click or by `passtunnel update`** it goes the same way, without `background`, so Windows asks nothing there either. If the service then says that the user is connected (`already_connected`) and the user has agreed to end that, the app ends it with `disconnect` and asks again. That uses the yes up: whoever is connected then stays connected. The question of Windows cannot do that: Setup only gets the word that a connection may end, not which one. The app looks once more before it asks, but a connection that takes the place of the first while the question is open ends too, and so does any one of another user after a yes to that. The setup still waits for the app and the command to end. So the app closes itself when the setup is so far, after a form that is open, and the command tells the app to and ends at once. If the service cannot be reached, or does not do it because of its state (somebody else is connected or has the app open, an update has
-just failed), the app asks Windows for an administrator as in step 3. A silent update never does that.
+**With a click or by `passtunnel update`** it goes the same way, without `background`. If the service then says that the user is connected (`already_connected`) and the user has agreed to end that, the app ends it with `disconnect` and asks again. That uses the yes up: whoever is connected then stays connected, and the update stops. The setup still waits for the app and the command to end. So the app closes itself when the setup is so far, after a form that is open, and the command tells the app to and ends at once.
 
 ### Who could exchange the file
 
@@ -465,11 +495,9 @@ just failed), the app asks Windows for an administrator as in step 3. A silent u
 |---|---|
 | GitHub, a proxy, somebody in between | cannot: the signature is not theirs. They can keep a new version from being seen |
 | another user of the PC | cannot: neither folder is open to that user |
-| another program of the same user | can change the download, which the service and step 4 then refuse, also if it is another true version. It can ask the service for a true newer version itself, and gets that and nothing else ([Updates](WINDOWS_PRIVILEGED_SERVICE.md#updates)). It cannot change the copy, and nothing is started from the download |
-| the same, against the question of Windows | can ask for administrator rights itself, at a moment when the user expects it, also for our Setup with a true newer version that the user has not seen. That is so without PassTunnel too. It can also change the running app, whose words then mean nothing, but not step 4 |
+| another program of the same user | can change the download, which the service then refuses, also if it is another true version. It can ask the service for a true newer version itself, and gets that and nothing else ([Updates](WINDOWS_PRIVILEGED_SERVICE.md#updates)). It cannot change the copy, and nothing is started from the download |
+| the same, with a question of Windows | can ask for administrator rights itself, also in our name. That is so without PassTunnel too. But no update of PassTunnel ever asks for them, so such a question is not ours. It can also change the running app, whose words then mean nothing, but not step 4 |
 | a program that already runs as administrator | everything. On an account with administrator rights, Windows itself does not call its question a boundary (<https://www.microsoft.com/en-us/msrc/windows-security-servicing-criteria>) |
-
-The question of Windows shows "Unknown publisher" until our programs are signed.
 
 ## Signing and checking a download
 
@@ -550,14 +578,15 @@ thrown away. The script refuses both options for a build with its source, which 
 names other ones.
 
 1. a beta is not offered to a stable version, nor a newer release for the Mac alone
-2. `PassTunnel.Setup.exe update`, as administrator, refuses one changed bit, another key, another true installer with and without its own signature, the installed version and a missing signature. Nothing is stopped or left.
+2. `PassTunnel.Setup.exe update`, started by an administrator, refuses one changed bit, another key, another true installer with and without its own signature, the installed version and a missing signature. Nothing is stopped or left.
    It does not start a true installer that lies in the protected folder, nor one that it has checked, when the program is gone that waits for it. `/UPDATE` with `/USER=` is refused, and that user is not in the group
 3. the app says that a changed download is not the update, and still offers the page. The command refuses it, one with another key, and a true older one under a new number
 4. betas are turned on in the app's window and "Update" is clicked: the beta is installed and the app is open again, with the same profiles and settings
    Then a connection that is only being prepared: Setup stops with 27. Another program with Setup's name is no update that runs
 5. the one that fails, while something keeps the way back from working: exit code 31, and the next installer, which refuses to install, brings the beta back. Then `passtunnel update` with the one that fails: the service does it without
-   a window, and `update --check` tells it. A second time the service refuses for an hour, so it goes by the question of Windows: `installing` as long as the installer's message is open, and the beta still works
-6. while connected, the command wants an answer and changes nothing without one. Setup without the word that a connection may end stops with 27, and the connection stays. When another user is connected, the command says so without a name. With `--yes` it updates, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
+   a window, and `update --check` tells it. Then the service refuses for an hour: the command says so, and starts nothing.
+   When an administrator starts Setup with the same one, `update --check` says `installing` as long as the installer's message is open, and the beta still works
+6. while connected, the command wants an answer and changes nothing without one. Setup without the word that a connection may end stops with 27, and the connection stays. When another user is connected, the command changes nothing, also with `--yes`, and has no name in its answer. When only its own user is, it updates with `--yes`, while a standard user's program tries to write, rename, delete and hold everything, `.update` included. A closed app stays closed
 7. the version that others get refuses what the test builds take
 8. every request had only the address, the host and the name `PassTunnel`; after uninstalling, the computer is as before
 
@@ -575,7 +604,7 @@ starts and clicks for the proof, and writes down every window that becomes visib
 | `silent-refused` | another key, a changed bit, a byte before the installer, too few bytes and then the end or silence, two at once, more than five in an hour, the installed version, an older one, no member, a restricted program, a connection of the user or of somebody else. Nothing is stopped or left. |
 | `silent-failures` | the version that does not start: the old one runs again, with the app, and nothing is tried again, also after a restart of the service and of the app. The installer is ended after the files were exchanged, and in another try between the two renames, when there is no installed folder: the program that waits for it goes back, and the version before runs again, with the app, and without another installer. It is ended while it stops the service, too, and once another installer seems to be at work: then nothing is touched until that one is done. In another try a file of the new version stays open: that version stays whole and connects, and the next installer goes back. The program that waits for it is ended too, as when the power goes off: after a start of the service the app takes the same version again by itself, and it is done |
 | `silent-obstacles` | the user turns it off while the service has the installer already: the app stays, and nothing is installed (28). Another program keeps a file open for good (25): the app stays open and tries it four times, with pauses of 10 minutes, one hour and six, which are not waited for but set back, and then no more; when the file is closed and it starts anew, it is installed. Another installer is ended while its setup goes on: the update leaves files and service to that one, which installs its version. The setup is held after it has started the new service: nobody can connect for 150 seconds, and at once when it is done; if the new service is ended then, the one that Windows starts connects nobody either, and the setup goes back |
-| `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question, and the app stays until the setup waits for it. One that is opened then says that PassTunnel is being updated, ends at once, and the update goes on. Without the service there is one, and without an answer nothing changes. While somebody else is connected, the command asks for a yes, and that connection stays |
+| `silent-click` | the button and `passtunnel update --yes`, connected and with the app open: no question, and the app stays until the setup waits for it. After the click in the window, the one of the update is in its place, and the new app takes that over. The evidence has the seconds that the app is away, and that this window is there (`MEASURED`). When nobody opens the app, it offers to. One that is opened during an update opens that window, ends at once, and the update goes on. Alone, that window opens the app by itself. Without the service, and while somebody else is connected, the command says that it cannot, also with `--yes`: no question of Windows, no window, nothing has changed, and that connection stays |
 
 ### The command connects
 
@@ -621,18 +650,16 @@ If the job ends with "The hosted runner lost communication with the server", see
 - The reason of the crash in issue #408, and whether the 64-bit installer starts on that PC.
 - Windows 10 and Windows 11 themselves: the runner is Windows Server 2025. It uses the driver for Windows 11; the one for Windows 10 is only seen to be in its release and signed.
 - Entries Windows keeps by itself for each adapter there ever was (`Tcpip\Parameters\Interfaces`) may stay. The proof tells them and does not fail.
-- **Updates were only tried against a server on the same computer**, not with a real release, and never with the real question of Windows: on the runner it is off, so the rights are there without it. So nobody has seen
-  what happens when it is refused, or when the name of another administrator is typed.
+- **Updates were only tried against a server on the same computer**, not with a real release.
 - Updates by themselves: a PC that sleeps or is shut down in the middle was only tried by ending the programs. A window of a program in session 0 cannot be seen by the proof; that would only show as an update that does not end.
   Which windows are Windows' own is a list of programs, so a window that one of those showed for us would be missed, except a notification with our name. The step from the published beta with a signature of the real key was not tried.
 - If GitHub answers with an old list, or not at all, the app cannot know that there is something newer, and may offer an older true version that is newer than the installed one ([Finding one](#finding-one)). It says when it last asked.
-- Another user whose connection an update ends, after a yes, is only told by the message that the app closes, so not if the app does not run there. Without that yes no update begins while there is a connection. With it, and the approval of an administrator, everything ends, also a connection that begins in the last moment and those of other users.
-- An app that hangs, or a `passtunnel` that waits for an answer, keeps silent updates away as long as it runs. So does an app that is open in another Windows session.
-- A user who is not in the group `PassTunnel Users` gets no silent update from the own app. The button works, with the question of Windows.
+- As long as another user is connected, or has the app open, nobody can update from the app. Only the installer by hand ends that. The other user is then told by the message that the app closes, so not if the app does not run there.
+- An app that hangs, or a `passtunnel` that waits for an answer, keeps updates from the app away as long as it runs.
+- A user who is not in the group `PassTunnel Users` gets no update from the own app, neither by itself nor with the button. An administrator has to add the user or run the installer.
 - A power cut between the two renames of [step 3](#installing), or of going back, needs the installer by hand.
-- A yes is for "the connection": if another one takes its place while Windows asks for the rights, that one ends too.
 - The first installer by hand warns about a connection on its first page, whether there is one or not.
-- If the PC is shut down while the message of a failed update is open, `update --check` says only that it failed. The reason is in `setup.log`. Nobody has left that message open for longer than a minute in the proof.
+- An update that fails shows no message of its own. The app and `update --check` say that it failed, and the reason is in `setup.log`.
 - If the local disk does not answer, the app waits for it, with an update as with the profiles.
 - If the update's installer is ended by force, `%ProgramFiles%\PassTunnel.update` stays until the next update or the uninstaller.
 - How the windows look above 100%: the runner's screen has no other scale. NSIS takes the scale of the main screen at the sign-in, so on a second screen

@@ -38,12 +38,14 @@ internal sealed class UpdateDesk(string? key, SessionManager sessions, string fo
         if (request is not { Statement: { } text, Config: null, Username: null, Secret: null, OneTime: null, ProfileId: null, SessionId: null, All: null }) return new("bad_request");
         if (key == null || UpdateStatement.Read(text, key) is not { } about) return new(UpdateCodes.NotGenuine);
         if (!isNewer(about.Version)) return new(UpdateCodes.NotNewer);
+        // Before the connection: whoever ends one for the update would have done so for nothing.
+        if (IsSoonAfterFailure || !HasTurn(caller.User)) return new(UpdateCodes.Later);
         if (sessions.ObstacleToUpdate(caller.User) is { } obstacle) return obstacle;
         if (Interlocked.CompareExchange(ref isBusy, 1, 0) != 0) return new(UpdateCodes.InProgress);
         try
         {
-            // The clock can have been set back.
-            if (lastFailure() is { } failed && (time.GetUtcNow() - failed).Duration() < Hour || !TakeTurn(caller.User)) return new(UpdateCodes.Later);
+            // Both can have changed since.
+            if (IsSoonAfterFailure || !HasTurn(caller.User, takes: true)) return new(UpdateCodes.Later);
             Log.Write($"update to {about.Version} for {caller.User}");
             MakeFolder();
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop))
@@ -76,14 +78,17 @@ internal sealed class UpdateDesk(string? key, SessionManager sessions, string fo
         _ => new(UpdateCodes.Failed, code?.ToString(CultureInfo.InvariantCulture) ?? "the setup does not end")
     };
 
-    private bool TakeTurn(string user)
+    /// The clock can have been set back.
+    private bool IsSoonAfterFailure => lastFailure() is { } failed && (time.GetUtcNow() - failed).Duration() < Hour;
+
+    private bool HasTurn(string user, bool takes = false)
     {
         lock (sent)
         {
             var turns = sent.TryGetValue(user, out var known) ? known : sent[user] = [];
             turns.RemoveAll(turn => time.GetElapsedTime(turn) >= Hour);
             if (turns.Count >= EachHour) return false;
-            turns.Add(time.GetTimestamp());
+            if (takes) turns.Add(time.GetTimestamp());
             return true;
         }
     }

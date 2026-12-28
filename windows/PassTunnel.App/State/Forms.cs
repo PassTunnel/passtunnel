@@ -492,8 +492,7 @@ public sealed class QuitQuestion(IReadOnlyList<ProfileState> profiles, AppState 
 }
 
 /// Before an update ends connections.
-/// <param name="profiles">Those that are connected or about to be, or only wait for the next try. None: another user of this PC is connected, and nobody
-/// is told who or with what.</param>
+/// <param name="profiles">Those that are connected or about to be, or only wait for the next try.</param>
 public sealed class UpdateQuestion(IReadOnlyList<ProfileState> profiles, AppState app) : DialogState
 {
     private readonly IReadOnlyList<ProfileState> connected = [.. profiles.Where(profile => profile.HoldsConnection)], waiting = [.. profiles.Where(profile => !profile.HoldsConnection)];
@@ -502,8 +501,7 @@ public sealed class UpdateQuestion(IReadOnlyList<ProfileState> profiles, AppStat
 
     public override string Title => Texts.UpdateQuestion;
 
-    /// The setup ends whatever there is on this PC, so that is what is asked about.
-    public string Text => profiles.Count == 0 ? Texts.UpdateQuestionOther : string.Join(' ', new[]
+    public string Text => string.Join(' ', new[]
     {
         connected.Count == 0 ? null : string.Format(connected.Count == 1 ? Texts.UpdateQuestionText : Texts.UpdateQuestionTextMany, Names.Join(connected)),
         waiting.Count == 0 ? null : string.Format(Texts.UpdateQuestionWaiting, Names.Join(waiting))

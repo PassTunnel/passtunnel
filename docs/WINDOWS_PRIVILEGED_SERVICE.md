@@ -384,7 +384,7 @@ slow or its certificate was refused. It says "not sent" only if OpenVPN has ende
 
 ### Updates
 
-With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
+With `update` a member can have a newer PassTunnel installed without a question of Windows (issue #449). It is the only way for the app and `passtunnel update`. [The installer's page](WINDOWS_INSTALLER.md#by-itself) has the request, the replies and the steps. What a member gets with it is one thing: a version that our key has signed and that is
 newer than the installed one. What a hostile one could try:
 
 | | |
@@ -394,7 +394,7 @@ newer than the installed one. What a hostile one could try:
 | an older or changed version | refused before the first byte of the installer, and by Setup once more. After an installation that was cut off, it must not be older than the files that are there either |
 | end the connection or the app of somebody else | refused. Nothing in this way ends an app, or a connection of anybody |
 | fill the disk, or keep the service busy | only with a genuine statement that is newer; one upload at a time on the PC, as many bytes as were signed, 15 seconds without a byte or two minutes in all end it, and five in an hour for each user. The files are deleted at once, and when the service starts |
-| keep others from updating | for two minutes at a time, five times in an hour. Each can still have an administrator do it |
+| keep others from updating | for two minutes at a time, five times in an hour. An administrator can still run the installer by hand |
 | stop the service again and again with updates that fail | after one that failed there is an hour's pause for everybody, also after a restart of the service. Nobody is connected then |
 
 The program that installs is no part of the service and in no job, so it goes on when the service ends. It never waits for the service's answer.

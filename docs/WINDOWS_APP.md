@@ -188,7 +188,7 @@ What each of them does here:
 - **`rm`** asks, or needs `--yes`. It ends the connection of the profile first. If the service does not say whether there is one, nothing is deleted (`helper_unavailable`), because a connection without its profile would be hard to end. Without the service there is none. The file, what was saved, the activity and the entry as the default go together.
 - **`secret`** asks at the terminal, and what is typed is not shown. With a file or another program as its input it takes all of that, without the end of the line: `Get-Content secret.txt | passtunnel secret work totp`, or `passtunnel secret work totp < secret.txt` in the old command prompt. It has to be UTF-8.
   A code secret alone keeps the digits, the period and the algorithm that the profile has. An `otpauth://` link brings its own.
-  Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards, so such a password is better typed. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. After a code secret a person at a terminal sees the current code, to compare it.
+  Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards. Its `Get-Content` also reads a UTF-8 file without a byte order mark wrongly. So such a password is better typed, or taken from a file with `cmd /c "passtunnel secret work password < secret.txt"`. After a password with a `?` in it that was not typed, the command says so. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. After a code secret a person at a terminal sees the current code, to compare it.
 - **`default`** is only for the command line. The window does not show it.
 
 If the files are not free within 5 seconds, or the disk is full, it is `file_error` and nothing was changed. A setting that PassTunnel could not read again is refused before it is written.
@@ -224,15 +224,15 @@ There is no `pin` and `unpin`, because PassTunnel has one icon for all profiles,
 
 ### Updating
 
-`passtunnel update` does what the button "Update" in the settings does, with the same checks ([Updates](WINDOWS_INSTALLER.md#updates)). Its JSON, errors and exit codes are the Mac's
+`passtunnel update` does what the button "Update" does, with the same checks ([Updates](WINDOWS_INSTALLER.md#updates)). Its JSON, errors and exit codes are the Mac's
 ([UpdateReport](CLI-JSON.md#updatereport)). What is different here:
 
 - **It ends before the installer does**, because it is one of the files that are replaced: with `"status" : "installing"` and the exit code 10. How it went, the next `passtunnel update --check` says in `last_update`,
   also beside `error` when GitHub does not answer.
   Its `exit_code` is [the installer's](WINDOWS_INSTALLER.md#for-administrators). While the files are being exchanged the command can be missing for a moment, so a script waits before it asks, and asks again.
-- **Windows asks nothing**, unless the service cannot do it. The app of this user closes for it when the setup waits for nothing else and nothing is being typed there, and opens again.
-- **It ends all VPN connections on this PC**, also those of another user, so it asks first. `--yes` answers that question and no other. This user's own connections are compared by their names once more before anything ends: if one has begun since the download was done, it does not end, and the update stops.
-  Of another user nobody learns how many there are, or that there is one more. And once an administrator has agreed to the question of Windows, the setup ends whatever there is by then. Without a terminal and without `--yes` it is `input_required`, and nothing is changed. What Windows asks, only a person can answer.
+- **Windows asks nothing.** If the service cannot do it, the command says why, with the exit code 9, and [nothing has changed](WINDOWS_INSTALLER.md#when-the-service-does-not-do-it). The app of this user closes for it when the setup waits for nothing else and nothing is being typed there, and opens again.
+- **It ends all VPN connections of this user**, so it asks first. `--yes` answers that. They are compared by their names once more before anything ends: if one has begun since the download was done, it does not end, and the update stops.
+  Without a terminal and without `--yes` it is `input_required`, and nothing is changed. While another user of the PC is connected there is no update, also with `--yes`. The command says that somebody is, and not who.
 - **Without a desktop** of this user, over SSH for example, it is `update_unavailable`, and nothing is downloaded. `--check` works there.
 - Betas are included if the settings of the app say so. If they are turned off while a beta is downloaded, it is not installed: `cancelled`, with the exit code 4.
 
@@ -251,6 +251,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `settings.json` | the settings |
 | `default.json` | the id of the default profile, for `passtunnel`. Gone with the profile |
 | `update` | a folder with the download of an update, until it is installed or not wanted any more |
+| `update-window` | a copy of the program that is seen while an update exchanges the files ([Installer](WINDOWS_INSTALLER.md#by-itself)) |
 | `attempts.json` | which update did not work or was handed to the service, how often it failed or closed the app for nothing, and when it may be tried again |
 | `updates.json` | when it was last asked whether there is a newer version, which, whether it can be installed from the app, and whether there was none |
 | `running` | open while the app runs, always empty |

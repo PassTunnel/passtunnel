@@ -201,6 +201,8 @@ internal static class UpdateDeskChecks
         var connection = new OwnerChecks.World(core);
         var world = new World { Sessions = connection.Manager };
         Check("the service takes no update while somebody is connected, from nobody", world.Say(Update(), Installer, OwnerChecks.Alice) == "already_connected" && world.Say(Update(), Installer, OwnerChecks.Bob) == "in_use" && world.Runs.Count == 0);
+        world.Failed = world.Clock.Now;
+        Check("it says first that it takes none for an hour, so that nobody ends a connection for nothing", world.Say(Update(), Installer, OwnerChecks.Alice) == UpdateCodes.Later);
         connection.IsBeingInstalled = true;
         connection.Ask(OwnerChecks.Alice, "disconnect");
         var before = connection.Session;

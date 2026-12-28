@@ -819,6 +819,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     /// `passtunnel update` waits for this app to end.
     public void LeaveForUpdate() => updating?.Follow();
+    public bool IsLeavingForUpdate => updating?.IsLeaving == true;
 
     /// The user has agreed to the end of these connections. Whatever has come since goes on.
     private async Task<bool> EndConnections(IReadOnlyDictionary<ProfileState, string?> sessions)

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    What is seen while an update exchanges the files of the app, docs/WINDOWS_INSTALLER.md. Published as one native program, because it runs from
+    a copy outside the installed folder, without the runtime that is there. It only looks, and installs nothing.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>PassTunnel.Update</AssemblyName>
+    <RootNamespace>PassTunnel.UpdateWindow</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Only the installer's build names a runtime. The others need no native compiler. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../PassTunnel.App/Assets/PassTunnel.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/ReleaseVersion.cs" Link="ReleaseVersion.cs" />
+    <Compile Include="../Shared/InstalledVersion.cs" Link="InstalledVersion.cs" />
+  </ItemGroup>
+</Project>

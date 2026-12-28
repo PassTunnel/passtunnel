@@ -48,26 +48,13 @@ public enum Consent
     YesAndDisconnect
 }
 
-/// Who has started the installer.
-public enum Started
-{
-    /// Nobody: the user has said no.
-    No,
-
-    /// It closes the app and shows a window.
-    ByAdministrator,
-
-    /// It shows nothing. When it has unpacked and looked at everything, it waits a minute for the app to end by itself.
-    ByService
-}
-
 /// What only Windows can do about an update.
 public interface IUpdateInstaller
 {
     /// Whether this is the installed app. Only that one is replaced by an installer.
     bool IsInstalled { get; }
 
-    /// Whether Windows can ask this person for administrator rights here.
+    /// Whether this is the person at the desktop. The app is opened again there, and not over SSH, for example.
     bool HasDesktop { get; }
 
     /// Whether anybody on this PC has a connection, or is just making one. Not who.
@@ -85,22 +72,18 @@ public interface IUpdateInstaller
     /// The last update that worked, and when.
     LastUpdate? Updated { get; }
 
-    /// Hands the update to the service, which starts it without a question. It ends no connection and no app.
+    /// Hands the update to the service, the only one that can install it. It asks nobody and ends no connection and no app: when its setup has unpacked and looked
+    /// at everything, that waits a minute for the app to end by itself.
+    /// <param name="inBackground">The app comes back without its window. Never after a click.</param>
     /// <param name="installer">Read only when the service wants it.</param>
     /// <returns>One of `UpdateCodes`, or why this user may not ask.</returns>
     /// <exception cref="ServiceFailure">There is no reply.</exception>
     Task<Reply> Hand(byte[] statement, bool inBackground, Stream installer);
 
-    /// Asks for administrator rights and has the files in the folder checked again and started. Returns when the installer runs. Not on the
-    /// caller's thread, because the user takes a while to answer.
-    /// <param name="chosen">What the user has seen. Another version is not installed.</param>
-    /// <param name="endsConnection">Otherwise the installer stops when there is a connection.</param>
-    /// <returns>Why it was not started, or null.</returns>
-    Task<UpdateProblem?> Start(UpdateStatement chosen, bool endsConnection);
     LastUpdate? Last { get; }
 }
 
-/// Where the download goes. Everything of this user can change it, so what lies there is checked again by the service, or by PassTunnel.Setup after Windows' question.
+/// Where the download goes. Everything of this user can change it, so what lies there is checked again by the service.
 public interface IUpdateFolder
 {
     /// Keeps others of this user from it until it is closed.
@@ -122,7 +105,7 @@ public interface IUpdateFolder
 /// `%LOCALAPPDATA%\PassTunnel\update`
 public sealed class UpdateFolder(string root) : IUpdateFolder
 {
-    /// PassTunnel.Setup looks for these.
+    /// Up to 1.9.2-beta.5 PassTunnel.Setup looks for these too.
     public const string Name = "update", Installer = "installer.exe", Statement = "statement";
     private const string Lock = "lock";
 
@@ -233,15 +216,14 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
         return UpdateStatement.Read(text.ToArray(), key)?.Version == release.Version ? release with { Proof = text.ToArray() } : release with { Statement = null };
     }
 
-    /// Downloads the update, if it is not there yet, checks it and has it started.
+    /// Downloads the update, if it is not there yet, checks it and hands it to the service.
     /// <param name="progress">From 0 to 1, on any thread.</param>
     /// <param name="mayStart">Asked when everything is there. `No` ends it without a problem.</param>
-    /// <param name="isAgreed">After `YesAndDisconnect`: whether what is connected now is still what the user has agreed to end.</param>
     /// <param name="disconnect">Ends those that the user has agreed to end, and no other. Only when the service wants nothing else. Returns whether it has.</param>
-    /// <param name="asks">The service does not do it, so Windows asks for an administrator now.</param>
+    /// <returns>False when the user has said no.</returns>
     /// <exception cref="UpdateFailed">Nothing was started.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
-    public async Task<Started> Install(Release release, Action<double> progress, Func<Task<Consent>> mayStart, Func<Task<bool>> isAgreed, Func<Task<bool>> disconnect, Action asks, CancellationToken cancel)
+    public async Task<bool> Install(Release release, Action<double> progress, Func<Task<Consent>> mayStart, Func<Task<bool>> disconnect, CancellationToken cancel)
     {
         if (!CanInstall || release.Statement == null) throw new UpdateFailed(UpdateProblem.NotFromHere);
         if (!installer.HasDesktop) throw new UpdateFailed(UpdateProblem.NoDesktop);
@@ -256,61 +238,73 @@ public sealed class Updater(IReleases releases, IUpdateFolder folder, IUpdateIns
             statement ??= await Load(release, progress, cancel);
             var consent = await mayStart();
             cancel.ThrowIfCancellationRequested();
-            return consent == Consent.No ? Started.No : await Start(statement, consent == Consent.YesAndDisconnect, isAgreed, disconnect, asks);
+            if (consent == Consent.No) return false;
+            var reply = await Hand(statement, inBackground: false);
+            // The yes is used up then. Whatever is connected by now is a later one.
+            if (reply?.Code == ConnectCodes.AlreadyConnected && consent == Consent.YesAndDisconnect && await disconnect()) reply = await Hand(statement, inBackground: false);
+            return Explain(reply) is { } problem ? throw new UpdateFailed(problem) : true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Explain(e); }
-        // By now the service or the setup has its own copy.
+        // By now the service has its own copy.
         finally { if (!wasKept) folder.Clear(); }
     }
 
     private static UpdateFailed Explain(Exception e) => new(NoRoom.Contains(e.HResult) ? UpdateProblem.NoRoom : UpdateProblem.Failed);
 
-    /// The service first, because then Windows asks nobody.
-    private async Task<Started> Start(UpdateStatement about, bool endsConnection, Func<Task<bool>> isAgreed, Func<Task<bool>> disconnect, Action asks)
+    /// For somebody who may ask for nothing.
+    private const string NotAMember = "not_a_member";
+
+    /// <returns>Null when the service has it.</returns>
+    private static UpdateProblem? Explain(Reply? reply) => reply?.Code switch
     {
-        var reply = await Hand(about, inBackground: false);
-        if (reply?.Code == ConnectCodes.AlreadyConnected && endsConnection && await disconnect())
-        {
-            // The yes is used up.
-            endsConnection = false;
-            reply = await Hand(about, inBackground: false);
-        }
-        endsConnection = endsConnection && await isAgreed();
-        switch (reply?.Code)
-        {
-            // Of somebody whom nobody has asked. The setup would refuse it too, after a question of Windows.
-            case ConnectCodes.AlreadyConnected or ConnectCodes.InUse when !endsConnection: throw new UpdateFailed(UpdateProblem.Failed);
-            case UpdateCodes.Started: return Started.ByService;
-            case UpdateCodes.NotGenuine or UpdateCodes.NotNewer: throw new UpdateFailed(UpdateProblem.NotGenuine);
-            case UpdateCodes.InProgress or UpdateCodes.Updating: throw new UpdateFailed(UpdateProblem.Busy);
-        }
-        asks();
-        return await installer.Start(about, endsConnection) is { } problem ? throw new UpdateFailed(problem) : Started.ByAdministrator;
-    }
+        UpdateCodes.Started => (UpdateProblem?)null,
+        UpdateCodes.NotGenuine or UpdateCodes.NotNewer => UpdateProblem.NotGenuine,
+        UpdateCodes.InProgress or UpdateCodes.Updating => UpdateProblem.Busy,
+        UpdateCodes.Later => UpdateProblem.Later,
+        ConnectCodes.AlreadyConnected => UpdateProblem.Connected,
+        ConnectCodes.InUse or UpdateCodes.AppOpen => UpdateProblem.OtherUser,
+        NotAMember => UpdateProblem.NoAccess,
+        null or "service_stopping" or "busy" => UpdateProblem.NoService,
+        _ => UpdateProblem.Failed
+    };
+
+    /// Why the service would not take an update, or null.
+    public static UpdateProblem? Explain(ServiceState? state) => state switch
+    {
+        ServiceState.NotInstalled or ServiceState.NotRunning => UpdateProblem.NoService,
+        ServiceState.NoAccess or ServiceState.Limited => UpdateProblem.NoAccess,
+        _ => null
+    };
 
     /// <returns>Null when there is no reply.</returns>
     private async Task<Reply?> Hand(UpdateStatement about, bool inBackground)
     {
-        if (ReadStatement() is not { } text) return null;
+        // Somebody has deleted it since.
+        if (ReadStatement() is not { } text) return new(UpdateCodes.Failed);
         // Another one can have taken its place since it was checked, also a genuine one.
         if (UpdateStatement.Read(text, key!) != about) return new(UpdateCodes.NotGenuine);
         await using var file = folder.Read(UpdateFolder.Installer);
-        if (file == null) return null;
+        if (file == null) return new(UpdateCodes.Failed);
         try { return await installer.Hand(text, inBackground, file); }
         // The installer can have ended the service before it said so.
-        catch (ServiceFailure) { return installer.Last is { ExitCode: null } running && running.Version == about.Version ? new(UpdateCodes.Started) : null; }
+        catch (ServiceFailure e)
+        {
+            return installer.Last is { ExitCode: null } running && running.Version == about.Version ? new(UpdateCodes.Started)
+                : Explain(e.State) == UpdateProblem.NoAccess ? new(NotAMember) : null;
+        }
     }
 
     /// For a silent update: downloads it and keeps it. Without the statement, which was read before.
+    /// <param name="progress">From 0 to 1, on any thread.</param>
     /// <exception cref="UpdateFailed">Nothing is there.</exception>
     /// <exception cref="OperationCanceledException">`cancel` was called.</exception>
-    public async Task<UpdateStatement> Fetch(Release release, CancellationToken cancel)
+    public async Task<UpdateStatement> Fetch(Release release, Action<double> progress, CancellationToken cancel)
     {
         var isDone = false;
         try
         {
             using var held = folder.Open() ?? throw new UpdateFailed(UpdateProblem.Busy);
-            var statement = await Load(release, _ => { }, cancel);
+            var statement = await Load(release, progress, cancel);
             isDone = true;
             return statement;
         }

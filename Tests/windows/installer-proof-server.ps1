@@ -43,10 +43,10 @@ function Wait-Update([string]$Version, [int]$Expected) {
     "written down: $last"
 }
 
-# Who has asked for the last one that was begun to this version: the service for a user, or the person at the desktop through Windows' question.
+# Who has asked for the last one that was begun to this version: the service for a user, or an administrator, as the app did up to 1.9.2-beta.5.
 function Get-Beginning([string]$Version) { "$(@(Get-Content -LiteralPath $setupLog) -like "*Updating PassTunnel * to $Version*" | Select-Object -Last 1)" }
 function Assert-ByService([string]$Version) { if ((Get-Beginning $Version) -notmatch ', which S-1-5-21-[0-9-]+ has asked the service for$') { throw "The service did not do it: $(Get-Beginning $Version)" } }
-function Assert-NotByService([string]$Version) { if ((Get-Beginning $Version) -notmatch " to $([regex]::Escape($Version))$") { throw "Windows was not asked: $(Get-Beginning $Version)" } }
+function Assert-NotByService([string]$Version) { if ((Get-Beginning $Version) -notmatch " to $([regex]::Escape($Version))$") { throw "The service did it: $(Get-Beginning $Version)" } }
 
 function Assert-NothingLeft {
     foreach ($left in $updateDir, $download) { if (Test-Path -LiteralPath $left) { throw "$left is left: $((Get-ChildItem -LiteralPath $left).Name)" } }

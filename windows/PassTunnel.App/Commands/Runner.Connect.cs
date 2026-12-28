@@ -46,6 +46,7 @@ internal sealed partial class Runner
         var connecting = new Connecting(profile, from, store, networks, reply => comparison.Conflict(profile.Id, reply), log, Say);
         IReadOnlyList<(Reply Other, TunnelOverlap Overlap)> overlaps = [];
         Task? limit = null;
+        began = from.Time.GetUtcNow();
         if (TunnelStatus.SessionOf(profile.Id, reply) is { } there)
         {
             Say(Connecting.Elsewhere(NameOf(profile)));
@@ -228,12 +229,15 @@ internal sealed partial class Runner
         };
     }
 
+    /// When this command began to connect. An end before that is of another connect.
+    private DateTimeOffset began;
+
     /// Whether somebody else has ended it: the app, or `passtunnel disconnect`.
     private async Task<bool> WasEnded(StoredProfile profile)
     {
         try
         {
-            return TunnelStatus.EndOf(profile.Id, await Ask()) is { Code: "disconnected", Reason: Reasons.Requested, ConnectMilliseconds: null } end
+            return TunnelStatus.EndOf(profile.Id, await Ask()) is { Code: "disconnected", Reason: Reasons.Requested, ConnectMilliseconds: null } end && end.At >= began
                 && (from.Time.GetUtcNow() - end.At).Duration() < TimeSpan.FromMinutes(1);
         }
         catch (CommandProblem) { return false; }
