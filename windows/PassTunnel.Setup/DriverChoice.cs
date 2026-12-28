@@ -52,6 +52,8 @@ internal static class DriverChoice
         if (Working(machine, record) == null && Replaced(machine) is { } other)
             throw new SetupFailed(ExitCode.OldDriver, $"Another program on this computer uses the OpenVPN driver ovpn-dco {other.Version}, and Windows would give a new network adapter version {best.Version}. " +
                 "PassTunnel cannot be installed beside it yet without changing that program's driver. Nothing was changed.");
+        // What an uninstalled program has left. Ours is newer, so a new adapter gets that one.
+        if (names.All(name => name == null) && !AdapterDevice.IsUsable(best.Version) && best.Version < machine.DriverOf(Place.New)) return DriverPlan.Add;
         if ((used.Count == 0 ? [best] : used).Find(driver => !AdapterDevice.IsUsable(driver.Version)) is { } bad)
             throw new SetupFailed(ExitCode.OldDriver, $"Another program on this computer has brought the OpenVPN driver ovpn-dco {bad.Version}, which PassTunnel cannot use yet. Nothing was changed.");
         return DriverPlan.Keep;

@@ -76,9 +76,9 @@ internal static class WindowsService
     /// Also one that is just stopping.
     public static void Run()
     {
-        using var service = Open(Setup.Name, Start | QueryStatus) ?? throw new InvalidOperationException("the service is missing");
+        using var service = Open(Setup.Name, Start | QueryStatus | ChangeConfig) ?? throw new InvalidOperationException("the service is missing");
         var clock = Stopwatch.StartNew();
-        Starts(() => service.Status.State, () => Native.StartServiceW(service.Value, 0, 0) ? 0 : Marshal.GetLastPInvokeError(), () => clock.Elapsed, () => Thread.Sleep(200));
+        Starts(() => service.Status.State, () => Native.StartServiceW(service.Value, 0, 0) ? 0 : Marshal.GetLastPInvokeError(), () => Enable(service), () => clock.Elapsed, () => Thread.Sleep(200));
         // One that crashes would be started again by Windows, as another process.
         var process = service.Status.ProcessId;
         Thread.Sleep(2000);
@@ -87,12 +87,29 @@ internal static class WindowsService
         throw new InvalidOperationException("the service does not keep running, exit code " + (status.ExitCode == SpecificError ? $"{status.ExitCode}/{status.SpecificExitCode}" : status.ExitCode));
     }
 
-    /// <param name="start">Returns Windows' error, or 0.</param>
-    internal static void Starts(Func<uint> state, Func<int> start, Func<TimeSpan> clock, Action pause)
+    /// Somebody has switched it off. Whoever installs PassTunnel wants it.
+    private static void Enable(Handle service)
     {
-        // Windows would only say that it runs already.
-        Wait(() => state() != IsStopping, "the service does not stop");
-        if (start() is not (0 or AlreadyRunning) and var error) throw Native.Failed("the service", error);
+        const uint automatic = 2, asBefore = uint.MaxValue;
+        if (!Native.ChangeServiceConfigW(service.Value, asBefore, automatic, asBefore, null, null, 0, null, null, null, null)) throw Native.Failed("the settings of the service");
+    }
+
+    /// <param name="start">Returns Windows' error, or 0.</param>
+    /// <param name="enable">Called when the service is switched off.</param>
+    internal static void Starts(Func<uint> state, Func<int> start, Action enable, Func<TimeSpan> clock, Action pause)
+    {
+        // ERROR_SERVICE_REQUEST_TIMEOUT: the program was too slow, as when a virus scanner looks at it for the first time.
+        const int tooSlow = 1053, disabled = 1058;
+        for (var tries = 1; ; tries++)
+        {
+            // Windows would only say that it runs already.
+            Wait(() => state() != IsStopping, "the service does not stop");
+            var error = start();
+            if (error is 0 or AlreadyRunning) break;
+            if (error is not (tooSlow or disabled) || tries == 3) throw Native.Failed("the service", error);
+            if (error == disabled) enable();
+            pause();
+        }
         Wait(() => state() is IsRunning or IsStopped, "the service does not start");
 
         void Wait(Func<bool> isOver, string otherwise)

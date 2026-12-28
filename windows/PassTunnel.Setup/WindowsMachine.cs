@@ -425,6 +425,8 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     // MARK: the driver
 
+    public bool WantsRestart { get; private set; }
+
     /// Windows keeps a copy of the .inf of each driver package that was added.
     public IReadOnlyList<Driver> Drivers
     {
@@ -433,16 +435,37 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             var drivers = new List<Driver>();
             foreach (var path in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"))
             {
-                if (DriverFile.Read(Path.GetFileName(path).ToLowerInvariant(), File.ReadAllText(path)) is { } driver) drivers.Add(driver);
+                var name = Path.GetFileName(path).ToLowerInvariant();
+                var inf = Text(path);
+                if (DriverFile.Read(name, inf, Environment.OSVersion.Version) is { } driver) drivers.Add(driver);
+                else if (DriverFile.IsOpenVpn(inf)) SayOnce($"The OpenVPN driver {name} is there too, but not for this Windows");
             }
             return drivers;
         }
     }
 
+    /// Another program can have it open for a moment. One that cannot be read is not left out: it could be the driver of somebody else, which then would be taken for
+    /// ours or for gone.
+    private static string Text(string path)
+    {
+        for (var tries = 1; ; tries++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (tries == 20) throw;
+                Thread.Sleep(500);
+            }
+        }
+    }
+
+    private readonly HashSet<string> said = [];
+    private void SayOnce(string text) { if (said.Add(text)) say(text); }
+
     private static string DriverPath(Place place) =>
         Path.Combine(FolderOf(place), "driver", Environment.OSVersion.Version.Build >= NewerNetworkFramework ? "win11" : "win10", "ovpn-dco.inf");
 
-    public Version DriverOf(Place place) => DriverFile.Read("", File.ReadAllText(DriverPath(place)))?.Version ?? throw new InvalidDataException("the driver has no version");
+    public Version DriverOf(Place place) => DriverFile.Read("", File.ReadAllText(DriverPath(place)), Environment.OSVersion.Version)?.Version ?? throw new InvalidDataException("the driver has no version");
 
     public void AddDriver(Place place, bool updates)
     {
@@ -452,7 +475,16 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         if (!Drivers.Any(driver => driver.Version == version)) throw new InvalidOperationException("Windows did not take the driver");
     }
 
-    public void DeleteDriver(Driver driver) => Run(Path.Combine(System32, "pnputil.exe"), ["/delete-driver", driver.Name], RestartNeeded);
+    public void DeleteDriver(Driver driver)
+    {
+        try { Run(Path.Combine(System32, "pnputil.exe"), ["/delete-driver", driver.Name], RestartNeeded); }
+        catch (InvalidOperationException)
+        {
+            // Windows can still be busy with the adapter that had it, and the next try would come at once.
+            Thread.Sleep(2000);
+            throw;
+        }
+    }
 
     public void DeleteDriverRest()
     {
@@ -510,6 +542,9 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// removed (run 51724436751).
     private static readonly TimeSpan DevicePatience = TimeSpan.FromSeconds(10);
 
+    /// Also when each of them takes long, as on a slow computer.
+    private const int FewestTries = 3;
+
     private void Wait(Exception problem)
     {
         say($"Windows did not do it yet, so once more: {problem.Message}");
@@ -520,7 +555,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// <param name="pause">Called with what went wrong, before the next try.</param>
     internal static void Removed(Action remove, Func<bool> isThere, Func<TimeSpan> clock, Action<Exception> pause)
     {
-        while (true)
+        for (var tries = 1; ; tries++)
         {
             try
             {
@@ -531,7 +566,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             catch (Exception e) when (e is not TimeoutException)
             {
                 if (!isThere()) return;
-                if (clock() >= DevicePatience) throw;
+                if (tries >= FewestTries && clock() >= DevicePatience) throw;
                 pause(e);
             }
         }
@@ -540,10 +575,10 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     /// <param name="clear">Takes away what a try has left, so that the next one finds the name free.</param>
     internal static Guid Added(Func<Guid> add, Action clear, Func<TimeSpan> clock, Action<Exception> pause)
     {
-        while (true)
+        for (var tries = 1; ; tries++)
         {
             try { return add(); }
-            catch (Exception e) when (e is not TimeoutException && clock() < DevicePatience)
+            catch (Exception e) when (e is not (TimeoutException or NotAllowed) && (tries < FewestTries || clock() < DevicePatience))
             {
                 clear();
                 pause(e);
@@ -553,8 +588,20 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     private Guid MakeAdapter(string name)
     {
-        var output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]);
+        string output;
+        try { output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]); }
+        catch (InvalidOperationException e) when (Known(e.Message) is { } known) { throw known; }
         return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
+    }
+
+    /// tapctl writes the number whatever the language of Windows is.
+    internal static Exception? Known(string message)
+    {
+        // ERROR_NO_DRIVER_SELECTED, ERROR_DEVICE_INSTALL_BLOCKED and ERROR_DRIVER_INSTALL_BLOCKED in setupapi.h.
+        if (Has("0xe0000203")) return new NoDriverFits(message);
+        return Has("0xe0000248") || Has("0xe0000249") ? new NotAllowed(message) : null;
+
+        bool Has(string number) => message.Contains(number, StringComparison.OrdinalIgnoreCase);
     }
 
     private void RemoveAdapter(Guid id)
@@ -667,7 +714,12 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             throw new TimeoutException($"{name} does not end");
         }
         var text = output.Result + errors.Result;
-        if (process.ExitCode == RestartNeeded) say("Windows wants to be restarted before the driver is complete");
+        // tapctl ends with 0 all the same.
+        if (process.ExitCode == RestartNeeded || text.Contains("system reboot is required", StringComparison.OrdinalIgnoreCase))
+        {
+            WantsRestart = true;
+            say("Windows wants to be restarted before the driver is complete");
+        }
         if (process.ExitCode != 0 && !isFineToo.Contains(process.ExitCode)) throw new InvalidOperationException($"{name} failed with {process.ExitCode}: {text.Trim().ReplaceLineEndings(" ")}");
         return text;
     }

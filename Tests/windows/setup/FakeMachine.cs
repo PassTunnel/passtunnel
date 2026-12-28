@@ -46,6 +46,13 @@ internal sealed class FakeMachine : IMachine
     /// So many times Windows refuses to add or remove an adapter, because it is still busy with another one.
     public int BusyTimes { get; set; }
 
+    /// Packages that look right, and Windows still gives them to no device.
+    public HashSet<Driver> Useless { get; } = [];
+
+    /// Windows deletes no driver any more.
+    public bool KeepsDrivers { get; set; }
+    public bool WantsRestart { get; set; }
+
     private TimeSpan waited;
 
     private void NeedDevices()
@@ -304,7 +311,7 @@ internal sealed class FakeMachine : IMachine
         Need(Exists(place), "a driver from nowhere");
         if (AddedByOthers is { } other) DriverList.Add(other);
         if (DriverList.Any(driver => driver.Version == ShippedDriver)) return;
-        var added = new Driver($"oem{nextNumber++}.inf", ShippedDriver);
+        var added = new Driver($"oem{nextNumber++}.inf", ShippedDriver) { Date = new(2026, 11, 12) };
         Do(() =>
         {
             DriverList.Add(added);
@@ -324,6 +331,7 @@ internal sealed class FakeMachine : IMachine
     {
         Need(!AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true } && (adapter.Driver ?? driver.Name) == driver.Name), "a driver in use is deleted");
         Need(driver != AddedByOthers, "the driver of somebody else is deleted");
+        if (KeepsDrivers) throw new InvalidOperationException("pnputil.exe failed with 5");
         DriverList.Remove(driver);
     });
 
@@ -340,7 +348,8 @@ internal sealed class FakeMachine : IMachine
         Need(Exists(Place.Installed), "no program to make an adapter with");
         Need(DriverList.Count > 0, "an adapter without a driver");
         Need(AdapterList.All(adapter => adapter.Name != name), "the name of the adapter is taken");
-        var (id, driver) = (Guid.NewGuid(), DriverChoice.Best(DriverList)!);
+        if (DriverChoice.Best(DriverList.Except(Useless)) is not { } driver) throw new NoDriverFits("tapctl.exe failed with 1: DiInstallDevice failed Error 0xe0000203");
+        var id = Guid.NewGuid();
         // Windows has one file for all: with another version it would change under the adapters of others.
         Need(!AdapterList.Any(adapter => DriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the driver of somebody else's adapter is replaced");
         waited = default;

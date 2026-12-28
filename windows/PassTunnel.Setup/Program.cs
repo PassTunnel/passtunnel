@@ -45,6 +45,7 @@ ExitCode Run()
                 if (user != null) output.Say($"{person!.Name} was named when the installer was started{(isConfirmed ? ", which was shown and confirmed" : ". There is no window to confirm it in")}");
                 var result = new Setup(machine).Install(version, person, isNamed: user != null, isConfirmed, isUpdate, ends, isSilent);
                 if (result == ExitCode.NobodyMay) Show(Setup.NobodyMay);
+                if (result == ExitCode.Restart) Show(Setup.NeedsRestart);
                 return result;
             case ["uninstall"]:
                 output.Say("Removing PassTunnel");
