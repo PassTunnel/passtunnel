@@ -18,6 +18,8 @@ expect() {
 expect false windows/PassTunnel.App/Live/Connector.cs
 expect false Tests/windows/app/WindowsChecks.cs docs/WINDOWS_APP.md site/tr/index.html README.md
 expect false .github/workflows/windows-beta.yml
+expect false scripts/check-site.sh scripts/test-windows-download.js .github/workflows/site.yml site/index.html
+expect true scripts/check-site.sh scripts/build-app.sh
 
 # One file is enough, wherever it stands.
 expect true windows/a.cs Sources/PassTunnelCore/Profile.swift
