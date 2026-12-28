@@ -93,10 +93,10 @@ function Open-OwnSeat {
 }
 
 # Hands it over and does not wait. `Get-Said` gets the answer.
-function Send-Seat($Seat, [string]$Verb, [string]$File, [string[]]$Words = @(), [int]$Seconds = 60) {
+function Send-Seat($Seat, [string]$Verb, [string]$File, [string[]]$Words = @(), [int]$Seconds = 60, [string[]]$Lines = @(), [switch]$Stays) {
     $Seat.Number++
     $path = Join-Path $Seat.Folder "$($Seat.Number)"
-    ConvertTo-Json -Compress -InputObject @{ verb = $Verb; file = $File; words = $Words; seconds = $Seconds } | Set-Content -LiteralPath "$path.new"
+    ConvertTo-Json -Compress -InputObject @{ verb = $Verb; file = $File; words = $Words; seconds = $Seconds; lines = $Lines; stays = [bool]$Stays } | Set-Content -LiteralPath "$path.new"
     Move-Item -LiteralPath "$path.new" -Destination "$path.json"
     @{ Path = $path; What = "$Verb $([IO.Path]::GetFileName($File)) $Words"; Seconds = $Seconds; Seat = $Seat.Name }
 }

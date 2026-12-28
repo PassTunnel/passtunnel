@@ -12,7 +12,7 @@ namespace PassTunnel.App.Start;
 /// app is there, and which windows the app shows. `elevate`: has Windows ask for an administrator, and says how that ended.
 internal static class Seat
 {
-    private sealed record Request(string Verb, string? File = null, string[]? Words = null, int Seconds = 60);
+    private sealed record Request(string Verb, string? File = null, string[]? Words = null, int Seconds = 60, string[]? Lines = null, bool Stays = false);
     private sealed record Reply(int Code, string Said, object? Seen = null);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -62,6 +62,40 @@ internal static class Seat
                 Task.WaitAll([said, errors], TimeSpan.FromSeconds(5));
                 var problem = errors.IsCompleted && errors.Result.Trim() is { Length: > 0 } text ? $"\n{text}" : "";
                 return new(process.ExitCode, (said.IsCompleted ? said.Result.Trim() : "") + problem);
+            }
+            // One that reads and answers line by line, as a client of `passtunnel mcp` has it. Its input stays open until all is answered, or until it ends by itself.
+            case "talk":
+            {
+                using var process = Process.Start(Words(new(request.File!)
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = new System.Text.UTF8Encoding(false)
+                }, request))!;
+                var errors = process.StandardError.ReadToEndAsync();
+                var said = new List<string>();
+                var limit = Task.Delay(TimeSpan.FromSeconds(request.Seconds));
+                foreach (var line in request.Lines ?? [])
+                {
+                    process.StandardInput.BaseStream.Write(System.Text.Encoding.UTF8.GetBytes(line + "\n"));
+                    process.StandardInput.BaseStream.Flush();
+                    if (!line.Contains("\"id\"")) continue;
+                    var answer = process.StandardOutput.ReadLineAsync();
+                    if (Task.WaitAny(answer, limit) != 0)
+                    {
+                        process.Kill(entireProcessTree: true);
+                        return new(-1, $"no answer to {line} in {request.Seconds} s, after {string.Join('\n', said)}");
+                    }
+                    said.Add(answer.Result ?? "nothing more");
+                }
+                if (!request.Stays) process.StandardInput.Close();
+                if (!process.WaitForExit(TimeSpan.FromSeconds(request.Seconds)))
+                {
+                    process.Kill(entireProcessTree: true);
+                    return new(-1, $"{Path.GetFileName(request.File)} did not end in {request.Seconds} s");
+                }
+                // What it has started must not have these.
+                var rest = process.StandardOutput.ReadToEndAsync();
+                if (!Task.WaitAll([rest, errors], TimeSpan.FromSeconds(5))) return new(-1, "somebody still has its output");
+                return new(process.ExitCode, string.Join('\n', [.. said, rest.Result, errors.Result]));
             }
             case "start":
             {

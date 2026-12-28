@@ -1,13 +1,14 @@
 ---
 name: passtunnel
-description: Check, connect, disconnect and troubleshoot VPN connections on a Mac with PassTunnel, the open-source macOS VPN client for OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect that sends the TOTP one-time code for you. Use when the user asks whether their VPN is up, asks to connect or disconnect a VPN profile, wants to know why a VPN connection failed or dropped, wants VPN logs or a diagnosis of PassTunnel, or asks for the current one-time code (TOTP / 2FA code) of a PassTunnel profile. Uses the passtunnel MCP tools when that server is connected, otherwise the passtunnel command-line tool.
+description: Check, connect, disconnect and troubleshoot VPN connections on a Mac or a Windows PC with PassTunnel, the open-source VPN client for OpenVPN and, on macOS, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect that sends the TOTP one-time code for you. Use when the user asks whether their VPN is up, asks to connect or disconnect a VPN profile, wants to know why a VPN connection failed or dropped, wants VPN logs or a diagnosis of PassTunnel, or asks for the current one-time code (TOTP / 2FA code) of a PassTunnel profile. Uses the passtunnel MCP tools when that server is connected, otherwise the passtunnel command-line tool.
 ---
 
-# PassTunnel: VPN connections on this Mac
+# PassTunnel: VPN connections on this computer
 
 PassTunnel connects OpenVPN, FortiGate SSL VPN, Cisco AnyConnect and Palo Alto GlobalProtect
 profiles on macOS and fills in the TOTP one-time code. The user sets up profiles, passwords and TOTP
 secrets in the app. You check state, read logs, diagnose, and connect or disconnect when asked.
+On Windows, read [On Windows](#on-windows) first: it says what is different there.
 
 ## Rules
 
@@ -76,7 +77,7 @@ passtunnel code work --json --no-input                   # only when the user as
 ```
 
 `work` stands for a profile id: take the `id` from `status` or `list`, never derive it from the
-display name. A profile of type `code` has no VPN, only a one-time code. A profile that asks for a
+display name. A profile of type `code` is an account without a VPN: it never connects, and its state is always `disconnected`. A profile that asks for a
 user name, password or code at connect time fails with `input_required`: the user connects it in
 PassTunnel. With `--no-auth-prompt`, a connect that would need a new Touch ID prompt fails with
 `auth_unavailable` instead; use it only when the user wants nothing shown on the Mac.
@@ -86,6 +87,23 @@ not connected (also while connecting), `4` confirmation or input cancelled or no
 helper missing, unapproved, outdated or not answering, `6` connecting failed, `7` timeout, `130`
 interrupted. `passtunnel update --check` exits `8` when there is a newer version and `9` when it could
 not look; run `passtunnel update`, which closes the app and replaces it, only when the user asks.
+
+## On Windows
+
+The beta for Windows has OpenVPN and accounts. The rules above hold there too, with these differences:
+
+- `passtunnel` is on `PATH` in a new terminal, otherwise it is `C:\Program Files\PassTunnel\bin\passtunnel.exe`. If it does
+  not know `mcp`, it is an older version: use the command line.
+- There is no Touch ID and no `protected`. A profile that asks for a password or code fails with `input_required`.
+- The log is always the activity log: leave out `source`, and `raw` is refused.
+- There is no `helper` command: a Windows service does its work, and `diagnose` says whether it answers (`helper`).
+  For `helper_not_installed` and `helper_unavailable`, pass on what the message says. A restart of the PC, or the installer
+  again, is what the user can try. Over SSH the service refuses everybody.
+- `connect` can return `not_set`, what Windows did not set, such as a route: tell the user.
+- `failure` in a status is of the last attempt, whoever made it: the app, a terminal or this server.
+- `passtunnel update` exits `10` when the installer was started and goes on by itself. That is no failure.
+- An update ends the MCP server. If the tools stop answering, the user starts it again in the client.
+- The user's files are in `%LOCALAPPDATA%\PassTunnel`. Do not read them.
 
 ## Troubleshooting
 

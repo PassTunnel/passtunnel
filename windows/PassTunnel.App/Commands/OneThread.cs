@@ -34,3 +34,36 @@ internal sealed class OneThread : SynchronizationContext
         finally { SetSynchronizationContext(before); }
     }
 }
+
+/// For a command that runs beside others in a process that stays, on the thread that they share. When it is done, nothing of it goes on, as if its process had
+/// ended: the `Connector` of a connect would otherwise look after the connection, which is up to the app, and write down its end a second time.
+internal sealed class UntilOver : SynchronizationContext
+{
+    private readonly SynchronizationContext thread;
+    private Task? running;
+
+    private UntilOver(SynchronizationContext thread) => this.thread = thread;
+
+    public static Task<T> Run<T>(Func<Task<T>> command)
+    {
+        var thread = Current ?? throw new InvalidOperationException("there is no thread for it");
+        var own = new UntilOver(thread);
+        SetSynchronizationContext(own);
+        try
+        {
+            var running = command();
+            own.running = running;
+            return running;
+        }
+        finally { SetSynchronizationContext(thread); }
+    }
+
+    public override void Post(SendOrPostCallback callback, object? state) => thread.Post(_ =>
+    {
+        if (running is { IsCompleted: true }) return;
+        var before = Current;
+        SetSynchronizationContext(this);
+        try { callback(state); }
+        finally { SetSynchronizationContext(before); }
+    }, null);
+}

@@ -444,7 +444,7 @@ to ask for the end of a connection.
 | `update_later` | this user has sent 5 installers in an hour, or an update has failed less than an hour ago. It comes before the replies about a connection, so that nobody ends one for nothing |
 | `update_failed` | Setup has not started it; the exit code is in `detail` |
 
-**A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. If one is left, it stops with 28.
+**A silent update ends nothing.** `/S /UPDATE` gives Setup the word `--silent`. It then waits up to a minute for every app and every `passtunnel` on this PC to end, tells them nothing and ends none. [`passtunnel mcp`](WINDOWS_APP.md#mcp), which a client keeps running, sees like the app that Setup waits, and ends itself. If one is left, it stops with 28.
 
 **The app stays until it is in the way** (issue #462). The installer has to unpack, and to ask Windows who has files open, which has taken more than a minute on a real PC. Up to 1.9.2-beta.2 the app ended as soon as the installer ran. So after a click nothing was left that
 showed that an update is at work, the user opened the app again, and the setup gave up with 28. Now Setup writes the value `WaitsForApp` when it has looked at everything and only waits for the app, and takes it away when it goes on or gives up. The app looks every
@@ -626,7 +626,8 @@ The part `command`, with a seat of the same kind. No update happens in it. A sta
 7. at a terminal, in a sign-in without a desktop: a password that is typed and not shown, and Ctrl-C
 8. a profile that nothing but the command has seen: imported from its file, given a user name and at a terminal a password, made the default, connected without an id. `route` finds the way through it, and the way past it, `diagnose` finds nothing wrong, and `rm` ends the connection with the profile
 9. `code` prints the code alone for a program. `code -c` copies it, and it is gone from the clipboard after the time in the settings
-10. over SSH the service refuses, also a user who may connect, and the command says why
+10. the MCP server, with pipes that stay open: the greeting, what it reads, `connect` with a page behind the server, `disconnect`, and nothing on the output but answers. It ends with its input, and by itself when Setup waits for the programs of this folder
+11. over SSH the service refuses, also a user who may connect, and the command says why
 
 ### From the first published beta
 

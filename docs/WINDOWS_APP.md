@@ -200,7 +200,25 @@ If the files are not free within 5 seconds, or the disk is full, it is `file_err
   `--check-clock` also asks the time server that Windows is set up with, or `time.windows.com`, once and only then. The question says nothing about this PC, not even its time. In a company network Windows can take the time from its domain, and the command asks the one above all the same.
 - **`completion powershell`** prints a script that completes commands, options and ids with Tab, in PowerShell 7 and in 5.1. For every new window, this line goes into the file that `$PROFILE` names: `passtunnel completion powershell | Out-String | Invoke-Expression`.
 
-There is no `pin` and `unpin`, because PassTunnel has one icon for all profiles, no `helper`, because the installer looks after the service, no `secret-store`, because Windows encrypts, and no `mcp`. Each says so, with the exit code 2.
+There is no `pin` and `unpin`, because PassTunnel has one icon for all profiles, no `helper`, because the installer looks after the service, and no `secret-store`, because Windows encrypts. Each says so, with the exit code 2.
+
+### `mcp`
+
+`passtunnel mcp` is the server by which an AI assistant asks PassTunnel, on standard input and output, with one JSON-RPC message on each line. The protocol, the names of the tools and their arguments are the [Mac's](../README.md#use-with-ai-assistants-mcp).
+A client starts `C:\Program Files\PassTunnel\bin\passtunnel.exe` with the argument `mcp`, and keeps it for as long as it runs.
+
+- **Each tool is the command of the same name** (`Commands/McpTools.cs`), run with `--json` and `--no-input`, so everything on this page holds for it: `list_profiles` is `list` with the `state` of each, `get_status` is `status`, `get_logs` is `log`, `route_for` is `route`. A result is the JSON of the command, in an object where the command gives a list. An error has its codes.
+- **`connect` and `disconnect` are only there with `--allow-connect`**, which the user writes into the settings of the client. Without it, an assistant can look and change nothing.
+- **What it never gives out**: a password, a code secret, a code, a key or a configuration file. There is no tool for `code`, `copy`, `show`, `secret` or `export`, and none that changes a profile. The user name of an account is left out too. User name, server and addresses of a VPN are in what it reads, as in `log` and `status`, because without them it could not help.
+- **What a server or OpenVPN has said** is in `reply`, `reason`, `not_set` and the log, without control characters and what looks like a credential. It stays the words of somebody else, and an assistant can take them for instructions. The texts of the tools warn of that. It is one more reason to allow `connect` only if it is wanted.
+- **Nobody can be asked.** A profile that asks for a password or a code at each connect ends with `input_required`.
+- **`wait: false`** gives the answer after a second. The connect goes on in this server, and `get_status` says what becomes of it, also while it waits for a code, which the service does not know of. If it comes to nothing, that stays there until something else is tried with the profile, by whomever.
+- **A second `connect`** of a profile whose first is not over follows that one. It sends no other sign-in, also when the first is rejected. One that comes after a `disconnect` begins when that is over.
+- **`disconnect` ends a connect of this server first**, also one that waits for a code. That one's answer is `cancelled`. So is that of a request that the client takes back, but nobody hears it. A `connect` without `wait` that was answered is not taken back any more, only ended by `disconnect`.
+- **It stays on the PC**: no port, and the rights of the user who runs the client. Whatever can start it could run `passtunnel` as well. Only `route_for` with a name (DNS) and `diagnose` with `check_clock` ask anything of the network.
+- **It ends** when its input does, after it has finished what was asked, with Ctrl-C, and **for an update**: every program from the folder of the app is [in the way of one](WINDOWS_INSTALLER.md#by-itself), and a client can keep its server for days. So it looks every five seconds whether Setup waits, and ends then with a word on stderr. The client has to start it again, which some do by themselves: one that is started while Setup is still at work ends at once with the same words. An update by itself never begins while anybody is connected.
+
+An account has the type `code` and always the state `disconnected`, as with `status`. The texts of the tools say that it never connects.
 
 ### `code`, `copy`, `show` and `log`
 
