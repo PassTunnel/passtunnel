@@ -75,7 +75,7 @@ internal sealed class Setup(IMachine machine)
         machine.Say($"OpenVPN drivers: {List(machine.Drivers.Select(driver => $"{driver.Name} {driver.Version}"))}. " +
             $"Adapters with one: {List(machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true }).Select(adapter => $"{adapter.Name} ({adapter.Driver ?? "no driver"})"))}");
         var driver = DriverChoice.Plan(machine, before);
-        if (machine.Adapters.Any(adapter => adapter.IsThere && adapter.Id != before.Adapter && adapter.Name.Equals(Name, StringComparison.OrdinalIgnoreCase)))
+        if (machine.Adapters.Any(adapter => adapter.Id != before.Adapter && adapter.Name.Equals(Name, StringComparison.OrdinalIgnoreCase)))
             throw new SetupFailed(ExitCode.OtherAdapter, $"There is a network adapter named {Name} that this installer has not made. PassTunnel needs this name for its own. Nothing was changed.");
 
         if (before.Version == null && machine is { Service: not ServiceState.Missing, IsServiceOurs: false })
@@ -140,11 +140,13 @@ internal sealed class Setup(IMachine machine)
             machine.Say("Adding the network adapter");
             // Windows keeps the name of an adapter that is gone, and would not give it to a new one.
             if (record.Adapter is { } gone) machine.DeleteAdapter(gone);
-            // Also of one that no record knows any more.
-            foreach (var name in machine.Adapters.Where(adapter => !adapter.IsThere && DriverChoice.IsNamed(adapter, Name)).ToArray()) machine.DeleteAdapter(name.Id);
             undo.Push(("remove the network adapter", DeleteOwnAdapter));
             var made = MakeAdapter(ref record, driver);
             machine.Record = record = record with { Adapter = made };
+            // Windows prefers the package with the later date, which can be the one that was left. The service would refuse it at every connect.
+            var given = machine.Adapters.FirstOrDefault(adapter => adapter.Id == made)?.Driver;
+            if (machine.Drivers.FirstOrDefault(found => found.Name == given) is { } got && !AdapterDevice.IsUsable(got.Version))
+                throw new SetupFailed(ExitCode.OldDriver, $"Another program has left the OpenVPN driver ovpn-dco {got.Version} on this computer, and Windows prefers it to the one of PassTunnel, which cannot use it yet.");
         }
         AddMoreAdapters(ref record);
         var result = JoinGroup(user, isNamed, isConfirmed, ref record);
@@ -192,7 +194,7 @@ internal sealed class Setup(IMachine machine)
     private Guid MakeAdapter(ref Record record, DriverPlan plan)
     {
         try { return machine.CreateAdapter(Name); }
-        catch (NoDriverFits e) when (plan == DriverPlan.Keep && !machine.Adapters.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true }))
+        catch (NoDriverFits e) when (plan == DriverPlan.Keep && !machine.Adapters.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true, Driver: not null }))
         {
             machine.Say($"Windows makes no network adapter with the OpenVPN driver that is there: {e.Message}");
             AddDriver(ref record, DriverPlan.Add);
@@ -521,7 +523,14 @@ internal sealed class Setup(IMachine machine)
     private void DeleteDrivers(IReadOnlyList<Driver> drivers)
     {
         if (drivers.Count == 0) return;
-        foreach (var driver in drivers) machine.DeleteDriver(driver);
+        Exception? problem = null;
+        foreach (var driver in drivers)
+        {
+            // One that stays does not keep the others.
+            try { machine.DeleteDriver(driver); }
+            catch (Exception e) { problem ??= e; }
+        }
+        if (problem != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(problem);
         // Harmless if it stays.
         if (machine.Drivers.Count == 0) Try("remove the rest of the driver", machine.DeleteDriverRest);
     }

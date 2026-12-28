@@ -436,7 +436,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             foreach (var path in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"))
             {
                 var name = Path.GetFileName(path).ToLowerInvariant();
-                if (Text(path) is not { } inf) continue;
+                var inf = Text(path);
                 if (DriverFile.Read(name, inf, Environment.OSVersion.Version) is { } driver) drivers.Add(driver);
                 else if (DriverFile.IsOpenVpn(inf)) SayOnce($"The OpenVPN driver {name} is there too, but not for this Windows");
             }
@@ -444,20 +444,17 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
         }
     }
 
-    /// Null when it cannot be read. One file of any other device is no reason to stop.
-    private string? Text(string path)
+    /// Another program can have it open for a moment. One that cannot be read is not left out: it could be the driver of somebody else, which then would be taken for
+    /// ours or for gone.
+    private static string Text(string path)
     {
         for (var tries = 1; ; tries++)
         {
             try { return File.ReadAllText(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                if (tries == 3)
-                {
-                    SayOnce($"Not read: {e.Message}");
-                    return null;
-                }
-                Thread.Sleep(200);
+                if (tries == 20) throw;
+                Thread.Sleep(500);
             }
         }
     }

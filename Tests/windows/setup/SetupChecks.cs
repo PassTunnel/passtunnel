@@ -40,7 +40,7 @@ internal static class SetupChecks
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
         ("a driver that Windows never deletes stops neither an uninstall nor an installation", KeptDriver),
-        ("a name that an adapter has left without a record is taken back", LostName),
+        ("a driver that was left and that Windows prefers is no success", PreferredDriver),
         ("what went wrong is said so that a person can do something", Reasons),
         ("a restart that Windows wants is said", WantsRestart),
         ("beside a driver that Windows gives to no device, ours is added", UselessDriver),
@@ -668,12 +668,18 @@ internal static class SetupChecks
         Same(ExitCode.Ok, Code(() => Install(machine, V1)), "exit code after a cut");
     }
 
-    private static void LostName()
+    private static void PreferredDriver()
     {
         var machine = new FakeMachine();
-        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "passtunnel", false, false));
-        Same(ExitCode.Ok, Code(() => Install(machine, V1)), "exit code");
-        That(machine.AdapterList.All(adapter => adapter.Id != FakeMachine.SomeAdapter), "it is still there");
+        machine.DriverList.Add(new("oem20.inf", new(1, 2, 1, 0)) { Date = new(2030, 1, 1) });
+        Same(ExitCode.Undone, Code(() => Install(machine, V1)), "exit code");
+        That(machine.AdapterList.Count == 0 && machine.DriverList.Count == 1 && machine.State == ServiceState.Missing, "something is left");
+
+        // A device without a driver uses none.
+        machine = new();
+        machine.DriverList.Add(new("oem20.inf", new(1, 2, 1, 0)));
+        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "Acme", true, true));
+        Same(ExitCode.Ok, Code(() => Install(machine, V1)), "exit code beside a device without a driver");
     }
 
     private static void Reasons()

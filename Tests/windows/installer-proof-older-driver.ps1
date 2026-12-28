@@ -122,6 +122,8 @@ Step 'beside it PassTunnel is installed with its own driver, connects, is update
     Assert-Same $now { Get-MachineState }
 }
 Remove-Rest
+# The steps after these begin anew.
+$ourAdapters.Clear()
 if ($foreign) { Say "pnputil on ${foreign}: $((& "$system32\pnputil.exe" /delete-driver $foreign) -join ' ')" }
 
 # ---------------------------------------------------------------- 1. OpenVPN 2.6 with ovpn-dco 1.3.3 is there first
@@ -413,17 +415,18 @@ Remove-Rest
 Step 'where new devices are forbidden, it says so and leaves nothing' {
     Remove-Packages
     $rules = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
-    $null = New-Item -Path "$rules\DenyDeviceIDs" -Force
-    $null = New-ItemProperty -Path $rules -Name DenyDeviceIDs -PropertyType DWord -Value 1
-    $null = New-ItemProperty -Path "$rules\DenyDeviceIDs" -Name 1 -Value 'ovpn-dco'
+    if (Test-Path -LiteralPath $rules) { throw 'This computer has such rules already.' }
     try {
+        $null = New-Item -Path "$rules\DenyDeviceIDs" -Force
+        $null = New-ItemProperty -Path $rules -Name DenyDeviceIDs -PropertyType DWord -Value 1
+        $null = New-ItemProperty -Path "$rules\DenyDeviceIDs" -Name 1 -Value 'ovpn-dco'
         $now = @(Get-MachineState)
         Invoke-Installer $NewVersion 30
         $said = Get-SetupLogEnd
         if ($said -notlike '*IT department*Nothing was installed.') { throw "It says: $said" }
         $said
         Assert-Same $now { Get-MachineState }
-    } finally { Remove-Item -LiteralPath $rules -Recurse }
+    } finally { Remove-Item -LiteralPath $rules -Recurse -ErrorAction SilentlyContinue }
 }
 Remove-Rest
 Step 'an installer that comes later and brings ovpn-dco 1.2.1: no session with it' {
