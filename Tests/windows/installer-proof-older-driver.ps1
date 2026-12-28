@@ -78,6 +78,52 @@ function Remove-Packages {
     foreach ($package in Get-Packages) { Say "pnputil on $($package.Name): $((& "$system32\pnputil.exe" /delete-driver $package.Name /uninstall /force) -join ' ')" }
 }
 
+# ---------------------------------------------------------------- 0. another program has left the package for 32-bit Windows (issue #491)
+
+function Get-Download([string]$Url, [string]$Sha256) {
+    $file = Join-Path $toolDir ([IO.Path]::GetFileName($Url))
+    Invoke-WebRequest -Uri $Url -OutFile $file -TimeoutSec 120
+    if ((Get-FileHash -LiteralPath $file).Hash -ne $Sha256) { throw "$Url is another file." }
+    $file
+}
+
+$foreign = $null
+Step 'a driver package for 32-bit Windows is there, and the installer before the correction stops' {
+    $archive = Get-Download 'https://github.com/OpenVPN/ovpn-dco-win/releases/download/1.3.3/ovpn-dco-win-1.3.3-x86.zip' '2385f42706b9405b85f2a6d28b7f6238710a82005ef93dd41431c49d0eeffaa7'
+    $folder = Join-Path $toolDir 'ovpn-dco-x86'
+    Expand-Archive -LiteralPath $archive -DestinationPath $folder
+    Say "pnputil: $((& "$system32\pnputil.exe" /add-driver (Join-Path $folder 'win11\ovpn-dco.inf')) -join ' ')"
+    Show-Driver 'the package for 32-bit Windows'
+    $found = @(Get-Packages)
+    if ($found.Count -ne 1 -or $found[0].Version -notlike '1.3.3*') { throw "Windows has $($found.Count) packages." }
+    $script:foreign = $found[0].Name
+    $published = Get-Download 'https://github.com/PassTunnel/passtunnel/releases/download/v1.9.2-beta.6/PassTunnel-1.9.2-beta.6-Windows-x64.exe' '0c824ed4dc47cf8d7d44d9a740ca11d2d57fbb120a2d6e1d5f3daa7a21ce66d6'
+    $now = @(Get-MachineState)
+    $code = Invoke-Program $published @('/S')
+    $said = Get-SetupLogEnd
+    if (!$code -or $said -notlike '*0xe0000203*') { throw "It ended with $code, so this shows nothing: $said" }
+    "exit code ${code}: $said; $(Assert-Same $now { Get-MachineState })"
+}
+Step 'beside it PassTunnel is installed with its own driver, connects, is updated and goes again' {
+    if (!$foreign) { throw 'The package is not there.' }
+    $now = @(Get-MachineState)
+    foreach ($version in $OldVersion, $NewVersion) {
+        Invoke-Installer $version 0 @("/USER=$($alice.Name)")
+        Assert-Installed $version
+        Register-Adapter
+        Show-Driver "installed $version"
+        if ((Get-Ours).Version -notlike $shipped) { throw "Our adapter has the driver $((Get-Ours).Version)." }
+        if (@(Get-Packages).Count -ne 2) { throw 'There are not two packages.' }
+        Connect-Once
+    }
+    Invoke-UninstallerCopy 0
+    Show-Driver 'PassTunnel uninstalled'
+    if (@(Get-Packages).Name -ne $foreign) { throw 'Not only their package is left.' }
+    Assert-Same $now { Get-MachineState }
+}
+Remove-Rest
+if ($foreign) { Say "pnputil on ${foreign}: $((& "$system32\pnputil.exe" /delete-driver $foreign) -join ' ')" }
+
 # ---------------------------------------------------------------- 1. OpenVPN 2.6 with ovpn-dco 1.3.3 is there first
 
 & "$PSScriptRoot/install-openvpn.ps1" -Release 2.6.19 | Out-Host

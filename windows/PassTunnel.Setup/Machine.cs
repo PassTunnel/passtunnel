@@ -20,6 +20,9 @@ internal enum Place
 
 internal enum ServiceState { Missing, Stopped, Running }
 
+/// Windows has found no driver for a new adapter.
+internal sealed class NoDriverFits(string message) : Exception(message);
+
 /// A driver package as Windows keeps it.
 /// <param name="Name">Windows' own name for it: `oem12.inf`.</param>
 internal sealed record Driver(string Name, Version Version)
@@ -152,6 +155,7 @@ internal interface IMachine
     bool HasOpenVpn { get; }
 
     IReadOnlyList<Adapter> Adapters { get; }
+    /// <exception cref="NoDriverFits"/>
     Guid CreateAdapter(string name);
 
     /// Also one that has lost its driver.

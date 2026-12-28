@@ -433,7 +433,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
             var drivers = new List<Driver>();
             foreach (var path in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"))
             {
-                if (DriverFile.Read(Path.GetFileName(path).ToLowerInvariant(), File.ReadAllText(path)) is { } driver) drivers.Add(driver);
+                if (DriverFile.Read(Path.GetFileName(path).ToLowerInvariant(), File.ReadAllText(path), Environment.OSVersion.Version) is { } driver) drivers.Add(driver);
             }
             return drivers;
         }
@@ -442,7 +442,7 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
     private static string DriverPath(Place place) =>
         Path.Combine(FolderOf(place), "driver", Environment.OSVersion.Version.Build >= NewerNetworkFramework ? "win11" : "win10", "ovpn-dco.inf");
 
-    public Version DriverOf(Place place) => DriverFile.Read("", File.ReadAllText(DriverPath(place)))?.Version ?? throw new InvalidDataException("the driver has no version");
+    public Version DriverOf(Place place) => DriverFile.Read("", File.ReadAllText(DriverPath(place)), Environment.OSVersion.Version)?.Version ?? throw new InvalidDataException("the driver has no version");
 
     public void AddDriver(Place place, bool updates)
     {
@@ -553,7 +553,11 @@ internal sealed partial class WindowsMachine(Action<string> say) : IMachine
 
     private Guid MakeAdapter(string name)
     {
-        var output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]);
+        // ERROR_NO_DRIVER_SELECTED. tapctl writes the number whatever the language of Windows is.
+        const string noDriver = "0xe0000203";
+        string output;
+        try { output = Run(AdapterTool, ["create", "--name", name, "--hwid", AdapterDevice.HardwareId]); }
+        catch (InvalidOperationException e) when (e.Message.Contains(noDriver, StringComparison.OrdinalIgnoreCase)) { throw new NoDriverFits(e.Message); }
         return Guid.TryParse(FirstGuid().Match(output).Value, out var id) ? id : throw new InvalidOperationException($"tapctl names no adapter: {output.Trim()}");
     }
 

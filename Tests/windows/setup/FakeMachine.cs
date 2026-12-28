@@ -46,6 +46,9 @@ internal sealed class FakeMachine : IMachine
     /// So many times Windows refuses to add or remove an adapter, because it is still busy with another one.
     public int BusyTimes { get; set; }
 
+    /// Packages that look right, and Windows still gives them to no device.
+    public HashSet<Driver> Useless { get; } = [];
+
     private TimeSpan waited;
 
     private void NeedDevices()
@@ -340,7 +343,8 @@ internal sealed class FakeMachine : IMachine
         Need(Exists(Place.Installed), "no program to make an adapter with");
         Need(DriverList.Count > 0, "an adapter without a driver");
         Need(AdapterList.All(adapter => adapter.Name != name), "the name of the adapter is taken");
-        var (id, driver) = (Guid.NewGuid(), DriverChoice.Best(DriverList)!);
+        if (DriverChoice.Best(DriverList.Except(Useless)) is not { } driver) throw new NoDriverFits("tapctl.exe failed with 1: DiInstallDevice failed Error 0xe0000203");
+        var id = Guid.NewGuid();
         // Windows has one file for all: with another version it would change under the adapters of others.
         Need(!AdapterList.Any(adapter => DriverList.Any(used => used.Name == adapter.Driver && used.Version != driver.Version)), "the driver of somebody else's adapter is replaced");
         waited = default;

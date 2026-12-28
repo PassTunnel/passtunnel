@@ -39,6 +39,7 @@ internal static class SetupChecks
         ("a power cut never puts older files that were left in the place of the version before", CutWithRest),
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
+        ("beside a driver that Windows gives to no device, ours is added", UselessDriver),
         ("a driver that somebody else adds meanwhile is not ours", OthersDriverMeanwhile),
         ("of somebody else's drivers, only one that does harm is refused", OthersOldDriver),
         ("an adapter that would change the driver of others is not made", OthersOtherDriver),
@@ -641,6 +642,54 @@ internal static class SetupChecks
         That(machine.Kept.Drivers.Count == 0, "it is in the record as ours");
         new Setup(machine).Uninstall(forgets: false);
         That(machine.DriverList.Single() == driver && machine.HasDriverRest, "it is gone");
+    }
+
+    private static void UselessDriver()
+    {
+        // The second one is newer than ours, and Windows would prefer it.
+        foreach (var other in new[] { new Driver("oem84.inf", new(1, 3, 3, 0)) { Date = new(2025, 8, 6) }, new Driver("oem84.inf", new(3, 0, 1, 0)) { Date = new(2027, 8, 6) } })
+        {
+            FakeMachine With()
+            {
+                var machine = new FakeMachine { DriverList = { other }, Useless = { other } };
+                return machine;
+            }
+            var before = With().All;
+            var good = With();
+            Install(good, V1);
+            var ours = good.DriverList.Single(driver => driver != other);
+            Same((FakeMachine.Shipped, ours), (ours.Version, good.Kept.Drivers.Single()), "ours");
+            Same(ours.Name, good.AdapterList.Single(adapter => adapter.Name == Setup.Name).Driver, "driver of the adapter");
+            Install(good, V2);
+            Same(2, good.DriverList.Count, "drivers after an update");
+            new Setup(good).Uninstall(forgets: false);
+            Same(other, good.DriverList.Single(), "driver after the uninstall");
+
+            var count = With();
+            Install(count, V1);
+            for (var at = 1; at <= count.Changes; at++)
+            {
+                foreach (var isAfter in new[] { false, true })
+                {
+                    var machine = With();
+                    (machine.FailsAt, machine.FailsAfter) = (at, isAfter);
+                    try { Install(machine, V1); }
+                    catch (SetupFailed e)
+                    {
+                        Same(ExitCode.Undone, e.Code, $"exit code after change {at}");
+                        // With another package there, the file of the driver stays.
+                        machine.HasDriverRest = false;
+                        Same(before, Settled(machine), $"computer after change {at}");
+                    }
+                }
+            }
+        }
+
+        // It works for somebody, so ours is no help, and would change it for them.
+        var used = WithOthers(new(1, 3, 3, 0), out var theirs);
+        used.Useless.Add(theirs);
+        Same(ExitCode.Undone, Code(() => Install(used, V1)), "exit code beside an adapter of others");
+        Same(theirs, used.DriverList.Single(), "driver of others");
     }
 
     private static void OthersDriverMeanwhile()
