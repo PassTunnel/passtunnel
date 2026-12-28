@@ -258,7 +258,8 @@ Every statement must match the notes in `scripts/windows-beta.sh` and `docs/WIND
   `check-site.sh` refuses it on any other page.
 - **Code signing policy** (`#code-signing`), linked from the footer of every page. [SignPath Foundation](https://signpath.org/terms)
   asks for that term on the home page and the download page, for its sentence "Free code signing provided by …" word for
-  word with both links, for the roles with their members, and for the privacy policy. The README has the same text. While the
+  word with both links, for the roles with their members, and for the privacy policy. The README has the same text and those
+  two links, because pages here link only to github.com; the section leads there. While the
   installer is not signed, both say so; the first signed version changes that, and the warnings under Install, in the same pull request.
 - **No Download button in the header**, because that is the disk image for the Mac.
   `llms.txt`, the FAQ of both home pages, the guide and the comparison, together with a link to this page.
@@ -486,8 +487,7 @@ macOS 15 and GitHub's runners have) fails when:
   FAQ item counts differ; or `sitemap.xml` lists other alternates for them;
 - a `srcset` has a malformed descriptor, mixes width and density descriptors, or has width
   descriptors without `sizes`;
-- a resource loads from another origin (links to github.com and the site's own address are fine, and on the
-  [Windows page](#windows-page) to SignPath);
+- a resource loads from another origin (links to github.com and the site's own address are fine);
 - an `<img>` lacks `alt`, `width` or `height`;
 - the CSP meta tag is missing or changed (the [Windows page](#windows-page) has its own).
 

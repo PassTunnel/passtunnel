@@ -24,8 +24,7 @@
 #     language without hreflang set to that page's <html lang>,
 #   - has a srcset with a malformed descriptor, with both width (640w) and density (2x) descriptors,
 #     or with width descriptors but no sizes,
-#   - loads anything from another origin (links to github.com and the site's own address are fine, and on
-#     windows/index.html to SignPath),
+#   - loads anything from another origin (links to github.com and the site's own address are fine),
 #   - has an <img> without alt, width or height,
 #   - is one of a set of translations (<link rel="alternate" hreflang>) whose links are not the same on
 #     every page of the set (each page listing itself under its own <html lang>, plus x-default), or
@@ -41,8 +40,6 @@ CSP="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; ba
 # The one page that may ask another address, and only GitHub's API: the download for Windows (assets/windows.js).
 CONNECT_PAGE="$SITE/windows/index.html"
 CONNECT_CSP="${CSP/ base-uri/ connect-src https://api.github.com; base-uri}"
-# The same page is the only one that may link to SignPath, whose terms want the links in the code signing policy.
-SIGNPATH_LINK_RE='^https://(about\.signpath\.io|signpath\.org)(/|$)'
 # The site is served at this address (PassTunnel/passtunnel.github.io deploys it); absolute paths
 # below BASE_PATH (with a trailing slash; "/" is the root of the host) map to site/.
 SITE_URL="https://passtunnel.github.io/"
@@ -169,8 +166,6 @@ check_url() {
                 else
                     check_local "$file" "$BASE_PATH${url#"$SITE_URL"}" "$hreflang"
                 fi
-            elif [[ "$file" == "$CONNECT_PAGE" && "$url" =~ $SIGNPATH_LINK_RE ]]; then
-                :
             elif [[ ! "$url" =~ $LINK_HOSTS_RE ]]; then
                 error "$file" "link to another site (only github.com is allowed): $url"
             elif [[ "$url" == "$SITE_URL"* ]]; then
