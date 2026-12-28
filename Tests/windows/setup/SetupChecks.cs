@@ -39,6 +39,10 @@ internal static class SetupChecks
         ("a power cut never puts older files that were left in the place of the version before", CutWithRest),
         ("a power cut at any point can be uninstalled", CutThenUninstalled),
         ("a driver of somebody else is used and stays", OthersDriver),
+        ("a driver that Windows never deletes stops neither an uninstall nor an installation", KeptDriver),
+        ("a name that an adapter has left without a record is taken back", LostName),
+        ("what went wrong is said so that a person can do something", Reasons),
+        ("a restart that Windows wants is said", WantsRestart),
         ("beside a driver that Windows gives to no device, ours is added", UselessDriver),
         ("a driver that somebody else adds meanwhile is not ours", OthersDriverMeanwhile),
         ("of somebody else's drivers, only one that does harm is refused", OthersOldDriver),
@@ -644,6 +648,51 @@ internal static class SetupChecks
         That(machine.DriverList.Single() == driver && machine.HasDriverRest, "it is gone");
     }
 
+    private static void KeptDriver()
+    {
+        var machine = Installed();
+        machine.KeepsDrivers = true;
+        new Setup(machine).Uninstall(forgets: false);
+        That(machine.State == ServiceState.Missing && machine.Folders.Count == 0 && machine.AdapterList.Count == 0, "more than the driver is left");
+        Install(machine, V1);
+        Same(1, machine.DriverList.Count, "drivers");
+
+        // After an installation that did not finish.
+        machine = new() { CutAt = 9 };
+        try { Install(machine, V1); }
+        catch (Exception e) when (e is PowerCut or SetupFailed) { }
+        That(machine.DriverList.Count == 1, "it was cut before the driver, so this shows nothing");
+        machine.PowerOn();
+        if (machine.State == ServiceState.Running) machine.State = ServiceState.Stopped;
+        machine.KeepsDrivers = true;
+        Same(ExitCode.Ok, Code(() => Install(machine, V1)), "exit code after a cut");
+    }
+
+    private static void LostName()
+    {
+        var machine = new FakeMachine();
+        machine.AdapterList.Add(new(FakeMachine.SomeAdapter, "passtunnel", false, false));
+        Same(ExitCode.Ok, Code(() => Install(machine, V1)), "exit code");
+        That(machine.AdapterList.All(adapter => adapter.Id != FakeMachine.SomeAdapter), "it is still there");
+    }
+
+    private static void Reasons()
+    {
+        static string Of(Exception problem) => Setup.Reason(problem);
+        static Exception Tool(string number) => WindowsMachine.Known($"tapctl.exe failed with 1: Creating network adapter failed (error {number}).") ?? new InvalidOperationException("unknown");
+        That(Of(Tool("0xe0000203")).Contains("Restart the computer") && !Of(Tool("0xe0000203")).Contains("0xe"), "no driver");
+        foreach (var number in new[] { "0xe0000248", "0xE0000249" }) That(Of(Tool(number)).Contains("IT department"), number);
+        That(Of(new System.ComponentModel.Win32Exception(1072)).Contains("Restart the computer"), "a service that is being deleted");
+        That(Of(Tool("0x5")).StartsWith("unknown. ") && Of(Tool("0x5")).Contains("setup.log"), "another one");
+    }
+
+    private static void WantsRestart()
+    {
+        var user = new User("alice", "S-1-5-21-1");
+        Same(ExitCode.Restart, Install(new() { WantsRestart = true }, V1, user), "exit code");
+        Same(ExitCode.NobodyMay, new Setup(Unpacked(new() { WantsRestart = true }, V1)).Install(V1, null), "exit code when nobody may connect");
+    }
+
     private static void UselessDriver()
     {
         // The second one is newer than ours, and Windows would prefer it.
@@ -732,9 +781,12 @@ internal static class SetupChecks
                 var machine = WithOthers(Version.Parse(version), out var driver);
                 if (!hasAdapter) machine.AdapterList.Clear();
                 var before = machine.All;
-                Same(isGood ? ExitCode.Ok : ExitCode.OldDriver, Code(() => Install(machine, V1)), $"exit code with {version}");
-                Same(driver, machine.DriverList.Single(), "driver");
-                if (isGood) new Setup(machine).Uninstall(forgets: false);
+                // Left by a program that is gone: ours comes beside it.
+                var isLeft = !isGood && !hasAdapter;
+                Same(isGood || isLeft ? ExitCode.Ok : ExitCode.OldDriver, Code(() => Install(machine, V1)), $"exit code with {version}");
+                if (isLeft) Same(FakeMachine.Shipped, machine.DriverList.Single(found => found.Name == machine.AdapterList[0].Driver).Version, $"driver of the adapter with {version}");
+                else Same(driver, machine.DriverList.Single(), "driver");
+                if (isGood || isLeft) new Setup(machine).Uninstall(forgets: false);
                 else Same(0, machine.Changes, "changes");
                 Same(before, Settled(machine), $"computer with {version}");
             }
@@ -937,6 +989,13 @@ internal static class SetupChecks
             return ++tries < 4 ? throw new InvalidOperationException("no") : FakeMachine.SomeAdapter;
         }, () => isHalf = false, Clock, Pause);
         Same((FakeMachine.SomeAdapter, 2), (made, waited), "one that is made at the third try");
+        // Each try takes longer than all the patience.
+        (tries, waited) = (0, 0);
+        Same(FakeMachine.SomeAdapter, WindowsMachine.Added(() => { waited += 15; return ++tries < 3 ? throw new InvalidOperationException("no") : FakeMachine.SomeAdapter; }, () => { }, Clock, Pause), "a slow one");
+        (tries, waited) = (0, 0);
+        WindowsMachine.Removed(() => { waited += 15; if (++tries < 3) throw new InvalidOperationException("no"); }, () => true, Clock, Pause);
+        Same(3, tries, "tries to remove a slow one");
+        (tries, waited) = (0, 2);
         // One that hangs has had three minutes already.
         try
         {
@@ -1016,7 +1075,7 @@ internal static class SetupChecks
             // Only what does no harm may be left without a second try.
             if (code == ExitCode.Ok)
             {
-                That(machine.HasDriverRest || machine.Exists(Place.Old), $"a failure at change {at - first} is called a success");
+                That(machine.HasDriverRest || machine.Exists(Place.Old) || machine.All == good.All, $"a failure at change {at - first} is called a success");
                 continue;
             }
             That(machine.Exists(Place.Installed), $"the uninstaller is gone after a failure at change {at - first}");

@@ -49,6 +49,10 @@ internal sealed class FakeMachine : IMachine
     /// Packages that look right, and Windows still gives them to no device.
     public HashSet<Driver> Useless { get; } = [];
 
+    /// Windows deletes no driver any more.
+    public bool KeepsDrivers { get; set; }
+    public bool WantsRestart { get; set; }
+
     private TimeSpan waited;
 
     private void NeedDevices()
@@ -307,7 +311,7 @@ internal sealed class FakeMachine : IMachine
         Need(Exists(place), "a driver from nowhere");
         if (AddedByOthers is { } other) DriverList.Add(other);
         if (DriverList.Any(driver => driver.Version == ShippedDriver)) return;
-        var added = new Driver($"oem{nextNumber++}.inf", ShippedDriver);
+        var added = new Driver($"oem{nextNumber++}.inf", ShippedDriver) { Date = new(2026, 11, 12) };
         Do(() =>
         {
             DriverList.Add(added);
@@ -327,6 +331,7 @@ internal sealed class FakeMachine : IMachine
     {
         Need(!AdapterList.Any(adapter => adapter is { IsOpenVpn: true, IsThere: true } && (adapter.Driver ?? driver.Name) == driver.Name), "a driver in use is deleted");
         Need(driver != AddedByOthers, "the driver of somebody else is deleted");
+        if (KeepsDrivers) throw new InvalidOperationException("pnputil.exe failed with 5");
         DriverList.Remove(driver);
     });
 

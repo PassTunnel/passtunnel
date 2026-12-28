@@ -236,7 +236,7 @@ UninstPage custom un.AskPage un.AskPageLeave
     StrCpy $Code 1
   ${EndIf}
   !insertmacro TRACE "the helper ended with $Code"
-  StrCpy $Message "PassTunnel.Setup.exe ended with $Code."
+  StrCpy $Message "PassTunnel.Setup.exe ended with $Code. A virus scanner may have blocked or removed a part of PassTunnel. Download the installer again from github.com/PassTunnel/passtunnel and run it."
   ${If} ${FileExists} "${TOOLS}\result.txt"
     FileOpen $0 "${TOOLS}\result.txt" r
     FileReadUTF16LE $0 $Message
@@ -382,6 +382,7 @@ FunctionEnd
 Function SkipLastForUpdate
   ${If} $IsUpdate = 1
   ${AndIf} $Code <> 11
+  ${AndIf} $Code <> 12
     Abort
   ${EndIf}
 FunctionEnd
@@ -430,10 +431,13 @@ Section "PassTunnel"
   !insertmacro RUN_SETUP_AGAIN ExecToLog 'install ${VERSION}$Options'
   ${If} $Code != 0
   ${AndIf} $Code != 11
+  ${AndIf} $Code != 12
     RMDir /r "$INSTDIR.new"
     !insertmacro FAIL
   ${EndIf}
+  ; Nobody may connect yet, or Windows wants a restart first.
   ${If} $Code == 11
+  ${OrIf} $Code == 12
     StrCpy $FinishText "$Message"
   ${Else}
     StrCpy $FinishText "PassTunnel is ready."

@@ -8,6 +8,9 @@ internal enum ExitCode
 
     /// Installed, but nobody is in the group.
     NobodyMay = 11,
+
+    /// Installed, but Windows has to be restarted before the driver works.
+    Restart = 12,
     Newer = 20, OldDriver = 21, OtherAdapter = 22, Damaged = 23, Unsupported = 24, InUse = 25, OtherService = 26, Connected = 27,
 
     /// A copy of the app or the command is open, which a silent update does not end.
@@ -34,6 +37,8 @@ internal sealed class Setup(IMachine machine)
     /// Said after an installation that nobody can use yet.
     public const string NobodyMay = $"Nobody can connect yet: the group \"{Group}\" has no member that Windows knows. An administrator has to add each person who is to connect. That person can then connect at once.";
 
+    public const string NeedsRestart = "PassTunnel is installed. Restart the computer once before you connect, because Windows wants it for the network adapter.";
+
     private readonly Stack<(string What, Action Action)> undo = [];
 
     /// The last step of going back. Null as long as the record has not changed.
@@ -52,7 +57,7 @@ internal sealed class Setup(IMachine machine)
     /// <param name="isUpdate">The app has started it, and no window has asked anything: nobody gets into the group.</param>
     /// <param name="endsConnection">With `isUpdate`: whether the person has agreed that a connection ends.</param>
     /// <param name="isSilent">With `isUpdate`: nobody is there to be asked. Whoever has the app open keeps it.</param>
-    /// <returns>`Ok` or `NobodyMay`.</returns>
+    /// <returns>`Ok`, `NobodyMay` or `Restart`.</returns>
     /// <exception cref="SetupFailed">Nothing has changed, or its code says otherwise.</exception>
     public ExitCode Install(ReleaseVersion version, User? user, bool isNamed = false, bool isConfirmed = false, bool isUpdate = false, bool endsConnection = false, bool isSilent = false)
     {
@@ -66,8 +71,11 @@ internal sealed class Setup(IMachine machine)
             throw new SetupFailed(ExitCode.Newer, $"PassTunnel {before.Version} is installed, which is newer than {version}. Uninstall it first if you want the older one. Your profiles stay.");
         if (machine.Damage(Place.New) is { } damage)
             throw new SetupFailed(ExitCode.Damaged, $"The files are not complete: {damage}. Download the installer again, and check whether a virus scanner has taken something away.");
+        // Without this nobody can tell later why a computer was treated as it was.
+        machine.Say($"OpenVPN drivers: {List(machine.Drivers.Select(driver => $"{driver.Name} {driver.Version}"))}. " +
+            $"Adapters with one: {List(machine.Adapters.Where(adapter => adapter is { IsOpenVpn: true, IsThere: true }).Select(adapter => $"{adapter.Name} ({adapter.Driver ?? "no driver"})"))}");
         var driver = DriverChoice.Plan(machine, before);
-        if (machine.Adapters.Any(adapter => adapter.Id != before.Adapter && adapter.Name.Equals(Name, StringComparison.OrdinalIgnoreCase)))
+        if (machine.Adapters.Any(adapter => adapter.IsThere && adapter.Id != before.Adapter && adapter.Name.Equals(Name, StringComparison.OrdinalIgnoreCase)))
             throw new SetupFailed(ExitCode.OtherAdapter, $"There is a network adapter named {Name} that this installer has not made. PassTunnel needs this name for its own. Nothing was changed.");
 
         if (before.Version == null && machine is { Service: not ServiceState.Missing, IsServiceOurs: false })
@@ -85,9 +93,23 @@ internal sealed class Setup(IMachine machine)
             var isUndone = Undo();
             var stays = before.Version == null ? "Nothing was installed." : $"PassTunnel {before.Version} is still there.";
             throw new SetupFailed(isUndone ? ExitCode.Undone : ExitCode.NotUndone,
-                $"PassTunnel {version} could not be installed: {e.Message} " + (isUndone ? stays : "Not everything could be undone. Restart the computer and run the installer again."));
+                $"PassTunnel {version} could not be installed: {Reason(e)} " + (isUndone ? stays : "Not everything could be undone. Restart the computer and run the installer again."));
         }
     }
+
+    private static string List(IEnumerable<string> names) => string.Join(", ", names) is { Length: > 0 } list ? list : "none";
+
+    /// What the person can do about it, where that is known. The words of Windows are in the log.
+    internal static string Reason(Exception problem) => problem switch
+    {
+        NoDriverFits => $"Windows finds no driver for PassTunnel's network adapter. Restart the computer and run the installer again. {Details}",
+        NotAllowed => "This computer does not let anybody add new devices or drivers. If it belongs to your workplace or school, ask its IT department to allow PassTunnel's network adapter.",
+        System.ComponentModel.Win32Exception { NativeErrorCode: 1072 } => "Windows has not finished removing an earlier PassTunnel. Restart the computer and run the installer again.",
+        SetupFailed => problem.Message,
+        _ => $"{problem.Message.TrimEnd('.', ' ')}. {Details}"
+    };
+
+    private const string Details = @"If it goes on, the details are in C:\Windows\Logs\PassTunnel\setup.log.";
 
     /// Each undoing is noted before its change, because a change that fails can have happened in part.
     private ExitCode Change(ReleaseVersion version, User? user, bool isNamed, bool isConfirmed, Record before, DriverPlan driver)
@@ -118,6 +140,8 @@ internal sealed class Setup(IMachine machine)
             machine.Say("Adding the network adapter");
             // Windows keeps the name of an adapter that is gone, and would not give it to a new one.
             if (record.Adapter is { } gone) machine.DeleteAdapter(gone);
+            // Also of one that no record knows any more.
+            foreach (var name in machine.Adapters.Where(adapter => !adapter.IsThere && DriverChoice.IsNamed(adapter, Name)).ToArray()) machine.DeleteAdapter(name.Id);
             undo.Push(("remove the network adapter", DeleteOwnAdapter));
             var made = MakeAdapter(ref record, driver);
             machine.Record = record = record with { Adapter = made };
@@ -148,7 +172,7 @@ internal sealed class Setup(IMachine machine)
         DeleteOld();
         machine.Say(before.Version == null ? $"PassTunnel {version} is installed" : $"PassTunnel {version} is installed. Before, it was {before.Version}");
         if (result == ExitCode.NobodyMay) machine.Say(NobodyMay);
-        return result;
+        return result == ExitCode.Ok && machine.WantsRestart ? ExitCode.Restart : result;
     }
 
     private void AddDriver(ref Record record, DriverPlan plan)
@@ -485,7 +509,13 @@ internal sealed class Setup(IMachine machine)
             return true;
         }
         machine.Say("Removing the OpenVPN driver");
-        return Try("remove the driver", () => DeleteDrivers(ours));
+        for (var tries = 0; tries < 3; tries++)
+        {
+            if (Try("remove the driver", () => DeleteDrivers([.. machine.Drivers.Intersect(record.Drivers)]))) return true;
+        }
+        // Something still uses it that nobody can see. It does no harm, and a driver that never goes would keep PassTunnel from being removed or installed for ever.
+        machine.Say("The OpenVPN driver stays, because Windows does not remove it");
+        return true;
     }
 
     private void DeleteDrivers(IReadOnlyList<Driver> drivers)

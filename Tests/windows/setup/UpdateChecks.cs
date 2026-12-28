@@ -387,7 +387,7 @@ internal static class UpdateChecks
                     That(last != 3, "it is started while it stops");
                     isStarted = true;
                     return error;
-                }, () => TimeSpan.FromSeconds(seconds++), () => { });
+                }, () => { }, () => TimeSpan.FromSeconds(seconds++), () => { });
             }
             catch (Exception e) when (e is not CheckFailed) { return $"{isStarted} {e.GetType().Name}"; }
             return $"{isStarted} {last}";
@@ -397,6 +397,18 @@ internal static class UpdateChecks
         Same("False TimeoutException", Run(0, 3), "one that does not end");
         Same("True TimeoutException", Run(0, 1, 2), "one that does not start");
         Same("True Win32Exception", Run(5, 1), "access denied");
+        Same("True Win32Exception", Run(1053, 1), "one that is always too slow");
+        var (starts, state) = (0, 1u);
+        WindowsService.Starts(() => state, () =>
+        {
+            if (++starts < 3) return 1053;
+            state = 4;
+            return 0;
+        }, () => throw new CheckFailed("it is not switched off"), () => TimeSpan.Zero, () => { });
+        Same((3, 4u), (starts, state), "one that is too slow twice");
+        var isOff = true;
+        WindowsService.Starts(() => isOff ? 1u : 4u, () => isOff ? 1058 : 0, () => isOff = false, () => TimeSpan.Zero, () => { });
+        That(!isOff, "one that is switched off stays so");
     }
 
     private static void WaitsForOthers()

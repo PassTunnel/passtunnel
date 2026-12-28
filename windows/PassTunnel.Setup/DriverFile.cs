@@ -12,6 +12,9 @@ internal static partial class DriverFile
         Fits(inf, windows) && DriverVer().Match(inf) is { Success: true } found && Version.TryParse(found.Groups[2].Value, out var version)
             ? new(name, version) { Date = DateOnly.TryParseExact(found.Groups[1].Value, "M/d/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : default } : null;
 
+    /// Whether it is one for our device, on whatever Windows.
+    public static bool IsOpenVpn(string inf) => Model().IsMatch(inf);
+
     /// Whether a list of models for x64 and this Windows has the device. The name of the list ends with what it is for:
     /// `NTamd64[.Major[.Minor[.ProductType[.SuiteMask[.Build]]]]]`.
     private static bool Fits(string inf, Version windows)

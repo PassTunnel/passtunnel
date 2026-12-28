@@ -376,6 +376,7 @@ Remove-Rest
 
 # ---------------------------------------------------------------- 5. a driver that is too old
 
+$left = Join-Path $toolDir 'ovpn-dco-left'
 Step 'beside ovpn-dco 1.2.1 it stops before it changes anything' {
     if (Test-Path -LiteralPath "$theirs\openvpn.exe") { Remove-OpenVpn 2.6.19 }
     Remove-Packages
@@ -388,6 +389,41 @@ Step 'beside ovpn-dco 1.2.1 it stops before it changes anything' {
     if ($said -notlike '*ovpn-dco 1.2.1*Nothing was changed.' -or $said -match 'update OpenVPN') { throw "It says: $said" }
     $said
     Assert-Same $now { Get-MachineState }
+    $null = New-Item -ItemType Directory -Path $left
+    foreach ($one in Get-Packages) { Say "pnputil: $((& "$system32\pnputil.exe" /export-driver $one.Name $left) -join ' ')" }
+}
+Remove-Rest
+Step 'the package of ovpn-dco 1.2.1 that a program has left, without an adapter, stops nothing' {
+    Remove-OpenVpn 2.6.12
+    Remove-Packages
+    if (@(Get-DcoAdapters).Count) { throw 'There are adapters.' }
+    foreach ($inf in Get-ChildItem -LiteralPath $left -Filter '*.inf' -Recurse) { Say "pnputil: $((& "$system32\pnputil.exe" /add-driver $inf.FullName) -join ' ')" }
+    $there = @(Get-Packages)
+    if ($there.Count -ne 1 -or $there[0].Version -notlike '1.2.1*') { throw "Windows has $($there.Count) packages." }
+    Invoke-Installer $NewVersion 0 @("/USER=$($alice.Name)")
+    Assert-Installed $NewVersion
+    Register-Adapter
+    Show-Driver 'beside the package 1.2.1'
+    if ((Get-Ours).Version -notlike $shipped) { throw "Our adapter has the driver $((Get-Ours).Version)." }
+    Connect-Once
+    Invoke-UninstallerCopy 0
+    if (@(Get-Packages).Name -ne $there[0].Name) { throw 'Not only their package is left.' }
+}
+Remove-Rest
+Step 'where new devices are forbidden, it says so and leaves nothing' {
+    Remove-Packages
+    $rules = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+    $null = New-Item -Path "$rules\DenyDeviceIDs" -Force
+    $null = New-ItemProperty -Path $rules -Name DenyDeviceIDs -PropertyType DWord -Value 1
+    $null = New-ItemProperty -Path "$rules\DenyDeviceIDs" -Name 1 -Value 'ovpn-dco'
+    try {
+        $now = @(Get-MachineState)
+        Invoke-Installer $NewVersion 30
+        $said = Get-SetupLogEnd
+        if ($said -notlike '*IT department*Nothing was installed.') { throw "It says: $said" }
+        $said
+        Assert-Same $now { Get-MachineState }
+    } finally { Remove-Item -LiteralPath $rules -Recurse }
 }
 Remove-Rest
 Step 'an installer that comes later and brings ovpn-dco 1.2.1: no session with it' {
