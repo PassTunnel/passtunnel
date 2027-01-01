@@ -236,7 +236,68 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
         return secret;
     }
 
+    /// What is sealed just now looks like something else, and nothing more.
+    public void Seal(Span<byte> memory)
+    {
+        if (memory.Length % IProtector.Block != 0) throw new CryptographicException("a wrong length");
+        foreach (ref var one in memory) one ^= 0x5a;
+    }
+
+    public void Unseal(Span<byte> memory) => Seal(memory);
+
     private byte[] Key(string purpose) => SHA256.HashData(Encoding.UTF8.GetBytes($"{user} {purpose}"));
+}
+
+/// Windows Hello with a key of its own, which confirms at once. A check can have it wait, refuse, or lose its key.
+internal sealed class FakeHello : IHello
+{
+    private RSA? key;
+
+    /// The signatures, to see that they were wiped.
+    public List<byte[]> GivenOut { get; } = [];
+
+    /// What the user was asked: "make" or "sign". Opening a key asks nobody.
+    public List<string> Asked { get; } = [];
+    public bool IsThere { get; set; } = true;
+
+    /// What the next question gives, and all after it. A task that does not end is a user who does nothing.
+    public Func<Task<HelloOutcome>> Answers { get; set; } = () => Task.FromResult(HelloOutcome.Confirmed);
+    public RSASignaturePadding Padding { get; set; } = RSASignaturePadding.Pkcs1;
+
+    /// Right before it answers.
+    public Action? Answering { get; set; }
+
+    public Task<bool> IsAvailable() => Task.FromResult(IsThere);
+
+    /// The user has reset the PIN.
+    public void Lose() => key = null;
+    public void Replace() => key = RSA.Create(2048);
+
+    public async Task<HelloAnswer> Prepare(CancellationToken cancel)
+    {
+        if (!IsThere) return new(HelloOutcome.Unavailable, Detail: "no PIN");
+        if (key == null)
+        {
+            Asked.Add("make");
+            if (await Answers() is var outcome and not HelloOutcome.Confirmed) return new(outcome);
+            key = RSA.Create(2048);
+        }
+        return new(HelloOutcome.Confirmed, key.ExportSubjectPublicKeyInfo());
+    }
+
+    /// As the real one could at the worst, it does not look at `cancel`.
+    public async Task<HelloAnswer> Sign(byte[] challenge, CancellationToken cancel)
+    {
+        if (!IsThere) return new(HelloOutcome.Unavailable, Detail: "no PIN");
+        if (key is not { } mine) return new(HelloOutcome.KeyMissing);
+        Asked.Add("sign");
+        var outcome = await Answers();
+        Answering?.Invoke();
+        if (outcome != HelloOutcome.Confirmed) return new(outcome);
+        var signature = SecretBytes.Copy(mine.SignData(challenge, HashAlgorithmName.SHA256, Padding));
+        GivenOut.Add(signature);
+        return new(HelloOutcome.Confirmed, mine.ExportSubjectPublicKeyInfo(), signature);
+    }
 }
 
 /// One adapter in an office network, and whatever a check adds.

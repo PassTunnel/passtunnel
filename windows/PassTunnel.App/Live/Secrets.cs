@@ -11,6 +11,13 @@ public interface IProtector
     /// Into an array that `SecretBytes.Wipe` clears.
     /// <exception cref="CryptographicException">Not encrypted by this user, for this purpose, or damaged.</exception>
     byte[] Unprotect(ReadOnlySpan<byte> data, string purpose);
+
+    /// The length of what `Seal` takes is a multiple of this.
+    const int Block = 16;
+
+    /// Encrypts in place what stays in the memory of this process, and only until it ends.
+    void Seal(Span<byte> memory);
+    void Unseal(Span<byte> memory);
 }
 
 /// Passwords, code secrets and profiles with their private keys: in arrays that the garbage collector does not move, so that

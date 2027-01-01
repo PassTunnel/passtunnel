@@ -48,6 +48,7 @@ internal sealed class World
     public FakeService Service { get; }
     public FakeFiles Files { get; set; } = new();
     public FakeProtector Protector { get; set; } = new();
+    public FakeHello Hello { get; } = new();
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
     public FakeNetwork Network { get; } = new();
