@@ -427,12 +427,14 @@ internal sealed partial class Runner
         if (profile.IsProtected) RefuseQuestion();
         var typed = await ReadSecret(isPassword ? $"Password for {NameOf(profile)}: " : $"TOTP secret or otpauth:// link for {NameOf(profile)}: ");
         using var key = isPassword ? null : KeyFrom(typed);
-        var before = profile;
+        var (meant, before) = (profile, profile);
         profile = await Save(profile, now =>
         {
             before = now;
             if (!now.IsAccount && !now.SignsIn) throw OnlyCertificate(now);
-            return isPassword ? new() { Password = typed, AsksPassword = false } : new() { CodeKey = key, AsksCode = false };
+            // Whoever began to type it for a protected profile does not want it saved without protection.
+            bool? seen = meant.IsProtected ? true : null;
+            return isPassword ? new() { Password = typed, AsksPassword = false, SeenProtected = seen } : new() { CodeKey = key, AsksCode = false, SeenProtected = seen };
         }, $"save the {(isPassword ? "password" : "TOTP secret")} of {NameOf(profile)}");
         await Tell();
         // What it was before is gone when it comes in here, so this is all that can be said.

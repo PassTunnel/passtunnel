@@ -688,7 +688,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             if ((password = SavedPassword(profile)) != null)
                 Copy(System.Text.Encoding.UTF8.GetString(password), isCopied => profile.PasswordAloneCopied = isCopied);
         }
-        catch (CryptographicException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        catch (CryptographicException) { Refuse(profile, new Failure(FailureKind.Unreadable)); }
         finally { SecretBytes.Wipe(password); }
     }
 
@@ -703,7 +703,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
             both = library.Compose(password, code.Current, "combined", stored.Template);
             Copy(System.Text.Encoding.UTF8.GetString(both), isCopied => profile.PasswordCopied = isCopied);
         }
-        catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { Refuse(profile, new Failure(FailureKind.Unreadable)); }
         finally
         {
             SecretBytes.Wipe(password);

@@ -291,7 +291,7 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 - If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again. A code
   secret can also be removed in the editor.
 - Secrets are never in a log or an error. In memory they are overwritten after use where .NET allows it. What is typed into a
-  field is a .NET string, which cannot be. The app asks Windows to leave its memory out of crash reports.
+  field is a .NET string, which cannot be. So is what a command looks for when it takes a secret out of an error or a warning. The app asks Windows to leave its memory out of crash reports.
 
 ## Adding a profile
 

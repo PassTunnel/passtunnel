@@ -24,6 +24,8 @@ internal static partial class HelloAppChecks
         ("hello app: a connection that stays is still made again", KeepsOther),
         ("hello app: one secret that cannot be read does not stop the other", OneUnreadable),
         ("hello app: without memory to keep it, the connection stays and is not made again", CannotKeep),
+        ("hello app: a password that cannot be copied does not hide the connection", CannotCopy),
+        ("hello shell: what was typed for a protected profile is not saved without protection", TypedStale),
         ("hello shell: what the profile has saved does not come out, and nothing of it stays", RedactsSaved)
     ];
 
@@ -479,7 +481,9 @@ internal static partial class HelloAppChecks
 
     private static void KeepsOther()
     {
+        // `lost`: how long ago the new one was lost when the user answers.
         foreach (var byCommand in new[] { true, false })
+        foreach (var lost in new double?[] { null, 1, 60 })
         {
             var (world, work, lab) = WithLab();
             var question = Waits(world);
@@ -497,9 +501,21 @@ internal static partial class HelloAppChecks
             }
             world.Pass(5);
             That(lab.IsUp, $"the other one is not there again: {lab.Connection}");
+            if (lost is { } seconds)
+            {
+                ReconnectChecks.Drop(world, lab);
+                world.Pass(seconds);
+                That(lab.IsUp == seconds > 30, $"by a command: {byCommand}: {seconds} s after it was lost: {lab.Connection}");
+            }
             Answer(world, question);
             world.Pass(600);
-            That(lab.IsUp, $"by a command: {byCommand}: what nobody agreed to was ended: {lab.Connection}");
+            if (lost < 30)
+            {
+                // It was not there when the other one began. Its own try goes on, and says why both cannot be.
+                Same(FailureKind.Conflict, Failed(lab).Kind, $"by a command: {byCommand}: its next try");
+                continue;
+            }
+            That(lab.IsUp, $"by a command: {byCommand}, lost: {lost}: what nobody agreed to was ended: {lab.Connection}");
             ReconnectChecks.Drop(world, lab);
             world.Pass(60);
             That(lab.IsUp, $"by a command: {byCommand}: it is not made again: {lab.Connection}");
@@ -560,6 +576,44 @@ internal static partial class HelloAppChecks
         world.Loop.Settle();
         That(!work.HasCode && !work.IsAsking && work.HasFailure, "it shows a code");
         IsWiped(world, "nothing to show");
+    }
+
+    private static void CannotCopy()
+    {
+        foreach (var isAlone in new[] { true, false })
+        {
+            var (world, work) = Up();
+            work.ShowCode.Execute(null);
+            world.Loop.Settle();
+            That(work.HasCode, "no code is shown");
+            world.Protector.FailsToUnseal = true;
+            (isAlone ? work.CopyPasswordAlone : work.CopyPassword).Execute(null);
+            world.Loop.Settle();
+            That(work.IsUp, $"alone: {isAlone}: the connection is not shown any more: {work.Connection}");
+            world.Disconnect(work);
+            That(!work.IsActive, $"alone: {isAlone}: it cannot be ended: {work.Connection}");
+        }
+    }
+
+    private static void TypedStale()
+    {
+        foreach (var isPassword in new[] { true, false })
+        {
+            var (world, _) = Ready();
+            byte[]? before = null;
+            var shell = new Shell(world)
+            {
+                CanAsk = true,
+                Answers = { [isPassword ? "Password for Work: " : "TOTP secret or otpauth:// link for Work: "] = isPassword ? "another one" : Secret },
+                WhileAsked = () =>
+                {
+                    Shell.Start(world, "set", "work", "require_auth=off").Ends(0);
+                    before = world.Files.Contents["profiles/work.json"];
+                }
+            }.Run("secret", "work", isPassword ? "password" : "totp");
+            shell.Ends(6);
+            That(before != null && world.Files.Contents["profiles/work.json"].AsSpan().SequenceEqual(before), "it was saved without protection");
+        }
     }
 
     /// `Echo` has looked for what was sent, which the code secret is not.

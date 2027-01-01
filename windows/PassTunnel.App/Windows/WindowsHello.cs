@@ -192,7 +192,9 @@ public sealed unsafe partial class WindowsHello
         var front = new Front();
         while (true)
         {
-            var (now, status) = (clock.Elapsed, Number(info, 7, "Status"));
+            // In this order: what comes after the limit must not count as if it came before.
+            var status = Number(info, 7, "Status");
+            var now = clock.Elapsed;
             switch (Next(status, now, limit, calledOff, cancel.IsCancellationRequested))
             {
                 case Step.Take: return;

@@ -236,9 +236,18 @@ public sealed class Connector(
     /// Whether what goes on with this profile is no newer than this. What the app does by itself never is.
     public bool HasSince(ProfileState profile, DateTimeOffset at) => Find(profile) is { } attempt && (attempt.Since is not { } since || since <= at);
 
+    /// How often somebody has begun a connection of a profile, here or elsewhere. What the app makes again by itself does not count.
+    private readonly Dictionary<ProfileState, int> begun = [];
+
+    private void CountBegun(ProfileState profile) => begun[profile] = begun.GetValueOrDefault(profile) + 1;
+
     private void Begin(Attempt attempt)
     {
-        if (!attempt.IsAutomatic) attempt.Since = time.GetUtcNow();
+        if (!attempt.IsAutomatic)
+        {
+            attempt.Since = time.GetUtcNow();
+            CountBegun(attempt.Profile);
+        }
         attempts.Add(attempt);
         changes++;
     }
@@ -269,9 +278,10 @@ public sealed class Connector(
             if (stored.IsProtected)
             {
                 // That can take minutes. The user has only agreed to the end of what there is now, and of what the app itself makes of it meanwhile.
-                var seen = others.ToDictionary(other => other, HeldBy);
+                // One that somebody has begun since is not that, also when it was lost again by now.
+                var seen = others.ToDictionary(other => other, other => begun.GetValueOrDefault(other));
                 await Confirm(attempt, stored);
-                others.RemoveAll(other => Find(other) is { Since: not null } now && now.Session != seen[other]);
+                others.RemoveAll(other => begun.GetValueOrDefault(other) != seen[other]);
                 meant = others.Where(Has).ToDictionary(other => other, other => HeldBy(other)!);
             }
             begins?.Invoke(others);
@@ -636,6 +646,7 @@ public sealed class Connector(
         // The service has one connection for each profile, so that one is over.
         if (attempt.HasRecord) Forget(attempt);
         attempt.Replace(session.SessionId ?? "", record, time.GetUtcNow());
+        CountBegun(attempt.Profile);
         events.Replaced(attempt.Profile);
         Save(attempt);
         attempt.Profile.NotSet = [];
@@ -726,7 +737,7 @@ public sealed class Connector(
                 () =>
                 {
                     if (isGone = store.IsGone(stored)) return true;
-                    if (isStill != null) refused = HasSlept(attempt) ? Refusal.Slept : !isStill() ? Refusal.Changed : null;
+                    if (isStill != null) refused = !isStill() ? Refusal.Changed : HasSlept(attempt) ? Refusal.Slept : null;
                     return refused != null;
                 });
             if (answer.Reply is { } said) answer = answer with { Reply = Echo.Without(said, password, sent, secret) };
