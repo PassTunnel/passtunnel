@@ -43,7 +43,7 @@ internal sealed partial class Runner
     {
         var networks = new Networks(from.Files);
         var comparison = new Comparison(store, from.Library.Value, networks, knowsLast: !asked.Force);
-        var connecting = new Connecting(profile, from, store, networks, reply => comparison.Conflict(profile.Id, reply), log, Say);
+        var connecting = new Connecting(profile, from, store, networks, reply => comparison.Conflict(profile.Id, reply), log, Say, OpenOnce);
         IReadOnlyList<(Reply Other, TunnelOverlap Overlap)> overlaps = [];
         Task? limit = null;
         began = from.Time.GetUtcNow();
@@ -60,6 +60,7 @@ internal sealed partial class Runner
             if (comparison.Conflict(profile.Id, reply) is { } conflict) throw await Explain(profile, conflict, networks, reply);
             overlaps = [.. comparison.With(profile.Id, reply).Where(other => HasAny(other.Overlap))];
             foreach (var (other, overlap) in overlaps) Warn(NameOf(profile), NameOf(other), overlap);
+            if (profile.IsProtected) RefuseQuestion();
             var (password, code) = await AskForNeeds(profile);
             Say($"Connecting {NameOf(profile)}…");
             limit = Limit();
@@ -74,7 +75,9 @@ internal sealed partial class Runner
         var up = connecting.Up!;
         // A server can put anything into what it sends, and whoever only followed the connect of somebody else has it as it came.
         string[] notSet = [];
-        if (connecting.NotSet.Count > 0)
+        // Of a protected profile, this one does not know the password either, and could not see it in there.
+        if (profile.IsProtected && opened == null && connecting.NotSet.Count > 0) Say("Warning: Windows did not set all that the server has sent. PassTunnel shows what.");
+        else if (connecting.NotSet.Count > 0)
         {
             var redactor = RedactorOf(profile);
             notSet = [.. connecting.NotSet.Select(line => redactor.Redact(line)).OfType<string>()];
@@ -199,6 +202,7 @@ internal sealed partial class Runner
     /// <param name="before">For a connect that has not begun: what is connected.</param>
     private async Task<CommandProblem> Explain(StoredProfile profile, Failure failure, Networks networks, Reply? before = null)
     {
+        if (failure.Refused is { } why) return NotConfirmed(profile, why, failure.Word, "Your sign-in was not sent.");
         var isCancelled = before == null && failure is { Kind: FailureKind.Other or FailureKind.Dropped } && await WasEnded(profile);
         var kind = isCancelled ? "cancelled" : Failures.KindOf(failure);
         var seeLog = $"“passtunnel log {profile.Id}” shows what happened.";

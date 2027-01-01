@@ -4,7 +4,7 @@
              x:Class="PassTunnel.App.Views.EditDialog" x:DataType="s:EditState">
   <Grid RowDefinitions="Auto,*,Auto">
     <TextBlock Classes="dialogTitle" Margin="24,20,24,12" Text="{Binding Title}" MaxLines="2" TextTrimming="CharacterEllipsis" />
-    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" IsEnabled="{Binding IsNotSaving}">
       <StackPanel Margin="24,2,24,20" Spacing="14">
         <StackPanel Spacing="5">
           <Label Target="NameField" Content="{x:Static t:Texts.Name}" Padding="0" />
@@ -66,12 +66,25 @@
           <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Reconnects}" IsEnabled="{Binding CanReconnect}"
                         AutomationProperties.Name="{x:Static t:Texts.ReconnectByItself}" AutomationProperties.HelpText="{Binding ReconnectWhy}" />
         </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding SignsIn}">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <WrapPanel ItemSpacing="8">
+              <TextBlock Classes="wrap" Text="{x:Static t:Texts.HelloProtect}" />
+              <TextBlock Classes="note waiting" VerticalAlignment="Center" Text="{x:Static t:Texts.Experimental}" />
+            </WrapPanel>
+            <TextBlock Classes="note" Text="{Binding ProtectWhy}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding IsProtected}" IsEnabled="{Binding CanProtect}"
+                        AutomationProperties.Name="{x:Static t:Texts.HelloProtect}" AutomationProperties.HelpText="{Binding ProtectWhy}" />
+        </Grid>
         <TextBlock Classes="note" Text="{x:Static t:Texts.EditConnected}" IsVisible="{Binding IsActive}" />
       </StackPanel>
     </ScrollViewer>
     <Border Grid.Row="2" Background="{DynamicResource Mica}" CornerRadius="0,0,7,7" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Padding="24,18">
       <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
         <Button Classes="danger" Content="{x:Static t:Texts.DeleteMore}" Command="{Binding Delete}" />
+        <TextBlock Grid.Column="1" Classes="note" VerticalAlignment="Center" HorizontalAlignment="Right" Text="{x:Static t:Texts.HelloWaiting}" IsVisible="{Binding IsSaving}"
+                   AutomationProperties.LiveSetting="Polite" />
         <Button Grid.Column="2" Classes="main" MinWidth="104" Content="{x:Static t:Texts.Save}" Command="{Binding Save}" IsEnabled="{Binding CanSave}" IsDefault="True" />
         <Button Grid.Column="3" MinWidth="104" Content="{x:Static t:Texts.Cancel}" Command="{Binding Close}" />
       </Grid>

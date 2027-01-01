@@ -359,6 +359,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         // An old one has none, and its secrets are to belong to it.
         if (plan.IsProtected) profile = profile with { Mark = profile.Mark ?? NewMark() };
         profile = profile with { Protection = !plan.IsProtected ? null : plan.NeedsKeys ? keys?.Protection ?? throw new NotConfirmed(Refusal.Changed) : old.Protection };
+        // What is new would belong to the configuration that is there now. So somebody else must not have changed that.
+        if (keys != null && change.Report == null && keys.Protection.IsSame(old.Protection)) Open(old, keys).Dispose();
         // Not only no longer used: what the user does not want saved is not in the new file.
         var password = plan.GivesPassword ? SecretBytes.From(change.Password!) : null;
         try

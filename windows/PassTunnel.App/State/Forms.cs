@@ -71,13 +71,22 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     public bool IsRequired { get => isRequired; set => Set(ref isRequired, value); }
 
     /// One is saved, but Windows cannot decrypt it any more. It stays until it is removed or there is another one.
-    public bool IsLost => IsSaved && IsNotAdded && !IsRemoved;
+    public bool IsLost => IsSaved && !IsProtected && IsNotAdded && !IsRemoved;
     public bool IsSaved { get; init; }
+
+    /// What is saved is only decrypted after Windows Hello has asked, so its code is not shown here.
+    public bool IsProtected { get; init; }
+
+    /// The saved one is there and stays.
+    public bool IsHidden => IsSaved && IsProtected && IsNotAdded && !IsRemoved;
+
+    /// The profile will have one.
+    public bool IsThere => IsAdded || IsHidden;
     public bool IsAdded => code != null;
     public bool IsNotAdded => code == null;
-    public bool IsMissing => IsRequired && IsNotAdded && !isWrong && !IsReading;
+    public bool IsMissing => IsRequired && !IsThere && !isWrong && !IsReading;
     public string OptionalText { get; init; } = Texts.SecretOptional;
-    public bool IsOptional => !IsRequired && IsNotAdded && !isWrong && !IsReading;
+    public bool IsOptional => !IsRequired && !IsThere && !isWrong && !IsReading;
     public string AddedText => string.Format(Texts.SecretAdded, settings.Digits, settings.Period)
         + (settings.Algorithm == new CodeSettings().Algorithm ? "" : " · " + CodeSettings.NameOf(settings.Algorithm));
     public string WrongText => wrongText ?? Texts.SecretWrong;
@@ -309,11 +318,57 @@ public abstract class DialogState : Observable
 }
 
 /// A dialog in which a profile is made or changed. Nothing changes until Save.
-public abstract class FormState : DialogState
+public abstract class FormState(ProfileState? profile) : DialogState
 {
+    private readonly bool wasProtected = profile?.IsProtected == true;
+    private bool isProtected = profile?.IsProtected == true;
+    private bool? isHelloThere;
+    private CancellationTokenSource? saving;
+
     /// Null for a new one.
     public abstract ProfileState? Profile { get; }
     public abstract SecretState Secret { get; }
+
+    // MARK: Windows Hello
+
+    /// Whether a password or a code secret will be saved.
+    protected abstract bool HasSomethingSaved { get; }
+
+    /// Null until Windows has said so.
+    public bool? IsHelloThere { get => isHelloThere; set => Set(ref isHelloThere, value); }
+
+    /// Turning it off is always possible here. Windows Hello asks for that, too.
+    public bool CanProtect => HasSomethingSaved && (wasProtected || isHelloThere == true);
+    public bool IsProtected { get => isProtected && HasSomethingSaved; set { if (CanProtect) Set(ref isProtected, value); } }
+    public bool? NewProtects => IsProtected != wasProtected && HasSomethingSaved ? IsProtected : null;
+    public string ProtectWhy => !HasSomethingSaved ? Texts.HelloNothingSaved
+        : !wasProtected && isHelloThere == false ? Texts.HelloNotSetUp
+        : Texts.HelloWhy + (IsProtected && !wasProtected ? " " + Texts.HelloSeveral : "");
+
+    /// While Windows Hello asks. Nothing can be changed then, and what was typed stays when the answer is no.
+    public bool IsSaving => saving != null;
+    public bool IsNotSaving => saving == null;
+
+    /// For `IAppActions.Save`: nobody waits for the answer any more.
+    public CancellationToken Cancelled => saving?.Token ?? default;
+
+    protected async Task<T> Saving<T>(Func<Task<T>> save)
+    {
+        using var mine = saving = new();
+        var task = save();
+        if (!task.IsCompleted) Changed();
+        try { return await task; }
+        finally
+        {
+            saving = null;
+            Changed();
+        }
+    }
+
+    /// While Windows asks, the first one only ends the question.
+    protected Command CloseIn(AppState app) => new(() => { if (saving is { } mine) mine.Cancel(); else app.Dialog = null; });
+
+    public override void Forget() => saving?.Cancel();
     public override bool IsWide => true;
     public override bool IsAbout(ProfileState profile) => profile == Profile;
 }
@@ -331,15 +386,19 @@ public sealed class EditState : FormState
     /// What the user has seen first. The profile can have changed since: `passtunnel set` does that too.
     private readonly (string Name, string UserName, int Format, bool AsksPassword, bool AsksCode, bool Reconnects) before;
 
-    public EditState(ProfileState profile, AppState app, IAppActions actions)
+    public EditState(ProfileState profile, AppState app, IAppActions actions) : base(profile)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName, file, formatIndex) = (profile.Name, profile.UserName, profile.FileName, (int)profile.Format);
         (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
         before = (name, userName, formatIndex, asksPassword, asksCode, reconnects);
-        Secret = new SecretState(actions, profile.Codes) { IsSaved = profile.HasSecret, Code = profile.Code, IsRequired = profile.SendsCodeSeparately };
+        Secret = new SecretState(actions, profile.Codes) 
+        {
+            IsSaved = profile.HasSecret, IsProtected = profile.IsProtected, Code = profile.IsProtected ? null : profile.Code, IsRequired = profile.SendsCodeSeparately
+        };
         Secret.PropertyChanged += (_, _) => Changed();
+        actions.CheckHello(this);
     }
 
     public IAppActions Actions => actions;
@@ -379,10 +438,11 @@ public sealed class EditState : FormState
     public bool Reconnects { get => reconnects && CanReconnect; set { if (CanReconnect) Set(ref reconnects, value); } }
     public string ReconnectWhy => CanReconnect ? Texts.ReconnectWhy : Texts.ReconnectAsks;
     public string AskPasswordWhy => Texts.AskPasswordWhy + (HasSaved ? " " + Texts.AskPasswordRemoves : "");
-    public string AskCodeWhy => Texts.AskCodeWhy + (Profile.HasCode ? " " + Texts.AskCodeRemoves : "");
+    public string AskCodeWhy => Texts.AskCodeWhy + (Profile.GivesCodes ? " " + Texts.AskCodeRemoves : "");
 
     /// A profile that had only its certificate has none, and neither has one that asked for it.
     private bool HasSaved => Profile.SignsIn && !Profile.AsksPassword;
+    protected override bool HasSomethingSaved => signsIn && (!asksPassword || !asksCode && Secret.IsThere);
     public string File { get => file; set => Set(ref file, value); }
     public string FileText { get => fileText; set => Set(ref fileText, value); }
 
@@ -421,6 +481,7 @@ public sealed class EditState : FormState
 
     public override void Forget()
     {
+        base.Forget();
         Source?.Dispose();
         Secret.Forget();
         password = "";
@@ -434,20 +495,20 @@ public sealed class EditState : FormState
     public bool IsActive => Profile.IsActive;
 
     /// The server has a field of its own for the code, so there is nothing to choose.
-    public bool HasFormat => SignsIn && !Secret.IsRequired && (asksCode || Secret.IsAdded);
-    public bool CanSave => Outside is not { IsAllowed: false } && name.Trim().Length > 0 && (!SignsIn || CanSignIn);
+    public bool HasFormat => SignsIn && !Secret.IsRequired && (asksCode || Secret.IsThere);
+    public bool CanSave => !IsSaving && Outside is not { IsAllowed: false } && name.Trim().Length > 0 && (!SignsIn || CanSignIn);
 
     private bool CanSignIn =>
         userName.Trim().Length > 0 && !IsPasswordMissing && (asksCode || Secret is { IsWrong: false, IsMissing: false, IsReading: false, IsPeriodWrong: false });
 
-    public Command Save => new(() =>
+    public Command Save => new(async () =>
     {
         if (!CanSave) return;
         if (!asksCode) Secret.Finish();
-        if ((asksCode || !Secret.IsWrong) && actions.Save(this)) app.Dialog = null;
+        if ((asksCode || !Secret.IsWrong) && await Saving(() => actions.Save(this)) && app.Dialog == this) app.Dialog = null;
     });
     public Command Delete => Profile.Delete;
-    public override Command Close => new(() => app.Dialog = null);
+    public override Command Close => CloseIn(app);
 }
 
 public sealed class DeleteQuestion(ProfileState profile, AppState app, IAppActions actions) : DialogState

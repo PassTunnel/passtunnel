@@ -84,7 +84,7 @@ internal sealed class World
         Close();
         IsOpen = true;
         Desktop = new();
-        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network));
+        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network, Hello));
         Loop.Settle();
     }
 

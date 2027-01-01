@@ -10,13 +10,18 @@ public sealed class AccountState : FormState
     private string? problem;
     private readonly (string Name, string UserName) seen;
 
-    public AccountState(ProfileState? profile, AppState app, IAppActions actions)
+    public AccountState(ProfileState? profile, AppState app, IAppActions actions) : base(profile)
     {
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName) = (profile?.Name ?? "", profile?.UserName ?? "");
         seen = (name, userName);
-        Secret = new SecretState(actions, profile?.Codes) { IsSaved = profile?.HasSecret == true, Code = profile?.Code, OptionalText = Texts.SecretOptionalAccount };
+        Secret = new SecretState(actions, profile?.Codes) 
+        {
+            IsSaved = profile?.HasSecret == true, IsProtected = profile?.IsProtected == true, Code = profile?.IsProtected == true ? null : profile?.Code,
+            OptionalText = Texts.SecretOptionalAccount
+        };
         Secret.PropertyChanged += (_, _) => Changed();
+        if (profile != null) actions.CheckHello(this);
     }
 
     public override ProfileState? Profile { get; }
@@ -35,12 +40,17 @@ public sealed class AccountState : FormState
     public bool RemovesPassword { get => removesPassword; set => Set(ref removesPassword, value); }
     public bool TakesPassword => !removesPassword;
     private bool HasSaved => Profile?.HasPassword == true;
+    protected override bool HasSomethingSaved => password.Length > 0 || HasSaved && !removesPassword || Secret.IsThere;
+
+    /// A new one is saved first.
+    public bool OffersHello => Profile != null;
 
     /// Why it could not be saved.
     public string? Problem { get => problem; set => Set(ref problem, value); }
 
     public override void Forget()
     {
+        base.Forget();
         Secret.Forget();
         password = "";
     }
@@ -48,16 +58,16 @@ public sealed class AccountState : FormState
     public override string Title => Profile == null ? Texts.NewAccount : string.Format(Texts.EditProfile, Profile.Name);
     public string SaveText => Profile == null ? Texts.AddAccount : Texts.Save;
     public bool CanDelete => Profile != null;
-    public bool CanSave => name.Trim().Length > 0 && Secret is { IsWrong: false, IsReading: false, IsPeriodWrong: false };
+    public bool CanSave => !IsSaving && name.Trim().Length > 0 && Secret is { IsWrong: false, IsReading: false, IsPeriodWrong: false };
 
-    public Command Save => new(() =>
+    public Command Save => new(async () =>
     {
         if (!CanSave) return;
         Secret.Finish();
-        if (Secret.IsWrong || actions.Save(this) is not { } saved) return;
+        if (Secret.IsWrong || await Saving(() => actions.Save(this)) is not { } saved || app.Dialog != this) return;
         app.Dialog = null;
         app.Selected = saved;
     });
     public Command Delete => new(() => Profile?.Delete.Execute(null));
-    public override Command Close => new(() => app.Dialog = null);
+    public override Command Close => CloseIn(app);
 }

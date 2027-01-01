@@ -43,17 +43,23 @@ public interface IAppActions
     /// Reads another .ovpn file for the profile, or says in `edit` why it cannot be used. Nothing is saved yet.
     void ReplaceFile(EditState edit, string path);
 
-    /// False when it could not be saved. Then `edit` says why.
-    bool Save(EditState edit);
+    /// Whether Windows Hello can protect a profile on this PC, for `form`.
+    void CheckHello(FormState form);
+
+    /// False when it could not be saved. Then `edit` says why. At once, unless Windows Hello has to ask.
+    Task<bool> Save(EditState edit);
 
     /// Adds the account or changes it. Null when it could not be saved. Then `edit` says why.
-    ProfileState? Save(AccountState edit);
+    Task<ProfileState?> Save(AccountState edit);
     /// <param name="held">`HeldBy` when the user was asked. If there is another connection by now, they are asked again.</param>
     void Delete(ProfileState profile, string? held);
     void CopyUserName(ProfileState profile);
 
     /// The saved password alone.
     void CopyPassword(ProfileState profile);
+
+    /// Of a protected profile, after Windows Hello has asked. It is hidden again after a minute, as soon as the PC is locked, and when it sleeps.
+    void ShowCode(ProfileState profile);
     void CopyCode(ProfileState profile);
     void CopyPasswordAndCode(ProfileState profile);
     void CopyDetails(ProfileState profile);

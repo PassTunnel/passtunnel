@@ -190,9 +190,18 @@ public sealed class AppState : Observable
         var open = overlaps.Where(overlap => overlap.Other.CanAct && !agreed.Covers(overlap)).ToList();
         if (open.Count > 0) Ask(new OverlapQuestion(profile, open, agreed, this));
         else if (profile.Asks && typed == null) Ask(new CredentialQuestion(profile, agreed, this));
-        // One that is just ending is waited for: its networks are taken until then.
-        else actions.Connect(profile, typed?.Password, typed?.Code,
-            [.. overlaps.Where(overlap => agreed.Ends(overlap) || overlap.Other.IsDisconnecting).Select(overlap => overlap.Other)]);
+        else
+        {
+            // Windows Hello does not say what it asks for, so the page does. What is being added there stays.
+            if (profile.IsProtected)
+            {
+                if (page is not ReviewState) Selected = profile;
+                actions.ShowWindow();
+            }
+            // One that is just ending is waited for: its networks are taken until then.
+            actions.Connect(profile, typed?.Password, typed?.Code,
+                [.. overlaps.Where(overlap => agreed.Ends(overlap) || overlap.Other.IsDisconnecting).Select(overlap => overlap.Other)]);
+        }
     }
 
     /// The connect may come from the tray, with the window hidden. A form that is open there keeps what was typed into it: the user sees it, and

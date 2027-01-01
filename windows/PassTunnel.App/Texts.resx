@@ -118,6 +118,36 @@
   <data name="ActivityStillUp" xml:space="preserve"><value>The service did not answer. The connection may still be up</value></data>
   <data name="ActivityUsed" xml:space="preserve"><value>Code {0} was already sent, waiting for the next one</value></data>
 
+  <!-- Windows Hello, the name of it in every language. {0}: the server -->
+  <data name="ConfirmRow" xml:space="preserve"><value>Windows Hello · {0}</value></data>
+  <data name="ConfirmLong" xml:space="preserve"><value>Confirm with Windows Hello to send your sign-in to {0}</value></data>
+  <data name="ServerAndMore" xml:space="preserve"><value>{0} or one of {1} more</value></data>
+  <data name="CodeHidden" xml:space="preserve"><value>Hidden until you confirm with Windows Hello. Then it is shown for a minute.</value></data>
+  <data name="ShowCode" xml:space="preserve"><value>Show code</value></data>
+  <data name="FormatHidden" xml:space="preserve"><value>Format: {0} · the code is hidden</value></data>
+  <data name="AccountPasswordHello" xml:space="preserve"><value>The password is saved encrypted on this PC. Windows Hello asks before it is copied.</value></data>
+  <data name="HelloProtect" xml:space="preserve"><value>Ask with Windows Hello before connecting</value></data>
+  <data name="HelloProtectAccount" xml:space="preserve"><value>Ask with Windows Hello before copying</value></data>
+  <data name="Experimental" xml:space="preserve"><value>Experimental</value></data>
+  <data name="HelloWhy" xml:space="preserve"><value>The saved password and code secret are only decrypted after you confirm. If you reset your Windows PIN, you have to enter them again.</value></data>
+  <data name="HelloSeveral" xml:space="preserve"><value>When you save, Windows asks several times, to make sure that it works on this PC.</value></data>
+  <data name="HelloNotSetUp" xml:space="preserve"><value>Windows Hello is not set up on this PC, or your organization does not allow it. You can set it up in the Windows settings, under “Sign-in options”.</value></data>
+  <data name="HelloNothingSaved" xml:space="preserve"><value>Only for a saved password or code secret. There is none.</value></data>
+  <data name="HelloWaiting" xml:space="preserve"><value>Waiting for Windows Hello…</value></data>
+  <data name="HelloSaved" xml:space="preserve"><value>The saved secret is protected by Windows Hello.</value></data>
+  <data name="HelloRow" xml:space="preserve"><value>Not confirmed</value></data>
+  <data name="HelloLong" xml:space="preserve"><value>Not confirmed with Windows Hello</value></data>
+  <data name="HelloCancelled" xml:space="preserve"><value>Windows Hello was cancelled.</value></data>
+  <data name="HelloUnavailable" xml:space="preserve"><value>Windows Hello cannot ask you right now. What is saved is still there.</value></data>
+  <data name="HelloKeyLost" xml:space="preserve"><value>The Windows Hello key for this profile is gone, for example because the Windows PIN was reset. The saved password and code secret can’t be decrypted any more: enter both again.</value></data>
+  <data name="HelloUnusable" xml:space="preserve"><value>Windows Hello on this PC can’t be used for this: it does not give PassTunnel the same answer each time.</value></data>
+  <data name="HelloAltered" xml:space="preserve"><value>The configuration or the saved sign-in was changed outside PassTunnel, so the password is not used any more.</value></data>
+  <data name="HelloChanged" xml:space="preserve"><value>The profile was changed or deleted while Windows Hello was asking.</value></data>
+  <data name="HelloEnterAgain" xml:space="preserve"><value>Enter the password and the code secret, both in one go.</value></data>
+  <data name="HelloReplaceAgain" xml:space="preserve"><value>Replace the configuration with the file from your IT team, and enter the password and the code secret, all in one go.</value></data>
+  <data name="HelloLater" xml:space="preserve"><value>It may work in a moment</value></data>
+  <data name="NothingSaved" xml:space="preserve"><value>Nothing was saved.</value></data>
+
   <!-- Left out -->
   <data name="LeftOutOne" xml:space="preserve"><value>1 line of this profile is left out</value></data>
   <data name="LeftOutMany" xml:space="preserve"><value>{0} lines of this profile are left out</value></data>
@@ -578,5 +608,7 @@
   <data name="NoticeReconnectingCode" xml:space="preserve"><value>Reconnecting with a fresh code…</value></data>
   <data name="NoticeReconnecting" xml:space="preserve"><value>Reconnecting…</value></data>
   <data name="NoticeReconnectingOffline" xml:space="preserve"><value>PassTunnel reconnects when there is a network.</value></data>
+  <data name="StoppedConfirm" xml:space="preserve"><value>Windows Hello has to ask you first.</value></data>
+  <data name="NoticeConfirm" xml:space="preserve"><value>Click here to confirm with Windows Hello and connect again.</value></data>
   <data name="NoticeNotReconnected" xml:space="preserve"><value>Could not reconnect {0}</value></data>
 </root>

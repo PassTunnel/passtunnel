@@ -10,6 +10,10 @@ public abstract record Connection
 
     public sealed record Connecting : Connection;
 
+    /// Windows Hello asks. Nothing was ended or sent yet.
+    /// <param name="Server">Where the password goes, from the configuration itself: Windows does not say what it asks for.</param>
+    public sealed record Confirming(string Server) : Connection;
+
     /// It was lost, and the app makes it again after a while. Nothing of it is there meanwhile.
     /// <param name="Seconds">Until the next try. Null while there is no network.</param>
     public sealed record Reconnecting(int? Seconds) : Connection;
@@ -55,7 +59,9 @@ public enum StopReason
     /// The user asked for its end before, or this app does not know whether that was so.
     Unwanted,
     /// Nobody knows which codes were sent already.
-    CodesInDoubt
+    CodesInDoubt,
+    /// Windows Hello has to ask first, and this app has not kept what was confirmed before: it was started since, the PC slept, or the command has connected.
+    NeedsConfirmation
 }
 
 /// How the last connection of a profile ended, or the last try. Also from before the app was started.
@@ -79,6 +85,8 @@ public enum FailureKind
     Dropped,
     /// Windows cannot decrypt what was saved.
     Unreadable,
+    /// The profile is protected, and `Failure.Refused` says why it cannot be used.
+    NotConfirmed,
     /// `in_use`
     InUse,
     /// It cannot be beside another connection of this user.
@@ -89,6 +97,21 @@ public enum FailureKind
     Other
 }
 
+/// Why a protected profile's password and code secret cannot be used or saved. Nothing was changed or sent then.
+public enum Refusal
+{
+    /// The user said no, or Windows cannot ask now: no PIN is set up, a policy forbids it, or this is not the user's desktop.
+    Cancelled, Unavailable,
+    /// The key is gone, or another one has its place. What is saved is lost, and the user can enter it again.
+    KeyLost,
+    /// Windows Hello of this PC does not sign as this needs it: always the same for the same question.
+    Unusable,
+    /// Somebody else has changed the configuration or the encrypted data.
+    Altered,
+    /// The profile was changed or deleted while the question was open.
+    Changed
+}
+
 /// <param name="Reason">For people: the server's or the service's own words, if it gave any.</param>
 /// <param name="SecondsLeft">Of the code, when it was sent.</param>
 /// <param name="Line">Of the profile, that the service refused.</param>
@@ -96,9 +119,10 @@ public enum FailureKind
 /// user: an account must not get locked by it.</param>
 /// <param name="Word">OpenVPN's own word for it, which says something to an IT team alone.</param>
 /// <param name="Stopped">For a profile that reconnects by itself: why it did not, or no longer.</param>
+/// <param name="Refused">For `NotConfirmed`.</param>
 public sealed record Failure(
     FailureKind Kind, bool SignInSent = false, string? Reason = null, int? SecondsLeft = null, ProfileLine? Line = null, bool IsTemporary = false,
-    StopReason? Stopped = null, string? Word = null);
+    StopReason? Stopped = null, string? Word = null, Refusal? Refused = null);
 
 /// <summary>A line of an OpenVPN profile that PassTunnel does not use.</summary>
 public sealed record ProfileLine(int Number, string Text)

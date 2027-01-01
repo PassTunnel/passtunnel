@@ -56,7 +56,7 @@ internal sealed class Shell : ITerminal, IOpenApp
     {
         var (before, own) = (SynchronizationContext.Current, new Loop());
         var from = new Around(
-            world.Files, world.Protector, new(() => HasLibrary ? World.Library : throw new DllNotFoundException()), world.Service, world.Time, this, this,
+            world.Files, world.Protector, new(() => HasLibrary ? World.Library : throw new DllNotFoundException()), world.Service, world.Time, this, this, world.Hello,
             (text, seconds) => { Copied = HasClipboard ? (text, seconds) : null; return HasClipboard; }, world.Computer, "1.9.2", @"C:\Program Files\PassTunnel\PassTunnel.exe", () => UpdateWaits, () => UpdateRuns, stop.Token);
         world.Loop.Beside.Add(own);
         own.IsOver = () => isKilled || running is { IsCompleted: true };

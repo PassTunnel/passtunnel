@@ -208,6 +208,20 @@ internal static class HelloChecks
         }, Refusal.Altered, "password and code secret swapped");
         Fails(file => file["password"] = Convert.ToBase64String(safe.Protector.Protect([1, 2, 3], "protected password")), Refusal.Altered, "too short");
 
+        // Nor is anything new encrypted for the server of somebody else.
+        void Replaces(ProfileChange change, Refusal? why, string what)
+        {
+            safe.File = JsonNode.Parse(good)!.AsObject();
+            safe.Edit(file => file["config"] = Convert.ToBase64String(safe.Protector.Protect(Encoding.UTF8.GetBytes(Profile.Replace("vpn.example.com", "vpn.example.net")), "configuration")));
+            Same(why, Why(() => safe.Change(change)), what);
+        }
+        Replaces(new() { Password = "another" }, Refusal.Altered, "a new password alone");
+        Replaces(new() { Password = "another", CodeKey = World.Library.ReadSecret(Secret) }, Refusal.Altered, "all secrets, with the configuration that somebody else has changed");
+        using var report = World.Library.Review(Encoding.UTF8.GetBytes(Profile), null);
+        Replaces(new() { Report = report, FileName = "Work.ovpn", Password = "another" }, Refusal.Altered, "one secret that stays");
+        Replaces(new() { Report = report, FileName = "Work.ovpn", Password = "another", CodeKey = World.Library.ReadSecret(Secret) }, null, "all anew");
+        HasBoth(safe, "another");
+
         // Simply swapped, Windows refuses them before anybody is asked.
         safe.File = JsonNode.Parse(good)!.AsObject();
         safe.Edit(file => (file["password"], file["code_secret"]) = (file["code_secret"]!.DeepClone(), file["password"]!.DeepClone()));

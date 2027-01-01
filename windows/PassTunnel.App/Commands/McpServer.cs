@@ -52,7 +52,7 @@ internal sealed class McpServer
         try { _ = from.Library.Value; }
         // Each tool says so then.
         catch (Exception) { }
-        var tools = new McpTools(from, asked.AllowConnect, asked.NoApp, Log, stop.Token);
+        var tools = new McpTools(from, asked.AllowConnect, asked.NoApp, asked.NoAuthPrompt, Log, stop.Token);
         var server = new McpServer(tools, from.Version, output.Add, Log, stop.Token);
         Log($"ready ({(asked.AllowConnect ? "connect and disconnect allowed" : "read-only")}), protocol {string.Join(", ", versions)}");
 

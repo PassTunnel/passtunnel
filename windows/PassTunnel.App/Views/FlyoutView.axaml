@@ -20,9 +20,12 @@
                   <TextBlock FontSize="12" Classes="quiet" Text="{Binding RowStatus}" TextTrimming="CharacterEllipsis" Classes.good="{Binding ShowsOn}"
                              Classes.waiting="{Binding ShowsWaiting}" Classes.bad="{Binding ShowsError}" />
                 </StackPanel>
-                <Button Grid.Column="2" Classes="plain" Padding="6,0" VerticalAlignment="Center" IsVisible="{Binding HasCode}" Command="{Binding CopyCode}"
+                <Button Grid.Column="2" Classes="plain" Padding="6,0" VerticalAlignment="Center" IsVisible="{Binding GivesCodes}" Command="{Binding CopyCode}"
                         ToolTip.Tip="{Binding CopyCodeText}" AutomationProperties.Name="{Binding CopyCodeText}">
-                  <TextBlock Classes="mono" FontSize="14" Text="{Binding Code.Grouped}" />
+                  <Panel>
+                    <TextBlock Classes="mono" FontSize="14" Text="{Binding Code.Grouped}" IsVisible="{Binding HasCode}" />
+                    <TextBlock Classes="mono dim" FontSize="14" Text="{Binding HiddenCode}" IsVisible="{Binding IsCodeHidden}" />
+                  </Panel>
                 </Button>
                 <!-- As wide without a switch, so that the codes are in one column. -->
                 <Panel Grid.Column="3" MinWidth="40">

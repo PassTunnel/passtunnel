@@ -58,9 +58,11 @@ internal static class Help
                 "connect" => text + "\n  --no-app skips opening PassTunnel in the notification area."
                     + "\n  --force connects although the last connection met one that is there now. It never ends another connection.",
                 "toggle" => text + "\n  --no-app skips opening PassTunnel in the notification area.",
-                "set" => text + "\n  An account: name, username, password_mode (none), otp_mode (none), digits, period, algorithm, order."
+                "set" => text + "\n  An account: name, username, password_mode (none), otp_mode (none), digits, period, algorithm, order, require_auth."
                     + "\n  A VPN: the same, password_mode (ask), otp_mode (none or ask), otp_delivery, otp_template and auto_reconnect."
                     + "\n  password_mode and otp_mode delete what was saved. “passtunnel secret” saves it and changes them back."
+                    + "\n  require_auth=always (experimental) asks with Windows Hello before the saved password and codes are used or shown, off does not."
+                    + "\n  If you reset your Windows PIN after that, you have to enter them again."
                     + "\n  Every program of this user can read an argument. A password or secret is none: use “passtunnel secret”.",
                 "import" => text + "\n  What the file does not have is asked for at each connect until “passtunnel secret” saves it.",
                 "export" => text + "\n  Without -o it is ID.passtunnel in the current folder. Only you can read the file, on a drive that keeps rights."
@@ -82,8 +84,9 @@ internal static class Help
             .. all.Select(known => $"  {known.Synopsis.PadRight(width)}{known.Summary}"),
             "",
             "Without arguments, passtunnel prints the status of all profiles.",
-            "Option for every command: --no-input never asks on the terminal (also PASSTUNNEL_NO_INPUT=1).",
-            "Exit codes: 0 ok, 1 error, 2 usage, 3 not found or not connected, 4 input needed or cancelled, 5 service missing or not answering, "
+            "Options for every command: --no-input never asks on the terminal (also PASSTUNNEL_NO_INPUT=1),",
+            "--no-auth-prompt never asks with Windows Hello: what a protected profile needs it for fails.",
+            "Exit codes: 0 ok, 1 error, 2 usage, 3 not found or not connected, 4 input or confirmation needed, or cancelled, 5 service missing or not answering, "
                 + "6 connection failed, 7 timeout.",
             "With update: 8 there is a newer version, 9 it could not be looked for or installed, 10 the installer has started."
         ]);

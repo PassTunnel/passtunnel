@@ -1,22 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using PassTunnel.App.State;
 
 namespace PassTunnel.App.Live;
-
-/// Why a protected profile's password and code secret cannot be used or saved. Nothing was changed or sent then.
-public enum Refusal
-{
-    /// As in `HelloOutcome`.
-    Cancelled, Unavailable,
-    /// The key is gone, or another one has its place. What is saved is lost, and the user can enter it again.
-    KeyLost,
-    /// Windows Hello of this PC does not sign as this needs it: always the same for the same question.
-    Unusable,
-    /// Somebody else has changed the configuration or the encrypted data.
-    Altered,
-    /// The profile was changed or deleted while the question was open.
-    Changed
-}
 
 /// <param name="detail">What Windows said, for somebody who looks into it.</param>
 public sealed class NotConfirmed(Refusal why, string? detail = null) : Exception
@@ -185,6 +171,7 @@ public sealed class Confirmation(IHello hello, ProfileStore store)
     {
         if (profile.Protection is not { } protection) return store.Open(profile, null);
         using var keys = await Ask(protection, cancel);
+        if (cancel.IsCancellationRequested) throw new NotConfirmed(Refusal.Cancelled);
         if (store.IsAsRead(profile) != true) throw new NotConfirmed(Refusal.Changed);
         return store.Open(profile, keys);
     }
@@ -208,6 +195,8 @@ public sealed class Confirmation(IHello hello, ProfileStore store)
                 catch (NotConfirmed e) when (e.Why == Refusal.KeyLost && plan.IsComplete) { }
             }
             if (keys == null && plan.NeedsKeys) keys = await Make(cancel);
+            // The form can have wiped by now what was typed.
+            if (cancel.IsCancellationRequested) throw new NotConfirmed(Refusal.Cancelled);
             return keys == null ? store.Change(now, change) : store.Change(now, change, keys);
         }
         finally { keys?.Dispose(); }
