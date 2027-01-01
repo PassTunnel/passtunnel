@@ -41,7 +41,20 @@ public sealed class FailureCard
         StopReason.NotLost => Texts.StoppedNotLost,
         StopReason.Unwanted => Texts.StoppedUnwanted,
         StopReason.CodesInDoubt => Texts.StoppedCodes,
+        StopReason.NeedsConfirmation => Texts.StoppedConfirm,
         _ => Texts.StoppedNoUse
+    };
+
+    /// Without what became of it: a form has not saved, and a connect has not sent anything.
+    public static string WhyRefused(Refusal why) => why switch
+    {
+        Refusal.Cancelled => Texts.HelloCancelled,
+        Refusal.KeyLost => Texts.HelloKeyLost,
+        Refusal.Unusable => Texts.HelloUnusable,
+        Refusal.Altered => Texts.HelloAltered,
+        Refusal.Changed => Texts.HelloChanged,
+        Refusal.Slept => Texts.HelloSlept,
+        _ => Texts.HelloUnavailable
     };
 
     public FailureCard(Failure failure, ProfileState profile, IAppActions actions)
@@ -107,7 +120,7 @@ public sealed class FailureCard
                 (Row, Long) = (Texts.DroppedRow, Texts.DroppedLong);
                 Message = (failure.Reason is { Length: > 0 } why ? string.Format(Texts.DroppedReason, why) : Texts.DroppedMessage)
                     + (WhyItStopped == null ? " " + Texts.DroppedStays : "");
-                Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : profile.HasCode ? Texts.ExpiredConnectWhy : null)];
+                Facts = [new(FactKind.Hint, Texts.ExpiredConnect, profile.AsksCode ? Texts.ExpiredConnectAsks : profile.GivesCodes ? Texts.ExpiredConnectWhy : null)];
                 if (profile is { Reconnects: false, Asks: false }) Facts = [.. Facts, new(FactKind.Hint, Texts.ReconnectOffer, null, Texts.ReconnectTurnOn, edit)];
                 break;
             case FailureKind.Unreadable:
@@ -115,6 +128,22 @@ public sealed class FailureCard
                 Message = Texts.UnreadableMessage;
                 Facts = [new(FactKind.Hint, Texts.UnreadableAgain, profile.IsAccount ? Texts.UnreadableAgainAccount : Texts.UnreadableAgainWhy, Texts.UpdateIt, edit)];
                 CanCopyDetails = false;
+                break;
+            case FailureKind.NotConfirmed:
+                var refused = failure.Refused ?? Refusal.Unavailable;
+                var isLost = refused is Refusal.KeyLost or Refusal.Altered;
+                (Row, Long) = isLost ? (Texts.UnreadableRow, Texts.UnreadableLong) : (Texts.HelloRow, Texts.HelloLong);
+                Message = WhyRefused(refused) + (profile.IsAccount ? "" : notSent);
+                Facts = refused switch
+                {
+                    Refusal.KeyLost => [new(FactKind.Hint, Texts.UnreadableAgain, Texts.HelloEnterAgain, Texts.UpdateIt, edit)],
+                    Refusal.Altered => [new(FactKind.Hint, Texts.UnreadableAgain, profile.IsAccount ? Texts.HelloEnterAgain : Texts.HelloReplaceAgain, Texts.UpdateIt, edit)],
+                    // The page of a VPN has a button for it.
+                    _ when profile.IsAccount => [new(FactKind.Hint, Texts.HelloLater, null, Texts.TryAgain, new(() => actions.ShowCode(profile)))],
+                    _ => []
+                };
+                CanCopyDetails = false;
+                IsError = isLost;
                 break;
             case FailureKind.InUse:
                 (Row, Long) = (Texts.InUseRow, Texts.InUseLong);
@@ -126,7 +155,7 @@ public sealed class FailureCard
             case FailureKind.Conflict:
                 (Row, Long) = (Texts.ConflictRow, Texts.ConflictLong);
                 Message = failure.Reason + notSent;
-                Facts = [new(FactKind.Hint, Texts.ConflictDisconnect, profile.HasCode && failure.SignInSent ? Texts.ExpiredConnectWhy : null)];
+                Facts = [new(FactKind.Hint, Texts.ConflictDisconnect, profile.GivesCodes && failure.SignInSent ? Texts.ExpiredConnectWhy : null)];
                 CanCopyDetails = false;
                 IsError = false;
                 break;

@@ -55,6 +55,9 @@ public sealed unsafe class TrayIcon : IDisposable
     public event Action? FallsAsleep;
     public event Action? WokeUp;
 
+    /// The user has locked the PC, or somebody else uses it now.
+    public event Action? Locks;
+
     /// `icon` is an .ico file.
     public TrayIcon(byte[] icon, string tip)
     {
@@ -65,6 +68,7 @@ public sealed unsafe class TrayIcon : IDisposable
         // Not a message-only window: those do not hear that the taskbar started again.
         window = CreateWindowExW(0, name, null, 0, 0, 0, 0, 0, 0, 0, instance, 0);
         if (window == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        WTSRegisterSessionNotification(window, 0);
         data = new Data
         {
             Size = (uint)Marshal.SizeOf<Data>(), Window = window, Id = 1, Callback = Message, Icon = Load(icon), Tip = Cut(tip, 127), Info = "",
@@ -98,6 +102,7 @@ public sealed unsafe class TrayIcon : IDisposable
     public void Dispose()
     {
         Send(Delete, 0);
+        WTSUnRegisterSessionNotification(window);
         DestroyWindow(window);
         DestroyIcon(data.Icon);
     }
@@ -115,6 +120,7 @@ public sealed unsafe class TrayIcon : IDisposable
     private nint Handle(nint window, uint message, nint wide, nint @long)
     {
         const uint powerBroadcast = 0x218, suspend = 0x4, resumeSuspend = 0x7, resumeAutomatic = 0x12;
+        const uint sessionChange = 0x2B1, consoleDisconnect = 0x2, remoteDisconnect = 0x4, sessionLock = 0x7;
         const uint select = 0x400, keySelect = 0x401, noticeClick = 0x405, contextMenu = 0x7B;
         if (message == Message)
         {
@@ -143,6 +149,11 @@ public sealed unsafe class TrayIcon : IDisposable
                 if (wide == suspend) FallsAsleep?.Invoke();
                 else if (wide is (nint)resumeSuspend or (nint)resumeAutomatic) WokeUp?.Invoke();
             }
+            catch (Exception e) { Environment.FailFast(e.GetType().Name); }
+        }
+        if (message == sessionChange && wide is (nint)sessionLock or (nint)consoleDisconnect or (nint)remoteDisconnect)
+        {
+            try { Locks?.Invoke(); }
             catch (Exception e) { Environment.FailFast(e.GetType().Name); }
         }
         if (message == taskbarCreated && message != 0) IsThere = Show();
@@ -181,6 +192,9 @@ public sealed unsafe class TrayIcon : IDisposable
     [DllImport("user32")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32")] private static extern nint DefWindowProcW(nint window, uint message, nint wide, nint @long);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string name);
+    /// 0: only what happens to the session of this user.
+    [DllImport("wtsapi32")] private static extern bool WTSRegisterSessionNotification(nint window, uint flags);
+    [DllImport("wtsapi32")] private static extern bool WTSUnRegisterSessionNotification(nint window);
     [DllImport("user32")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32")] private static extern bool DestroyIcon(nint icon);

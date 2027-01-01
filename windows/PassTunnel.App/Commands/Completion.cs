@@ -42,7 +42,7 @@ internal static class Completion
         """.ReplaceLineEndings("\n");
 
     private static IEnumerable<string> Options(string command) =>
-        Regex.Matches(Help.Synopsis(command), "--[a-z-]+").Select(match => match.Value).Append("--no-input").Append("--help").Distinct();
+        Regex.Matches(Help.Synopsis(command), "--[a-z-]+").Select(match => match.Value).Append("--no-input").Append("--no-auth-prompt").Append("--help").Distinct();
 
     private static string Rows(IEnumerable<(string Command, IEnumerable<string> Options)> rows) =>
         string.Join('\n', rows.Select(row => $"        '{row.Command}' = @({List(row.Options)})"));

@@ -226,7 +226,7 @@ internal static class ShellProfileChecks
             ("work", "username=", "A VPN with a sign-in needs a user name."),
             ("work", "username=a\u001bb", "A user name cannot have line breaks or other control characters."),
             ("work", "pinned=true", "“pinned” cannot be set on Windows: PassTunnel does nothing with it here."),
-            ("work", "require_auth=connect", "“require_auth” cannot be set on Windows: PassTunnel does nothing with it here."),
+            ("work", "require_auth=connect", "The value for “require_auth” is not valid on Windows: always or off. A code is as protected as the password here."),
             ("mail", "auto_reconnect=true", "An account has no “auto_reconnect”."),
             ("mail", "password_mode=ask", "The value for “password_mode” is not valid: keychain or none."),
             ("printer", "password_mode=ask", "“printer” signs in with its certificate alone, as its file says. There is no password and no code."),
@@ -660,7 +660,7 @@ internal static class ShellProfileChecks
         // By what is in it, whatever it is called.
         var shell = Shell.Start(world, "import", Write("mac.txt", share.ToJsonString()));
         Same("Imported “Acme” as acme.", shell.Ends(0), "import");
-        That(shell.Errors.StartsWith("The file has settings that PassTunnel does not use on Windows: require_auth, health_host, set_routes.\n"), shell.Errors);
+        That(shell.Errors.StartsWith("The file has settings that PassTunnel does not use on Windows: health_host, set_routes.\n") && shell.Errors.Contains("passtunnel set acme require_auth=always"), shell.Errors);
         Same("60 ask", $"{Stored(world, "acme").Data["totp"]!["period"]} {Stored(world, "acme").Data["otp_mode"]}", "codes");
     }
 
@@ -1188,7 +1188,7 @@ internal static class ShellProfileChecks
         var world = new World();
         var script = new Shell(world) { HasLibrary = false }.Run("completion", "powershell").Ends(0);
         foreach (var command in Help.Commands) That(script.Contains($"        '{command}' = @("), $"{command} is missing");
-        That(script.Contains("'connect' = @('--force', '--wait', '--timeout', '--no-app', '--json', '--no-input', '--help')"), "the options of connect");
+        That(script.Contains("'connect' = @('--force', '--wait', '--timeout', '--no-app', '--json', '--no-input', '--no-auth-prompt', '--help')"), "the options of connect");
         That(script.Contains("'rm' = @('--yes', '--json'"), "the options of rm");
         That(script.StartsWith("# The completion of passtunnel for PowerShell") && script.Contains("'delete' = 'rm'"), "the short forms");
         That(script.Contains("'auto_reconnect='") && !script.Contains("\t"), "the settings");

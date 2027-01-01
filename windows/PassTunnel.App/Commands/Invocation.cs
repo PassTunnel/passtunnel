@@ -13,6 +13,9 @@ internal sealed record Invocation(string Command)
     /// Never asks on the terminal.
     public bool NoInput { get; init; }
 
+    /// Never asks with Windows Hello.
+    public bool NoAuthPrompt { get; init; }
+
     /// Of `connect`: not by what the VPN had the last time. Of `connect` and `toggle`: leaves the app closed.
     public bool Force { get; init; }
     public bool NoApp { get; init; }
@@ -77,12 +80,12 @@ internal sealed record Invocation(string Command)
     /// <exception cref="UsageProblem"/>
     public static Invocation Parse(IReadOnlyList<string> args, bool noInput = false, bool noApp = false)
     {
-        // For every command, and anywhere. There is nothing on Windows that `--no-auth-prompt` would keep away.
+        // For every command, and anywhere.
         var own = args.TakeWhile(arg => arg != "--").ToList();
         noInput |= own.Contains("--no-input");
         var rest = own.Where(arg => arg is not ("--no-input" or "--no-auth-prompt")).Concat(args.Skip(own.Count)).ToList();
         var read = Read(rest);
-        return read with { NoInput = noInput, NoApp = read.NoApp || noApp };
+        return read with { NoInput = noInput, NoAuthPrompt = own.Contains("--no-auth-prompt"), NoApp = read.NoApp || noApp };
     }
 
     /// Whether the answer is to be JSON, also when the rest makes no sense.

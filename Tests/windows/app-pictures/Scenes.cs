@@ -383,11 +383,59 @@ internal static class Scenes
         })),
         new("18-account-delete", () => Account(0, p => p.Delete.Execute(null))),
         new("18-account-tray", () => Desk(new FlyoutView { DataContext = WithAccounts() }), 408, 560, 2, false),
+        new("21-hello-page", () => Hello()),
+        new("21-hello-page-narrow", () => Hello(), Narrow),
+        new("21-hello-shown", () => Hello(p => p.ShowCode.Execute(null))),
+        new("21-hello-asking", () => Hello(p => p.IsAsking = true)),
+        new("21-hello-confirming", () => Hello(p => p.Connection = new Connection.Confirming("vpn.example.com:1194"))),
+        new("21-hello-confirming-narrow", () => Hello(p => p.Connection = new Connection.Confirming(string.Format(Texts.ServerAndMore, "gateway-frankfurt.vpn.example.com:1194", 2))), Narrow),
+        new("21-hello-connected", () => Hello(Connect)),
+        new("21-hello-unavailable", () => Hello(p => Failed(p, new(FailureKind.NotConfirmed, Refused: Refusal.Unavailable), FailureCard.WhyRefused(Refusal.Unavailable)))),
+        new("21-hello-key-lost", () => Hello(p => Failed(p, new(FailureKind.NotConfirmed, Refused: Refusal.KeyLost), FailureCard.WhyRefused(Refusal.KeyLost)))),
+        new("21-hello-altered", () => Hello(p => Failed(p, new(FailureKind.NotConfirmed, Refused: Refusal.Altered), FailureCard.WhyRefused(Refusal.Altered)))),
+        new("21-hello-dropped", () => Hello(p => { p.Reconnects = true; Failed(p, new(FailureKind.Dropped, Stopped: StopReason.NeedsConfirmation), Texts.StoppedConfirm); })),
+        new("21-hello-edit-off", () => Profile(p => p.Edit.Execute(null)), Height: 860),
+        new("21-hello-edit-on", () => Profile(p => { p.Edit.Execute(null); ((EditState)p.App.Dialog!).IsProtected = true; }), Height: 860),
+        new("21-hello-edit-on-narrow", () => Profile(p => { p.Edit.Execute(null); ((EditState)p.App.Dialog!).IsProtected = true; }), Narrow, After: ScrollToEnd),
+        new("21-hello-edit-protected", () => Hello(p => p.Edit.Execute(null)), Height: 860),
+        new("21-hello-edit-not-set-up", () => Profile(p => { p.Edit.Execute(null); ((EditState)p.App.Dialog!).IsHelloThere = false; }), Height: 860),
+        new("21-hello-edit-waiting", () => Hello(p => { p.Edit.Execute(null); Wait((EditState)p.App.Dialog!); }), Height: 860),
+        new("21-hello-edit-waiting-narrow", () => Hello(p => { p.Edit.Execute(null); Wait((EditState)p.App.Dialog!); }), Narrow, After: ScrollToEnd),
+        new("21-hello-edit-cancelled", () => Hello(p => { p.Edit.Execute(null); ((EditState)p.App.Dialog!).Problem = Texts.HelloCancelled + " " + Texts.NothingSaved; }), Height: 860),
+        new("21-hello-account", () => Account(0, p => (p.IsProtected, p.HasSecret, p.Code) = (true, true, null))),
+        new("21-hello-account-edit", () => Account(0, p => p.Edit.Execute(null)), Height: 860),
+        new("21-hello-account-unavailable", () => Account(0, p =>
+        {
+            (p.IsProtected, p.HasSecret, p.Code) = (true, true, null);
+            p.Connection = new Connection.Failed(new(FailureKind.NotConfirmed, Refused: Refusal.Unavailable));
+        })),
+        new("21-hello-tray", () => Flyout(app =>
+        {
+            var p = app.Profiles[0];
+            (p.IsProtected, p.HasSecret, p.Code) = (true, true, null);
+            Connect(p);
+        }), 408, 420, 2, false),
+        new("21-hello-tray-confirming", () => Flyout(app =>
+        {
+            var p = app.Profiles[0];
+            (p.IsProtected, p.HasSecret, p.Code) = (true, true, null);
+            p.Connection = new Connection.Confirming("vpn.example.com:1194");
+        }), 408, 420, 2, false),
         new("16-keyboard-main-button", () => Profile(), After: view => Tab(view, 6)),
         new("16-keyboard-list", () => Profile(), After: view => Tab(view, 2)),
         new("16-keyboard-switch", () => App(app => app.OpenSettings.Execute(null)), After: view => Tab(view, 5)),
         new("16-keyboard-field", () => App(app => app.ShowReview(ExampleData.Review(app))), After: view => Tab(view, 5))
     ];
+
+    /// Protected, with its code hidden.
+    private static Control Hello(Action<ProfileState>? change = null) => Profile(p =>
+    {
+        (p.IsProtected, p.HasSecret, p.Code) = (true, true, null);
+        change?.Invoke(p);
+    });
+
+    /// As while Windows asks.
+    private static void Wait(EditState edit) => _ = edit.Saving(() => new TaskCompletionSource<bool>().Task);
 
     private static Control Window(AppState app) => new MainView { DataContext = app };
 

@@ -34,17 +34,13 @@ public sealed class App : Application
         var windows = new WindowsDesktop(window, flyout, () => desktop.Shutdown());
         var state = LiveActions.Start(new Surroundings(
             new DiskFiles(DiskFiles.DefaultRoot), new Dpapi(), Library!, new PipeService(ServiceManager.IsInstalled), windows, new WindowsClipboard(), TimeProvider.System,
-            UpdateInstaller.OfThisBuild, new WindowsNetwork()));
+            UpdateInstaller.OfThisBuild, new WindowsNetwork(), new WindowsHello()));
         var actions = (LiveActions)state.Actions;
         window.DataContext = flyout.DataContext = state;
 
         var tray = windows.Tray = new TrayIcon(TrayImage(state), state.TrayTip);
         tray.Clicked += flyout.Toggle;
-        tray.NoticeClicked += () =>
-        {
-            if (windows.Notified is { } profile && state.Profiles.Contains(profile)) state.Selected = profile;
-            windows.ShowWindow();
-        };
+        tray.NoticeClicked += () => actions.Open(windows.Notified);
         var tip = state.TrayTip;
         state.PropertyChanged += (_, _) =>
         {
@@ -56,6 +52,7 @@ public sealed class App : Application
         desktop.ShutdownRequested += (_, _) => actions.WindowsEnds();
         tray.FallsAsleep += actions.FallsAsleep;
         tray.WokeUp += actions.WokeUp;
+        tray.Locks += actions.Locks;
 
         void ShowAgain()
         {

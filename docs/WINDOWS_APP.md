@@ -8,7 +8,7 @@ Its installer is in [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md). [APP.md](APP.m
 | `windows/PassTunnel.App/Views`, `State` | the views, and what they show. They know nothing of files, Windows or the service |
 | `windows/PassTunnel.App/Live` | what happens behind them: profiles, codes, connecting |
 | `windows/PassTunnel.App/Commands` | what `passtunnel` does with the same code: arguments, answers, exit codes |
-| `windows/PassTunnel.App/Windows` | the calls to Windows: DPAPI, clipboard, notification area, registry, terminal |
+| `windows/PassTunnel.App/Windows` | the calls to Windows: DPAPI, Windows Hello, clipboard, notification area, registry, terminal |
 | `Tests/windows/app`, `app-pictures`, `app-start` | the checks |
 
 It is C#/.NET with Avalonia, and has two parts beside it:
@@ -62,13 +62,14 @@ passtunnel completion powershell
 passtunnel help       [COMMAND]
 ```
 
-The names, options, answers, JSON and exit codes are the Mac's, so [CLI-JSON.md](CLI-JSON.md) holds here too, and so do its short forms (`ls`, `on`, `up`, `off`, `down`, `otp`, `logs`, `remove`, `delete`), `--no-input` and `PASSTUNNEL_NO_INPUT`.
+The names, options, answers, JSON and exit codes are the Mac's, so [CLI-JSON.md](CLI-JSON.md) holds here too, and so do its short forms (`ls`, `on`, `up`, `off`, `down`, `otp`, `logs`, `remove`, `delete`), `--no-input`, `--no-auth-prompt` and `PASSTUNNEL_NO_INPUT`.
 What is different on Windows is on this page. The JSON has fewer fields, because the app for Windows can do less, and the messages are in English only, like the app.
 
 The argument is the **id** of a profile, as on the Mac: `work` for the profile "Work". Somebody who types the name instead hears the id. Without an id the command takes the [default profile](#profiles), or the only one that there is;
 with several and no default it says so (exit code 2). `code` takes the default if it has codes, or the only one that has.
 
 - **`list`** needs no service: `auto_reconnect`, `id`, `is_default`, `name`, `type` (`openvpn` or `code`), `username`, `password_mode`, `otp_mode`. A saved password is called `keychain` here too.
+  Only a profile that [Windows Hello](#windows-hello) protects has `protected` (`true`) and `require_auth` (`always`) as well.
 - **`status`** asks the service once, about all connections, and gives up after 10 seconds. Any number of profiles can have the state `connected`: `auto_reconnect`, `id`, `is_default`, `name`, `type`, `state`, and while connected `ip`, `since` and `duration_seconds`.
   With an id it is that one alone, and the exit code is 3 if it is not connected.
 
@@ -91,7 +92,7 @@ While the app makes a [lost connection](#a-lost-connection) again, `state` is `d
 | `reconnect` | only on Windows: the `phase` (`waiting`, also for a code, `no_network`, `connecting` or `stopped`), and `attempt` and `of`: which try of how many |
 
 After the app has given up, `reconnect` stays with the phase `stopped`, `stopped_at` and `reason`, until the next connect: `tries_used`, `sign_in_refused`, `sign_in_in_doubt`, `sign_in_expired`,
-`unstable`, `in_use`, `not_lost`, `no_use`, `unwanted` or `codes_in_doubt`. This comes from the app and not from the service, so the command only believes it while that app runs, and never against the service.
+`unstable`, `in_use`, `not_lost`, `no_use`, `unwanted`, `codes_in_doubt` or `needs_confirmation` ([why](#a-protected-profile)). This comes from the app and not from the service, so the command only believes it while that app runs, and never against the service.
 
 If the last try failed, there is a `failure` as on the Mac, with `at`, `credentials_sent` and one of the kinds `auth_rejected`, `unreachable`, `timeout`, `cancelled` and `failed`. `error` is the
 service's fixed word for it here, not a sentence.
@@ -101,10 +102,10 @@ The [exit codes](CLI-JSON.md#exit-codes) are the Mac's. On Windows they mean thi
 | Exit code | |
 |---|---|
 | 0 | it worked. For `status` without an id, whether something is connected or not |
-| 1 | the profiles could not be read (`file_error`; `list` and `status` leave out single files that are damaged, with a word about it on stderr), the profile is damaged, which a profile with codes and without its code secret is too, or has a line that the service refuses (`config_invalid`), Windows cannot decrypt what is saved (`keychain_error`), or the clipboard is in use (`internal`) |
+| 1 | the profiles could not be read (`file_error`; `list` and `status` leave out single files that are damaged, with a word about it on stderr), the profile is damaged, which a profile with codes and without its code secret is too, or has a line that the service refuses (`config_invalid`), Windows cannot decrypt what is saved, or the key of Windows Hello [is gone](#when-the-key-is-gone) (`keychain_error`), or the clipboard is in use (`internal`) |
 | 2 | another command or option, or something that this profile does not have (`invalid_argument`) |
 | 3 | there is no such profile (`profile_not_found`). `status ID`: it is not connected |
-| 4 | something has to be typed, and nobody can (`input_required`) |
+| 4 | something has to be typed, and nobody can (`input_required`), or [Windows Hello](#in-passtunnel) was cancelled (`auth_cancelled`) or cannot ask (`auth_unavailable`) |
 | 5 | there is no service (`helper_not_installed`), or it does not run, does not answer, or refuses this user (`helper_unavailable`). Also if `status` finds a connection of a profile that is not here: better no answer than a wrong "disconnected" |
 | 6 | it did not connect: `credentials_rejected`, `server_unreachable`, also if the VPN did not connect within a minute and the sign-in was not sent by then, `credentials_missing`, `other_vpn_active` or `destination_changed` ([below](#connect-and-disconnect)), or `connect_failed` |
 | 7 | the VPN did not connect within a minute, and the sign-in was sent, or the time of `--timeout` was over, sent or not (`timeout`) |
@@ -149,12 +150,13 @@ The app is not opened, and one line says so, while the connection stays:
    - Two that cannot be together: `other_vpn_active`, exit code 6, and nothing was sent. If that is known only from the last time this profile was connected, `--force` tries it anyway. What the profile's own file says stays a no. `--force` never ends another connection. That is a matter for `passtunnel disconnect`.
    - Networks or names that both would take: a warning on stderr, and in the JSON [`warnings`](CLI-JSON.md#connectwarning). It connects.
 3. It asks for what the profile [does not keep](#asked-at-each-connect), at the terminal, and nothing that is typed can be seen. With `--no-input`, or if the input or stderr is no terminal, it ends with `input_required`. A password or code can never be given as an argument, because every program of this user can read those.
-4. It connects, and waits for a fresh code first if one is needed. Right before the sign-in goes out it reads the profile once more. If the app has changed it or deleted it since the command began, nothing is sent: `destination_changed`, or `profile_not_found`. Whether it is still there is looked at once more when the pipe of the service is open. If it is not, nothing is sent, and the code that was reserved for it is free again.
+4. For a [protected profile](#in-passtunnel) it says to which server the sign-in will go, and Windows Hello asks.
+5. It connects, and waits for a fresh code first if one is needed. Right before the sign-in goes out it reads the profile once more. If the app has changed it or deleted it since the command began, nothing is sent: `destination_changed`, or `profile_not_found`. Whether it is still there is looked at once more when the pipe of the service is open. If it is not, nothing is sent, and the code that was reserved for it is free again.
 
 **Ctrl-C and `--timeout` end what this command has begun, and nothing else.** The command looks for that one last time when the pipe of the service is open, right before it writes the sign-in. Up to there nothing goes out any more, also if it was waiting for a code, for a file or for the service. Then it asks the service for the end before it does anything else.
 What has been written into the pipe cannot be taken back: the service may just be giving it to OpenVPN, and a server that has it may count it, also as one that was wrong. So the command says at the end what became of it: "Your sign-in was not sent.", "Your sign-in had already been sent." if the service has said so, or that it may have been, if the service did not
 say. In JSON that is in the `message`. The next `connect` waits for another code unless the service has said that this one was not sent. A connection of the app or another terminal goes on, also if it began a moment earlier than this command noticed. If the service does not confirm the end within 10 seconds, the command says that on stderr, with `--json` too. A second Ctrl-C ends the command at once, and whatever it has begun
-goes on without it. The time of `--timeout` begins after everything was typed.
+goes on without it. The time of `--timeout` begins after everything was typed. The question of Windows Hello is in it, unlike Touch ID on the Mac. When the time is over, the question is called off, and an answer that still comes does nothing.
 
 `disconnect` ends a connection of this profile whoever made it, also one that is being made, and stops the app's [tries](#a-lost-connection) to make it again. It succeeds only when the service has confirmed the end: otherwise it is `helper_unavailable`, or `timeout` after `--timeout` seconds (60 if none are given).
 It means what there was when it asked the service: a connection by its name, and whatever the app had begun by then or does by itself. If somebody clicks "Connect" a moment later, that goes on.
@@ -178,7 +180,7 @@ A command in another terminal that is only waiting for a code is not known to an
 
 What each of them does here:
 
-- **`set`** has these keys: `name`, `order` (the place in the list), `username`, `password_mode`, `otp_mode`, `digits`, `period`, `algorithm`, and for a VPN `otp_delivery`, `otp_template` and `auto_reconnect`. The other keys of the Mac are refused, because PassTunnel would do nothing with them on Windows. All settings of one command are saved, or none.
+- **`set`** has these keys: `name`, `order` (the place in the list), `username`, `password_mode`, `otp_mode`, `digits`, `period`, `algorithm`, `require_auth`, and for a VPN `otp_delivery`, `otp_template` and `auto_reconnect`. `require_auth` is [`always` or `off`](#in-passtunnel). The other keys of the Mac are refused, because PassTunnel would do nothing with them on Windows. All settings of one command are saved, or none.
   `password_mode=ask` and `otp_mode=ask` or `none` delete what was saved, and one line says so. The way back is `passtunnel secret`. An error never repeats a value.
 - **`add`** creates an account. A VPN on Windows needs a file, so it comes with `import`.
 - **`import`** takes an `.ovpn` file, or a `.passtunnel` file of any system, by its ending or by what is in it. What the file does not bring, a password or a code, is asked for at each connect until `secret` saves it, and one line says how. Without a user name `connect` says what to do (`credentials_missing`), and the app opens the editor.
@@ -188,7 +190,7 @@ What each of them does here:
 - **`rm`** asks, or needs `--yes`. It ends the connection of the profile first. If the service does not say whether there is one, nothing is deleted (`helper_unavailable`), because a connection without its profile would be hard to end. Without the service there is none. The file, what was saved, the activity and the entry as the default go together.
 - **`secret`** asks at the terminal, and what is typed is not shown. With a file or another program as its input it takes all of that, without the end of the line: `Get-Content secret.txt | passtunnel secret work totp`, or `passtunnel secret work totp < secret.txt` in the old command prompt. It has to be UTF-8.
   A code secret alone keeps the digits, the period and the algorithm that the profile has. An `otpauth://` link brings its own.
-  Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards. Its `Get-Content` also reads a UTF-8 file without a byte order mark wrongly. So such a password is better typed, or taken from a file with `cmd /c "passtunnel secret work password < secret.txt"`. After a password with a `?` in it that was not typed, the command says so. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. After a code secret a person at a terminal sees the current code, to compare it.
+  Windows PowerShell 5.1 gives a program a `?` for each letter outside ASCII unless `$OutputEncoding` says otherwise, and nobody can see that afterwards. Its `Get-Content` also reads a UTF-8 file without a byte order mark wrongly. So such a password is better typed, or taken from a file with `cmd /c "passtunnel secret work password < secret.txt"`. After a password with a `?` in it that was not typed, the command says so. The JSON has `id`, `secret` and `saved`. `encrypted` is missing, because everything is. For a protected profile Windows Hello asks before it is saved. After a code secret a person at a terminal sees the current code, to compare it.
 - **`default`** is only for the command line. The window does not show it.
 
 If the files are not free within 5 seconds, or the disk is full, it is `file_error` and nothing was changed. A setting that PassTunnel could not read again is refused before it is written.
@@ -211,7 +213,8 @@ A client starts `C:\Program Files\PassTunnel\bin\passtunnel.exe` with the argume
 - **`connect` and `disconnect` are only there with `--allow-connect`**, which the user writes into the settings of the client. Without it, an assistant can look and change nothing.
 - **What it never gives out**: a password, a code secret, a code, a key or a configuration file. There is no tool for `code`, `copy`, `show`, `secret` or `export`, and none that changes a profile. The user name of an account is left out too. User name, server and addresses of a VPN are in what it reads, as in `log` and `status`, because without them it could not help.
 - **What a server or OpenVPN has said** is in `reply`, `reason`, `not_set` and the log, without control characters and what looks like a credential. It stays the words of somebody else, and an assistant can take them for instructions. The texts of the tools warn of that. It is one more reason to allow `connect` only if it is wanted.
-- **Nobody can be asked.** A profile that asks for a password or a code at each connect ends with `input_required`.
+- **Nobody can be asked** for anything that has to be typed. A profile that asks for a password or a code at each connect ends with `input_required`.
+  Windows Hello does ask, because its question is on the desktop and not at the terminal. `connect` of a [protected profile](#in-passtunnel) waits for that, and its text tells the assistant to say so to the user. The server is not shown anywhere before that. `passtunnel mcp --no-auth-prompt` never asks: `auth_unavailable`.
 - **`wait: false`** gives the answer after a second. The connect goes on in this server, and `get_status` says what becomes of it, also while it waits for a code, which the service does not know of. If it comes to nothing, that stays there until something else is tried with the profile, by whomever.
 - **A second `connect`** of a profile whose first is not over follows that one. It sends no other sign-in, also when the first is rejected. One that comes after a `disconnect` begins when that is over.
 - **`disconnect` ends a connect of this server first**, also one that waits for a code. That one's answer is `cancelled`. So is that of a request that the client takes back, but nobody hears it. A `connect` without `wait` that was answered is not taken back any more, only ended by `disconnect`.
@@ -222,11 +225,11 @@ An account has the type `code` and always the state `disconnected`, as with `sta
 
 ### `code`, `copy`, `show` and `log`
 
-- **`code`** prints the code and the seconds that are left, and to a file or a program the code alone. It does not count as used by that: the app does not know what becomes of it. `code -c` and `copy` put it on the clipboard as [the app does](#clipboard). The command is over long before it has to go from there again, so a second
+- **`code`**, and `copy` of a password or a code, ask with Windows Hello first if the profile is [protected](#in-passtunnel). `code` prints the code and the seconds that are left, and to a file or a program the code alone. It does not count as used by that: the app does not know what becomes of it. `code -c` and `copy` put it on the clipboard as [the app does](#clipboard). The command is over long before it has to go from there again, so a second
   `passtunnel` without a window stays for that time, and up to five minutes longer if another program does not let go of the clipboard. A silent update [waits](WINDOWS_INSTALLER.md#by-itself) for it, as for every `passtunnel`.
-- **`show`** has the settings of a profile and whether a password and a secret are saved, never the values. Of the Mac's fields, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: everything is encrypted, and the configuration is no file that somebody could open.
+- **`show`** has the settings of a profile and whether a password and a secret are saved, and whether Windows Hello protects them, never the values. Of the Mac's fields, `password_encrypted`, `totp_encrypted`, `config_file` and `connect_refusal` are missing: everything is encrypted, and the configuration is no file that somebody could open.
 - **`log`** prints what PassTunnel did for a profile: connecting, codes, the sign-in, the reason for an end, by the app and by the command. That is what the Mac shows with `--activity`, which is accepted here and changes nothing. `source` is always `activity`. `--follow` works with it, unlike on the Mac.
-  Whatever looks like a credential comes out as `<redacted>`, in the text and in the JSON: the saved password and code secret of the profile, tokens and answers to a challenge of OpenVPN, and what stands behind `password=`, `otp:` and the like. All but the first two are not even in the file. Where Windows cannot decrypt what is saved, over SSH for example, only the last two.
+  Whatever looks like a credential comes out as `<redacted>`, in the text and in the JSON: the saved password and code secret of the profile, tokens and answers to a challenge of OpenVPN, and what stands behind `password=`, `otp:` and the like. All but the first two are not even in the file. Where Windows cannot decrypt what is saved, over SSH for example, and for a profile that Windows Hello protects, only the last two: nobody is asked for a log.
   OpenVPN's own log, which is the Mac's `raw`, belongs to the service, and only administrators can read it: `%ProgramFiles%\PassTunnel\state\openvpn.log`.
 - **`version`** has `version` and `app_path`. There is no build number on Windows, and the service always comes with the same installer.
 
@@ -234,7 +237,7 @@ An account has the type `code` and always the state `disconnected`, as with `sta
 
 | | |
 |---|---|
-| SSH, PowerShell remoting and every other sign-in over the network | the service [refuses them](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask): `helper_unavailable`, exit code 5, and the command says that this is why. `list`, `show`, `log` and `version` work |
+| SSH, PowerShell remoting and every other sign-in over the network | the service [refuses them](WINDOWS_PRIVILEGED_SERVICE.md#who-may-ask): `helper_unavailable`, exit code 5, and the command says that this is why. `list`, `show`, `log` and `version` work. What needs [Windows Hello](#in-passtunnel) does not: `auth_unavailable` |
 | Remote Desktop, or a second Windows session of the same user | works. The connection belongs to the Windows session in which the command ran, and ends when the user signs out there. An app that is open in another session of the user is told, and none is opened beside it |
 | `runas /user:` | works, with the profiles of that user. The connection ends when whoever is signed in to this Windows session [signs out](WINDOWS_PRIVILEGED_SERVICE.md#when-the-user-signs-out) |
 | A scheduled task or a service without a sign-in | was not tried. It has no Windows session of a user that the connection could belong to |
@@ -276,19 +279,19 @@ Everything is in `%LOCALAPPDATA%\PassTunnel`, which does not go to other PCs wit
 | `changing` | open while the app or a command changes one of the files that both use, always empty |
 
 - **Encrypted** means with DPAPI, for this user on this PC. Another user cannot read it, and neither can a copy on another PC. Another
-  program of the same user can: Windows has no boundary there.
+  program of the same user can: Windows has no boundary there. For the password and the code secret there can be one, [Windows Hello](#windows-hello).
 - A file is written beside the old one and then takes its place, so it is always the old one or the new one.
 - **The app and `passtunnel` write the same files.** Whoever changes a profile, `default.json`, `used-codes`, `session.json`, `networks.json` or the activity has `changing` open meanwhile, and reads the file anew first, so nothing of the other one is lost. If one does not get it within 5 seconds, it sends no code, and for the next half minute it tries only for a moment each time, so that the waits of one connect do not add up: a code that cannot be written down is not sent. The other files it leaves as they are, also when one of them cannot be read or written. Then a line is missing in the activity, the next start asks once more about an overlap, or the app takes a connection for one of another program: it shows it, and does not make it again when it is lost.
 - **What is asked at each connect is not stored.** If the user chooses that for a password or a code secret that was saved, Save writes the file without it.
 - Files of 0.9.2 open as they are. The other way round, 0.9.2 names an account, and a profile that asks for something, as damaged and leaves it alone. Such a
-  profile has `"version": 2` for that: 0.9.2 would send its password without the code. All other files keep version 1.
+  profile has `"version": 2` for that: 0.9.2 would send its password without the code. A profile that Windows Hello protects has [version 3](#the-file). All other files keep version 1.
 - "Reconnect automatically" is the Mac's field `auto_reconnect` in the profile. A file without it is off. 0.9.5 and older read files with it, keep it and do nothing with it, so they stay at version 1.
 - **A damaged profile** is left as it is, and named in the sidebar. The others work. It counts as damage too if a profile with codes has no
   code secret, because the app would send the password alone.
 - If Windows cannot decrypt a profile, for example after an administrator has set a new Windows password, it stays in the list, and the app asks for its file and secrets again. A code
   secret can also be removed in the editor.
 - Secrets are never in a log or an error. In memory they are overwritten after use where .NET allows it. What is typed into a
-  field is a .NET string, which cannot be. The app asks Windows to leave its memory out of crash reports.
+  field is a .NET string, which cannot be. So is what a command looks for when it takes a secret out of an error or a warning. The app asks Windows to leave its memory out of crash reports.
 
 ## Adding a profile
 
@@ -345,6 +348,84 @@ Mac). The code format can still be chosen, except when the server has a field of
 - After a refused sign-in nothing is tried again. "Try again" asks anew.
 - If a form is open in the window, a connect from the notification area only shows the window, so that the form is not lost.
 - The user name is always saved. The Mac can ask for that too.
+
+## Windows Hello
+
+"Ask with Windows Hello before connecting" in the editor protects the saved password and the saved code secret of one profile (issue #507). For an account it says "before copying". It is **experimental**, and off for every profile at first.
+It is the counterpart of [Confirm with Touch ID](../SECURITY.md#confirm-with-touch-id-secure-enclave) on the Mac. It is not a question that PassTunnel asks and could leave out: without the answer of Windows Hello PassTunnel cannot decrypt the two either.
+What it does and does not protect from is in [SECURITY.md](../SECURITY.md#windows).
+
+It is there when Windows Hello is set up on the PC, and the profile has a password or a code secret saved. Otherwise the switch is grey and says why. A new profile has to be saved first. It never falls back to something weaker.
+
+| | Windows Hello asks |
+|---|---|
+| The list, the status, the log, exporting | no |
+| Connecting | once, each time |
+| Making a lost connection again | no, [unless the PC slept](#a-protected-profile) |
+| Showing or copying a code, copying a password | yes |
+| A new password, code secret or configuration, or taking the two secrets away or one of them | yes, on Save |
+| Name, order, user name, code format and other settings | no |
+| Turning it on | yes, [more than once](#how-it-works) |
+| Turning it off | yes |
+| Deleting the profile | no |
+
+- **An answer is for one thing only**, with one exception: after "Show code", or after something was copied, the code is there for a minute, and what is copied from this page in that time needs no other answer. That is **also the password**: whoever has confirmed for the code can copy the password within this minute without another question, and the other way round. Connecting does not use that minute. The code is hidden at once when the screen is locked, the session goes to another user or to Remote Desktop, or the PC sleeps.
+- **Connecting** asks in this order: about an [overlap](#several-at-once) and for what is [not saved](#asked-at-each-connect), then with Windows Hello, and only then it ends another connection, waits for a fresh code and sends. So whoever cancels has sent nothing and lost nothing.
+- **Another connection** that the user has agreed to end ends after the answer, also if it was lost meanwhile and the app has made it again or is about to. One that somebody has begun anew since the question stays, and is still made again if it is lost.
+- **The server** is on the page right before Windows asks, and it comes from the configuration itself and not from the file's field for the list. With several servers it is the first, and how many more there are. Windows shows a window of its own, and PassTunnel cannot write anything into it.
+- **Save** waits with the form open, and takes nothing new meanwhile: no file, no picture and no secret. Cancel ends the question first, and the form is as it was. Nothing is saved without the answer.
+- If a command has turned the protection on or off since the form was opened, a new password, code secret or configuration is not saved, because the switch in the form shows something else. The form opens again as the profile is now, and says why. What was typed has to be typed again.
+- **An answer that comes too late does nothing**: after Cancel, after the profile was deleted, or if one byte of its file has changed since it was read. That holds until the sign-in goes out, also while a connect waits for a fresh code: it is looked at for the last time when the pipe of the service is open. The app holds no [file](#what-it-stores) while Windows asks.
+- **The digits, period and algorithm** of a saved code secret are not in the editor while it is hidden. `passtunnel set` changes them, or the secret can be entered again.
+- If neither of the two is saved any more, the protection ends: there is nothing left to protect. So Windows asks for that as well, also when they go because the profile asks at each connect from now on, or gets a configuration without a sign-in. If [the key is gone](#when-the-key-is-gone), it works without an answer: nobody could use them any more.
+
+### How it works
+
+1. Windows has one key of PassTunnel for each user, with the name `PassTunnel`. It is made when it is needed for the first time, and never replaced. Windows uses it only after a fingerprint, a face or the PIN. PassTunnel never sees the private part.
+2. Each profile has 32 random bytes, the challenge, which is no secret. Windows Hello signs it: RSA as in PKCS#1 v1.5, where the same input always has the same signature.
+3. HKDF-SHA256 makes two keys from the signature, with the challenge as its salt: one for the password, one for the code secret. Neither the signature nor the keys are written anywhere, and both are overwritten after use.
+4. Each of the two secrets is encrypted with its key (AES-256-GCM), with a new nonce each time it is written. DPAPI encrypts the result once more, as for every profile, so another user or PC can do nothing with it.
+
+What is encrypted **belongs to the profile, to its place there, and to the configuration** (the additional data of GCM). If anybody changes the configuration outside PassTunnel, a server in it for example, the password cannot be decrypted any more, and nothing is sent. The user name and the code format do not belong to it: they cannot take the password to another server.
+
+**Turning it on proves that it works on this PC.** Microsoft does not promise that the signature stays the same. So the app has Windows Hello sign the challenge twice, checks that each signature is one of PKCS#1 v1.5, and that what the first one encrypts can be decrypted with the second. That is why Windows asks several times, and the switch says so beforehand.
+If any of it fails, nothing is saved and the app says that Windows Hello on this PC cannot be used for this. Each later signature is checked too, and before a file is written the app decrypts what it is about to write and compares it.
+
+### The file
+
+| In `profiles\<id>.json` | |
+|---|---|
+| `version` | 3. An older PassTunnel names such a profile as damaged and leaves it alone. It would lose `protected` when it saves |
+| `protected` | `format` (1), `key`, the SHA-256 of the public key, and `challenge`. This alone says that the profile is protected |
+| `password`, `code_secret` | as above. One that only DPAPI has encrypted, beside `protected`, makes the file damaged |
+| `require_auth` in `profile` | `always`, as on the Mac. Changing it by hand changes nothing |
+
+A profile without the protection keeps its version and has none of this. Old copies of its file stay as they were: **turning it on does not protect a backup from before**.
+
+### A protected profile
+
+- **"Reconnect automatically"** works for it. The app then keeps the password and the code secret from the moment it connects, and [makes a lost connection again](#a-lost-connection) without a question. They are in its memory, encrypted by Windows (`CryptProtectMemory`), so they do not get into the page file in the clear. A program of the same user that reads the memory of the app can still get at them.
+  If the setting is off, nothing is kept.
+- They are dropped when the user ends the connection, the app gives up or is closed, the profile is deleted or gets another password, code secret or configuration, and **when the PC sleeps**. Locking the screen does not drop them, so a connection comes back behind the lock.
+- **A connect that the PC sleeps in** sends nothing that was confirmed before the sleep. While it waits, for a fresh code for example, it ends, and says that Windows Hello has to ask again. So does a try to make a lost connection again. If its sign-in was out already, the connection can come up, but nothing is kept for it. Windows tells the app about a sleep. A command hears nothing of it, and takes it for one when it did not run for more than 10 seconds.
+- Without them the app does not ask by itself. It gives up (`needs_confirmation`), with a notification. A click on that opens the window and connects, and Windows asks. So it is after sleep, after a restart of the app, and for a connection that `passtunnel` made.
+- "Connect" from the notification area opens the window, because the server is shown there. If a form is open in it, the form stays with what was typed, and the server is on the page **behind** it.
+
+### In `passtunnel`
+
+- `connect`, `toggle`, `code` and `copy` ask, and so do `secret` and `set` where the table says so. A line on stderr says what for before Windows asks, and `connect` names the server. Each command asks anew.
+- `passtunnel set ID require_auth=always` turns it on and `off` turns it off. The Mac's `connect`, which leaves the codes without a question, is refused.
+- Cancelled is `auth_cancelled`. If nobody can be asked, because Windows Hello is not set up, in an SSH session, when nobody answers for three minutes, or with `--no-auth-prompt`, it is `auth_unavailable`. Both have the exit code 4, and nothing was sent or saved. `--no-input` alone does not keep the question away.
+- If the profile was changed while Windows asked, or before the sign-in went out, it is `destination_changed`. If the PC slept after the answer, it is `auth_unavailable`. Nothing was sent then.
+- What Windows did not [set](#connecting) is not repeated by a command that only followed the connect of another program: it does not know the password, and could not take it out of the server's words. It says that there is something, in `not_set` of the JSON as well, and the app shows what.
+
+### When the key is gone
+
+Windows deletes the key when the PIN is reset ("I forgot my PIN"), and maybe with other changes to the account. Nobody can decrypt the two secrets then. There is no second copy, because that would be the weakest point of all this. The editor says so beside the switch.
+
+- The app tells three cases apart. **The key is gone**, or there is another one: the secrets have to be entered again. **The configuration or a secret was changed outside PassTunnel**: the configuration has to be replaced too. **Windows cannot ask now**: everything is still there, and it may work in a moment. The first two are `keychain_error` in `passtunnel`.
+- Nothing is deleted or overwritten in any of them. Entering only one of two secrets is refused, because the other one could not be used. All that is saved has to be replaced in one go, in the editor. Whoever no longer wants one of them, or both, takes it away there.
+- The new ones get a new challenge and the key that there is now, and the same proof as when it was turned on.
 
 ## Accounts
 
@@ -408,7 +489,7 @@ Every reply to `status` is about all profiles, and the app takes it for all of t
 ## A lost connection
 
 "Reconnect automatically if the link drops" in the editor makes a lost connection again without the user. It is off for every profile at first, also for those that were there before. It is not possible for
-a profile that asks for its password or code: what was typed is not kept. The rules are in `Live/Reconnector.cs`.
+a profile that asks for its password or code: what was typed is not kept. For one that Windows Hello protects there is [more](#a-protected-profile). The rules are in `Live/Reconnector.cs`.
 
 **No account may get locked by it.** That comes before everything else:
 
@@ -465,7 +546,8 @@ has the clipboard open, the app tries again every second; at the end for 10 seco
 - Start a new profile from a QR code, as the Mac app does. It is read where a VPN or an account asks for its code secret.
 - Show what happened to a profile before the app was started. The list in the window begins anew with each start; `passtunnel log` has all of it.
 - Open or save share files (`.passtunnel`) and check the clock in the window. [`passtunnel`](#profiles) can do both.
-- Groups, a question before a secret is used (Windows Hello), asking for the user name.
+- Groups, and asking for the user name.
+- Protect the private key in a configuration with [Windows Hello](#windows-hello), or a profile that signs in with a certificate alone.
 - What the service cannot do, IPv6 in the tunnel among it ([Limits](WINDOWS_PRIVILEGED_SERVICE.md#limits-and-open-points)).
 
 ## Checks
@@ -488,4 +570,4 @@ dotnet run --project Tests/windows/app-pictures -- FOLDER
 ```
 
 The rest runs on GitHub: `whole` in the workflow "Windows OpenVPN tunnel", because it needs a server, and everything else in "Windows".
-**Not tried:** a real sleep, a real change from Wi-Fi to cable, and Windows ending the app for a sign-out or an update while it reconnects.
+**Not tried:** Windows Hello itself with a person in front of it: what it signs on PCs of different makers, whether its window comes to the front from the window, the notification area, a terminal and an MCP client, what a changed and a reset PIN do, Remote Desktop, and a PC without a TPM. The checks have a stand-in for it. A real lock of the screen, a real sleep, a real change from Wi-Fi to cable, and Windows ending the app for a sign-out or an update while it reconnects.

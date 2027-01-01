@@ -55,7 +55,7 @@
               <Button Grid.Column="1" MinWidth="88" VerticalAlignment="Center" Content="{Binding CopyPasswordAloneText}" Command="{Binding CopyPasswordAlone}"
                       IsVisible="{Binding HasPassword}" AutomationProperties.Name="{Binding CopyPasswordSpoken}" />
             </Grid>
-            <TextBlock Classes="note" Text="{x:Static t:Texts.AccountPassword}" IsVisible="{Binding HasPassword}" />
+            <TextBlock Classes="note" Text="{Binding SavedPasswordNote}" IsVisible="{Binding HasPassword}" />
           </StackPanel>
         </Border>
 
@@ -77,6 +77,20 @@
               <Run Text="{Binding Code.NextGrouped, Mode=OneWay}" FontFamily="{DynamicResource MonoFont}" />
             </TextBlock>
             <WrapPanel ItemSpacing="8" LineSpacing="8" Margin="0,6,0,0">
+              <Button MinWidth="104" Content="{Binding CopyCodeText}" Command="{Binding CopyCode}" />
+              <Button MinWidth="180" Content="{Binding CopyPasswordText}" Command="{Binding CopyPassword}" IsVisible="{Binding CanCopyPasswordAndCode}" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- The same before Windows Hello has asked -->
+        <Border Classes="card" IsVisible="{Binding ShowsHiddenCode}">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section" Text="{x:Static t:Texts.CurrentCode}" />
+            <TextBlock Classes="mono dim" FontSize="40" LineHeight="48" Text="{Binding HiddenCode}" AutomationProperties.AccessibilityView="Raw" />
+            <TextBlock Classes="note" Text="{x:Static t:Texts.CodeHidden}" />
+            <WrapPanel ItemSpacing="8" LineSpacing="8" Margin="0,6,0,0" IsEnabled="{Binding !IsAsking}">
+              <Button MinWidth="104" Content="{x:Static t:Texts.ShowCode}" Command="{Binding ShowCode}" />
               <Button MinWidth="104" Content="{Binding CopyCodeText}" Command="{Binding CopyCode}" />
               <Button MinWidth="180" Content="{Binding CopyPasswordText}" Command="{Binding CopyPassword}" IsVisible="{Binding CanCopyPasswordAndCode}" />
             </WrapPanel>
@@ -109,7 +123,7 @@
             </Grid>
             <Grid DockPanel.Dock="Top" ColumnDefinitions="92,*" Margin="0,8,0,0" IsVisible="{Binding HasSeparateCode}">
               <TextBlock Classes="mono dim" Text="{x:Static t:Texts.FieldCode}" AutomationProperties.AccessibilityView="Raw" />
-              <TextBlock Grid.Column="1" Classes="mono" Classes.dim="{Binding AsksCode}" Text="{Binding SeparateCode}" AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Grid.Column="1" Classes="mono" Classes.dim="{Binding IsExampleCode}" Text="{Binding SeparateCode}" AutomationProperties.AccessibilityView="Raw" />
             </Grid>
             <TextBlock DockPanel.Dock="Bottom" Classes="note" Margin="0,12,0,0" Text="{Binding ReceivesNote}" AutomationProperties.AccessibilityView="Raw" />
           </DockPanel>

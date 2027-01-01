@@ -24,10 +24,10 @@ switch (args)
     case ["copy-code", var code, var seconds]: return ConsoleChecks.CopyCode(code, seconds);
     case [ClipboardHelper.Argument, var pipe]: return ClipboardHelper.Run(pipe);
     case ["whole", var library, var profile, var expected]: return WholeWay.Run(library, profile, expected);
-    case ["windows", .. var words]: return Run([.. WindowsChecks.All, .. ConsoleChecks.All], words);
+    case ["windows", .. var words]: return Run([.. WindowsChecks.All, .. WindowsHelloChecks.All, .. ConsoleChecks.All], words);
     case [var library, .. var words]:
         World.Library = new Library(new PassTunnelCore(Path.GetFullPath(library)));
-        try { return Run([.. CommandChecks.All, .. ShellChecks.All, .. ShellConnectChecks.All, .. ShellProfileChecks.All, .. McpChecks.All, .. ReplacedChecks.All, .. TogetherChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. ReconnectChecks.All, .. SeveralChecks.All, .. AskChecks.All, .. AccountChecks.All, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. SilentUpdateChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
+        try { return Run([.. CommandChecks.All, .. ShellChecks.All, .. ShellConnectChecks.All, .. ShellProfileChecks.All, .. McpChecks.All, .. ReplacedChecks.All, .. TogetherChecks.All, .. ProfileChecks.All, .. ConnectChecks.All, .. ReconnectChecks.All, .. SeveralChecks.All, .. AskChecks.All, .. AccountChecks.All, .. HelloChecks.All, .. HelloAppChecks.All, .. HelloAppChecks.Meanwhile, .. AppChecks.All, .. UpdateChecks.All, .. UpdateCommandChecks.All, .. SilentUpdateChecks.All, .. QrChecks.All, .. DiskChecks.All], words); }
         finally { Directory.Delete(World.Folder, recursive: true); }
     default:
         Console.Error.WriteLine("PassTunnel.App.Checks LIBRARY|windows [WORD]");

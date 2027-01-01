@@ -31,7 +31,8 @@ internal sealed class Connecting : IConnectorEvents
 
     /// <param name="conflict">As in `Connector`.</param>
     /// <param name="say">Tells the user what is going on.</param>
-    public Connecting(StoredProfile profile, Around from, ProfileStore store, Networks networks, Func<Reply, Failure?> conflict, ActivityLog log, Action<string> say)
+    public Connecting(StoredProfile profile, Around from, ProfileStore store, Networks networks, Func<Reply, Failure?> conflict, ActivityLog log, Action<string> say,
+        Func<StoredProfile, CancellationToken, Task<OpenedSecrets>> open)
     {
         (this.from, this.profile, this.store, this.networks, this.say, name) = (from, profile, store, networks, say, Plain.Line(profile.Name) ?? "");
         var preferences = Preferences.Load(from.Files);
@@ -39,7 +40,7 @@ internal sealed class Connecting : IConnectorEvents
         state.PropertyChanged += Changed;
         connector = new(
             from.Service, store, from.Library.Value, new UsedCodes(from.Files, from.Protector, from.Time), from.Files, from.Time, () => preferences.WaitForFreshCode, this,
-            () => false, (_, reply) => Changed() ?? conflict(reply), log, () => from.Cancel.IsCancellationRequested || limit is { IsCompleted: true });
+            () => false, (_, reply) => Changed() ?? conflict(reply), log, open, () => from.Cancel.IsCancellationRequested || limit is { IsCompleted: true });
     }
 
     /// The app, another terminal or another program has begun it, and may be the one to end it.
@@ -111,6 +112,7 @@ internal sealed class Connecting : IConnectorEvents
         if (state.Connection == last) return;
         last = state.Connection;
         if (last is Connection.WaitingForCode waiting) say($"Waiting for a fresh code ({waiting.Seconds} s)…");
+        else if (last is Connection.Confirming confirming) say($"Confirm with Windows Hello to send your sign-in to {Plain.Line(confirming.Server)}…");
         else if (last is Connection.Connecting) _ = TellSoon();
     }
 
@@ -155,7 +157,7 @@ internal sealed class Ending : IConnectorEvents
     private bool isRefused;
 
     public Ending(Around from, ProfileStore store) => connector = new(
-        from.Service, store, from.Library.Value, new UsedCodes(from.Files, from.Protector, from.Time), from.Files, from.Time, () => false, this, () => false, (_, _) => null, log: null);
+        from.Service, store, from.Library.Value, new UsedCodes(from.Files, from.Protector, from.Time), from.Files, from.Time, () => false, this, () => false, (_, _) => null, log: null, open: null);
 
     /// All at once, and only these: one that comes meanwhile stays.
     /// <returns>The profiles of those whose end the service did not confirm.</returns>

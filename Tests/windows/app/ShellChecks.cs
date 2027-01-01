@@ -48,7 +48,7 @@ internal static class ShellChecks
             ("connect work -t 5 --timeout=86400", new("connect") { Id = "work", Timeout = 86400 }),
             ("connect work --no-app --no-input", new("connect") { Id = "work", NoApp = true, NoInput = true }),
             ("--no-input connect work", new("connect") { Id = "work", NoInput = true }),
-            ("connect --no-auth-prompt work", new("connect") { Id = "work" }),
+            ("connect --no-auth-prompt work", new("connect") { Id = "work", NoAuthPrompt = true }),
             ("connect -- --odd", new("connect") { Id = "--odd" }),
             ("connect -- --no-input", new("connect") { Id = "--no-input" }),
             ("connect -", new("connect") { Id = "-" }),

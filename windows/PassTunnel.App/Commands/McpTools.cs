@@ -11,8 +11,9 @@ namespace PassTunnel.App.Commands;
 /// What an assistant can ask and do with `passtunnel mcp`. Names and arguments are the Mac's (`MCPTools.swift`), and each tool is the command of the same
 /// name: it holds what docs/WINDOWS_APP.md says of that one. There is none that gives out a code or a secret, and none that changes a profile.
 /// <param name="noApp">Leaves the app closed after a connect.</param>
+/// <param name="noAuthPrompt">Never asks with Windows Hello. Otherwise it does, although nobody can type here: that question is on the desktop.</param>
 /// <param name="stop">The server ends.</param>
-internal sealed partial class McpTools(Around around, bool allowConnect, bool noApp, Action<string> log, CancellationToken stop)
+internal sealed partial class McpTools(Around around, bool allowConnect, bool noApp, bool noAuthPrompt, Action<string> log, CancellationToken stop)
 {
     /// Letters as they are, because the reader pays for each. The names of the fields are in order already.
     public static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -126,7 +127,7 @@ internal sealed partial class McpTools(Around around, bool allowConnect, bool no
     private async Task<JsonNode> Ask(Invocation asked, CancellationToken cancel)
     {
         var said = new Captured();
-        await UntilOver.Run(() => Runner.Run(asked with { Json = true, NoInput = true, NoApp = noApp }, @from with { Terminal = said, Cancel = cancel }));
+        await UntilOver.Run(() => Runner.Run(asked with { Json = true, NoInput = true, NoApp = noApp, NoAuthPrompt = noAuthPrompt }, @from with { Terminal = said, Cancel = cancel }));
         var answer = JsonNode.Parse(said.Text)!;
         // The `error` of a profile's status is a text.
         return answer is JsonObject { Count: 1 } whole && whole["error"] is JsonObject error ? throw new Refused(Alone(error)) : answer;
