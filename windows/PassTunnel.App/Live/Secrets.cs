@@ -24,7 +24,15 @@ public interface IProtector
 /// wiping one leaves no copy. What a text field holds is a string of .NET, which nobody can wipe.
 public static class SecretBytes
 {
-    public static byte[] New(int length) => GC.AllocateArray<byte>(length, pinned: true);
+    public static byte[] New(int length)
+    {
+        var made = GC.AllocateArray<byte>(length, pinned: true);
+        Made?.Invoke(made);
+        return made;
+    }
+
+    /// For the checks, which look whether each of them was wiped.
+    internal static Action<byte[]>? Made { get; set; }
 
     public static byte[] Copy(ReadOnlySpan<byte> value)
     {

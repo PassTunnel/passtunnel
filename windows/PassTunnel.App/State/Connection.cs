@@ -108,8 +108,10 @@ public enum Refusal
     Unusable,
     /// Somebody else has changed the configuration or the encrypted data.
     Altered,
-    /// The profile was changed or deleted while the question was open.
-    Changed
+    /// The profile was changed or deleted since the user has seen it or was asked.
+    Changed,
+    /// The PC has slept since the answer.
+    Slept
 }
 
 /// <param name="Reason">For people: the server's or the service's own words, if it gave any.</param>

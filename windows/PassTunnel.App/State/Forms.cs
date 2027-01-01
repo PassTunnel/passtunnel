@@ -11,6 +11,9 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     private bool isOpen = IsUnusual(saved ?? new()), isOfLink;
     private string? wrongText;
 
+    /// While the form is being saved.
+    public bool IsLocked { get; set; }
+
     /// A secret that is typed is only read when the user says that it is complete: every 2 letters are a secret, too. One that
     /// comes all at once is pasted.
     public string Text
@@ -18,6 +21,7 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
         get => text;
         set
         {
+            if (IsLocked) return;
             var isPasted = Inserted(text, value) > 1;
             reading = null;
             Set(ref text, value);
@@ -100,12 +104,12 @@ public sealed partial class SecretState(IAppActions actions, CodeSettings? saved
     /// Also when the user goes on to another field.
     public void Finish()
     {
-        if (IsTyped && IsNotAdded) actions.ReadSecret(this);
+        if (IsTyped && IsNotAdded && !IsLocked) actions.ReadSecret(this);
     }
 
     /// The user took out the saved one.
     public bool IsRemoved { get; private set; }
-    public Command Remove => new(() => { Forget(); IsRemoved = true; Code = null; Changed(); });
+    public Command Remove => new(() => { if (IsLocked) return; Forget(); IsRemoved = true; Code = null; Changed(); });
 
     // MARK: how it makes codes
 
@@ -320,7 +324,6 @@ public abstract class DialogState : Observable
 /// A dialog in which a profile is made or changed. Nothing changes until Save.
 public abstract class FormState(ProfileState? profile) : DialogState
 {
-    private readonly bool wasProtected = profile?.IsProtected == true;
     private bool isProtected = profile?.IsProtected == true;
     private bool? isHelloThere;
     private CancellationTokenSource? saving;
@@ -331,6 +334,9 @@ public abstract class FormState(ProfileState? profile) : DialogState
 
     // MARK: Windows Hello
 
+    /// As it was when the form was opened. A command can have changed it since.
+    public bool WasProtected { get; } = profile?.IsProtected == true;
+
     /// Whether a password or a code secret will be saved.
     protected abstract bool HasSomethingSaved { get; }
 
@@ -338,12 +344,12 @@ public abstract class FormState(ProfileState? profile) : DialogState
     public bool? IsHelloThere { get => isHelloThere; set => Set(ref isHelloThere, value); }
 
     /// Turning it off is always possible here. Windows Hello asks for that, too.
-    public bool CanProtect => HasSomethingSaved && (wasProtected || isHelloThere == true);
+    public bool CanProtect => HasSomethingSaved && (WasProtected || isHelloThere == true);
     public bool IsProtected { get => isProtected && HasSomethingSaved; set { if (CanProtect) Set(ref isProtected, value); } }
-    public bool? NewProtects => IsProtected != wasProtected && HasSomethingSaved ? IsProtected : null;
+    public bool? NewProtects => IsProtected != WasProtected && HasSomethingSaved ? IsProtected : null;
     public string ProtectWhy => !HasSomethingSaved ? Texts.HelloNothingSaved
-        : !wasProtected && isHelloThere == false ? Texts.HelloNotSetUp
-        : Texts.HelloWhy + (IsProtected && !wasProtected ? " " + Texts.HelloSeveral : "");
+        : !WasProtected && isHelloThere == false ? Texts.HelloNotSetUp
+        : Texts.HelloWhy + (IsProtected && !WasProtected ? " " + Texts.HelloSeveral : "");
 
     /// While Windows Hello asks. Nothing can be changed then, and what was typed stays when the answer is no.
     public bool IsSaving => saving != null;
@@ -355,12 +361,14 @@ public abstract class FormState(ProfileState? profile) : DialogState
     public async Task<T> Saving<T>(Func<Task<T>> save)
     {
         using var mine = saving = new();
+        Secret.IsLocked = true;
         var task = save();
         if (!task.IsCompleted) Changed();
         try { return await task; }
         finally
         {
             saving = null;
+            Secret.IsLocked = false;
             Changed();
         }
     }

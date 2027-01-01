@@ -236,16 +236,49 @@ internal sealed class FakeProtector(string user = "alice") : IProtector
         return secret;
     }
 
+    /// Windows cannot do it.
+    public bool FailsToSeal { get; set; }
+    public bool FailsToUnseal { get; set; }
+
     /// What is sealed just now looks like something else, and nothing more.
     public void Seal(Span<byte> memory)
+    {
+        if (FailsToSeal) throw new CryptographicException("not now");
+        Turn(memory);
+    }
+
+    public void Unseal(Span<byte> memory)
+    {
+        if (FailsToUnseal) throw new CryptographicException("not now");
+        Turn(memory);
+    }
+
+    private static void Turn(Span<byte> memory)
     {
         if (memory.Length % IProtector.Block != 0) throw new CryptographicException("a wrong length");
         foreach (ref var one in memory) one ^= 0x5a;
     }
 
-    public void Unseal(Span<byte> memory) => Seal(memory);
-
     private byte[] Key(string purpose) => SHA256.HashData(Encoding.UTF8.GetBytes($"{user} {purpose}"));
+}
+
+/// Every array for secrets that is made from here on: what was decrypted, derived and copied, and not only what the others here gave out.
+internal sealed class Secrets
+{
+    private readonly List<byte[]> made = [];
+
+    public Secrets() => SecretBytes.Made = bytes => { lock (made) made.Add(bytes); };
+
+    /// Nothing is left, other than what was sealed to be kept. The list of used codes and what goes to the library are JSON, and have a check of their own.
+    public void AreWiped(string what)
+    {
+        lock (made)
+            foreach (var bytes in made.Where(bytes => bytes.Any(one => one != 0) && bytes is not [(byte)'{', ..] && !IsSealed(bytes)))
+                throw new CheckFailed($"{what}: something secret was not wiped, of {bytes.Length} bytes");
+    }
+
+    private static bool IsSealed(byte[] bytes) => bytes.Length % IProtector.Block == 0 && bytes.Length > 0
+        && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian([.. bytes.Take(4).Select(one => (byte)(one ^ 0x5a))]) is > 0 and var length && length <= bytes.Length - 4;
 }
 
 /// Windows Hello with a key of its own, which confirms at once. A check can have it wait, refuse, or lose its key.

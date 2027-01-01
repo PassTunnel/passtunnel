@@ -116,7 +116,16 @@ public sealed class KeptSecrets : IDisposable
     public KeptSecrets(IProtector protector, StoredProfile from, OpenedSecrets secrets)
     {
         (this.protector, this.from) = (protector, from);
-        (password, codeSecret) = (Seal(secrets.Password), Seal(secrets.CodeSecret));
+        try
+        {
+            password = Seal(secrets.Password);
+            codeSecret = Seal(secrets.CodeSecret);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     /// Whether the profile still has the configuration and the secrets that these are from. Its name does not matter.
@@ -127,7 +136,17 @@ public sealed class KeptSecrets : IDisposable
     private static bool Same(byte[]? one, byte[]? other) => (one == null) == (other == null) && one.AsSpan().SequenceEqual(other);
 
     /// The caller wipes it.
-    public OpenedSecrets Open() => new(Unseal(password), Unseal(codeSecret));
+    /// <exception cref="CryptographicException"/>
+    public OpenedSecrets Open()
+    {
+        var first = Unseal(password);
+        try { return new(first, Unseal(codeSecret)); }
+        catch
+        {
+            SecretBytes.Wipe(first);
+            throw;
+        }
+    }
 
     private byte[]? Seal(byte[]? secret)
     {
@@ -135,7 +154,12 @@ public sealed class KeptSecrets : IDisposable
         var data = SecretBytes.New((4 + secret.Length + IProtector.Block - 1) / IProtector.Block * IProtector.Block);
         BinaryPrimitives.WriteInt32LittleEndian(data, secret.Length);
         secret.CopyTo(data, 4);
-        protector.Seal(data);
+        try { protector.Seal(data); }
+        catch
+        {
+            SecretBytes.Wipe(data);
+            throw;
+        }
         return data;
     }
 
@@ -186,6 +210,10 @@ public sealed class Confirmation(IHello hello, ProfileStore store)
         var now = store.Current(meant);
         var plan = ProfileStore.PlanOf(now, change);
         HelloKeys? keys = null;
+        // Whoever gave it can wipe it while Windows asks.
+        using var report = change.Report is { Stored: { } stored } given ? given with { Stored = SecretBytes.Copy(stored) } : null;
+        using var codeKey = change.CodeKey is { } key ? key with { Hex = SecretBytes.Copy(key.Hex) } : null;
+        change = change with { Report = report, CodeKey = codeKey };
         try
         {
             if (plan.NeedsOld)
@@ -197,7 +225,7 @@ public sealed class Confirmation(IHello hello, ProfileStore store)
             if (keys == null && plan.NeedsKeys) keys = await Make(cancel);
             // The form can have wiped by now what was typed.
             if (cancel.IsCancellationRequested) throw new NotConfirmed(Refusal.Cancelled);
-            return keys == null ? store.Change(now, change) : store.Change(now, change, keys);
+            return keys == null && !plan.NeedsOld ? store.Change(now, change) : store.Change(now, change, keys);
         }
         finally { keys?.Dispose(); }
     }
@@ -223,7 +251,12 @@ public sealed class Confirmation(IHello hello, ProfileStore store)
             using var again = await SignNew();
             var sample = RandomNumberGenerator.GetBytes(Protection.Length);
             foreach (var isPassword in new[] { true, false })
-                if (!again.Decrypt(keys.Encrypt(sample, isPassword, challenge), isPassword, challenge).AsSpan().SequenceEqual(sample)) throw new NotConfirmed(Refusal.Unusable);
+            {
+                var back = again.Decrypt(keys.Encrypt(sample, isPassword, challenge), isPassword, challenge);
+                var isSame = back.AsSpan().SequenceEqual(sample);
+                SecretBytes.Wipe(back);
+                if (!isSame) throw new NotConfirmed(Refusal.Unusable);
+            }
             return keys;
         }
         catch (Exception e)
@@ -263,7 +296,8 @@ public sealed class Confirmation(IHello hello, ProfileStore store)
             if (!cancel.IsCancellationRequested) return answer;
             SecretBytes.Wipe(answer.Signature);
         }
-        catch (OperationCanceledException) { _ = asking.ContinueWith(late => SecretBytes.Wipe(late.Result.Signature), TaskContinuationOptions.OnlyOnRanToCompletion); }
+        catch (OperationCanceledException) { _ = asking.ContinueWith(late => SecretBytes.Wipe(late.Result.Signature), CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default); }
         return new(HelloOutcome.Cancelled);
     }
 }

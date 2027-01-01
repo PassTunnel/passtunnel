@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using PassTunnel.App.Live;
 using PassTunnel.App.State;
+using PassTunnel.App.Windows;
 using static PassTunnel.App.Checks.World;
 
 namespace PassTunnel.App.Checks;
@@ -20,7 +21,9 @@ internal static class HelloChecks
         ("hello: a lost key is replaced only together with all secrets", Lost),
         ("hello: an answer about what was changed meanwhile does nothing", Meanwhile),
         ("hello: a cancelled, missing or late answer changes nothing", Refused),
-        ("hello: an account", Account)
+        ("hello: an account", Account),
+        ("hello: a configuration that the library does not take is not saved", OnlyConfigurations),
+        ("hello: after the limit or a cancel no answer of Windows counts", Late)
     ];
 
     private const string Name = "profiles/work.json";
@@ -28,6 +31,7 @@ internal static class HelloChecks
     /// The store alone, without an app.
     private sealed class Safe
     {
+        private readonly Secrets secrets = new();
         public FakeFiles Files { get; } = new();
         public FakeProtector Protector { get; } = new();
         public FakeHello Hello { get; } = new();
@@ -80,7 +84,7 @@ internal static class HelloChecks
         }
 
         /// Nothing that was decrypted or signed is left in the memory.
-        public void IsWiped() => That(Protector.GivenOut.Concat(Hello.GivenOut).All(bytes => bytes.All(one => one == 0)), "something secret was not wiped");
+        public void IsWiped() => secrets.AreWiped("the store");
     }
 
     private static string Text(byte[]? bytes) => Encoding.UTF8.GetString(bytes!);
@@ -116,8 +120,13 @@ internal static class HelloChecks
         Same("always", (string?)file["profile"]!["require_auth"], "the setting");
         That(made.IsProtected && made.HasCodes && made.SignsIn && made.Mark == plain.Mark, "it is not what it was before");
         Same((string?)before["config"], (string?)file["config"], "the configuration");
+        using var codeKey = World.Library.ReadSecret(Secret);
         foreach (var (key, purpose) in new[] { ("password", "password"), ("code_secret", "code secret") })
         {
+            // It is there when Windows alone encrypts it, so the look below would find it.
+            var plainly = safe.Protector.Unprotect(Convert.FromBase64String((string)before[key]!), purpose);
+            That(plainly.AsSpan().SequenceEqual(key == "password" ? Encoding.UTF8.GetBytes(Password) : codeKey.Hex), $"{key} is something else");
+            SecretBytes.Wipe(plainly);
             var data = Convert.FromBase64String((string)file[key]!);
             var isRefused = false;
             try { safe.Protector.Unprotect(data, purpose); }
@@ -125,7 +134,7 @@ internal static class HelloChecks
             That(isRefused, $"{key} is encrypted as before");
             // What a program of the same user gets without the question.
             var inner = safe.Protector.Unprotect(data, "protected " + purpose);
-            That(!Encoding.Latin1.GetString(inner).Contains(Password), $"{key} is there without the question");
+            That(inner.AsSpan().IndexOf(key == "password" ? Encoding.UTF8.GetBytes(Password) : codeKey.Hex) < 0, $"{key} is there without the question");
             SecretBytes.Wipe(inner);
         }
         That(safe.Store.CanReadSecrets(safe.Now), "it seems to be lost");
@@ -140,9 +149,11 @@ internal static class HelloChecks
         Same(2, safe.Hello.Asked.Count, "the questions of one that is not protected");
         safe.IsWiped();
 
-        // One of a version before marks.
+        // One of a version before marks. What it gets says that it came later, so that whoever has read it before knows it again.
         safe.Edit(old => old.Remove("mark"));
-        That(safe.Change(new() { Protects = true }).Mark is { Length: 32 }, "it has no mark");
+        var old = safe.Now;
+        That(safe.Change(new() { Protects = true }).Mark is { Length: > 32 } mark && old.IsStill(mark), "it has no mark, or is another one");
+        That(!old.IsStill(plain.Mark) && !plain.IsStill(null) && !plain.IsStill(safe.Now.Mark), "every mark is the same one");
         HasBoth(safe);
     }
 
@@ -295,11 +306,21 @@ internal static class HelloChecks
         HasBoth(safe, "another", other);
         Asks(1, new() { RemovesCode = true }, "no code any more");
         using (var opened = safe.Open()) That(opened is { CodeSecret: null, Password: not null }, "the wrong one was removed");
-        // Nothing is left to protect. Whoever deletes a secret learns nothing.
+        // Without the last one the protection ends, so that asks as well. Also when the store alone is asked.
+        var good = safe.Files.Contents[Name];
+        foreach (var outcome in new[] { HelloOutcome.Cancelled, HelloOutcome.Unavailable })
+        {
+            safe.Hello.Answers = () => Task.FromResult(outcome);
+            That(Why(() => safe.Change(new() { AsksPassword = true })) != null && good.AsSpan().SequenceEqual(safe.Files.Contents[Name]), $"the last one is gone: {outcome}");
+        }
+        Same(Refusal.Changed, Why(() => safe.Store.Change(safe.Now, new ProfileChange { AsksPassword = true })), "without a question");
+        safe.Hello.Answers = () => Task.FromResult(HelloOutcome.Confirmed);
         safe.Hello.Asked.Clear();
         safe.Change(new() { AsksPassword = true });
-        That(safe.Hello.Asked.Count == 0 && safe.Now is { IsProtected: false, AsksPassword: true }, "still protected, without a secret");
+        That(safe.Hello.Asked.Count == 1 && safe.Now is { IsProtected: false, AsksPassword: true, Password: null }, "still protected, without a secret");
         Same(2, (int)safe.File["version"]!, "the version");
+        safe.IsWiped();
+        safe.Hello.Asked.Clear();
         var isRefused = false;
         try { safe.Change(new() { Protects = true }); }
         catch (RefusedInput) { isRefused = true; }
@@ -341,6 +362,27 @@ internal static class HelloChecks
             safe.Change(new() { Password = "fourth", Protects = false });
             That(!safe.Now.IsProtected, "still protected");
             Same("fourth", Text(safe.Store.Password(safe.Now)), "the password");
+
+            // Nothing that is saved stays, and nobody could use it anyway.
+            safe = new();
+            safe.Protect();
+            lose(safe.Hello);
+            safe.Change(new() { AsksPassword = true, AsksCode = true });
+            That(safe.Now is { IsProtected: false, Password: null, CodeSecret: null }, "without secrets and a key, and still protected");
+            safe.IsWiped();
+
+            // A file that signs in with its certificate alone.
+            safe = new();
+            safe.Protect();
+            using var report = World.Library.Review(Encoding.UTF8.GetBytes(Profile.Replace("auth-user-pass\n", "")), null);
+            before = safe.Files.Contents[Name];
+            safe.Hello.Answers = () => Task.FromResult(HelloOutcome.Cancelled);
+            Same(Refusal.Cancelled, Why(() => safe.Change(new() { Report = report, FileName = "Other.ovpn" })), "a configuration without a sign-in");
+            That(before.AsSpan().SequenceEqual(safe.Files.Contents[Name]), "it was saved without a yes");
+            safe.Hello.Answers = () => Task.FromResult(HelloOutcome.Confirmed);
+            lose(safe.Hello);
+            safe.Change(new() { Report = report, FileName = "Other.ovpn" });
+            That(safe.Now is { IsProtected: false, SignsIn: false }, "still protected, without a sign-in");
         }
     }
 
@@ -412,6 +454,46 @@ internal static class HelloChecks
         Same(Refusal.Cancelled, (saving.Exception?.InnerException as NotConfirmed)?.Why, "nobody waits any more");
         loop.Until(() => safe.Hello.GivenOut.All(bytes => bytes.All(one => one == 0)), "the late signature to be wiped");
         That(before.AsSpan().SequenceEqual(safe.Files.Contents[Name]), "it was written over");
+    }
+
+    private static void OnlyConfigurations()
+    {
+        var safe = new Safe();
+        safe.Protect();
+        var before = safe.Files.Contents[Name];
+        foreach (var wrong in new[] { new byte[200], "client\n"u8.ToArray(), [] })
+        {
+            using var report = World.Library.Review(Encoding.UTF8.GetBytes(Profile), null);
+            var isRefused = false;
+            try { safe.Change(new() { Report = report with { Stored = wrong }, FileName = "Work.ovpn" }); }
+            catch (Exception e) when (e is RefusedInput or CoreInterface.CoreException) { isRefused = true; }
+            That(isRefused && before.AsSpan().SequenceEqual(safe.Files.Contents[Name]), $"saved: {wrong.Length} bytes");
+        }
+        HasBoth(safe);
+        safe.IsWiped();
+    }
+
+    /// `Windows.WindowsHello.Next`, which needs no Windows.
+    private static void Late()
+    {
+        const int started = 0, completed = 1, canceled = 2, error = 3;
+        var limit = TimeSpan.FromMinutes(3);
+        WindowsHello.Step Next(int status, double now, double? calledOff = null, bool isCancelled = false) =>
+            WindowsHello.Next(status, TimeSpan.FromSeconds(now), limit, calledOff is { } since ? TimeSpan.FromSeconds(since) : null, isCancelled);
+        Same(WindowsHello.Step.Wait, Next(started, 100), "it waits");
+        Same(WindowsHello.Step.Take, Next(completed, 100), "an answer");
+        foreach (var status in new[] { canceled, error }) Same(WindowsHello.Step.Fail, Next(status, 100), $"state {status}");
+        // Too late, or nobody wants to know: the question is closed, and its end is waited for.
+        Same(WindowsHello.Step.CallOff, Next(started, 181), "the limit");
+        Same(WindowsHello.Step.CallOff, Next(started, 100, isCancelled: true), "cancelled");
+        Same(WindowsHello.Step.Wait, Next(started, 182, 181), "it closes");
+        Same(WindowsHello.Step.GiveUp, Next(started, 185, 181), "it does not close");
+        foreach (var status in new[] { completed, canceled, error })
+        {
+            Same(WindowsHello.Step.GiveUp, Next(status, 182, 181), $"state {status} after it was called off");
+            Same(WindowsHello.Step.GiveUp, Next(status, 181), $"state {status} after the limit");
+            Same(WindowsHello.Step.GiveUp, Next(status, 100, isCancelled: true), $"state {status} after a cancel");
+        }
     }
 
     private static void Account()

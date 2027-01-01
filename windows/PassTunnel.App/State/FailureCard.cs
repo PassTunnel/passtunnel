@@ -53,6 +53,7 @@ public sealed class FailureCard
         Refusal.Unusable => Texts.HelloUnusable,
         Refusal.Altered => Texts.HelloAltered,
         Refusal.Changed => Texts.HelloChanged,
+        Refusal.Slept => Texts.HelloSlept,
         _ => Texts.HelloUnavailable
     };
 

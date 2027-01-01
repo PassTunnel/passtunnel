@@ -47,6 +47,7 @@ internal sealed class World
     public FakeTime Time { get; }
     public FakeService Service { get; }
     public FakeFiles Files { get; set; } = new();
+    public Secrets Secrets { get; } = new();
     public FakeProtector Protector { get; set; } = new();
     public FakeHello Hello { get; } = new();
     public FakeClipboard Clipboard { get; } = new();

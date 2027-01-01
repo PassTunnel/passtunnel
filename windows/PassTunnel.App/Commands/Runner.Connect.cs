@@ -74,10 +74,11 @@ internal sealed partial class Runner
 
         var up = connecting.Up!;
         // A server can put anything into what it sends, and whoever only followed the connect of somebody else has it as it came.
-        string[] notSet = [];
         // Of a protected profile, this one does not know the password either, and could not see it in there.
-        if (profile.IsProtected && opened == null && connecting.NotSet.Count > 0) Say("Warning: Windows did not set all that the server has sent. PassTunnel shows what.");
-        else if (connecting.NotSet.Count > 0)
+        var isUnknown = profile.IsProtected && opened == null && connecting.NotSet.Count > 0;
+        const string unknown = "Windows did not set all that the server has sent. PassTunnel shows what.";
+        string[] notSet = isUnknown ? [unknown] : [];
+        if (!isUnknown && connecting.NotSet.Count > 0)
         {
             var redactor = RedactorOf(profile);
             notSet = [.. connecting.NotSet.Select(line => redactor.Redact(line)).OfType<string>()];
@@ -91,7 +92,7 @@ internal sealed partial class Runner
         }
         else WriteLine($"Connected: {NameOf(profile)} ({up.Address})");
         // Of the server, so in quotation marks.
-        foreach (var line in notSet) Say($"Warning: Windows did not set {Plain.Quote(line)}.");
+        foreach (var line in notSet) Say(isUnknown ? $"Warning: {line}" : $"Warning: Windows did not set {Plain.Quote(line)}.");
 
         if (from.App.IsRunning) await from.App.Tell(new());
         else if (!asked.NoApp && from.App.Open() is { } reason) Say(reason);
@@ -208,7 +209,7 @@ internal sealed partial class Runner
         var seeLog = $"“passtunnel log {profile.Id}” shows what happened.";
         var notSent = failure.SignInSent ? "" : " Your sign-in was not sent.";
         // The line of the profile that the service does not take.
-        var reason = RedactorOf(profile).Redact(failure.Line is { } line ? $"{line.Label}: {line.Text}" + (failure.Reason == null ? "" : $" ({failure.Reason})") : failure.Reason);
+        var reason = Redact(profile, failure.Line is { } line ? $"{line.Label}: {line.Text}" + (failure.Reason == null ? "" : $" ({failure.Reason})") : failure.Reason);
         var (code, message, hint) = (failure.Kind, kind) switch
         {
             (_, "cancelled") => ("connect_failed", "The connection attempt was cancelled.", null),

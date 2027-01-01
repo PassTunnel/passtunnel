@@ -142,7 +142,8 @@
   <data name="HelloKeyLost" xml:space="preserve"><value>The Windows Hello key for this profile is gone, for example because the Windows PIN was reset. The saved password and code secret can’t be decrypted any more: enter both again.</value></data>
   <data name="HelloUnusable" xml:space="preserve"><value>Windows Hello on this PC can’t be used for this: it does not give PassTunnel the same answer each time.</value></data>
   <data name="HelloAltered" xml:space="preserve"><value>The configuration or the saved sign-in was changed outside PassTunnel, so the password is not used any more.</value></data>
-  <data name="HelloChanged" xml:space="preserve"><value>The profile was changed or deleted while Windows Hello was asking.</value></data>
+  <data name="HelloChanged" xml:space="preserve"><value>The profile was changed or deleted meanwhile.</value></data>
+  <data name="HelloSlept" xml:space="preserve"><value>The PC has slept since you confirmed, so Windows Hello has to ask again.</value></data>
   <data name="HelloEnterAgain" xml:space="preserve"><value>Enter the password and the code secret, both in one go.</value></data>
   <data name="HelloReplaceAgain" xml:space="preserve"><value>Replace the configuration with the file from your IT team, and enter the password and the code secret, all in one go.</value></data>
   <data name="HelloLater" xml:space="preserve"><value>It may work in a moment</value></data>

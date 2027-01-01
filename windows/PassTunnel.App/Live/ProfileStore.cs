@@ -18,6 +18,12 @@ public sealed record StoredProfile(
     /// 1.9.2-beta.4 or an earlier one has made.
     public string? Mark { get; init; }
 
+    /// Of one that got its mark later than its file.
+    internal const string Later = "later ";
+
+    /// Whether `mark` is what became of its own. One that has none can get one. A new profile always has one from the beginning, and without this word.
+    public bool IsStill(string? mark) => mark == Mark || Mark == null && mark!.StartsWith(Later, StringComparison.Ordinal);
+
     /// Null: Windows alone encrypts what is secret, for this user.
     public Protection? Protection { get; init; }
 
@@ -86,12 +92,15 @@ public sealed record ProfileChange
 
     /// `StoredProfile.IsProtected`. Only for a profile that has a password or a code secret saved. When neither is left, it ends by itself.
     public bool? Protects { get; init; }
+
+    /// `StoredProfile.IsProtected` as the user saw it in a form. If that is not so any more, no secret is saved: it could be without what the form shows.
+    public bool? SeenProtected { get; init; }
 }
 
 /// What a change makes of the two secrets, before it is made.
 /// <param name="HasPassword">Afterwards. <c>GivesPassword</c>: a new one. The same for the code secret.</param>
 /// <param name="IsProtected">Afterwards.</param>
-/// <param name="NeedsOld">Only whoever confirms with the key that there is may make it.</param>
+/// <param name="NeedsOld">Only whoever confirms with the key that there is may make it, also when nothing stays that it protects.</param>
 /// <param name="NeedsKeys">It encrypts something, so without those there has to be a new key.</param>
 public sealed record ChangePlan(bool HasPassword, bool GivesPassword, bool HasCodeSecret, bool GivesCodeSecret, bool IsProtected, bool NeedsOld, bool NeedsKeys)
 {
@@ -179,6 +188,17 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
+    /// Whether its file is still the one that it was read from, byte for byte. On any thread, and with what this one has read by now.
+    public Func<bool> Watch(StoredProfile profile)
+    {
+        var before = ReferenceEquals(Find(profile.Id), profile) ? read.GetValueOrDefault(profile.Id) : null;
+        return () =>
+        {
+            try { return before != null && files.Read(FileOf(profile.Id)) is { } now && now.AsSpan().SequenceEqual(before); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        };
+    }
+
     /// Whether it was deleted since somebody has read it, also if another one has its id by now. A file that cannot be read says nothing. On any thread.
     public bool IsGone(StoredProfile profile) => Is(profile, now => now == null || !IsStill(profile, now));
 
@@ -194,7 +214,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     /// Whether this is what became of it, and not another one with its id.
     private static bool IsStill(StoredProfile profile, byte[] now)
     {
-        try { return (string?)JsonNode.Parse(now)!["mark"] == profile.Mark; }
+        try { return profile.IsStill((string?)JsonNode.Parse(now)!["mark"]); }
         // It was damaged. No new one is.
         catch (Exception e) when (IsDamage(e)) { return true; }
     }
@@ -274,7 +294,7 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         // It would be written over.
         if (Damaged.Contains(meant.Id + Extension)) throw new IOException("The file cannot be read.");
         var now = Find(meant.Id);
-        if (now == null || now.Mark != meant.Mark) throw new ProfileGone(isReplaced: now != null);
+        if (now == null || !meant.IsStill(now.Mark)) throw new ProfileGone(isReplaced: now != null);
         return Save(now, change(now), null);
     }
 
@@ -284,18 +304,19 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     {
         Load();
         var now = Find(meant.Id);
-        return now != null && now.Mark == meant.Mark ? now : throw new ProfileGone(isReplaced: now != null);
+        return now != null && meant.IsStill(now.Mark) ? now : throw new ProfileGone(isReplaced: now != null);
     }
 
     /// <param name="read">As it was when the user was asked. If one byte of the file is another one by now, nothing is saved.</param>
-    /// <param name="keys">From what the user has confirmed.</param>
+    /// <param name="keys">From what the user has confirmed. Null when the key is lost, and nothing stays that it would be needed for.</param>
     /// <exception cref="NotConfirmed"/>
-    public StoredProfile Change(StoredProfile read, ProfileChange change, HelloKeys keys)
+    public StoredProfile Change(StoredProfile read, ProfileChange change, HelloKeys? keys)
     {
         using var alone = files.Alone();
-        return IsAsRead(read) == true ? Save(read, change, keys) : throw new NotConfirmed(Refusal.Changed);
+        return IsAsRead(read) == true ? Save(read, change, keys, wasAsked: true) : throw new NotConfirmed(Refusal.Changed);
     }
 
+    /// <exception cref="NotConfirmed">A form has shown something else (`ProfileChange.SeenProtected`).</exception>
     public static ChangePlan PlanOf(StoredProfile old, ProfileChange change)
     {
         var signsIn = old.IsAccount || (change.Report?.SignsIn ?? old.SignsIn);
@@ -308,7 +329,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         var isProtected = (hasPassword || hasCode) && (change.Protects ?? old.IsProtected);
         var touches = givesPassword || givesCode || hasPassword != (old.Password != null) || hasCode != (old.CodeSecret != null) || change.Report != null
             || isProtected != old.IsProtected;
-        return new(hasPassword, givesPassword, hasCode, givesCode, isProtected, old.IsProtected && touches && (hasPassword || hasCode), isProtected && touches);
+        if (touches && change.SeenProtected is { } seen && seen != old.IsProtected) throw new NotConfirmed(Refusal.Changed);
+        return new(hasPassword, givesPassword, hasCode, givesCode, isProtected, old.IsProtected && touches, isProtected && touches);
     }
 
     /// With everything that is kept about it: a new profile can get the same id. That one is made only when all of this is gone.
@@ -327,9 +349,11 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
     }
 
     /// <param name="keys">Those of the old protection, or new ones. Null if nothing protected is opened or encrypted.</param>
-    private StoredProfile Save(StoredProfile old, ProfileChange change, HelloKeys? keys)
+    private StoredProfile Save(StoredProfile old, ProfileChange change, HelloKeys? keys, bool wasAsked = false)
     {
         var plan = PlanOf(old, change);
+        // It was not protected when somebody has read it.
+        if (plan.NeedsOld && !wasAsked) throw new NotConfirmed(Refusal.Changed);
         if (change.Protects == true && !plan.IsProtected) throw new RefusedInput("nothing_to_protect");
         var data = old.Data.DeepClone().AsObject();
         var fields = change.Fields.ToList();
@@ -339,6 +363,8 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         var profile = old;
         if (change.Report is { Stored: { } stored } report)
         {
+            // Nobody could connect with anything else, and it takes the place of one that is good.
+            if (!IsConfiguration(stored)) throw new RefusedInput("not_a_configuration");
             data["config_source_name"] = change.FileName;
             fields.Insert(0, ("otp_delivery", report.OtpDelivery));
             profile = profile with
@@ -357,10 +383,10 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
             if (codes.Algorithm is { } algorithm) fields.Add(("algorithm", algorithm));
         }
         // An old one has none, and its secrets are to belong to it.
-        if (plan.IsProtected) profile = profile with { Mark = profile.Mark ?? NewMark() };
+        if (plan.IsProtected) profile = profile with { Mark = profile.Mark ?? StoredProfile.Later + NewMark() };
         profile = profile with { Protection = !plan.IsProtected ? null : plan.NeedsKeys ? keys?.Protection ?? throw new NotConfirmed(Refusal.Changed) : old.Protection };
         // What is new would belong to the configuration that is there now. So somebody else must not have changed that.
-        if (keys != null && change.Report == null && keys.Protection.IsSame(old.Protection)) Open(old, keys).Dispose();
+        if (keys != null && change.Report == null && (plan.HasPassword || plan.HasCodeSecret) && keys.Protection.IsSame(old.Protection)) Open(old, keys).Dispose();
         // Not only no longer used: what the user does not want saved is not in the new file.
         var password = plan.GivesPassword ? SecretBytes.From(change.Password!) : null;
         try
@@ -397,6 +423,12 @@ public sealed class ProfileStore(IFiles files, IProtector protector, Library lib
         files.Write(FileOf(old.Id), content);
         read[old.Id] = content;
         return profiles[old.Id] = profile;
+    }
+
+    private bool IsConfiguration(byte[] stored)
+    {
+        using var again = library.Review(stored, null);
+        return again is { Servers.Count: > 0, Blocking.Count: 0, Stored: not null };
     }
 
     private static string NewMark() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));

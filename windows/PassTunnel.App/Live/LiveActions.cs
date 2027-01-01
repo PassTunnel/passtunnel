@@ -153,7 +153,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     private void Change(ProfileState profile, StoredProfile stored)
     {
         // The command line has deleted it, and given its id to another one, before this app has looked.
-        var isOther = shown[profile].Mark != stored.Mark;
+        var isOther = !shown[profile].IsStill(stored.Mark);
         if (isOther || !stored.Reconnects) reconnector.Cancel(profile);
         if (isOther)
         {
@@ -191,8 +191,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     {
         var form = app.Dialog;
         ReadProfiles();
-        // The form was about one that has another in its place now, so nobody sees any more what it says.
-        if (edited != null && form != null && app.Dialog != form) SayInForm(edited, problem);
+        // The form was about one that has another in its place now, so nobody sees any more what it says. Or its switch shows what is not so any more.
+        if (edited != null && form != null && (app.Dialog != form || form is FormState seen && seen.WasProtected != edited.IsProtected)) SayInForm(edited, problem);
         return problem;
     }
 
@@ -207,6 +207,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     private void Refuse(ProfileState profile, Failure failure)
     {
+        // So that the next click is about what there is now.
+        if (failure.Refused == Refusal.Changed) ReadProfiles();
         if (!app.Profiles.Contains(profile)) return;
         if (profile.IsActive) profile.Log(time.GetLocalNow(), failure.Refused is { } why ? FailureCard.WhyRefused(why) : Texts.ActivityUnreadable, Tone.Bad);
         else profile.Connection = new Connection.Failed(failure);
@@ -295,11 +297,15 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         finally { SecretBytes.Wipe(secret); }
     }
 
-    /// What is saved, as far as nobody has to be asked. The caller wipes it.
-    private OpenedSecrets? Saved(ProfileState profile) => opened.TryGetValue(profile, out var mine) ? mine.Secrets.Open()
-        : store.Find(profile.Id) is { IsProtected: false } stored ? store.Open(stored, null) : null;
+    /// The one that is saved, as far as nobody has to be asked. The caller wipes it.
+    private byte[]? SavedPassword(ProfileState profile)
+    {
+        if (!opened.TryGetValue(profile, out var mine)) return store.Find(profile.Id) is { IsProtected: false } stored ? store.Password(stored) : null;
+        using var secrets = mine.Secrets.Open();
+        return secrets.Password == null ? null : SecretBytes.Copy(secrets.Password);
+    }
 
-    /// Lets `Saved` have what Windows Hello protects, for a minute. Asks at most once at the same time.
+    /// Lets `SavedPassword` and `SavedCode` have what Windows Hello protects, for a minute. Asks at most once at the same time.
     /// <returns>False when there is nothing that may be used.</returns>
     private async Task<bool> Ask(ProfileState profile)
     {
@@ -430,7 +436,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public async void ReplaceFile(EditState edit, string path)
     {
         var (report, refusal) = await Read(path);
-        if (app.Dialog != edit)
+        // What is being saved is what the user has seen when he pressed Save.
+        if (app.Dialog != edit || edit.IsSaving)
         {
             report?.Dispose();
             return;
@@ -539,7 +546,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     /// <param name="otherwise">To use when there is no code.</param>
     private async void Find(SecretState secret, Func<CancellationToken, Task<Found>> find, string none, Func<string?>? otherwise = null)
     {
-        if (secret.IsReading) return;
+        if (secret.IsReading || secret.IsLocked) return;
         var reading = secret.StartReading();
         string? refusal = null;
         Found? found = null;
@@ -607,7 +614,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         {
             Name = edit.NewName, UserName = edit.NewUserName, Report = edit.Source as ImportReport, FileName = edit.File,
             Password = edit.Password, CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved,
-            Format = (CodeFormat?)edit.NewFormat, AsksPassword = edit.NewAsksPassword, AsksCode = edit.NewAsksCode, Reconnects = edit.NewReconnects, Protects = edit.NewProtects
+            Format = (CodeFormat?)edit.NewFormat, AsksPassword = edit.NewAsksPassword, AsksCode = edit.NewAsksCode, Reconnects = edit.NewReconnects, Protects = edit.NewProtects,
+            SeenProtected = edit.WasProtected
         }, edit.Cancelled));
         if (edit.Problem != null) return false;
         Change(profile, stored!);
@@ -620,7 +628,8 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         var change = new ProfileChange
         {
             IsAccount = true, Name = edit.NewName, UserName = edit.NewUserName, Password = edit.Password, RemovesPassword = edit.RemovesPassword && edit.Password.Length == 0,
-            CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved, Protects = edit.NewProtects
+            CodeKey = edit.Secret.Key as CodeKey, Codes = edit.Secret.NewSettings, RemovesCode = edit.Secret.IsRemoved, Protects = edit.NewProtects,
+            SeenProtected = edit.Profile == null ? null : edit.WasProtected
         };
         StoredProfile? stored = null;
         edit.Problem = await Saving(edit.Profile, async () => stored = edit.Profile is { } old ? await confirmation.Change(Meant(old), change, edit.Cancelled) : store.Add(change));
@@ -673,28 +682,33 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
     public async void CopyPassword(ProfileState profile)
     {
         if (!await Ask(profile)) return;
+        byte[]? password = null;
         try
         {
-            using var saved = Saved(profile);
-            if (saved is { Password: { } password }) Copy(System.Text.Encoding.UTF8.GetString(password), isCopied => profile.PasswordAloneCopied = isCopied);
+            if ((password = SavedPassword(profile)) != null)
+                Copy(System.Text.Encoding.UTF8.GetString(password), isCopied => profile.PasswordAloneCopied = isCopied);
         }
         catch (CryptographicException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
+        finally { SecretBytes.Wipe(password); }
     }
 
     public async void CopyPasswordAndCode(ProfileState profile)
     {
         if (!await Ask(profile) || profile.Code is not { } code || store.Find(profile.Id) is not { } stored) return;
-        byte[]? both = null;
+        byte[]? password = null, both = null;
         try
         {
-            using var saved = Saved(profile);
-            if (saved is not { Password: { } password }) return;
+            if ((password = SavedPassword(profile)) == null) return;
             // For a page or program with one field, also when the VPN has two.
             both = library.Compose(password, code.Current, "combined", stored.Template);
             Copy(System.Text.Encoding.UTF8.GetString(both), isCopied => profile.PasswordCopied = isCopied);
         }
         catch (Exception e) when (e is CryptographicException or RefusedInput or CoreException) { profile.Connection = new Connection.Failed(new(FailureKind.Unreadable)); }
-        finally { SecretBytes.Wipe(both); }
+        finally
+        {
+            SecretBytes.Wipe(password);
+            SecretBytes.Wipe(both);
+        }
     }
 
     private void Copy(string secret, Action<bool> show)
@@ -729,9 +743,9 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
         if (isLeaving) return;
         reconnector.End(profile);
         // Not before the user has confirmed: otherwise a no would cost the others something.
-        connector.Connect(profile, password, code, instead, begins: () =>
+        connector.Connect(profile, password, code, instead, begins: others =>
         {
-            foreach (var other in instead ?? []) reconnector.End(other);
+            foreach (var other in others) reconnector.End(other);
         });
     }
 
@@ -884,6 +898,7 @@ public sealed class LiveActions : IAppActions, IConnectorEvents
 
     void IConnectorEvents.Failed(ProfileState profile, Failure failure, bool wasUp)
     {
+        if (failure.Refused == Refusal.Changed) Refuse(profile, failure);
         switch (reconnector.After(profile, failure, wasUp))
         {
             case Followed.Waits:

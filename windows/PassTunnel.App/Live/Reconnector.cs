@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PassTunnel.App.State;
 
 namespace PassTunnel.App.Live;
@@ -95,7 +96,22 @@ public sealed class Reconnector(
     {
         Drop(profile);
         // The sleep has begun while it was connecting.
-        if (stored.IsProtected && store.Find(profile.Id) is { Reconnects: true } && asleepAt == null) kept[profile] = new(protector, stored, secrets);
+        if (!stored.IsProtected || store.Find(profile.Id) is not { Reconnects: true } || asleepAt != null) return;
+        try { kept[profile] = new(protector, stored, secrets); }
+        // The connection is up all the same. If it is lost, the user has to confirm.
+        catch (CryptographicException) { }
+    }
+
+    /// Null when there is nothing that may be used.
+    private OpenedSecrets? Open(ProfileState profile)
+    {
+        if (NeedsConfirmation(profile) || !kept.TryGetValue(profile, out var secrets)) return null;
+        try { return secrets.Open(); }
+        catch (CryptographicException)
+        {
+            Drop(profile);
+            return null;
+        }
     }
 
     private void Drop(ProfileState profile)
@@ -232,6 +248,7 @@ public sealed class Reconnector(
     public void FallsAsleep()
     {
         DropAll();
+        connector.Sleeps();
         asleepAt = time.GetTimestamp();
         quietUntil = Math.Max(quietUntil, From(Asleep));
         foreach (var mine in rounds.Values)
@@ -244,6 +261,7 @@ public sealed class Reconnector(
         // Also if Windows did not say before that it sleeps.
         DropAll();
         if (asleepAt == null && IsWithin(wokeAt, SameWaking)) return;
+        connector.Sleeps();
         asleepAt = null;
         wokeAt = time.GetTimestamp();
         quietUntil = From(AfterWaking);
@@ -431,6 +449,7 @@ public sealed class Reconnector(
             End(mine.Profile);
             return;
         }
+        var opened = Open(mine.Profile);
         if (NeedsConfirmation(mine.Profile))
         {
             failed(mine.Profile, new(FailureKind.Dropped, Stopped: StopReason.NeedsConfirmation));
@@ -441,7 +460,7 @@ public sealed class Reconnector(
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
         log.Add(mine.Profile.Id, ActivityEvent.Reconnecting(mine.Tries, MaxTries));
-        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops, kept.GetValueOrDefault(mine.Profile)?.Open())) End(mine.Profile);
+        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops, opened)) End(mine.Profile);
     }
 
     private void GiveUp(Round mine, Failure failure, StopReason reason)

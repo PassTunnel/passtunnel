@@ -109,6 +109,18 @@ public sealed class Connector(
         /// For a protected profile, what the user has confirmed: once for all that this attempt does.
         public OpenedSecrets? Opened { get; set; }
 
+        private readonly TaskCompletionSource slept = new();
+        private long seenAt;
+
+        /// Over when the PC has slept since the user has confirmed.
+        public Task Slept => slept.Task;
+
+        /// When this process has run the last time, for `HasSlept`. Another thread reads it too.
+        public long SeenAt { get => Volatile.Read(ref seenAt); set => Volatile.Write(ref seenAt, value); }
+
+        /// Nothing that was opened is needed any more.
+        public bool IsClosed { get; private set; }
+
         private readonly CancellationTokenSource unwanted = new();
 
         /// For a question that is open.
@@ -125,6 +137,15 @@ public sealed class Connector(
         {
             Opened?.Dispose();
             Opened = null;
+            IsClosed = true;
+        }
+
+        /// What the user has confirmed counts no more.
+        public void Sleep()
+        {
+            Close();
+            // Last, because the attempt goes on at once.
+            slept.TrySetResult();
         }
 
         /// Whether this has a record on the disk.
@@ -231,9 +252,10 @@ public sealed class Connector(
     /// <param name="password">What the user typed, for a profile that asks for it. So is <paramref name="code"/>.</param>
     /// <param name="instead">Those that have to be over before. The user has agreed to that.</param>
     /// <param name="looks">Not by what the user has seen, but by what the service has right before the sign-in: a connection that is there is taken as it is.</param>
-    /// <param name="begins">Called when nothing more is asked, and before anything is ended or sent.</param>
+    /// <param name="begins">Called when nothing more is asked, and before anything is ended or sent, with those that end.</param>
     public void Connect(
-        ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null, bool looks = false, Action? begins = null)
+        ProfileState profile, string? password = null, string? code = null, IReadOnlyList<ProfileState>? instead = null, bool looks = false,
+        Action<IReadOnlyList<ProfileState>>? begins = null)
     {
         if (Has(profile) || store.Find(profile.Id) is not { IsAccount: false } stored) return;
         var attempt = new Attempt(profile, code) { Password = password == null ? null : SecretBytes.From(password) };
@@ -246,11 +268,13 @@ public sealed class Connector(
             IReadOnlyDictionary<ProfileState, string>? meant = null;
             if (stored.IsProtected)
             {
-                // That can take minutes. The user has only agreed to the end of what there is now.
-                meant = others.Where(Has).ToDictionary(other => other, other => HeldBy(other)!);
+                // That can take minutes. The user has only agreed to the end of what there is now, and of what the app itself makes of it meanwhile.
+                var seen = others.ToDictionary(other => other, HeldBy);
                 await Confirm(attempt, stored);
+                others.RemoveAll(other => Find(other) is { Since: not null } now && now.Session != seen[other]);
+                meant = others.Where(Has).ToDictionary(other => other, other => HeldBy(other)!);
             }
-            begins?.Invoke();
+            begins?.Invoke(others);
             var stillUp = await StopAll(meant?.Keys ?? others.AsEnumerable(), meant);
             if (stillUp.Count > 0) return new Failure(FailureKind.Other, Reason: Texts.ActivityStillUp + ".");
             // One of them can have been replaced by another connection, which goes on.
@@ -263,10 +287,43 @@ public sealed class Connector(
     private async Task Confirm(Attempt attempt, StoredProfile stored)
     {
         attempt.Profile.Connection = new Connection.Confirming(ServersOf(store, library, stored));
+        _ = Watch(attempt);
         try { attempt.Opened = await open!(stored, attempt.Cancelled); }
         catch (NotConfirmed) when (attempt.IsStopped) { }
         if (attempt.IsStopped) throw new OperationCanceledException();
+        Opened(attempt);
         attempt.Profile.Connection = new Connection.Connecting();
+    }
+
+    /// An attempt with something confirmed notes each second that this process runs. If it did not for longer than this, the PC has slept. Windows does not
+    /// always say so, and never to a command.
+    private static readonly TimeSpan Standstill = TimeSpan.FromSeconds(10);
+
+    private async Task Watch(Attempt attempt)
+    {
+        for (attempt.SeenAt = time.GetTimestamp(); !attempt.IsClosed; attempt.SeenAt = time.GetTimestamp())
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), time);
+            if (attempt.Opened != null && HasSlept(attempt)) attempt.Sleep();
+        }
+    }
+
+    /// Since the user has confirmed. On any thread.
+    private bool HasSlept(Attempt attempt) => attempt.Slept.IsCompleted || time.GetElapsedTime(attempt.SeenAt) > Standstill;
+
+    /// The PC falls asleep, or has slept. Somebody else can sit in front of it then, so what the user has confirmed before is not sent any more, and not kept.
+    /// A sign-in that is out goes on.
+    public void Sleeps()
+    {
+        foreach (var attempt in attempts.Where(attempt => attempt.Opened != null).ToList()) attempt.Sleep();
+    }
+
+    /// What the user has confirmed.
+    /// <exception cref="NotConfirmed"/>
+    private OpenedSecrets Opened(Attempt attempt)
+    {
+        if (HasSlept(attempt)) attempt.Sleep();
+        return attempt.Opened ?? throw new NotConfirmed(Refusal.Slept);
     }
 
     /// From the configuration itself, which the encrypted password belongs to. What the file says beside it, anybody can have changed.
@@ -297,6 +354,7 @@ public sealed class Connector(
         }
         var attempt = new Attempt(profile) { MayBegin = mayBegin, Drops = drops, Opened = opened };
         Begin(attempt);
+        if (opened != null) _ = Watch(attempt);
         profile.NotSet = [];
         profile.Connection = new Connection.Connecting();
         _ = Run(attempt, () => Begin(attempt, stored));
@@ -453,7 +511,11 @@ public sealed class Connector(
         try { failure = await work(); }
         catch (OperationCanceledException) when (attempt.IsStopped) { failure = null; }
         catch (CryptographicException) { failure = new(FailureKind.Unreadable, attempt.IsSent); }
-        catch (NotConfirmed e) { failure = new(FailureKind.NotConfirmed, attempt.IsSent, Word: e.Detail, Refused: e.Why); }
+        catch (NotConfirmed e)
+        {
+            failure = new(
+                FailureKind.NotConfirmed, attempt.IsSent, Stopped: attempt.IsAutomatic ? StopReason.NeedsConfirmation : null, Word: e.Detail, Refused: e.Why);
+        }
         // The kind only: a message could have something of the profile in it.
         catch (Exception e) { failure = new(FailureKind.Other, attempt.IsSent, string.Format(Texts.ReasonInternal, e.GetType().Name) + "."); }
         attempt.Close();
@@ -543,7 +605,7 @@ public sealed class Connector(
                 // Then it is shown as long as it is there, and never made again.
                 attempt.WasUnwanted = true;
             }
-            if (attempt.Opened is { } opened) events.SignedIn(attempt.Profile, stored, opened);
+            if (attempt.Opened is { } opened && !HasSlept(attempt)) events.SignedIn(attempt.Profile, stored, opened);
             attempt.Close();
             ShowUp(attempt, reply);
             return await Follow(attempt, null);
@@ -610,8 +672,12 @@ public sealed class Connector(
         }
         // Nothing waits from here until the request goes out. The user may have cancelled while a lost connection was ended.
         if (attempt.IsStopped) throw new OperationCanceledException();
-        // What was changed meanwhile holds from the next connect on. But nobody connects one that was deleted.
-        if (store.IsAsRead(stored) == null) return (null, new Failure(FailureKind.Other, Reason: Texts.ProfileGone));
+        // What was changed meanwhile holds from the next connect on. But nobody connects one that was deleted, and what Windows Hello protects only goes where
+        // the user has seen it go. A try to connect again begins once more, with what there is now.
+        var isAsRead = store.IsAsRead(stored);
+        if (isAsRead == null) return (null, new Failure(FailureKind.Other, Reason: Texts.ProfileGone));
+        if (stored.IsProtected && isAsRead == false) return attempt.IsAutomatic ? (null, null) : throw new NotConfirmed(Refusal.Changed);
+        var isStill = stored.IsProtected ? store.Watch(stored) : null;
         byte[]? config = null, password = null, secret = null, userName = null;
         string? sent = null;
         try
@@ -654,9 +720,15 @@ public sealed class Connector(
             }
 
             var isGone = false;
+            Refusal? refused = null;
             var answer = await Send(
                 attempt, new Request("connect", config, userName, secret, stored.SignsIn ? code != null || stored.AsksCode : null, profile.Id, SessionId: attempt.Session, After: attempt.After),
-                () => isGone = store.IsGone(stored));
+                () =>
+                {
+                    if (isGone = store.IsGone(stored)) return true;
+                    if (isStill != null) refused = HasSlept(attempt) ? Refusal.Slept : !isStill() ? Refusal.Changed : null;
+                    return refused != null;
+                });
             if (answer.Reply is { } said) answer = answer with { Reply = Echo.Without(said, password, sent, secret) };
             attempt.IsSent = stored.SignsIn && (answer.Failure?.MayHaveSent ?? (answer.Reply!.SignInSent || answer.Reply.Code == "connected"));
             if (!attempt.IsSent) atServer.Remove(attempt.Session);
@@ -666,6 +738,7 @@ public sealed class Connector(
                 try { used.Remove(code.Secret, code.Code); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { /* Then it counts as sent. */ }
             }
+            if (refused is { } why) return why == Refusal.Changed && attempt.IsAutomatic ? (null, null) : throw new NotConfirmed(why);
             return isGone ? (null, new Failure(FailureKind.Other, Reason: Texts.ProfileGone)) : (answer, null);
         }
         finally
@@ -674,7 +747,6 @@ public sealed class Connector(
         }
     }
 
-    private static OpenedSecrets Opened(Attempt attempt) => attempt.Opened ?? throw new InvalidOperationException("nobody has confirmed");
     private static byte[]? Copy(byte[]? secret) => secret == null ? null : SecretBytes.Copy(secret);
 
     /// Of a code that the user typed, not even a part.
@@ -713,7 +785,7 @@ public sealed class Connector(
                     Tone.Waiting);
                 log?.Add(stored.Id, ActivityEvent.WaitingForCode(isUsed, (int)Math.Ceiling(left)));
             }
-            await Task.WhenAny(attempt.Stopped, Task.Delay(TimeSpan.FromSeconds(Math.Max(0, left) + 0.25), time));
+            await Task.WhenAny(attempt.Stopped, attempt.Slept, Task.Delay(TimeSpan.FromSeconds(Math.Max(0, left) + 0.25), time));
             attempt.CodeEnd = null;
         }
     }

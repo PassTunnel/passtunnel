@@ -9,7 +9,7 @@ using static PassTunnel.App.Checks.World;
 namespace PassTunnel.App.Checks;
 
 /// Profiles that Windows Hello protects, in the window and on the command line.
-internal static class HelloAppChecks
+internal static partial class HelloAppChecks
 {
     public static IReadOnlyList<(string Name, Action Check)> All { get; } =
     [
@@ -84,9 +84,8 @@ internal static class HelloAppChecks
     private static void Asked(World world, int times, string what) => Same(times, world.Hello.Asked.Count, $"the questions: {what}");
     private static int Sent(World world) => world.Service.Connects.Count();
 
-    /// Nothing that was decrypted or signed is left. The list of used codes, which is JSON, has no secret.
-    private static void IsWiped(World world, string what) =>
-        That(world.Protector.GivenOut.Where(bytes => bytes is not [(byte)'{', ..]).Concat(world.Hello.GivenOut).All(bytes => bytes.All(one => one == 0)), $"{what}: something secret was not wiped");
+    /// Nothing that was decrypted, derived or signed is left.
+    private static void IsWiped(World world, string what) => world.Secrets.AreWiped(what);
 
     private static byte[] FileOf(World world) => world.Files.Contents[Name];
 
@@ -164,7 +163,13 @@ internal static class HelloAppChecks
         That(edit.Problem!.StartsWith(Texts.HelloUnusable) && !work.IsProtected && work.HasCode, $"a signature that changes: {edit.Problem}");
         // Off is possible as long as the key answers, whatever Windows says of it.
         (world, work) = Ready();
-        That(Edit(world, work).CanProtect, "cannot be turned off");
+        world.Hello.IsThere = false;
+        edit = Edit(world, work);
+        That(edit is { IsHelloThere: false, CanProtect: true, IsProtected: true }, "cannot be turned off");
+        edit.IsProtected = false;
+        world.Hello.IsThere = true;
+        Save(world, edit);
+        That(!work.IsProtected, $"not turned off: {edit.Problem}");
         // A certificate alone has nothing to protect.
         world = new World();
         var review = world.Review(Profile.Replace("auth-user-pass\n", ""));
@@ -245,7 +250,7 @@ internal static class HelloAppChecks
             var failure = Failed(work);
             Same((FailureKind.NotConfirmed, outcome == HelloOutcome.Unavailable ? Refusal.Unavailable : Refusal.KeyLost), (failure.Kind, failure.Refused!.Value), what);
             That(work.Failure!.Facts.Any(fact => fact.Link == Texts.UpdateIt) == (outcome != HelloOutcome.Unavailable), $"{what}: what helps");
-            That(world.Protector.GivenOut.All(bytes => bytes.All(one => one == 0)), $"{what}: not wiped");
+            IsWiped(world, what);
             world.Pass(600);
             That(Sent(world) == 1 && world.Hello.Asked.Count <= 2, $"{what}: it was tried again");
         }
@@ -680,7 +685,7 @@ internal static class HelloAppChecks
     {
         var (world, _) = Ready();
         var before = FileOf(world);
-        var all = new[] { "code work", "code work -c", "copy work code", "secret work password", "secret work totp", "set work require_auth=off", "set work otp_mode=none", "connect work" };
+        var all = new[] { "code work", "code work -c", "copy work code", "secret work password", "secret work totp", "set work require_auth=off", "set work otp_mode=none", "set work password_mode=ask otp_mode=ask", "connect work" };
         foreach (var what in all)
         {
             void Fails(string code, int exit, string also = "")
@@ -701,7 +706,8 @@ internal static class HelloAppChecks
             Asked(world, 0, $"{what} --no-auth-prompt");
         }
         world.Hello.Replace();
-        foreach (var what in all.Where(what => !what.StartsWith("copy")))
+        // Nobody needs the key for what does not stay.
+        foreach (var what in all.Where(what => !what.StartsWith("copy") && !what.Contains("password_mode=ask")))
             new Shell(world) { Input = what.Contains("totp") ? Encoding.UTF8.GetBytes(Secret) : "another"u8.ToArray() }.Run([.. what.Split(' '), "--json"]).Fails(1, "keychain_error", what);
         That(before.AsSpan().SequenceEqual(FileOf(world)) && Sent(world) == 0, "something was done with another key");
     }
@@ -769,11 +775,11 @@ internal static class HelloAppChecks
         Same("make,sign,sign", string.Join(',', world.Hello.Asked), "the questions");
         That(world.Find("Work").IsProtected, "the window does not know of it");
         That(Shell.Start(world, "show", "work").Ends(0).Contains("protected by Windows Hello"), "show");
-        // All that it protected is gone.
+        // All that it protected goes, and with it the protection.
         world.Hello.Asked.Clear();
         shell = Shell.Start(world, "set", "work", "password_mode=ask", "otp_mode=ask");
         shell.Ends(0);
-        That(shell.Errors.Contains("require_auth is off now") && world.Hello.Asked.Count == 0 && !world.Find("Work").IsProtected, shell.Errors);
+        That(shell.Errors.Contains("require_auth is off now") && world.Hello.Asked.Count == 1 && !world.Find("Work").IsProtected, shell.Errors);
         That(new Shell(world).Run("set", "work", "require_auth=always", "--json").Fails(2, "invalid_argument").Contains("passtunnel secret"), "nothing to protect");
         new Shell(world).Run("set", "work", "require_auth=connect", "--json").Fails(2, "invalid_argument");
     }
@@ -789,14 +795,19 @@ internal static class HelloAppChecks
         Asked(world, 1, "a server that repeats the password");
         Shell.Start(world, "log", "work").Ends(0);
         Asked(world, 1, "the log");
-        // Somebody else has begun it, so this command does not know the password.
-        (world, _) = Ready();
-        world.Service.Put(new("connecting", ProfileId: "work"));
-        shell = new Shell(world).Run("connect", "work");
-        world.Service.Put(said);
-        world.Pass(4);
-        shell.Ends(0);
-        That(shell.Errors.Contains("PassTunnel shows what.") && world.Hello.Asked.Count == 0, shell.Errors);
+        // Somebody else has begun it, so this command does not know the password. It says at least that there is something, to a program as well.
+        foreach (var isJson in new[] { false, true })
+        {
+            (world, _) = Ready();
+            world.Service.Put(new("connecting", ProfileId: "work"));
+            shell = new Shell(world).Run(["connect", "work", .. isJson ? ["--json"] : Array.Empty<string>()]);
+            world.Service.Put(said);
+            world.Pass(4);
+            if (isJson) Same("Windows did not set all that the server has sent. PassTunnel shows what.", (string?)shell.Json(0)["not_set"]!.AsArray().Single(), "for a program");
+            else shell.Ends(0);
+            Same(1, shell.Errors.Split("PassTunnel shows what.").Length - 1, $"for people: {shell.Errors}");
+            That(world.Hello.Asked.Count == 0, "it asks");
+        }
     }
 
     // MARK: MCP
@@ -847,7 +858,9 @@ internal static class HelloAppChecks
                 Answer(world, question);
             }
             world.Pass(1);
-            That(word == null ? !server.Raw.Contains("\"id\":7") || what == "the server ends" : Last(server).Contains(word), $"{what}: {Last(server)}");
+            var isAnswered = server.Raw.Contains("\"id\":7");
+            if (what == "the server ends") That(server.IsOver && (!isAnswered || Last(server).Contains("cancelled")), $"{what}: {Last(server)}");
+            else That(word == null ? !isAnswered : isAnswered && Last(server).Contains(word), $"{what}: {Last(server)}");
             Same(0, Sent(world), $"{what}: sent");
             That(!world.Find("Work").IsActive, $"{what}: {world.Find("Work").Connection}");
         }
