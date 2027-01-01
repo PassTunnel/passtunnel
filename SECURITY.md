@@ -1255,6 +1255,7 @@ The app for Windows is a beta. It connects OpenVPN profiles only, up to four at 
   AES-256-GCM. Without your fingerprint, face or PIN nobody can decrypt them, PassTunnel included. They belong to the
   configuration that they were saved with: if something changes the server in it, they cannot be decrypted, and nothing is sent.
   PassTunnel asks for each connect, before it shows or copies a code or password, and before it changes or unprotects them.
+  For a minute after the app has shown or copied one, it shows and copies both without another question.
   [Details](docs/WINDOWS_APP.md#windows-hello).
 - **Updates** are signed with a key of their own (ECDSA P-256), not the one of the Mac. The signature, the hash and that
   the version is newer are checked before the installer runs, and again with administrator rights. The service has it

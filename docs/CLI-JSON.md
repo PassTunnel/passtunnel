@@ -84,7 +84,7 @@ human confirmation, and a script cannot answer it.
 | `input_required` | No terminal or `--no-input`, and the profile asks for a user name, password or code on every connect, or `rm` without `--yes`, or `update` without `--yes` when it would end a connection; `secret` with `--no-input` |
 | `cancelled` | You answered no (`rm`, `update`) |
 | `auth_cancelled` | The Touch ID / Mac password prompt, or Windows Hello, was cancelled; `update` on the Mac: the system's question for administrator rights was answered no |
-| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave; Windows Hello is not set up, cannot be used for this or got no answer); `update` on the Mac with `--no-auth-prompt` when the system would ask for administrator rights |
+| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave; Windows Hello is not set up, cannot be used for this or got no answer, or the PC slept after it); `update` on the Mac with `--no-auth-prompt` when the system would ask for administrator rights |
 | `helper_not_installed` | The privileged helper is not installed, needs approval in Login Items, or is missing from the app |
 | `helper_outdated` | The helper belongs to another PassTunnel version: `passtunnel helper install` |
 | `helper_unavailable` | The helper did not answer |
@@ -285,7 +285,9 @@ compared by its own lines only. `all_names` (`true`, Windows only): both look up
 tunnel has through theirs. New kinds may be added.
 
 `not_set` (Windows only, beside `warnings` in the result of a `connect`): a list of texts, what the server sent and Windows did
-not set, with the reason, such as a route that another network of the PC has. Left out when there is nothing.
+not set, with the reason, such as a route that another network of the PC has. Left out when there is nothing. For a protected
+profile that somebody else was just connecting, the list has one text that only says that there is something and that PassTunnel
+shows what: this command does not know the password, and could not take it out of the server's words.
 
 ### ConnectionFailure
 

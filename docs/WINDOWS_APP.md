@@ -363,19 +363,21 @@ It is there when Windows Hello is set up on the PC, and the profile has a passwo
 | Connecting | once, each time |
 | Making a lost connection again | no, [unless the PC slept](#a-protected-profile) |
 | Showing or copying a code, copying a password | yes |
-| A new password, code secret or configuration, or taking one of the two secrets away | yes, on Save |
+| A new password, code secret or configuration, or taking the two secrets away or one of them | yes, on Save |
 | Name, order, user name, code format and other settings | no |
 | Turning it on | yes, [more than once](#how-it-works) |
 | Turning it off | yes |
 | Deleting the profile | no |
 
-- **An answer is for one thing only**, with one exception: after "Show code" the code is there for a minute, and what is copied from this page in that time needs no other answer. Connecting does not use that minute. The code is hidden at once when the screen is locked, the session goes to another user or to Remote Desktop, or the PC sleeps.
+- **An answer is for one thing only**, with one exception: after "Show code", or after something was copied, the code is there for a minute, and what is copied from this page in that time needs no other answer. That is **also the password**: whoever has confirmed for the code can copy the password within this minute without another question, and the other way round. Connecting does not use that minute. The code is hidden at once when the screen is locked, the session goes to another user or to Remote Desktop, or the PC sleeps.
 - **Connecting** asks in this order: about an [overlap](#several-at-once) and for what is [not saved](#asked-at-each-connect), then with Windows Hello, and only then it ends another connection, waits for a fresh code and sends. So whoever cancels has sent nothing and lost nothing.
+- **Another connection** that the user has agreed to end ends after the answer, also if it was lost meanwhile and the app has made it again or is about to. One that somebody has begun anew since the question stays, and is still made again if it is lost.
 - **The server** is on the page right before Windows asks, and it comes from the configuration itself and not from the file's field for the list. With several servers it is the first, and how many more there are. Windows shows a window of its own, and PassTunnel cannot write anything into it.
-- **Save** waits with the form open. Cancel ends the question first, and the form is as it was. Nothing is saved without the answer.
-- **An answer that comes too late does nothing**: after Cancel, after the profile was deleted, or if one byte of its file has changed since it was read. The app holds no [file](#what-it-stores) while Windows asks.
+- **Save** waits with the form open, and takes nothing new meanwhile: no file, no picture and no secret. Cancel ends the question first, and the form is as it was. Nothing is saved without the answer.
+- If a command has turned the protection on or off since the form was opened, a new password, code secret or configuration is not saved, because the switch in the form shows something else. The form opens again as the profile is now, and says why. What was typed has to be typed again.
+- **An answer that comes too late does nothing**: after Cancel, after the profile was deleted, or if one byte of its file has changed since it was read. That holds until the sign-in goes out, also while a connect waits for a fresh code: it is looked at for the last time when the pipe of the service is open. The app holds no [file](#what-it-stores) while Windows asks.
 - **The digits, period and algorithm** of a saved code secret are not in the editor while it is hidden. `passtunnel set` changes them, or the secret can be entered again.
-- If neither of the two is saved any more, the protection ends by itself: there is nothing left to protect.
+- If neither of the two is saved any more, the protection ends: there is nothing left to protect. So Windows asks for that as well, also when they go because the profile asks at each connect from now on, or gets a configuration without a sign-in. If [the key is gone](#when-the-key-is-gone), it works without an answer: nobody could use them any more.
 
 ### How it works
 
@@ -405,23 +407,24 @@ A profile without the protection keeps its version and has none of this. Old cop
 - **"Reconnect automatically"** works for it. The app then keeps the password and the code secret from the moment it connects, and [makes a lost connection again](#a-lost-connection) without a question. They are in its memory, encrypted by Windows (`CryptProtectMemory`), so they do not get into the page file in the clear. A program of the same user that reads the memory of the app can still get at them.
   If the setting is off, nothing is kept.
 - They are dropped when the user ends the connection, the app gives up or is closed, the profile is deleted or gets another password, code secret or configuration, and **when the PC sleeps**. Locking the screen does not drop them, so a connection comes back behind the lock.
+- **A connect that the PC sleeps in** sends nothing that was confirmed before the sleep. While it waits, for a fresh code for example, it ends, and says that Windows Hello has to ask again. So does a try to make a lost connection again. If its sign-in was out already, the connection can come up, but nothing is kept for it. Windows tells the app about a sleep. A command hears nothing of it, and takes it for one when it did not run for more than 10 seconds.
 - Without them the app does not ask by itself. It gives up (`needs_confirmation`), with a notification. A click on that opens the window and connects, and Windows asks. So it is after sleep, after a restart of the app, and for a connection that `passtunnel` made.
-- "Connect" from the notification area opens the window, because the server is shown there.
+- "Connect" from the notification area opens the window, because the server is shown there. If a form is open in it, the form stays with what was typed, and the server is on the page **behind** it.
 
 ### In `passtunnel`
 
 - `connect`, `toggle`, `code` and `copy` ask, and so do `secret` and `set` where the table says so. A line on stderr says what for before Windows asks, and `connect` names the server. Each command asks anew.
 - `passtunnel set ID require_auth=always` turns it on and `off` turns it off. The Mac's `connect`, which leaves the codes without a question, is refused.
 - Cancelled is `auth_cancelled`. If nobody can be asked, because Windows Hello is not set up, in an SSH session, when nobody answers for three minutes, or with `--no-auth-prompt`, it is `auth_unavailable`. Both have the exit code 4, and nothing was sent or saved. `--no-input` alone does not keep the question away.
-- If the profile was changed while Windows asked, it is `destination_changed`.
-- What the server did not get [set](#connecting) is not repeated by a command that only followed the connect of another program: it does not know the password, and could not take it out of the server's words. It says that there is something, and the app shows what.
+- If the profile was changed while Windows asked, or before the sign-in went out, it is `destination_changed`. If the PC slept after the answer, it is `auth_unavailable`. Nothing was sent then.
+- What Windows did not [set](#connecting) is not repeated by a command that only followed the connect of another program: it does not know the password, and could not take it out of the server's words. It says that there is something, in `not_set` of the JSON as well, and the app shows what.
 
 ### When the key is gone
 
 Windows deletes the key when the PIN is reset ("I forgot my PIN"), and maybe with other changes to the account. Nobody can decrypt the two secrets then. There is no second copy, because that would be the weakest point of all this. The editor says so beside the switch.
 
 - The app tells three cases apart. **The key is gone**, or there is another one: the secrets have to be entered again. **The configuration or a secret was changed outside PassTunnel**: the configuration has to be replaced too. **Windows cannot ask now**: everything is still there, and it may work in a moment. The first two are `keychain_error` in `passtunnel`.
-- Nothing is deleted or overwritten in any of them. Entering only one of two secrets is refused, because the other one could not be used. All that is saved has to be replaced in one go, in the editor. Whoever no longer wants one of them takes it away there.
+- Nothing is deleted or overwritten in any of them. Entering only one of two secrets is refused, because the other one could not be used. All that is saved has to be replaced in one go, in the editor. Whoever no longer wants one of them, or both, takes it away there.
 - The new ones get a new challenge and the key that there is now, and the same proof as when it was turned on.
 
 ## Accounts
