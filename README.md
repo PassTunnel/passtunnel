@@ -491,6 +491,11 @@ Without the `passtunnel` command, use the app binary directly:
 claude mcp add passtunnel -- /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp
 ```
 
+**Windows** (since 1.9.3-beta.1): the two `claude mcp add` lines above work there as well. The installer puts
+`passtunnel` on the `PATH`; open a new terminal after the installation. For any other client, the command is
+`C:\Program Files\PassTunnel\bin\passtunnel.exe` with the argument `mcp`. The buttons above and the bundle below are for the Mac.
+[What is different on Windows](docs/WINDOWS_APP.md#mcp)
+
 **Claude Desktop:** download `PassTunnel-mcp-<version>.mcpb` from the
 [latest release](https://github.com/passtunnel/passtunnel/releases/latest) and double-click it;
 Claude Desktop opens the MCP bundle and installs it. Its setting *Allow connect and disconnect*
@@ -598,7 +603,7 @@ share the `.ovpn` itself.
 
 Yes, as a [beta](https://passtunnel.github.io/windows/). It connects OpenVPN profiles, up to four at once, fills in the
 one-time code and can reconnect after a drop, on Windows 11 and Windows 10 (version 1809 or later) with an x64 processor.
-FortiGate, Cisco AnyConnect, Palo Alto GlobalProtect and the MCP server are only in the Mac app for now.
+FortiGate, Cisco AnyConnect and Palo Alto GlobalProtect are only in the Mac app for now.
 </details>
 
 <details>
