@@ -1250,6 +1250,12 @@ The app for Windows is a beta. It connects OpenVPN profiles only, up to four at 
 - **Stored secrets.** The configuration with its private key, the password and the code secret are encrypted with
   DPAPI for this user on this PC, below `%LOCALAPPDATA%\PassTunnel`. The profile's name, server, user name and settings
   are not encrypted.
+- **Windows Hello** (experimental, off at first, for each profile) encrypts the password and the code secret once more, with
+  keys that only a signature of Windows Hello gives: RSA PKCS#1 v1.5 over a random challenge, then HKDF-SHA256 and
+  AES-256-GCM. Without your fingerprint, face or PIN nobody can decrypt them, PassTunnel included. They belong to the
+  configuration that they were saved with: if something changes the server in it, they cannot be decrypted, and nothing is sent.
+  PassTunnel asks for each connect, before it shows or copies a code or password, and before it changes or unprotects them.
+  [Details](docs/WINDOWS_APP.md#windows-hello).
 - **Updates** are signed with a key of their own (ECDSA P-256), not the one of the Mac. The signature, the hash and that
   the version is newer are checked before the installer runs, and again with administrator rights. The service has it
   installed, for a member of that group only, and takes the bytes through its pipe, no path. It ends no connection and no app
@@ -1258,7 +1264,21 @@ The app for Windows is a beta. It connects OpenVPN profiles only, up to four at 
 
 What is not protected on Windows, besides what the next section says about any computer:
 
-- **Another program of the same user** can decrypt the stored secrets. There is no counterpart to Confirm with Touch ID.
+- **Another program of the same user** can decrypt the stored secrets, unless Windows Hello protects them. The configuration
+  with its private key is never protected that way.
+- **What Windows Hello does not prevent.** The key belongs to your Windows account and not to PassTunnel, and its window
+  cannot name the server as Touch ID does.
+  - A program that runs as you can ask with the same key. If you confirm a question that you did not expect, it gets the password.
+    PassTunnel shows the server in its own window or in the terminal right before Windows asks. For a `connect` of the MCP
+    server there is no such place: you only know from the assistant which profile it is about.
+  - It can also read the memory of PassTunnel after you have confirmed, or what you type. With "Reconnect automatically" the
+    app keeps both secrets in memory, encrypted by Windows against the page file only, until the connection ends or the PC sleeps.
+  - It can delete the key or the profile, change the configuration, and wait until you enter the password again. So look at the
+    server before you do, if PassTunnel says that the key is gone and you have not reset your PIN.
+  - An older copy of the profile's file, from before, is encrypted with DPAPI alone.
+  - On a PC without a TPM, Windows keeps the key in software.
+  - For a profile with a password and no code, the service keeps the password in its own memory while it is connected, because
+    OpenVPN signs in again every hour. Programs of your account cannot read that; administrators can.
 - **The programs and the installer are not signed** with a certificate that Windows knows. Windows shows a warning and
   "Unknown publisher". [Check the first download](https://passtunnel.github.io/windows/) before you open it.
 - **The service does not check the signature of `openvpn.exe`**, only that nobody but administrators can change the file

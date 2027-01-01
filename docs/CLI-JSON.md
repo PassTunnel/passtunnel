@@ -27,17 +27,17 @@ Only `code --json` returns a one-time code in JSON. The MCP server has no such t
 |---|---|
 | `--json` | JSON result on stdout; failures as `{"error": …}` (also for usage errors). |
 | `--no-input` | Never read standard input and never ask on the terminal (user name, password, code, `rm` confirmation, `secret`). Fails with `input_required` instead. Also set by `PASSTUNNEL_NO_INPUT=1` in the environment. |
-| `--no-auth-prompt` | Never show the Touch ID / Mac password prompt. A protected profile fails with `auth_unavailable` instead. For unattended scripts. |
+| `--no-auth-prompt` | Never show the Touch ID / Mac password prompt, or Windows Hello. A protected profile fails with `auth_unavailable` instead. For unattended scripts. |
 | `--no-app` | Skip opening PassTunnel in the menu bar (macOS) or the notification area (Windows) from `connect` or `toggle`. |
 | `--wait` | `connect`, `disconnect`: return only once connected / stopped, or failed. |
-| `--timeout SECONDS` | Limit for `--wait` (default 60, implies `--wait`). For `connect` it counts from after the Touch ID confirmation. |
+| `--timeout SECONDS` | Limit for `--wait` (default 60, implies `--wait`). For `connect` it counts from after the Touch ID confirmation. On Windows the question of Windows Hello is in that time. |
 
 On macOS, starting a VPN connection from the CLI or MCP opens PassTunnel in the menu bar if it is
 closed. Set `PASSTUNNEL_NO_APP=1` to skip this for either. On Windows the CLI opens it in the
 notification area in the same way.
 
 `--no-input` and `--no-auth-prompt` are accepted anywhere on the command line (before `--`).
-Without them, a Touch ID prompt is still shown when a protected profile connects: that is the
+Without them, a Touch ID prompt (on Windows: Windows Hello) is still shown when a protected profile connects: that is the
 human confirmation, and a script cannot answer it.
 
 ## Exit codes
@@ -83,8 +83,8 @@ human confirmation, and a script cannot answer it.
 | `not_connected` | The profile is not connected (test hooks) |
 | `input_required` | No terminal or `--no-input`, and the profile asks for a user name, password or code on every connect, or `rm` without `--yes`, or `update` without `--yes` when it would end a connection; `secret` with `--no-input` |
 | `cancelled` | You answered no (`rm`, `update`) |
-| `auth_cancelled` | The Touch ID / Mac password prompt was cancelled; `update` on the Mac: the system's question for administrator rights was answered no |
-| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave); `update` on the Mac with `--no-auth-prompt` when the system would ask for administrator rights |
+| `auth_cancelled` | The Touch ID / Mac password prompt, or Windows Hello, was cancelled; `update` on the Mac: the system's question for administrator rights was answered no |
+| `auth_unavailable` | The prompt cannot be shown (SSH session, `--no-auth-prompt`, Touch ID locked, no Secure Enclave; Windows Hello is not set up, cannot be used for this or got no answer); `update` on the Mac with `--no-auth-prompt` when the system would ask for administrator rights |
 | `helper_not_installed` | The privileged helper is not installed, needs approval in Login Items, or is missing from the app |
 | `helper_outdated` | The helper belongs to another PassTunnel version: `passtunnel helper install` |
 | `helper_unavailable` | The helper did not answer |
@@ -94,14 +94,14 @@ human confirmation, and a script cannot answer it.
 | `credentials_rejected` | The server refused the sign-in (not retried) |
 | `credentials_missing` | No saved password or TOTP secret |
 | `other_vpn_active` | Another VPN already routes all traffic (`connect --force` overrides) |
-| `destination_changed` | The server settings changed after you confirmed: connect again and confirm. On Windows: the profile was changed while the command waited, and nothing was sent |
+| `destination_changed` | The server settings changed after you confirmed: connect again and confirm. On Windows: the profile was changed while the command waited, also for Windows Hello, and nothing was sent or saved |
 | `timeout` | `--timeout` passed, or the VPN tool's own limit; `update`: PassTunnel did not close in time to be replaced |
 | `update_failed` | Looking for the update, downloading, checking or installing it failed (no network, a wrong signature, a lock file that cannot be opened). The installed version stays, unless `message` says that the command only stopped waiting |
 | `update_unavailable` | This copy cannot be updated from here: no desktop session, not an installed app, a disk image or another place that cannot be written, `sudo`, or the new version does not run on this system. Nothing was changed |
 | `update_in_progress` | PassTunnel is being updated already |
 | `config_invalid` | Missing or rejected OpenVPN configuration, missing FortiGate or Cisco AnyConnect server, unreadable file, a profile or share file of a VPN type that needs a newer PassTunnel, a Cisco AnyConnect profile on macOS older than 15.4 ("Cisco AnyConnect requires macOS 15.4 or later.") or on Linux without the distribution's openconnect 9.01 or later ("Cisco AnyConnect cannot be used here: openconnect 8.20 is too old: PassTunnel needs 9.01 or later. Update the openconnect package.") |
 | `file_error` | A file could not be read or written |
-| `keychain_error` | The secret store (the Keychain on the Mac; on Linux secret-service, systemd-creds or the passphrase-encrypted file) refused or cannot be used, or a protected secret cannot be decrypted; `message` says why |
+| `keychain_error` | The secret store (the Keychain on the Mac; on Linux secret-service, systemd-creds or the passphrase-encrypted file) refused or cannot be used, or a protected secret cannot be decrypted (on Windows also: the key of Windows Hello is gone, or the configuration was changed outside PassTunnel); `message` says why |
 | `internal` | Anything else |
 
 ## Objects
@@ -130,7 +130,8 @@ From `list`, `add`, `import`, `pin`, `unpin` and the MCP tool `list_profiles`.
 }
 ```
 
-`protected`: connecting asks for Touch ID or the Mac password. `type`: `openvpn`, `forti`, `anyconnect`,
+`protected`: connecting asks for Touch ID or the Mac password, on Windows with Windows Hello. Windows leaves out `protected` and `require_auth`
+of a profile without that, and knows only `off` and `always`. `type`: `openvpn`, `forti`, `anyconnect`,
 `globalprotect` or `code`. The optional string `group` names the sidebar group and is absent for ungrouped profiles.
 `password_mode`: `keychain`, `ask` or `none`; `otp_mode`: `none`, `totp` or `ask`; `require_auth`:
 `off`, `connect` or `always`. `connect_at_login`: the app connects the profile when it opens at login
